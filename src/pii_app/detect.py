@@ -214,6 +214,24 @@ def _decode_opf_spans(
     return spans
 
 
+# transformers uses a huge sentinel (int(1e30)) when model_max_length is unset.
+_UNSET_MAX_LENGTH = 1_000_000_000
+
+
+def _context_limit(tokenizer, config) -> int:
+    """Return the max token count the model accepts; fail if it is unknown."""
+    limits = []
+    tokenizer_limit = getattr(tokenizer, "model_max_length", None)
+    if isinstance(tokenizer_limit, int) and 0 < tokenizer_limit < _UNSET_MAX_LENGTH:
+        limits.append(tokenizer_limit)
+    position_limit = getattr(config, "max_position_embeddings", None)
+    if isinstance(position_limit, int) and position_limit > 0:
+        limits.append(position_limit)
+    if not limits:
+        raise ScanError("model_context_length_unknown")
+    return min(limits)
+
+
 class OpenAIPrivacyDetector:
     """Adapter for a locally downloaded openai/privacy-filter checkpoint.
 
@@ -258,6 +276,7 @@ class OpenAIPrivacyDetector:
             id2label = dict(self.config.id2label or {})
             if not id2label:
                 raise ScanError("model_missing_label_mapping")
+            self.max_tokens = _context_limit(self.tokenizer, self.config)
         except ScanError:
             raise
         except Exception as exc:
@@ -267,8 +286,6 @@ class OpenAIPrivacyDetector:
         return str(self.config.id2label.get(index, "O"))
 
     def detect(self, segment: Segment) -> list[Detection]:
-        import torch
-
         text = segment.text
         results: list[Detection] = []
 
@@ -277,19 +294,25 @@ class OpenAIPrivacyDetector:
         if not words:
             return results
 
-        max_words = 200  # conservative for a 512-token context window
+        max_words = 200
 
         for base in range(0, len(words), max_words):
             window = words[base:base + max_words]
             window_start = window[0].start()
             window_text = text[window_start:window[-1].end()]
 
+            # Never truncate: tokens past the limit would get no prediction.
             encoded = self.tokenizer(
                 window_text,
                 return_offsets_mapping=True,
                 return_tensors="pt",
-                truncation=True,
+                truncation=False,
             )
+            if len(encoded["input_ids"][0]) > self.max_tokens:
+                raise ScanError("model_input_exceeds_context")
+
+            import torch
+
             offsets = encoded.pop("offset_mapping")[0].tolist()
             encoded = {k: v.to(self.device) for k, v in encoded.items()}
 

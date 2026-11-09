@@ -1,6 +1,14 @@
+from types import SimpleNamespace
+
 import pytest
 
-from pii_app.detect import RuleDetector, _decode_opf_spans, _opf_entity_from_tag
+from pii_app.detect import (
+    OpenAIPrivacyDetector,
+    RuleDetector,
+    _context_limit,
+    _decode_opf_spans,
+    _opf_entity_from_tag,
+)
 from pii_app.pipeline import Pipeline
 from pii_app.policy import classify
 from pii_app.schema import Anchor, ScanError, Segment
@@ -205,3 +213,55 @@ def test_opf_bioes_single_and_adjacent_entities_stay_separate():
     spans = _decode_opf_spans(offsets, tags, text)
 
     assert spans == [("PERSON", 0, 3), ("PERSON", 4, 7), ("PHONE", 8, 11)]
+
+
+# ---------------------------------------------------------------------------
+# OPF model input must never be silently truncated
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "tokenizer_limit,position_limit,expected",
+    [
+        (512, 131072, 512),
+        (int(1e30), 2048, 2048),  # transformers' "unset" sentinel is ignored
+        (None, 4096, 4096),
+        (1024, None, 1024),
+    ],
+)
+def test_opf_context_limit_uses_smallest_known_limit(
+    tokenizer_limit, position_limit, expected
+):
+    tokenizer = SimpleNamespace(model_max_length=tokenizer_limit)
+    config = SimpleNamespace(max_position_embeddings=position_limit)
+    assert _context_limit(tokenizer, config) == expected
+
+
+def test_opf_context_limit_unknown_fails_explicitly():
+    tokenizer = SimpleNamespace(model_max_length=int(1e30))
+    config = SimpleNamespace()
+    with pytest.raises(ScanError) as error:
+        _context_limit(tokenizer, config)
+    assert error.value.code == "model_context_length_unknown"
+
+
+def test_opf_window_over_context_limit_fails_instead_of_truncating():
+    calls = []
+
+    def fake_tokenizer(text, **kwargs):
+        calls.append(kwargs)
+        n = len(text)  # one token per character: far over the limit below
+        return {"input_ids": [[0] * n], "offset_mapping": [[(i, i + 1) for i in range(n)]]}
+
+    detector = OpenAIPrivacyDetector.__new__(OpenAIPrivacyDetector)
+    detector.tokenizer = fake_tokenizer
+    detector.max_tokens = 8
+    segment = Segment(
+        id="s1", text="a long synthetic sentence", method="test", anchor=Anchor(path="t")
+    )
+
+    with pytest.raises(ScanError) as error:
+        detector.detect(segment)
+
+    assert error.value.code == "model_input_exceeds_context"
+    assert calls and all(call.get("truncation") is False for call in calls)
