@@ -87,10 +87,11 @@ def test_model_offsets_are_code_points_after_non_ascii_text():
 @pytest.mark.xfail(
     strict=True,
     reason=(
-        "Known decoding defect: per-token argmax tags the ' 👍' token right after "
-        "an email as E-private_email, so the span absorbs it. Offsets are correct; "
-        "the label is wrong. Expected to be fixed by OPF's native constrained "
-        "decoding. Remove this marker when it passes."
+        "Known model labeling error: the checkpoint tags the ' 👍' token right "
+        "after an email as E-private_email, so the span absorbs it. Offsets are "
+        "correct; the label is wrong. Constrained Viterbi decoding does not change "
+        "it (B-I-I-I-I-E is a valid path), so this is not a decoding defect. "
+        "Remove this marker if a future checkpoint passes."
     ),
 )
 def test_model_span_excludes_emoji_directly_after_email():
