@@ -221,6 +221,71 @@ def test_api_reports_configured_model_revision(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# CLI error reporting: only settings errors are "configuration" errors, and
+# scan-time exception messages are never printed.
+# ---------------------------------------------------------------------------
+
+
+def _run_cli(monkeypatch, capsys, path):
+    import sys
+
+    from pii_app.cli import main
+
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", str(path), "--no-ocr"])
+    with pytest.raises(SystemExit) as exit_info:
+        main()
+    captured = capsys.readouterr()
+    return exit_info.value.code, captured.out + captured.err
+
+
+def test_cli_reports_bad_settings_as_configuration_error(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("PII_NER_PROVIDER", "not_a_provider")
+    path = tmp_path / "example.txt"
+    path.write_text("Email alex@example.com.")
+
+    code, output = _run_cli(monkeypatch, capsys, path)
+
+    assert code == 2
+    assert output.startswith("Configuration error: unknown PII_NER_PROVIDER")
+
+
+def test_cli_scan_time_value_error_is_not_echoed(monkeypatch, capsys, tmp_path):
+    import pii_app.cli as cli
+
+    marker = "SYNTHETIC-DOCUMENT-CONTENT-MARKER"
+
+    class ExplodingDetector:
+        name = "exploding/0"
+
+        def detect(self, segment):
+            raise ValueError(f"bad span near {marker}")
+
+    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter")
+    monkeypatch.setenv("PII_MODEL_PATH", str(tmp_path))
+    monkeypatch.setattr(cli, "build_model_detector", lambda settings: ExplodingDetector())
+    path = tmp_path / "example.txt"
+    path.write_text("Email alex@example.com.")
+
+    code, output = _run_cli(monkeypatch, capsys, path)
+
+    assert code == 2
+    assert marker not in output
+    assert "Configuration error" not in output
+    assert output == "Scan failed; document content was not logged.\n"
+
+
+def test_cli_scan_error_reports_code(monkeypatch, capsys, tmp_path):
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    path = tmp_path / "example.exe"
+    path.write_bytes(b"MZ")
+
+    code, output = _run_cli(monkeypatch, capsys, path)
+
+    assert code == 2
+    assert output == "Scan failed: unsupported_file_type\n"
+
+
+# ---------------------------------------------------------------------------
 # OPF label mapping (native categories are broad; never invent subtypes)
 # ---------------------------------------------------------------------------
 

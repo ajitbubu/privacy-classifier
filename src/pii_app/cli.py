@@ -15,12 +15,18 @@ def main():
     parser.add_argument("--force-pdf-ocr", action="store_true")
     args = parser.parse_args()
 
+    # Settings messages name only env vars and their values, never document data.
+    try:
+        settings = load_settings()
+    except ValueError as exc:
+        parser.exit(2, f"Configuration error: {exc}\n")
+
+    # Never print exception text from here on: it can carry document content.
     try:
         # Read at most the limit plus one byte, including for growing files.
         with args.file.open("rb") as handle:
             data = handle.read(MAX_BYTES + 1)
 
-        settings = load_settings()
         pipeline = Pipeline(
             model_detector=build_model_detector(settings),
             model_revision=settings.model_revision,
@@ -36,8 +42,6 @@ def main():
 
         print(result.model_dump_json(indent=2))
 
-    except ValueError as exc:
-        parser.exit(2, f"Configuration error: {exc}\n")
     except ScanError as exc:
         parser.exit(2, f"Scan failed: {exc.code}\n")
     except Exception:
