@@ -359,7 +359,8 @@ class OpenAIPrivacyDetector:
     you download (see tests/test_model_integration.py) — never guess spans.
     """
 
-    name = "openai_privacy_filter/local"
+    # Decoding method is part of the name so results show how spans were decoded.
+    name = "openai_privacy_filter/local-viterbi"
 
     def __init__(self, model_path: str, device: str = "cpu"):
         directory = Path(model_path).resolve()

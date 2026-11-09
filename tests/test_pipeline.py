@@ -341,6 +341,11 @@ def _write_calibration(tmp_path, biases):
     return path
 
 
+def test_opf_detector_name_records_viterbi_decoding():
+    # Findings and model_reference carry this name; it must reveal the decoder.
+    assert OpenAIPrivacyDetector.name == "openai_privacy_filter/local-viterbi"
+
+
 def test_viterbi_calibration_loads_default_operating_point(tmp_path):
     assert _load_viterbi_biases(_write_calibration(tmp_path, BIASES)) == BIASES
 
