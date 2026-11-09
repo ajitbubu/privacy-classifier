@@ -28,7 +28,10 @@ def authenticate(x_api_key: str | None = Header(default=None)):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = load_settings()
-    app.state.pipeline = Pipeline(model_detector=build_model_detector(settings))
+    app.state.pipeline = Pipeline(
+        model_detector=build_model_detector(settings),
+        model_revision=settings.model_revision,
+    )
     app.state.settings = settings
     yield
 

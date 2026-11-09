@@ -116,7 +116,7 @@ curl -X POST http://127.0.0.1:8000/v1/scans \
 |---|---|
 | `PII_NER_PROVIDER` | `openai_privacy_filter` (default), `gliner2`, `none` |
 | `PII_MODEL_PATH` | Absolute path to the local model directory (required unless `none`) |
-| `PII_MODEL_REVISION` | Pinned checkpoint revision (documentation/provenance) |
+| `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). Not verified against the files on disk. |
 | `PII_DEVICE` | `cpu` (default) or `cuda` |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |

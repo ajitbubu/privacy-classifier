@@ -13,13 +13,19 @@ class Pipeline:
     (PII_NER_PROVIDER=none), never a silent fallback.
     """
 
-    def __init__(self, model_detector: Detector | None = None):
+    def __init__(
+        self,
+        model_detector: Detector | None = None,
+        model_revision: str | None = None,
+    ):
         self.detectors: list[Detector] = [RuleDetector()]
         self.model_reference = None
 
         if model_detector is not None:
             self.detectors.append(model_detector)
-            self.model_reference = getattr(model_detector, "name", None)
+            # Record which checkpoint produced the findings; make a missing pin visible.
+            name = getattr(model_detector, "name", None)
+            self.model_reference = f"{name}@{model_revision or 'unpinned'}"
 
     def scan(
         self,

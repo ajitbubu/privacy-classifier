@@ -170,6 +170,50 @@ def test_model_directory_must_exist():
         OpenAIPrivacyDetector("/nonexistent/model/path")
 
 
+class FakeModelDetector:
+    name = "fake_model/local"
+
+    def detect(self, segment):
+        return []
+
+
+@pytest.mark.parametrize(
+    "detector,revision,expected",
+    [
+        (FakeModelDetector(), "7ffa9a04", "fake_model/local@7ffa9a04"),
+        (FakeModelDetector(), None, "fake_model/local@unpinned"),
+        (None, "7ffa9a04", None),  # rules-only: no model to reference
+    ],
+)
+def test_model_reference_records_revision(detector, revision, expected):
+    pipeline = Pipeline(model_detector=detector, model_revision=revision)
+    result = pipeline.scan(b"Email alex@example.com.", "example.txt", ocr=False)
+    assert result.model_reference == expected
+
+
+def test_api_reports_configured_model_revision(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    import pii_app.api as api
+
+    key = "k" * 32
+    monkeypatch.setenv("PII_API_KEY", key)
+    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter")
+    monkeypatch.setenv("PII_MODEL_PATH", str(tmp_path))
+    monkeypatch.setenv("PII_MODEL_REVISION", "7ffa9a04")
+    monkeypatch.setattr(api, "build_model_detector", lambda settings: FakeModelDetector())
+
+    with TestClient(api.app) as client:
+        response = client.post(
+            "/v1/scans",
+            headers={"X-API-Key": key},
+            files={"file": ("example.txt", b"Email alex@example.com.", "text/plain")},
+        )
+
+    assert response.status_code == 200
+    assert response.json()["model_reference"] == "fake_model/local@7ffa9a04"
+
+
 # ---------------------------------------------------------------------------
 # OPF label mapping (native categories are broad; never invent subtypes)
 # ---------------------------------------------------------------------------

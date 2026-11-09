@@ -21,7 +21,10 @@ def main():
             data = handle.read(MAX_BYTES + 1)
 
         settings = load_settings()
-        pipeline = Pipeline(model_detector=build_model_detector(settings))
+        pipeline = Pipeline(
+            model_detector=build_model_detector(settings),
+            model_revision=settings.model_revision,
+        )
 
         result = pipeline.scan(
             data,
