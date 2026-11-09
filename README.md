@@ -1,0 +1,138 @@
+# Privacy Classifier
+
+Local-first document PII discovery and candidate regulatory classification.
+
+- Default model backend: **OpenAI Privacy Filter** (`openai/privacy-filter`, Apache 2.0, self-hosted — no OpenAI API key, no paid service)
+- Alternative backend: **GLiNER2 PII** (`fastino/gliner2-privacy-filter-PII-multi`, Apache 2.0)
+- Switchable by environment variables — extraction, OCR, policy rules, API, and CLI do not change
+- Deterministic rule recognizers stay active alongside either model
+
+This is a discovery aid, not a compliance certification, anonymization service,
+or safe-to-share guarantee. Raw detected values are never included in results.
+
+## Layout
+
+```
+src/pii_app/
+  schema.py      data contracts (segments, detections, findings, results)
+  extract.py     TXT / PDF / DOCX / image extraction + OCR fallback
+  detect.py      rule detector + OpenAI Privacy Filter + GLiNER2 adapters
+  settings.py    environment-based configuration
+  providers.py   provider factory (the single model-selection point)
+  policy.py      entity -> candidate GDPR/CCPA mappings + internal labels
+  pipeline.py    orchestration, span validation, provenance
+  api.py         authenticated local REST API (FastAPI)
+  cli.py         command-line scanner
+tests/
+  test_pipeline.py            unit/regression tests (no model needed)
+  test_model_integration.py   real-checkpoint tests (run after provisioning)
+```
+
+## Install
+
+Python 3.11–3.12.
+
+```bash
+python3.12 -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
+
+python -m pip install --upgrade pip
+python -m pip install -e ".[dev]"          # rules-only mode (no model)
+python -m pip install -e ".[dev,opf]"      # + OpenAI Privacy Filter (default)
+python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 (alternative)
+
+pytest
+ruff check .
+```
+
+OCR requires the system Tesseract binary. Debian/Ubuntu:
+
+```bash
+sudo apt-get install tesseract-ocr tesseract-ocr-eng
+```
+
+## Provision the model (once, offline from scanning)
+
+Download the checkpoint into `models/` (git-ignored). Pin an exact revision —
+do not track a moving `main` branch.
+
+```bash
+# OpenAI Privacy Filter (default)
+huggingface-cli download openai/privacy-filter \
+  --local-dir models/openai-privacy-filter
+
+# GLiNER2 (alternative)
+huggingface-cli download fastino/gliner2-privacy-filter-PII-multi \
+  --local-dir models/gliner2-pii
+```
+
+Record the revision hash you downloaded in `models/MODELS.md` (create it).
+
+## Run
+
+### CLI
+
+```bash
+# Rules-only development mode (explicit, never a silent fallback)
+PII_NER_PROVIDER=none privacy-scan example.txt --no-ocr
+
+# With the default model (offline, local assets only)
+export PII_NER_PROVIDER=openai_privacy_filter
+export PII_MODEL_PATH="$PWD/models/openai-privacy-filter"
+export HF_HUB_OFFLINE=1
+export TRANSFORMERS_OFFLINE=1
+privacy-scan example.txt --no-ocr
+```
+
+### API
+
+```bash
+export PII_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+export PII_NER_PROVIDER=openai_privacy_filter
+export PII_MODEL_PATH="$PWD/models/openai-privacy-filter"
+
+uvicorn pii_app.api:app --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+Interactive docs: http://127.0.0.1:8000/docs
+
+```bash
+curl -X POST http://127.0.0.1:8000/v1/scans \
+  -H "X-API-Key: YOUR_API_KEY" \
+  -F "file=@example.txt"
+```
+
+## Switching model providers
+
+| Variable | Values |
+|---|---|
+| `PII_NER_PROVIDER` | `openai_privacy_filter` (default), `gliner2`, `none` |
+| `PII_MODEL_PATH` | Absolute path to the local model directory (required unless `none`) |
+| `PII_MODEL_REVISION` | Pinned checkpoint revision (documentation/provenance) |
+| `PII_DEVICE` | `cpu` (default) or `cuda` |
+| `PII_OCR` | `on` (default) / `off` |
+| `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
+| `PII_OCR_LANG` | Tesseract language, default `eng` |
+
+Switching is a restart, not a code change:
+
+```bash
+# Switch to GLiNER2 later
+export PII_NER_PROVIDER=gliner2
+export PII_MODEL_PATH="$PWD/models/gliner2-pii"
+# restart the API / rerun the CLI
+```
+
+Switchable does not mean equivalent accuracy or coverage. Run the same
+evaluation suite (planned; see HANDOVER.md backlog) before promoting a
+different provider.
+
+## Security boundaries
+
+- Local/private deployment only; this API is not internet-safe.
+- Multipart parsing can occur before endpoint authentication and size checks;
+  production must enforce auth and body limits at an ingress layer.
+- A thread is not a parser sandbox; untrusted production files belong in
+  isolated, resource-limited workers.
+- Never commit `models/`, uploads, scan outputs, or real documents.
+- See `CLAUDE.md` for the full rule set applied to development.

@@ -1,0 +1,91 @@
+"""Integration tests against the REAL downloaded model checkpoint.
+
+These tests are SKIPPED until the model is downloaded locally, because they
+must never trigger a network download from inside a scan. Run them after
+provisioning the model (see README.md).
+
+    PII_MODEL_PATH=/abs/path/models/openai-privacy-filter \
+    PII_NER_PROVIDER=openai_privacy_filter \
+    pytest tests/test_model_integration.py
+
+The goal: validate the adapter's span contract against the exact checkpoint
+revision you pinned. If the checkpoint's output format differs from what the
+adapter expects, the adapter must fail loudly (ScanError) — spans must never
+be guessed or reconstructed with text.find().
+"""
+
+import os
+
+import pytest
+
+pytestmark = pytest.mark.skipif(
+    not os.getenv("PII_MODEL_PATH") or not os.path.isdir(os.getenv("PII_MODEL_PATH", "")),
+    reason="model not provisioned locally; see README.md",
+)
+
+
+def _pipeline():
+    from pii_app.detect import OpenAIPrivacyDetector
+    from pii_app.pipeline import Pipeline
+
+    return Pipeline(model_detector=OpenAIPrivacyDetector(os.environ["PII_MODEL_PATH"]))
+
+
+def test_model_loads_and_detects_email():
+    pipeline = _pipeline()
+    result = pipeline.scan(
+        b"Contact alex.smith@example.com for details.",
+        "example.txt",
+        ocr=False,
+    )
+
+    emails = [f for f in result.findings if f.entity == "EMAIL"]
+    assert emails, "expected at least one EMAIL finding"
+    assert result.detection_mode == "rules_plus_model"
+
+
+def test_model_spans_are_exact_and_repeatable():
+    from pii_app.schema import Anchor, Segment
+
+    pipeline = _pipeline()
+    text = "Reach out to alex.smith@example.com or alex.smith@example.com."
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
+
+    detector = pipeline.detectors[1]
+    spans = [
+        (d.start, d.end)
+        for d in detector.detect(segment)
+        if d.entity == "EMAIL"
+    ]
+
+    assert len(spans) >= 2
+    assert spans[0] != spans[1]
+    for start, end in spans:
+        assert text[start:end] == "alex.smith@example.com"
+
+
+def test_model_detection_fails_explicitly_on_bad_output():
+    """A broken model output contract must raise, not produce zero findings."""
+    from pii_app.schema import Detection, ScanError, Segment
+
+    pipeline = _pipeline()
+    detector = pipeline.detectors[1]
+    original = detector.detect
+
+    def broken(segment: Segment):
+        return [
+            Detection(
+                segment_id=segment.id,
+                start=len(segment.text) + 5,  # out of range on purpose
+                end=len(segment.text) + 10,
+                entity="EMAIL",
+                detector=detector.name,
+            )
+        ]
+
+    detector.detect = broken
+    try:
+        with pytest.raises(ScanError, match="invalid_detector_span"):
+            pipeline.scan(b"hello world", "example.txt", ocr=False)
+    finally:
+        detector.detect = original
