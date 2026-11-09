@@ -45,6 +45,14 @@ pytest
 ruff check .
 ```
 
+Reproducible install from the committed lockfile (`uv.lock`, exact versions + hashes):
+
+```bash
+uv sync --locked --extra dev                 # rules-only mode (no model)
+uv sync --locked --extra dev --extra opf     # + OpenAI Privacy Filter
+uv lock                                      # after changing pyproject.toml dependencies
+```
+
 OCR requires the system Tesseract binary. Debian/Ubuntu:
 
 ```bash
