@@ -64,6 +64,43 @@ def test_model_spans_are_exact_and_repeatable():
         assert text[start:end] == "alex.smith@example.com"
 
 
+def _model_email_values(text: str) -> list[str]:
+    from pii_app.schema import Anchor, Segment
+
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
+    return [
+        text[d.start:d.end]
+        for d in _pipeline().detectors[1].detect(segment)
+        if d.entity == "EMAIL"
+    ]
+
+
+def test_model_offsets_are_code_points_after_non_ascii_text():
+    # Accents, astral-plane emoji and CJK precede each email.
+    text = "Zoë 😀 日本語 — reach alex.smith@example.com or 👍 alex.smith@example.com."
+
+    values = _model_email_values(text)
+
+    assert values == ["alex.smith@example.com", "alex.smith@example.com"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known decoding defect: per-token argmax tags the ' 👍' token right after "
+        "an email as E-private_email, so the span absorbs it. Offsets are correct; "
+        "the label is wrong. Expected to be fixed by OPF's native constrained "
+        "decoding. Remove this marker when it passes."
+    ),
+)
+def test_model_span_excludes_emoji_directly_after_email():
+    text = "Zoë 😀 日本語 — reach alex.smith@example.com 👍 or alex.smith@example.com."
+
+    values = _model_email_values(text)
+
+    assert values == ["alex.smith@example.com", "alex.smith@example.com"]
+
+
 def test_model_detection_fails_explicitly_on_bad_output():
     """A broken model output contract must raise, not produce zero findings."""
     from pii_app.schema import Detection, ScanError, Segment

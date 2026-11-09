@@ -36,6 +36,17 @@ def test_repeated_values_keep_distinct_offsets():
     assert all(text[item.start:item.end] == "alex@example.com" for item in results)
 
 
+def test_offsets_are_code_points_with_non_ascii_text():
+    # Accents, an astral-plane emoji, CJK and a UTF-8 BOM precede the values;
+    # offsets must index the decoded str, not UTF-8 bytes or UTF-16 units.
+    text = "Zoë 😀 Ünal — 日本語 mail alex@example.com, tel 555-123-4567. 👍 alex@example.com"
+    result = Pipeline().scan(("﻿" + text).encode("utf-8"), "example.txt", ocr=False)
+
+    values = sorted(text[f.start:f.end] for f in result.findings)
+
+    assert values == ["555-123-4567", "alex@example.com", "alex@example.com"]
+
+
 def test_raw_values_are_not_returned():
     result = Pipeline().scan(
         b"Email alex@example.com. SSN 123-45-6789.",
