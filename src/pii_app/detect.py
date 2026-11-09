@@ -11,6 +11,8 @@ segment text. Never reconstruct spans with ``text.find()``.
 """
 
 import ipaddress
+import json
+import math
 import re
 from pathlib import Path
 from typing import Protocol
@@ -232,18 +234,129 @@ def _context_limit(tokenizer, config) -> int:
     return min(limits)
 
 
+# Constrained BIOES Viterbi decoding, following the rules of the official runtime
+# (openai/privacy-filter, opf/_core/decoding.py, Apache-2.0). Unlike that runtime,
+# every degenerate case raises instead of falling back to argmax or zero biases.
+VITERBI_CALIBRATION_FILE = "viterbi_calibration.json"
+VITERBI_BIAS_KEYS = (
+    "transition_bias_background_stay",
+    "transition_bias_background_to_start",
+    "transition_bias_inside_to_continue",
+    "transition_bias_inside_to_end",
+    "transition_bias_end_to_background",
+    "transition_bias_end_to_start",
+)
+_FORBIDDEN = -1e9
+
+
+def _load_viterbi_biases(path: Path) -> dict[str, float]:
+    """Read the default operating point's transition biases; fail if absent or malformed."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise ScanError("viterbi_calibration_missing") from None
+    except (OSError, ValueError):
+        raise ScanError("viterbi_calibration_invalid") from None
+
+    try:
+        biases = payload["operating_points"]["default"]["biases"]
+    except (KeyError, TypeError):
+        raise ScanError("viterbi_calibration_invalid") from None
+    if not isinstance(biases, dict) or set(biases) != set(VITERBI_BIAS_KEYS):
+        raise ScanError("viterbi_calibration_invalid")
+
+    resolved = {}
+    for key in VITERBI_BIAS_KEYS:
+        value = biases[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ScanError("viterbi_calibration_invalid")
+        if not math.isfinite(value):
+            raise ScanError("viterbi_calibration_invalid")
+        resolved[key] = float(value)
+    return resolved
+
+
+def _parse_bioes(label: str) -> tuple[str, str | None]:
+    """Split 'B-private_email' into ('B', 'private_email'); 'O' into ('O', None)."""
+    if label == "O":
+        return "O", None
+    if len(label) > 2 and label[0] in "BIES" and label[1] == "-":
+        return label[0], label[2:]
+    raise ScanError("model_label_space_unexpected")
+
+
+def _viterbi_tables(
+    labels: list[str], biases: dict[str, float]
+) -> tuple[list[float], list[float], list[list[float]]]:
+    """Build start, end and transition scores; forbidden moves get _FORBIDDEN."""
+    parsed = [_parse_bioes(label) for label in labels]
+    if ("O", None) not in parsed:
+        raise ScanError("model_label_space_unexpected")
+
+    start = [0.0 if tag in "OBS" else _FORBIDDEN for tag, _ in parsed]
+    end = [0.0 if tag in "OES" else _FORBIDDEN for tag, _ in parsed]
+    transitions = [[_FORBIDDEN] * len(parsed) for _ in parsed]
+
+    for i, (prev_tag, prev_span) in enumerate(parsed):
+        for j, (next_tag, next_span) in enumerate(parsed):
+            if prev_tag in "OES":
+                if next_tag == "O":
+                    key = (
+                        "transition_bias_background_stay"
+                        if prev_tag == "O"
+                        else "transition_bias_end_to_background"
+                    )
+                elif next_tag in "BS":
+                    key = (
+                        "transition_bias_background_to_start"
+                        if prev_tag == "O"
+                        else "transition_bias_end_to_start"
+                    )
+                else:
+                    continue
+            elif next_tag in "IE" and next_span == prev_span:  # prev is B or I
+                key = (
+                    "transition_bias_inside_to_continue"
+                    if next_tag == "I"
+                    else "transition_bias_inside_to_end"
+                )
+            else:
+                continue
+            transitions[i][j] = biases[key]
+
+    return start, end, transitions
+
+
+def _viterbi_decode(token_logprobs, start, end, transitions) -> list[int]:
+    """Best valid label path for a [seq_len, num_labels] log-prob tensor."""
+    scores = token_logprobs[0] + start
+    backpointers = []
+    for position in range(1, token_logprobs.shape[0]):
+        best, best_prev = (scores.unsqueeze(1) + transitions).max(dim=0)
+        scores = best + token_logprobs[position]
+        backpointers.append(best_prev)
+    scores = scores + end
+
+    best_score = scores.max()
+    if not bool(best_score.isfinite()) or float(best_score) <= _FORBIDDEN / 2:
+        raise ScanError("viterbi_no_valid_path")
+
+    path = [int(scores.argmax())]
+    for best_prev in reversed(backpointers):
+        path.append(int(best_prev[path[-1]]))
+    return path[::-1]
+
+
 class OpenAIPrivacyDetector:
     """Adapter for a locally downloaded openai/privacy-filter checkpoint.
 
     Loads the checkpoint from a local directory only (no network at scan
-    time). Uses standard token-classification inference with BIO span
-    decoding based on tokenizer offset mappings.
+    time). Per-token log-probabilities are decoded with constrained BIOES
+    Viterbi using the checkpoint's own viterbi_calibration.json, then mapped
+    to character spans through tokenizer offset mappings.
 
     IMPORTANT: validate this adapter against the exact checkpoint revision
-    you download (see tests/test_model_integration.py). The checkpoint's
-    native decoding is documented to use constrained sequence decoding; if
-    plain token-classification output differs from the model card's
-    reported behavior, adjust this adapter — never guess spans.
+    you download (see tests/test_model_integration.py) — never guess spans.
     """
 
     name = "openai_privacy_filter/local"
@@ -276,14 +389,22 @@ class OpenAIPrivacyDetector:
             id2label = dict(self.config.id2label or {})
             if not id2label:
                 raise ScanError("model_missing_label_mapping")
+            if set(id2label) != set(range(len(id2label))):
+                raise ScanError("model_label_space_unexpected")
             self.max_tokens = _context_limit(self.tokenizer, self.config)
+
+            import torch
+
+            self.labels = [str(id2label[index]) for index in range(len(id2label))]
+            biases = _load_viterbi_biases(directory / VITERBI_CALIBRATION_FILE)
+            self.viterbi = tuple(
+                torch.tensor(table, dtype=torch.float32)
+                for table in _viterbi_tables(self.labels, biases)
+            )
         except ScanError:
             raise
         except Exception as exc:
             raise ScanError("local_model_load_failed") from exc
-
-    def _label_for_id(self, index: int) -> str:
-        return str(self.config.id2label.get(index, "O"))
 
     def detect(self, segment: Segment) -> list[Detection]:
         text = segment.text
@@ -319,8 +440,11 @@ class OpenAIPrivacyDetector:
             with torch.inference_mode():
                 logits = self.model(**encoded).logits[0]
 
-            predictions = logits.argmax(dim=-1).tolist()
-            tags = [self._label_for_id(p) for p in predictions]
+            if logits.ndim != 2 or logits.shape[-1] != len(self.labels):
+                raise ScanError("model_output_contract_changed")
+            logprobs = torch.log_softmax(logits.float().cpu(), dim=-1)
+            predictions = _viterbi_decode(logprobs, *self.viterbi)
+            tags = [self.labels[p] for p in predictions]
 
             for entity, start, end in _decode_opf_spans(offsets, tags, window_text):
                 results.append(

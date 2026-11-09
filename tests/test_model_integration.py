@@ -75,6 +75,22 @@ def _model_email_values(text: str) -> list[str]:
     ]
 
 
+def test_model_viterbi_spans_cover_multiple_entity_types():
+    from pii_app.schema import Anchor, Segment
+
+    text = "Call Maria Garcia at 415-555-0199 on 2024-03-05 about invoice 88213."
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
+
+    found = {
+        (d.entity, text[d.start:d.end])
+        for d in _pipeline().detectors[1].detect(segment)
+    }
+
+    assert ("PERSON", "Maria Garcia") in found
+    assert ("PHONE", "415-555-0199") in found
+    assert ("PRIVATE_DATE", "2024-03-05") in found  # not mapped to DATE_OF_BIRTH
+
+
 def test_model_offsets_are_code_points_after_non_ascii_text():
     # Accents, astral-plane emoji and CJK precede each email.
     text = "Zoë 😀 日本語 — reach alex.smith@example.com or 👍 alex.smith@example.com."

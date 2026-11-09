@@ -1,13 +1,19 @@
+import json
 from types import SimpleNamespace
 
 import pytest
 
 from pii_app.detect import (
+    _FORBIDDEN,
+    VITERBI_BIAS_KEYS,
     OpenAIPrivacyDetector,
     RuleDetector,
     _context_limit,
     _decode_opf_spans,
+    _load_viterbi_biases,
     _opf_entity_from_tag,
+    _viterbi_decode,
+    _viterbi_tables,
 )
 from pii_app.pipeline import Pipeline
 from pii_app.policy import classify
@@ -320,3 +326,104 @@ def test_opf_window_over_context_limit_fails_instead_of_truncating():
 
     assert error.value.code == "model_input_exceeds_context"
     assert calls and all(call.get("truncation") is False for call in calls)
+
+
+# ---------------------------------------------------------------------------
+# OPF constrained Viterbi decoding: degenerate cases fail, never fall back
+# ---------------------------------------------------------------------------
+
+BIASES = {key: float(index + 1) for index, key in enumerate(VITERBI_BIAS_KEYS)}
+
+
+def _write_calibration(tmp_path, biases):
+    path = tmp_path / "viterbi_calibration.json"
+    path.write_text(json.dumps({"operating_points": {"default": {"biases": biases}}}))
+    return path
+
+
+def test_viterbi_calibration_loads_default_operating_point(tmp_path):
+    assert _load_viterbi_biases(_write_calibration(tmp_path, BIASES)) == BIASES
+
+
+def test_viterbi_calibration_missing_fails_explicitly(tmp_path):
+    with pytest.raises(ScanError) as error:
+        _load_viterbi_biases(tmp_path / "viterbi_calibration.json")
+    assert error.value.code == "viterbi_calibration_missing"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "not json",
+        json.dumps({"operating_points": {}}),
+        json.dumps({"operating_points": {"default": {"biases": {}}}}),
+        json.dumps({"operating_points": {"default": {"biases": {**BIASES, "extra": 0}}}}),
+        json.dumps({"operating_points": {"default": {"biases": {
+            **BIASES, VITERBI_BIAS_KEYS[0]: True}}}}),
+        json.dumps({"operating_points": {"default": {"biases": {
+            **BIASES, VITERBI_BIAS_KEYS[0]: "1.0"}}}}),
+        json.dumps({"operating_points": {"default": {"biases": {
+            **BIASES, VITERBI_BIAS_KEYS[0]: float("inf")}}}}),
+    ],
+)
+def test_viterbi_calibration_invalid_fails_explicitly(tmp_path, content):
+    path = tmp_path / "viterbi_calibration.json"
+    path.write_text(content)
+    with pytest.raises(ScanError) as error:
+        _load_viterbi_biases(path)
+    assert error.value.code == "viterbi_calibration_invalid"
+
+
+def test_viterbi_tables_enforce_bioes_and_apply_biases():
+    labels = ["O", "B-x", "I-x", "E-x", "S-x", "B-y", "I-y"]
+    o, bx, ix, ex, sx, by, iy = range(len(labels))
+    start, end, trans = _viterbi_tables(labels, BIASES)
+    b = BIASES
+
+    assert [start[i] == 0.0 for i in range(7)] == [True, True, False, False, True, True, False]
+    assert [end[i] == 0.0 for i in range(7)] == [True, False, False, True, True, False, False]
+
+    assert trans[o][o] == b["transition_bias_background_stay"]
+    assert trans[o][bx] == b["transition_bias_background_to_start"]
+    assert trans[o][sx] == b["transition_bias_background_to_start"]
+    assert trans[bx][ix] == b["transition_bias_inside_to_continue"]
+    assert trans[ix][ex] == b["transition_bias_inside_to_end"]
+    assert trans[ex][o] == b["transition_bias_end_to_background"]
+    assert trans[sx][by] == b["transition_bias_end_to_start"]
+
+    for prev, nxt in [(o, ix), (o, ex), (bx, o), (bx, iy), (ix, by), (ex, ix), (sx, ix)]:
+        assert trans[prev][nxt] == _FORBIDDEN, (labels[prev], labels[nxt])
+
+
+@pytest.mark.parametrize("labels", [["B-x", "E-x"], ["O", "X-x"], ["O", "B_x"]])
+def test_viterbi_tables_reject_unexpected_label_space(labels):
+    with pytest.raises(ScanError) as error:
+        _viterbi_tables(labels, BIASES)
+    assert error.value.code == "model_label_space_unexpected"
+
+
+def _zero_bias_tables(labels):
+    torch = pytest.importorskip("torch")
+    biases = {key: 0.0 for key in VITERBI_BIAS_KEYS}
+    return torch, [torch.tensor(t) for t in _viterbi_tables(labels, biases)]
+
+
+def test_viterbi_decode_replaces_invalid_argmax_path():
+    labels = ["O", "B-x", "I-x", "E-x"]
+    torch, tables = _zero_bias_tables(labels)
+    logprobs = torch.full((3, 4), -20.0)
+    logprobs[0, 0], logprobs[0, 1] = -0.1, -3.0  # O best, B-x possible
+    logprobs[1, 2], logprobs[1, 0] = -0.1, -1.0  # I-x best: invalid after O
+    logprobs[2, 0], logprobs[2, 3] = -0.1, -2.0  # O best, E-x possible
+
+    assert logprobs.argmax(dim=-1).tolist() == [0, 2, 0]  # O, I-x, O: not valid BIOES
+    # O,O,O scores -1.2; B,I,E scores -5.1.
+    assert _viterbi_decode(logprobs, *tables) == [0, 0, 0]
+
+
+def test_viterbi_decode_no_valid_path_fails_explicitly():
+    torch, tables = _zero_bias_tables(["O", "B-x", "E-x"])
+    logprobs = torch.full((2, 3), float("nan"))
+    with pytest.raises(ScanError) as error:
+        _viterbi_decode(logprobs, *tables)
+    assert error.value.code == "viterbi_no_valid_path"

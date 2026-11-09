@@ -76,6 +76,11 @@ huggingface-cli download fastino/gliner2-privacy-filter-PII-multi \
 
 Record the revision hash you downloaded in `models/MODELS.md` (create it).
 
+The OPF adapter needs `config.json`, `model.safetensors`, the tokenizer files and
+`viterbi_calibration.json` from the top level of the repo; it fails to load
+without the calibration file. `onnx/` and `original/` are not used and can be
+skipped (`--exclude "onnx/*" "original/*"`).
+
 ## Run
 
 ### CLI
