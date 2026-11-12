@@ -137,7 +137,7 @@ def test_default_provider_is_openai_privacy_filter(monkeypatch):
 
     assert load_settings().provider == "openai_privacy_filter"
     assert settings_module.PROVIDERS == {
-        "openai_privacy_filter", "gliner2", "none"
+        "openai_privacy_filter", "gliner2", "openai_privacy_filter+gliner2", "none"
     }
 
 

@@ -5,8 +5,10 @@ Local-first document PII discovery and candidate regulatory classification.
 This is not a compliance certification or anonymization service.
 
 ## Current architecture
-- extract.py: bytes -> canonical document segments (TXT/PDF/DOCX/images + OCR)
+- extract.py: bytes -> canonical document segments (TXT/PDF/DOCX/CSV/XLSX/images + OCR)
 - detect.py: rule detector + model adapters (OpenAIPrivacyDetector default, GLiNER2Detector alternative)
+- identifiers.py: country ID rules (format + checksum + nearby label)
+- sensitive.py: special/sensitive-category keyword detector
 - settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, ...)
 - providers.py: provider factory — the single model-selection point
 - policy.py: entity -> candidate mappings and internal labels

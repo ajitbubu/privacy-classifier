@@ -5,7 +5,8 @@ Local-first document PII discovery and candidate regulatory classification.
 - Default model backend: **OpenAI Privacy Filter** (`openai/privacy-filter`, Apache 2.0, self-hosted — no OpenAI API key, no paid service)
 - Alternative backend: **GLiNER2 PII** (`fastino/gliner2-privacy-filter-PII-multi`, Apache 2.0)
 - Switchable by environment variables — extraction, OCR, policy rules, API, and CLI do not change
-- Deterministic rule recognizers stay active alongside either model
+- Both models together: `PII_NER_PROVIDER=openai_privacy_filter+gliner2`
+- Deterministic rule recognizers and a sensitive-category keyword detector stay active alongside any model
 
 This is a discovery aid, not a compliance certification, anonymization service,
 or safe-to-share guarantee. Raw detected values are never included in results.
@@ -15,16 +16,19 @@ or safe-to-share guarantee. Raw detected values are never included in results.
 ```
 src/pii_app/
   schema.py      data contracts (segments, detections, findings, results)
-  extract.py     TXT / PDF / DOCX / image extraction + OCR fallback
+  extract.py     TXT / PDF / DOCX / CSV / XLSX / image extraction + OCR fallback
   detect.py      rule detector + OpenAI Privacy Filter + GLiNER2 adapters
+  identifiers.py country ID rules (format + checksum + nearby label)
+  sensitive.py   special/sensitive-category keyword detector
   settings.py    environment-based configuration
   providers.py   provider factory (the single model-selection point)
-  policy.py      entity -> candidate GDPR/CCPA mappings + internal labels
+  policy.py      entity -> candidate multi-jurisdiction mappings + internal labels
   pipeline.py    orchestration, span validation, provenance
   api.py         authenticated local REST API (FastAPI)
   cli.py         command-line scanner
 tests/
   test_pipeline.py            unit/regression tests (no model needed)
+  test_coverage.py            ID, keyword, GLiNER2-label and policy tests
   test_model_integration.py   real-checkpoint tests (run after provisioning)
 ```
 
@@ -119,8 +123,10 @@ curl -X POST http://127.0.0.1:8000/v1/scans \
 
 | Variable | Values |
 |---|---|
-| `PII_NER_PROVIDER` | `openai_privacy_filter` (default), `gliner2`, `none` |
-| `PII_MODEL_PATH` | Absolute path to the local model directory (required unless `none`) |
+| `PII_NER_PROVIDER` | `openai_privacy_filter` (default), `gliner2`, `openai_privacy_filter+gliner2`, `none` |
+| `PII_MODEL_PATH` | Absolute path to the local model directory (required for a single model) |
+| `PII_OPF_MODEL_PATH`, `PII_GLINER2_MODEL_PATH` | Model directories for the combined provider (both required) |
+| `PII_OPF_MODEL_REVISION`, `PII_GLINER2_MODEL_REVISION` | Pinned revisions for the combined provider; recorded as `<opf>+<gliner2>@<rev>+<rev>` |
 | `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). Not verified against the files on disk. |
 | `PII_DEVICE` | `cpu` (default) or `cuda` |
 | `PII_OCR` | `on` (default) / `off` |

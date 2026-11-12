@@ -2,8 +2,9 @@ from uuid import uuid4
 
 from .detect import Detector, RuleDetector
 from .extract import extract
-from .policy import POLICY_VERSION, classify
+from .policy import POLICY_VERSION, classify, document_notes
 from .schema import Finding, ScanError, ScanResult
+from .sensitive import SensitiveTermDetector
 
 
 class Pipeline:
@@ -18,7 +19,7 @@ class Pipeline:
         model_detector: Detector | None = None,
         model_revision: str | None = None,
     ):
-        self.detectors: list[Detector] = [RuleDetector()]
+        self.detectors: list[Detector] = [RuleDetector(), SensitiveTermDetector()]
         self.model_reference = None
 
         if model_detector is not None:
@@ -56,6 +57,14 @@ class Pipeline:
                     ):
                         raise ScanError("invalid_detector_span")
 
+                    # A span entirely inside a column header is reported once,
+                    # from the header row, not again on every data row.
+                    if any(
+                        start <= detection.start and detection.end <= end
+                        for start, end in segment.label_spans
+                    ):
+                        continue
+
                     key = (
                         detection.segment_id,
                         detection.start,
@@ -85,12 +94,14 @@ class Pipeline:
         notes = [
             *document.warnings,
             "Coverage is incomplete; zero findings does not mean no personal data.",
-            "No comprehensive special-category, handwriting, biometric, or "
-            "global identifier detection is implemented.",
+            "Special-category detection is keyword-based (plus GLiNER2 labels when "
+            "configured) and not comprehensive. Handwriting, faces and other images, "
+            "and many national identifiers are not detected.",
+            *document_notes({item.entity for item in findings}),
             "Locations are page/structure and text offsets, not visual redaction boxes.",
         ]
 
-        mode = "rules_plus_model" if len(self.detectors) > 1 else "rules_only"
+        mode = "rules_plus_model" if self.model_reference else "rules_only"
         if mode == "rules_only":
             notes.append(
                 "Rules-only mode: names, free-form addresses, and contextual PII "

@@ -20,6 +20,9 @@ class Segment(BaseModel):
     text: str
     method: str
     anchor: Anchor
+    # Spans of extractor-added context (spreadsheet column headers written as
+    # "Header: value"). They help detectors but are not findings themselves.
+    label_spans: list[tuple[int, int]] = Field(default_factory=list)
 
 
 class Document(BaseModel):
@@ -50,6 +53,8 @@ class RegulatoryMapping(BaseModel):
     status: str = "candidate_requires_context"
     reason: str
     citation_url: str
+    # False when the URL could not be confirmed to load the official text.
+    citation_verified: bool = True
 
 
 class Finding(Detection):

@@ -14,9 +14,11 @@ import ipaddress
 import json
 import math
 import re
+from datetime import date
 from pathlib import Path
 from typing import Protocol
 
+from .identifiers import ID_RULES, label_before, us_dl_states
 from .schema import Detection, ScanError, Segment
 
 
@@ -45,14 +47,140 @@ def luhn(value: str) -> bool:
     return total % 10 == 0
 
 
+_MONTH = (
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+)
+_DATE = (
+    rf"\d{{4}}-\d{{2}}-\d{{2}}|\d{{1,2}}[/.-]\d{{1,2}}[/.-]\d{{4}}"
+    rf"|{_MONTH}\.? \d{{1,2}},? \d{{4}}|\d{{1,2}} {_MONTH}\.?,? \d{{4}}"
+)
+
+# Between a label and its value: "passport number: X", "username is X", "MRN-X".
+_SEP = r"(?:\s+(?:number|identifier|num|no\.?|id|code)\b)?(?:\s+is\b)?[\s:#=-]*"
+_TOKEN = r"[A-Za-z0-9](?:[A-Za-z0-9-]{1,30}[A-Za-z0-9])"
+
+# Identifiers with no fixed format, found only by the label in front of them.
+# Order matters: an earlier rule claims its span ("bank account" before the
+# bare "account"). Tokens must contain a digit (usernames: a digit or . _ @ -).
+LABELED_IDS = [
+    (r"passport", "PASSPORT", _TOKEN),
+    (r"driver'?s?\s+licen[cs]e|driving\s+licen[cs]e", "DRIVERS_LICENSE", _TOKEN),
+    (r"work\s+permit|employment\s+pass", "WORK_PERMIT_NUMBER", _TOKEN),
+    (r"birth\s+certificate", "BIRTH_CERTIFICATE_NUMBER", _TOKEN),
+    (r"national\s+id(?:entity)?(?:\s+card)?|identity\s+card|id\s+card",
+     "GOVERNMENT_ID", _TOKEN),
+    (r"medical\s+record|health\s+record|patient\s+(?:record|id)|MRN",
+     "MEDICAL_RECORD_NUMBER", _TOKEN),
+    (r"health\s+insurance|HIN|insurance\s+(?:claim|policy|member)|health\s+plan"
+     r"|policy\s+(?:number|no)|member\s+id", "INSURANCE_ID", _TOKEN),
+    (r"vehicle\s+registration|licen[cs]e\s+plate|number\s+plate|VIN",
+     "VEHICLE_ID", _TOKEN),
+    (r"employee|staff\s+id", "EMPLOYEE_ID", _TOKEN),
+    (r"bank\s+account", "BANK_ACCOUNT", _TOKEN),
+    (r"tax\s+(?:id|number)|TIN|EIN|ITIN", "TAX_ID", _TOKEN),
+    (r"patient\s+account|PAC", "PATIENT_ACCOUNT_NUMBER", _TOKEN),
+    (r"(?:customer|client|user)\s+id|account", "ACCOUNT_IDENTIFIER", _TOKEN),
+    (r"(?:cookie|device|advertising|session)\s+id|IDFA|GAID|RFID(?:\s+tag)?|EPC",
+     "ONLINE_IDENTIFIER", _TOKEN),
+    (r"user\s*name", "USERNAME", r"[A-Za-z0-9][A-Za-z0-9._@-]{1,62}[A-Za-z0-9]"),
+    (r"post\s*code|postal\s+code|zip(?:\s+code)?|pin\s*code", "POSTAL_CODE",
+     r"[A-Z]{1,2}\d[A-Z\d]? ?\d[A-Z]{2}|\d{5}(?:-\d{4})?|[A-Z]\d[A-Z] ?\d[A-Z]\d|\d{6}"),
+]
+
+_EXPIRY_LABEL = r"\b(?:exp(?:iry|iration|ires)?|valid\s+(?:thru|through|until))\b"
+_GEO_LABEL = r"\b(?:gps|geo\w*|location|coordinates?|lat(?:itude)?|lon(?:gitude)?)\b"
+_PHONE_LABEL = r"\b(?:phone|mobile|mob|cell|tel(?:ephone)?|contact|ph|whatsapp)\b"
+# Not preceded by another digit group: "+91 98765 43210" is already an
+# international number, and "1234 98765 43210" is not an Indian mobile.
+_IN_PHONE_START = r"(?<![\w+.-])(?<!\d[ -])"
+
+# Event dates found only by their label. Bare "DOA"/"DOD" are not used: they
+# also mean "dead on arrival" and "date of death".
+_EVENT_DATES = [
+    ("DATE_OF_ADMISSION", r"date\s+of\s+admission|admission\s+date|admitted(?:\s+on)?"),
+    ("DATE_OF_DISCHARGE", r"date\s+of\s+discharge|discharge\s+date|discharged(?:\s+on)?"),
+]
+_MASK_LABEL = r"\b(?:subnet(?:\s+mask)?|net\s?mask|mask)\b"
+_EVENT_DATE_HEADERS = [("DATE_OF_ADMISSION", "DOA"), ("DATE_OF_DISCHARGE", "DOD")]
+# Words that make a bare "account number" a bank account.
+_BANK_CONTEXT = r"\b(?:bank|IFSC|routing|sort\s+code|SWIFT|BIC)\b"
+# Form fields such as "First name: Priya". A ":" / "=" / "-" or "is" must
+# follow the label, and the value must start with a capital letter.
+_NAME_FIELDS = [
+    ("FIRST_NAME", r"first\s+name|given\s+name|forename"),
+    ("MIDDLE_NAME", r"middle\s+name"),
+    ("LAST_NAME", r"last\s+name|family\s+name|surname"),
+]
+_NAME_VALUE = r"[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ'’-]{1,39}"
+_ALIAS_LABEL = r"alias|a\.k\.a\.?|aka|also\s+known\s+as|nick\s?name"
+# Answers to account-recovery questions are credentials (CCPA 1798.140(ae)(1)(B)).
+_SECURITY_ANSWER_LABEL = (
+    r"mother'?s\s+maiden\s+name|security\s+(?:question\s+)?answer|secret\s+answer"
+    r"|memorable\s+(?:word|answer)"
+)
+_MONTH_NUMBERS = {
+    name: number for number, name in enumerate(
+        ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"],
+        start=1,
+    )
+}
+_DL_LABEL = r"driv(?:er'?s?|ing)\s+licen[cs]e|\bDL\b"
+
+_MARITAL_VALUES = (
+    r"single|married|unmarried|never\s+married|divorced|widow(?:ed|er)?|separated"
+    r"|engaged|domestic\s+partner(?:ship)?|civil\s+partnership"
+)
+
+# Format-only detections that a label-confirmed identifier overrides, e.g.
+# "NHS number 943 476 5919" is not a North American phone number.
+_OVERRIDABLE = {"PHONE", "PAYMENT_CARD"}
+
+
+def _overlaps(span: tuple[int, int], spans: list[tuple[int, int]]) -> bool:
+    return any(start < span[1] and span[0] < end for start, end in spans)
+
+
+def dob_ages(value: str, today: date) -> list[int]:
+    """Ages implied by a date of birth on ``today``. Numeric dates are read both
+    day-first and month-first, so the result lists every valid reading."""
+    readings: list[tuple[int, int, int]] = []
+    if match := re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", value):
+        readings.append((int(match[1]), int(match[2]), int(match[3])))
+    elif match := re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", value):
+        first, second, year = int(match[1]), int(match[2]), int(match[3])
+        readings += [(year, second, first), (year, first, second)]
+    else:
+        month = re.search(rf"(?i){_MONTH}", value)
+        year = re.search(r"\d{4}", value)
+        day = re.search(r"(?<!\d)\d{1,2}(?!\d)", value)
+        if month and year and day:
+            readings.append((int(year[0]), _MONTH_NUMBERS[month[0][:3].lower()], int(day[0])))
+
+    ages = []
+    for year, month_number, day_number in readings:
+        try:
+            born = date(year, month_number, day_number)
+        except ValueError:
+            continue
+        if born <= today:
+            ages.append(today.year - year - ((today.month, today.day) < (month_number, day_number)))
+    return ages
+
+
 class RuleDetector:
-    name = "rules/0.1.0"
+    name = "rules/0.3.0"
+
+    def __init__(self, today: date | None = None):
+        self.today = today  # fixed date for tests; defaults to the scan date
 
     def detect(self, segment: Segment) -> list[Detection]:
         text = segment.text
+        today = self.today or date.today()
         results: list[Detection] = []
+        claimed: list[tuple[int, int]] = []  # label-confirmed identifier spans
 
-        def add(match, entity: str, validation: str, group: int = 0):
+        def add(match, entity: str, validation: str, group: int | str = 0):
             start, end = match.span(group)
             results.append(
                 Detection(
@@ -85,6 +213,29 @@ class RuleDetector:
             for match in re.finditer(pattern, text):
                 add(match, entity, validation)
 
+        for match in re.finditer(
+            r"(?<![\w+])\+(?!1[ .(-]|1\d{10}(?!\d))\d{1,3}(?:[ .-]?\(?\d{1,5}\)?){2,5}"
+            r"(?![\w-])",
+            text,
+        ):
+            if 8 <= sum(char.isdigit() for char in match.group()) <= 15:
+                add(match, "PHONE", "international_format_candidate")
+
+        for match in re.finditer(
+            rf"{_IN_PHONE_START}0?[6-9]\d{{4}}[ -]\d{{5}}(?![\w-])", text
+        ):
+            add(match, "PHONE", "india_mobile_format_candidate")
+
+        for match in re.finditer(rf"{_IN_PHONE_START}0?[6-9]\d{{9}}(?![\w-])", text):
+            if label_before(text, match.start(), _PHONE_LABEL, window=25):
+                add(match, "PHONE", "india_mobile_format_and_label")
+
+        for match in re.finditer(
+            rf"{_IN_PHONE_START}0\d{{2,4}}[ -]\d{{3,4}}[ -]?\d{{4}}(?![\w-])", text
+        ):
+            if sum(char.isdigit() for char in match.group()) == 11:
+                add(match, "PHONE", "india_landline_format_candidate")
+
         for match in re.finditer(r"(?<!\d)[0-9]{3}-[0-9]{2}-[0-9]{4}(?!\d)", text):
             area, group, serial = match.group().split("-")
             plausible = (
@@ -102,11 +253,93 @@ class RuleDetector:
             )
 
         for match in re.finditer(
-            r"(?i)\b(?:DOB|date\s+of\s+birth)\s*[:=]\s*"
-            r"([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4})\b",
+            r"(?i)\b(?:DOB|D\.O\.B\.?|date\s+of\s+birth|birth\s*date|born(?:\s+on)?)"
+            rf"\s*(?:is\s+|[:=]\s*)?({_DATE})(?!\d)",
             text,
         ):
             add(match, "DATE_OF_BIRTH", "context_and_format_only", group=1)
+            ages = dob_ages(match.group(1), today)
+            if ages and max(ages) < 18:
+                add(match, "CHILD_AGE", "date_of_birth_under_18", group=1)
+
+        for pattern in (
+            r"(?i)\bage[d]?\s*(?:is\s+|[:=]\s*)?(\d{1,3})(?![\d.%])"
+            r"(?!\s*(?:%|percent|days?|weeks?|months?|hours?|minutes?)\b)",
+            r"(?i)\b(\d{1,3})[- ](?:years?|yrs?)[- ]old\b",
+        ):
+            for match in re.finditer(pattern, text):
+                age = int(match.group(1))
+                if age <= 120:
+                    if age < 18:
+                        add(match, "CHILD_AGE", "age_value_under_18", group=1)
+                    else:
+                        add(match, "AGE", "age_value", group=1)
+
+        for match in re.finditer(r"(?i)\b(\d{1,2})[- ]months?[- ]old\b", text):
+            add(match, "CHILD_AGE", "age_value_under_18", group=1)
+
+        for match in re.finditer(
+            rf"(?<![A-Za-z])(?i:{_ALIAS_LABEL})(?![A-Za-z])\s*(?:[:=-]\s*|(?i:is)\s+)?"
+            rf"({_NAME_VALUE}(?: {_NAME_VALUE})?)(?![\w'’-])",
+            text,
+        ):
+            add(match, "ALIAS", "label_and_capitalized_token", group=1)
+
+        for match in re.finditer(
+            rf"(?i)\b(?:{_SECURITY_ANSWER_LABEL})\s*[:=]\s*([^\s,;](?:[^\n,;]{{0,38}}[^\s,;])?)",
+            text,
+        ):
+            add(match, "SECRET", "security_question_answer", group=1)
+
+        # An email header block (From ... Subject) marks message contents.
+        for match in re.finditer(
+            r"(?im)(?:^(?:From|To|Cc|Bcc|Date|Sent|Subject)[ \t]*:[^\n]*(?:\n|\Z)){3,}", text
+        ):
+            block = match.group()
+            if re.search(r"(?im)^From[ \t]*:", block) and re.search(r"(?im)^Subject[ \t]*:", block):
+                results.append(Detection(
+                    segment_id=segment.id, start=match.start(),
+                    end=match.start() + len(block.rstrip("\r\n")),
+                    entity="COMMUNICATION_CONTENT", detector=self.name,
+                    validation="email_header_block",
+                ))
+
+        for entity, label in _NAME_FIELDS:
+            for match in re.finditer(
+                rf"(?<![A-Za-z])(?i:{label})(?![A-Za-z])\s*(?:(?i:is)\s+|[:=-]\s*)"
+                rf"({_NAME_VALUE})(?![\w'’-])",
+                text,
+            ):
+                add(match, entity, "label_and_capitalized_token", group=1)
+
+        for match in re.finditer(
+            r"(?i)\b(?:(?:PSC|CMR|UNIT)\s+\d{1,5},?\s+BOX\s+\d{1,5},?\s+)?"
+            r"(?:APO|FPO|DPO)\s+(?:AA|AE|AP)\s+\d{5}(?:-\d{4})?(?!\d)",
+            text,
+        ):
+            add(match, "ADDRESS", "us_military_address_format")
+
+        for entity, label in _EVENT_DATES:
+            for match in re.finditer(
+                rf"(?i)\b(?:{label})\s*(?:is\s+|[:=]\s*)?({_DATE})(?!\d)", text
+            ):
+                add(match, entity, "context_and_format_only", group=1)
+
+        # "DOA"/"DOD" are ambiguous in prose (dead on arrival, date of death),
+        # so they count only as a spreadsheet column header.
+        for entity, abbreviation in _EVENT_DATE_HEADERS:
+            for match in re.finditer(
+                rf"(?i)\b{abbreviation}\s*:\s*({_DATE})(?!\d)", text
+            ):
+                if any(start <= match.start() < end for start, end in segment.label_spans):
+                    add(match, entity, "column_header_and_format_only", group=1)
+
+        for match in re.finditer(
+            rf"(?i)\b(?:marital|civil)\s+status\s*(?:is\s+|[:=-]\s*)?"
+            rf"({_MARITAL_VALUES})\b",
+            text,
+        ):
+            add(match, "MARITAL_STATUS", "label_and_value_list", group=1)
 
         for match in re.finditer(
             r"(?<![0-9])(?:[0-9][ -]?){12,18}[0-9](?![0-9])", text
@@ -120,13 +353,69 @@ class RuleDetector:
                 add(match, "PAYMENT_CARD", "luhn_failed_review_possible_ocr")
 
         for match in re.finditer(
+            r"(?<![\w/])(?:0[1-9]|1[0-2]) ?/ ?(?:20\d{2}|\d{2})(?![\w/])", text
+        ):
+            if label_before(text, match.start(), _EXPIRY_LABEL, window=20):
+                add(match, "CARD_EXPIRY", "format_and_label_only")
+
+        for match in re.finditer(r"(?<![\w-])\d{3,4}(?![\w-])", text):
+            if label_before(text, match.start(), r"\b(?:CVV2?|CVC2?|CID|security code)\b",
+                            window=20):
+                add(match, "CARD_SECURITY_CODE", "format_and_label_only")
+
+        for match in re.finditer(
             r"(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![\w.])", text
         ):
             try:
-                ipaddress.ip_address(match.group())
+                address = ipaddress.IPv4Address(match.group())
             except ValueError:
                 continue
+            # A netmask is contiguous 1-bits then 0-bits (255.255.255.0).
+            host_bits = int(address) ^ 0xFFFFFFFF
+            if host_bits & (host_bits + 1) == 0:
+                prefix = 32 - host_bits.bit_length()
+                if label_before(text, match.start(), _MASK_LABEL, window=25):
+                    add(match, "SUBNET_MASK", "contiguous_netmask_and_label")
+                    continue
+                # 255.255.255.255 (broadcast) and 0.0.0.0 need the label.
+                if 8 <= prefix <= 31:
+                    add(match, "SUBNET_MASK", "contiguous_netmask_format")
+                    continue
             add(match, "IP_ADDRESS", "ipv4_format_valid")
+
+        for match in re.finditer(r"(?<![\w:.])[0-9A-Fa-f:]*:[0-9A-Fa-f:]*(?![\w:])", text):
+            value = match.group()
+            if value.count(":") < 2 or not re.search(r"[0-9A-Fa-f]", value):
+                continue
+            try:
+                ipaddress.IPv6Address(value)
+            except ValueError:
+                continue
+            add(match, "IP_ADDRESS", "ipv6_format_valid")
+
+        for match in re.finditer(
+            r"(?<![\w:-])[0-9A-Fa-f]{2}([:-])(?:[0-9A-Fa-f]{2}\1){4}[0-9A-Fa-f]{2}"
+            r"(?![\w:-])",
+            text,
+        ):
+            add(match, "ONLINE_IDENTIFIER", "mac_address_format")
+
+        # Cisco dot notation (001a.2b3c.4d5e). All-digit values such as
+        # "2023.1104.0001" also fit, so those need a "MAC" label.
+        for match in re.finditer(
+            r"(?<![\w.:-])[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}\.[0-9A-Fa-f]{4}(?![\w.])", text
+        ):
+            if re.search(r"[A-Fa-f]", match.group()) or label_before(
+                text, match.start(), r"\bMAC\b", window=30
+            ):
+                add(match, "ONLINE_IDENTIFIER", "mac_address_format")
+
+        for match in re.finditer(
+            r"(?<![\w.-])(-?\d{1,2}\.\d{4,}) ?, ?(-?\d{1,3}\.\d{4,})(?!\w|\.\d)", text
+        ):
+            in_range = abs(float(match.group(1))) <= 90 and abs(float(match.group(2))) <= 180
+            if in_range and label_before(text, match.start(), _GEO_LABEL, window=30):
+                add(match, "PRECISE_GEOLOCATION", "coordinates_four_plus_decimals_and_label")
 
         for match in re.finditer(
             r"(?i)\b(password|api[_ -]?key|access[_ -]?token)\s*[:=]\s*"
@@ -135,7 +424,73 @@ class RuleDetector:
         ):
             add(match, "SECRET", "credential_context_candidate", group=2)
 
-        return results
+        for rule in ID_RULES:
+            for match in re.finditer(rule.pattern, text):
+                labeled = label_before(text, match.start(), rule.label)
+                if rule.validate(match.group()) and (labeled or rule.standalone):
+                    validation = (
+                        "checksum_pass_not_issuance_verified"
+                        if rule.has_checksum
+                        else "structure_and_label_only"
+                    )
+                elif labeled:
+                    validation = "validation_failed_review_possible_placeholder_or_ocr"
+                else:
+                    continue
+                add(match, rule.entity, validation)
+                if labeled:
+                    claimed.append(match.span())
+
+        # US state licence formats, which may contain spaces ("S123 456 789 012")
+        # that the generic labelled-token rule below cannot capture. Take the
+        # longest run of upper-case groups that fits a known state format.
+        for match in re.finditer(
+            rf"(?i:{_DL_LABEL})(?i:{_SEP})(?P<value>[A-Z0-9*]+(?:[ -][A-Z0-9*]+)*)", text
+        ):
+            run_start = match.start("value")
+            ends = [m.end() for m in re.finditer(r"[A-Z0-9*]+", match.group("value"))]
+            for end in reversed(ends):
+                span = (run_start, run_start + end)
+                if _overlaps(span, claimed):
+                    break
+                if us_dl_states(text[span[0]:span[1]]):
+                    results.append(Detection(
+                        segment_id=segment.id, start=span[0], end=span[1],
+                        entity="DRIVERS_LICENSE", detector=self.name,
+                        validation="label_and_us_state_format",
+                    ))
+                    claimed.append(span)
+                    break
+
+        for label, entity, token in LABELED_IDS:
+            needs = r"[0-9._@-]" if entity == "USERNAME" else r"\d"
+            pattern = (
+                rf"(?i)(?<![A-Za-z])(?:{label})(?![A-Za-z]){_SEP}"
+                rf"(?P<value>(?=[\w.@-]*{needs}){token})(?![A-Za-z0-9])"
+            )
+            for match in re.finditer(pattern, text):
+                if _overlaps(match.span("value"), claimed):
+                    continue
+                if (
+                    entity == "ACCOUNT_IDENTIFIER"
+                    and match.group().lower().startswith("account")
+                    and re.search(
+                        _BANK_CONTEXT,
+                        text[max(0, match.start() - 60):match.end() + 60],
+                        re.IGNORECASE,
+                    )
+                ):
+                    add(match, "BANK_ACCOUNT", "label_and_token_with_bank_context",
+                        group="value")
+                else:
+                    add(match, entity, "label_and_token_only", group="value")
+                claimed.append(match.span("value"))
+
+        return [
+            item
+            for item in results
+            if item.entity not in _OVERRIDABLE or not _overlaps((item.start, item.end), claimed)
+        ]
 
 
 # ---------------------------------------------------------------------------
@@ -475,23 +830,79 @@ class OpenAIPrivacyDetector:
 # Apache 2.0, self-hosted.
 # ---------------------------------------------------------------------------
 
+# All 42 labels the model card lists, mapped to application entities. Broad
+# labels stay broad: account_number/account_id/sensitive_account_id are
+# ACCOUNT_IDENTIFIER (not bank account or SSN), and the dated labels are
+# PRIVATE_DATE (not DATE_OF_BIRTH).
 GLINER_LABELS = {
     "person": "PERSON",
     "full_name": "PERSON",
+    "first_name": "FIRST_NAME",
+    "middle_name": "MIDDLE_NAME",
+    "last_name": "LAST_NAME",
+    "date_of_birth": "DATE_OF_BIRTH",
     "email": "EMAIL",
     "phone_number": "PHONE",
-    "date_of_birth": "DATE_OF_BIRTH",
     "address": "ADDRESS",
+    "street_address": "ADDRESS",
+    "city": "LOCATION",
+    "state_or_region": "LOCATION",
+    "postal_code": "POSTAL_CODE",
+    "country": "LOCATION",
     "government_id": "GOVERNMENT_ID",
+    "national_id_number": "GOVERNMENT_ID",
     "passport_number": "PASSPORT",
     "drivers_license_number": "DRIVERS_LICENSE",
+    "license_number": "LICENSE_NUMBER",
+    "tax_id": "TAX_ID",
+    "tax_number": "TAX_ID",
     "bank_account": "BANK_ACCOUNT",
+    "account_number": "ACCOUNT_IDENTIFIER",
+    "routing_number": "ROUTING_NUMBER",
+    "iban": "BANK_ACCOUNT",
     "payment_card": "PAYMENT_CARD",
+    "card_number": "PAYMENT_CARD",
+    "card_expiry": "CARD_EXPIRY",
+    "card_cvv": "CARD_SECURITY_CODE",
+    "username": "USERNAME",
     "ip_address": "IP_ADDRESS",
+    "account_id": "ACCOUNT_IDENTIFIER",
+    "sensitive_account_id": "ACCOUNT_IDENTIFIER",
     "password": "SECRET",
+    "secret": "SECRET",
     "api_key": "SECRET",
     "access_token": "SECRET",
+    "recovery_code": "SECRET",
+    "sensitive_date": "PRIVATE_DATE",
+    "document_date": "PRIVATE_DATE",
+    "expiration_date": "PRIVATE_DATE",
+    "transaction_date": "PRIVATE_DATE",
 }
+
+# Labels OUTSIDE the model's 42 trained labels (zero-shot). The model
+# conditions on label text, but quality for these is unmeasured, so their
+# findings carry a distinct validation value.
+GLINER_SENSITIVE_LABELS = {
+    "medical_condition": "MEDICAL_CONDITION",
+    "medication": "MEDICATION",
+    "ethnicity": "RACIAL_ETHNIC_ORIGIN",
+    "religion": "RELIGIOUS_BELIEF",
+    "political_affiliation": "POLITICAL_OPINION",
+    "trade_union_membership": "TRADE_UNION_MEMBERSHIP",
+    "sexual_orientation": "SEX_LIFE_OR_ORIENTATION",
+    "biometric_data": "BIOMETRIC_DATA",
+    "genetic_data": "GENETIC_DATA",
+    "criminal_record": "CRIMINAL_RECORD",
+    "citizenship_or_immigration_status": "CITIZENSHIP_IMMIGRATION_STATUS",
+    "nationality": "NATIONAL_ORIGIN",
+    "gender": "GENDER",
+    "gender_identity": "GENDER_IDENTITY",
+    "age": "AGE",
+    "veteran_status": "VETERAN_STATUS",
+    "alias": "ALIAS",
+}
+
+_GLINER_ALL = {**GLINER_LABELS, **GLINER_SENSITIVE_LABELS}
 
 
 class GLiNER2Detector:
@@ -528,7 +939,7 @@ class GLiNER2Detector:
             with torch.inference_mode():
                 output = self.model.extract_entities(
                     text,
-                    list(GLINER_LABELS),
+                    list(_GLINER_ALL),
                     threshold=0.5,
                     include_confidence=True,
                     include_spans=True,
@@ -539,7 +950,7 @@ class GLiNER2Detector:
                 raise ScanError("model_output_contract_changed")
 
             for label, values in entities.items():
-                if label not in GLINER_LABELS or not isinstance(values, list):
+                if label not in _GLINER_ALL or not isinstance(values, list):
                     raise ScanError("model_output_contract_changed")
 
                 for item in values:
@@ -563,12 +974,30 @@ class GLiNER2Detector:
                             segment_id=segment.id,
                             start=base + start,
                             end=base + end,
-                            entity=GLINER_LABELS[label],
+                            entity=_GLINER_ALL[label],
                             detector=self.name,
                             score=float(confidence),
                             score_kind="model_score_not_calibrated_probability",
-                            validation="model_candidate",
+                            validation=(
+                                "model_candidate"
+                                if label in GLINER_LABELS
+                                else "model_candidate_label_outside_training_set"
+                            ),
                         )
                     )
 
         return results
+
+
+class CombinedDetector:
+    """Runs several model detectors; each finding keeps its own detector name.
+
+    If any detector fails, the scan fails: no partial or silent fallback.
+    """
+
+    def __init__(self, *detectors: Detector):
+        self.detectors = detectors
+        self.name = "+".join(detector.name for detector in detectors)
+
+    def detect(self, segment: Segment) -> list[Detection]:
+        return [item for detector in self.detectors for item in detector.detect(segment)]

@@ -1,3 +1,5 @@
+import csv
+import datetime as dt
 import io
 import warnings
 import zipfile
@@ -13,8 +15,19 @@ MAX_PAGES = 30
 MAX_CHARS = 300_000
 MAX_PIXELS = 20_000_000
 MAX_ZIP_BYTES = 40 * 1024 * 1024
+MAX_CELLS = 1_000_000
 
-ALLOWED = {".txt", ".pdf", ".docx", ".png", ".jpg", ".jpeg", ".tif", ".tiff"}
+ALLOWED = {
+    ".txt", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
+}
+
+TABLE_NOTE = (
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row "
+    "is scanned as 'header: value' lines and offsets refer to that text. XLSX "
+    "formulas are read as their last saved values; comments, charts, images and "
+    "cell formatting are not analyzed. Numeric cells lose leading zeros and digits "
+    "beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+)
 
 
 def validate_filename(name: str) -> str:
@@ -42,36 +55,63 @@ def ocr_image(image: Image.Image, lang: str) -> str:
         raise ScanError("ocr_failed_or_unavailable") from exc
 
 
-def validate_docx(data: bytes) -> None:
+def _validate_ooxml(data: bytes, kind: str, main_part: str) -> None:
+    """Zip-bomb, encryption, macro and embedded-object checks for DOCX/XLSX."""
+    root = main_part.split("/")[0]
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             entries = archive.infolist()
             names = {entry.filename for entry in entries}
 
             if len(entries) > 1500:
-                raise ScanError("docx_entry_limit")
+                raise ScanError(f"{kind}_entry_limit")
 
             if sum(entry.file_size for entry in entries) > MAX_ZIP_BYTES:
-                raise ScanError("docx_expanded_size_limit")
+                raise ScanError(f"{kind}_expanded_size_limit")
 
-            if not {"[Content_Types].xml", "word/document.xml"}.issubset(names):
-                raise ScanError("invalid_docx")
+            if not {"[Content_Types].xml", main_part}.issubset(names):
+                raise ScanError(f"invalid_{kind}")
 
             for entry in entries:
                 if entry.flag_bits & 1:
-                    raise ScanError("encrypted_docx_not_supported")
+                    raise ScanError(f"encrypted_{kind}_not_supported")
 
                 if entry.file_size > max(1, entry.compress_size) * 250:
-                    raise ScanError("docx_compression_ratio_limit")
+                    raise ScanError(f"{kind}_compression_ratio_limit")
 
                 if "vbaproject" in entry.filename.lower():
                     raise ScanError("macro_content_not_supported")
 
-                if entry.filename.startswith("word/embeddings/"):
+                if entry.filename.startswith(f"{root}/embeddings/"):
                     raise ScanError("embedded_objects_not_supported")
 
     except zipfile.BadZipFile as exc:
-        raise ScanError("invalid_docx") from exc
+        raise ScanError(f"invalid_{kind}") from exc
+
+
+def validate_docx(data: bytes) -> None:
+    _validate_ooxml(data, "docx", "word/document.xml")
+
+
+def validate_xlsx(data: bytes) -> None:
+    _validate_ooxml(data, "xlsx", "xl/workbook.xml")
+
+
+def cell_text(value) -> str:
+    """Render a spreadsheet cell value as text, without locale formatting."""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, dt.datetime):
+        if value.time() == dt.time(0):
+            return value.date().isoformat()
+        return value.isoformat(sep=" ")
+    if isinstance(value, (dt.date, dt.time)):
+        return value.isoformat()
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
 
 
 def extract(
@@ -93,7 +133,13 @@ def extract(
     notes: list[str] = []
     char_count = 0
 
-    def add(text: str, method: str, path: str, page: int | None = None):
+    def add(
+        text: str,
+        method: str,
+        path: str,
+        page: int | None = None,
+        label_spans: list[tuple[int, int]] | None = None,
+    ):
         nonlocal char_count
 
         if not text.strip():
@@ -113,8 +159,41 @@ def extract(
                     page=page,
                     precision="page_text" if page else "structural",
                 ),
+                label_spans=label_spans or [],
             )
         )
+
+    def add_table(rows, method: str, path: str):
+        """Header row once as its own segment; each data row as one segment of
+        "Header: value" lines, with header text recorded in label_spans."""
+        header: list[str] | None = None
+        cells = 0
+        for number, row in enumerate(rows, start=1):
+            cells += len(row)
+            if cells > MAX_CELLS:
+                raise ScanError("spreadsheet_cell_limit")
+
+            if header is None:
+                if not any(value.strip() for value in row):
+                    continue
+                header = [" ".join(value.split()) for value in row]
+                add("\n".join(name for name in header if name), method,
+                    f"{path}/row/{number}")
+                continue
+
+            lines: list[str] = []
+            spans: list[tuple[int, int]] = []
+            position = 0
+            for index, value in enumerate(row):
+                if not value.strip():
+                    continue
+                name = header[index] if index < len(header) else ""
+                prefix = f"{name}: " if name else ""
+                if prefix:
+                    spans.append((position, position + len(prefix)))
+                lines.append(prefix + value)
+                position += len(prefix) + len(value) + 1
+            add("\n".join(lines), method, f"{path}/row/{number}", label_spans=spans)
 
     try:
         if suffix == ".txt":
@@ -185,6 +264,39 @@ def extract(
             finally:
                 if rendered is not None:
                     rendered.close()
+
+        elif suffix == ".csv":
+            if b"\x00" in data:
+                raise ScanError("binary_text_not_supported")
+            try:
+                text = data.decode("utf-8-sig")
+            except UnicodeDecodeError as exc:
+                raise ScanError("text_must_be_utf8") from exc
+            try:
+                dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t|")
+            except csv.Error:
+                dialect = csv.excel
+            add_table(csv.reader(io.StringIO(text, newline=""), dialect), "csv", "csv")
+            notes.append(TABLE_NOTE)
+
+        elif suffix == ".xlsx":
+            validate_xlsx(data)
+
+            import openpyxl
+            from openpyxl import xml as openpyxl_xml
+
+            if not openpyxl_xml.DEFUSEDXML:
+                raise ScanError("xlsx_requires_defusedxml")
+
+            workbook = openpyxl.load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+            try:
+                for index, sheet in enumerate(workbook.worksheets, start=1):
+                    rows = ([cell_text(value) for value in row]
+                            for row in sheet.iter_rows(values_only=True))
+                    add_table(rows, "xlsx", f"xlsx/sheet/{index}")
+            finally:
+                workbook.close()
+            notes.append(TABLE_NOTE)
 
         elif suffix == ".docx":
             validate_docx(data)

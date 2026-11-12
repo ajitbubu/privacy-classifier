@@ -4,9 +4,9 @@ Switch providers by changing environment variables (see README.md) —
 extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
-from .detect import Detector, GLiNER2Detector, OpenAIPrivacyDetector
+from .detect import CombinedDetector, Detector, GLiNER2Detector, OpenAIPrivacyDetector
 from .schema import ScanError
-from .settings import Settings
+from .settings import COMBINED, Settings
 
 
 def build_model_detector(settings: Settings) -> Detector | None:
@@ -24,5 +24,11 @@ def build_model_detector(settings: Settings) -> Detector | None:
 
     if settings.provider == "gliner2":
         return GLiNER2Detector(settings.model_path)
+
+    if settings.provider == COMBINED:
+        return CombinedDetector(
+            OpenAIPrivacyDetector(settings.model_path, device=settings.device),
+            GLiNER2Detector(settings.gliner2_model_path),
+        )
 
     raise ScanError("unknown_detector_provider")
