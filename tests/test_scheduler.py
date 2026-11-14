@@ -158,3 +158,19 @@ def test_cli_serve_rejects_job_without_interval(env):
     )
     assert result.returncode == 2
     assert "job_interval_missing" in result.stderr
+
+
+def test_stop_signal_cannot_deadlock_on_the_event_lock():
+    """The signal can land while the main thread holds the event's lock
+    (entering stop.wait()). The handler must not wait on that lock."""
+    import threading
+
+    from pii_app.cli import stop_handler
+
+    stop = threading.Event()
+    with stop._cond:  # what the main thread holds while entering wait()
+        done = threading.Event()
+        caller = threading.Thread(target=lambda: (stop_handler(stop)(), done.set()), daemon=True)
+        caller.start()
+        assert done.wait(2)  # the handler returned while the lock was held
+    assert stop.wait(2)

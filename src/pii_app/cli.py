@@ -149,6 +149,16 @@ def _print_outcome(job, outcome) -> None:
                           "summary": outcome.summary}), flush=True)
 
 
+def stop_handler(stop):
+    """Signal handler that sets `stop` from a helper thread. Handlers run in
+    the main thread; if the signal lands while the main thread is inside
+    stop.wait() holding the event's internal lock, calling stop.set() there
+    would wait on that lock forever."""
+    import threading
+
+    return lambda *_: threading.Thread(target=stop.set, daemon=True).start()
+
+
 def _serve(job_paths: list[str], store_url: str) -> None:
     import signal
     import threading
@@ -168,7 +178,7 @@ def _serve(job_paths: list[str], store_url: str) -> None:
         scheduler = Scheduler(loaded, store, _job_runner(store), on_outcome=_print_outcome)
         stop = threading.Event()
         for signum in (signal.SIGTERM, signal.SIGINT):
-            signal.signal(signum, lambda *_: stop.set())
+            signal.signal(signum, stop_handler(stop))
         scheduler.serve(stop)
     finally:
         store.close()
