@@ -56,8 +56,12 @@ class _Builder:
 
     def __init__(self):
         self.lines, self.label_spans, self.field_spans, self.position = [], [], [], 0
+        self.targets = []
 
-    def add(self, key: str | None, value: str, field: str, label: bool):
+    def add(self, key: str | None, value: str, field: str, label: bool, target=None):
+        # target: where this line's text lives in the parsed document, for the
+        # redaction writer (redact.redact_json); extraction ignores it.
+        self.targets.append(target)
         prefix = f"{key}: " if key is not None else ""
         if prefix and label:
             self.label_spans.append((self.position, self.position + len(prefix)))
@@ -70,7 +74,8 @@ class _Builder:
         if not self.lines:
             return None
         return {"text": "\n".join(self.lines), "path": path, "label_spans": self.label_spans,
-                "field_spans": self.field_spans, "structure": structure}
+                "field_spans": self.field_spans, "structure": structure,
+                "targets": self.targets}
 
 
 def _join(*parts) -> str:
@@ -98,22 +103,24 @@ def tree_segments(root, structure: str, anchor_prefix: str = "", pattern_prefix:
                     if isinstance(value, list) and all(
                         not isinstance(item, (dict, list)) for item in value
                     ):
-                        for item in value:
+                        for index, item in enumerate(value):
                             budget[0] -= 1
                             text = _scalar(item)
                             if text is not None:
-                                builder.add(str(key), text, _join(field, "*"), plain)
+                                builder.add(str(key), text, _join(field, "*"), plain,
+                                            {"value": (value, index), "key": (node, key)})
                     else:
                         children.append((value, _join(anchor, name), field))
-                    if not plain:
-                        builder.add(None, str(key), field, False)  # detect the key itself
+                    if not plain:  # detect the key itself
+                        builder.add(None, str(key), field, False, {"key": (node, key)})
                     continue
                 text = _scalar(value)
                 if text is not None:
                     # A non-plain key gets no label span, so it is detected too.
-                    builder.add(str(key), text, field, plain)
+                    builder.add(str(key), text, field, plain,
+                                {"value": (node, key), "key": (node, key)})
                 elif not plain:
-                    builder.add(None, str(key), field, False)
+                    builder.add(None, str(key), field, False, {"key": (node, key)})
         elif isinstance(node, list):
             for index, item in enumerate(node):
                 if isinstance(item, (dict, list)):
@@ -122,11 +129,12 @@ def tree_segments(root, structure: str, anchor_prefix: str = "", pattern_prefix:
                     budget[0] -= 1
                     text = _scalar(item)
                     if text is not None:
-                        builder.add(None, text, _join(pattern, "*"), False)
+                        builder.add(None, text, _join(pattern, "*"), False,
+                                    {"value": (node, index)})
         else:
             text = _scalar(node)
             if text is not None:
-                builder.add(None, text, pattern or "value", False)
+                builder.add(None, text, pattern or "value", False, {"value": (None, None)})
 
         spec = builder.spec(_join(structure, anchor) or structure, structure)
         if spec:
@@ -174,17 +182,27 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else "node"
 
 
-def xml_segments(data: bytes):
+def xml_parse(data: bytes):
+    """Parse untrusted XML safely (no entities, no external references)."""
     from defusedxml import ElementTree
     from defusedxml.common import DefusedXmlException
 
     try:
-        root = ElementTree.fromstring(data)
+        return ElementTree.fromstring(data)
     except DefusedXmlException:
         raise StructureError("xml_unsafe_construct") from None
     except ElementTree.ParseError:
         raise StructureError("xml_invalid") from None
 
+
+def xml_segments(data: bytes):
+    yield from xml_walk(xml_parse(data))
+
+
+def xml_walk(root):
+    """Segment specs for a parsed XML tree. Every text node is scanned: element
+    text, attribute values, and the text after a child in mixed content. Each
+    line's target names the attribute or text node it came from (redact.py)."""
     budget = MAX_NODES
     stack = [(root, key_name(_local(root.tag)), key_name(_local(root.tag)))]
     while stack:
@@ -192,9 +210,11 @@ def xml_segments(data: bytes):
         builder = _Builder()
         for attr, value in element.attrib.items():
             name = key_name(_local(attr))
-            builder.add("@" + _local(attr), value, _join(pattern, "@" + name), name != "{key}")
+            builder.add("@" + _local(attr), value, _join(pattern, "@" + name), name != "{key}",
+                        {"value": ("attr", element, attr)})
         if element.text and element.text.strip() and len(element):
-            builder.add(None, element.text.strip(), pattern, False)
+            builder.add(None, element.text.strip(), pattern, False,
+                        {"value": ("text", element, None)})
         counts: dict[str, int] = {}
         children = []
         for child in element:
@@ -208,9 +228,15 @@ def xml_segments(data: bytes):
             if len(child) or child.attrib:
                 children.append((child, _join(anchor, f"{name}[{counts[name]}]"), field))
             elif child.text and child.text.strip():
-                builder.add(tag, child.text.strip(), field, name != "{key}")
-        if not len(element) and element.text and element.text.strip() and not anchor.count("/"):
-            builder.add(None, element.text.strip(), pattern, False)
+                builder.add(tag, child.text.strip(), field, name != "{key}",
+                            {"value": ("text", child, None)})
+            if child.tail and child.tail.strip():  # mixed content: text after a child
+                builder.add(None, child.tail.strip(), pattern, False,
+                            {"value": ("tail", child, None)})
+        # A leaf in the stack is the root or has attributes: its text is its own.
+        if not len(element) and element.text and element.text.strip():
+            builder.add(None, element.text.strip(), pattern, False,
+                        {"value": ("text", element, None)})
         spec = builder.spec(_join("xml", anchor), "xml")
         if spec:
             yield spec
@@ -238,33 +264,53 @@ class _HtmlText(HTMLParser):
 EML_HEADERS = ("From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date")
 
 
-def eml_parts(data: bytes):
-    """Parse an email. Returns (header spec, body texts, attachments) where
-    attachments are (filename, bytes) pairs; nested messages are not expanded."""
+def eml_message(data: bytes):
     try:
-        message = email.message_from_bytes(data, policy=email.policy.default)
+        return email.message_from_bytes(data, policy=email.policy.default)
     except Exception:  # the email package raises many parse error types
         raise StructureError("eml_invalid") from None
 
-    builder = _Builder()
-    for name in EML_HEADERS:
-        for value in message.get_all(name, []):
-            builder.add(name, str(value), name, True)
-    header = builder.spec("eml/headers", "eml")
 
-    bodies, attachments = [], []
+def eml_walk(message):
+    """The leaf parts of an email in order, as (kind, part, value): kind is
+    "text" or "html" (value: the text that is scanned), "attachment" (value:
+    (filename, bytes)) or "other" (not scanned: inline images and the like).
+    Shared by extraction and the redaction writer so they see the same parts."""
     for part in message.walk():
         if part.is_multipart():
             continue
         filename = part.get_filename()
         if filename or part.get_content_disposition() == "attachment":
-            attachments.append((filename or "attachment", part.get_payload(decode=True) or b""))
+            yield "attachment", part, (filename or "attachment", part.get_payload(decode=True) or b"")
             continue
         content_type = part.get_content_type()
         if content_type == "text/plain":
-            bodies.append(part.get_content())
+            yield "text", part, part.get_content()
         elif content_type == "text/html":
             parser = _HtmlText()
             parser.feed(part.get_content())
-            bodies.append("".join(parser.parts))
+            yield "html", part, "".join(parser.parts)
+        else:
+            yield "other", part, None
+
+
+def eml_header_lines(message) -> list[tuple[str, str]]:
+    """(header name, value) in the order the header segment lists them."""
+    return [(name, str(value)) for name in EML_HEADERS for value in message.get_all(name, [])]
+
+
+def eml_parts(data: bytes):
+    """Parse an email. Returns (header spec, body texts, attachments) where
+    attachments are (filename, bytes) pairs; nested messages are not expanded."""
+    message = eml_message(data)
+    builder = _Builder()
+    for name, value in eml_header_lines(message):
+        builder.add(name, value, name, True)
+    header = builder.spec("eml/headers", "eml")
+    bodies, attachments = [], []
+    for kind, _part, value in eml_walk(message):
+        if kind in ("text", "html"):
+            bodies.append(value)
+        elif kind == "attachment":
+            attachments.append(value)
     return header, bodies, attachments

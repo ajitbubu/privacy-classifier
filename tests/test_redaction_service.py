@@ -120,7 +120,7 @@ def test_files_that_cannot_be_redacted_say_why(env):  # noqa: F811
 
 def test_formats_without_a_writer_are_not_redacted(env):  # noqa: F811
     store, storage = env
-    scan_id = scanned(store, storage, [EMAIL_TEXT], extension=".log")
+    scan_id = scanned(store, storage, [EMAIL_TEXT], extension=".yaml")
     svc = service(store, storage)
     approve(svc, store, scan_id)
     svc.run_once()
@@ -253,3 +253,59 @@ def test_zip_members_are_fixed_and_a_deleted_member_fails_loudly(env):  # noqa: 
 def test_member_names_are_flat_and_unique():
     files = [{"display_name": n} for n in ("a.txt", "../x/a.txt", "b", "b", " ")]
     assert _member_names(files) == ["a.txt", "a (2).txt", "b", "b (2)", "file"]
+
+
+def test_partly_scanned_email_is_redacted_when_only_attachments_were_skipped(env):  # noqa: F811
+    from test_redact import EML_DOC
+
+    store, storage = env
+    scan_id = scanned(store, storage, [EML_DOC], extension=".eml")
+    [file] = store.list_scan_files(scan_id)
+    assert file["coverage"] == "partial"  # the PDF attachment wasn't scanned
+    assert file["removals"][2] == "1 attachment that can't be redacted yet (PDF)"
+    svc = service(store, storage)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    [result] = svc.outputs(scan_id)["files"]
+    assert (result["status"], result["reason_code"]) == ("verified", None)
+    body = b"".join(svc.open_output(scan_id, result["scan_file_id"])[1]).decode()
+    assert "alex.morgan" not in body and "scan.pdf" not in body
+
+
+def test_partly_scanned_files_of_other_kinds_stay_unredacted(env):  # noqa: F811
+    from pii_app.redaction_service import strips_unscanned
+
+    page = {"code": "page_without_text_ocr_off", "locus": "pdf/page/2", "detail": None}
+    attachment = {"code": "attachment_type_not_scanned", "locus": "eml/attachment/2", "detail": None}
+    assert not strips_unscanned({"coverage": "partial", "extension": ".pdf", "coverage_reasons": [page]})
+    assert not strips_unscanned({"coverage": "partial", "extension": ".eml",
+                                 "coverage_reasons": [attachment, {**page, "locus": "eml/body/1"}]})
+    assert strips_unscanned({"coverage": "partial", "extension": ".eml", "coverage_reasons": [attachment]})
+
+
+# Child targets must be module-level so the spawned process can import them.
+def crashing_redaction(conn, data, extension, spans, memory_mb):
+    import os
+
+    os._exit(3)
+
+
+def slow_redaction(conn, data, extension, spans, memory_mb):
+    import time
+
+    time.sleep(60)
+
+
+@pytest.mark.parametrize(("child", "code"), [(crashing_redaction, "redaction_crashed"),
+                                             (slow_redaction, "redaction_time_limit")])
+def test_redaction_runs_in_a_limited_child(env, child, code):  # noqa: F811
+    from pii_app.settings import Settings
+
+    store, storage = env
+    scan_id = scanned(store, storage, [EMAIL_TEXT])
+    svc = RedactionService(store, storage, Pipeline(), child_target=child,
+                           settings=Settings(provider="none", ocr=False, file_timeout_seconds=1))
+    approve(svc, store, scan_id)
+    svc.run_once()
+    [file] = svc.outputs(scan_id)["files"]
+    assert (file["status"], file["reason_code"], file["output_key"]) == ("failed", code, None)

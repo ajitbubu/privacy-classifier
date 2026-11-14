@@ -6,6 +6,7 @@ import hashlib
 import json
 
 import pytest
+import sqlalchemy as sa
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_upload_api import KEY, run_worker, upload
@@ -77,7 +78,7 @@ def test_preview_returns_masks_never_values(client):
     assert body["totals"] == {"redact": body["total"], "keep": 0}
     assert {t["entity"] for t in body["types"]} == set(rows)
     assert set(body["hashes"]) == {"occurrences", "config", "style", "sources"}
-    assert list(body["removals"].values()) == [[]]  # TXT: nothing else is removed
+    assert [r["items"] for r in body["removals"]] == [[]]  # TXT: nothing else is removed
 
 
 def test_csv_preview_uses_the_cell(client):
@@ -103,7 +104,7 @@ def test_pages_hold_25_rows_and_read_each_file_once(client, monkeypatch):
 
 
 def test_formats_without_a_source_map_say_so(client):
-    scan_id = scanned(client, [("app.log", TXT)])
+    scan_id = scanned(client, [("notes.yaml", TXT)])
     row = preview(client, scan_id)["rows"][0]
     assert (row["masked"], row["unavailable_reason"]) == (None, "format_not_previewable")
 
@@ -168,3 +169,91 @@ def test_approve_runs_the_previewed_snapshot_or_asks_to_preview_again(client):
     body = client.get(f"/v1/upload-scans/{scan_id}/redactions/files/{file_id}",
                       headers=NAMED).content.decode()
     assert EMAIL not in body and "+91 98765 43210" in body  # the kept phone stays
+
+
+def test_json_file_previews_redacts_and_downloads(client):
+    doc = json.dumps({"customer": {"name": "Sam Lee", "email": EMAIL}}, indent=2).encode()
+    scan_id = scanned(client, [("crm.json", doc)])
+    rows = preview(client, scan_id)["rows"]
+    assert [r["masked"] for r in rows if r["entity"] == "EMAIL"] == ["a***.m*****@e******.c**"]
+    seen = preview(client, scan_id)
+    client.post(f"/v1/upload-scans/{scan_id}/approve",
+                json={"style": "label", "hashes": seen["hashes"], "confirm": True}, headers=NAMED)
+    api.app.state.uploads.redactions.run_once()
+    file_id = client.get(f"/v1/upload-scans/{scan_id}/redactions", headers=NAMED).json()["files"][0]
+    assert file_id["status"] == "verified"
+    body = client.get(f"/v1/upload-scans/{scan_id}/redactions/files/{file_id['scan_file_id']}",
+                      headers=NAMED).content
+    assert json.loads(body) == {"customer": {"name": "Sam Lee", "email": "[EMAIL ADDRESS]"}}
+
+
+def test_xml_removals_are_listed_before_approval_and_snapshotted(client):
+    doc = (b'<?xml version="1.0"?>\n<!-- internal note -->\n'
+           b'<people><email>alex.morgan@example.com</email></people>\n')
+    scan_id = scanned(client, [("people.xml", doc)])
+    seen = preview(client, scan_id)
+    assert [(r["name"], r["items"]) for r in seen["removals"]] == [("people.xml", ["1 comment"])]
+    client.post(f"/v1/upload-scans/{scan_id}/approve",
+                json={"style": "label", "hashes": seen["hashes"], "confirm": True}, headers=NAMED)
+    with api.app.state.uploads.store.engine.connect() as conn:
+        inventory = conn.execute(sa.select(store_mod.approvals.c.removal_inventory)).scalar()
+    assert list(inventory.values()) == [["1 comment"]]
+    api.app.state.uploads.redactions.run_once()
+    latest = client.get(f"/v1/upload-scans/{scan_id}/redactions", headers=NAMED).json()
+    body = client.get(f"/v1/upload-scans/{scan_id}/redactions/files/{latest['files'][0]['scan_file_id']}",
+                      headers=NAMED).content.decode()
+    assert "internal note" not in body and "[EMAIL ADDRESS]" in body
+
+
+def test_email_previews_headers_bodies_and_attachments(client):
+    from test_redact import EML_DOC
+
+    scan_id = scanned(client, [("thread.eml", EML_DOC)])
+    body = preview(client, scan_id)
+    loci = {r["occurrence_id"]: r for r in body["rows"]}
+    assert all(r["masked"] is not None for r in loci.values()), [r for r in loci.values() if not r["masked"]]
+    assert "sam.lee" not in json.dumps(body) and "alex.morgan" not in json.dumps(body)
+    [removals] = body["removals"]
+    assert "1 attachment that can't be redacted yet (PDF)" in removals["items"]
+
+
+def test_excel_previews_redacts_and_lists_removals(client):
+    import io
+    import zipfile
+
+    from test_redact import XLSX_DOC
+
+    scan_id = scanned(client, [("payroll.xlsx", XLSX_DOC)])
+    seen = preview(client, scan_id)
+    assert all(r["masked"] for r in seen["rows"])
+    assert "1 hidden sheet" in seen["removals"][0]["items"]
+    client.post(f"/v1/upload-scans/{scan_id}/approve",
+                json={"style": "label", "hashes": seen["hashes"], "confirm": True}, headers=NAMED)
+    api.app.state.uploads.redactions.run_once()
+    latest = client.get(f"/v1/upload-scans/{scan_id}/redactions", headers=NAMED).json()
+    assert latest["files"][0]["status"] == "verified"
+    body = client.get(f"/v1/upload-scans/{scan_id}/redactions/files/{latest['files'][0]['scan_file_id']}",
+                      headers=NAMED).content
+    parts = zipfile.ZipFile(io.BytesIO(body))
+    text = "".join(parts.read(name).decode("utf-8", "replace") for name in parts.namelist())
+    assert "[EMAIL ADDRESS]" in text  # the masks are really in the workbook
+    for raw in (EMAIL, "hidden.person", "boss@example.com", "Asha Rao", "Payroll Alex"):
+        assert raw not in text
+
+
+def test_word_previews_redacts_and_lists_removals(client):
+    from test_redact import DOCX_DOC, DOCX_RAW, _docx_text
+
+    scan_id = scanned(client, [("letter.docx", DOCX_DOC)])
+    seen = preview(client, scan_id)
+    assert all(r["masked"] for r in seen["rows"])
+    assert "1 tracked change" in seen["removals"][0]["items"]
+    client.post(f"/v1/upload-scans/{scan_id}/approve",
+                json={"style": "label", "hashes": seen["hashes"], "confirm": True}, headers=NAMED)
+    api.app.state.uploads.redactions.run_once()
+    latest = client.get(f"/v1/upload-scans/{scan_id}/redactions", headers=NAMED).json()
+    assert latest["files"][0]["status"] == "verified"
+    body = client.get(f"/v1/upload-scans/{scan_id}/redactions/files/{latest['files'][0]['scan_file_id']}",
+                      headers=NAMED).content
+    text = _docx_text(body)
+    assert "[EMAIL ADDRESS]" in text and [raw for raw in DOCX_RAW if raw in text] == []

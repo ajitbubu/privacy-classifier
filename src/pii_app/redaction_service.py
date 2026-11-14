@@ -20,13 +20,16 @@ Logs and errors carry ids and codes only, never names or values.
 import hashlib
 import io
 import logging
+import multiprocessing
 import zipfile
 from collections.abc import Iterator
 
 from .extract import extract_documents
+from .isolation import run_isolated, set_memory_limit
 from .pipeline import Pipeline
 from .redact import STYLES, WRITERS, RedactionError, merge_spans, rescan
-from .schema import ScanError
+from .schema import Document, ScanError
+from .settings import Settings
 from .storage import EncryptedStorage, StorageError
 from .store import LeaseLost, Store
 
@@ -35,11 +38,45 @@ log = logging.getLogger(__name__)
 STALE_AFTER_MS = 120_000
 
 
+def _redact_child(conn, data: bytes, extension: str, spans: list, memory_mb: int):
+    """Runs in a fresh process with the memory limit: the writer parses the
+    untrusted file, and the output is extracted for the re-scan here too.
+    Detection stays in the parent, where the model is loaded once."""
+    set_memory_limit(memory_mb)
+    try:
+        redacted = WRITERS[extension](data, spans)
+        documents = [d.model_dump() for d in
+                     extract_documents(redacted.data, f"upload{extension}", ocr=False)]
+        conn.send(("ok", {"redacted": redacted, "documents": documents}))
+    except RedactionError as exc:
+        conn.send(("failed", exc.code))
+    except ScanError:
+        conn.send(("failed", "verification_failed"))
+    except MemoryError:
+        conn.send(("failed", "redaction_memory_limit"))
+    except Exception:
+        conn.send(("failed", "redaction_failed"))
+    finally:
+        conn.close()
+
+
+# A failure of the child itself (not a refusal by the writer) leaves the file
+# Failed, like a scan failure; a writer's refusal leaves it Not redacted.
+_CHILD_FAILURES = {"crashed": "redaction_crashed", "time_limit": "redaction_time_limit",
+                   "redaction_memory_limit": "redaction_memory_limit",
+                   "redaction_failed": "redaction_failed"}
+
+
 class RedactionService:
     def __init__(self, store: Store, storage: EncryptedStorage, pipeline: Pipeline,
-                 stale_after_ms: int = STALE_AFTER_MS):
+                 stale_after_ms: int = STALE_AFTER_MS, settings: Settings | None = None,
+                 child_target=_redact_child, poll_seconds: float = 0.2):
         self.store, self.storage, self.pipeline = store, storage, pipeline
         self.stale_after_ms = stale_after_ms
+        settings = settings or Settings()
+        self.timeout_s, self.memory_mb = settings.file_timeout_seconds, settings.file_memory_mb
+        self.child_target, self.poll_seconds = child_target, poll_seconds
+        self._context = multiprocessing.get_context("spawn")
 
     # --- approval -----------------------------------------------------------------
 
@@ -69,7 +106,9 @@ class RedactionService:
                 if file["status"] != "queued":
                     continue
                 self.store.redaction_heartbeat(run["id"], generation)
-                status, reason, key = self._redact_file(run["scan_id"], file)
+                status, reason, key = self._redact_file(
+                    run["scan_id"], file,
+                    lambda: self.store.redaction_heartbeat(run["id"], generation))
                 try:
                     self.store.record_redaction_file(run["id"], generation, file["id"],
                                                      status, reason, key)
@@ -83,8 +122,9 @@ class RedactionService:
             log.warning("redaction run lost its claim", extra={"run_id": run["id"]})
         return True
 
-    def _redact_file(self, scan_id: str, file: dict) -> tuple[str, str | None, str | None]:
-        if file["coverage"] != "scanned":
+    def _redact_file(self, scan_id: str, file: dict,
+                     keep_claim=lambda: None) -> tuple[str, str | None, str | None]:
+        if file["coverage"] != "scanned" and not strips_unscanned(file):
             return "not_redacted", "file_not_fully_scanned", None
         writer = WRITERS.get(file["extension"])
         if writer is None:
@@ -97,16 +137,25 @@ class RedactionService:
             return "failed", "source_changed", None
         try:
             spans = merge_spans(file["items"])
-            redacted = writer(data, spans)
-            documents = extract_documents(redacted.data, f"upload{file['extension']}",
-                                          ocr=False)
-            rescan(redacted, documents, self.pipeline.scan_document)
         except RedactionError as exc:
             return "not_redacted", exc.code, None
-        except ScanError:
-            return "not_redacted", "verification_failed", None
-        finally:
-            del data
+
+        def tick() -> None:
+            keep_claim()  # LeaseLost ends the child and the run
+
+        status, payload = run_isolated(self._context, self.child_target,
+                                       (data, file["extension"], spans, self.memory_mb),
+                                       self.timeout_s, self.poll_seconds, on_tick=tick)
+        del data
+        if status != "ok":
+            failure = _CHILD_FAILURES.get(payload)
+            return ("failed", failure, None) if failure else ("not_redacted", payload, None)
+        redacted = payload["redacted"]
+        try:
+            rescan(redacted, [Document(**d) for d in payload["documents"]],
+                   self.pipeline.scan_document)
+        except RedactionError as exc:
+            return "not_redacted", exc.code, None
         with self.storage.writer(scan_id) as out:
             out.write(redacted.data)
         return "verified", None if spans else "nothing_to_redact", out.result.storage_key
@@ -148,6 +197,15 @@ class RedactionService:
                         yield sink.drain()
                 yield sink.drain()
         yield sink.drain()
+
+
+def strips_unscanned(file: dict) -> bool:
+    """A partly scanned file is still redactable when its writer drops exactly
+    the parts that weren't scanned (eng D15). Today: an email whose skipped
+    parts are all attachments, which the email writer leaves out."""
+    reasons = file["coverage_reasons"] or []
+    return (file["coverage"] == "partial" and file["extension"] == ".eml" and bool(reasons)
+            and all((r.get("locus") or "").startswith("eml/attachment/") for r in reasons))
 
 
 def _member_names(files: list[dict]) -> list[str]:

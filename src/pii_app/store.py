@@ -180,6 +180,9 @@ scan_files = sa.Table(
     sa.Column("coverage_reasons", sa.JSON, nullable=False),
     sa.Column("error_code", sa.String(100), nullable=True),
     sa.Column("findings_count", sa.Integer, nullable=False),
+    # Parts a redacted copy will drop because extraction doesn't cover them
+    # (eng D15, design 3B), e.g. ["2 comments"]; recorded at scan time.
+    sa.Column("removals", sa.JSON, nullable=True),
     sa.Column("started_ms", sa.BigInteger, nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
     sa.UniqueConstraint("scan_id", "ordinal", name="uq_scan_files_ordinal"),
@@ -1035,6 +1038,7 @@ class Store:
         coverage: str,
         coverage_reasons: list[dict],
         error_code: str | None = None,
+        removals: list[str] | None = None,
     ) -> int:
         """Persist one upload's outcome in one fenced transaction: its asset row,
         findings (by identity), and one occurrence per distinct position and
@@ -1087,6 +1091,7 @@ class Store:
                 asset_id=asset_id, run_id=lease.run_id,
                 stage="done" if stored is not None else "failed",
                 coverage=coverage, coverage_reasons=coverage_reasons, error_code=error_code,
+                removals=removals,
                 findings_count=len(merged), finished_ms=now,
             ))
             return len(merged)

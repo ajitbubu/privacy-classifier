@@ -19,7 +19,7 @@ function preview(extra: Partial<Preview> = {}): Preview {
     page: 1, page_size: 25, total: 2, style: "label", hashes: HASHES, totals: { redact: 2, keep: 0 },
     types: [{ entity: "EMAIL", type_name: "Email address", count: 1, redact: 1, keep: 0, rule: null },
             { entity: "PHONE", type_name: "Phone number", count: 1, redact: 1, keep: 0, rule: null }],
-    removals: { f1: [] },
+    removals: [{ file_id: "f1", name: "notes.txt", items: [] }],
     rows: [
       { occurrence_id: "o1", file_id: "f1", file_name: "notes.txt", entity: "EMAIL", type_name: "Email address",
         masked: "a***.m*****@e******.c**", after: "[EMAIL ADDRESS]", unavailable_reason: null,
@@ -117,5 +117,17 @@ describe("Decisions table", () => {
     await user.type(reason, "Company helpline");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(bodyOf(fetchMock, "PUT", "/decisions/types/PHONE")).toEqual({ decision: "keep", reason: "Company helpline" });
+  });
+});
+
+describe("Will Also Be Removed", () => {
+  it("names each file and what its copy drops", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/preview": preview({ removals: [
+      { file_id: "f1", name: "notes.txt", items: [] },
+      { file_id: "f2", name: "people.xml", items: ["1 comment", "the document type declaration"] }] }) });
+    render(<MemoryRouter><AnnouncerProvider><PreviewScreen scan={SCAN} /></AnnouncerProvider></MemoryRouter>);
+    const section = (await screen.findByRole("heading", { name: "Will Also Be Removed" })).closest("section")!;
+    expect(section.textContent).toContain("people.xml: 1 comment, the document type declaration");
+    expect(section.textContent).toContain("Other files: nothing else is removed.");
   });
 });

@@ -128,7 +128,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
             <label className="approve-check">
               <Checkbox checked={checked} onCheckedChange={setChecked} aria-describedby="approve-text" />
               <span id="approve-text">I've checked these samples. Redact the <strong>{data.totals.redact} findings</strong> and
-                keep <strong>{data.totals.keep}</strong> in <strong>{Object.keys(data.removals).length} files</strong> using{" "}
+                keep <strong>{data.totals.keep}</strong> in <strong>{data.removals.length} files</strong> using{" "}
                 {STYLE_NAMES[style]} as the default style, and remove the parts listed.</span>
             </label>
             <p className="muted" style={{ margin: 0 }}>{data.totals.redact} findings will be redacted, {data.totals.keep} kept.</p>
@@ -304,16 +304,22 @@ function FindingsTable({ data, page, onPage, onSet }: {
 }
 
 function Removals({ data }: { data: Preview }) {
-  const lists = Object.values(data.removals);
-  const nothing = lists.every((l) => l.length === 0);
+  const withRemovals = data.removals.filter((r) => r.items.length > 0);
   return (
     <section aria-labelledby="rm-title" className="card section-pad">
-      <h2 id="rm-title" className="section-title">Will Also Be Removed</h2>
-      {nothing ? (
+      <div className="section-head">
+        <h2 id="rm-title" className="section-title">Will Also Be Removed</h2>
+        <p className="muted section-lede">Parts the scan can't read are left out of the redacted copies,
+          so nothing unchecked is passed on.</p>
+      </div>
+      {withRemovals.length === 0 ? (
         <p style={{ margin: 0 }}>Nothing else is removed: these files have no parts outside what was scanned.</p>
       ) : (
         <ul style={{ margin: 0, paddingLeft: 20 }}>
-          {lists.filter((l) => l.length).map((l, i) => <li key={i}>{l.join(", ")}</li>)}
+          {withRemovals.map((r) => <li key={r.file_id}><strong>{r.name}:</strong> {r.items.join(", ")}</li>)}
+          {data.removals.length > withRemovals.length && (
+            <li className="muted">Other files: nothing else is removed.</li>
+          )}
         </ul>
       )}
     </section>

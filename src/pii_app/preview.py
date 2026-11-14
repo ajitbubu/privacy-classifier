@@ -22,7 +22,7 @@ import logging
 
 from .catalog import DATA_TYPES
 from .extract import _decode_text, csv_dialect, table_segments
-from .redact import PARTIAL_MIN, STYLES, mask, partly_redacted
+from .redact import PARTIAL_MIN, STYLES, _canonical_text_locus, mask, partly_redacted
 from .schema import ScanError
 from .storage import EncryptedStorage, StorageError
 from .store import Store
@@ -66,6 +66,24 @@ def source_texts(data: bytes, extension: str) -> dict[str, str] | None:
     map. None for formats without one."""
     if extension == ".txt":
         return {"text": _decode_text(data)}
+    if extension == ".log":
+        return {"log": _decode_text(data)}
+    if extension == ".eml":
+        return _eml_texts(data)
+    if extension in (".xlsx", ".docx"):
+        from .redact import RedactionError, _docx_segments, _xlsx_segments
+
+        try:
+            return (_xlsx_segments if extension == ".xlsx" else _docx_segments)(data)
+        except RedactionError:
+            return None
+    if extension == ".json":
+        from .structured import StructureError, json_segments
+
+        try:
+            return {spec["path"]: spec["text"] for spec in json_segments(_decode_text(data))}
+        except StructureError:
+            return None
     if extension == ".csv":
         text = _decode_text(data)
         rows = csv.reader(io.StringIO(text, newline=""), csv_dialect(text))
@@ -73,8 +91,37 @@ def source_texts(data: bytes, extension: str) -> dict[str, str] | None:
     return None
 
 
+def _eml_texts(data: bytes) -> dict[str, str] | None:
+    """Email loci: eml/headers, eml/body/<n>, eml/attachment/<n>/<inner locus>."""
+    from .redact import _eml_attachment_ext, _eml_headers_text
+    from .structured import StructureError, eml_header_lines, eml_message, eml_walk
+
+    try:
+        message = eml_message(data)
+    except StructureError:
+        return None
+    texts = {"eml/headers": _eml_headers_text(eml_header_lines(message))[0]}
+    body = attachment = 0
+    for kind, _part, value in eml_walk(message):
+        if kind in ("text", "html"):
+            body += 1
+            texts[f"eml/body/{body}"] = value
+        elif kind == "attachment":
+            attachment += 1
+            ext = _eml_attachment_ext(value[0])
+            inner = None
+            if ext != ".eml" and value[1]:
+                try:
+                    inner = source_texts(value[1], ext)
+                except ScanError:
+                    inner = None
+            for locus, text in (inner or {}).items():
+                texts[f"eml/attachment/{attachment}/{locus}"] = text
+    return texts
+
+
 def _locus(locus: str) -> str:
-    return "text" if locus == "txt/chars" else locus
+    return _canonical_text_locus(locus)
 
 
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
@@ -150,7 +197,9 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
         "totals": {"redact": sum(r["decision"] == "redact" for r in resolved),
                    "keep": sum(r["decision"] == "keep" for r in resolved)},
         "types": sorted(types.values(), key=lambda t: (-t["count"], t["entity"])),
-        # Wave 1 writers (TXT/CSV) strip nothing beyond the masks (design 3B).
-        "removals": {file_id: [] for file_id in files},
+        # What each redacted copy drops beyond the masks (eng D15, design 3B),
+        # recorded at scan time; part of what the reviewer approves.
+        "removals": [{"file_id": f["id"], "name": f["display_name"],
+                      "items": f["removals"] or []} for f in files.values()],
         "rows": out_rows,
     }

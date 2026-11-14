@@ -34,12 +34,14 @@ from dataclasses import dataclass
 from . import retention
 from .catalog import selected_entities
 from .extract import extract_documents
+from .isolation import run_isolated, set_memory_limit
 from .jobs import _code, _tier, scan_config_hash
 from .keys import KeyRing, load_keyring
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
 from .policy import POLICY_VERSION
 from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
+from .redact import RedactionError, removal_inventory
 from .redaction_service import RedactionService
 from .schema import Document, ScanError
 from .settings import Settings, load_settings
@@ -56,19 +58,14 @@ STALE_AFTER_MS = 120_000
 class ChildResult:
     status: str  # ok | failed | interrupted
     documents: list | None = None
+    removals: list | None = None  # parts a redacted copy will drop (eng D15)
     code: str | None = None  # failure code, or the control action that interrupted
 
 
 def _extract_child(conn, data: bytes, extension: str, settings: Settings, memory_mb: int):
     """Runs in a fresh process. Applies the memory limit, extracts, and sends
     plain dicts back. Never prints or logs content."""
-    try:
-        import resource
-
-        limit = memory_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
-    except (ImportError, ValueError, OSError):
-        pass  # not enforceable on this platform; the time limit still applies
+    set_memory_limit(memory_mb)
     try:
         ocr_engine = build_ocr_engine(settings) if settings.ocr else None
         documents = [
@@ -79,7 +76,13 @@ def _extract_child(conn, data: bytes, extension: str, settings: Settings, memory
                 ocr_engine=ocr_engine,
             )
         ]
-        conn.send(("ok", documents))
+        # Worked out here too: it parses the untrusted file, so it stays in
+        # the limited child process.
+        try:
+            removals = removal_inventory(data, extension)
+        except RedactionError:
+            removals = None
+        conn.send(("ok", {"documents": documents, "removals": removals}))
     except ScanError as exc:
         conn.send(("failed", _code(exc.code)))
     except MemoryError:
@@ -173,43 +176,25 @@ class ScanWorker:
             data = self.storage.read_all(file["storage_key"])
         except StorageError as exc:
             return ChildResult("failed", code=exc.code)
-        parent, child = self._context.Pipe(duplex=False)
-        process = self._context.Process(
-            target=self.child_target,
-            args=(child, data, file["extension"], self.settings, self.settings.file_memory_mb),
-            daemon=True,
-        )
-        process.start()
-        child.close()
-        del data
-        deadline = time.monotonic() + self.settings.file_timeout_seconds
-        try:
-            while True:
-                if parent.poll(self.poll_seconds):
-                    try:
-                        status, payload = parent.recv()
-                    except EOFError:
-                        return ChildResult("failed", code="extraction_crashed")
-                    if status == "ok":
-                        return ChildResult("ok", documents=payload)
-                    return ChildResult("failed", code=payload)
-                if not process.is_alive():
-                    # Killed by the memory limit or the OS before it could report.
-                    return ChildResult("failed", code="extraction_crashed")
-                if time.monotonic() > deadline:
-                    return ChildResult("failed", code="file_time_limit")
-                action = self.store.scan_control(scan_id)
-                if action:
-                    return ChildResult("interrupted", code=action)
+        def tick() -> str | None:
+            # Pause/stop end the child at once (eng D16); otherwise keep the lease.
+            action = self.store.scan_control(scan_id)
+            if not action:
                 self.store.heartbeat(lease)
-        finally:
-            if process.is_alive():
-                process.terminate()
-            process.join(timeout=5)
-            if process.is_alive():
-                process.kill()
-                process.join()
-            parent.close()
+            return action
+
+        args = (data, file["extension"], self.settings, self.settings.file_memory_mb)
+        del data
+        status, payload = run_isolated(self._context, self.child_target, args,
+                                       self.settings.file_timeout_seconds, self.poll_seconds,
+                                       on_tick=tick)
+        if status == "ok":
+            return ChildResult("ok", documents=payload["documents"],
+                               removals=payload.get("removals"))
+        if status == "interrupted":
+            return ChildResult("interrupted", code=payload)
+        return ChildResult("failed", code={"crashed": "extraction_crashed",
+                                           "time_limit": "file_time_limit"}.get(payload, payload))
 
     def _record(self, lease, file: dict, result: ChildResult, config: dict) -> None:
         asset_base = dict(locator=f"upload/{file['ordinal']}", asset_digest=file["content_sha256"],
@@ -242,7 +227,8 @@ class ScanWorker:
             lease, file["id"],
             AssetRecord(coverage="partial" if skipped else "full",
                         tier=_tier(i.internal_label for i in stored), **asset_base),
-            stored, coverage="partial" if skipped else "scanned", coverage_reasons=skipped)
+            stored, coverage="partial" if skipped else "scanned", coverage_reasons=skipped,
+            removals=result.removals)
 
 
 # Strict (eng D9, design 7A): "only flags findings confirmed by a checksum or a
@@ -288,7 +274,8 @@ def main() -> int:
         ocr_engine=None,
     )
     worker = ScanWorker(store, storage, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")),
-                        settings, redactions=RedactionService(store, storage, pipeline))
+                        settings, redactions=RedactionService(store, storage, pipeline,
+                                                              settings=settings))
     stop = threading.Event()
     try:
         worker.serve(stop)

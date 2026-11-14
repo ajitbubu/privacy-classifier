@@ -586,7 +586,7 @@ def approve(scan_id: str, body: Approval, actor: str = Depends(named_actor),
     409 approval_stale naming what changed ("Preview again")."""
     _scan(up, scan_id)
     _check_style(body.style)
-    removals = {f["id"]: [] for f in up.store.list_scan_files(scan_id)}
+    removals = {f["id"]: f["removals"] or [] for f in up.store.list_scan_files(scan_id)}
     try:
         run_id = up.redactions.approve(scan_id, actor, body.style, body.hashes, removals)
     except ApprovalStale as exc:

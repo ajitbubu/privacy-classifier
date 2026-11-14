@@ -58,7 +58,7 @@ def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
 
 def test_a_file_that_cannot_be_redacted_counts_as_not_redacted_with_its_reason(env):  # noqa: F811
     store, storage = env
-    scan_id = scanned(store, storage, [EMAIL_TEXT], extension=".log")  # no writer for .log
+    scan_id = scanned(store, storage, [EMAIL_TEXT], extension=".yaml")  # no writer for YAML
     approve(store, storage, scan_id).run_once()
     summary = summarize(store, scan_id)
     assert summary["totals"]["not_redacted"] == 1

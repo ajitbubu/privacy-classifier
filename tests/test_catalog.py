@@ -76,5 +76,6 @@ def test_limits_state_only_real_capabilities(monkeypatch):
     assert body["max_file_bytes"] == MAX_BYTES
     assert body["accepted_extensions"] == sorted(ALLOWED)
     # Only types with a registered writer are advertised as redactable (T5).
-    assert body["redactable_extensions"] == [".csv", ".txt"]
+    assert body["redactable_extensions"] == [".csv", ".docx", ".eml", ".json", ".log", ".txt",
+                                              ".xlsx", ".xml"]
     assert set(body["redactable_extensions"]) <= set(body["accepted_extensions"])

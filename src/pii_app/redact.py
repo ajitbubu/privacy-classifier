@@ -28,6 +28,8 @@ removal inventory is empty. Errors carry fixed codes only, never values.
 
 import csv
 import io
+import json
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import NamedTuple
@@ -118,6 +120,10 @@ def _apply(text: str, spans: list[tuple[int, int, str]]) -> tuple[str, list[tupl
 
 # --- TXT ---------------------------------------------------------------------------
 
+# Plain-text formats: the whole decoded file is one coordinate space. The
+# extractor names it after the format and, for large files, chunks it with
+# loci "<kind>/chars" whose offsets are also absolute (store.canonical_position).
+PLAIN_LOCI = {"text": "txt/chars", "log": "log/chars"}
 TXT_LOCI = {"text", "txt/chars"}
 
 
@@ -129,11 +135,19 @@ def _decode(data: bytes) -> str:
 
 
 def redact_txt(data: bytes, spans: Iterable[Span]) -> Redacted:
+    return _redact_plain(data, spans, "text")
+
+
+def redact_log(data: bytes, spans: Iterable[Span]) -> Redacted:
+    return _redact_plain(data, spans, "log")
+
+
+def _redact_plain(data: bytes, spans: Iterable[Span], locus: str) -> Redacted:
     ordered = _check(list(spans))
-    if any(span.locus not in TXT_LOCI for span in ordered):
+    if any(span.locus not in (locus, PLAIN_LOCI[locus]) for span in ordered):
         raise RedactionError("position_unmapped")
-    # "text" and "txt/chars" both count from the start of the decoded file, so
-    # spans from a chunked and an unchunked scan share one coordinate space.
+    # "<locus>" and "<kind>/chars" both count from the start of the decoded
+    # file, so spans from a chunked and an unchunked scan share one space.
     ordered.sort(key=lambda s: (s.start, s.end))
     for before, after in zip(ordered, ordered[1:]):
         if after.start < before.end:
@@ -149,7 +163,7 @@ def redact_txt(data: bytes, spans: Iterable[Span]) -> Redacted:
         if out[start:end] != replacement:
             raise RedactionError("verification_failed")
     return Redacted(data=_encode(output, data), masked=len(ordered),
-                    placed=[("text", start, end, s.style)
+                    placed=[(locus, start, end, s.style)
                             for (start, end), s in zip(placed, ordered)])
 
 
@@ -169,10 +183,10 @@ class _Cell:
     mappable: bool  # False for a header cell extraction normalized
 
 
-def _row_cells(rows: list[list[str]]) -> dict[int, tuple[str, list[_Cell]]]:
+def _row_cells(rows: list[list[str]], path: str = "csv") -> dict[int, tuple[str, list[_Cell]]]:
     """Row number -> (segment text, cells), rebuilt with table_segments' rules and
     checked against its output so a drift between the two refuses the file."""
-    expected = {spec["path"]: spec["text"] for spec in table_segments(rows, "csv")}
+    expected = {spec["path"]: spec["text"] for spec in table_segments(rows, path)}
     built, header = {}, None
     for number, row in enumerate(rows, start=1):
         if header is None:
@@ -198,7 +212,7 @@ def _row_cells(rows: list[list[str]]) -> dict[int, tuple[str, list[_Cell]]]:
                 cells.append(_Cell(start, start + len(value), index, True))
                 position += len(prefix) + len(value) + 1
         built[number] = ("\n".join(lines), cells)
-    if {f"csv/row/{n}": text for n, (text, _cells) in built.items()} != expected:
+    if {f"{path}/row/{n}": text for n, (text, _cells) in built.items()} != expected:
         raise RedactionError("source_map_mismatch")
     return built
 
@@ -271,9 +285,907 @@ def redact_csv(data: bytes, spans: Iterable[Span]) -> Redacted:
     return Redacted(data=_encode(output, data), masked=len(ordered), placed=placed)
 
 
+# --- JSON --------------------------------------------------------------------------
+#
+# Extraction flattens each object into "key: value" lines (structured.
+# tree_segments). With targets on, the same walk says which parsed value or key
+# each line came from, so a position maps to exactly one value or one key. The
+# writer edits the parsed document and serializes it again: formatting is
+# normalised (indentation kept as indented or compact), content is not. A key
+# whose mask would collide with another key, or a span across a key and its
+# value, refuses the file rather than guessing.
+
+
+def _json_specs(document) -> dict[str, dict]:
+    from .structured import tree_segments
+
+    return {spec["path"]: spec for spec in tree_segments(document, "json")}
+
+
+def _json_load(text: str):
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        raise RedactionError("json_invalid") from None
+
+
+def redact_json(data: bytes, spans: Iterable[Span]) -> Redacted:
+    ordered = _check(list(spans))
+    text = _decode(data)
+    document = _json_load(text)
+    holder = [document]  # so a scalar document is replaceable like any value
+    specs = _json_specs(document)
+
+    value_edits: dict[tuple, tuple[str, list]] = {}
+    key_edits: dict[tuple, tuple[str, list]] = {}
+    for span in ordered:
+        spec = specs.get(span.locus)
+        if spec is None or span.end > len(spec["text"]):
+            raise RedactionError("position_unmapped")
+        line = next((i for i, (a, b, _f) in enumerate(spec["field_spans"])
+                     if a <= span.start and span.end <= b), None)
+        target = spec["targets"][line] if line is not None else None
+        if target is None:
+            raise RedactionError("position_unmapped")
+        line_start, line_end, _field = spec["field_spans"][line]
+        line_text = spec["text"][line_start:line_end]
+        has_key = "key" in target and "value" in target  # a "key: value" line
+        key_text = str(target["key"][1]) if "key" in target else None
+        start, end = span.start - line_start, span.end - line_start
+        if has_key and end <= len(key_text):
+            where, base, offset = "key", key_text, 0
+        elif has_key and start >= len(key_text) + 2:
+            where, base, offset = "value", line_text[len(key_text) + 2:], len(key_text) + 2
+        elif not has_key and "key" in target:
+            where, base, offset = "key", line_text, 0
+        elif not has_key:
+            where, base, offset = "value", line_text, 0
+        else:
+            raise RedactionError("position_unmapped")  # across key and value
+        container, slot = target[where]
+        ref = (id(container), slot) if container is not None else (id(holder), 0)
+        bucket = key_edits if where == "key" else value_edits
+        entry = bucket.setdefault(ref, (base, container if container is not None else holder,
+                                        slot if container is not None else 0, []))
+        entry[3].append((start - offset, end - offset, span))
+
+    def masked(base: str, edits: list) -> str:
+        edits.sort(key=lambda e: e[0])
+        out, _ = _apply(base, [(a, b, mask(base[a:b], s.entity, s.style)) for a, b, s in edits])
+        return out
+
+    for base, container, slot, edits in value_edits.values():
+        container[slot] = masked(base, edits)  # a masked number becomes a string
+    renames: dict[int, tuple[dict, dict]] = {}
+    for base, container, slot, edits in key_edits.values():
+        renames.setdefault(id(container), (container, {}))[1][slot] = masked(base, edits)
+    for container, names in renames.values():
+        items = list(container.items())
+        new_keys = [names.get(k, k) for k, _v in items]
+        if len(set(new_keys)) != len(new_keys):
+            raise RedactionError("key_collision")
+        container.clear()
+        container.update(zip(new_keys, (v for _k, v in items)))
+
+    indented = "\n" in text.strip()
+    output = json.dumps(holder[0], ensure_ascii=False, indent=2 if indented else None)
+    if text.endswith("\n"):
+        output += "\n"
+
+    # Verify: every touched segment of the output equals its source segment
+    # with exactly these masks at exactly these positions.
+    out_specs = _json_specs(_json_load(output))
+    placed = []
+    by_locus: dict[str, list[Span]] = {}
+    for span in ordered:
+        by_locus.setdefault(span.locus, []).append(span)
+    for locus, locus_spans in by_locus.items():
+        source = specs[locus]["text"]
+        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style))
+                        for s in sorted(locus_spans, key=lambda s: s.start)]
+        expected, positions = _apply(source, replacements)
+        if out_specs.get(locus, {}).get("text") != expected:
+            raise RedactionError("verification_failed")
+        placed += [(locus, a, b, s.style) for (a, b), s in
+                   zip(positions, sorted(locus_spans, key=lambda s: s.start))]
+    return Redacted(data=_encode(output, data), masked=len(ordered), placed=placed)
+
+
+# --- XML ---------------------------------------------------------------------------
+#
+# The same parse and walk as extraction (structured.xml_parse / xml_walk), with
+# targets naming the attribute or text node of each line. Values are masked in
+# place, keeping the whitespace around them. Re-serializing drops what the
+# safe parser never reads (comments, processing instructions, the DOCTYPE):
+# those are listed by removal_inventory before approval (eng D15, design 3B).
+# Spans over a tag or attribute name refuse the file.
+
+_XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_XML_PI = re.compile(r"<\?(?!xml[\s?])[^?]*(?:\?(?!>)[^?]*)*\?>")
+_XML_DOCTYPE = re.compile(r"<!DOCTYPE", re.I)
+_XML_DECL = re.compile(r"^\s*<\?xml[^>]*\?>")
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+def xml_removals(text: str) -> list[str]:
+    removed = []
+    if comments := len(_XML_COMMENT.findall(text)):
+        removed.append(_plural(comments, "comment", "comments"))
+    if pis := len(_XML_PI.findall(_XML_COMMENT.sub("", text))):
+        removed.append(_plural(pis, "processing instruction", "processing instructions"))
+    if _XML_DOCTYPE.search(_XML_COMMENT.sub("", text)):
+        removed.append("the document type declaration")
+    return removed
+
+
+def _xml_specs(root) -> dict[str, dict]:
+    from .structured import xml_walk
+
+    return {spec["path"]: spec for spec in xml_walk(root)}
+
+
+def _xml_namespaces(data: bytes) -> list[tuple[str, str]]:
+    from defusedxml.ElementTree import iterparse
+
+    try:
+        return [ns for _event, ns in iterparse(io.BytesIO(data), events=("start-ns",))]
+    except Exception:
+        return []
+
+
+def redact_xml(data: bytes, spans: Iterable[Span]) -> Redacted:
+    from xml.etree import ElementTree
+
+    from .structured import StructureError, xml_parse
+
+    ordered = _check(list(spans))
+    text = _decode(data)
+    try:
+        root = xml_parse(data)
+    except StructureError as exc:
+        raise RedactionError(exc.code) from None
+    specs = _xml_specs(root)
+
+    edits: dict[tuple, tuple] = {}
+    for span in ordered:
+        spec = specs.get(span.locus)
+        if spec is None or span.end > len(spec["text"]):
+            raise RedactionError("position_unmapped")
+        line = next((i for i, (a, b, _f) in enumerate(spec["field_spans"])
+                     if a <= span.start and span.end <= b), None)
+        target = spec["targets"][line] if line is not None else None
+        if target is None:
+            raise RedactionError("position_unmapped")
+        line_start, line_end, _field = spec["field_spans"][line]
+        value_text = spec["text"][line_start:line_end]
+        kind, node, attr = target["value"]
+        raw = node.attrib[attr] if kind == "attr" else (node.text if kind == "text" else node.tail)
+        if kind == "attr":
+            prefix = len(value_text) - len(raw)
+            lead = 0
+        else:
+            prefix = len(value_text) - len(raw.strip())
+            lead = len(raw) - len(raw.lstrip())
+        start, end = span.start - line_start - prefix, span.end - line_start - prefix
+        if start < 0:
+            raise RedactionError("position_unmapped")  # a tag or attribute name
+        entry = edits.setdefault((kind, id(node), attr), (kind, node, attr, raw, lead, []))
+        entry[5].append((start + lead, end + lead, span))
+
+    for kind, node, attr, raw, _lead, items in edits.values():
+        items.sort(key=lambda e: e[0])
+        new, _ = _apply(raw, [(a, b, mask(raw[a:b], s.entity, s.style)) for a, b, s in items])
+        if kind == "attr":
+            node.set(attr, new)
+        elif kind == "text":
+            node.text = new
+        else:
+            node.tail = new
+
+    for prefix, uri in _xml_namespaces(data):
+        try:
+            ElementTree.register_namespace(prefix, uri)  # keep the source's prefixes
+        except ValueError:
+            pass  # reserved form such as ns0: ElementTree picks one
+    output = ElementTree.tostring(root, encoding="unicode")
+    if declaration := _XML_DECL.match(text):
+        output = declaration.group(0).strip() + "\n" + output
+    if text.endswith("\n"):
+        output += "\n"
+
+    try:
+        out_specs = _xml_specs(xml_parse(output.encode("utf-8")))
+    except StructureError:
+        raise RedactionError("verification_failed") from None
+    placed = []
+    by_locus: dict[str, list[Span]] = {}
+    for span in ordered:
+        by_locus.setdefault(span.locus, []).append(span)
+    for locus, locus_spans in by_locus.items():
+        source = specs[locus]["text"]
+        locus_spans.sort(key=lambda s: s.start)
+        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style))
+                        for s in locus_spans]
+        expected, positions = _apply(source, replacements)
+        if out_specs.get(locus, {}).get("text") != expected:
+            raise RedactionError("verification_failed")
+        placed += [(locus, a, b, s.style) for (a, b), s in zip(positions, locus_spans)]
+    return Redacted(data=_encode(output, data), masked=len(ordered),
+                    removals=xml_removals(text), placed=placed)
+
+
+# --- XLSX --------------------------------------------------------------------------
+#
+# Cells are read as extraction reads them (cached values, rows from A1, cell_text)
+# and the writer first checks that its cell map rebuilds extraction's segments
+# exactly; otherwise the file is refused. Masked cells become text. Everything
+# extraction doesn't scan is dropped and listed (eng D15): formulas (replaced by
+# their last saved values), hidden sheets, defined names, cell comments,
+# hyperlink targets, charts and images, headers and footers, document
+# properties, and sheet names (replaced with Sheet 1, Sheet 2, ...).
+
+def _xlsx_open(data: bytes, data_only: bool):
+    import openpyxl
+    from openpyxl import xml as openpyxl_xml
+
+    from .extract import validate_xlsx
+
+    try:
+        validate_xlsx(data)
+    except ScanError as exc:
+        raise RedactionError(exc.code) from None
+    if not openpyxl_xml.DEFUSEDXML:
+        raise RedactionError("xlsx_requires_defusedxml")
+    try:
+        return openpyxl.load_workbook(io.BytesIO(data), data_only=data_only)
+    except Exception:
+        raise RedactionError("xlsx_invalid") from None
+
+
+def _sheet_grid(sheet) -> tuple[list[list], list[list[str]]]:
+    from .extract import cell_text
+
+    cells = [list(row) for row in sheet.iter_rows(min_row=1, min_col=1,
+                                                   max_row=sheet.max_row,
+                                                   max_col=sheet.max_column)]
+    return cells, [[cell_text(cell.value) for cell in row] for row in cells]
+
+
+def _xlsx_segments(data: bytes) -> dict[str, str]:
+    from .extract import extract
+
+    try:
+        document = extract(data, "upload.xlsx", ocr=False)
+    except ScanError as exc:
+        raise RedactionError(exc.code) from None
+    return {segment.anchor.path: segment.text for segment in document.segments}
+
+
+_PROPERTY_FIELDS = ("creator", "title", "subject", "description", "keywords",
+                    "lastModifiedBy", "category", "contentStatus", "identifier")
+
+
+def _xlsx_unscanned(formulas_book, book) -> dict[str, int]:
+    found = {"formulas": 0, "hidden": 0, "names": len(book.defined_names), "comments": 0,
+             "links": 0, "drawings": 0, "headers": 0}
+    for sheet in formulas_book.worksheets:
+        found["formulas"] += sum(1 for row in sheet.iter_rows() for c in row if c.data_type == "f")
+    for sheet in book.worksheets:
+        found["hidden"] += sheet.sheet_state != "visible"
+        found["names"] += len(sheet.defined_names)
+        found["drawings"] += len(sheet._charts) + len(sheet._images)
+        hf = sheet.HeaderFooter
+        found["headers"] += any(part is not None and (part.left.text or part.center.text or part.right.text)
+                                for part in (hf.oddHeader, hf.oddFooter, hf.evenHeader,
+                                             hf.evenFooter, hf.firstHeader, hf.firstFooter))
+        for row in sheet.iter_rows():
+            for cell in row:
+                found["comments"] += cell.comment is not None
+                found["links"] += cell.hyperlink is not None
+    found["properties"] = any(getattr(book.properties, f, None) for f in _PROPERTY_FIELDS)
+    return found
+
+
+def xlsx_removals(data: bytes) -> list[str]:
+    found = _xlsx_unscanned(_xlsx_open(data, data_only=False), _xlsx_open(data, data_only=True))
+    removed = []
+    if found["formulas"]:
+        removed.append(f"{_plural(found['formulas'], 'formula', 'formulas')} "
+                       f"(replaced by their last saved values)")
+    if found["hidden"]:
+        removed.append(_plural(found["hidden"], "hidden sheet", "hidden sheets"))
+    if found["names"]:
+        removed.append(_plural(found["names"], "defined name", "defined names"))
+    if found["comments"]:
+        removed.append(_plural(found["comments"], "cell comment", "cell comments"))
+    if found["links"]:
+        removed.append(_plural(found["links"], "hyperlink target", "hyperlink targets"))
+    if found["drawings"]:
+        removed.append(_plural(found["drawings"], "chart or image", "charts and images"))
+    if found["headers"]:
+        removed.append("page headers and footers")
+    if found["properties"]:
+        removed.append("document properties (author, title and similar)")
+    removed.append("sheet names (replaced with Sheet 1, Sheet 2, ...)")
+    return removed
+
+
+def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
+    from openpyxl.packaging.core import DocumentProperties
+    from openpyxl.worksheet.header_footer import HeaderFooter
+
+    ordered = _check(list(spans))
+    source = _xlsx_segments(data)
+    book = _xlsx_open(data, data_only=True)  # formulas come back as cached values
+    sheets = list(book.worksheets)
+    grids, maps, mine = {}, {}, {}
+    for index, sheet in enumerate(sheets, start=1):
+        cells, texts = _sheet_grid(sheet)
+        path = f"xlsx/sheet/{index}"
+        grids[index] = cells
+        maps[index] = _row_cells(texts, path)
+        mine.update({f"{path}/row/{n}": text for n, (text, _c) in maps[index].items()})
+    if mine != source:
+        raise RedactionError("source_map_mismatch")
+
+    edits: dict[tuple[int, int, int], list] = {}
+    for span in ordered:
+        parts = span.locus.split("/")
+        if (len(parts) != 5 or parts[:2] != ["xlsx", "sheet"] or parts[3] != "row"
+                or not parts[2].isdigit() or not parts[4].isdigit()):
+            raise RedactionError("position_unmapped")
+        index, number = int(parts[2]), int(parts[4])
+        segment, cells = maps.get(index, {}).get(number, (None, None))
+        if segment is None or span.end > len(segment):
+            raise RedactionError("position_unmapped")
+        cell = next((c for c in cells if c.start <= span.start and span.end <= c.end), None)
+        if cell is None or not cell.mappable:
+            raise RedactionError("position_unmapped")
+        edits.setdefault((index, number - 1, cell.column), []).append(
+            (span.start - cell.start, span.end - cell.start, span))
+
+    for (index, row, column), items in edits.items():
+        target = grids[index][row][column]
+        from .extract import cell_text
+
+        value = cell_text(target.value)
+        items.sort(key=lambda e: e[0])
+        target.value, _ = _apply(value, [(a, b, mask(value[a:b], s.entity, s.style))
+                                         for a, b, s in items])
+
+    # Drop what extraction doesn't scan (eng D15); listed by xlsx_removals.
+    kept = [(index, sheet) for index, sheet in enumerate(sheets, start=1)
+            if sheet.sheet_state == "visible"]
+    if not kept:
+        raise RedactionError("no_visible_sheets")
+    for sheet in sheets:
+        if sheet.sheet_state != "visible":
+            book.remove(sheet)
+    book.defined_names.clear()
+    book.properties = DocumentProperties(creator=None)  # not even a tool name
+    for position, (_index, sheet) in enumerate(kept, start=1):
+        sheet.title = f"__redacted_{position}"
+    for position, (_index, sheet) in enumerate(kept, start=1):
+        sheet.title = f"Sheet {position}"
+        sheet.defined_names.clear()
+        sheet._charts, sheet._images = [], []
+        sheet.HeaderFooter = HeaderFooter()
+        for row in sheet.iter_rows():
+            for cell in row:
+                cell.comment = None
+                cell.hyperlink = None
+    buffer = io.BytesIO()
+    book.save(buffer)
+    output = buffer.getvalue()
+
+    # Verify: each kept sheet's segments are the source's with exactly these masks.
+    renumber = {index: position for position, (index, _s) in enumerate(kept, start=1)}
+    out = _xlsx_segments(output)
+    by_locus: dict[str, list[Span]] = {}
+    for span in ordered:
+        by_locus.setdefault(span.locus, []).append(span)
+    placed, expected = [], {}
+    for locus, text in source.items():
+        index = int(locus.split("/")[2])
+        if index not in renumber:
+            continue  # a hidden sheet: removed
+        new_locus = f"xlsx/sheet/{renumber[index]}/" + "/".join(locus.split("/")[3:])
+        items = sorted(by_locus.get(locus, []), key=lambda s: s.start)
+        new_text, positions = _apply(text, [(s.start, s.end, mask(text[s.start:s.end],
+                                                                  s.entity, s.style))
+                                            for s in items])
+        expected[new_locus] = new_text
+        placed += [(new_locus, a, b, s.style) for (a, b), s in zip(positions, items)]
+    if out != expected:
+        raise RedactionError("verification_failed")
+    return Redacted(data=output, masked=len(ordered), removals=xlsx_removals(data),
+                    placed=placed)
+
+
+# --- DOCX --------------------------------------------------------------------------
+#
+# Paragraphs come from the same walk as extraction (extract.docx_paragraphs) and
+# the writer first checks that its paragraph texts equal extraction's; otherwise
+# the file is refused. A paragraph's text is the concatenation of its runs (and
+# the runs inside hyperlinks), so a mask is written across the runs it covers:
+# the first run takes the mask, the others lose the covered characters. A
+# paragraph reached twice (merged table cells, linked headers) is edited once.
+# Everything extraction doesn't read is dropped and listed (eng D15): tracked
+# changes, comments, footnotes and endnotes, field codes, content controls,
+# images, shapes and text boxes, hyperlink targets (link text stays) and
+# document properties.
+
+_W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_DOCX_DROP_ELEMENTS = ("ins", "del", "moveFrom", "moveTo", "sdt", "drawing", "pict", "object",
+                       "fldSimple", "instrText", "commentRangeStart", "commentRangeEnd",
+                       "commentReference", "footnoteReference", "endnoteReference")
+_DOCX_DROP_RELS = ("/comments", "/commentsExtended", "/commentsIds", "/commentsExtensible",
+                   "/people", "/footnotes", "/endnotes", "/image", "/chart", "/diagramData",
+                   "/diagramLayout", "/diagramQuickStyle", "/diagramColors", "/diagramDrawing",
+                   "/oleObject", "/package", "/hyperlink", "/glossaryDocument")
+_DOCX_PROPERTY_FIELDS = ("author", "title", "subject", "keywords", "comments",
+                         "last_modified_by", "category", "content_status", "identifier")
+
+
+def _docx_open(data: bytes):
+    from docx import Document as WordDocument
+
+    from .extract import validate_docx
+
+    try:
+        validate_docx(data)
+    except ScanError as exc:
+        raise RedactionError(exc.code) from None
+    try:
+        return WordDocument(io.BytesIO(data))
+    except Exception:
+        raise RedactionError("docx_invalid") from None
+
+
+def _docx_parts(word) -> list:
+    """The main document part and every distinct header/footer part."""
+    from .extract import DOCX_PARTS
+
+    parts, seen = [word.part], {id(word.part)}
+    for section in word.sections:
+        for name in DOCX_PARTS:
+            hf = getattr(section, name)
+            if not hf.is_linked_to_previous and id(hf.part) not in seen:
+                seen.add(id(hf.part))
+                parts.append(hf.part)
+    return parts
+
+
+def _docx_count(word) -> dict[str, int]:
+    found = dict.fromkeys(("tracked", "comments", "notes", "fields", "controls", "drawings",
+                           "links"), 0)
+    for part in _docx_parts(word):
+        root = part.element
+        count = lambda *names: sum(1 for n in names for _e in root.iter(_W + n))  # noqa: E731
+        found["tracked"] += count("ins", "del", "moveFrom", "moveTo")
+        found["fields"] += count("fldSimple", "instrText")
+        found["controls"] += count("sdt")
+        found["drawings"] += count("drawing", "pict", "object")
+        found["links"] += sum(1 for h in root.iter(_W + "hyperlink")
+                              if h.get("{http://schemas.openxmlformats.org/officeDocument/"
+                                       "2006/relationships}id"))
+        for rel in part.rels.values():
+            if rel.is_external:
+                continue
+            if rel.reltype.endswith("/comments"):
+                found["comments"] += _docx_entries(rel.target_part.blob, "comment")
+            elif rel.reltype.endswith(("/footnotes", "/endnotes")):
+                found["notes"] += _docx_entries(rel.target_part.blob, None)
+    found["properties"] = any(getattr(word.core_properties, f, None)
+                              for f in _DOCX_PROPERTY_FIELDS)
+    return found
+
+
+def _docx_entries(blob: bytes, tag: str | None) -> int:
+    """Comments (tag "comment"), or real footnotes/endnotes (tag None: every
+    child except the separator entries all such parts carry)."""
+    from defusedxml import ElementTree
+
+    root = ElementTree.fromstring(blob)
+    if tag:
+        return sum(1 for _e in root.iter(_W + tag))
+    return sum(1 for note in root if note.get(_W + "type") is None)
+
+
+def docx_removals(data: bytes) -> list[str]:
+    found = _docx_count(_docx_open(data))
+    removed = []
+    if found["tracked"]:
+        removed.append(_plural(found["tracked"], "tracked change", "tracked changes"))
+    if found["comments"]:
+        removed.append(_plural(found["comments"], "comment", "comments"))
+    if found["notes"]:
+        removed.append(_plural(found["notes"], "footnote or endnote", "footnotes and endnotes"))
+    if found["fields"]:
+        removed.append(_plural(found["fields"], "field code", "field codes"))
+    if found["controls"]:
+        removed.append(_plural(found["controls"], "content control", "content controls"))
+    if found["drawings"]:
+        removed.append(_plural(found["drawings"], "image, shape or text box",
+                               "images, shapes and text boxes"))
+    if found["links"]:
+        removed.append(_plural(found["links"], "hyperlink target", "hyperlink targets")
+                       + " (the link text stays)")
+    if found["properties"]:
+        removed.append("document properties (author, title and similar)")
+    return removed
+
+
+def _docx_runs(paragraph) -> list:
+    from docx.text.hyperlink import Hyperlink
+
+    runs = []
+    for item in paragraph.iter_inner_content():
+        runs.extend(item.runs if isinstance(item, Hyperlink) else [item])
+    return runs
+
+
+def _replace_across_runs(texts: list[str], start: int, end: int, new: str) -> None:
+    position = 0
+    first = True
+    for index, text in enumerate(texts):
+        run_start, run_end = position, position + len(text)
+        position = run_end
+        if run_end <= start or run_start >= end:
+            continue
+        a, b = max(start, run_start) - run_start, min(end, run_end) - run_start
+        texts[index] = text[:a] + (new if first else "") + text[b:]
+        first = False
+
+
+def _docx_segments(data: bytes) -> dict[str, str]:
+    from .extract import extract
+
+    try:
+        document = extract(data, "upload.docx", ocr=False)
+    except ScanError as exc:
+        raise RedactionError(exc.code) from None
+    return {segment.anchor.path: segment.text for segment in document.segments}
+
+
+def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
+    from .extract import docx_paragraphs
+
+    ordered = _check(list(spans))
+    source = _docx_segments(data)
+    word = _docx_open(data)
+    paragraphs = list(docx_paragraphs(word))
+    if {path: p.text for path, p in paragraphs if p.text.strip()} != source:
+        raise RedactionError("source_map_mismatch")
+    by_path = dict(paragraphs)
+    for path, paragraph in paragraphs:
+        if "".join(r.text for r in _docx_runs(paragraph)) != paragraph.text:
+            raise RedactionError("source_map_mismatch")
+
+    # Edits per paragraph element: one paragraph may be reached by two paths.
+    edits: dict[int, tuple] = {}
+    for span in ordered:
+        paragraph = by_path.get(span.locus)
+        if paragraph is None or span.end > len(paragraph.text):
+            raise RedactionError("position_unmapped")
+        key = id(paragraph._p)
+        entry = edits.setdefault(key, (paragraph, {}))
+        entry[1][(span.start, span.end)] = span
+    for paragraph, items in edits.values():
+        ordered_items = sorted(items.items())
+        for (a, _b), (c, _d) in zip(ordered_items, ordered_items[1:]):
+            if c < _b:
+                raise RedactionError("overlapping_spans")
+        runs = _docx_runs(paragraph)
+        texts = [r.text for r in runs]
+        text = paragraph.text
+        for (start, end), span in reversed(ordered_items):
+            _replace_across_runs(texts, start, end, mask(text[start:end], span.entity, span.style))
+        for run, new in zip(runs, texts):
+            if run.text != new:
+                run.text = new
+
+    # Drop what extraction doesn't read (eng D15); listed by docx_removals.
+    for part in _docx_parts(word):
+        root = part.element
+        for name in _DOCX_DROP_ELEMENTS:
+            for element in list(root.iter(_W + name)):
+                element.getparent().remove(element)
+        for link in list(root.iter(_W + "hyperlink")):  # keep the text, drop the target
+            parent, position = link.getparent(), link.getparent().index(link)
+            for child in reversed(list(link)):
+                parent.insert(position, child)
+            parent.remove(link)
+        for rid, rel in list(part.rels.items()):
+            if rel.reltype.endswith(_DOCX_DROP_RELS):
+                part.rels.pop(rid)
+    settings = word.settings.element
+    for name in ("footnotePr", "endnotePr"):
+        for element in list(settings.iter(_W + name)):
+            element.getparent().remove(element)
+    for prop in _DOCX_PROPERTY_FIELDS:
+        try:
+            setattr(word.core_properties, prop, "")
+        except (TypeError, ValueError):
+            pass
+    package_rels = word.part.package.rels
+    for rid, rel in list(package_rels.items()):
+        if rel.reltype.endswith(("/extended-properties", "/custom-properties")):
+            package_rels.pop(rid)
+
+    buffer = io.BytesIO()
+    word.save(buffer)
+    output = buffer.getvalue()
+
+    # Verify: every paragraph extraction reads is the source text with exactly
+    # these masks (a paragraph edited through one path shows them on every path).
+    applied = {}
+    for paragraph, items in edits.values():
+        ordered_items = sorted(items.items())
+        applied[id(paragraph._p)] = ordered_items
+    expected, placed = {}, []
+    for path, paragraph in paragraphs:
+        text = source.get(path)
+        if text is None:
+            continue
+        items = applied.get(id(paragraph._p), [])
+        new_text, positions = _apply(text, [(a, b, mask(text[a:b], s.entity, s.style))
+                                            for (a, b), s in items])
+        if new_text.strip():
+            expected[path] = new_text
+        placed += [(path, a, b, s.style) for (a, b), (_k, s) in zip(positions, items)]
+    if _docx_segments(output) != expected:
+        raise RedactionError("verification_failed")
+    return Redacted(data=output, masked=len(ordered), removals=docx_removals(data),
+                    placed=placed)
+
+
+# --- EML ---------------------------------------------------------------------------
+#
+# A redacted email is rebuilt from the parts that were scanned (eng D15:
+# sanitized reconstruction), using the same walk as extraction
+# (structured.eml_walk):
+#   - scanned headers (From, To, Cc, Bcc, Reply-To, Subject, Date) masked;
+#     every other header is dropped;
+#   - text bodies masked; HTML bodies become plain text (only their visible
+#     text was scanned; markup, scripts and styles are dropped);
+#   - attachments with a writer are redacted by it and renamed
+#     attachment-<n><ext> (file names are not scanned); others are dropped;
+#   - other parts (inline images, ...) are dropped.
+# Everything dropped is listed by eml_removals before approval.
+
+EML_STRUCTURAL = {"mime-version", "content-type", "content-transfer-encoding",
+                  "content-disposition"}
+EML_ADDRESS = {"from", "to", "cc", "bcc", "reply-to"}
+
+
+def _eml_policy():
+    import email.policy
+
+    # UTF-8 headers (RFC 6532), "\n" line endings like the extraction reads.
+    return email.policy.SMTPUTF8.clone(linesep="\n")
+
+
+def _eml_attachment_ext(filename: str) -> str:
+    dot = filename.rfind(".")
+    return filename[dot:].lower() if dot > 0 else ""
+
+
+def eml_removals(message) -> list[str]:
+    from .structured import EML_HEADERS, eml_walk
+
+    scanned = {name.lower() for name in EML_HEADERS}
+    other = [k for k in dict.fromkeys(message.keys())
+             if k.lower() not in scanned and k.lower() not in EML_STRUCTURAL]
+    html = dropped = kept = others = 0
+    dropped_types: list[str] = []
+    for kind, _part, value in eml_walk(message):
+        if kind == "html":
+            html += 1
+        elif kind == "other":
+            others += 1
+        elif kind == "attachment":
+            ext = _eml_attachment_ext(value[0])
+            if ext in WRITERS and ext != ".eml" and value[1]:
+                kept += 1
+            else:
+                dropped += 1
+                dropped_types.append(ext[1:].upper() or "unknown type")
+    removed = []
+    if other:
+        names = ", ".join(other[:2]) + (" and others" if len(other) > 2 else "")
+        removed.append(f"{_plural(len(other), 'other header', 'other headers')} ({names})")
+    if html:
+        removed.append(f"HTML formatting of {_plural(html, 'body', 'bodies')} (the text is kept)")
+    if dropped:
+        types = ", ".join(sorted(set(dropped_types)))
+        removed.append(f"{_plural(dropped, 'attachment', 'attachments')} that can't be redacted "
+                       f"yet ({types})")
+    if kept:
+        removed.append("attachment file names (replaced with attachment-1, attachment-2, ...)")
+    if others:
+        removed.append(_plural(others, "inline part such as an image",
+                               "inline parts such as images"))
+    return removed
+
+
+def _eml_headers_text(lines: list[tuple[str, str]]) -> tuple[str, list[tuple[int, int]]]:
+    text, regions, position = [], [], 0
+    for name, value in lines:
+        prefix = f"{name}: "
+        regions.append((position + len(prefix), position + len(prefix) + len(value)))
+        text.append(prefix + value)
+        position += len(prefix) + len(value) + 1
+    return "\n".join(text), regions
+
+
+def redact_eml(data: bytes, spans: Iterable[Span]) -> Redacted:
+    import email
+    import email.policy
+    from email.message import EmailMessage
+
+    from .structured import StructureError, eml_header_lines, eml_message, eml_walk
+
+    ordered = _check(list(spans))
+    try:
+        message = eml_message(data)
+    except StructureError as exc:
+        raise RedactionError(exc.code) from None
+    entries = list(eml_walk(message))
+    bodies = [(kind, value) for kind, _p, value in entries if kind in ("text", "html")]
+    attachments = [(part, value) for kind, part, value in entries if kind == "attachment"]
+
+    header_lines = eml_header_lines(message)
+    header_text, regions = _eml_headers_text(header_lines)
+    header_spans: list[Span] = []
+    body_spans: dict[int, list[Span]] = {}
+    attachment_spans: dict[int, list[Span]] = {}
+    for span in ordered:
+        parts = span.locus.split("/")
+        if span.locus == "eml/headers":
+            header_spans.append(span)
+        elif len(parts) == 3 and parts[:2] == ["eml", "body"] and parts[2].isdigit():
+            body_spans.setdefault(int(parts[2]), []).append(span)
+        elif len(parts) >= 4 and parts[:2] == ["eml", "attachment"] and parts[2].isdigit():
+            attachment_spans.setdefault(int(parts[2]), []).append(
+                span._replace(locus="/".join(parts[3:])))
+        else:
+            raise RedactionError("position_unmapped")
+
+    def masked_text(text: str, items: list[Span]) -> tuple[str, list[tuple[int, int]]]:
+        items = sorted(items, key=lambda s: s.start)
+        if items and items[-1].end > len(text):
+            raise RedactionError("position_out_of_range")
+        return _apply(text, [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style))
+                             for s in items])
+
+    # Headers: a span inside one header's value is used as is. A span across
+    # several headers (the "From ... Subject" message-contents finding covers
+    # the whole block) is split into its pieces inside each value: the names
+    # From:, To: are structure, and every value it touches is masked whole.
+    pieces: list[Span] = []
+    for span in header_spans:
+        parts = [span._replace(start=max(span.start, a), end=min(span.end, b))
+                 for a, b in regions if span.start < b and a < span.end]
+        if not parts:
+            raise RedactionError("position_unmapped")
+        pieces += [p for p in parts if p.end > p.start]
+    header_spans = pieces
+    new_header_text, _positions = masked_text(header_text, header_spans)
+    new_values, cursor = [], 0
+    for name, value in header_lines:
+        prefix = f"{name}: "
+        line_end = new_header_text.find("\n", cursor)
+        line = new_header_text[cursor:] if line_end < 0 else new_header_text[cursor:line_end]
+        if not line.startswith(prefix):
+            raise RedactionError("verification_failed")
+        new_values.append((name, line[len(prefix):]))
+        cursor = len(new_header_text) if line_end < 0 else line_end + 1
+
+    # An address header a mail reader would parse differently (a masked
+    # address such as [EMAIL ADDRESS] reads back as "<>") is written as a
+    # quoted display name with an empty address: it reads back exactly and
+    # still shows what was masked. Expected values are what a reader shows.
+    factory = email.policy.default.header_factory
+    written = []
+    for (name, old), (_name, value) in zip(header_lines, new_values):
+        if (name.lower() in EML_ADDRESS and value != old
+                and str(factory(name, value)) != value):
+            value = '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '" <>'
+        written.append((name, value, str(factory(name, value))))
+    # SMTPUTF8 (RFC 6532) writes non-ASCII headers as UTF-8. The default
+    # policy splits long ones into encoded words that read back with extra
+    # spaces, which would change a mask such as Black Out's bars.
+    out = EmailMessage(policy=_eml_policy())
+    for name, value, _shown in written:
+        out[name] = value
+    out.make_mixed()
+    shown_text, shown_regions = _eml_headers_text([(n, shown) for n, _v, shown in written])
+    styles: dict[int, set[str]] = {}
+    for span in header_spans:
+        index = next(i for i, (a, b) in enumerate(regions) if a <= span.start and span.end <= b)
+        styles.setdefault(index, set()).add(span.style)
+    # Re-scan check covers the whole value of each masked header: its written
+    # form can differ from the plain mask (quoted, or normalised by the parser).
+    placed = [("eml/headers", *shown_regions[i],
+               "partial" if used == {"partial"} else "label")
+              for i, used in styles.items()]
+    expected_bodies = []
+    for index, (_kind, text) in enumerate(bodies, start=1):
+        items = body_spans.pop(index, [])
+        new_text, positions = masked_text(text, items)
+        part = EmailMessage(policy=_eml_policy())
+        part.set_content(new_text)
+        out.attach(part)
+        expected_bodies.append(new_text)
+        placed += [(f"eml/body/{index}", a, b, s.style) for (a, b), s in
+                   zip(positions, sorted(items, key=lambda s: s.start))]
+    if body_spans:
+        raise RedactionError("position_unmapped")
+
+    kept = 0
+    for index, (part, (filename, payload)) in enumerate(attachments, start=1):
+        ext = _eml_attachment_ext(filename)
+        writer = WRITERS.get(ext) if ext != ".eml" and payload else None
+        items = attachment_spans.pop(index, [])
+        if writer is None:
+            continue  # dropped and listed (eml_removals)
+        inner = writer(payload, items)
+        kept += 1
+        maintype, subtype = part.get_content_type().split("/", 1)
+        out.add_attachment(inner.data, maintype=maintype, subtype=subtype,
+                           filename=f"attachment-{kept}{ext}")
+        placed += [(f"eml/attachment/{kept}/{locus}", a, b, style)
+                   for locus, a, b, style in inner.placed]
+    if attachment_spans:
+        raise RedactionError("position_unmapped")
+
+    output = out.as_bytes()
+    # Verify the rebuilt email: same header text with the masks, same bodies.
+    try:
+        check = eml_message(output)
+    except StructureError:
+        raise RedactionError("verification_failed") from None
+    if _eml_headers_text(eml_header_lines(check))[0] != shown_text:
+        raise RedactionError("verification_failed")
+    out_bodies = [value for kind, _p, value in eml_walk(check) if kind == "text"]
+    if [b.rstrip("\n") for b in out_bodies] != [b.rstrip("\n") for b in expected_bodies]:
+        raise RedactionError("verification_failed")
+    return Redacted(data=output, masked=len(ordered), removals=eml_removals(message),
+                    placed=placed)
+
+
+def removal_inventory(data: bytes, extension: str) -> list[str]:
+    """What a redacted copy of this file will drop beyond the masks (eng D15),
+    worked out from the original so Preview can show it before approval."""
+    if extension == ".xml":
+        return xml_removals(_decode(data))
+    if extension == ".xlsx":
+        return xlsx_removals(data)
+    if extension == ".docx":
+        return docx_removals(data)
+    if extension == ".eml":
+        from .structured import StructureError, eml_message
+
+        try:
+            return eml_removals(eml_message(data))
+        except StructureError as exc:
+            raise RedactionError(exc.code) from None
+    return []
+
+
 WRITERS: dict[str, Callable[[bytes, Iterable[Span]], Redacted]] = {
+    ".xml": redact_xml,
+    ".eml": redact_eml,
+    ".xlsx": redact_xlsx,
+    ".docx": redact_docx,
     ".txt": redact_txt,
+    ".log": redact_log,
     ".csv": redact_csv,
+    ".json": redact_json,
 }
 
 
@@ -282,7 +1194,10 @@ def redactable_extensions() -> list[str]:
 
 
 def _canonical_text_locus(locus: str) -> str:
-    return "text" if locus == "txt/chars" else locus
+    for whole, chunked in PLAIN_LOCI.items():
+        if locus == chunked:
+            return whole
+    return locus
 
 
 def _overlaps(a: dict, b: dict) -> bool:
@@ -332,6 +1247,11 @@ def rescan(redacted: Redacted, documents: Iterable[Document],
     they are values the reviewer chose to keep. Partial masks keep a few
     characters by design; their rule is the positional check (only the masked
     form remains), so they are not re-tested here (eng D15 style rules).
+
+    A finding is left over when it equals, sits inside, or partly overlaps a
+    masked position. A finding that strictly contains masked positions, with
+    unmasked text on a side, is about that context (an email's From ... Subject
+    block is "message contents" whatever its values), not a value that remains.
     """
     masked: dict[str, list[tuple[int, int]]] = {}
     for locus, start, end, style in redacted.placed:
@@ -342,5 +1262,13 @@ def rescan(redacted: Redacted, documents: Iterable[Document],
             locus, start, end = canonical_position(finding.anchor.path, finding.start,
                                                    finding.end)
             locus = _canonical_text_locus(locus)
-            if any(start < m_end and m_start < end for m_start, m_end in masked.get(locus, ())):
+            if any(_left_over(start, end, m_start, m_end)
+                   for m_start, m_end in masked.get(locus, ())):
                 raise RedactionError("residual_detection")
+
+
+def _left_over(start: int, end: int, m_start: int, m_end: int) -> bool:
+    if not (start < m_end and m_start < end):
+        return False  # no overlap
+    contains = start <= m_start and m_end <= end
+    return not (contains and (start < m_start or m_end < end))

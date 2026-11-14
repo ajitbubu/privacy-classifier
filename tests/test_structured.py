@@ -196,3 +196,14 @@ def test_long_line_without_newlines_is_hard_split_with_overlap():
     values = [v for e, v, _, _ in findings(text.encode(), "big.txt") if e == "EMAIL"]
     assert "bob@example.com" in values
     assert CHUNK_OVERLAP >= len("bob@example.com")
+
+
+def test_xml_scans_text_beside_attributes_and_in_mixed_content():
+    data = (b'<people><person id="7"><name type="full">Alex Morgan</name>'
+            b'<note>Call <b>Sam</b> on alex.morgan@example.com today</note></person></people>')
+    document = extract(data, "a.xml", ocr=False)
+    text = "\n".join(s.text for s in document.segments)
+    assert "Alex Morgan" in text                      # leaf with attributes
+    assert "on alex.morgan@example.com today" in text  # text after a child element
+    found = findings(data, "a.xml")
+    assert ("EMAIL", "alex.morgan@example.com") in {(e, v) for e, v, _, _ in found}

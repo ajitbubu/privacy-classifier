@@ -105,6 +105,33 @@ def _validate_ooxml(data: bytes, kind: str, main_part: str) -> None:
         raise ScanError(f"invalid_{kind}") from exc
 
 
+DOCX_PARTS = ("header", "first_page_header", "even_page_header",
+              "footer", "first_page_footer", "even_page_footer")
+
+
+def docx_paragraphs(word):
+    """(path, paragraph) for every paragraph extraction reads: the body (with
+    table cells, recursively), then each section's headers and footers.
+    Shared with the redaction writer so both see the same paragraphs."""
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
+
+    def walk(container, path: str):
+        for index, block in enumerate(container.iter_inner_content()):
+            block_path = f"{path}/{index}"
+            if isinstance(block, Paragraph):
+                yield block_path, block
+            elif isinstance(block, Table):
+                for row_index, row in enumerate(block.rows):
+                    for cell_index, cell in enumerate(row.cells):
+                        yield from walk(cell, f"{block_path}/row/{row_index}/cell/{cell_index}")
+
+    yield from walk(word, "docx/body")
+    for index, section in enumerate(word.sections):
+        for name in DOCX_PARTS:
+            yield from walk(getattr(section, name), f"docx/section/{index}/{name}")
+
+
 def validate_docx(data: bytes) -> None:
     _validate_ooxml(data, "docx", "word/document.xml")
 
@@ -448,38 +475,10 @@ def extract(
             validate_docx(data)
 
             from docx import Document as WordDocument
-            from docx.table import Table
-            from docx.text.paragraph import Paragraph
 
             word = WordDocument(io.BytesIO(data))
-
-            def walk(container, path: str):
-                for index, block in enumerate(container.iter_inner_content()):
-                    block_path = f"{path}/{index}"
-
-                    if isinstance(block, Paragraph):
-                        add(block.text, "docx", block_path)
-
-                    elif isinstance(block, Table):
-                        for row_index, row in enumerate(block.rows):
-                            for cell_index, cell in enumerate(row.cells):
-                                walk(
-                                    cell,
-                                    f"{block_path}/row/{row_index}/cell/{cell_index}",
-                                )
-
-            walk(word, "docx/body")
-
-            for index, section in enumerate(word.sections):
-                for name in (
-                    "header",
-                    "first_page_header",
-                    "even_page_header",
-                    "footer",
-                    "first_page_footer",
-                    "even_page_footer",
-                ):
-                    walk(getattr(section, name), f"docx/section/{index}/{name}")
+            for path, paragraph in docx_paragraphs(word):
+                add(paragraph.text, "docx", path)
 
             notes.append(
                 "DOCX images, text boxes, comments, footnotes, tracked changes, "
