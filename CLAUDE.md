@@ -6,6 +6,7 @@ This is not a compliance certification or anonymization service.
 
 ## Current architecture
 - extract.py: bytes -> canonical document segments (TXT/PDF/DOCX/CSV/XLSX/images + OCR)
+- ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
 - detect.py: rule detector + model adapters (OpenAIPrivacyDetector default, GLiNER2Detector alternative)
 - identifiers.py: country ID rules (format + checksum + nearby label)
 - sensitive.py: special/sensitive-category keyword detector

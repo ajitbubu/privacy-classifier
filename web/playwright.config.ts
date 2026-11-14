@@ -1,0 +1,18 @@
+import { defineConfig } from "@playwright/test";
+
+// Real API + worker (e2e/stack.mjs) behind the real local proxy (vite).
+const KEY = "e2e-reviewer-key-0123456789abcdef0123456789";
+
+export default defineConfig({
+  testDir: "e2e",
+  workers: 1,
+  timeout: 90_000,
+  expect: { timeout: 20_000 },
+  use: { baseURL: "http://127.0.0.1:5174", viewport: { width: 1440, height: 1000 } },
+  webServer: [
+    { command: "node e2e/stack.mjs", url: "http://127.0.0.1:8766/health", timeout: 60_000,
+      env: { PII_E2E_API_PORT: "8766" } },
+    { command: "npx vite --logLevel warn", url: "http://127.0.0.1:5174", timeout: 60_000,
+      env: { PII_UI_PORT: "5174", PII_UI_API_KEY: KEY, PII_UI_API_TARGET: "http://127.0.0.1:8766" } },
+  ],
+});

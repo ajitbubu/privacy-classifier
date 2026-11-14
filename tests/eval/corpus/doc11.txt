@@ -1,0 +1,9 @@
+Customer record 11
+Contact email: kavya.lee19@example.com
+SSN: 250-82-3343
+Aadhaar: 3901 3279 3949
+PAN: ILXPK1826Y
+Card number 4217 0978 3638 0607 on file.
+Phone 555-121-7042.
+Last login from 10.184.203.205.
+Invoice 3137 5830 0986 paid.

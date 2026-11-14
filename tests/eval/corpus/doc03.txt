@@ -1,0 +1,9 @@
+Customer record 3
+Contact email: tom.bell57@example.com
+SSN: 335-26-5788
+Aadhaar: 5175 7746 0898
+PAN: EOYPK3831K
+Card number 4205 5982 1056 7622 on file.
+Phone 555-630-2135.
+Last login from 10.184.8.248.
+Invoice 4698 6908 9875 paid.

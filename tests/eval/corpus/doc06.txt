@@ -1,0 +1,9 @@
+Customer record 6
+Contact email: omar.moss23@example.com
+SSN: 579-22-3348
+Aadhaar: 9903 9457 6979
+PAN: OWUPY5379W
+Card number 4644 8038 4117 3629 on file.
+Phone 555-491-7821.
+Last login from 10.136.179.185.
+Invoice 6890 2787 4637 paid.

@@ -1,0 +1,385 @@
+/**
+ * Scan Results (ScanResults.dc.html) with design 1A, 1C, 2A, 2D, 3D and eng
+ * D24-D26:
+ *  - coverage row above the findings, "Completed with exceptions" when any
+ *    file wasn't fully scanned; each file has a Coverage and an Outcome badge;
+ *  - detected = redacted + not redacted + awaiting, for totals, categories,
+ *    types and files; before approval everything awaits and Redacted is 0;
+ *  - zero findings is a neutral state, never the success colour;
+ *  - retention deadline, "Delete Scan Files Now" with confirmation; counts
+ *    stay after deletion;
+ *  - the redaction run's progress, then "From approval at <time> by <person>".
+ * Values never appear here, masked or not.
+ */
+import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+
+import { api, ApiError } from "../api/client";
+import type { Catalog, Counts, Results, Scan } from "../api/types";
+import { AccessibleDialog } from "../components/AccessibleDialog";
+import { useAnnounce } from "../components/Announcer";
+import { errorCopy } from "../copy/errors";
+import { reasonCopy } from "../copy/reasons";
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { formatDate, formatDateTime, formatDuration } from "../format";
+import { usePoll } from "../hooks/usePoll";
+import { CATEGORY_SHORT } from "../setup";
+import { COVERAGE, OUTCOME, ScanStateBadge, StatusBadge } from "../status/badges";
+import { STYLE_NAMES } from "../styleSamples";
+
+const IDLE = new Set(["draft", "paused", "stopped", "completed", "failed"]);
+
+export function ScanResults() {
+  const { id = "" } = useParams();
+  const announce = useAnnounce();
+  const [interval, setIntervalMs] = useState<number | null>(3000);
+  const scan = usePoll(() => api.getScan(id), interval, [id]);
+  const results = usePoll(() => api.results(id), interval, [id]);
+  const catalog = usePoll(api.catalog, null);
+  const lastRunState = useRef<string | null>(null);
+
+  const runState = results.data?.run?.state ?? null;
+  useEffect(() => {
+    const active = scan.data && !IDLE.has(scan.data.state);
+    const redacting = runState === "queued" || runState === "running";
+    setIntervalMs(active || redacting ? 3000 : null);
+    if (lastRunState.current && lastRunState.current !== runState && runState === "completed" && results.data) {
+      const { redacted, detected } = results.data.totals;
+      announce(`Redaction finished: ${redacted} of ${detected} findings redacted`);
+    }
+    lastRunState.current = runState;
+  }, [scan.data, runState, results.data, announce]);
+
+  const error = scan.error ?? results.error;
+  if (error && !(scan.data && results.data)) {
+    return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
+  }
+  if (!scan.data || !results.data) return <p className="muted" aria-busy="true">Loading results…</p>;
+  return <ResultsView scan={scan.data} results={results.data} catalog={catalog.data}
+                      onChanged={() => { void scan.refresh(); void results.refresh(); }} />;
+}
+
+function share(part: number, whole: number): string {
+  return whole ? `${(part / whole) * 100}%` : "0%";
+}
+
+function OutcomeBar({ counts, label }: { counts: Counts; label: string }) {
+  const { detected, redacted, not_redacted, awaiting } = counts;
+  return (
+    <span role="img" className="obar"
+          aria-label={`${label}: ${detected} detected, ${redacted} redacted, ${not_redacted} not redacted, ${awaiting} awaiting review`}>
+      <span className="obar-red" style={{ width: share(redacted, detected) }} />
+      <span className="obar-not" style={{ width: share(not_redacted, detected) }} />
+      <span className="obar-await" style={{ width: share(awaiting, detected) }} />
+    </span>
+  );
+}
+
+export function ResultsView({ scan, results, catalog, onChanged }: {
+  scan: Scan; results: Results; catalog: Catalog | null; onChanged: () => void;
+}) {
+  const announce = useAnnounce();
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const { totals, coverage, run } = results;
+  const files = results.files;
+  const notScanned = coverage.not_scanned + coverage.failed + coverage.partial;
+  const exceptions = scan.state === "completed" && notScanned > 0;
+  const redacting = run?.state === "queued" || run?.state === "running";
+  const filesPresent = results.files_state === "present";
+  const canReview = filesPresent && totals.awaiting > 0 && !redacting && IDLE.has(scan.state) && scan.state !== "draft";
+  const anyDownload = files.some((f) => f.downloadable);
+  const level = scan.config.mode === "strict" ? "Strict" : "Balanced";
+  const typeName = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.name ?? entity;
+  const categoryOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.category ?? "pi";
+  const scannedCount = coverage.scanned + coverage.partial;
+
+  async function remove() {
+    setConfirmDelete(false);
+    setProblem(null);
+    try {
+      await api.deleteFiles(scan.id);
+      announce("Scan files deleted");
+      onChanged();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setProblem(`${copy.title} ${copy.fix}`);
+    }
+  }
+  async function rescanBalanced() {
+    try {
+      await api.rescan(scan.id, "balanced");
+      onChanged();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setProblem(`${copy.title} ${copy.fix}`);
+    }
+  }
+
+  const categories = catalog ? catalog.categories.map((c) => {
+    const rows = results.by_type.filter((t) => categoryOf(t.entity) === c.id);
+    const sum = (k: keyof Counts) => rows.reduce((n, r) => n + r[k], 0);
+    return { id: c.id, name: c.name, short: CATEGORY_SHORT[c.id] ?? c.name, types: rows.length,
+             counts: { detected: sum("detected"), redacted: sum("redacted"),
+                       not_redacted: sum("not_redacted"), awaiting: sum("awaiting") } };
+  }).filter((c) => c.counts.detected > 0) : [];
+
+  return (
+    <>
+      <header className="page-header">
+        <div className="page-header-text">
+          <nav aria-label="Breadcrumb" className="breadcrumb">
+            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>{scan.name}
+          </nav>
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+            <h1 className="page-title">Scan Results</h1>
+            <ScanStateBadge state={exceptions ? "completed_with_exceptions" : scan.state} />
+          </div>
+          <p className="page-lede">What we found in your files, what we masked, and what still needs you.</p>
+        </div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+          {anyDownload && (
+            <Button variant="default" size="xl" as="a" href={api.archiveUrl(scan.id)} download>
+              <Download aria-hidden="true" />Download Redacted Files
+            </Button>
+          )}
+          {canReview && (
+            <Button variant={anyDownload ? "outline" : "default"} size="xl" as={Link} to={`/scans/${scan.id}/preview`}>
+              Review and Approve
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {problem && <p role="alert" className="inline-error">{problem}</p>}
+
+      <div className="card retention" role="group" aria-label="File retention">
+        <span>
+          {filesPresent
+            ? <>Files are kept until <strong>{formatDate(results.expires_ms)}</strong>, then deleted.</>
+            : <>Expired: files were deleted on <strong>{formatDate(results.files_deleted_ms ?? results.expires_ms)}</strong>.
+                Counts stay; previews and downloads are no longer available.</>}
+        </span>
+        {filesPresent && (
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+            {(!IDLE.has(scan.state) || redacting) && <span className="muted" id="delete-hint">Pause or stop the scan first.</span>}
+            <Button variant="destructive" className="h44" disabled={!IDLE.has(scan.state) || redacting}
+                    aria-describedby={!IDLE.has(scan.state) || redacting ? "delete-hint" : undefined}
+                    onClick={() => setConfirmDelete(true)}>
+              <Trash2 aria-hidden="true" />Delete Scan Files Now
+            </Button>
+          </span>
+        )}
+      </div>
+
+      {run && redacting && (
+        <div className="banner banner-info" role="status">
+          <ShieldCheck aria-hidden="true" />
+          <span style={{ flex: 1 }}><strong>Redacting… {run.files_done} of {run.files_total} files</strong>
+            <span style={{ display: "block" }}>Downloads unlock when the run finishes.</span></span>
+        </div>
+      )}
+      {run && run.state === "completed" && (
+        <p className="muted" style={{ margin: 0 }}>
+          From approval at {formatDateTime(run.approved_ms)} by {run.approved_by}{run.approved_by.endsWith(".") ? "" : "."}
+        </p>
+      )}
+
+      <section aria-label="Scan summary" className="card section-pad">
+        <dl className="summary">
+          <div><dt>Duration</dt><dd>{scan.started_ms && scan.finished_ms
+            ? `${formatDuration(scan.finished_ms - scan.started_ms)} · ${formatDateTime(scan.started_ms)}` : "—"}</dd></div>
+          <div><dt>Files</dt><dd>{scan.files_total} · {scannedCount} scanned
+            {coverage.failed > 0 && `, ${coverage.failed} couldn't be read`}</dd></div>
+          <div><dt>Configuration</dt><dd>{catalog?.packs.find((p) => p.id === scan.config.pack)?.label ?? scan.config.pack}
+            {" "}· {level}{scan.config.style && ` · ${STYLE_NAMES[scan.config.style]} style`}</dd></div>
+          <div><dt>Started by</dt><dd>{scan.created_by}</dd></div>
+        </dl>
+      </section>
+
+      <section aria-labelledby="cov-title" className="card section-pad">
+        <h2 id="cov-title" className="section-title">File Coverage</h2>
+        <ul className="coverage">
+          {(["scanned", "partial", "not_scanned", "failed"] as const).map((k) => (
+            <li key={k} className={coverage[k] === 0 ? "cov-zero" : undefined}>
+              {/* A zero count is a fact, not an alert: no warning colours. */}
+              {coverage[k] === 0 ? <span className="cov-label">{COVERAGE[k].label}</span> : <StatusBadge spec={COVERAGE[k]} />}
+              <span className="num cov-count">{coverage[k]}</span></li>
+          ))}
+        </ul>
+      </section>
+
+      {totals.detected === 0 ? (
+        <section aria-labelledby="zero-title" className="card section-pad zero">
+          <Info aria-hidden="true" className="zero-icon" />
+          <h2 id="zero-title" className="section-title">No findings at {level} in {scannedCount} scanned
+            {scannedCount === 1 ? " file" : " files"}</h2>
+          <p style={{ margin: 0 }}>This doesn't mean the files are free of personal data. Detection can miss values
+            {notScanned > 0 ? `, and ${notScanned} ${notScanned === 1 ? "file wasn't" : "files weren't"} fully scanned.` : "."}</p>
+          {notScanned > 0 && (
+            <ul className="unscanned">
+              {files.filter((f) => f.coverage !== "scanned").map((f) => (
+                <li key={f.file_id}>{f.name}: {reasonCopy(f.coverage_reasons[0]?.code ?? f.error_code ?? "scan_stopped").text}</li>
+              ))}
+            </ul>
+          )}
+          {scan.config.mode === "strict" && filesPresent && (
+            <div><Button variant="outline" size="xl" onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button></div>
+          )}
+        </section>
+      ) : (
+        <>
+          <section aria-labelledby="tot-title" className="card section-pad">
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12 }}>
+              <h2 id="tot-title" className="section-title">Totals</h2>
+              {canReview && <Button variant="default" as={Link} to={`/scans/${scan.id}/preview`}>Review and Approve</Button>}
+            </div>
+            <OutcomeBar counts={totals} label="All findings" />
+            <p style={{ margin: 0 }}><strong>{totals.detected} detected</strong> = {totals.redacted} redacted +{" "}
+              {totals.not_redacted} not redacted + {totals.awaiting} awaiting review.</p>
+            <Legend />
+          </section>
+
+          {categories.length > 0 && (
+            <section aria-labelledby="cat-title" className="card section-pad">
+              <div className="section-head">
+                <h2 id="cat-title" className="section-title">By Category</h2>
+                <p className="muted section-lede">Each bar is everything detected in that category. Solid is redacted.</p>
+              </div>
+              <ul className="cats">
+                {categories.map((c) => (
+                  <li key={c.id}>
+                    <span className="cat-label"><span className={`sw sw-${c.id}`} aria-hidden="true" />{c.name}
+                      <span className="muted"> · {c.types} {c.types === 1 ? "type" : "types"}</span></span>
+                    <OutcomeBar counts={c.counts} label={c.name} />
+                    <span className="num">{c.counts.redacted} of {c.counts.detected} redacted</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          <section aria-labelledby="type-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
+            <div className="section-head" style={{ padding: "0 20px" }}>
+              <h2 id="type-title" className="section-title">By Data Type</h2>
+            </div>
+            <Table aria-labelledby="type-title">
+              <TableHeader><TableRow>
+                <TableHead style={{ paddingLeft: 20 }}>Data Type</TableHead><TableHead>Category</TableHead>
+                <TableHead style={{ textAlign: "right" }}>Detected</TableHead><TableHead style={{ textAlign: "right" }}>Redacted</TableHead>
+                <TableHead>Detected vs Redacted</TableHead><TableHead style={{ textAlign: "right" }}>Not Redacted</TableHead>
+                <TableHead style={{ textAlign: "right", paddingRight: 20 }}>Awaiting Review</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {results.by_type.map((t) => (
+                  <TableRow key={t.entity}>
+                    <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{typeName(t.entity)}</TableCell>
+                    <TableCell><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                      <span className={`sw sw-${categoryOf(t.entity)}`} aria-hidden="true" />{CATEGORY_SHORT[categoryOf(t.entity)]}</span></TableCell>
+                    <TableCell className="num" style={{ textAlign: "right" }}>{t.detected}</TableCell>
+                    <TableCell className="num" style={{ textAlign: "right" }}>{t.redacted}</TableCell>
+                    <TableCell style={{ minWidth: 140 }}><OutcomeBar counts={t} label={typeName(t.entity)} /></TableCell>
+                    <TableCell className="num" style={{ textAlign: "right" }}>{t.not_redacted}</TableCell>
+                    <TableCell className="num" style={{ textAlign: "right", paddingRight: 20 }}>{t.awaiting}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </section>
+        </>
+      )}
+
+      <section aria-labelledby="file-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
+        <div className="section-head" style={{ padding: "0 20px" }}>
+          <h2 id="file-title" className="section-title">By File</h2>
+          <p className="muted section-lede">After redacting, each file is checked position by position and scanned
+            again to confirm nothing was left behind.</p>
+        </div>
+        <Table aria-labelledby="file-title">
+          <TableHeader><TableRow>
+            <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Coverage</TableHead>
+            <TableHead style={{ textAlign: "right" }}>Detected</TableHead><TableHead style={{ textAlign: "right" }}>Redacted</TableHead>
+            <TableHead style={{ textAlign: "right" }}>Not Redacted</TableHead><TableHead style={{ textAlign: "right" }}>Awaiting</TableHead>
+            <TableHead>Redaction</TableHead><TableHead style={{ paddingRight: 20 }}><span className="sr-only">Download</span></TableHead>
+          </TableRow></TableHeader>
+          <TableBody>
+            {files.map((f) => (
+              <TableRow key={f.file_id}>
+                <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{f.name}</TableCell>
+                <TableCell style={{ whiteSpace: "normal", minWidth: 150 }}>
+                  {f.coverage && <StatusBadge spec={COVERAGE[f.coverage]} />}
+                  {f.coverage && f.coverage !== "scanned" && (f.coverage_reasons[0] || f.error_code) && (
+                    <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>
+                      {reasonCopy(f.coverage_reasons[0]?.code ?? f.error_code!).text}</span>
+                  )}
+                </TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>{f.detected}</TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>{f.redacted}</TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>{f.not_redacted}</TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>{f.awaiting}</TableCell>
+                <TableCell style={{ whiteSpace: "normal", minWidth: 170 }}>
+                  <StatusBadge spec={OUTCOME[f.outcome]} />
+                  {f.outcome_reason && f.outcome_reason !== "nothing_to_redact" && (
+                    <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>
+                      {reasonCopy(f.outcome_reason).text}</span>
+                  )}
+                </TableCell>
+                <TableCell style={{ paddingRight: 20 }}>
+                  {f.downloadable && (
+                    <a className="dl" href={api.fileDownloadUrl(scan.id, f.file_id)} download
+                       aria-label={`Download redacted ${f.name}`}><Download aria-hidden="true" />Download</a>
+                  )}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </section>
+
+      {results.not_redacted_reasons.length > 0 && (
+        <section aria-labelledby="not-title" className="card section-pad">
+          <div className="section-head">
+            <h2 id="not-title" className="section-title">Not Redacted: {totals.not_redacted} Occurrences</h2>
+            <p className="muted section-lede">These are still in your redacted files. Each reason says how to fix it.</p>
+          </div>
+          <ul className="reasons">
+            {results.not_redacted_reasons.map((r) => (
+              <li key={r.reason}><strong className="num">{r.count}</strong>
+                <span><span style={{ fontWeight: 600 }}>{reasonCopy(r.reason).text}</span>
+                  <span className="muted" style={{ display: "block" }}>{reasonCopy(r.reason).fix}</span></span></li>
+            ))}
+          </ul>
+          <p className="muted" style={{ margin: 0 }}>{results.not_redacted_reasons.map((r) => r.count).join(" + ")} ={" "}
+            {totals.not_redacted} occurrences not redacted.</p>
+        </section>
+      )}
+
+      {canReview && totals.detected > 0 && (
+        <div className="card footer-bar">
+          <p style={{ margin: 0 }}>{totals.awaiting} {totals.awaiting === 1 ? "finding is" : "findings are"} waiting for
+            you. Check how they'll look before we redact them.</p>
+          <Button variant="default" size="xl" as={Link} to={`/scans/${scan.id}/preview`}>Preview and Approve</Button>
+        </div>
+      )}
+
+      <AccessibleDialog open={confirmDelete} onClose={() => setConfirmDelete(false)}
+        title="Delete scan files now?"
+        description={`Delete the ${scan.files_total} uploaded ${scan.files_total === 1 ? "file" : "files"} and their redacted copies now? Counts and the report stay. This can't be undone.`}
+        footer={<>
+          <Button variant="outline" data-autofocus onClick={() => setConfirmDelete(false)}>Keep Files</Button>
+          <Button variant="destructive" onClick={() => void remove()}>Delete Files</Button>
+        </>} />
+    </>
+  );
+}
+
+function Legend() {
+  return (
+    <ul className="legend" aria-hidden="true">
+      <li><span className="obar-red" />Redacted</li>
+      <li><span className="obar-not" />Not redacted</li>
+      <li><span className="obar-await" />Awaiting review</li>
+    </ul>
+  );
+}

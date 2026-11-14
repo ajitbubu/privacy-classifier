@@ -1,0 +1,9 @@
+Customer record 7
+Contact email: arjun.das47@example.com
+SSN: 283-96-7834
+Aadhaar: 7326 2922 0283
+PAN: PPIPI4787Y
+Card number 4125 6467 4027 0022 on file.
+Phone 555-628-8207.
+Last login from 10.185.25.171.
+Invoice 9982 3123 5221 paid.

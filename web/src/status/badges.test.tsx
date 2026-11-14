@@ -1,0 +1,40 @@
+import { render, screen } from "@testing-library/react";
+import { describe, expect, it } from "vitest";
+
+import type { Coverage, ScanState } from "../api/types";
+import { CAPABILITY, COVERAGE, DOWNLOAD, OUTCOME, SCAN_STATES, StatusBadge } from "./badges";
+
+const DS_VARIANTS = ["accent", "default", "destructive", "ghost", "info", "link", "outline",
+                     "secondary", "success", "warning"];
+
+// Every state the backend can report (store.py / api.py). Adding one there
+// without a badge here fails this test (ET6 badge-map drift test).
+const BACKEND_SCAN_STATES: ScanState[] = ["draft", "queued", "running", "pausing", "paused",
+                                          "completed", "stopped", "failed"];
+const BACKEND_COVERAGE: Coverage[] = ["scanned", "partial", "failed", "not_scanned"];
+const BACKEND_OUTCOMES = ["queued", "running", "verified", "not_redacted", "failed"];
+
+describe("state → badge map", () => {
+  it("covers every backend state", () => {
+    expect(BACKEND_SCAN_STATES.filter((s) => !(s in SCAN_STATES))).toEqual([]);
+    expect(BACKEND_COVERAGE.filter((c) => !(c in COVERAGE))).toEqual([]);
+    expect(BACKEND_OUTCOMES.filter((o) => !(o in OUTCOME))).toEqual([]);
+  });
+
+  it("uses only real design-system variants", () => {
+    for (const map of [SCAN_STATES, COVERAGE, OUTCOME, CAPABILITY, DOWNLOAD]) {
+      for (const spec of Object.values(map)) expect(DS_VARIANTS).toContain(spec.variant);
+    }
+  });
+
+  it("never shows coverage in the success colour (design 2A)", () => {
+    expect(Object.values(COVERAGE).map((s) => s.variant)).not.toContain("success");
+  });
+
+  it("renders the label as text with a decorative icon", () => {
+    const { container } = render(<StatusBadge spec={OUTCOME.verified} />);
+    expect(screen.getByText("Redacted")).toBeTruthy();
+    expect(container.querySelector(".dsg-badge--success")).not.toBeNull();
+    expect(container.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
+  });
+});

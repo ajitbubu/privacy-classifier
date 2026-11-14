@@ -1,0 +1,9 @@
+Customer record 19
+Contact email: omar.bell74@example.com
+SSN: 207-52-8818
+Aadhaar: 4873 0367 5521
+PAN: SPVPD6235P
+Card number 4976 4623 1613 6161 on file.
+Phone 555-485-5194.
+Last login from 10.131.125.108.
+Invoice 3490 1902 4366 paid.

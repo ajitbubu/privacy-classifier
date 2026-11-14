@@ -1,0 +1,9 @@
+Customer record 10
+Contact email: ravi.shah77@example.com
+SSN: 121-75-8791
+Aadhaar: 3111 2856 1718
+PAN: FDTPL5945B
+Card number 4614 3210 5291 8455 on file.
+Phone 555-116-2600.
+Last login from 10.5.154.128.
+Invoice 2829 6597 7568 paid.

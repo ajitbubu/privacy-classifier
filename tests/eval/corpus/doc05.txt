@@ -1,0 +1,9 @@
+Customer record 5
+Contact email: tom.shah57@example.com
+SSN: 156-41-9469
+Aadhaar: 2096 4514 7986
+PAN: JYEPV4782P
+Card number 4355 8437 4641 5526 on file.
+Phone 555-220-4983.
+Last login from 10.175.93.232.
+Invoice 4460 5296 4171 paid.

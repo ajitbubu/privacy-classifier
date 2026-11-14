@@ -1,0 +1,9 @@
+KYC note 7: applicant email sam.nair82@example.com, mobile +91 95778 91521.
+UIDAI Aadhaar number 5935 9549 6412 verified.
+Employer GSTIN 30XTJPF9229H8ZY.
+UPI: sam31@okaxis
+UAN 211790488256
+ABHA number 12615664183598
+CKYC: 57666084903851
+Vehicle number MH47AB8482
+Reference 95408274552987 (not an ID).

@@ -1,0 +1,133 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../ds";
+import type { Preview, Scan } from "../api/types";
+import { AnnouncerProvider } from "../components/Announcer";
+import { mockFetch } from "../test/mockApi";
+import { PreviewScreen } from "./RedactionPreview";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const SCAN = { id: "s1", name: "Q3 records", state: "completed", config: { style: "label" } } as Scan;
+const HASHES = { occurrences: "o", config: "c", style: "s1", sources: "x" };
+
+function preview(extra: Partial<Preview> = {}): Preview {
+  return {
+    page: 1, page_size: 25, total: 2, style: "label", hashes: HASHES, totals: { redact: 2, keep: 0 },
+    types: [{ entity: "EMAIL", type_name: "Email address", count: 1, redact: 1, keep: 0, rule: null },
+            { entity: "PHONE", type_name: "Phone number", count: 1, redact: 1, keep: 0, rule: null }],
+    removals: [{ file_id: "f1", name: "notes.txt", items: [] }],
+    rows: [
+      { occurrence_id: "o1", file_id: "f1", file_name: "notes.txt", entity: "EMAIL", type_name: "Email address",
+        masked: "a***.m*****@e******.c**", after: "[EMAIL ADDRESS]", unavailable_reason: null,
+        decision: "redact", style: "label", reason: null, provenance: "default", partly_redacted: false },
+      { occurrence_id: "o2", file_id: "f1", file_name: "notes.txt", entity: "PHONE", type_name: "Phone number",
+        masked: "+** ***** *3210", after: "[PHONE NUMBER]", unavailable_reason: null,
+        decision: "keep", style: null, reason: "Helpline", provenance: "occurrence", partly_redacted: true },
+    ], ...extra };
+}
+
+function renderScreen(routes: Record<string, unknown>) {
+  const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/preview": preview(), ...routes });
+  render(
+    <MemoryRouter initialEntries={["/scans/s1/preview"]}>
+      <AnnouncerProvider>
+        <Routes>
+          <Route path="/scans/:id/preview" element={<PreviewScreen scan={SCAN} />} />
+          <Route path="/scans/:id/results" element={<h1>Results page</h1>} />
+        </Routes>
+      </AnnouncerProvider>
+    </MemoryRouter>);
+  return fetchMock;
+}
+
+const bodyOf = (fetchMock: ReturnType<typeof mockFetch>, method: string, path: string) =>
+  JSON.parse(fetchMock.mock.calls.find(([u, i]) => String(u).endsWith(path) && i?.method === method)![1]!.body as string);
+
+describe("Redaction Preview", () => {
+  it("shows masked before and exact after, and marks a partly redacted keep", async () => {
+    renderScreen({});
+    const table = await screen.findByRole("table", { name: "Findings" });
+    expect(within(table).getByText("a***.m*****@e******.c**")).toBeTruthy();
+    expect(within(table).getByText("[EMAIL ADDRESS]")).toBeTruthy();
+    expect(within(table).getByText("Kept: Helpline")).toBeTruthy();
+    expect(within(table).getByText("Partly redacted: overlaps a redacted finding")).toBeTruthy();
+    expect(screen.getByText(/Nothing else is removed/)).toBeTruthy();
+  });
+
+  it("keeps Approve off until the reviewer confirms, then approves exactly what was shown", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({ "POST /v1/upload-scans/s1/approve": { run_id: "r1", state: "queued" } });
+    const approve = await screen.findByRole("button", { name: /Approve and Redact/ });
+    expect((approve as HTMLButtonElement).disabled).toBe(true);
+    const box = screen.getByRole("checkbox");
+    expect(screen.getByText(/and remove the parts listed/).textContent).toContain("Redact the 2 findings and keep 0");
+    await user.click(box);
+    await user.click(approve);
+    expect(await screen.findByText("Results page")).toBeTruthy();
+    expect(bodyOf(fetchMock, "POST", "/approve")).toEqual({ style: "label", hashes: HASHES, confirm: true });
+  });
+
+  it("opens Something changed when the snapshot is stale, and previews again", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({ "POST /v1/upload-scans/s1/approve": () => new Response(
+      JSON.stringify({ detail: { code: "approval_stale", changed: ["style", "sources"] } }), { status: 409 }) });
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: /Approve and Redact/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Something changed since you opened this preview" });
+    expect(dialog.textContent).toContain("The style or a decision was changed");
+    expect(dialog.textContent).toContain("A source file changed");
+    const before = fetchMock.mock.calls.filter(([u]) => String(u).includes("/preview")).length;
+    await user.click(within(dialog).getByRole("button", { name: "Preview Again" }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/preview")).length)
+      .toBeGreaterThan(before));
+    expect((screen.getByRole("checkbox")).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("needs a reason to keep a single finding", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({ "PUT /v1/upload-scans/s1/decisions/findings/o1": { decision: "keep" } });
+    await user.click(await screen.findByRole("button", { name: "Keep this Email address in notes.txt" }));
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    await user.type(screen.getByLabelText(/Reason for keeping this Email address/), "Shared inbox");
+    await user.click(save);
+    expect(bodyOf(fetchMock, "PUT", "/decisions/findings/o1")).toEqual({ decision: "keep", reason: "Shared inbox" });
+  });
+
+  it("previews another default style on request", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({});
+    await user.click(await screen.findByRole("tab", { name: "Black Out" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("style=blackout"))).toBe(true));
+  });
+});
+
+describe("Decisions table", () => {
+  it("labels each Select and needs a reason to keep a whole type", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({ "PUT /v1/upload-scans/s1/decisions/types/PHONE": { decision: "keep" } });
+    const group = await screen.findByRole("group", { name: "Decision for Phone number" });
+    await user.click(within(group).getByRole("button", { name: /Redact \(default style\)/ }));
+    await user.click(within(group).getByRole("option", { name: "Keep" }));
+    const reason = screen.getByLabelText(/Reason for keeping every Phone number/);
+    await user.type(reason, "Company helpline");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(bodyOf(fetchMock, "PUT", "/decisions/types/PHONE")).toEqual({ decision: "keep", reason: "Company helpline" });
+  });
+});
+
+describe("Will Also Be Removed", () => {
+  it("names each file and what its copy drops", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/preview": preview({ removals: [
+      { file_id: "f1", name: "notes.txt", items: [] },
+      { file_id: "f2", name: "people.xml", items: ["1 comment", "the document type declaration"] }] }) });
+    render(<MemoryRouter><AnnouncerProvider><PreviewScreen scan={SCAN} /></AnnouncerProvider></MemoryRouter>);
+    const section = (await screen.findByRole("heading", { name: "Will Also Be Removed" })).closest("section")!;
+    expect(section.textContent).toContain("people.xml: 1 comment, the document type declaration");
+    expect(section.textContent).toContain("Other files: nothing else is removed.");
+  });
+});

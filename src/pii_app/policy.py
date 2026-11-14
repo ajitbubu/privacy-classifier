@@ -89,6 +89,14 @@ ENTITY_TRAITS: dict[str, set[str]] = {
     "IN_AADHAAR": {"personal", "gov_id"},
     "IN_PAN": {"personal", "gov_id"},
     "IN_VOTER_ID": {"personal", "gov_id"},
+    "IN_UAN": {"personal", "gov_id"},
+    "IN_ABHA": {"personal", "gov_id"},  # an identifier, not health data by itself
+    "IN_CKYC": {"personal", "gov_id"},
+    "IN_RATION_CARD": {"personal", "gov_id"},
+    # A GSTIN identifies a business; it is personal data only for a sole
+    # proprietor, whose PAN it embeds. Candidate only, never RESTRICTED alone.
+    "IN_GSTIN": {"personal"},
+    "IN_UPI_ID": {"personal", "financial_combo"},
     "UK_NHS_NUMBER": {"personal", "gov_id"},
     "UK_NATIONAL_INSURANCE_NUMBER": {"personal", "gov_id"},
     "CA_SIN": {"personal", "gov_id"},
@@ -285,7 +293,10 @@ RULES: list[tuple[str, str, str, str]] = [
 
 
 def classify(entity: str) -> tuple[str, list[RegulatoryMapping]]:
-    traits = ENTITY_TRAITS.get(entity, set())
+    traits = ENTITY_TRAITS.get(entity)
+    if traits is None:
+        # User-dictionary entities are declared personal data by the operator.
+        traits = {"personal"} if entity.startswith("CUSTOM_") else set()
     mappings: list[RegulatoryMapping] = []
 
     for trait, framework, category, reason in RULES:

@@ -1,0 +1,9 @@
+Customer record 2
+Contact email: sam.das75@example.com
+SSN: 479-74-5581
+Aadhaar: 7429 0554 8315
+PAN: WNSPP8285D
+Card number 4965 8302 8564 4550 on file.
+Phone 555-361-6125.
+Last login from 10.6.122.123.
+Invoice 6850 3668 4325 paid.

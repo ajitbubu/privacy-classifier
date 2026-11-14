@@ -1,0 +1,9 @@
+Customer record 13
+Contact email: omar.das90@example.com
+SSN: 141-14-4832
+Aadhaar: 5722 3367 9937
+PAN: SSAPU7475C
+Card number 4407 1394 3210 9962 on file.
+Phone 555-707-1807.
+Last login from 10.83.75.136.
+Invoice 6737 6956 0342 paid.

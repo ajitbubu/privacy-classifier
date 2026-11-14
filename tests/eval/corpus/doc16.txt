@@ -1,0 +1,9 @@
+Customer record 16
+Contact email: meera.lee83@example.com
+SSN: 238-49-3503
+Aadhaar: 5361 0986 1861
+PAN: UDNPM4728J
+Card number 4950 6436 8728 6954 on file.
+Phone 555-663-4024.
+Last login from 10.124.127.33.
+Invoice 3358 4029 4650 paid.

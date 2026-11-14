@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Start the API, the worker and the web app's local proxy, all on 127.0.0.1.
+#
+# Required environment (see CLAUDE.md for the scanner's own settings):
+#   PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING
+#   PII_API_KEYS_FILE   per-person keys, so approvals name a person
+#   PII_UI_API_KEY      this person's key; only the proxy process reads it
+# Optional: PII_UI_PORT (5173), PII_API_PORT (8000), PII_UI_MODE=dev|preview
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+for name in PII_STORE_URL PII_DATA_DIR PII_STORAGE_KEY_FILE PII_HMAC_KEYRING \
+            PII_API_KEYS_FILE PII_UI_API_KEY; do
+  if [ -z "${!name:-}" ]; then echo "missing $name" >&2; exit 2; fi
+done
+API_PORT="${PII_API_PORT:-8000}"
+export PII_UI_API_TARGET="http://127.0.0.1:${API_PORT}"
+
+pids=()
+cleanup() { kill "${pids[@]}" 2>/dev/null || true; wait 2>/dev/null || true; }
+trap cleanup EXIT INT TERM
+
+# The UI key must not leak into the API or worker environments.
+env -u PII_UI_API_KEY uvicorn pii_app.api:app --host 127.0.0.1 --port "$API_PORT" \
+  --no-access-log & pids+=($!)
+env -u PII_UI_API_KEY python -m pii_app.worker & pids+=($!)
+if [ "${PII_UI_MODE:-dev}" = "preview" ]; then
+  (cd web && npm run build && npx vite preview) & pids+=($!)
+else
+  (cd web && npx vite) & pids+=($!)
+fi
+# Stop everything when any one of them exits (portable to macOS bash 3.2).
+while kill -0 "${pids[@]}" 2>/dev/null; do sleep 1; done

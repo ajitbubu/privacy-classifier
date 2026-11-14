@@ -1,0 +1,276 @@
+"""Upload-scan HTTP API (T3 api part, ET3 downloads): create, upload a raw body
+into encrypted storage, start, control, status, and download the latest
+redaction run. Invented values only."""
+
+import io
+import json
+import os
+import zipfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from test_worker import make_worker
+
+import pii_app.api as api
+from pii_app import store as store_mod
+from pii_app.extract import MAX_BYTES, STREAM_MAX_BYTES
+
+KEY = "k" * 40
+AUTH = {"X-API-Key": KEY, "X-PII-CSRF": "1"}
+CONTENT = b"Contact alex.morgan@example.com for the invoice.\n"
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    key_file = tmp_path / "storage.key"
+    key_file.write_bytes(bytes(range(32)))
+    key_file.chmod(0o600)
+    keyring = tmp_path / "keyring.json"
+    keyring.write_text(json.dumps({"active": "k1", "keys": {"k1": "ab" * 32}}))
+    for name, value in {"PII_NER_PROVIDER": "none", "PII_API_KEY": KEY,
+                        "PII_STORE_URL": url, "PII_DATA_DIR": str(tmp_path / "data"),
+                        "PII_STORAGE_KEY_FILE": str(key_file),
+                        "PII_HMAC_KEYRING": str(keyring), "PII_OCR": "off"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("PII_API_KEYS_FILE", raising=False)
+    with TestClient(api.app) as test_client:
+        yield test_client
+
+
+def upload(client, scan_id, name="notes.txt", body=CONTENT, **headers):
+    return client.put(f"/v1/upload-scans/{scan_id}/files", content=body,
+                      headers={**AUTH, "X-File-Name": name, **headers})
+
+
+def new_scan(client, files=(("notes.txt", CONTENT),)):
+    scan = client.post("/v1/upload-scans", json={"name": "Q3 records"}, headers=AUTH).json()
+    for name, body in files:
+        assert upload(client, scan["id"], name, body).status_code == 201
+    return scan["id"]
+
+
+def run_worker():
+    up = api.app.state.uploads
+    make_worker(up.store, up.storage).run_once()
+
+
+def test_routes_need_a_key_and_configuration(client, monkeypatch):
+    assert client.get("/v1/upload-scans").status_code == 401
+    monkeypatch.setattr(api.app.state, "uploads", None)
+    response = client.get("/v1/upload-scans", headers=AUTH)
+    assert (response.status_code, response.json()["detail"]) == (
+        503, "upload_scans_not_configured")
+
+
+def test_upload_is_encrypted_and_the_name_is_masked(client):
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    response = upload(client, scan_id, name="alex.morgan%40example.com.txt")
+    assert response.status_code == 201
+    file = response.json()
+    assert "alex.morgan" not in file["name"] and file["name"].endswith(".txt")
+    assert set(file) >= {"id", "name", "size_bytes", "stage"}
+    assert "storage_key" not in file and "content_sha256" not in file
+    # Nothing on disk holds the plaintext: no temp file, no plain object.
+    data_dir = Path(os.environ["PII_DATA_DIR"])
+    for path in data_dir.rglob("*"):
+        if path.is_file():
+            assert b"alex.morgan" not in path.read_bytes()
+            assert not path.name.endswith(".part")
+
+
+def test_upload_admission_rules(client):
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    cases = [
+        (upload(client, scan_id, name="../evil.txt"), 422, "invalid_filename"),
+        (upload(client, scan_id, name="tool.exe"), 422, "unsupported_file_type"),
+        (upload(client, scan_id, body=b""), 422, "empty_file"),
+        # Types read whole keep the 10 MB limit; types read in batches take 2 GB.
+        (upload(client, scan_id, name="people.xml", **{"Content-Length": str(MAX_BYTES + 1)}),
+         413, "file_size_limit"),
+        (upload(client, scan_id, **{"Content-Length": str(STREAM_MAX_BYTES + 1)}), 413,
+         "file_size_limit"),
+        (upload(client, "00000000-0000-0000-0000-000000000000"), 404, "scan_not_found"),
+    ]
+    for response, status, code in cases:
+        assert (response.status_code, response.json()["detail"]) == (status, code)
+
+    assert client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"},
+                       headers=AUTH).status_code == 409  # no files yet: scan_has_no_files
+    assert upload(client, scan_id).status_code == 201
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    late = upload(client, scan_id)
+    assert (late.status_code, late.json()["detail"]) == (409, "scan_not_draft")
+
+
+def test_start_validates_the_configuration(client):
+    scan_id = new_scan(client)
+    for body, code in (({"pack": "NOPE"}, "unknown_pack"),
+                       ({"pack": "GDPR", "data_types": ["NOPE"]}, "unknown_data_type"),
+                       ({"pack": "GDPR", "data_types": []}, "unknown_data_type"),
+                       ({"pack": "GDPR", "style": "sparkle"}, "unknown_style")):
+        response = client.post(f"/v1/upload-scans/{scan_id}/start", json=body, headers=AUTH)
+        assert (response.status_code, response.json()["detail"]) == (422, code)
+    response = client.post(f"/v1/upload-scans/{scan_id}/start",
+                           json={"pack": "GDPR", "mode": "strict", "style": "blackout"},
+                           headers=AUTH)
+    assert response.status_code == 200
+    assert response.json()["state"] == "queued"
+    assert response.json()["config"]["mode"] == "strict"
+
+
+def test_scan_runs_and_reports_status(client):
+    scan_id = new_scan(client, [("a.txt", CONTENT), ("b.txt", b"nothing here\n")])
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    run_worker()
+    scan = client.get(f"/v1/upload-scans/{scan_id}", headers=AUTH).json()
+    assert scan["state"] == "completed"
+    assert [(f["name"], f["stage"], f["findings_count"]) for f in scan["files"]] == [
+        ("a.txt", "done", 1), ("b.txt", "done", 0)]
+    assert "alex.morgan" not in json.dumps(scan)
+    listed = client.get("/v1/upload-scans", headers=AUTH).json()["scans"]
+    assert [s["id"] for s in listed] == [scan_id]
+    assert listed[0]["progress"] == {"files_finished": 2, "findings": 1}
+
+
+def test_control_errors_are_codes(client):
+    scan_id = new_scan(client)
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    pause = client.post(f"/v1/upload-scans/{scan_id}/control", json={"action": "pause"},
+                        headers=AUTH)
+    assert (pause.status_code, pause.json()["detail"]) == (409, "invalid_transition")
+    stop = client.post(f"/v1/upload-scans/{scan_id}/control", json={"action": "stop"},
+                       headers=AUTH)
+    assert stop.json()["state"] == "stopped"
+    assert client.get("/v1/upload-scans/nope", headers=AUTH).status_code == 404
+
+
+def test_downloads_come_from_the_latest_run(client):
+    scan_id = new_scan(client)
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    run_worker()
+    base = f"/v1/upload-scans/{scan_id}/redactions"
+    assert client.get(base, headers=AUTH).status_code == 404  # nothing approved yet
+
+    up = api.app.state.uploads
+    up.redactions.approve(scan_id, "alex", "label",
+                          up.store.snapshot_hashes(scan_id, "label"), {})
+    up.redactions.run_once()
+    latest = client.get(base, headers=AUTH).json()
+    assert latest["approved_by"] == "alex"
+    [file] = latest["files"]
+    assert (file["status"], file["downloadable"]) == ("verified", True)
+    assert "output_key" not in file
+
+    one = client.get(f"{base}/files/{file['scan_file_id']}", headers=AUTH)
+    assert one.status_code == 200
+    assert "redacted-notes.txt" in one.headers["content-disposition"]
+    assert b"alex.morgan" not in one.content and b"[EMAIL ADDRESS]" in one.content
+
+    archive = client.get(f"{base}/archive", headers=AUTH)
+    assert archive.headers["content-type"] == "application/zip"
+    members = zipfile.ZipFile(io.BytesIO(archive.content))
+    assert members.namelist() == ["notes.txt"]
+    assert members.read("notes.txt") == one.content
+    assert client.get(f"{base}/files/nope", headers=AUTH).status_code == 404
+
+
+def test_health_reports_the_worker(client, monkeypatch):
+    assert client.get("/v1/health").status_code == 401
+    assert client.get("/v1/health", headers=AUTH).json()["worker"] == "never_seen"
+    up = api.app.state.uploads
+    make_worker(up.store, up.storage).heartbeat()
+    health = client.get("/v1/health", headers=AUTH).json()
+    assert (health["api"], health["worker"]) == ("ok", "ok")
+    monkeypatch.setattr(api.time, "time", lambda: (health["worker_last_seen_ms"] + 31_000) / 1000)
+    assert client.get("/v1/health", headers=AUTH).json()["worker"] == "stale"
+    monkeypatch.setattr(api.app.state, "uploads", None)
+    assert client.get("/v1/health", headers=AUTH).json()["worker"] == "not_configured"
+
+
+def test_delete_files_only_when_idle(client):
+    scan_id = new_scan(client)
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    busy = client.delete(f"/v1/upload-scans/{scan_id}/files", headers=AUTH)
+    assert (busy.status_code, busy.json()["detail"]) == (409, "scan_busy")  # queued
+    run_worker()
+    deleted = client.delete(f"/v1/upload-scans/{scan_id}/files", headers=AUTH)
+    assert deleted.status_code == 200
+    assert deleted.json()["files_state"] == "deleted"
+    assert client.delete("/v1/upload-scans/nope/files", headers=AUTH).status_code == 404
+
+
+def test_ui_writes_need_the_csrf_header(client):
+    no_header = {"X-API-Key": KEY}
+    response = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=no_header)
+    assert (response.status_code, response.json()["detail"]) == (403, "csrf_header_required")
+    assert client.get("/v1/upload-scans", headers=no_header).status_code == 200  # reads are fine
+    wrong = client.post("/v1/upload-scans", json={"name": "Q3"},
+                        headers={**no_header, "X-PII-CSRF": "yes"})
+    assert wrong.status_code == 403
+
+
+def test_remove_a_file_from_a_draft(client):
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    first = upload(client, scan_id, "a.txt").json()
+    second = upload(client, scan_id, "b.txt").json()
+    up = api.app.state.uploads
+    key = next(f["storage_key"] for f in up.store.list_scan_files(scan_id)
+               if f["id"] == first["id"])
+    removed = client.delete(f"/v1/upload-scans/{scan_id}/files/{first['id']}", headers=AUTH)
+    assert removed.status_code == 200
+    assert [f["name"] for f in removed.json()["files"]] == ["b.txt"]
+    assert removed.json()["files_total"] == 1
+    assert not (Path(os.environ["PII_DATA_DIR"]) / key).exists()  # encrypted object gone
+    third = upload(client, scan_id, "c.txt").json()  # no position clash after a removal
+    assert third["ordinal"] > second["ordinal"]
+    assert client.delete(f"/v1/upload-scans/{scan_id}/files/nope",
+                         headers=AUTH).status_code == 404
+
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    late = client.delete(f"/v1/upload-scans/{scan_id}/files/{second['id']}", headers=AUTH)
+    assert (late.status_code, late.json()["detail"]) == (409, "scan_not_draft")
+
+
+def test_results_and_rescan_routes(client):
+    scan_id = new_scan(client)
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR", "mode": "strict"},
+                headers=AUTH)
+    run_worker()
+    body = client.get(f"/v1/upload-scans/{scan_id}/results", headers=AUTH).json()
+    assert set(body) >= {"totals", "by_type", "files", "coverage", "run", "expires_ms"}
+    assert "alex.morgan" not in json.dumps(body)
+
+    again = client.post(f"/v1/upload-scans/{scan_id}/rescan", json={"mode": "balanced"}, headers=AUTH)
+    assert again.status_code == 200
+    assert (again.json()["state"], again.json()["config"]["mode"]) == ("queued", "balanced")
+    busy = client.post(f"/v1/upload-scans/{scan_id}/rescan", json={}, headers=AUTH)
+    assert (busy.status_code, busy.json()["detail"]) == (409, "invalid_transition")
+
+
+def test_large_files_of_streamed_types_are_admitted(client):
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    body = CONTENT * (MAX_BYTES // len(CONTENT) + 1)
+    assert len(body) > MAX_BYTES
+    response = upload(client, scan_id, name="big.csv", body=body)
+    assert (response.status_code, response.json()["size_bytes"]) == (201, len(body))
+
+
+def test_one_upload_has_a_total_size_limit(client, monkeypatch):
+    monkeypatch.setattr(api, "UPLOAD_MAX_BYTES", len(CONTENT) * 2)
+    monkeypatch.setattr(store_mod, "UPLOAD_MAX_BYTES", len(CONTENT) * 2)
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    assert upload(client, scan_id).status_code == 201
+    assert upload(client, scan_id).status_code == 201
+    third = upload(client, scan_id)
+    assert (third.status_code, third.json()["detail"]) == (413, "upload_size_limit")
+    # The store enforces it too, so two uploads racing past the route's check
+    # can't both land; the rejected object is deleted.
+    monkeypatch.setattr(api, "UPLOAD_MAX_BYTES", 10 ** 12)
+    before = {p for p in Path(os.environ["PII_DATA_DIR"]).rglob("*") if p.is_file()}
+    raced = upload(client, scan_id)
+    assert (raced.status_code, raced.json()["detail"]) == (413, "upload_size_limit")
+    after = {p for p in Path(os.environ["PII_DATA_DIR"]).rglob("*") if p.is_file()}
+    assert after == before

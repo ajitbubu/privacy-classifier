@@ -1,0 +1,9 @@
+Customer record 12
+Contact email: arjun.rao34@example.com
+SSN: 480-37-9654
+Aadhaar: 8641 2642 4113
+PAN: ORQPL1681C
+Card number 4272 7198 8245 5155 on file.
+Phone 555-852-2475.
+Last login from 10.86.135.175.
+Invoice 8467 2686 2088 paid.

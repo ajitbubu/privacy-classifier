@@ -1,0 +1,9 @@
+KYC note 8: applicant email asha.das43@example.com, mobile +91 63980 33684.
+UIDAI Aadhaar number 9945 7901 3872 verified.
+Employer GSTIN 04SIDPP9152C5ZV.
+UPI: asha3@okaxis
+UAN 174223228171
+ABHA number 83045707298929
+CKYC: 25207615477565
+Vehicle number MH26AB7092
+Reference 29653547045741 (not an ID).

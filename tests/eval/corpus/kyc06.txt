@@ -1,0 +1,9 @@
+KYC note 6: applicant email tom.shah22@example.com, mobile +91 84462 74965.
+UIDAI Aadhaar number 2637 0485 1918 verified.
+Employer GSTIN 21YLMPF6923K8Z7.
+UPI: tom49@okaxis
+UAN 810663328023
+ABHA number 99118682384655
+CKYC: 67828565920629
+Vehicle number MH14AB4284
+Reference 45601863444930 (not an ID).

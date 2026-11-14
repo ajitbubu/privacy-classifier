@@ -1,0 +1,9 @@
+KYC note 1: applicant email omar.shah67@example.com, mobile +91 92117 17235.
+UIDAI Aadhaar number 2595 0790 8646 verified.
+Employer GSTIN 29WDSPF3098V9ZD.
+UPI: omar30@okaxis
+UAN 857269889478
+ABHA number 40281844477336
+CKYC: 77381594194143
+Vehicle number MH02AB6938
+Reference 25344988135241 (not an ID).

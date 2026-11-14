@@ -1,0 +1,112 @@
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../ds";
+import type { Scan, ScanFile } from "../api/types";
+import { AnnouncerProvider } from "../components/Announcer";
+import { CATALOG } from "../test/catalog";
+import { mockFetch } from "../test/mockApi";
+import { ScanProgress } from "./ScanProgress";
+
+afterEach(() => vi.unstubAllGlobals());
+
+const t0 = Date.now() - 600_000;
+function file(ordinal: number, stage: ScanFile["stage"], findings = 0): ScanFile {
+  const finished = ["done", "failed", "not_scanned"].includes(stage);
+  return { id: `f${ordinal}`, name: `file-${ordinal}.txt`, ordinal, extension: ".txt", size_bytes: 2048,
+           stage, coverage: stage === "done" ? "scanned" : null, coverage_reasons: [],
+           error_code: stage === "failed" ? "extraction_crashed" : null, findings_count: findings,
+           started_ms: t0, finished_ms: finished ? t0 + 60_000 * (ordinal + 1) : null };
+}
+function scan(state: Scan["state"], files: ScanFile[], extra: Partial<Scan> = {}): Scan {
+  return { id: "s1", name: "Q3 records", state, control: null, created_by: "alex", created_ms: t0 - 1000,
+           started_ms: t0, finished_ms: null, expires_ms: t0 + 1e9, files_total: files.length,
+           files_state: "present", error_code: null,
+           config: { pack: "GDPR", mode: "balanced", style: "label", data_types: ["PERSON", "BANK_ACCOUNT"] },
+           files, ...extra };
+}
+
+function renderPage(body: Scan, extra: Record<string, unknown> = {}) {
+  const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": body, "GET /v1/catalog": CATALOG, ...extra });
+  render(
+    <MemoryRouter initialEntries={["/scans/s1"]}>
+      <AnnouncerProvider>
+        <Routes>
+          <Route path="/scans/:id" element={<ScanProgress />} />
+          <Route path="/scans/:id/results" element={<h1>Results page</h1>} />
+        </Routes>
+      </AnnouncerProvider>
+    </MemoryRouter>);
+  return fetchMock;
+}
+
+describe("Scan in Progress", () => {
+  it("counts finished files only and shows the in-flight file separately", async () => {
+    renderPage(scan("running", [file(0, "done", 5), file(1, "failed"), file(2, "detecting"), file(3, "queued")]));
+    expect(await screen.findByText("50%")).toBeTruthy();
+    const figures = screen.getByText("Files Done").closest("dl")!;
+    expect(within(figures).getByText("Findings So Far").nextSibling?.textContent).toBe("5");
+    expect(within(figures).getByText("Files Failed").nextSibling?.textContent).toBe("1");
+    const now = screen.getByRole("heading", { name: "Now Scanning" }).closest("section")!;
+    expect(within(now).getByText("file-2.txt")).toBeTruthy();
+    expect(within(now).getByText("Detecting").getAttribute("aria-current")).toBe("step");
+    const table = screen.getByRole("table", { name: "Files" });
+    expect(within(table).getByText("In progress")).toBeTruthy();
+    expect(within(table).getAllByRole("row")[1].textContent).toContain("file-2.txt");  // in flight first
+  });
+
+  it("uses the approved pausing and paused copy", async () => {
+    renderPage(scan("pausing", [file(0, "done"), file(1, "extracting")]));
+    expect(await screen.findByText("Pausing: finishing the current batch (a few seconds)")).toBeTruthy();
+    expect((screen.getByRole("button", { name: /Pausing/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says which file Resume restarts", async () => {
+    const fetchMock = renderPage(scan("paused", [file(0, "done"), file(1, "queued")]),
+                                 { "POST /v1/upload-scans/s1/control": scan("queued", []) });
+    const banner = await screen.findByText(/Resume will restart/);
+    expect(banner.textContent).toContain("file-1.txt from the beginning; its partial results are discarded");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Resume" }));
+    const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/control"))!;
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ action: "resume" });
+  });
+
+  it("names the in-flight file in the Stop dialog", async () => {
+    renderPage(scan("running", [file(0, "done"), file(1, "detecting")]));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "file-1.txt will be marked Not Scanned. 1 completed file keeps its results.");
+  });
+
+  it("explains partial results after a stop", async () => {
+    renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned"), file(2, "not_scanned")],
+                    { finished_ms: t0 + 300_000 }));
+    expect(await screen.findByText("Stopped with partial results: 1 of 3 files scanned")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "View Partial Results" }).getAttribute("href")).toBe("/scans/s1/results");
+  });
+
+  it("shows the configuration used, including changes to the pack", async () => {
+    renderPage(scan("running", [file(0, "queued")]));
+    const config = (await screen.findByRole("heading", { name: "Configuration Used" })).closest("section")!;
+    expect(config.textContent).toContain("GDPR (modified: 2 types off, 1 on)");
+    expect(config.textContent).toContain("2 · PI 1, PFI 1");
+    expect(config.textContent).toContain("Label by default");
+  });
+});
+
+describe("Stop while paused", () => {
+  it("says the remaining files are marked Not Scanned", async () => {
+    renderPage(scan("paused", [file(0, "done"), file(1, "queued"), file(2, "queued")]));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Stop" }));
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "The 2 files not yet scanned will be marked Not Scanned. 1 completed file keeps its results.");
+  });
+
+  it("explains why a file failed", async () => {
+    const failed = { ...file(0, "failed"), error_code: "invalid_pdf_signature" };
+    renderPage(scan("completed", [failed], { finished_ms: t0 + 1000 }));
+    expect(await screen.findByText("This isn't a valid PDF.")).toBeTruthy();
+  });
+});
