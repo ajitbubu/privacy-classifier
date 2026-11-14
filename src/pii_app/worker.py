@@ -5,14 +5,17 @@ One process, one scan at a time:
   heartbeat (workers row) -> claim oldest queued scan (takes its source lease)
     -> for each queued file, in upload order:
          checkpoint: pause -> release(paused); stop -> release(stopped)
-         decrypt original (in this process, memory only)
-         extract in a CHILD process with a time and memory limit
+         extract in a CHILD process with a time and memory limit; the child
+         decrypts the original through the seekable reader (memory only) and
+         sends it back in bounded batches (Wave 3: files up to 2 GB)
            - while it runs: keep the lease fresh and watch the control flag;
-             pause/stop terminate the child at once (the file is restarted on
-             resume, or marked not scanned on stop: eng D16)
+             pause/stop terminate the child at once, also between batches (the
+             file is restarted on resume, or marked not scanned on stop: eng D16)
+           - the time limit restarts with each batch
            - over time/memory, crash, or parser error -> file failed, scan goes on
-         detect here (the model loads once per worker, not per file)
-         record findings + occurrences in one fenced transaction
+         detect each batch here (the model loads once per worker, not per file)
+           and save it in one fenced transaction; the batches become the file's
+           results when the last one is in
     -> release(completed)
   then any queued redaction run (redaction_service.RedactionService)
   every few minutes: the retention sweep (retention.sweep)
@@ -33,7 +36,7 @@ from dataclasses import dataclass
 
 from . import retention
 from .catalog import selected_entities
-from .extract import extract_documents
+from .extract import MAX_BYTES, extract_stream
 from .isolation import run_isolated, set_memory_limit
 from .jobs import _code, _tier, scan_config_hash
 from .keys import KeyRing, load_keyring
@@ -57,34 +60,43 @@ STALE_AFTER_MS = 120_000
 @dataclass(frozen=True)
 class ChildResult:
     status: str  # ok | failed | interrupted
-    documents: list | None = None
     removals: list | None = None  # parts a redacted copy will drop (eng D15)
     code: str | None = None  # failure code, or the control action that interrupted
 
 
-def _extract_child(conn, data: bytes, extension: str, settings: Settings, memory_mb: int):
-    """Runs in a fresh process. Applies the memory limit, extracts, and sends
-    plain dicts back. Never prints or logs content."""
+def _extract_child(conn, source: tuple, extension: str, settings: Settings, memory_mb: int):
+    """Runs in a fresh process. Applies the memory limit, reads the encrypted
+    original through the seekable reader, and sends each extracted document
+    as a ("batch", [dict]) message, then ("ok", {"removals": ...}). Large files
+    (Wave 3) are never held whole in memory. Never prints or logs content."""
     set_memory_limit(memory_mb)
+    storage, storage_key = source
     try:
         ocr_engine = build_ocr_engine(settings) if settings.ocr else None
-        documents = [
-            document.model_dump()
-            for document in extract_documents(
-                data, f"upload{extension}", ocr=settings.ocr,
-                force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
-                ocr_engine=ocr_engine,
-            )
-        ]
-        # Worked out here too: it parses the untrusted file, so it stays in
-        # the limited child process.
-        try:
-            removals = removal_inventory(data, extension)
-        except RedactionError:
-            removals = None
-        conn.send(("ok", {"documents": documents, "removals": removals}))
+        with storage.open_reader(storage_key) as reader:
+            for document in extract_stream(
+                    reader, f"upload{extension}", reader.size, ocr=settings.ocr,
+                    force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
+                    ocr_engine=ocr_engine):
+                conn.send(("batch", [document.model_dump()]))
+            # Worked out here too: it parses the untrusted file, so it stays in
+            # the limited child process. A large workbook's inventory needs the
+            # whole file in memory; it is left unknown (None) until large-file
+            # redaction (T11 step 4).
+            if reader.size > MAX_BYTES and extension == ".xlsx":
+                removals = None
+            else:
+                reader.seek(0)
+                try:
+                    removals = removal_inventory(
+                        reader.read() if reader.size <= MAX_BYTES else b"", extension)
+                except RedactionError:
+                    removals = None
+        conn.send(("ok", {"removals": removals}))
     except ScanError as exc:
         conn.send(("failed", _code(exc.code)))
+    except StorageError as exc:
+        conn.send(("failed", exc.code))
     except MemoryError:
         conn.send(("failed", "file_memory_limit"))
     except Exception:
@@ -156,11 +168,10 @@ class ScanWorker:
                 self._release_for(lease, scan_id, action)
                 return
             self.store.set_file_stage(lease, file["id"], "extracting")
-            result = self._extract(lease, scan_id, file)
+            result = self._scan_file(lease, scan_id, file, scan.get("config") or {})
             if result.status == "interrupted":
                 self._release_for(lease, scan_id, result.code)
                 return
-            self._record(lease, file, result, scan.get("config") or {})
             self.heartbeat()
         # Every file is finished; a pause or stop that arrived after the last
         # checkpoint has nothing left to act on.
@@ -171,11 +182,34 @@ class ScanWorker:
 
     # --- one file -----------------------------------------------------------------
 
-    def _extract(self, lease, scan_id: str, file: dict) -> ChildResult:
-        try:
-            data = self.storage.read_all(file["storage_key"])
-        except StorageError as exc:
-            return ChildResult("failed", code=exc.code)
+    def _scan_file(self, lease, scan_id: str, file: dict, config: dict) -> ChildResult:
+        """Extract in the child and detect here, one batch at a time: each batch
+        is saved before the next is read, and pause/stop are honoured between
+        batches (eng D16: the file restarts on resume). Records the outcome
+        unless interrupted."""
+        asset_base = dict(locator=f"upload/{file['ordinal']}", asset_digest=file["content_sha256"],
+                          scan_config_hash=self.config_hash, metadata={})
+        # Until the file finishes its asset row claims nothing about it.
+        pending = AssetRecord(coverage="partial", tier="UNDETERMINED", **asset_base)
+        labels: list[str] = []
+        skipped: list[dict] = []
+        batches = 0
+
+        def on_batch(raw_documents: list[dict]) -> None:
+            nonlocal batches
+            if batches == 0:
+                self.store.set_file_stage(lease, file["id"], "detecting")
+            batches += 1
+            stored = []
+            for raw in raw_documents:
+                stored.extend(self.pipeline.scan_document(Document(**raw),
+                                                          self.keyring.fingerprint))
+                # Parts extraction could not read make the file Partly Scanned (eng D25).
+                skipped.extend(raw.get("skipped", []))
+            stored = keep_selected(stored, config)
+            labels.extend(item.internal_label for item in stored)
+            self.store.add_file_batch(lease, file["id"], pending, stored)
+
         def tick() -> str | None:
             # Pause/stop end the child at once (eng D16); otherwise keep the lease.
             action = self.store.scan_control(scan_id)
@@ -183,52 +217,33 @@ class ScanWorker:
                 self.store.heartbeat(lease)
             return action
 
-        args = (data, file["extension"], self.settings, self.settings.file_memory_mb)
-        del data
-        status, payload = run_isolated(self._context, self.child_target, args,
-                                       self.settings.file_timeout_seconds, self.poll_seconds,
-                                       on_tick=tick)
-        if status == "ok":
-            return ChildResult("ok", documents=payload["documents"],
-                               removals=payload.get("removals"))
+        args = ((self.storage, file["storage_key"]), file["extension"], self.settings,
+                self.settings.file_memory_mb)
+        try:
+            status, payload = run_isolated(self._context, self.child_target, args,
+                                           self.settings.file_timeout_seconds,
+                                           self.poll_seconds, on_tick=tick,
+                                           on_message=on_batch)
+        except ScanError as exc:  # detection failed: never zero findings
+            status, payload = "failed", _code(exc.code)
         if status == "interrupted":
             return ChildResult("interrupted", code=payload)
-        return ChildResult("failed", code={"crashed": "extraction_crashed",
-                                           "time_limit": "file_time_limit"}.get(payload, payload))
-
-    def _record(self, lease, file: dict, result: ChildResult, config: dict) -> None:
-        asset_base = dict(locator=f"upload/{file['ordinal']}", asset_digest=file["content_sha256"],
-                          scan_config_hash=self.config_hash, metadata={})
-        if result.status == "failed":
-            self.store.record_scan_file(
-                lease, file["id"], AssetRecord(coverage=f"failed:{result.code}",
-                                               tier="UNDETERMINED", **asset_base),
-                None, coverage="failed", coverage_reasons=[_reason(result.code)],
-                error_code=result.code)
-            log.info("file failed", extra={"code": result.code})
-            return
-        self.store.set_file_stage(lease, file["id"], "detecting")
-        stored = []
-        try:
-            for raw in result.documents:
-                stored.extend(self.pipeline.scan_document(Document(**raw),
-                                                          self.keyring.fingerprint))
-        except ScanError as exc:
-            code = _code(exc.code)
+        if status == "failed":
+            code = {"crashed": "extraction_crashed",
+                    "time_limit": "file_time_limit"}.get(payload, payload)
             self.store.record_scan_file(
                 lease, file["id"], AssetRecord(coverage=f"failed:{code}", tier="UNDETERMINED",
                                                **asset_base),
                 None, coverage="failed", coverage_reasons=[_reason(code)], error_code=code)
-            return
-        stored = keep_selected(stored, config)
-        # Parts extraction could not read make the file Partly Scanned (eng D25).
-        skipped = [skip for raw in result.documents for skip in raw.get("skipped", [])]
-        self.store.record_scan_file(
+            log.info("file failed", extra={"code": code})
+            return ChildResult("failed", code=code)
+        self.store.finish_scan_file(
             lease, file["id"],
-            AssetRecord(coverage="partial" if skipped else "full",
-                        tier=_tier(i.internal_label for i in stored), **asset_base),
-            stored, coverage="partial" if skipped else "scanned", coverage_reasons=skipped,
-            removals=result.removals)
+            AssetRecord(coverage="partial" if skipped else "full", tier=_tier(labels),
+                        **asset_base),
+            coverage="partial" if skipped else "scanned", coverage_reasons=skipped,
+            removals=payload.get("removals"))
+        return ChildResult("ok", removals=payload.get("removals"))
 
 
 # Strict (eng D9, design 7A): "only flags findings confirmed by a checksum or a

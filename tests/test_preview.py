@@ -257,3 +257,88 @@ def test_word_previews_redacts_and_lists_removals(client):
                       headers=NAMED).content
     text = _docx_text(body)
     assert "[EMAIL ADDRESS]" in text and [raw for raw in DOCX_RAW if raw in text] == []
+
+
+# --- large files through the offsets index (Wave 3, T11 step 4c) ------------------------
+
+import io  # noqa: E402
+import random  # noqa: E402
+
+from pii_app import preview as preview_mod  # noqa: E402
+
+
+def _all_rows(client, scan_id):
+    first = preview(client, scan_id)
+    pages = -(-first["total"] // PAGE_SIZE)
+    return [row for page in range(1, pages + 1)
+            for row in preview(client, scan_id, page=page)["rows"]]
+
+
+def _visible(rows):
+    return [(r["entity"], r["masked"], r["after"], r["unavailable_reason"]) for r in rows]
+
+
+@pytest.mark.parametrize("name, body", [
+    ("notes.txt", ("\ufeff" + "Ünïcode — " + TXT.decode() * 40).encode()),
+    ("app.log", ("2026-01-01 INFO contact " + EMAIL + " ok\n").encode() * 60),
+    ("people.csv", ("Name,Email,Phone\r\n" + "".join(
+        f'Person {i},user{i}@example.com,"+91 98765 4321{i % 10}"\r\n'
+        for i in range(60))).encode()),
+])
+def test_large_file_preview_matches_the_whole_file_map(client, monkeypatch, name, body):
+    scan_id = scanned(client, [(name, body)])
+    small = _all_rows(client, scan_id)
+    assert small and all(r["masked"] for r in small)
+    monkeypatch.setattr(preview_mod, "LARGE_PREVIEW_BYTES", 10)  # every file is "large"
+    monkeypatch.setattr(preview_mod, "INDEX_EVERY_CHARS", 50)
+    monkeypatch.setattr(preview_mod, "INDEX_EVERY_ROWS", 7)
+    preview_mod._cache.clear()
+    assert _visible(_all_rows(client, scan_id)) == _visible(small)
+    assert len(preview_mod._cache) == 1  # built once, reused for every page
+
+
+def test_large_files_of_other_types_say_why_there_is_no_preview(client, monkeypatch):
+    scan_id = scanned(client, [("crm.json", f'{{"email": "{EMAIL}"}}'.encode())])
+    monkeypatch.setattr(preview_mod, "LARGE_PREVIEW_BYTES", 10)
+    rows = preview(client, scan_id)["rows"]
+    assert rows and {r["unavailable_reason"] for r in rows} == {"file_too_large_to_preview"}
+    assert all(r["masked"] is None for r in rows)
+
+
+@pytest.mark.parametrize("seed", range(15))
+def test_text_index_reads_any_range_across_checkpoints(monkeypatch, seed):
+    rng = random.Random(seed)
+    text = "".join(rng.choice(["a", "é", "😀", "\n", "\ufeff", "—"])
+                   for _ in range(rng.randrange(1, 600)))
+    data = (("\ufeff" if seed % 2 else "") + text).encode()
+    text = data.decode("utf-8-sig")  # the scan's coordinates: a leading BOM isn't counted
+    monkeypatch.setattr(preview_mod, "INDEX_EVERY_CHARS", rng.randrange(1, 40))
+    reader = io.BytesIO(data)
+    index = preview_mod.text_index(reader)
+    for _ in range(30 if text else 0):
+        start = rng.randrange(0, len(text))
+        end = rng.randrange(start + 1, len(text) + 1)
+        assert preview_mod.text_value(reader, index, start, end) == text[start:end]
+    assert preview_mod.text_value(reader, index, 0, len(text) + 1) is None
+
+
+@pytest.mark.parametrize("seed", range(15))
+def test_csv_index_finds_every_row(monkeypatch, seed):
+    import csv as csv_mod
+
+    from pii_app.extract import csv_dialect, table_segments
+
+    rng = random.Random(seed)
+    rows = [[""]] * rng.randrange(0, 3) + [["Name", "Note"]] + [
+        [rng.choice(["Sam", "é😀", 'a "q"', "x,y"]), rng.choice(["", "multi\nline", " k"])]
+        for _ in range(rng.randrange(1, 40))]
+    buffer = io.StringIO(newline="")
+    csv_mod.writer(buffer, lineterminator=rng.choice(["\r\n", "\n"])).writerows(rows)
+    text = buffer.getvalue()
+    monkeypatch.setattr(preview_mod, "INDEX_EVERY_ROWS", rng.randrange(1, 6))
+    reader = io.BytesIO((("\ufeff" if seed % 2 else "") + text).encode())
+    index = preview_mod.csv_index(reader)
+    parsed = csv_mod.reader(io.StringIO(text, newline=""), csv_dialect(text))
+    expected = {spec["path"]: spec["text"] for spec in table_segments(parsed, "csv")}
+    for number in range(1, len(rows) + 2):
+        assert preview_mod.csv_row_text(reader, index, number) == expected.get(f"csv/row/{number}")

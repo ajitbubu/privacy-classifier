@@ -43,6 +43,14 @@ export interface Catalog {
 export interface Limits {
   max_file_bytes: number; max_pdf_pages: number; max_extracted_chars: number;
   max_image_pixels: number; accepted_extensions: string[]; redactable_extensions: string[];
+  /** Upload scans read these types in batches: files up to max_large_file_bytes. */
+  large_file_extensions: string[]; max_large_file_bytes: number;
+  /** All files of one upload scan together. */
+  max_upload_bytes: number;
+  /** Redacted copies are made of files up to this size. */
+  max_redact_bytes: number;
+  /** ...except these, redacted at any accepted size. */
+  large_redactable_extensions: string[];
 }
 
 export interface Health {

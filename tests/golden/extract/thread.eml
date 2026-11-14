@@ -1,0 +1,28 @@
+From: Asha Rao <asha@example.com>
+To: ravi@example.com
+Subject: Payroll for alex.morgan@example.com
+Received: from mail.example.com
+Message-ID: <abc@mail.example.com>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="b"
+
+--b
+Content-Type: text/plain
+
+Phone: +91 98765 43210 for the file.
+--b
+Content-Type: text/html
+
+<p>Email <b>alex.morgan@example.com</b></p><script>var x='sam@example.com'</script>
+--b
+Content-Type: text/csv
+Content-Disposition: attachment; filename="staff-alex.csv"
+
+name,email
+Sam,sam.lee@example.org
+--b
+Content-Type: application/pdf
+Content-Disposition: attachment; filename="scan.pdf"
+
+%PDF-1.4 nothing
+--b--

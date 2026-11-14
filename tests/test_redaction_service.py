@@ -129,6 +129,21 @@ def test_formats_without_a_writer_are_not_redacted(env):  # noqa: F811
         "not_redacted", "format_not_supported", None)
 
 
+def test_files_over_the_redaction_size_are_not_redacted_and_say_so(env, monkeypatch):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env  # JSON has no streaming writer: over the size it isn't redacted
+    scan_id = scanned(store, storage, [b'{"email": "alex.morgan@example.com"}'],
+                      extension=".json")
+    monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    svc = service(store, storage)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"], file["output_key"]) == (
+        "not_redacted", "file_too_large_to_redact", None)
+
+
 # --- approval rules -----------------------------------------------------------------
 
 def test_approval_preconditions(env):  # noqa: F811
@@ -309,3 +324,121 @@ def test_redaction_runs_in_a_limited_child(env, child, code):  # noqa: F811
     svc.run_once()
     [file] = svc.outputs(scan_id)["files"]
     assert (file["status"], file["reason_code"], file["output_key"]) == ("failed", code, None)
+
+
+# --- large TXT/LOG: streamed redaction (Wave 3, T11 step 4b) -----------------------------
+#
+# MAX_REDACT_BYTES is lowered in the parent so ordinary files take the large
+# path; the child streams whatever it is given.
+
+def _all_outputs(service_, scan_id):
+    latest = service_.outputs(scan_id)
+    out = {}
+    for file in latest["files"]:
+        if file["status"] == "verified":
+            _name, chunks = service_.open_output(scan_id, file["scan_file_id"])
+            out[file["scan_file_id"]] = b"".join(chunks)
+    return latest, out
+
+
+def _stored_keys(storage):
+    return {p.name for p in storage.root.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("extension", [".txt", ".log"])
+def test_large_text_redaction_matches_the_in_memory_writer(env, monkeypatch, extension):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    body = "\ufeff" + "Ünïcode line — call +91 98765 43210.\n" + PHONE_AND_EMAIL.decode() * 3
+    scan_id = scanned(store, storage, [body.encode()], extension=extension)
+    svc = service(store, storage)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    small_latest, small = _all_outputs(svc, scan_id)
+
+    monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    large_latest, large = _all_outputs(svc, scan_id)
+    assert [f["status"] for f in large_latest["files"]] == ["verified"]
+    assert list(large.values()) == list(small.values())  # byte-identical copy
+    assert b"98765" not in next(iter(large.values()))
+
+
+def test_large_csv_redaction_matches_the_in_memory_writer(env, monkeypatch):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    body = ("Name,Email,Phone\r\n" + "".join(
+        f'Person {i},user{i}@example.com,"+91 98765 4321{i % 10}"\r\n' for i in range(40)))
+    scan_id = scanned(store, storage, [body.encode()], extension=".csv")
+    svc = service(store, storage)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    _small_latest, small = _all_outputs(svc, scan_id)
+
+    monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    large_latest, large = _all_outputs(svc, scan_id)
+    assert [f["status"] for f in large_latest["files"]] == ["verified"]
+    assert list(large.values()) == list(small.values())
+    assert b"@example.com" not in next(iter(large.values()))
+
+
+def large_child_leaving_a_value(conn, source, extension, spans, memory_mb):
+    """Writes an output, claims position 0-23 is masked, then sends an output
+    whose extraction still has an email there: the parent's re-scan refuses."""
+    storage, _key, scan_id = source
+    with storage.writer(scan_id) as out:
+        out.write(b"x")
+    conn.send(("batch", {"output_key": out.result.storage_key,
+                         "placed": [("text", 0, 23, "label")]}))
+    conn.send(("batch", {"documents": [{"segments": [{
+        "id": "s1", "text": "alex.morgan@example.com", "method": "utf8",
+        "anchor": {"path": "text"}}], "warnings": [], "skipped": []}]}))
+    conn.send(("ok", {"masked": 1}))
+
+
+def large_child_failing_after_output(conn, source, extension, spans, memory_mb):
+    storage, _key, scan_id = source
+    with storage.writer(scan_id) as out:
+        out.write(b"x")
+    conn.send(("batch", {"output_key": out.result.storage_key, "placed": []}))
+    conn.send(("failed", "verification_failed"))
+
+
+@pytest.mark.parametrize("child, status, code", [
+    (large_child_leaving_a_value, "not_redacted", "residual_detection"),
+    (large_child_failing_after_output, "not_redacted", "verification_failed"),
+])
+def test_large_redaction_failures_leave_no_output(env, monkeypatch, child, status, code):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    before = _stored_keys(storage)
+    svc = RedactionService(store, storage, Pipeline(), large_child_target=child,
+                           poll_seconds=0.05)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"], file["output_key"]) == (status, code, None)
+    assert _stored_keys(storage) == before  # the written output was deleted
+
+
+def test_large_redaction_refuses_a_changed_original(env, monkeypatch):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    with store.engine.begin() as conn:
+        conn.execute(store_mod.scan_files.update().values(content_sha256="0" * 64))
+    svc = service(store, storage)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"]) == ("failed", "source_changed")

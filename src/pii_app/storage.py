@@ -19,6 +19,7 @@ Errors are codes, never paths or names (CLAUDE.md: never log filenames).
 """
 
 import hashlib
+import io
 import os
 import re
 import secrets
@@ -164,6 +165,13 @@ class EncryptedStorage:
     def read_all(self, storage_key: str) -> bytes:
         return b"".join(self.read_chunks(storage_key))
 
+    def open_reader(self, storage_key: str) -> "DecryptingReader":
+        """A seekable, read-only file object over the plaintext. Each read
+        decrypts only the chunks it touches, so parsers that need random access
+        (ZIP-based XLSX/DOCX, PDF) work on large objects without the whole
+        plaintext in memory or on disk."""
+        return DecryptingReader(self, storage_key)
+
     # --- delete ----------------------------------------------------------------
 
     def delete_scan(self, scan_id: str) -> None:
@@ -237,3 +245,89 @@ class ObjectWriter:
         os.replace(self._tmp, self._final)
         self.result = StoredObject(self.storage_key, self._size, self._digest.hexdigest())
         return False
+
+
+class DecryptingReader(io.RawIOBase):
+    """Random access into one encrypted object. Chunk i sits at a fixed offset
+    (every chunk but the last is CHUNK_BYTES of plaintext), so a seek decrypts
+    only the chunk it lands in. Authentication is per chunk as when streaming:
+    a tampered, reordered or truncated object raises storage_object_corrupt on
+    the first read that touches the damage."""
+
+    def __init__(self, storage: EncryptedStorage, storage_key: str):
+        super().__init__()
+        path = storage._path(storage_key)
+        try:
+            self._file = open(path, "rb")  # noqa: SIM115 - closed by close()
+        except FileNotFoundError:
+            raise StorageError("storage_object_missing") from None
+        header = self._file.read(HEADER_BYTES)
+        if len(header) != HEADER_BYTES or not header.startswith(MAGIC):
+            self._file.close()
+            raise StorageError("storage_object_corrupt")
+        self._header = header
+        self._prefix = header[len(MAGIC) + SALT_BYTES:]
+        self._aead = storage._subkey(header[len(MAGIC):len(MAGIC) + SALT_BYTES], storage_key)
+        sealed = os.fstat(self._file.fileno()).st_size - HEADER_BYTES
+        step = CHUNK_BYTES + TAG_BYTES
+        self._chunks = max(1, -(-sealed // step))
+        last_sealed = sealed - (self._chunks - 1) * step
+        if last_sealed < TAG_BYTES:
+            self._file.close()
+            raise StorageError("storage_object_corrupt")
+        self._size = (self._chunks - 1) * CHUNK_BYTES + last_sealed - TAG_BYTES
+        self._position = 0
+        self._cached: tuple[int, bytes] | None = None
+
+    @property
+    def size(self) -> int:
+        return self._size
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def tell(self) -> int:
+        return self._position
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self._size}[whence]
+        if base + offset < 0:
+            raise ValueError("negative seek position")
+        self._position = base + offset
+        return self._position
+
+    def _chunk(self, index: int) -> bytes:
+        if self._cached and self._cached[0] == index:
+            return self._cached[1]
+        step = CHUNK_BYTES + TAG_BYTES
+        self._file.seek(HEADER_BYTES + index * step)
+        sealed = self._file.read(step)
+        last = index == self._chunks - 1
+        try:
+            plain = self._aead.decrypt(_nonce(self._prefix, index, last), sealed, self._header)
+        except InvalidTag:
+            raise StorageError("storage_object_corrupt") from None
+        self._cached = (index, plain)
+        return plain
+
+    def readinto(self, buffer) -> int:
+        """Fill the buffer across chunk boundaries (short only at the end):
+        parsers such as zipfile expect read(n) to return n bytes when it can."""
+        view = memoryview(buffer).cast("B")
+        filled = 0
+        while filled < len(view) and self._position < self._size:
+            index, offset = divmod(self._position, CHUNK_BYTES)
+            piece = self._chunk(index)[offset:offset + len(view) - filled]
+            view[filled:filled + len(piece)] = piece
+            filled += len(piece)
+            self._position += len(piece)
+        return filled
+
+    def close(self) -> None:
+        if not self.closed:
+            self._file.close()
+            self._cached = None
+        super().close()

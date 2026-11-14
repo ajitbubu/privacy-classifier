@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- exported for audit -->
+<people>
+  <person id="7" contact="alex.morgan@example.com">
+    <name type="full">Alex Morgan</name>
+    <phone>+91 98765 43210</phone>
+    <note>Call <b>Sam</b> on sam.lee@example.org today</note>
+  </person>
+</people>

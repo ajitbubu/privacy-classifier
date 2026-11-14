@@ -14,7 +14,7 @@ from test_worker import make_worker
 
 import pii_app.api as api
 from pii_app import store as store_mod
-from pii_app.extract import MAX_BYTES
+from pii_app.extract import MAX_BYTES, STREAM_MAX_BYTES
 
 KEY = "k" * 40
 AUTH = {"X-API-Key": KEY, "X-PII-CSRF": "1"}
@@ -87,7 +87,10 @@ def test_upload_admission_rules(client):
         (upload(client, scan_id, name="../evil.txt"), 422, "invalid_filename"),
         (upload(client, scan_id, name="tool.exe"), 422, "unsupported_file_type"),
         (upload(client, scan_id, body=b""), 422, "empty_file"),
-        (upload(client, scan_id, **{"Content-Length": str(MAX_BYTES + 1)}), 413,
+        # Types read whole keep the 10 MB limit; types read in batches take 2 GB.
+        (upload(client, scan_id, name="people.xml", **{"Content-Length": str(MAX_BYTES + 1)}),
+         413, "file_size_limit"),
+        (upload(client, scan_id, **{"Content-Length": str(STREAM_MAX_BYTES + 1)}), 413,
          "file_size_limit"),
         (upload(client, "00000000-0000-0000-0000-000000000000"), 404, "scan_not_found"),
     ]
@@ -245,3 +248,29 @@ def test_results_and_rescan_routes(client):
     assert (again.json()["state"], again.json()["config"]["mode"]) == ("queued", "balanced")
     busy = client.post(f"/v1/upload-scans/{scan_id}/rescan", json={}, headers=AUTH)
     assert (busy.status_code, busy.json()["detail"]) == (409, "invalid_transition")
+
+
+def test_large_files_of_streamed_types_are_admitted(client):
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    body = CONTENT * (MAX_BYTES // len(CONTENT) + 1)
+    assert len(body) > MAX_BYTES
+    response = upload(client, scan_id, name="big.csv", body=body)
+    assert (response.status_code, response.json()["size_bytes"]) == (201, len(body))
+
+
+def test_one_upload_has_a_total_size_limit(client, monkeypatch):
+    monkeypatch.setattr(api, "UPLOAD_MAX_BYTES", len(CONTENT) * 2)
+    monkeypatch.setattr(store_mod, "UPLOAD_MAX_BYTES", len(CONTENT) * 2)
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    assert upload(client, scan_id).status_code == 201
+    assert upload(client, scan_id).status_code == 201
+    third = upload(client, scan_id)
+    assert (third.status_code, third.json()["detail"]) == (413, "upload_size_limit")
+    # The store enforces it too, so two uploads racing past the route's check
+    # can't both land; the rejected object is deleted.
+    monkeypatch.setattr(api, "UPLOAD_MAX_BYTES", 10 ** 12)
+    before = {p for p in Path(os.environ["PII_DATA_DIR"]).rglob("*") if p.is_file()}
+    raced = upload(client, scan_id)
+    assert (raced.status_code, raced.json()["detail"]) == (413, "upload_size_limit")
+    after = {p for p in Path(os.environ["PII_DATA_DIR"]).rglob("*") if p.is_file()}
+    assert after == before

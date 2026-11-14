@@ -37,6 +37,7 @@ from pathlib import Path
 import sqlalchemy as sa
 from sqlalchemy import event
 
+from .extract import UPLOAD_MAX_BYTES
 from .keys import IDENTITY_COLUMNS
 from .schema import StoredFinding
 
@@ -857,6 +858,11 @@ class Store:
                 raise StoreError("scan_not_found")
             if scan.state != "draft" or scan.files_state != "present":
                 raise StoreError("scan_not_draft")
+            used = conn.execute(
+                sa.select(sa.func.coalesce(sa.func.sum(scan_files.c.size_bytes), 0))
+                .where(scan_files.c.scan_id == scan_id)).scalar()
+            if used + upload.size_bytes > UPLOAD_MAX_BYTES:
+                raise StoreError("upload_size_limit")
             # Next position after the highest so far: files can be removed from a
             # draft, so the count is not a free position.
             last = conn.execute(sa.select(sa.func.max(scan_files.c.ordinal))
@@ -1048,40 +1054,8 @@ class Store:
         with self.engine.begin() as conn:
             self._fence(conn, lease)
             asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
-            merged: dict[tuple, dict] = {}
-            for item in stored or []:
-                finding_id, _new = self._upsert_finding(conn, asset_id, item, lease.run_id)
-                locus, locus_start, locus_end = canonical_position(
-                    item.anchor.path, item.start, item.end)
-                key = (locus, locus_start, locus_end, item.entity)
-                row = merged.get(key)
-                if row is None:
-                    merged[key] = dict(
-                        id=str(uuid.uuid4()), run_id=lease.run_id, scan_file_id=scan_file_id,
-                        finding_id=finding_id, locus=locus,
-                        locus_start=locus_start, locus_end=locus_end,
-                        segment_id=item.segment_id, segment_start=item.start,
-                        segment_end=item.end, entity=item.entity,
-                        detectors=[item.detector], validation=item.validation,
-                        **dict.fromkeys(DECISION_FIELDS),
-                    )
-                elif item.detector not in row["detectors"]:
-                    row["detectors"] = sorted([*row["detectors"], item.detector])
-            # Carry review decisions over from the file's previous results, matched
-            # by identity (this upload + canonical position + entity): eng run 2.
-            previous = conn.execute(
-                sa.select(occurrences.c.locus, occurrences.c.locus_start,
-                          occurrences.c.locus_end, occurrences.c.entity,
-                          *[occurrences.c[f] for f in DECISION_FIELDS])
-                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
-                .where(occurrences.c.scan_file_id == scan_file_id)
-                .where(occurrences.c.run_id == scan_files.c.run_id)
-                .where(occurrences.c.decision.is_not(None))
-            ).all()
-            for old in previous:
-                row = merged.get((old.locus, old.locus_start, old.locus_end, old.entity))
-                if row is not None:
-                    row.update({f: getattr(old, f) for f in DECISION_FIELDS})
+            merged = self._merge_occurrences(conn, asset_id, lease, scan_file_id, stored or [])
+            self._carry_decisions(conn, scan_file_id, merged)
             conn.execute(occurrences.delete()
                          .where(occurrences.c.scan_file_id == scan_file_id)
                          .where(occurrences.c.run_id == lease.run_id))
@@ -1096,6 +1070,108 @@ class Store:
             ))
             return len(merged)
 
+    def _merge_occurrences(self, conn, asset_id: str, lease: Lease, scan_file_id: str,
+                           stored: list[StoredFinding]) -> dict[tuple, dict]:
+        """Upsert findings and build one occurrence row per distinct position
+        and entity (detectors on the same span merge)."""
+        merged: dict[tuple, dict] = {}
+        for item in stored:
+            finding_id, _new = self._upsert_finding(conn, asset_id, item, lease.run_id)
+            locus, locus_start, locus_end = canonical_position(
+                item.anchor.path, item.start, item.end)
+            key = (locus, locus_start, locus_end, item.entity)
+            row = merged.get(key)
+            if row is None:
+                merged[key] = dict(
+                    id=str(uuid.uuid4()), run_id=lease.run_id, scan_file_id=scan_file_id,
+                    finding_id=finding_id, locus=locus,
+                    locus_start=locus_start, locus_end=locus_end,
+                    segment_id=item.segment_id, segment_start=item.start,
+                    segment_end=item.end, entity=item.entity,
+                    detectors=[item.detector], validation=item.validation,
+                    **dict.fromkeys(DECISION_FIELDS),
+                )
+            elif item.detector not in row["detectors"]:
+                row["detectors"] = sorted([*row["detectors"], item.detector])
+        return merged
+
+    def _carry_decisions(self, conn, scan_file_id: str, merged: dict[tuple, dict],
+                         loci: set[str] | None = None) -> None:
+        """Carry review decisions over from the file's previous results, matched
+        by identity (this upload + canonical position + entity): eng run 2.
+        `loci` limits the lookup to the positions of one batch."""
+        query = (
+            sa.select(occurrences.c.locus, occurrences.c.locus_start,
+                      occurrences.c.locus_end, occurrences.c.entity,
+                      *[occurrences.c[f] for f in DECISION_FIELDS])
+            .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+            .where(occurrences.c.scan_file_id == scan_file_id)
+            .where(occurrences.c.run_id == scan_files.c.run_id)
+            .where(occurrences.c.decision.is_not(None))
+        )
+        if loci is not None:
+            query = query.where(occurrences.c.locus.in_(loci))
+        for old in conn.execute(query).all():
+            row = merged.get((old.locus, old.locus_start, old.locus_end, old.entity))
+            if row is not None:
+                row.update({f: getattr(old, f) for f in DECISION_FIELDS})
+
+    def add_file_batch(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
+                       stored: list[StoredFinding]) -> int:
+        """Save one batch of a file scanned in pieces (Wave 3, T11), in one fenced
+        transaction. Occurrences merge with those this run already saved for the
+        file, so overlapping chunks that found the same value give one row. The
+        file's results stay those of its previous run until finish_scan_file;
+        a pause or stop before then deletes this run's rows (release_scan).
+        Returns the number of new occurrences."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            asset_id = self._upsert_asset(conn, lease, asset, scanned=False)
+            merged = self._merge_occurrences(conn, asset_id, lease, scan_file_id, stored)
+            if not merged:
+                return 0
+            loci = {key[0] for key in merged}
+            existing = conn.execute(
+                sa.select(occurrences.c.id, occurrences.c.locus, occurrences.c.locus_start,
+                          occurrences.c.locus_end, occurrences.c.entity,
+                          occurrences.c.detectors)
+                .where(occurrences.c.scan_file_id == scan_file_id)
+                .where(occurrences.c.run_id == lease.run_id)
+                .where(occurrences.c.locus.in_(loci))
+            ).all()
+            for old in existing:
+                row = merged.pop((old.locus, old.locus_start, old.locus_end, old.entity), None)
+                if row is not None:
+                    detectors = sorted(set(old.detectors) | set(row["detectors"]))
+                    if detectors != sorted(old.detectors):
+                        conn.execute(occurrences.update().where(occurrences.c.id == old.id)
+                                     .values(detectors=detectors))
+            self._carry_decisions(conn, scan_file_id, merged, loci)
+            if merged:
+                conn.execute(occurrences.insert(), list(merged.values()))
+            return len(merged)
+
+    def finish_scan_file(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
+                         coverage: str, coverage_reasons: list[dict],
+                         removals: list[str] | None = None) -> int:
+        """Make the batches saved by add_file_batch the file's results. Returns
+        the number of occurrences."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            asset_id = self._upsert_asset(conn, lease, asset, scanned=True)
+            count = conn.execute(
+                sa.select(sa.func.count()).select_from(occurrences)
+                .where(occurrences.c.scan_file_id == scan_file_id)
+                .where(occurrences.c.run_id == lease.run_id)
+            ).scalar()
+            conn.execute(scan_files.update().where(scan_files.c.id == scan_file_id).values(
+                asset_id=asset_id, run_id=lease.run_id, stage="done", coverage=coverage,
+                coverage_reasons=coverage_reasons, error_code=None, removals=removals,
+                findings_count=count, finished_ms=now,
+            ))
+            return count
+
     def release_scan(self, lease: Lease, scan_id: str, state: str,
                      error_code: str | None = None) -> None:
         """End the worker's hold on a scan: paused, stopped, completed or failed.
@@ -1108,6 +1184,11 @@ class Store:
             self._fence(conn, lease)
             unfinished = (scan_files.c.scan_id == scan_id) & scan_files.c.stage.notin_(
                 ("done", "failed", "not_scanned"))
+            # Batches a file saved before it finished are not its results.
+            conn.execute(occurrences.delete()
+                         .where(occurrences.c.run_id == lease.run_id)
+                         .where(occurrences.c.scan_file_id.in_(
+                             sa.select(scan_files.c.id).where(unfinished))))
             if state == "paused":
                 conn.execute(scan_files.update().where(unfinished).values(stage="queued"))
             elif state in ("stopped", "failed"):

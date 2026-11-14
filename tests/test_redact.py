@@ -528,3 +528,151 @@ def test_replace_across_runs_keeps_the_text_around_the_mask():
     texts = ["Email: alex.", "morgan", "@example.com today"]
     _replace_across_runs(texts, 7, 30, "[EMAIL]")
     assert texts == ["Email: [EMAIL]", "", " today"]
+
+
+# --- streaming plain-text writer (Wave 3, T11 step 4b) -----------------------------------
+
+import csv  # noqa: E402
+import io  # noqa: E402
+import random  # noqa: E402
+
+from pii_app.redact import (  # noqa: E402
+    Masked,
+    _left_over,
+    redact_csv_stream,
+    redact_plain_stream,
+    verify_csv_stream,
+    verify_plain_stream,
+)
+
+
+class Trickle(io.BytesIO):
+    """Short reads, so spans and multi-byte characters cross block edges."""
+
+    def __init__(self, data: bytes, step: int):
+        super().__init__(data)
+        self.step = step
+
+    def read(self, size=-1):
+        return super().read(self.step if size < 0 else min(size, self.step))
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_streamed_plain_redaction_equals_the_in_memory_writer(seed):
+    rng = random.Random(seed)
+    text = ("\ufeff" if seed % 3 == 0 else "") + "".join(
+        rng.choice(["a", "é", "—", "\n", " ", "x", "😀"]) for _ in range(rng.randrange(1, 400)))
+    data = text.encode()
+    decoded = text.removeprefix("\ufeff")
+    spans, cursor = [], 0
+    while cursor < len(decoded) - 1 and len(spans) < 12:
+        start = rng.randrange(cursor, len(decoded))
+        end = rng.randrange(start + 1, min(len(decoded), start + 30) + 1)
+        spans.append(Span("text", start, end, "EMAIL", rng.choice(STYLES)))
+        cursor = end + rng.randrange(0, 20)
+    expected = redact_txt(data, spans)
+    out = io.BytesIO()
+    masked, placed = redact_plain_stream(Trickle(data, rng.randrange(1, 9)), spans, "text",
+                                         out.write)
+    assert out.getvalue() == expected.data
+    assert (masked, [p[:4] for p in placed]) == (expected.masked, expected.placed)
+    verify_plain_stream(Trickle(out.getvalue(), rng.randrange(1, 9)), placed)
+
+
+def test_streamed_plain_redaction_refusals():
+    data = b"hello alex.morgan@example.com\n"
+    with pytest.raises(RedactionError) as error:
+        redact_plain_stream(io.BytesIO(data), [Span("text", 6, 400, "EMAIL", "label")], "text",
+                            io.BytesIO().write)
+    assert error.value.code == "position_out_of_range"
+    with pytest.raises(RedactionError) as error:
+        redact_plain_stream(io.BytesIO(data), [Span("csv/row/1", 0, 2, "EMAIL", "label")],
+                            "text", io.BytesIO().write)
+    assert error.value.code == "position_unmapped"
+    with pytest.raises(RedactionError) as error:
+        redact_plain_stream(io.BytesIO(b"a\x00b"), [], "text", io.BytesIO().write)
+    assert error.value.code == "binary_text_not_supported"
+
+
+def test_streamed_positional_check_catches_a_changed_output():
+    data = b"hello alex.morgan@example.com\n"
+    out = io.BytesIO()
+    _masked, placed = redact_plain_stream(io.BytesIO(data),
+                                          [Span("text", 6, 29, "EMAIL", "label")], "text",
+                                          out.write)
+    tampered = out.getvalue().replace(b"[EMAIL", b"[EMAIX")
+    with pytest.raises(RedactionError) as error:
+        verify_plain_stream(io.BytesIO(tampered), placed)
+    assert error.value.code == "verification_failed"
+    with pytest.raises(RedactionError):
+        verify_plain_stream(io.BytesIO(b"hello"), placed)  # output cut short
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_masked_lookup_equals_the_linear_check(seed):
+    rng = random.Random(seed)
+    ranges, cursor = [], 0
+    for _ in range(rng.randrange(0, 30)):
+        start = cursor + rng.randrange(0, 10)
+        end = start + rng.randrange(1, 10)
+        ranges.append(("text", start, end, "label"))
+        cursor = end
+    if seed % 4 == 0 and ranges:  # overlapping ranges take the fallback
+        ranges.append(("text", 0, cursor + 5, "label"))
+    lookup = Masked(ranges)
+    for _ in range(200):
+        start = rng.randrange(0, cursor + 10)
+        end = start + rng.randrange(1, 15)
+        expected = any(_left_over(start, end, a, b) for _l, a, b, _s in ranges)
+        assert lookup.hit("text", start, end) == expected
+
+
+def _csv_text(rng) -> str:
+    cell = lambda: rng.choice(["", "Sam Lee", "a@b.co", "x,y", 'say "hi"', "multi\nline",  # noqa: E731
+                               "é😀", "  ", "98765 43210"])
+    rows = [["", ""]] * rng.randrange(0, 2) + [["Name", "Email", "Note"]]
+    rows += [[cell() for _ in range(rng.randrange(1, 5))] for _ in range(rng.randrange(1, 12))]
+    buffer = io.StringIO(newline="")
+    csv.writer(buffer, lineterminator=rng.choice(["\r\n", "\n"])).writerows(rows)
+    return ("\ufeff" if rng.random() < 0.3 else "") + buffer.getvalue()
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_streamed_csv_redaction_equals_the_in_memory_writer(seed):
+    rng = random.Random(seed)
+    data = _csv_text(rng).encode()
+    spans = []
+    for document in extract_documents(data, "a.csv", ocr=False):
+        for segment in document.segments:
+            for start, end, _field in segment.field_spans:
+                labels = [b for a, b in segment.label_spans if a == start]
+                value_start = labels[0] if labels else start
+                if end - value_start > 1 and rng.random() < 0.6 and segment.label_spans:
+                    spans.append(Span(segment.anchor.path, value_start + 1, end, "EMAIL",
+                                      rng.choice(STYLES)))
+    expected = redact_csv(data, spans)
+    out = io.BytesIO()
+    masked, placed = redact_csv_stream(Trickle(data, rng.randrange(1, 9)), spans, out.write)
+    assert out.getvalue() == expected.data
+    assert masked == expected.masked
+    assert sorted(p[:4] for p in placed) == sorted(expected.placed)
+    verify_csv_stream(Trickle(out.getvalue(), rng.randrange(1, 9)), placed)
+
+
+def test_streamed_csv_refusals_and_checks():
+    data = b"Name,Email\r\nSam,sam@example.com\r\n"
+    for spans, code in [
+        ([Span("csv/row/9", 0, 3, "EMAIL", "label")], "position_unmapped"),  # no such row
+        ([Span("csv/row/2", 0, 9, "EMAIL", "label")], "position_unmapped"),  # crosses a label
+        ([Span("csv/row/2", 0, 400, "EMAIL", "label")], "position_out_of_range"),
+        ([Span("text", 0, 3, "EMAIL", "label")], "position_unmapped"),
+    ]:
+        with pytest.raises(RedactionError) as error:
+            redact_csv_stream(io.BytesIO(data), spans, io.BytesIO().write)
+        assert error.value.code == code
+    out = io.BytesIO()
+    _m, placed = redact_csv_stream(io.BytesIO(data), [Span("csv/row/2", 17, 32, "EMAIL",
+                                                           "label")], out.write)
+    assert b"sam@example.com" not in out.getvalue()
+    with pytest.raises(RedactionError):
+        verify_csv_stream(io.BytesIO(data), placed)  # the original isn't the masked copy

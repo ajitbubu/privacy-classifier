@@ -6,6 +6,8 @@ const REASONS: Record<string, { text: string; fix: string }> = {
                           fix: "Convert the file to TXT or CSV and scan it again." },
   file_not_fully_scanned: { text: "Part of the file wasn't scanned",
                             fix: "Fix what was skipped (see the file's coverage), then scan again." },
+  file_too_large_to_redact: { text: "Redacted copies aren't made of files this large yet",
+                              fix: "The file was scanned. Split it into files under 10 MB to get redacted copies." },
   source_changed: { text: "The uploaded file changed after scanning", fix: "Upload it again and rescan." },
   verification_failed: { text: "The redacted copy failed its check",
                          fix: "Nothing was written. Scan the file again, then approve." },

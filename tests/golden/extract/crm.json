@@ -1,0 +1,20 @@
+{
+  "customer": {
+    "name": "Sam Lee",
+    "email": "alex.morgan@example.com",
+    "phones": [
+      "+91 98765 43210",
+      "+91 91234 56789"
+    ],
+    "account_id": 1234
+  },
+  "alex.morgan@example.com": {
+    "note": "contact by email"
+  },
+  "orders": [
+    {
+      "id": 7,
+      "contact": "Phone: +91 98765 43210"
+    }
+  ]
+}

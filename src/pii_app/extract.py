@@ -1,6 +1,7 @@
 import csv
 import datetime as dt
 import io
+import re
 import warnings
 import zipfile
 from pathlib import Path
@@ -71,18 +72,19 @@ def ocr_image(image: Image.Image, lang: str, engine=None) -> str:
     return text.translate(_DEVANAGARI_DIGITS)
 
 
-def _validate_ooxml(data: bytes, kind: str, main_part: str) -> None:
-    """Zip-bomb, encryption, macro and embedded-object checks for DOCX/XLSX."""
+def _validate_ooxml(data, kind: str, main_part: str, max_expanded: int = MAX_ZIP_BYTES) -> None:
+    """Zip-bomb, encryption, macro and embedded-object checks for DOCX/XLSX.
+    `data` is the file's bytes or a seekable binary file object."""
     root = main_part.split("/")[0]
     try:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        with zipfile.ZipFile(io.BytesIO(data) if isinstance(data, bytes) else data) as archive:
             entries = archive.infolist()
             names = {entry.filename for entry in entries}
 
             if len(entries) > 1500:
                 raise ScanError(f"{kind}_entry_limit")
 
-            if sum(entry.file_size for entry in entries) > MAX_ZIP_BYTES:
+            if sum(entry.file_size for entry in entries) > max_expanded:
                 raise ScanError(f"{kind}_expanded_size_limit")
 
             if not {"[Content_Types].xml", main_part}.issubset(names):
@@ -103,6 +105,47 @@ def _validate_ooxml(data: bytes, kind: str, main_part: str) -> None:
 
     except zipfile.BadZipFile as exc:
         raise ScanError(f"invalid_{kind}") from exc
+
+
+def pdf_pages(reader, source, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_engine):
+    """Per page: (index, text or None, method, note or None, skip or None).
+    Native text first; a page without it is read with OCR, or skipped (and
+    recorded) when OCR is off. `source` is the PDF's bytes or a seekable file
+    object, opened for rendering only when a page needs OCR. Shared by the
+    whole-file and streaming paths so both read pages the same way."""
+    rendered = None
+    try:
+        for index, page in enumerate(reader.pages):
+            text = "" if force_pdf_ocr else page.extract_text() or ""
+            if text.strip():
+                yield index, text, "pdf_native", None, None
+                continue
+            if not ocr:
+                yield (index, None, None, f"Page {index + 1}: no native text; OCR disabled.",
+                       Skip(code="page_without_text_ocr_off", locus=f"pdf/page/{index + 1}"))
+                continue
+
+            import pypdfium2 as pdfium
+
+            if rendered is None:
+                rendered = pdfium.PdfDocument(source)
+            pdf_page = rendered[index]
+            bitmap = None
+            try:
+                width, height = pdf_page.get_size()
+                if width * height * 4 > MAX_PIXELS:
+                    raise ScanError("pdf_render_pixel_limit")
+                bitmap = pdf_page.render(scale=2)
+                text = ocr_image(bitmap.to_pil(), ocr_lang, ocr_engine)
+            finally:
+                if bitmap is not None:
+                    bitmap.close()
+                pdf_page.close()
+            yield (index, text, "pdf_ocr",
+                   f"Page {index + 1}: OCR used; extraction may contain errors.", None)
+    finally:
+        if rendered is not None:
+            rendered.close()
 
 
 DOCX_PARTS = ("header", "first_page_header", "even_page_header",
@@ -176,7 +219,7 @@ def _decode_text(data: bytes) -> str:
         raise ScanError("text_must_be_utf8") from exc
 
 
-def table_segments(rows, path: str):
+def table_segments(rows, path: str, max_cells: int | None = MAX_CELLS):
     """Turn table rows into segment specs: the header row once, then each data
     row as "Header: value" lines. Header text is recorded in label_spans (context,
     not findings) and each line's span in field_spans, so a finding maps to its
@@ -189,7 +232,7 @@ def table_segments(rows, path: str):
     cells = 0
     for number, row in enumerate(rows, start=1):
         cells += len(row)
-        if cells > MAX_CELLS:
+        if max_cells is not None and cells > max_cells:
             raise ScanError("spreadsheet_cell_limit")
 
         if header is None:
@@ -399,48 +442,15 @@ def extract(
             if force_pdf_ocr and not ocr:
                 raise ScanError("force_ocr_requires_ocr")
 
-            rendered = None
-            try:
-                for index, page in enumerate(reader.pages):
-                    text = "" if force_pdf_ocr else page.extract_text() or ""
-                    method = "pdf_native"
-
-                    if not text.strip():
-                        if not ocr:
-                            notes.append(f"Page {index + 1}: no native text; OCR disabled.")
-                            skipped.append(Skip(code="page_without_text_ocr_off",
-                                                locus=f"pdf/page/{index + 1}"))
-                            continue
-
-                        import pypdfium2 as pdfium
-
-                        if rendered is None:
-                            rendered = pdfium.PdfDocument(data)
-
-                        pdf_page = rendered[index]
-                        bitmap = None
-                        try:
-                            width, height = pdf_page.get_size()
-                            if width * height * 4 > MAX_PIXELS:
-                                raise ScanError("pdf_render_pixel_limit")
-
-                            bitmap = pdf_page.render(scale=2)
-                            image = bitmap.to_pil()
-                            text = ocr_image(image, ocr_lang, ocr_engine)
-                        finally:
-                            if bitmap is not None:
-                                bitmap.close()
-                            pdf_page.close()
-
-                        method = "pdf_ocr"
-                        notes.append(
-                            f"Page {index + 1}: OCR used; extraction may contain errors."
-                        )
-
+            for index, text, method, note, skip in pdf_pages(
+                    reader, data, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
+                    ocr_engine=ocr_engine):
+                if note:
+                    notes.append(note)
+                if skip:
+                    skipped.append(skip)
+                if text is not None:
                     add(text, method, f"pdf/page/{index + 1}", index + 1)
-            finally:
-                if rendered is not None:
-                    rendered.close()
 
         elif suffix == ".csv":
             if b"\x00" in data:
@@ -548,6 +558,291 @@ def _line_chunks(text: str, size: int, overlap: int):
         next_start = end - overlap
         newline = text.find("\n", next_start, end)
         start = newline + 1 if newline != -1 and newline + 1 < end else next_start
+
+
+# --- streaming (Wave 3, eng D2/D11) -------------------------------------------
+#
+# Files up to MAX_BYTES keep the exact path above (extract_documents), so their
+# output is unchanged by construction (golden contract, D11). Larger files of
+# the types below are read incrementally from a binary file object and yielded
+# in bounded documents; before Wave 3 they failed with file_size_limit.
+
+STREAM_MAX_BYTES = 2 * 1024 ** 3
+STREAMED = {".txt", ".log", ".jsonl", ".csv", ".xlsx", ".pdf"}
+STREAM_MAX_PAGES = 5_000
+UPLOAD_MAX_BYTES = 20 * 1024 ** 3  # all files of one upload scan together
+
+
+def max_file_bytes(extension: str) -> int:
+    """Largest file of this type an upload scan accepts: STREAM_MAX_BYTES for
+    the types read in batches, MAX_BYTES for the rest."""
+    return STREAM_MAX_BYTES if extension in STREAMED else MAX_BYTES
+STREAM_MAX_ZIP_BYTES = 8 * 1024 ** 3  # expanded size of a large workbook; ratio check still applies
+READ_BLOCK = 1024 * 1024
+LARGE_NOTE = ("Large file scanned in overlapping chunks of up to {chars} characters; "
+              "locations give each chunk's character range.")
+
+
+def _decoded_blocks(fileobj, block: int = READ_BLOCK, encoding: str = "utf-8-sig"):
+    """UTF-8 text of a binary stream, block by block, with the same refusals as
+    _decode_text: any NUL byte, or bytes that aren't UTF-8. Reading from the
+    middle of a file, pass encoding="utf-8" so a U+FEFF there is kept."""
+    import codecs
+
+    decoder = codecs.getincrementaldecoder(encoding)("strict")
+    while True:
+        data = fileobj.read(block)
+        if b"\x00" in data:
+            raise ScanError("binary_text_not_supported")
+        try:
+            text = decoder.decode(data, final=not data)
+        except UnicodeDecodeError as exc:
+            raise ScanError("text_must_be_utf8") from exc
+        if text:
+            yield text
+        if not data:
+            return
+
+
+def _stream_line_chunks(blocks, size: int, overlap: int):
+    """_line_chunks over text arriving in blocks: the same (start, chunk) pairs
+    as _line_chunks on the whole text, holding about one chunk in memory."""
+    blocks = iter(blocks)
+    buf, buf_start, eof = "", 0, False
+
+    def ensure(length: int) -> None:
+        nonlocal buf, eof
+        while len(buf) < length and not eof:
+            piece = next(blocks, None)
+            if piece is None:
+                eof = True
+            else:
+                buf += piece
+
+    start = 0
+    while True:
+        ensure(start - buf_start + size + 1)  # enough to know whether text goes on
+        rel = start - buf_start
+        if rel >= len(buf) and eof:
+            return
+        total_known = eof
+        end = start + min(size, len(buf) - rel)
+        at_end = total_known and end >= buf_start + len(buf)
+        if not at_end:
+            cut = buf.rfind("\n", rel + overlap + 1, end - buf_start)
+            if cut != -1:
+                end = buf_start + cut + 1
+        yield start, buf[rel:end - buf_start]
+        if at_end:
+            return
+        next_start = end - overlap
+        newline = buf.find("\n", next_start - buf_start, end - buf_start)
+        start = (buf_start + newline + 1
+                 if newline != -1 and buf_start + newline + 1 < end else next_start)
+        buf, buf_start = buf[start - buf_start:], start
+
+
+_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def _text_lines(blocks):
+    """Lines of text arriving in blocks, ends kept, split exactly as
+    io.StringIO(text, newline="") splits them: on \r\n, \r and \n only (not on
+    the other characters str.splitlines treats as breaks)."""
+    pending = ""
+    for piece in blocks:
+        pending += piece
+        cursor = 0
+        for match in _LINE_END.finditer(pending):
+            if match.end() == len(pending) and match.group() == "\r":
+                break  # may be the first half of \r\n
+            yield pending[cursor:match.end()]
+            cursor = match.end()
+        pending = pending[cursor:]
+    if pending:
+        yield pending
+
+
+def _csv_rows(blocks, dialect=None):
+    """Rows of a CSV arriving in text blocks, with extraction's dialect (sniffed
+    from the first 4096 characters unless given)."""
+    import itertools
+
+    blocks = iter(blocks)
+    head = ""
+    for piece in blocks:
+        head += piece
+        if len(head) >= 4096:
+            break
+    if dialect is None:
+        dialect = csv_dialect(head)
+    return csv.reader(_text_lines(itertools.chain([head], blocks)), dialect)
+
+
+def _batched(specs, method: str, warnings: list[str]):
+    """Group segment specs into Documents of at most MAX_CHARS characters."""
+    segments, size = [], 0
+    for spec in specs:
+        if segments and size + len(spec["text"]) > MAX_CHARS:
+            yield Document(segments=segments, warnings=list(warnings))
+            segments, size = [], 0
+        segments.append(Segment(
+            id=f"s{len(segments) + 1}", text=spec["text"], method=method,
+            anchor=Anchor(path=spec["path"]), label_spans=spec["label_spans"],
+            field_spans=spec["field_spans"], structure=spec["structure"]))
+        size += len(spec["text"])
+    if segments:
+        yield Document(segments=segments, warnings=list(warnings))
+
+
+def extract_stream(fileobj, filename: str, size: int, *, ocr: bool = True,
+                   force_pdf_ocr: bool = False, ocr_lang: str = "eng", ocr_engine=None):
+    """Documents for a file read from a binary file object of `size` bytes.
+    Up to MAX_BYTES this is extract_documents on the whole file (unchanged
+    output); larger TXT, LOG, JSONL, CSV, XLSX and PDF files are streamed in
+    bounded documents. Other types keep the MAX_BYTES limit. A large file that
+    yields no text fails with no_text_extracted, as a small one does."""
+    suffix = validate_filename(filename)
+    if size <= MAX_BYTES:
+        yield from extract_documents(fileobj.read(), filename, ocr=ocr,
+                                     force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
+                                     ocr_engine=ocr_engine)
+        return
+    if suffix not in STREAMED or size > STREAM_MAX_BYTES:
+        raise ScanError("file_size_limit")
+
+    produced = False
+    try:
+        for document in _stream_large(fileobj, suffix, ocr=ocr, force_pdf_ocr=force_pdf_ocr,
+                                      ocr_lang=ocr_lang, ocr_engine=ocr_engine):
+            produced = produced or bool(document.segments)
+            yield document
+    except ScanError:
+        raise
+    except Exception as exc:
+        raise ScanError("document_parse_failed") from exc
+    if not produced:  # never let an unreadable large file look like a clean one
+        raise ScanError("no_text_extracted")
+
+
+def _stream_large(fileobj, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
+                  ocr_engine):
+    if suffix == ".xlsx":
+        yield from _stream_xlsx(fileobj)
+        return
+    if suffix == ".pdf":
+        yield from _stream_pdf(fileobj, ocr=ocr, force_pdf_ocr=force_pdf_ocr,
+                               ocr_lang=ocr_lang, ocr_engine=ocr_engine)
+        return
+
+    blocks = _decoded_blocks(fileobj)
+    if suffix in (".txt", ".log"):
+        kind = suffix.lstrip(".")
+        note = LARGE_NOTE.format(chars=MAX_CHARS)
+        for start, chunk in _stream_line_chunks(blocks, MAX_CHARS, CHUNK_OVERLAP):
+            if chunk.strip():
+                yield Document(segments=[Segment(
+                    id="s1", text=chunk, method="utf8",
+                    anchor=Anchor(path=f"{kind}/chars/{start}-{start + len(chunk)}"))],
+                    warnings=[note])
+    elif suffix == ".jsonl":
+        import json
+
+        from . import structured
+
+        def records():
+            for number, line in enumerate(_lines(blocks), start=1):
+                if not line.strip():
+                    continue
+                try:
+                    value = json.loads(line)
+                except (ValueError, RecursionError):
+                    raise ScanError("jsonl_invalid_line") from None
+                yield from structured.tree_segments(value, "jsonl", anchor_prefix=str(number),
+                                                    pattern_prefix="*")
+        yield from _batched(records(), "jsonl", [STRUCTURED_NOTE])
+    else:  # .csv
+        rows = _csv_rows(blocks)
+        yield from _batched(table_segments(rows, "csv", max_cells=None), "csv", [TABLE_NOTE])
+
+
+def _stream_xlsx(fileobj):
+    """Sheet rows of a large workbook, read from the seekable file object with
+    openpyxl's read-only mode, in documents of at most MAX_CHARS characters.
+    Same checks and anchors as the whole-file path."""
+    _validate_ooxml(fileobj, "xlsx", "xl/workbook.xml", max_expanded=STREAM_MAX_ZIP_BYTES)
+    fileobj.seek(0)
+
+    import openpyxl
+    from openpyxl import xml as openpyxl_xml
+
+    if not openpyxl_xml.DEFUSEDXML:
+        raise ScanError("xlsx_requires_defusedxml")
+
+    workbook = openpyxl.load_workbook(fileobj, read_only=True, data_only=True)
+    try:
+        def specs():
+            for index, sheet in enumerate(workbook.worksheets, start=1):
+                rows = ([cell_text(value) for value in row]
+                        for row in sheet.iter_rows(values_only=True))
+                yield from table_segments(rows, f"xlsx/sheet/{index}", max_cells=None)
+        yield from _batched(specs(), "xlsx", [TABLE_NOTE])
+    finally:
+        workbook.close()
+
+
+def _stream_pdf(fileobj, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_engine):
+    """Pages of a large PDF, read from the seekable file object, in documents
+    of at most MAX_CHARS characters. Each document carries the notes and
+    skipped pages of its own pages; pages after the last text go in a final
+    document without segments, so no skip is lost."""
+    head = fileobj.read(1024)
+    fileobj.seek(0)
+    if b"%PDF-" not in head:
+        raise ScanError("invalid_pdf_signature")
+    reader = PdfReader(fileobj)
+    if reader.is_encrypted:
+        raise ScanError("encrypted_pdf_not_supported")
+    if len(reader.pages) > STREAM_MAX_PAGES:
+        raise ScanError("pdf_page_limit")
+    if force_pdf_ocr and not ocr:
+        raise ScanError("force_ocr_requires_ocr")
+
+    base = ["PDF annotations, attachments, form values, metadata, and mixed-page "
+            "image coverage are not comprehensively analyzed."]
+    segments, notes, skipped, size = [], [], [], 0
+    for index, text, method, note, skip in pdf_pages(
+            reader, fileobj, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
+            ocr_engine=ocr_engine):
+        if text is not None and text.strip():
+            if len(text) > MAX_CHARS:
+                raise ScanError("extracted_text_limit")  # never cut a page silently
+            if segments and size + len(text) > MAX_CHARS:
+                yield Document(segments=segments, warnings=base + notes, skipped=skipped)
+                segments, notes, skipped, size = [], [], [], 0
+            segments.append(Segment(
+                id=f"s{len(segments) + 1}", text=text, method=method,
+                anchor=Anchor(path=f"pdf/page/{index + 1}", page=index + 1,
+                              precision="page_text")))
+            size += len(text)
+        if note:
+            notes.append(note)
+        if skip:
+            skipped.append(skip)
+    if segments or notes or skipped:
+        yield Document(segments=segments, warnings=base + notes, skipped=skipped)
+
+
+def _lines(blocks):
+    """Lines of text arriving in blocks, without their line endings."""
+    pending = ""
+    for piece in blocks:
+        pending += piece
+        lines = pending.split("\n")
+        pending = lines.pop()
+        yield from (line.rstrip("\r") for line in lines)
+    if pending:
+        yield pending.rstrip("\r")
 
 
 def extract_documents(

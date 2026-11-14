@@ -1,0 +1,4744 @@
+{
+ "eval/corpus/doc00.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "16c077219499e5ba4f42d11a54f0853132daf23e42cde1a975b2a482b5818980",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc01.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 234,
+     "method": "utf8",
+     "sha256": "7695ca94bbff6e1c8fe7334564d2597c49411df05f2adbe0a069506f384bea4d",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc02.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 232,
+     "method": "utf8",
+     "sha256": "a4fc90fe44d942f85cb992778c37506f9c45f1d15a9d481e7743c9514456aa60",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc03.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 233,
+     "method": "utf8",
+     "sha256": "7b004193fa9c67d1d93a5aded161b099adeffc8a4dad8311d160d25151bb6d5b",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc04.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 233,
+     "method": "utf8",
+     "sha256": "03cef6bd8a97ff254581fac51ddf3e0517c2dde2c7455879003ffe03498e9223",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc05.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 234,
+     "method": "utf8",
+     "sha256": "aae64e51b8633ff442469943ddb39e8ae69980ec805cd63c5034736a4806f501",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc06.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "6b4eb128ff2de0aa88f25e1a07b4a25eaf0fb82b9cfd1348bbce703ca4a22ccb",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc07.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 235,
+     "method": "utf8",
+     "sha256": "7461b24b219c784d23288ebb15773070b1c6b42c512f69f7a5ee7ce4060a6bc3",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc08.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 232,
+     "method": "utf8",
+     "sha256": "65bd41d150918cd181e5c37305d79d04b5d79a501032df2bf211ea0b69cccc39",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc09.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "ed2f9fb984252311d621447db48dfc7085003ba1d1f015a13854783a12700439",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc10.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 235,
+     "method": "utf8",
+     "sha256": "96733e1ccd063c8acc3a268b63bf781b346a23d95c4bc5fbb97ecf9727633738",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc11.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 237,
+     "method": "utf8",
+     "sha256": "aa35f2e534b71cf1dfa4eb425b77de430f5407ff2adf7975152baef2f30d37ac",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc12.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "e467d03eca577890d4ac62469e9757211863cb06b7dc8af1b05970f21931438b",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc13.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 234,
+     "method": "utf8",
+     "sha256": "11bb4d0ade7b0bb30cb084f2cdf9b7572251ed354a4c4f470acfd132488c5878",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc14.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "26950cdf377533743e7f3fed7e0620eedb703a4f42f9e4d39973492c5f28e1c2",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc15.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 234,
+     "method": "utf8",
+     "sha256": "078e525f5a62c237d8d400e11d8411e79e38d52f8079b8f72e5ecad72b418d6c",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc16.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "d36f5f6fa7f06aa10ad9566a47b292e2ab6a0ef04e59467215e35da22f0b4959",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc17.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "9c5e8cacca5ebe23fe85507988bc1ffc8063a5b1debcfd914c669d9a3aff118f",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc18.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 236,
+     "method": "utf8",
+     "sha256": "453a8ceee9b693f5480f26206892463e53a0d38ba605a4218839b93bb86ec43d",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/doc19.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 237,
+     "method": "utf8",
+     "sha256": "4f648bca01978ac809b0979c8e9236109767336c70442c1810497e54857ec194",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc00.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 304,
+     "method": "utf8",
+     "sha256": "fcd3cc7f4619f2932646586f432d113b47a5ce4cbb43593e6dd894916a56b7b9",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc01.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 303,
+     "method": "utf8",
+     "sha256": "5a5befa73cf236679f60100bc51432065531bd5908e1ecf075c7ef85773bcb8e",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc02.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 303,
+     "method": "utf8",
+     "sha256": "2ef3187e6236e4acde0c982a266057bdd2208963c3ceec4228c62d6d64f72f8e",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc03.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 301,
+     "method": "utf8",
+     "sha256": "e8d9ff5a5544a098298f5e928b88042ce5109c1cc32978c90c7729b1faf9537d",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc04.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 303,
+     "method": "utf8",
+     "sha256": "ce40c44036f3273d642ecb484a358cad5246ca4fd00c4146cbc85581094cc4d4",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc05.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 303,
+     "method": "utf8",
+     "sha256": "6fd72c8a8ad1f006ce8f7fede2d4a466583e83e289ce9fd1b94d5d0fdb2a9c32",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc06.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 301,
+     "method": "utf8",
+     "sha256": "7eda7008f8b0e2ae120a6b42c2673da9e6fc7ad63884be052acc3f15fa55f0c6",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc07.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 301,
+     "method": "utf8",
+     "sha256": "b0fa85e728579fd167b789311b71f8a4967ca541630f312e19e17d976aa55eae",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc08.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 301,
+     "method": "utf8",
+     "sha256": "64e24b45cc986d7bf2946e0c2e05c07b427c0fe7456d28f59f65d22dbabeafce",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/kyc09.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "text",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 305,
+     "method": "utf8",
+     "sha256": "2e3ece77db68c684e60fa8a1bbb2cc9bd5745826ff9d82ced475de98fbfa1bd3",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "eval/corpus/table00.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       13,
+       "name"
+      ],
+      [
+       14,
+       42,
+       "email"
+      ],
+      [
+       43,
+       62,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       14,
+       21
+      ],
+      [
+       43,
+       50
+      ]
+     ],
+     "length": 62,
+     "method": "csv",
+     "sha256": "b71827e848601c0ace7e83ed0226cb97da0a4360c989a9bc258fae4085eeb8f4",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "4927d8af1e64a41c4ab590fbb47b7ed1a208c73655dc4254c43b15466d6a030c",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       13,
+       "name"
+      ],
+      [
+       14,
+       42,
+       "email"
+      ],
+      [
+       43,
+       62,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       14,
+       21
+      ],
+      [
+       43,
+       50
+      ]
+     ],
+     "length": 62,
+     "method": "csv",
+     "sha256": "501258767c9d605993a5d14aa8b7985ad663553b1a41854f23eda640ff5b8cde",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "23e03bd10039bfcf33bb3a4663f56e4daad69355a6345c8f203efe44e91b5a7f",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "da45a0c8f47d4f6700294d9a6b9feb8227209c838a07db4c0ea5c5788a9768a7",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table01.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "7f0fcdc93f90a0fb12a2030cac20cb30521689ba545ac2f0d5284932c1c28e6f",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "30b0f67aeac43562672d051dfb1564ffdfbd68fe44bb3030dfa8dc671c5c8211",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "6ceaadd951499b7bf25a801b7ce6040e42a1d929896ec9f20f84814128268404",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "a3a8c6683b5b91d51e692bb70a98c3bed1ed7eaf4b0afe06e57d8b7fc28c5665",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "b3fc1db42271c21b5f4c40798e9a9ceb67bafb2cb85974dce952724392b79c93",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table02.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "5312e5290fe8a6ed4766d502b1fc799a70c5e7bf4584a979aa9602413c852cec",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "77e233c95c748beacc20a1581a7c54b07610fdf2bdf415edb90300fa8f0444fa",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "99fe07def007dd7881dca2a4842e30ad6bd9680577183f9228b683cf8f93b863",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "9ca4fd6925f885d66e7c4296025d86d1486813ea1f33d0a2726a2915d7a1b531",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "930f2b20398af4394e0f70dcb635558c9633d6ea1aae9d4e7b8a843117173022",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table03.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "371f12dafcb807b06de79fd518a2b00d6bb9a573f3e24d6a2efad62121780638",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "d9dc8ec36946bd735b735a6bede01c334c6a52772ca2c371597978b0f4068c9a",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "30f3a30db21e74187d81cfe2377212440e3e11add321ebec63ebfaf5199ab0e2",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "6498e6b9193d576901dedc40ddd16fffe536c8d39010d7f34ec1cc030ab8b161",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       13,
+       "name"
+      ],
+      [
+       14,
+       42,
+       "email"
+      ],
+      [
+       43,
+       62,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       14,
+       21
+      ],
+      [
+       43,
+       50
+      ]
+     ],
+     "length": 62,
+     "method": "csv",
+     "sha256": "7c39ac0191cb675d75842510b70486c887959060ddf89481016163d940d6b337",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table04.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "cc2f403f05fd85164318d6aae47d598a1539b3274872ed3dd144da443bc39cbe",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "5820d1e6104c2f48f8b9049cfd04cc289f29d1dc420aa3c3e844aa0bb746bda2",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "fe7dc1bb1933e47d3ff71d2c6638a104ca93d4f8e46da06e36f047c08963b9b6",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "b261ce2de083c9d43c4ba54e87b4f46eb4ee01838090df1acfb261c14e6ef125",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "d913347b7326ac7127eea15ce1f3c6ca7610316563def00450998ded6078cd7c",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table05.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "ef98d636d48b4beacdc5307ad12f2b6e2aeb4f820602cf105619ad8bd6151c8c",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       45,
+       "email"
+      ],
+      [
+       46,
+       65,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       46,
+       53
+      ]
+     ],
+     "length": 65,
+     "method": "csv",
+     "sha256": "3167a23dbf3fdfe1f628392791a33ba5c9feb92b66c8190292cb7470c78bf2a3",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "43aeee908be82f93f11cec75aa0be272d53269b2e222e636f3e07fb139f94b13",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "de08f39588f39ae4817623864f9cef7a5e6c1534eb5d94e6e788347b05ba66b1",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "394774d8d9e0cc3be6df94e2d007106f6c26468d7a14dfb2177d9499fba10165",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table06.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "e46b7da8db719b173ccb871351f53159d067053124708be4c03dcfa4e34c4054",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "dc8c48191fbc3d0463538509bb12a72f14d66ecb06007821e39f75123e89e925",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "ce2f111f9a3eb397670d71ad96744d61834be78fff8a0924311682ea73dfa1cf",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "e9126f6eac0399642de2638d560e92b5b7cb392ea317883897f7c80547cd78a4",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "3528521433ce0cf0aac59e9f2753950a256c0fdebdb3469dcd129db22d64a212",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table07.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "703fd73edfef65d86303e6e06d16c63a215c0ce978979d1e17091ccc1fcde7ed",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "f497a02f33bb2fcae3db47ba02dcc73bff70751482e1f7ab474c7fec00450b6c",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "6dde243ef968f4ea4341decebe10fbded5b794c905934877e168387704c1052a",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "f99d7dc7621475ec0464d08ba8767ba6146d2e35f0865535f848029a00f563b6",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       45,
+       "email"
+      ],
+      [
+       46,
+       65,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       46,
+       53
+      ]
+     ],
+     "length": 65,
+     "method": "csv",
+     "sha256": "34c41b9b4398a4c88ef3fabbae348c8703a5e2007c8688e682d375b6f6013485",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table08.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "ad6904634602943d4fa55268f876016d8e1abad453ec1e88580e25a68af0ad10",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "9aac3029a5f744f02167660796bdb14692e5a21ac4b59bbda3d91516f7279214",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "ce2d710abe0e7f9b545a0681e37f995f378c70a6695b34d8c894cca392ee3286",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "e056c32474679ebcc4a12698dec5182ada38c3d1bd1d6c2866d11138ca2c58eb",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "338f414dc0e2d84c7090d05f6fc6c14b161877ef455db06c6c06961f310c8b08",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "eval/corpus/table09.csv": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ],
+      [
+       11,
+       16,
+       "phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 16,
+     "method": "csv",
+     "sha256": "3030509eca3e1502460798e83b8b532e053e983ea6afb8c4d03532d066e92f8b",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       16,
+       "name"
+      ],
+      [
+       17,
+       48,
+       "email"
+      ],
+      [
+       49,
+       68,
+       "phone"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       17,
+       24
+      ],
+      [
+       49,
+       56
+      ]
+     ],
+     "length": 68,
+     "method": "csv",
+     "sha256": "cbb996f26f54634166ceeada0805ff7a1c4fca864ff7805c46db5f5202b4d384",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       14,
+       "name"
+      ],
+      [
+       15,
+       44,
+       "email"
+      ],
+      [
+       45,
+       64,
+       "phone"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       15,
+       22
+      ],
+      [
+       45,
+       52
+      ]
+     ],
+     "length": 64,
+     "method": "csv",
+     "sha256": "d634b46cc0984bd8e48e2f5e4f18cf3cb3f2c5431e8bb0f5d07e6f3a7d87cf41",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "800cc0fa25ccea42831eea98c7e5e8e5d655248708d0aa04f404d5d0214d5df9",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "078d399f620f7f9759085714a5c58e421e6fc1fd5acd31cdc0b74193242dc311",
+     "structure": "csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "csv/row/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       15,
+       "name"
+      ],
+      [
+       16,
+       46,
+       "email"
+      ],
+      [
+       47,
+       66,
+       "phone"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       16,
+       23
+      ],
+      [
+       47,
+       54
+      ]
+     ],
+     "length": 66,
+     "method": "csv",
+     "sha256": "f8cac8cecc32a8c2ae48c309beddb78c7874259bafd01365e489b83409c29238",
+     "structure": "csv"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "golden/extract/app.log": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "log",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 88,
+     "method": "utf8",
+     "sha256": "9e3b0896c41cd8b8ed4e12fa6a463cdd2d15a1ea52d67a5fe5c9db519eec17f2",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": []
+  }
+ ],
+ "golden/extract/config.yaml": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "yaml/owner",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       13,
+       "owner/name"
+      ],
+      [
+       14,
+       40,
+       "owner/email"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       14,
+       21
+      ]
+     ],
+     "length": 40,
+     "method": "yaml",
+     "sha256": "d7555fff254240a74baec1562fb7ed52cd581b34b9096e9f7c08a54e19af963f",
+     "structure": "yaml"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "JSON/YAML/XML/JSONL: each object is scanned as 'key: value' lines; locations are path patterns with list positions as '*'. Keys that look like data are scanned and shown as {key} in locations."
+   ]
+  }
+ ],
+ "golden/extract/crm.json": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "json",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       23,
+       "{key}"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 23,
+     "method": "json",
+     "sha256": "22513a1ac472424f9b26cfa77cd5d10392f3329fe7a1a07fbd955710464b734f",
+     "structure": "json"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "json/customer",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       13,
+       "customer/name"
+      ],
+      [
+       14,
+       44,
+       "customer/email"
+      ],
+      [
+       45,
+       68,
+       "customer/phones/*"
+      ],
+      [
+       69,
+       92,
+       "customer/phones/*"
+      ],
+      [
+       93,
+       109,
+       "customer/account_id"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       14,
+       21
+      ],
+      [
+       45,
+       53
+      ],
+      [
+       69,
+       77
+      ],
+      [
+       93,
+       105
+      ]
+     ],
+     "length": 109,
+     "method": "json",
+     "sha256": "a7d865f33520cc14947c1dce8b405742f52ffe5fb8f085225dcfab2353deee5a",
+     "structure": "json"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "json/{key}",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       22,
+       "{key}/note"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ]
+     ],
+     "length": 22,
+     "method": "json",
+     "sha256": "1d4a1302e4b7b96ca6949375ee95f367f743632d36c21311890293cd9bac8d8f",
+     "structure": "json"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "json/orders/0",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "orders/*/id"
+      ],
+      [
+       6,
+       37,
+       "orders/*/contact"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       15
+      ]
+     ],
+     "length": 37,
+     "method": "json",
+     "sha256": "4aa29a404cc53f141e7be9feae63b90df7d58c6bf78e99e9193527ac0368b820",
+     "structure": "json"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "JSON/YAML/XML/JSONL: each object is scanned as 'key: value' lines; locations are path patterns with list positions as '*'. Keys that look like data are scanned and shown as {key} in locations."
+   ]
+  }
+ ],
+ "golden/extract/events.jsonl": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "8ca024552079179e2cb088974427ef21360ff56f175da20a69cf21dabb6676a5",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "1777d8a34a882895d314698f94a2d45e3217151c1bbad8a8c331b204d92df12a",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "bbebdbebb0360e1794c67f905936e60b2ac41f03ab7adb738055a1a4d99843d5",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/4",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "720c68d19beb88106030790416a2053188e630098307a6ead79a42b5d28493a3",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/5",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "0cef54151499f62a79d39eca4a21ac261d7ae625abfca9c2266d01c3408d64db",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/6",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s6",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "d47931b518c9e0097f566e563d05a0b3f951983b74503db76747b0e47309a907",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/7",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s7",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "2ced63b95486c3e8cbd37aca04f44c199cb0f6f1705159194a2234672ff616d3",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/8",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s8",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "65e90d2e5c6efe31e83a078d8e24375f5594a3c8d9705afc7ffcb1b4a88397a1",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/9",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s9",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "20fc979885a124b0da488f08ee778a6a0017862064e827ac01d35e75d1afd8d1",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/10",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "*/id"
+      ],
+      [
+       6,
+       30,
+       "*/email"
+      ]
+     ],
+     "id": "s10",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       6,
+       13
+      ]
+     ],
+     "length": 30,
+     "method": "jsonl",
+     "sha256": "04575edaa8f5134a1b2f7e88e2bcddd60026f4c8e37d871e29fd7eef73aeeec5",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/11",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s11",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "b5ce009031303b879f9d0b8ead0cc39eb6bd613a0de38d209878f3d26eccbb08",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/12",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s12",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "ebc01a64296663972dfcc43d2e13789e0e21a3298cf660cc9092e36c6df17613",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/13",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s13",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "8611f87dccbf56a5b1b63f505984777ee501bdd6664d1b897d20f25c5b86d76b",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/14",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s14",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "d12c446f64fcd502b4cd731ae28f0105cfc507501334d7516bfbf5ef8a18873f",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/15",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s15",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "d38bdfec87f98526db770fc4776025410c6ae5b508bc7609d1a0098251338e21",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/16",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s16",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "0ef1d60c6c3319e1649869f2100c65ee16d0e723b45aad3387b75b97e4534022",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/17",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s17",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "57a7ac6e1193c0bf72e20e0f31e389ca77c840134d288c970d3f3aa7814f9e09",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/18",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s18",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "d2a13154838d89fa77126b1af0203396bfa9d5aefbf5d64d3c5ff9a571ae4d5e",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/19",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s19",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "71468b3a92a7b2f2f571487d1b522dff23df20b2909c99aa7eefdd136a157fce",
+     "structure": "jsonl"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "jsonl/20",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "*/id"
+      ],
+      [
+       7,
+       32,
+       "*/email"
+      ]
+     ],
+     "id": "s20",
+     "label_spans": [
+      [
+       0,
+       4
+      ],
+      [
+       7,
+       14
+      ]
+     ],
+     "length": 32,
+     "method": "jsonl",
+     "sha256": "4cb4095ee4a925492df461e8845d8e963e69bf9f107edeb8b942e67b12a314e2",
+     "structure": "jsonl"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "JSON/YAML/XML/JSONL: each object is scanned as 'key: value' lines; locations are path patterns with list positions as '*'. Keys that look like data are scanned and shown as {key} in locations."
+   ]
+  }
+ ],
+ "golden/extract/letter.docx": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "docx/body/0",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 36,
+     "method": "docx",
+     "sha256": "94ba3aa78b5038f28d8a6384382554f12f3c453937438e216332be940c3a9344",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "docx/body/1",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s2",
+     "label_spans": [],
+     "length": 37,
+     "method": "docx",
+     "sha256": "05433d3f5c66842564b2ab357960ef25dd78fbd50c780cf783a8d3494d3fcea9",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "docx/body/2/row/0/cell/0/0",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s3",
+     "label_spans": [],
+     "length": 7,
+     "method": "docx",
+     "sha256": "2b5c3d26721ae9c350cf3009318b626f0fc8a90b4a2ac0ca8099c05aa849282e",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "docx/body/2/row/0/cell/1/0",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s4",
+     "label_spans": [],
+     "length": 22,
+     "method": "docx",
+     "sha256": "9efb51fadd89a65ae8ae8544b5924784625ba36243f3f7e8a720265f14f2b1f3",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "docx/body/3",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s5",
+     "label_spans": [],
+     "length": 20,
+     "method": "docx",
+     "sha256": "d230b339da32b738d8303d27138db6a446924413c648699e1085e8d0f1652c0e",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "docx/body/4",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s6",
+     "label_spans": [],
+     "length": 7,
+     "method": "docx",
+     "sha256": "37aaf1d05351a7395817a69431e17935918f566d0a324b6c4fc881cbac4ba1a6",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "docx/section/0/header/0",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s7",
+     "label_spans": [],
+     "length": 32,
+     "method": "docx",
+     "sha256": "8c63cfc6aafadb3e84dbd6a1a605987ba6195a80ff9fb091114f29b4558835c5",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "DOCX images, text boxes, comments, footnotes, tracked changes, metadata, and some drawing content are not comprehensively analyzed. Linked headers or merged cells can produce duplicate findings."
+   ]
+  }
+ ],
+ "golden/extract/long.txt": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "txt/chars/0-299952",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 299952,
+     "method": "utf8",
+     "sha256": "a972500dcf33e2480656a2d32a4aa862da426ccae4423bf5fd07c25895c55e36",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "Large file scanned in overlapping chunks of up to 300000 characters; locations give each chunk's character range."
+   ]
+  },
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "txt/chars/299720-344670",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 44950,
+     "method": "utf8",
+     "sha256": "68d8e8dbe8415ca75d336481bd328293b4ba0c0034cf5cbb980a6faddd3e1b09",
+     "structure": ""
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "Large file scanned in overlapping chunks of up to 300000 characters; locations give each chunk's character range."
+   ]
+  }
+ ],
+ "golden/extract/payroll.xlsx": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "xlsx/sheet/1/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "Name"
+      ],
+      [
+       5,
+       10,
+       "Email"
+      ],
+      [
+       11,
+       16,
+       "Phone"
+      ],
+      [
+       17,
+       22,
+       "Total"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [],
+     "length": 22,
+     "method": "xlsx",
+     "sha256": "29bdf049204162d8d040060c5aceef791ddf03770b7f8262a929c502abe0b0e9",
+     "structure": "xlsx/sheet/1"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "xlsx/sheet/1/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       13,
+       "Name"
+      ],
+      [
+       14,
+       44,
+       "Email"
+      ],
+      [
+       45,
+       67,
+       "Phone"
+      ],
+      [
+       68,
+       77,
+       "Total"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       14,
+       21
+      ],
+      [
+       45,
+       52
+      ],
+      [
+       68,
+       75
+      ]
+     ],
+     "length": 77,
+     "method": "xlsx",
+     "sha256": "7393e400e5aa862066c2337b9bde849ae625347e112ce0fc5ef1155a2e36a7c7",
+     "structure": "xlsx/sheet/1"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "xlsx/sheet/1/row/3",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       10,
+       "Name"
+      ],
+      [
+       11,
+       34,
+       "Email"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       11,
+       18
+      ]
+     ],
+     "length": 34,
+     "method": "xlsx",
+     "sha256": "a0f93a424a20541108aaabd42cf467e2ee8c42e2b1155224609cd1bb1e0935dd",
+     "structure": "xlsx/sheet/1"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "xlsx/sheet/2/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       5,
+       "Email"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [],
+     "length": 5,
+     "method": "xlsx",
+     "sha256": "969ccbd3cf6300ecd5c880459d81ae9027df7517563184a1b8b15282db230621",
+     "structure": "xlsx/sheet/2"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "xlsx/sheet/2/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       32,
+       "Email"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       7
+      ]
+     ],
+     "length": 32,
+     "method": "xlsx",
+     "sha256": "49de1e768ebdd9e7c317ab210eec67abc35996a0de58233a2f8c5d17063f0ddb",
+     "structure": "xlsx/sheet/2"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "CSV/XLSX: the first non-empty row is treated as column headers. Each data row is scanned as 'header: value' lines and offsets refer to that text. XLSX formulas are read as their last saved values; comments, charts, images and cell formatting are not analyzed. Numeric cells lose leading zeros and digits beyond 15 significant figures, so long identifiers stored as numbers may be missed."
+   ]
+  }
+ ],
+ "golden/extract/people.xml": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "xml/people/person[1]",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       6,
+       "people/person/@id"
+      ],
+      [
+       7,
+       40,
+       "people/person/@contact"
+      ],
+      [
+       41,
+       63,
+       "people/person/phone"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [
+      [
+       0,
+       5
+      ],
+      [
+       7,
+       17
+      ],
+      [
+       41,
+       48
+      ]
+     ],
+     "length": 63,
+     "method": "xml",
+     "sha256": "1e633f9b83f1e4a632493ace056b0572a2566b87fb197f74473f5a6d833f6260",
+     "structure": "xml"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "xml/people/person[1]/name[1]",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       11,
+       "people/person/name/@type"
+      ],
+      [
+       12,
+       23,
+       "people/person/name"
+      ]
+     ],
+     "id": "s2",
+     "label_spans": [
+      [
+       0,
+       7
+      ]
+     ],
+     "length": 23,
+     "method": "xml",
+     "sha256": "4da9d83eca0b1c1bb4c0191866b8eed43c0f3c6acb2f7f1cca566a35aaf72bc3",
+     "structure": "xml"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "xml/people/person[1]/note[1]",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "people/person/note"
+      ],
+      [
+       5,
+       11,
+       "people/person/note/b"
+      ],
+      [
+       12,
+       40,
+       "people/person/note"
+      ]
+     ],
+     "id": "s3",
+     "label_spans": [
+      [
+       5,
+       8
+      ]
+     ],
+     "length": 40,
+     "method": "xml",
+     "sha256": "71e0e7d9416ad8e3074caeb7c1091ff55e9583f0d66feb6faec3de3bb33c148d",
+     "structure": "xml"
+    }
+   ],
+   "skipped": [],
+   "warnings": [
+    "JSON/YAML/XML/JSONL: each object is scanned as 'key: value' lines; locations are path patterns with list positions as '*'. Keys that look like data are scanned and shown as {key} in locations."
+   ]
+  }
+ ],
+ "golden/extract/thread.eml": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": null,
+      "path": "eml/headers",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       33,
+       "From"
+      ],
+      [
+       34,
+       54,
+       "To"
+      ],
+      [
+       55,
+       99,
+       "Subject"
+      ]
+     ],
+     "id": "s1",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       34,
+       38
+      ],
+      [
+       55,
+       64
+      ]
+     ],
+     "length": 99,
+     "method": "eml_headers",
+     "sha256": "e5b81b4b4f61f6e46f8b729803c7af625ce6bc92a40c72f1a99a3cc35cc62d08",
+     "structure": "eml"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "eml/body/1",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s2",
+     "label_spans": [],
+     "length": 36,
+     "method": "eml_body",
+     "sha256": "36f91789de288f376906ebfbf0a6bcb1caab457fb270d5680a467d4519c792e0",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "eml/body/2",
+      "precision": "structural"
+     },
+     "field_spans": [],
+     "id": "s3",
+     "label_spans": [],
+     "length": 29,
+     "method": "eml_body",
+     "sha256": "c9a9a642c2d8636a40fbd85033350670e44eaaf12edc7ad0692e90dbf2a4f07d",
+     "structure": ""
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "eml/attachment/1/csv/row/1",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       4,
+       "name"
+      ],
+      [
+       5,
+       10,
+       "email"
+      ]
+     ],
+     "id": "s4",
+     "label_spans": [],
+     "length": 10,
+     "method": "eml_attachment/csv",
+     "sha256": "4dfc88b47c22679284400bb7be2ab7343bd89c91e304fa2171e22b9bd149b8c0",
+     "structure": "eml/attachment/1/csv"
+    },
+    {
+     "anchor": {
+      "page": null,
+      "path": "eml/attachment/1/csv/row/2",
+      "precision": "structural"
+     },
+     "field_spans": [
+      [
+       0,
+       9,
+       "name"
+      ],
+      [
+       10,
+       36,
+       "email"
+      ]
+     ],
+     "id": "s5",
+     "label_spans": [
+      [
+       0,
+       6
+      ],
+      [
+       10,
+       17
+      ]
+     ],
+     "length": 36,
+     "method": "eml_attachment/csv",
+     "sha256": "8c1e3cbc6b450e5000dee6a92194ed10ee1aba70f8f7b1800ef898d79111dacb",
+     "structure": "eml/attachment/1/csv"
+    }
+   ],
+   "skipped": [
+    {
+     "code": "attachment_failed",
+     "detail": "document_parse_failed",
+     "locus": "eml/attachment/2"
+    }
+   ],
+   "warnings": [
+    "Email attachment 2: not scanned (document_parse_failed).",
+    "Email: headers, text and HTML bodies, and attachments of supported types (one level) are scanned."
+   ]
+  }
+ ],
+ "golden/extract/two-page.pdf": [
+  {
+   "segments": [
+    {
+     "anchor": {
+      "page": 1,
+      "path": "pdf/page/1",
+      "precision": "page_text"
+     },
+     "field_spans": [],
+     "id": "s1",
+     "label_spans": [],
+     "length": 31,
+     "method": "pdf_native",
+     "sha256": "13fdc3027c3b303d673d95ca670aaafa72f40c6b87f2ae5fa9ec55d37e06581a",
+     "structure": ""
+    }
+   ],
+   "skipped": [
+    {
+     "code": "page_without_text_ocr_off",
+     "detail": null,
+     "locus": "pdf/page/2"
+    }
+   ],
+   "warnings": [
+    "PDF annotations, attachments, form values, metadata, and mixed-page image coverage are not comprehensively analyzed.",
+    "Page 2: no native text; OCR disabled."
+   ]
+  }
+ ]
+}

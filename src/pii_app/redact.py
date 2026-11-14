@@ -26,6 +26,7 @@ TXT and CSV are fully covered by extraction, so nothing is stripped and the
 removal inventory is empty. Errors carry fixed codes only, never values.
 """
 
+import bisect
 import csv
 import io
 import json
@@ -38,6 +39,10 @@ from .catalog import label_for
 from .extract import _decode_text, csv_dialect, table_segments
 from .schema import Document, ScanError
 from .store import canonical_position
+
+# Writers for files over the in-memory redaction size (Wave 3, T11): output
+# streamed into storage. Locus per extension, as for the in-memory writers.
+LARGE_WRITERS = {".txt": "text", ".log": "log", ".csv": "csv"}
 
 # Strictest first: when overlapping spans merge, the earlier style wins (eng D17).
 STYLES = ("blackout", "asterisks", "label", "partial")
@@ -167,6 +172,91 @@ def _redact_plain(data: bytes, spans: Iterable[Span], locus: str) -> Redacted:
                             for (start, end), s in zip(placed, ordered)])
 
 
+def redact_plain_stream(source, spans: Iterable[Span], locus: str,
+                        write: Callable[[bytes], None]) -> tuple[int, list[tuple]]:
+    """_redact_plain for a large file (Wave 3): `source` is a seekable binary
+    file object, decoded block by block; the output goes to `write` as it is
+    made, so neither the file nor its copy is held in memory. Same span rules
+    and refusals. Returns (masked count, placed) with placed as in Redacted;
+    the caller verifies positions (verify_plain_stream) and re-scans."""
+    from .extract import _decoded_blocks
+
+    ordered = _check(list(spans))
+    if any(span.locus not in (locus, PLAIN_LOCI[locus]) for span in ordered):
+        raise RedactionError("position_unmapped")
+    ordered.sort(key=lambda s: (s.start, s.end))
+    for before, after in zip(ordered, ordered[1:]):
+        if after.start < before.end:
+            raise RedactionError("overlapping_spans")
+    head = b""
+    while len(head) < 3 and (piece := source.read(3 - len(head))):
+        head += piece  # a raw stream may return short reads
+    bom = head == BOM.encode("utf-8")
+    source.seek(0)
+    if bom:
+        write(BOM.encode("utf-8"))
+
+    placed, index, position, out_position = [], 0, 0, 0
+    value: list[str] | None = None  # the span being read, across blocks
+    try:
+        for block in _decoded_blocks(source):
+            cursor = 0
+            while cursor < len(block):
+                if value is not None:
+                    span = ordered[index]
+                    piece = block[cursor:cursor + span.end - (position + cursor)]
+                    value.append(piece)
+                    cursor += len(piece)
+                    if position + cursor == span.end:
+                        replacement = mask("".join(value), span.entity, span.style)
+                        write(replacement.encode("utf-8"))
+                        placed.append((locus, out_position, out_position + len(replacement),
+                                       span.style, replacement))
+                        out_position += len(replacement)
+                        value, index = None, index + 1
+                elif index < len(ordered) and ordered[index].start < position + len(block):
+                    plain = block[cursor:ordered[index].start - position]
+                    write(plain.encode("utf-8"))
+                    out_position += len(plain)
+                    cursor += len(plain)
+                    value = []
+                else:
+                    plain = block[cursor:]
+                    write(plain.encode("utf-8"))
+                    out_position += len(plain)
+                    cursor = len(block)
+            position += len(block)
+    except ScanError as exc:
+        raise RedactionError(exc.code) from None
+    if value is not None or index < len(ordered):
+        raise RedactionError("position_out_of_range")
+    return len(ordered), placed
+
+
+def verify_plain_stream(output, placed: list[tuple]) -> None:
+    """Positional check for redact_plain_stream: decode the written output
+    block by block and confirm each placed range holds exactly its masked
+    form. `placed` entries are (locus, start, end, style, replacement)."""
+    from .extract import _decoded_blocks
+
+    index, position, held = 0, 0, ""
+    try:
+        for block in _decoded_blocks(output):
+            held += block
+            while index < len(placed) and placed[index][2] <= position + len(held):
+                _locus, start, end, _style, replacement = placed[index]
+                if held[start - position:end - position] != replacement:
+                    raise RedactionError("verification_failed")
+                index += 1
+            keep = min(placed[index][1] - position, len(held)) if index < len(placed) \
+                else len(held)
+            held, position = held[keep:], position + keep
+    except ScanError:
+        raise RedactionError("verification_failed") from None
+    if index < len(placed):
+        raise RedactionError("verification_failed")
+
+
 def _encode(text: str, original: bytes) -> bytes:
     prefix = BOM if original.startswith(BOM.encode("utf-8")) else ""
     return (prefix + text).encode("utf-8")
@@ -283,6 +373,124 @@ def redact_csv(data: bytes, spans: Iterable[Span]) -> Redacted:
                 raise RedactionError("verification_failed")
             placed.append((locus, start, end, span.style))
     return Redacted(data=_encode(output, data), masked=len(ordered), placed=placed)
+
+
+def _stream_row_cells(rows, path: str = "csv"):
+    """(number, row, segment text, cells) per row, as _row_cells builds them, one
+    row at a time; blank rows before the header (no segment) come with None.
+    Each row's text is checked against table_segments for that row (rows
+    depend only on the header), so drift refuses the file."""
+    header_row = None
+    for number, row in enumerate(rows, start=1):
+        if header_row is None and not any(value.strip() for value in row):
+            yield number, row, None, None
+            continue
+        context = [row] if header_row is None else [header_row, row]
+        built = _row_cells(context, path)
+        text, cells = built[len(context)]
+        if header_row is None:
+            header_row = row
+        yield number, row, text, cells
+
+
+def _has_crlf(source) -> bool:
+    """Whether the decoded file contains "\r\n" (the in-memory writer's rule for
+    the line terminator), read block by block."""
+    from .extract import _decoded_blocks
+
+    previous = ""
+    for block in _decoded_blocks(source):
+        if "\r\n" in block or (previous == "\r" and block.startswith("\n")):
+            return True
+        previous = block[-1:]
+    return False
+
+
+def redact_csv_stream(source, spans: Iterable[Span],
+                      write: Callable[[bytes], None]) -> tuple[int, list[tuple]]:
+    """redact_csv for a large file (Wave 3): rows are read from the seekable
+    `source`, masked and written one at a time. Same mapping rules and refusals.
+    Returns (masked count, placed) with placed entries (locus, start, end,
+    style, replacement); the caller verifies (verify_csv_stream) and re-scans."""
+    from .extract import _csv_rows, _decoded_blocks
+
+    ordered = _check(list(spans))
+    by_row: dict[int, list[Span]] = {}
+    for span in ordered:
+        by_row.setdefault(_row_number(span.locus), []).append(span)
+    try:
+        terminator = "\r\n" if _has_crlf(source) else "\n"
+        source.seek(0)
+        head = b""
+        while len(head) < 3 and (piece := source.read(3 - len(head))):
+            head += piece
+        source.seek(0)
+        if head == BOM.encode("utf-8"):
+            write(BOM.encode("utf-8"))
+        rows = _csv_rows(_decoded_blocks(source))
+        buffer = io.StringIO(newline="")
+        writer = None
+        placed, seen = [], set()
+        for number, row, segment, cells in _stream_row_cells(rows):
+            row_spans = by_row.get(number) if segment is not None else None
+            if row_spans:
+                seen.add(number)
+                edits: dict[int, list] = {}
+                for span in row_spans:
+                    if span.end > len(segment):
+                        raise RedactionError("position_out_of_range")
+                    cell = next((c for c in cells
+                                 if c.start <= span.start and span.end <= c.end), None)
+                    if cell is None or not cell.mappable:
+                        raise RedactionError("position_unmapped")
+                    edits.setdefault(cell.column, []).append(
+                        (span.start - cell.start, span.end - cell.start, span))
+                row = list(row)
+                for column, cell_spans in edits.items():
+                    value = row[column]
+                    row[column], _p = _apply(value, [
+                        (start, end, mask(value[start:end], span.entity, span.style))
+                        for start, end, span in cell_spans])
+                replacements = [(s.start, s.end, mask(segment[s.start:s.end], s.entity, s.style))
+                                for s in row_spans]
+                _expected, positions = _apply(segment, replacements)
+                placed.extend((f"csv/row/{number}", start, end, span.style, replacement)
+                              for (start, end), (_s, _e, replacement), span
+                              in zip(positions, replacements, row_spans))
+            if writer is None:
+                writer = csv.writer(buffer, rows.dialect, lineterminator=terminator)
+            writer.writerow(row)
+            write(buffer.getvalue().encode("utf-8"))
+            buffer.seek(0)
+            buffer.truncate()
+    except ScanError as exc:
+        raise RedactionError(exc.code) from None
+    except csv.Error:
+        raise RedactionError("csv_parse_failed") from None
+    if seen != set(by_row):
+        raise RedactionError("position_unmapped")  # a row the file doesn't have
+    return len(ordered), placed
+
+
+def verify_csv_stream(output, placed: list[tuple]) -> None:
+    """Positional check for redact_csv_stream: parse the written output row by
+    row the same way and confirm each placed range holds its masked form."""
+    from .extract import _csv_rows, _decoded_blocks
+
+    expected: dict[str, list[tuple]] = {}
+    for entry in placed:
+        expected.setdefault(entry[0], []).append(entry)
+    try:
+        for number, _row, segment, _cells in _stream_row_cells(
+                _csv_rows(_decoded_blocks(output))):
+            for _locus, start, end, _style, replacement in expected.pop(
+                    f"csv/row/{number}", ()) if segment is not None else ():
+                if segment[start:end] != replacement:
+                    raise RedactionError("verification_failed")
+    except (ScanError, csv.Error):
+        raise RedactionError("verification_failed") from None
+    if expected:
+        raise RedactionError("verification_failed")
 
 
 # --- JSON --------------------------------------------------------------------------
@@ -1253,18 +1461,47 @@ def rescan(redacted: Redacted, documents: Iterable[Document],
     unmasked text on a side, is about that context (an email's From ... Subject
     block is "message contents" whatever its values), not a value that remains.
     """
-    masked: dict[str, list[tuple[int, int]]] = {}
-    for locus, start, end, style in redacted.placed:
-        if style != "partial":
-            masked.setdefault(locus, []).append((start, end))
-    for document in documents:
-        for finding in detect(document):
-            locus, start, end = canonical_position(finding.anchor.path, finding.start,
-                                                   finding.end)
-            locus = _canonical_text_locus(locus)
-            if any(_left_over(start, end, m_start, m_end)
-                   for m_start, m_end in masked.get(locus, ())):
-                raise RedactionError("residual_detection")
+    Masked(redacted.placed).check(documents, detect)
+
+
+class Masked:
+    """Masked positions of one output, looked up by locus in O(log n), so a
+    re-scan of a large file in batches stays linear (Wave 3)."""
+
+    def __init__(self, placed: Iterable[tuple[str, int, int, str]]):
+        by_locus: dict[str, list[tuple[int, int]]] = {}
+        for locus, start, end, style in placed:
+            if style != "partial":
+                by_locus.setdefault(locus, []).append((start, end))
+        self._loci = {}
+        for locus, ranges in by_locus.items():
+            ranges.sort()
+            ends = [end for _start, end in ranges]
+            # Non-overlapping ranges have sorted ends too; otherwise look at all.
+            ordered = all(a <= b for a, b in zip(ends, ends[1:]))
+            self._loci[locus] = (ranges, ends if ordered else None)
+
+    def hit(self, locus: str, start: int, end: int) -> bool:
+        entry = self._loci.get(locus)
+        if entry is None:
+            return False
+        ranges, ends = entry
+        if ends is None:
+            return any(_left_over(start, end, a, b) for a, b in ranges)
+        index = bisect.bisect_right(ends, start)  # first range ending after start
+        while index < len(ranges) and ranges[index][0] < end:
+            if _left_over(start, end, *ranges[index]):
+                return True
+            index += 1
+        return False
+
+    def check(self, documents: Iterable[Document], detect: Callable[[Document], list]) -> None:
+        for document in documents:
+            for finding in detect(document):
+                locus, start, end = canonical_position(finding.anchor.path, finding.start,
+                                                       finding.end)
+                if self.hit(_canonical_text_locus(locus), start, end):
+                    raise RedactionError("residual_detection")
 
 
 def _left_over(start: int, end: int, m_start: int, m_end: int) -> bool:

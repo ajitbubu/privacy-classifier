@@ -249,3 +249,137 @@ def test_strict_scan_drops_format_only_findings(env):
     store.queue_scan(scan_id, {"pack": "EVERYTHING", "mode": "strict"}, "cfg")
     make_worker(store, storage).run_once()
     assert _entities(store, scan_id) == ["IN_AADHAAR"]  # checksum kept; bare email format dropped
+
+
+# --- large files in batches (Wave 3, T11 step 3) ----------------------------------------
+#
+# Spawned children don't see monkeypatches, so these child targets set the
+# test-sized limits themselves ("large" = over 100 KB, 20,000 characters per
+# batch) and then run the real child.
+
+def small_limits_child(conn, source, extension, settings, memory_mb):
+    from pii_app import extract, worker
+
+    extract.MAX_BYTES = worker.MAX_BYTES = 100_000
+    extract.MAX_CHARS = 20_000
+    worker._extract_child(conn, source, extension, settings, memory_mb)
+
+
+def _email_doc(n: int) -> dict:
+    return {"segments": [{"id": "s1", "text": f"Contact user{n}@example.com today.",
+                          "method": "utf8", "anchor": {"path": f"txt/chars/{n * 100}-{n * 100 + 33}"}}],
+            "warnings": [], "skipped": []}
+
+
+def batch_then_sleep_child(conn, source, extension, settings, memory_mb):
+    conn.send(("batch", [_email_doc(1)]))
+    time.sleep(60)
+
+
+def batch_then_fail_child(conn, source, extension, settings, memory_mb):
+    conn.send(("batch", [_email_doc(1)]))
+    conn.send(("failed", "extraction_failed"))
+
+
+def steady_batches_child(conn, source, extension, settings, memory_mb):
+    for n in range(4):  # 4 x 0.6 s: longer than the 1 s limit in total, never between
+        time.sleep(0.6)
+        conn.send(("batch", [_email_doc(n)]))
+    conn.send(("ok", {"removals": []}))
+
+
+def _large_text() -> bytes:
+    return b"".join(f"Line {i}: contact user{i}@example.com about claim {i}.\n".encode()
+                    for i in range(2_500))
+
+
+def _all_rows(store, table):
+    with store.engine.connect() as conn:
+        return conn.execute(sa.select(table)).all()
+
+
+def test_large_file_is_scanned_and_saved_batch_by_batch(env):
+    store, storage = env
+    data = _large_text()
+    assert len(data) > 100_000
+    scan_id = make_scan(store, storage, [data])
+    worker = make_worker(store, storage, child_target=small_limits_child)
+    saved = []
+    original = store.add_file_batch
+    store.add_file_batch = lambda *a, **k: saved.append(original(*a, **k)) or saved[-1]
+    worker.run_once()
+    file = store.list_scan_files(scan_id)[0]
+    assert (file["stage"], file["coverage"]) == ("done", "scanned")
+    assert len(saved) > 1  # really in batches
+    found = store.list_occurrences(file["id"])
+    # Chunks overlap; a value found twice is one occurrence at its file position.
+    assert len(found) == file["findings_count"] == 2_500
+    assert {o["entity"] for o in found} == {"EMAIL"}
+    assert len({(o["locus"], o["locus_start"]) for o in found}) == 2_500
+    assert sum(saved) == 2_500
+    assert file["removals"] == []
+
+
+def test_pause_between_batches_keeps_no_partial_results(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    timer = _control_soon(store, scan_id, "pause")
+    make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
+    timer.join()
+    assert store.get_scan(scan_id)["state"] == "paused"
+    assert store.list_scan_files(scan_id)[0]["stage"] == "queued"
+    assert _all_rows(store, store_mod.occurrences) == []  # the saved batch is gone
+
+    store.request_control(scan_id, "resume")
+    make_worker(store, storage).run_once()
+    file = store.list_scan_files(scan_id)[0]
+    assert file["stage"] == "done"
+    assert [o["entity"] for o in store.list_occurrences(file["id"])] == ["EMAIL"]
+    assert len(_all_rows(store, store_mod.occurrences)) == 1
+
+
+def test_stop_between_batches_keeps_no_partial_results(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    timer = _control_soon(store, scan_id, "stop")
+    make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
+    timer.join()
+    assert store.list_scan_files(scan_id)[0]["stage"] == "not_scanned"
+    assert _all_rows(store, store_mod.occurrences) == []
+
+
+def test_failure_after_a_batch_is_a_failed_file_not_partial_findings(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    make_worker(store, storage, child_target=batch_then_fail_child).run_once()
+    file = store.list_scan_files(scan_id)[0]
+    assert (file["stage"], file["error_code"]) == ("failed", "extraction_failed")
+    assert _all_rows(store, store_mod.occurrences) == []
+
+
+def test_time_limit_is_between_batches_not_for_the_whole_file(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    make_worker(store, storage, child_target=steady_batches_child, timeout=1).run_once()
+    file = store.list_scan_files(scan_id)[0]
+    assert (file["stage"], file["findings_count"]) == ("done", 4)
+
+
+def test_rescan_in_batches_keeps_review_decisions(env):
+    store, storage = env
+    data = _large_text()
+    scan_id = make_scan(store, storage, [data])
+    make_worker(store, storage, child_target=small_limits_child).run_once()
+    file = store.list_scan_files(scan_id)[0]
+    first = store.list_occurrences(file["id"])[0]
+    with store.engine.begin() as conn:
+        conn.execute(store_mod.occurrences.update()
+                     .where(store_mod.occurrences.c.id == first["id"])
+                     .values(decision="keep", decided_by="alex"))
+    store.requeue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    make_worker(store, storage, child_target=small_limits_child).run_once()
+    again = {(o["locus"], o["locus_start"], o["entity"]): o
+             for o in store.list_occurrences(file["id"])}
+    carried = again[(first["locus"], first["locus_start"], first["entity"])]
+    assert (carried["decision"], carried["decided_by"]) == ("keep", "alex")
+    assert carried["run_id"] != first["run_id"]

@@ -185,3 +185,84 @@ def test_retention_setting(monkeypatch):
         monkeypatch.setenv("PII_RETENTION_DAYS", bad)
         with pytest.raises(ValueError):
             load_settings()
+
+
+# --- seekable reader (Wave 3: random access without plaintext on disk) ---------------
+
+def _stored(storage, data: bytes) -> str:
+    return put(storage, data).storage_key
+
+
+@pytest.mark.parametrize("size", [0, 1, CHUNK_BYTES, CHUNK_BYTES + 1, 3 * CHUNK_BYTES + 17])
+def test_reader_matches_a_full_read(tmp_path, size):
+    storage = EncryptedStorage(tmp_path / "data", KEY)
+    data = bytes(i % 251 for i in range(size))
+    key = _stored(storage, data)
+    with storage.open_reader(key) as reader:
+        assert reader.size == size
+        assert reader.read() == data
+        assert reader.read() == b""
+
+
+def test_reader_seeks_anywhere(tmp_path):
+    import random
+
+    storage = EncryptedStorage(tmp_path / "data", KEY)
+    data = bytes(random.Random(7).randrange(256) for _ in range(5 * CHUNK_BYTES + 99))
+    key = _stored(storage, data)
+    rng = random.Random(11)
+    with storage.open_reader(key) as reader:
+        for _ in range(200):
+            start = rng.randrange(len(data))
+            length = rng.randrange(1, 3 * CHUNK_BYTES)
+            reader.seek(start)
+            assert reader.read(length) == data[start:start + length]
+        reader.seek(-10, 2)
+        assert reader.read() == data[-10:]
+
+
+def test_reader_opens_a_workbook_from_encrypted_storage(tmp_path):
+    import io as _io
+
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    for row in range(5000):
+        book.active.append([f"user{row}@example.com", row])
+    buffer = _io.BytesIO()
+    book.save(buffer)
+    storage = EncryptedStorage(tmp_path / "data", KEY)
+    key = _stored(storage, buffer.getvalue())
+    with storage.open_reader(key) as reader:
+        loaded = openpyxl.load_workbook(reader, read_only=True)
+        assert next(loaded.active.iter_rows(min_row=4999, max_row=4999, values_only=True)) == (
+            "user4998@example.com", 4998)
+        loaded.close()
+
+
+def test_reader_detects_tampering_and_truncation(tmp_path):
+    storage = EncryptedStorage(tmp_path / "data", KEY)
+    key = _stored(storage, b"x" * (2 * CHUNK_BYTES + 5))
+    path = storage.root / key
+
+    blob = bytearray(path.read_bytes())
+    blob[HEADER_BYTES + CHUNK_BYTES + TAG_BYTES + 3] ^= 1  # flip a byte in chunk 1
+    path.write_bytes(bytes(blob))
+    with storage.open_reader(key) as reader:
+        assert reader.read(10) == b"x" * 10  # chunk 0 is intact
+        reader.seek(CHUNK_BYTES + 1)
+        with pytest.raises(StorageError) as error:
+            reader.read(1)
+        assert error.value.code == "storage_object_corrupt"
+
+    key2 = _stored(storage, b"y" * (2 * CHUNK_BYTES + 5))
+    path2 = storage.root / key2
+    path2.write_bytes(path2.read_bytes()[:HEADER_BYTES + 2 * (CHUNK_BYTES + TAG_BYTES)])
+    with storage.open_reader(key2) as reader:  # the final chunk was dropped
+        reader.seek(CHUNK_BYTES + 1)
+        with pytest.raises(StorageError):
+            reader.read(1)
+
+    with pytest.raises(StorageError) as error:
+        storage.open_reader(f"{uuid.uuid4()}/00000000-0000-4000-8000-000000000000")
+    assert error.value.code == "storage_object_missing"

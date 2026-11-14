@@ -32,6 +32,7 @@ export const CHANGED: Record<string, string> = {
 };
 const UNAVAILABLE: Record<string, string> = {
   format_not_previewable: "Preview isn't available for this file type",
+  file_too_large_to_preview: "Preview isn't available for files of this type over 10 MB",
   files_deleted: "Files were deleted",
   source_unavailable: "The file couldn't be read",
 };

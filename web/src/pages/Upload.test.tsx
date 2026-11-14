@@ -10,7 +10,9 @@ import { capabilityOf, Upload } from "./Upload";
 
 const LIMITS: Limits = { max_file_bytes: 10 * 1024 * 1024, max_pdf_pages: 500,
   max_extracted_chars: 1, max_image_pixels: 1, accepted_extensions: [".csv", ".pdf", ".txt"],
-  redactable_extensions: [".csv", ".txt"] };
+  redactable_extensions: [".csv", ".txt"], large_file_extensions: [".csv", ".txt"],
+  max_large_file_bytes: 2 * 1024 ** 3, max_upload_bytes: 20 * 1024 ** 3,
+  max_redact_bytes: 10 * 1024 * 1024, large_redactable_extensions: [".txt"] };  // .csv left out: covers "scan only"
 
 const uploadFile = vi.fn();
 const createScan = vi.fn();
@@ -53,7 +55,11 @@ describe("Upload", () => {
   it("decides capability from the server's limits", () => {
     expect(capabilityOf("a.txt", 1, LIMITS)).toBe("scan_and_redact");
     expect(capabilityOf("a.PDF", 1, LIMITS)).toBe("scan_only");
-    expect(capabilityOf("a.txt", LIMITS.max_file_bytes + 1, LIMITS)).toBe("too_large");
+    // Batch-read types take up to 2 GB; past 10 MB only streamed writers redact.
+    expect(capabilityOf("a.txt", LIMITS.max_large_file_bytes, LIMITS)).toBe("scan_and_redact");
+    expect(capabilityOf("a.csv", LIMITS.max_file_bytes + 1, LIMITS)).toBe("scan_only");
+    expect(capabilityOf("a.txt", LIMITS.max_large_file_bytes + 1, LIMITS)).toBe("too_large");
+    expect(capabilityOf("a.pdf", LIMITS.max_file_bytes + 1, LIMITS)).toBe("too_large");
     expect(capabilityOf("tool.exe", 1, LIMITS)).toBe("not_accepted");
   });
 
@@ -66,19 +72,31 @@ describe("Upload", () => {
   it("badges each file and rejects before uploading", async () => {
     renderPage();
     await add(file("notes.txt"), file("report.pdf"), file("tool.exe"),
-              file("huge.csv", LIMITS.max_file_bytes + 1));
+              file("huge.pdf", LIMITS.max_file_bytes + 1), file("big.csv", LIMITS.max_file_bytes + 1));
     const table = await screen.findByRole("table", { name: "Added files" });
     const row = (name: string) => within(table).getByText(name).closest("tr")!;
-    await waitFor(() => expect(within(row("report.pdf")).getByText("Uploaded")).toBeTruthy());
+    await waitFor(() => expect(within(row("big.csv")).getByText("Uploaded")).toBeTruthy());
     expect(within(row("notes.txt")).getByText("Scan and redact")).toBeTruthy();
     expect(within(row("report.pdf")).getByText("Scan only")).toBeTruthy();
     expect(within(row("report.pdf")).getByText(/isn't available yet/)).toBeTruthy();
     expect(within(row("tool.exe")).getByText("Type not accepted")).toBeTruthy();
-    expect(within(row("huge.csv")).getByText("Too large")).toBeTruthy();
-    expect(within(row("huge.csv")).getByText("Max 10 MB per file.")).toBeTruthy();
-    expect(uploadFile.mock.calls.map(([, f]) => (f as File).name)).toEqual(["notes.txt", "report.pdf"]);
+    expect(within(row("huge.pdf")).getByText("Too large")).toBeTruthy();
+    expect(within(row("huge.pdf")).getByText("Max 10 MB per PDF file.")).toBeTruthy();
+    // A large CSV is read in batches: accepted and scanned, but not redacted.
+    expect(within(row("big.csv")).getByText("Scan only")).toBeTruthy();
+    expect(within(row("big.csv")).getByText(/redacted copies are made of files up to 10 MB/))
+      .toBeTruthy();
+    expect(uploadFile.mock.calls.map(([, f]) => (f as File).name))
+      .toEqual(["notes.txt", "report.pdf", "big.csv"]);
     expect(createScan).toHaveBeenCalledTimes(1);
-    expect(screen.getByText(/4 files · 2 rejected · 1 of 2 uploaded files can be redacted/)).toBeTruthy();
+    expect(screen.getByText(/5 files · 2 rejected · 1 of 3 uploaded files can be redacted/)).toBeTruthy();
+  });
+
+  it("states the per-type and per-upload limits", async () => {
+    renderPage();
+    const line = (await screen.findByText("Limit:")).parentElement!;
+    expect(line.textContent!.replace(/\s+/g, " "))
+      .toBe("Limit: 10 MB per file, or 2.0 GB for CSV and TXT; 20 GB per upload.");
   });
 
   it("continues to Configure once uploads finish", async () => {

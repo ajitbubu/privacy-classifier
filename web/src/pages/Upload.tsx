@@ -38,16 +38,30 @@ const TYPE_NAMES: Record<string, string> = {
 const PERMANENT = new Set(["file_size_limit", "unsupported_file_type", "invalid_filename",
                            "empty_file"]);
 
+/** Largest file of this type the backend accepts (per-type, from /v1/limits). */
+export function maxBytesFor(ext: string, limits: Limits): number {
+  return limits.large_file_extensions.includes(ext) ? limits.max_large_file_bytes
+    : limits.max_file_bytes;
+}
+
 export function capabilityOf(name: string, size: number, limits: Limits): Capability {
   const ext = extensionOf(name);
   if (!limits.accepted_extensions.includes(ext)) return "not_accepted";
-  if (size > limits.max_file_bytes) return "too_large";
-  return limits.redactable_extensions.includes(ext) ? "scan_and_redact" : "scan_only";
+  if (size > maxBytesFor(ext, limits)) return "too_large";
+  const redactable = limits.redactable_extensions.includes(ext)
+    && (size <= limits.max_redact_bytes || limits.large_redactable_extensions.includes(ext));
+  return redactable ? "scan_and_redact" : "scan_only";
 }
 
 function capabilityNote(item: Item, limits: Limits): string | null {
-  if (item.capability === "scan_only") return "Redaction for this type isn't available yet.";
-  if (item.capability === "too_large") return `Max ${formatBytes(limits.max_file_bytes)} per file.`;
+  if (item.capability === "scan_only") {
+    return limits.redactable_extensions.includes(item.ext)
+      ? `Scanned only: redacted copies are made of files up to ${formatBytes(limits.max_redact_bytes)}.`
+      : "Redaction for this type isn't available yet.";
+  }
+  if (item.capability === "too_large") {
+    return `Max ${formatBytes(maxBytesFor(item.ext, limits))} per ${item.ext.slice(1).toUpperCase()} file.`;
+  }
   if (item.capability === "not_accepted") return "This file type can't be scanned.";
   return null;
 }
@@ -202,7 +216,9 @@ export function Upload() {
             <span><strong className="em">Accepted:</strong> {listTypes(limits.accepted_extensions)}.</span>
             <span><strong className="em">Redacted copies:</strong> {listTypes(limits.redactable_extensions)} in
               this release; other types are scanned only.</span>
-            <span><strong className="em">Limit:</strong> {formatBytes(limits.max_file_bytes)} per file.</span>
+            <span><strong className="em">Limit:</strong> {formatBytes(limits.max_file_bytes)} per file,
+              or {formatBytes(limits.max_large_file_bytes)} for {listTypes(limits.large_file_extensions)};
+              {" "}{formatBytes(limits.max_upload_bytes)} per upload.</span>
           </div>
         )}
       </section>

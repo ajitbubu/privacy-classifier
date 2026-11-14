@@ -19,13 +19,24 @@ from starlette.requests import ClientDisconnect
 
 from .catalog import DATA_TYPES, build_catalog
 from .connectors.base import mask_locator
-from .extract import ALLOWED, MAX_BYTES, MAX_CHARS, MAX_PAGES, MAX_PIXELS, validate_filename
+from .extract import (
+    ALLOWED,
+    MAX_BYTES,
+    MAX_CHARS,
+    MAX_PAGES,
+    MAX_PIXELS,
+    STREAM_MAX_BYTES,
+    STREAMED,
+    UPLOAD_MAX_BYTES,
+    max_file_bytes,
+    validate_filename,
+)
 from .keys import KeyRing, api_key_actor, load_api_keys, load_keyring
 from .pipeline import Pipeline
 from .preview import build_preview
 from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
-from .redact import STYLES, RedactionError, redactable_extensions
-from .redaction_service import RedactionService
+from .redact import LARGE_WRITERS, STYLES, RedactionError, redactable_extensions
+from .redaction_service import MAX_REDACT_BYTES, RedactionService
 from .results import results
 from .retention import delete_scan_files
 from .schema import ScanError, ScanResult
@@ -132,6 +143,15 @@ def get_limits():
     redactable_extensions gets a redacted copy."""
     return {
         "max_file_bytes": MAX_BYTES,
+        # Upload scans: types read in batches take files up to max_large_file_bytes,
+        # all files of one scan together up to max_upload_bytes. Redacted copies
+        # are made for files up to max_redact_bytes.
+        "large_file_extensions": sorted(STREAMED & ALLOWED),
+        "max_large_file_bytes": STREAM_MAX_BYTES,
+        "max_upload_bytes": UPLOAD_MAX_BYTES,
+        "max_redact_bytes": MAX_REDACT_BYTES,
+        # ...except these, redacted at any accepted size (streamed).
+        "large_redactable_extensions": sorted(LARGE_WRITERS),
         "max_pdf_pages": MAX_PAGES,
         "max_extracted_chars": MAX_CHARS,
         "max_image_pixels": MAX_PIXELS,
@@ -339,10 +359,13 @@ async def upload_file(scan_id: str, request: Request,
         raise HTTPException(422, exc.code) from None
     if content_length <= 0:
         raise HTTPException(422, "empty_file")
-    if content_length > MAX_BYTES:
+    if content_length > max_file_bytes(extension):
         raise HTTPException(413, "file_size_limit")
     if _scan(up, scan_id)["state"] != "draft":
         raise HTTPException(409, "scan_not_draft")
+    used = sum(f["size_bytes"] for f in up.store.list_scan_files(scan_id))
+    if used + content_length > UPLOAD_MAX_BYTES:
+        raise HTTPException(413, "upload_size_limit")
     if shutil.disk_usage(up.storage.root).free < content_length + FREE_DISK_MARGIN:
         raise HTTPException(507, "storage_full")
 
@@ -375,6 +398,8 @@ async def upload_file(scan_id: str, request: Request,
             content_sha256=stored.sha256, storage_key=stored.storage_key))
     except StoreError as exc:
         up.storage.delete(stored.storage_key)  # nothing points at it
+        if exc.code == "upload_size_limit":  # a concurrent upload took the room
+            raise HTTPException(413, exc.code) from None
         raise _http_error(exc.code) from None
     file = next(f for f in up.store.list_scan_files(scan_id) if f["id"] == file_id)
     return _file_view(file)
