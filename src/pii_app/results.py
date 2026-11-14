@@ -1,0 +1,94 @@
+"""Scan Results numbers (design 1A, 1C, 2A; eng D24-D26): the
+ResultsAggregator of the eng plan (D3).
+
+Every current finding has exactly one outcome, so detected = redacted + not
+redacted + awaiting holds for the totals, each data type and each file:
+
+  awaiting      no approval covers it yet (none made, made before a re-scan
+                found it, or its file is still being redacted)
+  redacted      approved Redact, and its file's redacted copy was verified
+  not_redacted  approved Keep ("kept_by_reviewer"), or approved Redact in a
+                file that could not be redacted (the file's reason code)
+
+Only counts, ids and fixed codes; no values, masked or otherwise.
+"""
+
+from collections import Counter
+
+from .store import Store
+
+PENDING = {"queued", "running"}
+
+
+def summarize(store: Store, scan_id: str) -> dict:
+    scan = store.get_scan(scan_id)
+    files = store.list_scan_files(scan_id)
+    resolved = store.resolve_decisions(scan_id)
+    run = store.current_run(scan_id)
+
+    def outcome(row: dict) -> tuple[str, str | None]:
+        if run is None or row["occurrence_id"] not in run["items"]:
+            return "awaiting", None
+        file = run["files"].get(row["scan_file_id"])
+        if file is None or file["status"] in PENDING:
+            return "awaiting", None
+        if run["items"][row["occurrence_id"]] == "keep":
+            return "not_redacted", "kept_by_reviewer"
+        if file["status"] == "verified":
+            return "redacted", None
+        return "not_redacted", file["reason_code"] or file["status"]
+
+    def empty() -> dict:
+        return {"detected": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0}
+
+    totals, by_type, by_file, reasons = empty(), {}, {f["id"]: empty() for f in files}, Counter()
+    for row in resolved:
+        result, reason = outcome(row)
+        for bucket in (totals, by_type.setdefault(row["entity"], empty()), by_file[row["scan_file_id"]]):
+            bucket["detected"] += 1
+            bucket[result] += 1
+        if reason:
+            reasons[reason] += 1
+
+    coverage = Counter(f["coverage"] or "not_scanned" for f in files if f["stage"] != "queued")
+    run_view = None
+    if run is not None:
+        done = sum(1 for f in run["files"].values() if f["status"] not in PENDING)
+        run_view = {"id": run["id"], "state": run["state"], "approved_by": run["approved_by"],
+                    "approved_ms": run["approved_ms"], "finished_ms": run["finished_ms"],
+                    "files_done": done, "files_total": len(run["files"])}
+    file_views = []
+    for f in files:
+        rf = (run or {}).get("files", {}).get(f["id"])
+        file_views.append({
+            "file_id": f["id"], "name": f["display_name"], "coverage": f["coverage"],
+            "coverage_reasons": f["coverage_reasons"], "error_code": f["error_code"],
+            **by_file[f["id"]],
+            "outcome": rf["status"] if rf else "awaiting",
+            "outcome_reason": rf["reason_code"] if rf else None,
+            "downloadable": bool(rf and rf["status"] == "verified" and rf["output_key"]
+                                 and run["state"] == "completed"),
+        })
+    return {
+        "totals": totals,
+        "by_type": [{"entity": e, **counts} for e, counts in sorted(by_type.items())],
+        "files": file_views,
+        "coverage": {key: coverage.get(key, 0) for key in ("scanned", "partial", "not_scanned", "failed")},
+        "not_redacted_reasons": [{"reason": r, "count": n} for r, n in reasons.most_common()],
+        "run": run_view,
+        "files_state": scan["files_state"],
+        "files_deleted_ms": scan["files_deleted_ms"],
+        "expires_ms": scan["expires_ms"],
+        "from_snapshot": False,
+    }
+
+
+def results(store: Store, scan_id: str) -> dict:
+    """Live numbers while the files exist; the saved copy after deletion."""
+    scan = store.get_scan(scan_id)
+    if scan["files_state"] != "present" and scan["results_snapshot"]:
+        return {**scan["results_snapshot"], "files_state": scan["files_state"],
+                "files_deleted_ms": scan["files_deleted_ms"], "expires_ms": scan["expires_ms"],
+                "from_snapshot": True,
+                "files": [{**f, "downloadable": False} for f in scan["results_snapshot"]["files"]]}
+    return summarize(store, scan_id)

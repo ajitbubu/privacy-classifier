@@ -21,3 +21,16 @@ CLAUDE.local.md
 # Local editor/OS files
 .DS_Store
 .vscode/
+
+# OCR benchmark: isolated venv, downloaded fonts/models, generated pages, results
+.venv-ocrbench/
+bench/ocr/.cache/
+bench/ocr/samples/
+bench/ocr/out/
+
+# Web app dependencies
+web/node_modules/
+web/e2e/screenshots/
+web/test-results/
+web/playwright-report/
+web/tsconfig.tsbuildinfo

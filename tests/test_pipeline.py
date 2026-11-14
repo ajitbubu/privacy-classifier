@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -497,3 +498,103 @@ def test_viterbi_decode_no_valid_path_fails_explicitly():
     with pytest.raises(ScanError) as error:
         _viterbi_decode(logprobs, *tables)
     assert error.value.code == "viterbi_no_valid_path"
+
+
+# ---------------------------------------------------------------------------
+# Regression pins for Pipeline.scan() before the scan_document refactor
+# (eng review D3 / RG1). Each protects behavior the refactor could drop.
+# ---------------------------------------------------------------------------
+
+GOLDEN = Path(__file__).parent / "golden" / "scan_baseline.json"
+
+# Synthetic inputs only. No dates: DOB-based findings depend on today's date.
+GOLDEN_INPUTS = {
+    "text": ("example.txt", b"Email alex@example.com. SSN 123-45-6789. Phone 555-123-4567."),
+    "csv": ("example.csv", b"name,email,phone\nAlex,alex@example.com,555-123-4567\n"),
+}
+
+
+class StubDetector:
+    name = "stub/local"
+
+    def __init__(self, spans):
+        self.spans = spans  # callable(segment) -> list[(segment_id, start, end)]
+
+    def detect(self, segment):
+        from pii_app.schema import Detection
+
+        return [
+            Detection(segment_id=sid, start=start, end=end, entity="EMAIL", detector=self.name)
+            for sid, start, end in self.spans(segment)
+        ]
+
+
+@pytest.mark.parametrize(
+    "spans",
+    [
+        lambda seg: [(seg.id, 0, len(seg.text) + 5)],  # end past the segment text
+        lambda seg: [("other-segment", 0, 1)],  # wrong segment id
+    ],
+    ids=["end_out_of_range", "wrong_segment_id"],
+)
+def test_invalid_detector_span_fails_explicitly(spans):
+    pipeline = Pipeline(model_detector=StubDetector(spans))
+    with pytest.raises(ScanError) as error:
+        pipeline.scan(b"Email alex@example.com.", "example.txt", ocr=False)
+    assert error.value.code == "invalid_detector_span"
+
+
+def test_finding_limit_fails_instead_of_truncating():
+    text = "x" * 6000
+    pipeline = Pipeline(
+        model_detector=StubDetector(lambda seg: [(seg.id, i, i + 1) for i in range(5001)])
+    )
+    with pytest.raises(ScanError) as error:
+        pipeline.scan(text.encode(), "example.txt", ocr=False)
+    assert error.value.code == "finding_limit_exceeded"
+
+
+def _normalized_scan(filename: str, data: bytes) -> dict:
+    result = Pipeline().scan(data, filename, ocr=False).model_dump(mode="json")
+    result.pop("scan_id")
+    for finding in result["findings"]:
+        finding.pop("id")
+    return result
+
+
+def test_scan_output_matches_golden_baseline():
+    expected = json.loads(GOLDEN.read_text(encoding="utf-8"))
+    actual = {name: _normalized_scan(*args) for name, args in GOLDEN_INPUTS.items()}
+    assert actual == expected
+
+
+def test_public_api_schema_has_no_fingerprint_fields():
+    from pii_app.api import app
+
+    schemas = app.openapi()["components"]["schemas"]
+    assert sorted(schemas["Finding"]["properties"]) == [
+        "anchor", "detector", "end", "entity", "id", "internal_label", "mappings",
+        "review_status", "score", "score_kind", "segment_id", "start", "validation",
+    ]
+    assert sorted(schemas["ScanResult"]["properties"]) == [
+        "coverage_complete", "detection_mode", "finding_count", "findings",
+        "internal_label", "model_reference", "notice", "policy_version", "scan_id",
+        "schema_version", "segment_count", "status", "warnings",
+    ]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("Last login from 10.63.123.155.", ["10.63.123.155"]),  # sentence end
+        ("Host 10.0.0.1, then 10.0.0.2", ["10.0.0.1", "10.0.0.2"]),
+        ("Version 1.2.3.4.5 is not an address", []),  # dotted run, not an IP
+    ],
+)
+def test_ipv4_detection_at_sentence_end(text, expected):
+    found = [
+        text[item.start:item.end]
+        for item in RuleDetector().detect(segment(text))
+        if item.entity == "IP_ADDRESS"
+    ]
+    assert found == expected

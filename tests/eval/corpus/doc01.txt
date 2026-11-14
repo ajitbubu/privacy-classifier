@@ -1,0 +1,9 @@
+Customer record 1
+Contact email: arjun.lee97@example.com
+SSN: 416-67-6781
+Aadhaar: 4607 3380 2815
+PAN: KNOPS6003K
+Card number 4897 0172 0347 4558 on file.
+Phone 555-428-3423.
+Last login from 10.21.244.79.
+Invoice 4901 7537 7665 paid.

@@ -1,0 +1,270 @@
+"""Semi-structured formats: JSON, JSONL, YAML, XML and email (.eml).
+
+Each object (or element) with scalar fields becomes one segment of
+"key: value" lines, like a table row, so labels sit next to their values. Every
+line gets a field span named by its path pattern with list indexes replaced by
+"*" (customers/*/email), so a finding's location never contains a row number.
+
+Keys can themselves be personal data ({"alex@example.com": 3}). A key that is
+not a plain identifier is written into the text without a label span (so it is
+detected like any value) and appears in paths only as "{key}". No raw key text
+reaches anchors, field names or stored locations.
+
+Node counts are capped (YAML aliases can expand a small file into a huge
+graph); exceeding the cap fails explicitly.
+"""
+
+import email
+import email.policy
+import json
+import re
+from html.parser import HTMLParser
+
+MAX_NODES = 200_000
+_PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_. -]{0,63}$")
+
+
+class StructureError(Exception):
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def key_name(key) -> str:
+    """Path-safe name for a key: itself when it is a plain identifier without
+    long digit runs, otherwise the placeholder {key}."""
+    text = str(key)
+    if _PLAIN_KEY.match(text) and not re.search(r"\d{4}", text) and "@" not in text:
+        return text
+    return "{key}"
+
+
+def _scalar(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, (str, int)):
+        return str(value)
+    return str(value)  # dates from YAML and similar
+
+
+class _Builder:
+    """Collect "key: value" lines for one object with label and field spans."""
+
+    def __init__(self):
+        self.lines, self.label_spans, self.field_spans, self.position = [], [], [], 0
+
+    def add(self, key: str | None, value: str, field: str, label: bool):
+        prefix = f"{key}: " if key is not None else ""
+        if prefix and label:
+            self.label_spans.append((self.position, self.position + len(prefix)))
+        line = prefix + value
+        self.lines.append(line)
+        self.field_spans.append((self.position, self.position + len(line), field))
+        self.position += len(line) + 1
+
+    def spec(self, path: str, structure: str) -> dict | None:
+        if not self.lines:
+            return None
+        return {"text": "\n".join(self.lines), "path": path, "label_spans": self.label_spans,
+                "field_spans": self.field_spans, "structure": structure}
+
+
+def _join(*parts) -> str:
+    return "/".join(part for part in parts if part != "")
+
+
+def tree_segments(root, structure: str, anchor_prefix: str = "", pattern_prefix: str = ""):
+    """Yield segment specs for a parsed JSON/YAML value."""
+    budget = [MAX_NODES]
+    stack = [(root, anchor_prefix, pattern_prefix)]
+    while stack:
+        node, anchor, pattern = stack.pop()
+        budget[0] -= 1
+        if budget[0] < 0:
+            raise StructureError("structured_node_limit")
+        builder = _Builder()
+        children = []
+
+        if isinstance(node, dict):
+            for key, value in node.items():
+                name = key_name(key)
+                plain = name != "{key}"
+                field = _join(pattern, name)
+                if isinstance(value, (dict, list)):
+                    if isinstance(value, list) and all(
+                        not isinstance(item, (dict, list)) for item in value
+                    ):
+                        for item in value:
+                            budget[0] -= 1
+                            text = _scalar(item)
+                            if text is not None:
+                                builder.add(str(key), text, _join(field, "*"), plain)
+                    else:
+                        children.append((value, _join(anchor, name), field))
+                    if not plain:
+                        builder.add(None, str(key), field, False)  # detect the key itself
+                    continue
+                text = _scalar(value)
+                if text is not None:
+                    # A non-plain key gets no label span, so it is detected too.
+                    builder.add(str(key), text, field, plain)
+                elif not plain:
+                    builder.add(None, str(key), field, False)
+        elif isinstance(node, list):
+            for index, item in enumerate(node):
+                if isinstance(item, (dict, list)):
+                    children.append((item, _join(anchor, str(index)), _join(pattern, "*")))
+                else:
+                    budget[0] -= 1
+                    text = _scalar(item)
+                    if text is not None:
+                        builder.add(None, text, _join(pattern, "*"), False)
+        else:
+            text = _scalar(node)
+            if text is not None:
+                builder.add(None, text, pattern or "value", False)
+
+        spec = builder.spec(_join(structure, anchor) or structure, structure)
+        if spec:
+            yield spec
+        stack.extend(reversed(children))
+
+
+def json_segments(text: str):
+    try:
+        value = json.loads(text)
+    except RecursionError:
+        raise StructureError("json_too_deep") from None
+    except json.JSONDecodeError:
+        raise StructureError("json_invalid") from None
+    yield from tree_segments(value, "json")
+
+
+def jsonl_records(text: str):
+    """Yield (line_number, segment specs) per record; blank lines are skipped."""
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        try:
+            value = json.loads(line)
+        except (json.JSONDecodeError, RecursionError):
+            raise StructureError("jsonl_invalid_line") from None
+        yield number, list(tree_segments(value, "jsonl", anchor_prefix=str(number),
+                                         pattern_prefix="*"))
+
+
+def yaml_segments(text: str):
+    import yaml
+
+    try:
+        documents = list(yaml.safe_load_all(text))
+    except yaml.YAMLError:
+        raise StructureError("yaml_invalid") from None
+    for index, document in enumerate(documents):
+        prefix = str(index) if len(documents) > 1 else ""
+        yield from tree_segments(document, "yaml", anchor_prefix=prefix,
+                                 pattern_prefix="*" if prefix else "")
+
+
+def _local(tag: str) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else "node"
+
+
+def xml_segments(data: bytes):
+    from defusedxml import ElementTree
+    from defusedxml.common import DefusedXmlException
+
+    try:
+        root = ElementTree.fromstring(data)
+    except DefusedXmlException:
+        raise StructureError("xml_unsafe_construct") from None
+    except ElementTree.ParseError:
+        raise StructureError("xml_invalid") from None
+
+    budget = MAX_NODES
+    stack = [(root, key_name(_local(root.tag)), key_name(_local(root.tag)))]
+    while stack:
+        element, anchor, pattern = stack.pop()
+        builder = _Builder()
+        for attr, value in element.attrib.items():
+            name = key_name(_local(attr))
+            builder.add("@" + _local(attr), value, _join(pattern, "@" + name), name != "{key}")
+        if element.text and element.text.strip() and len(element):
+            builder.add(None, element.text.strip(), pattern, False)
+        counts: dict[str, int] = {}
+        children = []
+        for child in element:
+            budget -= 1
+            if budget < 0:
+                raise StructureError("structured_node_limit")
+            tag = _local(child.tag)
+            name = key_name(tag)
+            counts[name] = counts.get(name, 0) + 1
+            field = _join(pattern, name)
+            if len(child) or child.attrib:
+                children.append((child, _join(anchor, f"{name}[{counts[name]}]"), field))
+            elif child.text and child.text.strip():
+                builder.add(tag, child.text.strip(), field, name != "{key}")
+        if not len(element) and element.text and element.text.strip() and not anchor.count("/"):
+            builder.add(None, element.text.strip(), pattern, False)
+        spec = builder.spec(_join("xml", anchor), "xml")
+        if spec:
+            yield spec
+        stack.extend(reversed(children))
+
+
+class _HtmlText(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts, self._skip = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ("script", "style"):
+            self._skip += 1
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style") and self._skip:
+            self._skip -= 1
+
+    def handle_data(self, data):
+        if not self._skip:
+            self.parts.append(data)
+
+
+EML_HEADERS = ("From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date")
+
+
+def eml_parts(data: bytes):
+    """Parse an email. Returns (header spec, body texts, attachments) where
+    attachments are (filename, bytes) pairs; nested messages are not expanded."""
+    try:
+        message = email.message_from_bytes(data, policy=email.policy.default)
+    except Exception:  # the email package raises many parse error types
+        raise StructureError("eml_invalid") from None
+
+    builder = _Builder()
+    for name in EML_HEADERS:
+        for value in message.get_all(name, []):
+            builder.add(name, str(value), name, True)
+    header = builder.spec("eml/headers", "eml")
+
+    bodies, attachments = [], []
+    for part in message.walk():
+        if part.is_multipart():
+            continue
+        filename = part.get_filename()
+        if filename or part.get_content_disposition() == "attachment":
+            attachments.append((filename or "attachment", part.get_payload(decode=True) or b""))
+            continue
+        content_type = part.get_content_type()
+        if content_type == "text/plain":
+            bodies.append(part.get_content())
+        elif content_type == "text/html":
+            parser = _HtmlText()
+            parser.feed(part.get_content())
+            bodies.append("".join(parser.parts))
+    return header, bodies, attachments

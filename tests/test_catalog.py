@@ -1,0 +1,80 @@
+from pii_app import catalog
+from pii_app.extract import ALLOWED, MAX_BYTES
+from pii_app.policy import ENTITY_TRAITS
+
+KEY = "k" * 32
+MASK_CHARS = set("*X•")
+
+
+def test_catalog_covers_every_policy_entity_and_nothing_else():
+    assert set(catalog.DATA_TYPES) == set(ENTITY_TRAITS)
+
+
+def test_every_data_type_has_a_known_category_and_a_masked_example():
+    categories = {cid for cid, _ in catalog.CATEGORIES}
+    for entity, (category, name, description, example) in catalog.DATA_TYPES.items():
+        assert category in categories, entity
+        assert name and description, entity
+        # Examples are invented and already masked; they must never look like a raw value.
+        assert MASK_CHARS & set(example), entity
+
+
+def test_label_comes_from_the_plain_name():
+    assert catalog.label_for("PHONE") == "PHONE NUMBER"
+    assert catalog.label_for("PERSON") == "PERSON"
+
+
+def test_packs_are_derived_from_policy_rules():
+    dpdp = catalog.pack_entities("DPDP_INDIA")
+    assert "IN_AADHAAR" in dpdp and "PHONE" in dpdp
+    # Not mapped to any framework as personal data: never switched on by a pack.
+    assert "SECRET" not in dpdp and "ROUTING_NUMBER" not in dpdp
+    hipaa = catalog.pack_entities("HIPAA")
+    assert "MEDICAL_RECORD_NUMBER" in hipaa
+    # Health-related text alone does not make HIPAA applicable (CLAUDE.md).
+    assert "MEDICATION" not in hipaa
+
+
+def test_build_catalog_packs_end_with_everything():
+    built = catalog.build_catalog()
+    ids = [p["id"] for p in built["packs"]]
+    assert ids[-1] == "EVERYTHING"
+    assert set(built["packs"][-1]["data_type_ids"]) == set(ENTITY_TRAITS)
+    for pack in built["packs"]:
+        assert set(pack["data_type_ids"]) <= set(ENTITY_TRAITS)
+
+
+def _client(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    import pii_app.api as api
+
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_API_KEY", KEY)
+    monkeypatch.delenv("PII_API_KEYS_FILE", raising=False)
+    return TestClient(api.app)
+
+
+def test_catalog_and_limits_require_authentication(monkeypatch):
+    with _client(monkeypatch) as client:
+        assert client.get("/v1/catalog").status_code == 401
+        assert client.get("/v1/limits").status_code == 401
+
+
+def test_catalog_endpoint_returns_the_catalog(monkeypatch):
+    with _client(monkeypatch) as client:
+        response = client.get("/v1/catalog", headers={"X-API-Key": KEY})
+    assert response.status_code == 200
+    body = response.json()
+    assert {t["id"] for t in body["data_types"]} == set(ENTITY_TRAITS)
+    assert body["notice"]
+
+
+def test_limits_state_only_real_capabilities(monkeypatch):
+    with _client(monkeypatch) as client:
+        body = client.get("/v1/limits", headers={"X-API-Key": KEY}).json()
+    assert body["max_file_bytes"] == MAX_BYTES
+    assert body["accepted_extensions"] == sorted(ALLOWED)
+    # Only types with a registered writer are advertised as redactable (T5).
+    assert body["redactable_extensions"] == [".csv", ".txt"]
+    assert set(body["redactable_extensions"]) <= set(body["accepted_extensions"])

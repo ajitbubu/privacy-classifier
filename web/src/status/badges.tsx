@@ -1,0 +1,81 @@
+/**
+ * One map from every state the backend reports to a design-system Badge
+ * variant, a Lucide icon and a label (eng DT2, design 5A, 1C, D25). Screens
+ * never pick badge colours themselves. Icons are decorative: the label is the
+ * text, so colour is never the only signal.
+ */
+import {
+  Ban, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CirclePause, CirclePlay, Clock,
+  Download, Hourglass, PencilLine, ShieldCheck, Square, TriangleAlert, type LucideIcon,
+} from "lucide-react";
+
+import { Badge } from "../ds";
+
+export type Variant =
+  | "default" | "secondary" | "outline" | "ghost" | "info" | "success" | "warning"
+  | "destructive" | "accent";
+
+export interface BadgeSpec { variant: Variant; icon: LucideIcon; label: string }
+
+/** Scan states (canvas StateBadge) plus the derived ones from 1C and 2B. */
+export const SCAN_STATES = {
+  draft: { variant: "ghost", icon: PencilLine, label: "Draft" },
+  queued: { variant: "secondary", icon: Clock, label: "Queued" },
+  waiting_for_worker: { variant: "secondary", icon: Clock, label: "Waiting for a worker" },
+  running: { variant: "info", icon: CirclePlay, label: "Running" },
+  pausing: { variant: "warning", icon: Hourglass, label: "Pausing" },
+  paused: { variant: "warning", icon: CirclePause, label: "Paused" },
+  completed: { variant: "success", icon: CircleCheck, label: "Completed" },
+  completed_with_exceptions: { variant: "warning", icon: CircleAlert,
+                               label: "Completed with exceptions" },
+  stopped: { variant: "outline", icon: Square, label: "Stopped" },
+  failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
+} satisfies Record<string, BadgeSpec>;
+
+/** File coverage (scan_files.coverage). Never success-coloured: being scanned
+ *  is a fact, not a clean bill (design 2A). */
+export const COVERAGE = {
+  scanned: { variant: "secondary", icon: CircleCheck, label: "Scanned" },
+  partial: { variant: "warning", icon: CircleDashed, label: "Partly scanned" },
+  not_scanned: { variant: "outline", icon: Ban, label: "Not scanned" },
+  failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
+} satisfies Record<string, BadgeSpec>;
+
+/** Redaction outcome per file (redaction_files.status, plus awaiting approval). */
+export const OUTCOME = {
+  awaiting: { variant: "outline", icon: Hourglass, label: "Awaiting approval" },
+  queued: { variant: "secondary", icon: Clock, label: "Queued" },
+  running: { variant: "info", icon: CirclePlay, label: "Redacting" },
+  verified: { variant: "success", icon: ShieldCheck, label: "Redacted" },
+  not_redacted: { variant: "secondary", icon: CircleMinus, label: "Not redacted" },
+  failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
+} satisfies Record<string, BadgeSpec>;
+
+/** Upload capability (design 1B), from /v1/limits. */
+export const CAPABILITY = {
+  scan_and_redact: { variant: "info", icon: ShieldCheck, label: "Scan and redact" },
+  scan_only: { variant: "outline", icon: CircleMinus, label: "Scan only" },
+  too_large: { variant: "destructive", icon: Ban, label: "Too large" },
+  not_accepted: { variant: "destructive", icon: Ban, label: "Type not accepted" },
+} satisfies Record<string, BadgeSpec>;
+
+export const DOWNLOAD = {
+  ready: { variant: "success", icon: Download, label: "Download ready" },
+  expired: { variant: "secondary", icon: Ban, label: "Download expired" },
+} satisfies Record<string, BadgeSpec>;
+
+export function StatusBadge({ spec, className = "" }: { spec: BadgeSpec; className?: string }) {
+  const Icon = spec.icon;
+  return (
+    <span className={`ssb ${className}`.trim()} style={{ display: "inline-flex" }}>
+      <Badge variant={spec.variant}>
+        <Icon aria-hidden="true" />
+        {spec.label}
+      </Badge>
+    </span>
+  );
+}
+
+export function ScanStateBadge({ state }: { state: keyof typeof SCAN_STATES }) {
+  return <StatusBadge spec={SCAN_STATES[state]} className={`ssb-${state}`} />;
+}

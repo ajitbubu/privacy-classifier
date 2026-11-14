@@ -1,0 +1,9 @@
+KYC note 0: applicant email priya.lee46@example.com, mobile +91 91691 81889.
+UIDAI Aadhaar number 6594 9744 6457 verified.
+Employer GSTIN 13VKOPW6535R6ZE.
+UPI: priya68@okaxis
+UAN 619271247272
+ABHA number 53137775837773
+CKYC: 89014412703243
+Vehicle number MH46AB8875
+Reference 42518172830830 (not an ID).

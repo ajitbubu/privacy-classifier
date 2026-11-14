@@ -600,43 +600,43 @@ lands (task T20).
 Synthesized from this review's findings. Each task derives from a specific finding above.
 Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architecture ~5x.
 
-- [ ] **T1 (P1, human: ~1h / CC: ~5min)** — tests — Select model detector by type in test_model_integration.py
+- [x] **T1 (P1, human: ~1h / CC: ~5min)** — tests — Select model detector by type in test_model_integration.py (done 2026-11-12: 4 call sites fixed; NOT yet run, needs local checkpoint)
   - Surfaced by: Outside voice O10 (test_model_integration.py:54)
   - Files: tests/test_model_integration.py
   - Verify: PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... pytest tests/test_model_integration.py
-- [ ] **T2a (P1, human: ~3h / CC: ~20min)** — tests — Pin Pipeline.scan() guards before refactor (eng D3)
+- [x] **T2a (P1, human: ~3h / CC: ~20min)** — tests — Pin Pipeline.scan() guards before refactor (eng D3) (done 2026-11-12: 284 passed; mutation-checked)
   - Surfaced by: eng RG1 (pipeline.py:56, :91 untested)
   - Files: tests/test_pipeline.py
   - Verify: pytest; tests fail if either guard is removed
-- [ ] **T2 (P1, human: ~2d / CC: ~1h)** — pipeline — Add `scan_document(doc, fingerprinter)`, `table_segments()`, normalization
+- [x] **T2 (P1, human: ~2d / CC: ~1h)** — pipeline — Add `scan_document(doc, fingerprinter)`, `table_segments()`, normalization (done 2026-11-12: scan_document, table_segments with field spans, StoredFinding, normalize.py)
   - Surfaced by: O5, O8
   - Files: src/pii_app/pipeline.py, src/pii_app/extract.py, src/pii_app/schema.py, new src/pii_app/normalize.py
   - Verify: pytest (existing tests unchanged + spaced/unspaced Aadhaar same fingerprint)
-- [ ] **T3 (P1, human: ~3d / CC: ~1.5h)** — store — SQLAlchemy Core store + Alembic on SQLite and Postgres
+- [x] **T3 (P1, human: ~3d / CC: ~1.5h)** — store — SQLAlchemy Core store + Alembic on SQLite and Postgres (done 2026-11-12: store.py + Alembic 0001; 37 tests pass on SQLite and Postgres 16)
   - Surfaced by: W4, R5, A7, O2 (first/last seen), O4 (alert_events)
   - Files: new src/pii_app/store.py, migrations/, pyproject.toml
   - Verify: pytest store tests against SQLite and a Postgres service
-- [ ] **T4 (P1, human: ~1d / CC: ~30min)** — keys — HMAC key custody with retired keys + named API keys
+- [x] **T4 (P1, human: ~1d / CC: ~30min)** — keys — HMAC key custody with retired keys + named API keys (done 2026-11-12: keys.py key ring with retired digests, named API keys in api.py)
   - Surfaced by: R1, R4, O6
   - Files: new src/pii_app/keys.py, src/pii_app/api.py, src/pii_app/settings.py
   - Verify: missing key -> exit 2; unknown API key -> 401; key never in caplog
-- [ ] **T5 (P1, human: ~2d / CC: ~1h)** — jobs — Job YAML schema, run state machine, lock + abandoned, `privacy-scan run --job`
+- [x] **T5 (P1, human: ~2d / CC: ~1h)** — jobs — Job YAML schema, run state machine, lock + abandoned, `privacy-scan run --job` (done 2026-11-12: jobs.py, `privacy-scan migrate|run|report`)
   - Surfaced by: A4, A15, Section 1 stale lock
   - Files: new src/pii_app/jobs.py, src/pii_app/cli.py
   - Verify: overlapping run skipped_locked; killed holder -> abandoned (injected clock)
-- [ ] **T6 (P1, human: ~1d / CC: ~30min)** — connectors — `Connector` protocol + filesystem connector with path masking
+- [x] **T6 (P1, human: ~1d / CC: ~30min)** — connectors — `Connector` protocol + filesystem connector with path masking (done 2026-11-12: connectors/fs.py, locator masking)
   - Surfaced by: W3, Section 3 symlink, O7
   - Files: new src/pii_app/connectors/{__init__,base,fs}.py
   - Verify: symlink outside root rejected; Aadhaar in filename masked in stored locator
-- [ ] **T7 (P1, human: ~1wk / CC: ~3h)** — eval — Synthetic eval corpus, per-entity baseline, gate G0 end-to-end cycle
+- [x] **T7 (P1, human: ~1wk / CC: ~3h)** — eval — Synthetic eval corpus, per-entity baseline, gate G0 end-to-end cycle (done 2026-11-12: synthetic corpus (40 docs, 270 values), baseline gate; volume target pending)
   - Surfaced by: O9, F1
   - Files: tests/corpus/ (synthetic only), new tests/test_eval_baseline.py, docs/plans (record numbers)
   - Verify: G0 passes: fs -> store -> report -> alert on corpus within agreed volume target
-- [ ] **T8 (P1, human: ~1wk / CC: ~2h)** — india — New India ID rules + user dictionary with regex timeout
+- [x] **T8 (P1, human: ~1wk / CC: ~2h)** — india — New India ID rules + user dictionary with regex timeout (done 2026-11-12: GSTIN (mod-36), IFSC, UPI, UAN, ABHA, CKYC, RC, ration card; user dictionary with regex timeouts)
   - Surfaced by: W1, A6
   - Files: src/pii_app/identifiers.py, pyproject.toml (regex, pyyaml)
   - Verify: valid/invalid checksum tests; label-required IDs; malicious regex -> explicit error
-- [ ] **T9 (P1, human: ~1wk / CC: ~2h)** — extract — JSON/JSONL/XML/YAML/EML/log + chunking with overlap + key masking
+- [x] **T9 (P1, human: ~1wk / CC: ~2h)** — extract — JSON/JSONL/XML/YAML/EML/log + chunking with overlap + key masking (done 2026-11-12: JSON/JSONL/YAML/XML/EML/log, chunked large text, PII keys masked in paths)
   - Surfaced by: W2, A2, O7
   - Files: src/pii_app/extract.py
   - Verify: boundary ID found once; XML bomb rejected; email-as-JSON-key masked
@@ -1025,39 +1025,39 @@ Execution order: launch A + B + C. Merge A and B. Merge C. Then S6 (G0).
 Conflict flags: schema.py touched by S2 (StoredFinding) and read by S4; land S2's schema first.
 
 ### Eng: Implementation task deltas (added to the CEO task list)
-- [ ] **E1 (P1, human: ~1d / CC: ~30min)** — jobs/store — Fencing token on lease, heartbeat thread
+- [x] **E1 (P1, human: ~1d / CC: ~30min)** — jobs/store — Fencing token on lease, heartbeat thread (done: lease generation fencing, heartbeat thread)
   - Surfaced by: Outside voice X1 (eng D4)
   - Files: src/pii_app/jobs.py, src/pii_app/store.py
   - Verify: takeover-then-resume test rejects stale writes
-- [ ] **E2 (P1, human: ~4h / CC: ~20min)** — store/alerts — Expiring outbox claims, token-checked ack
+- [x] **E2 (P1, human: ~4h / CC: ~20min)** — store/alerts — Expiring outbox claims, token-checked ack (done: expiring claims, token-checked ack)
   - Surfaced by: X2 (eng D5)
   - Files: src/pii_app/store.py, src/pii_app/alerts.py
   - Verify: crash-before-send and crash-after-send tests
-- [ ] **E3 (P1, human: ~2d / CC: ~1h)** — keys/diff — Rotation continuity with retired digests for findings
+- [x] **E3 (P1, human: ~2d / CC: ~1h)** — keys/diff — Rotation continuity with retired digests for findings (done: retired-key match and rewrite in store upsert)
   - Surfaced by: X3 (eng D6)
   - Files: src/pii_app/keys.py, src/pii_app/diff.py, src/pii_app/store.py
   - Verify: rotate on source with zero suppressions -> zero first_seen
-- [ ] **E4 (P1, human: ~4h / CC: ~15min)** — jobs — DOB assets bypass detection cache
+- [x] **E4 (P1, human: ~4h / CC: ~15min)** — jobs — DOB assets bypass detection cache (done: CHILD_AGE assets bypass the cache)
   - Surfaced by: X4 (eng D7)
   - Files: src/pii_app/jobs.py
   - Verify: injected clock past 18th birthday clears child flag on unchanged file
-- [ ] **E5 (P1, human: ~2d / CC: ~1h)** — report/alerts — Minimal CSV report + webhook + outbox in Wave 0
+- [x] **E5 (P1, human: ~2d / CC: ~1h)** — report/alerts — Minimal CSV report + webhook + outbox in Wave 0 (done: CSV report + webhook sink + outbox drain)
   - Surfaced by: X5 (eng D8)
   - Files: src/pii_app/report.py, src/pii_app/alerts.py
   - Verify: G0 end-to-end test
-- [ ] **E6 (P1, human: ~2h / CC: ~10min)** — extract — Field spans + multi-field structural_path
+- [x] **E6 (P1, human: ~2h / CC: ~10min)** — extract — Field spans + multi-field structural_path (done: field spans, multi-field paths)
   - Surfaced by: finding 1, X6 (eng D9)
   - Files: src/pii_app/extract.py, src/pii_app/schema.py
   - Verify: single-field and multi-field span tests
-- [ ] **E7 (P1, human: ~3h / CC: ~15min)** — schema/api — StoredFinding + OpenAPI snapshot
+- [x] **E7 (P1, human: ~3h / CC: ~15min)** — schema/api — StoredFinding + OpenAPI snapshot (done: StoredFinding; OpenAPI pin test)
   - Surfaced by: X7 (eng D10), RG1 (eng D3)
   - Files: src/pii_app/schema.py, tests/test_pipeline.py
   - Verify: OpenAPI + response JSON unchanged
-- [ ] **E8 (P1, human: ~2h / CC: ~10min)** — store — SQLite WAL, busy_timeout, BEGIN IMMEDIATE; short claim/send/ack txns
+- [x] **E8 (P1, human: ~2h / CC: ~10min)** — store — SQLite WAL, busy_timeout, BEGIN IMMEDIATE; short claim/send/ack txns (done: WAL, busy_timeout, BEGIN IMMEDIATE)
   - Surfaced by: Scope finding 6, 7
   - Files: src/pii_app/store.py
   - Verify: concurrent API read + runner write without SQLITE_BUSY in test
-- [ ] **E9 (P1, human: ~1h / CC: ~10min)** — keys/normalize — single `finding_identity()`; entity coverage test
+- [x] **E9 (P1, human: ~1h / CC: ~10min)** — keys/normalize — single `finding_identity()`; entity coverage test (done: IDENTITY_COLUMNS + finding_identity(); rule coverage test)
   - Surfaced by: Eng S1 red flags 1-2
   - Files: src/pii_app/keys.py, src/pii_app/normalize.py, tests/
   - Verify: test fails when a new entity lacks a normalization rule
@@ -1079,6 +1079,60 @@ Conflict flags: schema.py touched by S2 (StoredFinding) and read by S4; land S2'
 - Lake Score: 5/5 = answers picking a 10/10 option / answers scored with a 10/10 option (eng D2, D3, D4, D5, D10)
 
 PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the 1 is CEO premise P6, ABHA/CKYC/UAN checksums)
+
+## Build status
+
+### Wave 0 — complete 2026-11-12 (gate G0: partly met)
+- Tests: 368 passed, 6 skipped (model tests need a checkpoint); store suite 37/37 on SQLite + Postgres 16.
+- G0 end-to-end cycle: `tests/test_jobs.py::test_g0_cycle_folder_to_store_to_report_to_alert` passes.
+- Eval baseline (rules-only, synthetic corpus, 40 docs / 270 values) [measured: tests/eval/evaluate.py]:
+  EMAIL, IN_AADHAAR, IN_PAN, IP_ADDRESS, PAYMENT_CARD, PHONE, US_SSN all precision 1.00 / recall 1.00.
+  Rules-only throughput ~240k chars/s on this laptop (no OCR, no model) [measured, one run].
+- Bug found by the eval and fixed: IPv4 addresses ending a sentence ("from 10.1.2.3.") were missed
+  (detect.py IPv4 lookahead); regression test added.
+- G0 still open: (1) nightly volume target not yet agreed with the pilot; (2) model-backed metrics and
+  throughput need a provisioned checkpoint. Wave 2 is gated on G0 (D25).
+- Implementation notes vs plan text: lease is a `leases` row per source (needed for the D4 generation
+  counter) instead of a partial unique index on runs; local file change token is size + mtime_ns
+  (not sha256, which would read every file nightly) with the every-Nth-run full rescan as backstop.
+
+### Wave 1 — complete 2026-11-12
+- Tests: 427 passed, 6 skipped; lint clean.
+- India pack: IN_GSTIN (checksum, may stand alone), IN_UPI_ID, IN_UAN, IN_ABHA, IN_CKYC, IN_RATION_CARD
+  (label required, structure_and_label_only); IFSC -> ROUTING_NUMBER (identifies a bank, not a person);
+  vehicle registration -> VEHICLE_ID. Passports and labelled mobiles were already detected.
+  ABHA is mapped as an identifier, not health data; GSTIN alone is never RESTRICTED.
+- User dictionary: PII_DICTIONARY_PATH; registered or CUSTOM_* entities; validators none/luhn/verhoeff/mod36;
+  0.5 s per-match timeout -> dictionary_timeout; invalid file fails startup.
+- Formats: .json .jsonl .yaml/.yml .xml (defusedxml) .eml (headers, bodies, one level of supported
+  attachments; others listed in warnings) .log. Large .txt/.log/.jsonl are chunked for scheduled runs
+  (uploads keep the single-document limit).
+- Eval corpus extended to 13 entities / 330 values; all precision/recall 1.00 [measured, synthetic].
+
+## Continuous discovery and classification (scope added 2026-11-12, user request)
+
+This reverses the earlier "no in-process scheduler" choice (W6): the user asked for all four items below.
+cron/K8s CronJob plus `privacy-scan run` remains supported.
+
+- [x] C1 Built-in scheduler: `privacy-scan serve --job a.yaml --job b.yaml`, per-job `interval_minutes`.
+  One process, one model load, runs serialized. Due time = last run start in the store (restart-safe);
+  source leases still exclude a second scheduler or a manual run. SIGTERM/SIGINT finish the current run,
+  then exit 0. A crashed run is logged (job name + exception type only) and its lease goes stale ->
+  abandoned; other jobs continue. Store errors exit 3 so the supervisor restarts the process.
+- [ ] C2 Near-real-time change watch: per-source change feeds -> scan only changed assets. fs: OS file
+  events where available, falling back to polling (SMB/NFS often deliver no events); S3: event
+  notifications (after T11); SQL: updated_at/rowversion watermark (after T10). A periodic full listing
+  still runs, because event feeds drop events.
+- [ ] C3 Auto-discover new sources: enumerate a configured parent (share root, S3 account, DB instance)
+  and report new children as `unscanned` (default) or auto-create jobs from a template (opt-in). Needs
+  wider read credentials; record them in the threat model before building.
+- [ ] C4 Schema drift alerts (after T10): new table/column, dropped column, or a column whose entity set
+  changes -> alert event through the existing outbox (names masked like locators; no values).
+
+C1 done 2026-11-12: src/pii_app/scheduler.py, `serve` in cli.py, Store.last_run_started_ms,
+Job.interval_minutes; tests/test_scheduler.py (9 tests incl. SIGTERM via subprocess); suite 436 passed, 6 skipped.
+
+Order: C1 now (no dependencies); C2 fs part next; T10 -> C4 and C2-SQL; T11 -> C2-S3; C3 last.
 
 ## GSTACK REVIEW REPORT
 

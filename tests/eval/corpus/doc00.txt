@@ -1,0 +1,9 @@
+Customer record 0
+Contact email: arjun.nair27@example.com
+SSN: 491-41-2897
+Aadhaar: 5652 7833 7667
+PAN: AQJPC9652W
+Card number 4426 1381 5964 3432 on file.
+Phone 555-749-1063.
+Last login from 10.63.123.155.
+Invoice 9237 2821 1820 paid.

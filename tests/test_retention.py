@@ -1,0 +1,154 @@
+"""ET4 (eng D23, D6): "Delete Scan Files Now" only when idle, and the retention
+sweep. Invented values only."""
+
+import pytest
+import sqlalchemy as sa
+from test_worker import EMAIL_TEXT, make_scan, make_worker
+
+from pii_app import store as store_mod
+from pii_app.pipeline import Pipeline
+from pii_app.redaction_service import RedactionService
+from pii_app.retention import delete_scan_files, sweep
+from pii_app.storage import EncryptedStorage
+from pii_app.store import Store, StoreError
+
+DAY_MS = 86_400_000
+
+
+@pytest.fixture
+def env(tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    now = {"ms": 1_000_000_000_000}
+    store = Store(url, clock=lambda: now["ms"])
+    storage = EncryptedStorage(tmp_path / "data", bytes(range(32)))
+    yield store, storage, now
+    store.close()
+
+
+def scanned(store, storage):
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    make_worker(store, storage).run_once()
+    return scan_id
+
+
+def redacted(store, storage, scan_id):
+    svc = RedactionService(store, storage, Pipeline())
+    svc.approve(scan_id, "alex", "label", store.snapshot_hashes(scan_id, "label"), {})
+    svc.run_once()
+    return svc
+
+
+def count(store, table):
+    with store.engine.connect() as conn:
+        return conn.execute(sa.select(sa.func.count()).select_from(table)).scalar()
+
+
+def test_delete_removes_files_positions_and_outputs_but_keeps_the_audit(env):
+    store, storage, _now = env
+    scan_id = scanned(store, storage)
+    svc = redacted(store, storage, scan_id)
+    assert count(store, store_mod.occurrences) == 1
+
+    delete_scan_files(store, storage, scan_id, "user_request")
+    assert scan_id not in storage.scan_ids()
+    assert store.get_scan(scan_id)["files_state"] == "deleted"
+    assert count(store, store_mod.occurrences) == 0
+    assert count(store, store_mod.approval_items) == 0
+    assert count(store, store_mod.approvals) == 1  # who approved what, and when
+    assert all(f["output_key"] is None for f in svc.outputs(scan_id)["files"])
+
+    for call in (lambda: delete_scan_files(store, storage, scan_id, "again"),
+                 lambda: store.requeue_scan(scan_id, {}, "c"),
+                 lambda: svc.approve(scan_id, "alex", "label",
+                                     store.snapshot_hashes(scan_id, "label"), {})):
+        with pytest.raises(StoreError):
+            call()
+
+
+def test_delete_is_refused_while_the_scan_works(env):
+    store, storage, _now = env
+    queued = make_scan(store, storage, [EMAIL_TEXT])
+    with pytest.raises(StoreError) as error:
+        delete_scan_files(store, storage, queued, "user_request")
+    assert error.value.code == "scan_busy"
+
+    store.claim_next_scan({}, 60_000)  # running: the worker holds the lease
+    with pytest.raises(StoreError) as error:
+        delete_scan_files(store, storage, queued, "user_request")
+    assert error.value.code == "scan_busy"
+    assert store.get_scan(queued)["state"] == "running"
+    assert store.get_scan(queued)["files_state"] == "present"
+    assert queued in storage.scan_ids()
+
+
+def test_delete_is_refused_while_a_redaction_is_queued(env):
+    store, storage, _now = env
+    scan_id = scanned(store, storage)
+    RedactionService(store, storage, Pipeline()).approve(
+        scan_id, "alex", "label", store.snapshot_hashes(scan_id, "label"), {})
+    with pytest.raises(StoreError) as error:
+        delete_scan_files(store, storage, scan_id, "user_request")
+    assert error.value.code == "scan_busy"
+
+
+def test_deleting_a_paused_scan_stops_it(env):
+    store, storage, _now = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    _scan, lease = store.claim_next_scan({}, 60_000)
+    store.release_scan(lease, scan_id, "paused")
+    delete_scan_files(store, storage, scan_id, "user_request")
+    scan = store.get_scan(scan_id)
+    assert (scan["state"], scan["files_state"]) == ("stopped", "deleted")
+    assert {f["stage"] for f in store.list_scan_files(scan_id)} == {"not_scanned"}
+    with pytest.raises(StoreError):
+        store.request_control(scan_id, "resume")
+
+
+def test_a_failed_removal_is_finished_later(env, monkeypatch):
+    store, storage, _now = env
+    scan_id = scanned(store, storage)
+
+    def broken(_scan_id):
+        raise OSError("disk")
+
+    monkeypatch.setattr(storage, "delete_scan", broken)
+    with pytest.raises(OSError):
+        delete_scan_files(store, storage, scan_id, "user_request")
+    assert store.get_scan(scan_id)["files_state"] == "deleting"
+    with pytest.raises(StoreError):  # no new uploads or queueing meanwhile
+        store.requeue_scan(scan_id, {}, "c")
+    monkeypatch.undo()
+    delete_scan_files(store, storage, scan_id, "retry")
+    assert store.get_scan(scan_id)["files_state"] == "deleted"
+
+
+def test_sweep_deletes_expired_scans_and_orphans(env):
+    store, storage, now = env
+    old = scanned(store, storage)
+    now["ms"] += 3 * DAY_MS
+    fresh = scanned(store, storage)
+    working = make_scan(store, storage, [EMAIL_TEXT])  # queued
+    with storage.writer("00000000-0000-4000-8000-000000000000") as writer:
+        writer.write(b"left behind")
+
+    now["ms"] += 5 * DAY_MS  # old and working are past 7 days; fresh is not
+    counts = sweep(store, storage)
+    assert counts == {"deleted": 1, "stopping": 0, "busy": 0, "orphans": 1}
+    assert store.get_scan(old)["files_state"] == "deleted"
+    assert store.get_scan(fresh)["files_state"] == "present"
+    assert "00000000-0000-4000-8000-000000000000" not in storage.scan_ids()
+    # The queued scan was created at day 3 too: its expiry is day 10.
+    now["ms"] += 3 * DAY_MS
+    assert sweep(store, storage)["stopping"] == 0  # queued stops at once...
+    assert store.get_scan(working)["files_state"] == "deleted"
+
+
+def test_sweep_stops_a_running_expired_scan_first(env):
+    store, storage, now = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    store.claim_next_scan({}, 60_000)
+    now["ms"] += 8 * DAY_MS
+    assert sweep(store, storage)["stopping"] == 1
+    assert store.scan_control(scan_id) == "stop"
+    assert store.get_scan(scan_id)["files_state"] == "present"

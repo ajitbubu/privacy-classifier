@@ -8,7 +8,8 @@ from pathlib import Path
 from PIL import Image
 from pypdf import PdfReader
 
-from .schema import Anchor, Document, ScanError, Segment
+from .ocr import TesseractOCR
+from .schema import Anchor, Document, ScanError, Segment, Skip
 
 MAX_BYTES = 10 * 1024 * 1024
 MAX_PAGES = 30
@@ -19,7 +20,19 @@ MAX_CELLS = 1_000_000
 
 ALLOWED = {
     ".txt", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
+    ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
 }
+
+# Line-oriented formats that are split into overlapping chunks instead of
+# failing when their text exceeds MAX_CHARS (see extract_documents).
+CHUNKED = {".txt", ".log", ".jsonl"}
+CHUNK_OVERLAP = 256
+
+STRUCTURED_NOTE = (
+    "JSON/YAML/XML/JSONL: each object is scanned as 'key: value' lines; locations "
+    "are path patterns with list positions as '*'. Keys that look like data are "
+    "scanned and shown as {key} in locations."
+)
 
 TABLE_NOTE = (
     "CSV/XLSX: the first non-empty row is treated as column headers. Each data row "
@@ -39,20 +52,23 @@ def validate_filename(name: str) -> str:
     return suffix
 
 
-def ocr_image(image: Image.Image, lang: str) -> str:
-    import pytesseract
+# Devanagari OCR models often emit ०-९ for printed 0-9 (and Hindi text may use
+# them). One code point maps to one, so segment offsets are unchanged.
+_DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
+
+def ocr_image(image: Image.Image, lang: str, engine=None) -> str:
+    """Run the configured OCR engine (Tesseract with ``lang`` when none is
+    given). Any engine failure is a scan error, never empty text."""
     if image.width * image.height > MAX_PIXELS:
         raise ScanError("image_pixel_limit")
 
+    engine = engine or TesseractOCR(lang)
     try:
-        return pytesseract.image_to_string(
-            image.convert("RGB"),
-            lang=lang,
-            timeout=30,
-        )
+        text = engine(image.convert("RGB"))
     except Exception as exc:
         raise ScanError("ocr_failed_or_unavailable") from exc
+    return text.translate(_DEVANAGARI_DIGITS)
 
 
 def _validate_ooxml(data: bytes, kind: str, main_part: str) -> None:
@@ -114,6 +130,97 @@ def cell_text(value) -> str:
     return str(value)
 
 
+def _field_names(header: list[str]) -> list[str]:
+    """Stable per-column names: the header text, 'column_<n>' when blank, and a
+    '#<n>' suffix when two columns share a header."""
+    names = [name or f"column_{index + 1}" for index, name in enumerate(header)]
+    return [
+        f"{name}#{index + 1}" if names.count(name) > 1 else name
+        for index, name in enumerate(names)
+    ]
+
+
+def _decode_text(data: bytes) -> str:
+    if b"\x00" in data:
+        raise ScanError("binary_text_not_supported")
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ScanError("text_must_be_utf8") from exc
+
+
+def table_segments(rows, path: str):
+    """Turn table rows into segment specs: the header row once, then each data
+    row as "Header: value" lines. Header text is recorded in label_spans (context,
+    not findings) and each line's span in field_spans, so a finding maps to its
+    column without using row numbers. Shared by file tables and database samples.
+
+    Yields dicts with text, path, label_spans, field_spans and structure.
+    """
+    header: list[str] | None = None
+    names: list[str] = []
+    cells = 0
+    for number, row in enumerate(rows, start=1):
+        cells += len(row)
+        if cells > MAX_CELLS:
+            raise ScanError("spreadsheet_cell_limit")
+
+        if header is None:
+            if not any(value.strip() for value in row):
+                continue
+            header = [" ".join(value.split()) for value in row]
+            names = _field_names(header)
+            lines, field_spans, position = [], [], 0
+            for index, name in enumerate(header):
+                if not name:
+                    continue
+                lines.append(name)
+                field_spans.append((position, position + len(name), names[index]))
+                position += len(name) + 1
+            yield {
+                "text": "\n".join(lines),
+                "path": f"{path}/row/{number}",
+                "label_spans": [],
+                "field_spans": field_spans,
+                "structure": path,
+            }
+            continue
+
+        lines, spans, field_spans, position = [], [], [], 0
+        for index, value in enumerate(row):
+            if not value.strip():
+                continue
+            name = header[index] if index < len(header) else ""
+            field = names[index] if index < len(names) else f"column_{index + 1}"
+            prefix = f"{name}: " if name else ""
+            if prefix:
+                spans.append((position, position + len(prefix)))
+            line = prefix + value
+            lines.append(line)
+            field_spans.append((position, position + len(line), field))
+            position += len(line) + 1
+        yield {
+            "text": "\n".join(lines),
+            "path": f"{path}/row/{number}",
+            "label_spans": spans,
+            "field_spans": field_spans,
+            "structure": path,
+        }
+
+
+def csv_dialect(text: str):
+    """The CSV dialect extraction uses; the redaction writer parses with the same
+    one so its row numbers and cells match the scanned segments."""
+    try:
+        return csv.Sniffer().sniff(text[:4096], delimiters=",;\t|")
+    except csv.Error:
+        return csv.excel
+
+
+def _join_structure(prefix: str, structure: str) -> str:
+    return f"{prefix}/{structure}" if structure else prefix
+
+
 def extract(
     data: bytes,
     filename: str,
@@ -121,6 +228,7 @@ def extract(
     ocr: bool = True,
     force_pdf_ocr: bool = False,
     ocr_lang: str = "eng",
+    ocr_engine=None,
 ) -> Document:
     suffix = validate_filename(filename)
 
@@ -131,6 +239,7 @@ def extract(
 
     segments: list[Segment] = []
     notes: list[str] = []
+    skipped: list[Skip] = []  # parts not read: Partly Scanned (eng D25)
     char_count = 0
 
     def add(
@@ -139,6 +248,8 @@ def extract(
         path: str,
         page: int | None = None,
         label_spans: list[tuple[int, int]] | None = None,
+        field_spans: list[tuple[int, int, str]] | None = None,
+        structure: str = "",
     ):
         nonlocal char_count
 
@@ -160,50 +271,87 @@ def extract(
                     precision="page_text" if page else "structural",
                 ),
                 label_spans=label_spans or [],
+                structure=structure,
+                field_spans=field_spans or [],
             )
         )
 
+    def add_spec(spec: dict, method: str):
+        add(spec["text"], method, spec["path"], label_spans=spec["label_spans"],
+            field_spans=spec["field_spans"], structure=spec["structure"])
+
     def add_table(rows, method: str, path: str):
-        """Header row once as its own segment; each data row as one segment of
-        "Header: value" lines, with header text recorded in label_spans."""
-        header: list[str] | None = None
-        cells = 0
-        for number, row in enumerate(rows, start=1):
-            cells += len(row)
-            if cells > MAX_CELLS:
-                raise ScanError("spreadsheet_cell_limit")
-
-            if header is None:
-                if not any(value.strip() for value in row):
-                    continue
-                header = [" ".join(value.split()) for value in row]
-                add("\n".join(name for name in header if name), method,
-                    f"{path}/row/{number}")
-                continue
-
-            lines: list[str] = []
-            spans: list[tuple[int, int]] = []
-            position = 0
-            for index, value in enumerate(row):
-                if not value.strip():
-                    continue
-                name = header[index] if index < len(header) else ""
-                prefix = f"{name}: " if name else ""
-                if prefix:
-                    spans.append((position, position + len(prefix)))
-                lines.append(prefix + value)
-                position += len(prefix) + len(value) + 1
-            add("\n".join(lines), method, f"{path}/row/{number}", label_spans=spans)
+        for spec in table_segments(rows, path):
+            add(
+                spec["text"],
+                method,
+                spec["path"],
+                label_spans=spec["label_spans"],
+                field_spans=spec["field_spans"],
+                structure=spec["structure"],
+            )
 
     try:
-        if suffix == ".txt":
-            if b"\x00" in data:
-                raise ScanError("binary_text_not_supported")
+        if suffix in (".txt", ".log"):
+            add(_decode_text(data), "utf8", "text" if suffix == ".txt" else "log")
+
+        elif suffix in (".json", ".jsonl", ".yaml", ".yml", ".xml"):
+            from . import structured
+
             try:
-                text = data.decode("utf-8-sig")
-            except UnicodeDecodeError as exc:
-                raise ScanError("text_must_be_utf8") from exc
-            add(text, "utf8", "text")
+                if suffix == ".json":
+                    specs = structured.json_segments(_decode_text(data))
+                elif suffix == ".jsonl":
+                    specs = (spec for _, record in structured.jsonl_records(_decode_text(data))
+                             for spec in record)
+                elif suffix == ".xml":
+                    specs = structured.xml_segments(data)
+                else:
+                    specs = structured.yaml_segments(_decode_text(data))
+                for spec in specs:
+                    add_spec(spec, suffix.lstrip("."))
+            except structured.StructureError as exc:
+                raise ScanError(exc.code) from None
+            notes.append(STRUCTURED_NOTE)
+
+        elif suffix == ".eml":
+            from . import structured
+
+            try:
+                header, bodies, attachments = structured.eml_parts(data)
+            except structured.StructureError as exc:
+                raise ScanError(exc.code) from None
+            if header:
+                add_spec(header, "eml_headers")
+            for index, body in enumerate(bodies, start=1):
+                add(body, "eml_body", f"eml/body/{index}")
+            for index, (name, payload) in enumerate(attachments, start=1):
+                attached = Path(name).suffix.lower()
+                if attached not in ALLOWED or attached == ".eml" or not payload:
+                    notes.append(f"Email attachment {index}: type not scanned.")
+                    skipped.append(Skip(code="attachment_type_not_scanned",
+                                        locus=f"eml/attachment/{index}"))
+                    continue
+                try:
+                    inner = extract(payload, f"attachment{attached}", ocr=ocr,
+                                    force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
+                                    ocr_engine=ocr_engine)
+                except ScanError as exc:
+                    notes.append(f"Email attachment {index}: not scanned ({exc.code}).")
+                    skipped.append(Skip(code="attachment_failed",
+                                        locus=f"eml/attachment/{index}", detail=exc.code))
+                    continue
+                skipped.extend(
+                    Skip(code=s.code, locus=f"eml/attachment/{index}/{s.locus}", detail=s.detail)
+                    for s in inner.skipped)
+                for segment in inner.segments:
+                    add(segment.text, f"eml_attachment/{segment.method}",
+                        f"eml/attachment/{index}/{segment.anchor.path}", segment.anchor.page,
+                        label_spans=segment.label_spans, field_spans=segment.field_spans,
+                        structure=_join_structure(f"eml/attachment/{index}",
+                                                  segment.structure))
+            notes.append("Email: headers, text and HTML bodies, and attachments of "
+                         "supported types (one level) are scanned.")
 
         elif suffix == ".pdf":
             if b"%PDF-" not in data[:1024]:
@@ -233,6 +381,8 @@ def extract(
                     if not text.strip():
                         if not ocr:
                             notes.append(f"Page {index + 1}: no native text; OCR disabled.")
+                            skipped.append(Skip(code="page_without_text_ocr_off",
+                                                locus=f"pdf/page/{index + 1}"))
                             continue
 
                         import pypdfium2 as pdfium
@@ -249,7 +399,7 @@ def extract(
 
                             bitmap = pdf_page.render(scale=2)
                             image = bitmap.to_pil()
-                            text = ocr_image(image, ocr_lang)
+                            text = ocr_image(image, ocr_lang, ocr_engine)
                         finally:
                             if bitmap is not None:
                                 bitmap.close()
@@ -272,11 +422,7 @@ def extract(
                 text = data.decode("utf-8-sig")
             except UnicodeDecodeError as exc:
                 raise ScanError("text_must_be_utf8") from exc
-            try:
-                dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t|")
-            except csv.Error:
-                dialect = csv.excel
-            add_table(csv.reader(io.StringIO(text, newline=""), dialect), "csv", "csv")
+            add_table(csv.reader(io.StringIO(text, newline=""), csv_dialect(text)), "csv", "csv")
             notes.append(TABLE_NOTE)
 
         elif suffix == ".xlsx":
@@ -366,7 +512,7 @@ def extract(
 
                     for index in range(frames):
                         image.seek(index)
-                        text = ocr_image(image, ocr_lang)
+                        text = ocr_image(image, ocr_lang, ocr_engine)
                         add(text, "image_ocr", f"image/frame/{index + 1}", index + 1)
 
             notes.append(
@@ -382,4 +528,87 @@ def extract(
     if not segments:
         raise ScanError("no_text_extracted")
 
-    return Document(segments=segments, warnings=notes)
+    return Document(segments=segments, warnings=notes, skipped=skipped)
+
+
+def _line_chunks(text: str, size: int, overlap: int):
+    """Split text into chunks of at most `size` characters, cut at line ends
+    where possible, each overlapping the previous by up to `overlap` characters
+    so a value on a boundary is wholly inside at least one chunk. Yields
+    (start offset, chunk text)."""
+    start = 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        if end < len(text):
+            cut = text.rfind("\n", start + overlap + 1, end)
+            if cut != -1:
+                end = cut + 1
+        yield start, text[start:end]
+        if end >= len(text):
+            return
+        next_start = end - overlap
+        newline = text.find("\n", next_start, end)
+        start = newline + 1 if newline != -1 and newline + 1 < end else next_start
+
+
+def extract_documents(
+    data: bytes,
+    filename: str,
+    *,
+    ocr: bool = True,
+    force_pdf_ocr: bool = False,
+    ocr_lang: str = "eng",
+    ocr_engine=None,
+):
+    """Like extract(), but yields several Documents for line-oriented files too
+    large for one, instead of failing. Used by scheduled scans; uploads keep the
+    single-document limit. Chunks overlap, so the same value can be found twice;
+    findings are de-duplicated by identity when stored."""
+    suffix = validate_filename(filename)
+    if suffix not in CHUNKED:
+        yield extract(data, filename, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
+                      ocr_engine=ocr_engine)
+        return
+    if not data:
+        raise ScanError("empty_file")
+    if len(data) > MAX_BYTES:
+        raise ScanError("file_size_limit")
+    text = _decode_text(data)
+    if len(text) <= MAX_CHARS:
+        yield extract(data, filename, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
+                      ocr_engine=ocr_engine)
+        return
+
+    kind = suffix.lstrip(".")
+    if suffix == ".jsonl":
+        from . import structured
+
+        segments, size = [], 0
+        try:
+            for number, specs in structured.jsonl_records(text):
+                record_size = sum(len(spec["text"]) for spec in specs)
+                if segments and size + record_size > MAX_CHARS:
+                    yield Document(segments=segments, warnings=[STRUCTURED_NOTE])
+                    segments, size = [], 0
+                for spec in specs:
+                    segments.append(Segment(
+                        id=f"s{len(segments) + 1}", text=spec["text"], method="jsonl",
+                        anchor=Anchor(path=spec["path"]), label_spans=spec["label_spans"],
+                        field_spans=spec["field_spans"], structure=spec["structure"],
+                    ))
+                size += record_size
+        except structured.StructureError as exc:
+            raise ScanError(exc.code) from None
+        if segments:
+            yield Document(segments=segments, warnings=[STRUCTURED_NOTE])
+        return
+
+    note = (f"Large file scanned in overlapping chunks of up to {MAX_CHARS} characters; "
+            "locations give each chunk's character range.")
+    for start, chunk in _line_chunks(text, MAX_CHARS, CHUNK_OVERLAP):
+        if chunk.strip():
+            yield Document(
+                segments=[Segment(id="s1", text=chunk, method="utf8",
+                                  anchor=Anchor(path=f"{kind}/chars/{start}-{start + len(chunk)}"))],
+                warnings=[note],
+            )

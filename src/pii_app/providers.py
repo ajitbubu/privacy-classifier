@@ -5,6 +5,7 @@ extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
 from .detect import CombinedDetector, Detector, GLiNER2Detector, OpenAIPrivacyDetector
+from .ocr import PaddleOCREngine, TesseractOCR
 from .schema import ScanError
 from .settings import COMBINED, Settings
 
@@ -32,3 +33,26 @@ def build_model_detector(settings: Settings) -> Detector | None:
         )
 
     raise ScanError("unknown_detector_provider")
+
+
+def build_ocr_engine(settings: Settings):
+    """Return the configured OCR engine, or None when OCR is off. A missing or
+    unloadable PaddleOCR model fails here; it never falls back to Tesseract."""
+    if not settings.ocr:
+        return None
+    if settings.ocr_engine == "paddle":
+        return PaddleOCREngine(
+            settings.ocr_model_path, settings.ocr_det_model, settings.ocr_rec_model
+        )
+    if settings.ocr_engine == "tesseract":
+        return TesseractOCR(settings.ocr_lang)
+    raise ScanError("unknown_ocr_engine")
+
+
+def build_extra_detectors(settings: Settings) -> list[Detector]:
+    """User dictionary, when configured. An invalid file fails explicitly."""
+    if not settings.dictionary_path:
+        return []
+    from .dictionary import load_dictionary
+
+    return [load_dictionary(settings.dictionary_path)]

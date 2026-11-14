@@ -1,0 +1,93 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it } from "vitest";
+import { vi } from "vitest";
+
+import "../ds";
+import type { Scan } from "../api/types";
+import { AnnouncerProvider } from "../components/Announcer";
+import { HEALTH_OK, mockFetch } from "../test/mockApi";
+import { RunningScans } from "./RunningScans";
+
+const now = Date.now();
+function scan(id: string, state: Scan["state"], extra: Partial<Scan> = {}): Scan {
+  return { id, name: `Scan ${id}`, state, control: null, created_by: "alex", created_ms: now - 60_000,
+           started_ms: now - 50_000, finished_ms: null, expires_ms: now + 1e9, files_total: 4,
+           files_state: "present", error_code: null, config: {},
+           progress: { files_finished: 1, findings: 12 }, ...extra };
+}
+
+function renderPage() {
+  return render(<MemoryRouter><AnnouncerProvider><RunningScans /></AnnouncerProvider></MemoryRouter>);
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe("Running Scans", () => {
+  it("lists active scans with progress, findings and tab counts", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running"), scan("b", "paused"),
+                scan("c", "completed"), scan("d", "draft", { files_state: "deleted" })] },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect(within(table).getAllByRole("row")).toHaveLength(3);  // header + 2
+    expect(screen.getByRole("tab", { name: /Active 2/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: /Completed 1/ })).toBeTruthy();
+    expect(within(table).getByRole("progressbar", { name: "Scan a progress" })
+      .getAttribute("aria-valuenow")).toBe("25");
+    expect(within(table).getAllByText("12")).toHaveLength(2);
+    expect(within(table).getByRole("link", { name: "Scan a" }).getAttribute("href")).toBe("/scans/a");
+    expect(within(table).queryByText("Scan d")).toBeNull();  // cancelled draft is gone
+  });
+
+  it("says a queued scan is waiting when no worker is running", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("q", "queued")] },
+                "GET /v1/health": { ...HEALTH_OK, worker: "stale" } });
+    renderPage();
+    expect(await screen.findByText("Waiting for a worker")).toBeTruthy();
+  });
+
+  it("confirms Stop in a dialog that traps focus and returns it", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({
+      "GET /v1/upload-scans": { scans: [scan("a", "running")] }, "GET /v1/health": HEALTH_OK,
+      "POST /v1/upload-scans/a/control": scan("a", "running", { control: "stop" }) });
+    renderPage();
+    const stop = await screen.findByRole("button", { name: "Stop Scan a" });
+    await user.click(stop);
+    const dialog = screen.getByRole("dialog", { name: "Stop this scan?" });
+    expect(within(dialog).getByText(/1 completed file keeps its results/)).toBeTruthy();
+    expect(document.activeElement?.textContent).toBe("Keep Scanning");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(stop);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).endsWith("/control"))).toBe(false);
+
+    await user.click(stop);
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Stop Scan" }));
+    const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/control"))!;
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ action: "stop" });
+  });
+
+  it("pauses a running scan", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({
+      "GET /v1/upload-scans": { scans: [scan("a", "running")] }, "GET /v1/health": HEALTH_OK,
+      "POST /v1/upload-scans/a/control": scan("a", "pausing") });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Pause Scan a" }));
+    const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/control"))!;
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ action: "pause" });
+  });
+
+  it("shows the empty state when nothing is active", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("c", "completed")] }, "GET /v1/health": HEALTH_OK });
+    renderPage();
+    expect(await screen.findByText("No active scans")).toBeTruthy();
+    await act(async () => {
+      await userEvent.setup().click(screen.getByRole("button", { name: "View Completed Scans" }));
+    });
+    expect(screen.getByRole("table", { name: "Completed scans" })).toBeTruthy();
+  });
+});

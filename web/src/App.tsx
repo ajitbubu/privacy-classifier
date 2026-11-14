@@ -1,0 +1,43 @@
+import { Navigate, Route, Routes } from "react-router-dom";
+
+import { AnnouncerProvider } from "./components/Announcer";
+import { Configure } from "./pages/Configure";
+import { Placeholder } from "./pages/Placeholder";
+import { RedactionPreview } from "./pages/RedactionPreview";
+import { RedactionStyle } from "./pages/RedactionStyle";
+import { ScanProgress } from "./pages/ScanProgress";
+import { ScanResults } from "./pages/ScanResults";
+import { RunningScans } from "./pages/RunningScans";
+import { Upload } from "./pages/Upload";
+import { AppShell } from "./shell/AppShell";
+
+/** Routes for the 7 designed screens, in the order a scan moves through them. */
+export const ROUTES = {
+  runningScans: "/scans",
+  upload: "/scans/new",
+  configure: "/scans/:id/configure",
+  style: "/scans/:id/style",
+  progress: "/scans/:id",
+  results: "/scans/:id/results",
+  preview: "/scans/:id/preview",
+} as const;
+
+export function App() {
+  return (
+    <AnnouncerProvider>
+      <AppShell>
+        <Routes>
+          <Route path="/" element={<Navigate to={ROUTES.runningScans} replace />} />
+          <Route path={ROUTES.runningScans} element={<RunningScans />} />
+          <Route path={ROUTES.upload} element={<Upload />} />
+          <Route path={ROUTES.configure} element={<Configure />} />
+          <Route path={ROUTES.style} element={<RedactionStyle />} />
+          <Route path={ROUTES.progress} element={<ScanProgress />} />
+          <Route path={ROUTES.results} element={<ScanResults />} />
+          <Route path={ROUTES.preview} element={<RedactionPreview />} />
+          <Route path="*" element={<Placeholder title="Page not found" />} />
+        </Routes>
+      </AppShell>
+    </AnnouncerProvider>
+  );
+}

@@ -364,7 +364,8 @@ class RuleDetector:
                 add(match, "CARD_SECURITY_CODE", "format_and_label_only")
 
         for match in re.finditer(
-            r"(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?![\w.])", text
+            # A trailing "." ends a sentence; only ".<digit>" continues a dotted run.
+            r"(?<![\w.])(?:[0-9]{1,3}\.){3}[0-9]{1,3}(?!\w|\.\d)", text
         ):
             try:
                 address = ipaddress.IPv4Address(match.group())

@@ -1,0 +1,9 @@
+Customer record 18
+Contact email: ravi.das40@example.com
+SSN: 301-72-8893
+Aadhaar: 9572 0181 0268
+PAN: WPPPL8200D
+Card number 4832 9031 6560 0678 on file.
+Phone 555-206-4422.
+Last login from 10.158.100.228.
+Invoice 9227 3946 5721 paid.

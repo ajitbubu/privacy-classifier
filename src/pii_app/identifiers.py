@@ -190,6 +190,37 @@ def in_driving_licence_valid(value: str) -> bool:
     return compact[:2] in _IN_STATES and 1950 <= int(compact[4:8]) <= 2099
 
 
+_GSTIN_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def gstin_valid(value: str) -> bool:
+    """India GSTIN: 2-digit state code, the holder's PAN, entity number, 'Z',
+    and a mod-36 check character over the first 14 characters."""
+    value = value.upper()
+    if len(value) != 15 or not pan_valid(value[2:12]):
+        return False
+    state = int(value[:2]) if value[:2].isdigit() else -1
+    if not (1 <= state <= 38 or state in (97, 99)):
+        return False
+    total = 0
+    for index, char in enumerate(value[:14]):
+        if char not in _GSTIN_CHARS:
+            return False
+        product = _GSTIN_CHARS.index(char) * (2 if index % 2 else 1)
+        total += product // 36 + product % 36
+    return value[14] == _GSTIN_CHARS[(36 - total % 36) % 36]
+
+
+def in_vehicle_registration_valid(value: str) -> bool:
+    """India RC: state code + RTO number + series letters + 4 digits."""
+    compact = re.sub(r"[ -]", "", value.upper())
+    return compact[:2] in _IN_STATES and not _placeholder(_digits(compact[-4:]))
+
+
+def _not_placeholder(value: str) -> bool:
+    return not _placeholder(_digits(value))
+
+
 # US driver's licence number formats by state, separators removed. Source: the
 # format summaries commonly published from AAMVA/DMV data; NOT verified against
 # each DMV and formats change over time. Many states share formats, so a match
@@ -284,6 +315,26 @@ ID_RULES = [
            has_checksum=False),
     IdRule("JP_MY_NUMBER", _NUM.format(r"\d{4}[ -]?\d{4}[ -]?\d{4}"),
            r"my ?number|individual number|マイナンバー|個人番号", my_number_valid),
+    # India (Wave 1). GSTIN carries a checksum and the holder's PAN, so it may
+    # stand alone; the others have no public checksum and need their label.
+    IdRule("IN_GSTIN", r"(?<![A-Za-z0-9])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
+           r"(?![A-Za-z0-9])", r"\bGSTIN\b|\bGST\b", gstin_valid, standalone=True),
+    IdRule("ROUTING_NUMBER", r"(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])",
+           r"\bIFSC\b", _not_placeholder, has_checksum=False),
+    IdRule("IN_UPI_ID", r"(?<![\w.@-])[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z]{2,64}"
+           r"(?![\w.@-])", r"\bUPI\b|\bVPA\b", lambda value: True, has_checksum=False),
+    IdRule("IN_UAN", _NUM.format(r"\d{12}"), r"\bUAN\b|universal account number",
+           _not_placeholder, has_checksum=False),
+    IdRule("IN_ABHA", _NUM.format(r"\d{2}-?\d{4}-?\d{4}-?\d{4}"),
+           r"\bABHA\b|health (?:id|account)", _not_placeholder, has_checksum=False),
+    IdRule("IN_CKYC", _NUM.format(r"\d{14}"), r"\bC-?KYC(?:R)?\b|\bKIN\b",
+           _not_placeholder, has_checksum=False),
+    IdRule("VEHICLE_ID",
+           r"(?<![A-Za-z0-9])[A-Z]{2}[ -]?\d{1,2}[ -]?[A-Z]{1,3}[ -]?\d{4}(?![A-Za-z0-9])",
+           r"\bRC\b|registration|vehicle\s+(?:no|number)", in_vehicle_registration_valid,
+           has_checksum=False),
+    IdRule("IN_RATION_CARD", r"(?<![A-Za-z0-9])(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{7,19}"
+           r"(?![A-Za-z0-9])", r"ration\s+card", _not_placeholder, has_checksum=False),
 ]
 
 

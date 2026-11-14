@@ -1,10 +1,37 @@
+from collections.abc import Callable
 from uuid import uuid4
 
 from .detect import Detector, RuleDetector
 from .extract import extract
 from .policy import POLICY_VERSION, classify, document_notes
-from .schema import Finding, ScanError, ScanResult
+from .schema import (
+    Document,
+    Finding,
+    Fingerprint,
+    ScanError,
+    ScanResult,
+    Segment,
+    StoredFinding,
+)
 from .sensitive import SensitiveTermDetector
+
+# (entity, raw value) -> Fingerprint. The raw value never leaves scan_document.
+Fingerprinter = Callable[[str, str], Fingerprint]
+
+MAX_FINDINGS_PER_DOCUMENT = 5000
+
+_PUBLIC_FIELDS = set(Finding.model_fields)
+
+
+def structural_path(segment: Segment, start: int, end: int) -> str:
+    """Stable location of a span: the segment's structure plus the field(s) the
+    span overlaps. One field -> 'table/field'; several -> 'table/{a+b}' sorted.
+    Unstructured text has no structure, so the location is the asset itself ('')."""
+    fields = sorted({name for s, e, name in segment.field_spans if s < end and start < e})
+    if not fields:
+        return segment.structure
+    joined = fields[0] if len(fields) == 1 else "{" + "+".join(fields) + "}"
+    return f"{segment.structure}/{joined}" if segment.structure else joined
 
 
 class Pipeline:
@@ -18,8 +45,16 @@ class Pipeline:
         self,
         model_detector: Detector | None = None,
         model_revision: str | None = None,
+        extra_detectors: list[Detector] | tuple = (),
+        ocr_engine=None,
     ):
-        self.detectors: list[Detector] = [RuleDetector(), SensitiveTermDetector()]
+        # Configured OCR engine (providers.build_ocr_engine); None = Tesseract
+        # with the scan's ocr_lang.
+        self.ocr_engine = ocr_engine
+        # Rules, then configured extras (user dictionary), then the model.
+        self.detectors: list[Detector] = [
+            RuleDetector(), SensitiveTermDetector(), *extra_detectors,
+        ]
         self.model_reference = None
 
         if model_detector is not None:
@@ -43,9 +78,23 @@ class Pipeline:
             ocr=ocr,
             force_pdf_ocr=force_pdf_ocr,
             ocr_lang=ocr_lang,
+            ocr_engine=self.ocr_engine,
         )
+        findings = [
+            Finding(**item.model_dump(include=_PUBLIC_FIELDS))
+            for item in self.scan_document(document)
+        ]
+        return self._result(document, findings)
 
-        findings: list[Finding] = []
+    def scan_document(
+        self,
+        document: Document,
+        fingerprinter: Fingerprinter | None = None,
+    ) -> list[StoredFinding]:
+        """Run every detector over every segment. The single detection loop for
+        uploads and scheduled runs. With a fingerprinter, each finding carries a
+        keyed hash of its value; the value itself is never returned."""
+        findings: list[StoredFinding] = []
         seen: set[tuple] = set()
 
         for segment in document.segments:
@@ -77,20 +126,33 @@ class Pipeline:
                     seen.add(key)
 
                     label, mappings = classify(detection.entity)
+                    fingerprint = None
+                    if fingerprinter is not None:
+                        fingerprint = fingerprinter(
+                            detection.entity,
+                            segment.text[detection.start:detection.end],
+                        )
 
                     findings.append(
-                        Finding(
+                        StoredFinding(
                             **detection.model_dump(),
                             id=str(uuid4()),
                             anchor=segment.anchor,
                             internal_label=label,
                             mappings=mappings,
+                            structural_path=structural_path(
+                                segment, detection.start, detection.end
+                            ),
+                            fingerprint=fingerprint,
                         )
                     )
 
-                    if len(findings) > 5000:
+                    if len(findings) > MAX_FINDINGS_PER_DOCUMENT:
                         raise ScanError("finding_limit_exceeded")
 
+        return findings
+
+    def _result(self, document: Document, findings: list[Finding]) -> ScanResult:
         notes = [
             *document.warnings,
             "Coverage is incomplete; zero findings does not mean no personal data.",

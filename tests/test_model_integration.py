@@ -31,6 +31,16 @@ def _pipeline():
     return Pipeline(model_detector=OpenAIPrivacyDetector(os.environ["PII_MODEL_PATH"]))
 
 
+def _model_detector(pipeline):
+    """Select the model detector by type, never by list position: rule and
+    keyword detectors precede it in Pipeline.detectors."""
+    from pii_app.detect import OpenAIPrivacyDetector
+
+    found = [d for d in pipeline.detectors if isinstance(d, OpenAIPrivacyDetector)]
+    assert len(found) == 1, "expected exactly one OpenAIPrivacyDetector in the pipeline"
+    return found[0]
+
+
 def test_model_loads_and_detects_email():
     pipeline = _pipeline()
     result = pipeline.scan(
@@ -51,7 +61,7 @@ def test_model_spans_are_exact_and_repeatable():
     text = "Reach out to alex.smith@example.com or alex.smith@example.com."
     segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
 
-    detector = pipeline.detectors[1]
+    detector = _model_detector(pipeline)
     spans = [
         (d.start, d.end)
         for d in detector.detect(segment)
@@ -70,7 +80,7 @@ def _model_email_values(text: str) -> list[str]:
     segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
     return [
         text[d.start:d.end]
-        for d in _pipeline().detectors[1].detect(segment)
+        for d in _model_detector(_pipeline()).detect(segment)
         if d.entity == "EMAIL"
     ]
 
@@ -83,7 +93,7 @@ def test_model_viterbi_spans_cover_multiple_entity_types():
 
     found = {
         (d.entity, text[d.start:d.end])
-        for d in _pipeline().detectors[1].detect(segment)
+        for d in _model_detector(_pipeline()).detect(segment)
     }
 
     assert ("PERSON", "Maria Garcia") in found
@@ -123,7 +133,7 @@ def test_model_detection_fails_explicitly_on_bad_output():
     from pii_app.schema import Detection, ScanError, Segment
 
     pipeline = _pipeline()
-    detector = pipeline.detectors[1]
+    detector = _model_detector(pipeline)
     original = detector.detect
 
     def broken(segment: Segment):

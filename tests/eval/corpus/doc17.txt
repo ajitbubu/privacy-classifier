@@ -1,0 +1,9 @@
+Customer record 17
+Contact email: priya.moss37@example.com
+SSN: 603-65-1180
+Aadhaar: 2781 3233 7998
+PAN: CITPD8474D
+Card number 4780 0210 7798 4098 on file.
+Phone 555-896-8940.
+Last login from 10.11.34.190.
+Invoice 9814 8860 2785 paid.

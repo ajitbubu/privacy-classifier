@@ -23,11 +23,26 @@ class Segment(BaseModel):
     # Spans of extractor-added context (spreadsheet column headers written as
     # "Header: value"). They help detectors but are not findings themselves.
     label_spans: list[tuple[int, int]] = Field(default_factory=list)
+    # Structured sources only: the table/record this segment belongs to, and
+    # (start, end, field name) for each field's text inside the segment. Used to
+    # give a finding a stable location that never includes row numbers.
+    structure: str = ""
+    field_spans: list[tuple[int, int, str]] = Field(default_factory=list)
+
+
+class Skip(BaseModel):
+    """A part of a file that extraction did not read (eng D25: Partly Scanned).
+    Locations are structural (pdf/page/3, eml/attachment/2), never names."""
+
+    code: str  # page_without_text_ocr_off | attachment_type_not_scanned | attachment_failed
+    locus: str
+    detail: str | None = None  # e.g. the attachment's own failure code
 
 
 class Document(BaseModel):
     segments: list[Segment]
     warnings: list[str] = Field(default_factory=list)
+    skipped: list[Skip] = Field(default_factory=list)
 
 
 class Detection(BaseModel):
@@ -63,6 +78,25 @@ class Finding(Detection):
     internal_label: str
     mappings: list[RegulatoryMapping]
     review_status: str = "pending"
+
+
+class Fingerprint(BaseModel):
+    """Keyed hash of a normalized detected value. Never contains the value."""
+
+    key_id: str
+    normalization_version: str
+    digest: str
+    # Digests under retired keys still referenced by stored rows, keyed by
+    # key_id. Used within a run to match and migrate rows; never persisted.
+    retired: dict[str, str] = Field(default_factory=dict)
+
+
+class StoredFinding(Finding):
+    """Internal finding for scheduled runs. Not part of the public API: scan()
+    projects these to Finding, so ScanResult's schema is unchanged."""
+
+    structural_path: str = ""
+    fingerprint: Fingerprint | None = None
 
 
 class ScanResult(BaseModel):

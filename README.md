@@ -17,6 +17,7 @@ or safe-to-share guarantee. Raw detected values are never included in results.
 src/pii_app/
   schema.py      data contracts (segments, detections, findings, results)
   extract.py     TXT / PDF / DOCX / CSV / XLSX / image extraction + OCR fallback
+  ocr.py         OCR engines: Tesseract (default), PaddleOCR (optional)
   detect.py      rule detector + OpenAI Privacy Filter + GLiNER2 adapters
   identifiers.py country ID rules (format + checksum + nearby label)
   sensitive.py   special/sensitive-category keyword detector
@@ -62,6 +63,31 @@ OCR requires the system Tesseract binary. Debian/Ubuntu:
 ```bash
 sudo apt-get install tesseract-ocr tesseract-ocr-eng
 ```
+
+### Optional: PaddleOCR (English + Hindi)
+
+Measured in `bench/ocr/` on synthetic English/Hindi/mixed pages: character
+error rate 0.03 vs 0.34 for Tesseract `eng` and 0.07 for Tesseract `hin+eng`,
+at roughly 10 s/page on CPU (Tesseract: under 1 s). Uses the PP-OCRv5 server
+detector and the Devanagari recognizer, which also reads English.
+
+```bash
+python -m pip install -e ".[paddle]"
+
+# Provision once (downloads ~225 MB into models/ocr/official_models/)
+PADDLE_PDX_CACHE_HOME="$PWD/models/ocr" python -c "from paddleocr import PaddleOCR; \
+  PaddleOCR(lang='hi', use_doc_orientation_classify=False, use_doc_unwarping=False, \
+  use_textline_orientation=False)"
+
+# Scan with it (loads only from the directory; never downloads)
+export PII_OCR_ENGINE=paddle
+export PII_OCR_MODEL_PATH="$PWD/models/ocr/official_models"
+```
+
+A missing or broken model directory fails at startup (`ocr_model_missing`);
+there is no fallback to Tesseract. Unlike Tesseract (30 s), PaddleOCR has no
+per-page timeout. With either engine, Devanagari digits in OCR output
+(०-९) are converted to 0-9 so ID rules and fingerprints see one form.
 
 ## Provision the model (once, offline from scanning)
 
@@ -131,7 +157,9 @@ curl -X POST http://127.0.0.1:8000/v1/scans \
 | `PII_DEVICE` | `cpu` (default) or `cuda` |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
-| `PII_OCR_LANG` | Tesseract language, default `eng` |
+| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `hin+eng`) |
+| `PII_OCR_ENGINE` | `tesseract` (default) / `paddle` |
+| `PII_OCR_MODEL_PATH` | Local PaddleOCR model directory (required for `paddle`) |
 
 Switching is a restart, not a code change:
 

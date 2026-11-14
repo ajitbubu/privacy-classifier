@@ -1,0 +1,239 @@
+"""Encrypted on-disk storage for uploaded originals and redacted outputs (eng D6).
+
+Layout: <data_dir>/<scan_id>/<object_id>, directories 0700, files 0600. Every
+object is encrypted; plaintext never touches the disk, not even temporarily.
+
+Format: the STREAM construction as used by Tink's AES-GCM-HKDF streaming AEAD.
+
+    header  = MAGIC (5) | salt (32) | nonce_prefix (7)
+    subkey  = HKDF-SHA256(master_key, salt, info = "pii-storage-v1|" + storage_key)
+    chunk i = AES-256-GCM(subkey, nonce = nonce_prefix | i (4, big-endian) | last (1),
+                          plaintext <= 64 KiB, aad = header)
+
+Binding the storage key into the subkey stops two objects being swapped; the
+counter stops reordering; the last-chunk flag stops truncation (dropping the
+final chunk leaves a chunk that was sealed with last = 0). Every object has
+exactly one last chunk, so an empty upload is one empty sealed chunk.
+
+Errors are codes, never paths or names (CLAUDE.md: never log filenames).
+"""
+
+import hashlib
+import os
+import re
+import secrets
+import shutil
+import stat
+import uuid
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+MAGIC = b"PIIS1"
+SALT_BYTES = 32
+PREFIX_BYTES = 7
+HEADER_BYTES = len(MAGIC) + SALT_BYTES + PREFIX_BYTES
+CHUNK_BYTES = 64 * 1024
+TAG_BYTES = 16
+MAX_CHUNKS = 2**32 - 1
+
+_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+class StorageError(Exception):
+    def __init__(self, code: str):
+        super().__init__(code)
+        self.code = code
+
+
+@dataclass(frozen=True)
+class StoredObject:
+    storage_key: str
+    size_bytes: int
+    sha256: str  # of the plaintext
+
+
+def load_key(path: str | None) -> bytes:
+    """Read the 32-byte master key: raw bytes or 64 hex characters. The file
+    must be readable by its owner only; anything else refuses to start."""
+    if not path:
+        raise StorageError("storage_key_missing")
+    try:
+        info = os.stat(path)
+    except FileNotFoundError:
+        raise StorageError("storage_key_missing") from None
+    if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+        raise StorageError("storage_key_insecure")
+    data = Path(path).read_bytes()
+    if len(data) == 32:
+        return data
+    try:
+        key = bytes.fromhex(data.decode("ascii").strip())
+    except (UnicodeDecodeError, ValueError):
+        raise StorageError("storage_key_invalid") from None
+    if len(key) != 32:
+        raise StorageError("storage_key_invalid")
+    return key
+
+
+def _nonce(prefix: bytes, index: int, last: bool) -> bytes:
+    if index > MAX_CHUNKS:
+        raise StorageError("storage_object_too_large")
+    return prefix + index.to_bytes(4, "big") + (b"\x01" if last else b"\x00")
+
+
+class EncryptedStorage:
+    def __init__(self, root: str | Path, key: bytes):
+        if len(key) != 32:
+            raise StorageError("storage_key_invalid")
+        self._key = key
+        self.root = Path(root)
+        if self.root.exists():
+            if self.root.stat().st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+                raise StorageError("storage_dir_insecure")
+        else:
+            self.root.mkdir(mode=0o700, parents=True)
+
+    # --- keys and paths --------------------------------------------------------
+
+    def _subkey(self, salt: bytes, storage_key: str) -> AESGCM:
+        hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt,
+                    info=b"pii-storage-v1|" + storage_key.encode("ascii"))
+        return AESGCM(hkdf.derive(self._key))
+
+    def _scan_dir(self, scan_id: str) -> Path:
+        if not _ID.match(scan_id):
+            raise StorageError("storage_key_malformed")
+        return self.root / scan_id
+
+    def _path(self, storage_key: str) -> Path:
+        parts = storage_key.split("/")
+        if len(parts) != 2 or not all(_ID.match(p) for p in parts):
+            raise StorageError("storage_key_malformed")
+        return self.root / parts[0] / parts[1]
+
+    # --- write -----------------------------------------------------------------
+
+    def writer(self, scan_id: str) -> "ObjectWriter":
+        directory = self._scan_dir(scan_id)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        return ObjectWriter(self, f"{scan_id}/{uuid.uuid4()}")
+
+    # --- read ------------------------------------------------------------------
+
+    def read_chunks(self, storage_key: str) -> Iterator[bytes]:
+        """Yield plaintext chunks. Raises StorageError("storage_object_corrupt")
+        on any tampering, reordering, truncation or wrong key, possibly after
+        earlier chunks were yielded: callers must not treat partial output as
+        complete unless the iterator finishes."""
+        path = self._path(storage_key)
+        try:
+            handle = open(path, "rb")
+        except FileNotFoundError:
+            raise StorageError("storage_object_missing") from None
+        with handle:
+            header = handle.read(HEADER_BYTES)
+            if len(header) != HEADER_BYTES or not header.startswith(MAGIC):
+                raise StorageError("storage_object_corrupt")
+            salt = header[len(MAGIC):len(MAGIC) + SALT_BYTES]
+            prefix = header[len(MAGIC) + SALT_BYTES:]
+            aead = self._subkey(salt, storage_key)
+            sealed_size = CHUNK_BYTES + TAG_BYTES
+            index = 0
+            current = handle.read(sealed_size)
+            while True:
+                following = handle.read(sealed_size)
+                last = not following
+                if len(current) < TAG_BYTES or (not last and len(current) != sealed_size):
+                    raise StorageError("storage_object_corrupt")
+                try:
+                    plain = aead.decrypt(_nonce(prefix, index, last), current, header)
+                except InvalidTag:
+                    raise StorageError("storage_object_corrupt") from None
+                yield plain
+                if last:
+                    return
+                current = following
+                index += 1
+
+    def read_all(self, storage_key: str) -> bytes:
+        return b"".join(self.read_chunks(storage_key))
+
+    # --- delete ----------------------------------------------------------------
+
+    def delete_scan(self, scan_id: str) -> None:
+        """Remove every object of a scan. Missing directories are not an error."""
+        directory = self._scan_dir(scan_id)
+        if directory.exists():
+            shutil.rmtree(directory)
+
+    def delete(self, storage_key: str) -> None:
+        """Remove one object (e.g. a superseded redacted output). Missing is fine."""
+        self._path(storage_key).unlink(missing_ok=True)
+
+    def scan_ids(self) -> list[str]:
+        return sorted(p.name for p in self.root.iterdir() if p.is_dir() and _ID.match(p.name))
+
+
+class ObjectWriter:
+    """Streams plaintext into one encrypted object. Use as a context manager;
+    the object appears under its final name only after a clean exit, and a
+    failed write leaves nothing behind."""
+
+    def __init__(self, storage: EncryptedStorage, storage_key: str):
+        self.storage_key = storage_key
+        self._final = storage._path(storage_key)
+        self._tmp = self._final.with_name(f".{self._final.name}.part")
+        salt = secrets.token_bytes(SALT_BYTES)
+        self._prefix = secrets.token_bytes(PREFIX_BYTES)
+        self._header = MAGIC + salt + self._prefix
+        self._aead = storage._subkey(salt, storage_key)
+        self._buffer = bytearray()
+        self._index = 0
+        self._size = 0
+        self._digest = hashlib.sha256()
+        self._fd: int | None = None
+        self.result: StoredObject | None = None
+
+    def __enter__(self) -> "ObjectWriter":
+        self._fd = os.open(self._tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(self._fd, self._header)
+        return self
+
+    def write(self, data: bytes) -> None:
+        self._size += len(data)
+        self._digest.update(data)
+        self._buffer += data
+        # Keep at least one byte back so the final chunk is sealed with last = 1.
+        while len(self._buffer) > CHUNK_BYTES:
+            self._seal(bytes(self._buffer[:CHUNK_BYTES]), last=False)
+            del self._buffer[:CHUNK_BYTES]
+
+    def _seal(self, plain: bytes, last: bool) -> None:
+        sealed = self._aead.encrypt(_nonce(self._prefix, self._index, last), plain, self._header)
+        os.write(self._fd, sealed)
+        self._index += 1
+
+    def __exit__(self, exc_type, exc, tb) -> bool:
+        try:
+            if exc_type is None:
+                self._seal(bytes(self._buffer), last=True)
+                os.fsync(self._fd)
+        except BaseException:
+            exc_type = True
+            raise
+        finally:
+            os.close(self._fd)
+            self._buffer.clear()
+            if exc_type is not None:
+                self._tmp.unlink(missing_ok=True)
+        if exc_type is not None:
+            return False
+        os.replace(self._tmp, self._final)
+        self.result = StoredObject(self.storage_key, self._size, self._digest.hexdigest())
+        return False

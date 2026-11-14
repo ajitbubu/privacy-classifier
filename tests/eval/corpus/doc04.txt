@@ -1,0 +1,9 @@
+Customer record 4
+Contact email: sam.iyer35@example.com
+SSN: 480-42-9989
+Aadhaar: 4687 2868 4676
+PAN: USMPH5592D
+Card number 4392 7551 0189 2369 on file.
+Phone 555-638-1017.
+Last login from 10.112.209.6.
+Invoice 7539 1771 3768 paid.

@@ -1,0 +1,361 @@
+"""Scan jobs: the job file schema and the runner.
+
+One run of one job:
+
+  drain old alerts -> take source lease (or skipped_locked)
+    -> heartbeat thread keeps the lease alive (separate from slow assets)
+    -> for each asset: skip if unchanged, else read -> extract -> detect
+       -> fingerprint -> store (one fenced transaction per asset)
+    -> finish run + enqueue alert events (one fenced transaction)
+    -> drain alerts
+
+A failed asset is recorded with coverage failed:<code> and its earlier
+findings are kept (never reported as removed). A run that loses its lease
+stops at the next write and is marked superseded. Nothing here logs paths,
+values or secrets: logs carry run, source and asset ids and fixed codes.
+"""
+
+import hashlib
+import json
+import logging
+import os
+import re
+import threading
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .alerts import WebhookSink, drain
+from .connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
+from .connectors.fs import FsConnector
+from .extract import extract_documents
+from .keys import KeyRing
+from .normalize import NORMALIZATION_VERSION
+from .pipeline import Pipeline
+from .policy import POLICY_VERSION
+from .schema import ScanError
+from .settings import Settings
+from .store import AssetRecord, LeaseLost, Store
+
+log = logging.getLogger(__name__)
+
+TIER_ORDER = ("RESTRICTED", "CONFIDENTIAL", "UNDETERMINED")
+
+EXIT_OK = 0
+EXIT_ALERTS_PENDING = 4
+EXIT_PARTIAL = 5
+EXIT_SUPERSEDED = 6
+
+
+class JobConfigError(Exception):
+    """Invalid job file. Carries field locations only, never field values."""
+
+    def __init__(self, code: str, fields: list[str] | None = None):
+        self.code = code
+        self.fields = fields or []
+        super().__init__(code)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class FsSource(_Strict):
+    kind: Literal["fs"]
+    root: str
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+
+
+class WebhookAlert(_Strict):
+    kind: Literal["webhook"]
+    url_secret: str  # path to a mounted secret file holding the URL
+    include_paths: bool = False  # masked locators in payloads; off by default
+
+
+class Job(_Strict):
+    version: Literal[1]
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
+    source: FsSource
+    alerts: list[WebhookAlert] = Field(default_factory=list)
+    full_rescan_every: int = Field(default=7, ge=1)
+    interval_minutes: int | None = Field(default=None, ge=1, le=10080)  # for `serve`
+    schedule_hint: str | None = None
+    retention_rules_ref: str | None = None
+
+
+def load_job(path: str) -> Job:
+    try:
+        raw = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    except OSError:
+        raise JobConfigError("job_file_unreadable") from None
+    except yaml.YAMLError:
+        raise JobConfigError("job_file_not_yaml") from None
+    try:
+        return Job.model_validate(raw)
+    except ValidationError as exc:
+        fields = sorted({".".join(str(part) for part in error["loc"]) for error in exc.errors()})
+        raise JobConfigError("job_invalid", fields) from None
+
+
+@dataclass(frozen=True)
+class RunnerConfig:
+    heartbeat_seconds: float = 15.0
+    stale_after_seconds: float = 120.0
+    claim_ttl_seconds: float = 300.0
+
+    @classmethod
+    def from_env(cls) -> "RunnerConfig":
+        config = cls(
+            heartbeat_seconds=float(os.getenv("PII_HEARTBEAT_SECONDS", "15")),
+            stale_after_seconds=float(os.getenv("PII_LEASE_STALE_SECONDS", "120")),
+            claim_ttl_seconds=float(os.getenv("PII_ALERT_CLAIM_TTL_SECONDS", "300")),
+        )
+        if config.stale_after_seconds < 2 * config.heartbeat_seconds:
+            raise JobConfigError("lease_stale_must_be_at_least_twice_heartbeat")
+        return config
+
+
+@dataclass(frozen=True)
+class RunOutcome:
+    run_id: str
+    status: str
+    summary: dict
+    exit_code: int
+
+
+class _Heartbeat(threading.Thread):
+    """Keeps the lease fresh independently of asset processing time, so a slow
+    asset is not mistaken for a dead run. Sets `lost` if the lease moved."""
+
+    def __init__(self, store: Store, lease, interval: float):
+        super().__init__(daemon=True)
+        self.store, self.lease, self.interval = store, lease, interval
+        self.stop = threading.Event()
+        self.lost = threading.Event()
+
+    def run(self):
+        while not self.stop.wait(self.interval):
+            try:
+                self.store.heartbeat(self.lease)
+            except LeaseLost:
+                self.lost.set()
+                return
+
+
+def build_connector(job: Job) -> FsConnector:
+    return FsConnector(job.source.root, job.source.include, job.source.exclude)
+
+
+def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
+    """Anything that changes detection output. A change forces rescans."""
+    config = {
+        "detectors": [getattr(d, "name", type(d).__name__) for d in pipeline.detectors],
+        "model_reference": pipeline.model_reference,
+        "policy_version": POLICY_VERSION,
+        "normalization_version": NORMALIZATION_VERSION,
+        "ocr": settings.ocr,
+        "ocr_lang": settings.ocr_lang,
+        "force_pdf_ocr": settings.force_pdf_ocr,
+    }
+    # Added only for non-default engines so existing Tesseract hashes (and the
+    # skip-unchanged state built on them) stay valid.
+    if settings.ocr_engine != "tesseract":
+        config["ocr_engine"] = [settings.ocr_engine, settings.ocr_det_model,
+                                settings.ocr_rec_model]
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
+def _tier(labels) -> str:
+    labels = set(labels)
+    for tier in TIER_ORDER[:-1]:
+        if tier in labels:
+            return tier
+    return "CONFIDENTIAL" if labels else "UNDETERMINED"
+
+
+_SAFE_CODE = re.compile(r"^[a-z0-9_]{1,80}$")
+
+
+def _code(value: str) -> str:
+    return value if _SAFE_CODE.match(value or "") else "unexpected_error"
+
+
+def run_job(
+    job: Job,
+    *,
+    store: Store,
+    pipeline: Pipeline,
+    keyring: KeyRing,
+    settings: Settings,
+    config: RunnerConfig,
+    connector=None,
+) -> RunOutcome:
+    connector = connector or build_connector(job)
+    sinks = [WebhookSink.from_secret_file(alert.url_secret) for alert in job.alerts]
+    include_paths = any(alert.include_paths for alert in job.alerts)
+    claim_ttl_ms = int(config.claim_ttl_seconds * 1000)
+
+    source_id = store.ensure_source(job.name, job.source.kind)
+    if sinks:
+        drain(store, source_id, job.name, sinks, claim_ttl_ms)
+
+    config_hash = scan_config_hash(pipeline, settings)
+    versions = {
+        "policy_version": POLICY_VERSION,
+        "model_reference": pipeline.model_reference,
+        "normalization_version": NORMALIZATION_VERSION,
+        "key_id": keyring.active,
+        "scan_config_hash": config_hash,
+    }
+    completed_before = store.count_runs(source_id, ("completed", "partial"))
+    full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
+
+    run_id, lease = store.start_run(
+        source_id, job.model_dump(mode="json"), versions,
+        stale_after_ms=int(config.stale_after_seconds * 1000),
+    )
+    if lease is None:
+        log.info("run skipped: source locked", extra={"run_id": run_id})
+        return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
+
+    heartbeat = _Heartbeat(store, lease, config.heartbeat_seconds)
+    heartbeat.start()
+    counts = Counter()
+    failures = Counter()
+    new_by_entity = Counter()
+    new_by_tier = Counter()
+    new_asset_ids: list[str] = []
+    new_locators: list[str] = []
+
+    try:
+        try:
+            refs = list(connector.list_assets())
+        except SourceError as exc:
+            store.finish_run(lease, "failed", {"error": exc.code}, error_code=exc.code,
+                             events=[("run_failed", {"run_id": run_id, "error": exc.code})]
+                             if sinks else None)
+            return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
+                           {"error": exc.code})
+
+        for ref in refs:
+            if heartbeat.lost.is_set():
+                raise LeaseLost()
+            locator = mask_locator(ref.locator, keyring.fingerprint)
+            outcome = _scan_asset(
+                store, lease, connector, pipeline, keyring, settings, ref, locator,
+                config_hash, full_rescan,
+            )
+            counts[outcome["result"]] += 1
+            if outcome.get("failure"):
+                failures[outcome["failure"]] += 1
+            for item in outcome.get("new", []):
+                new_by_entity[item.entity] += 1
+                new_by_tier[item.internal_label] += 1
+            if outcome.get("new"):
+                new_asset_ids.append(outcome["asset_id"])
+                new_locators.append(locator)
+
+        summary = {
+            "assets": dict(counts),
+            "failures": dict(failures),
+            "new_findings": sum(new_by_entity.values()),
+            "connector": getattr(connector, "stats", {}),
+            "full_rescan": full_rescan,
+        }
+        status = "partial" if failures else "completed"
+        events = []
+        if sinks and new_by_entity:
+            payload = {
+                "run_id": run_id,
+                "new_findings": sum(new_by_entity.values()),
+                "by_entity": dict(new_by_entity),
+                "by_tier": dict(new_by_tier),
+                "asset_ids": new_asset_ids[:200],
+            }
+            if include_paths:
+                payload["locators"] = new_locators[:200]
+            events.append(("new_findings", payload))
+        if sinks and failures:
+            events.append(("run_partial", {"run_id": run_id, "failures": dict(failures)}))
+        store.finish_run(lease, status, summary, events=events)
+        return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary)
+
+    except LeaseLost:
+        store.mark_superseded(run_id)
+        log.warning("run superseded: lease lost", extra={"run_id": run_id})
+        return RunOutcome(run_id, "superseded", dict(counts), EXIT_SUPERSEDED)
+    finally:
+        heartbeat.stop.set()
+        heartbeat.join(timeout=5)
+
+
+def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary) -> RunOutcome:
+    delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
+    pending = store.pending_event_count(source_id) if sinks else 0
+    summary = {**summary, "alerts": {**delivery, "pending": pending}}
+    if status in ("partial", "failed"):
+        code = EXIT_PARTIAL
+    elif pending:
+        code = EXIT_ALERTS_PENDING
+    else:
+        code = EXIT_OK
+    return RunOutcome(run_id, status, summary, code)
+
+
+def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
+                locator, config_hash, full_rescan) -> dict:
+    previous = store.asset_state(lease.source_id, locator)
+    unchanged = (
+        previous is not None
+        and previous.asset_digest == ref.digest
+        and previous.scan_config_hash == config_hash
+        and not previous.coverage.startswith("failed")
+    )
+    # Eng D7: a child's age changes without the file changing; always re-read.
+    holds_child_age = previous is not None and store.asset_has_entity(previous.id, "CHILD_AGE")
+
+    if unchanged and not full_rescan and not holds_child_age:
+        store.record_asset(lease, AssetRecord(
+            locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
+            coverage=previous.coverage, tier=previous.tier, metadata=ref.metadata,
+        ), None)
+        return {"result": "skipped_unchanged"}
+
+    try:
+        data = connector.read(ref)
+        stored = []
+        for document in extract_documents(
+            data, ref.filename, ocr=settings.ocr, force_pdf_ocr=settings.force_pdf_ocr,
+            ocr_lang=settings.ocr_lang, ocr_engine=pipeline.ocr_engine,
+        ):
+            stored.extend(pipeline.scan_document(document, keyring.fingerprint))
+    except (AssetReadError, ScanError) as exc:
+        code = _code(exc.code)
+        store.record_asset(lease, AssetRecord(
+            locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
+            coverage=f"failed:{code}",
+            tier=previous.tier if previous is not None else "UNDETERMINED",
+            metadata=ref.metadata,
+        ), None)
+        log.info("asset failed", extra={"code": code})
+        return {"result": "failed", "failure": code}
+
+    result = store.record_asset(lease, AssetRecord(
+        locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
+        coverage="full", tier=_tier(item.internal_label for item in stored),
+        metadata=ref.metadata,
+    ), stored)
+    new_keys = result["new_keys"]
+    new, seen = [], set()
+    for item in stored:
+        key = (item.structural_path, item.entity, item.fingerprint.digest)
+        if key in new_keys and key not in seen:
+            seen.add(key)
+            new.append(item)
+    return {"result": "scanned", "asset_id": result["asset_id"], "new": new}
+

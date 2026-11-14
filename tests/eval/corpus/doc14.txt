@@ -1,0 +1,9 @@
+Customer record 14
+Contact email: omar.shah57@example.com
+SSN: 433-93-8706
+Aadhaar: 2967 9665 8488
+PAN: WVIPS5444F
+Card number 4902 9253 9078 9575 on file.
+Phone 555-102-6294.
+Last login from 10.240.54.130.
+Invoice 8525 7356 1886 paid.
