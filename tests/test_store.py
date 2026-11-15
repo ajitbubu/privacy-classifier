@@ -31,11 +31,10 @@ class Clock:
 def _reset_postgres(url):
     engine = sa.create_engine(url)
     with engine.begin() as conn:
-        for table in ("workers", "redaction_files", "redaction_runs", "approval_items",
-                      "approvals", "type_decisions", "occurrences", "scan_files", "scans",
-                      "alert_events", "findings", "assets", "runs", "leases", "sources",
-                      "alembic_version"):
-            conn.exec_driver_sql(f"DROP TABLE IF EXISTS {table} CASCADE")
+        # Every table there is, so a table added by a later migration is dropped too.
+        existing = sa.MetaData()
+        existing.reflect(bind=conn)
+        existing.drop_all(bind=conn)
     engine.dispose()
 
 
