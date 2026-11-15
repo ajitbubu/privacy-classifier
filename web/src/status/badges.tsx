@@ -25,7 +25,9 @@ export const SCAN_STATES = {
   running: { variant: "info", icon: CirclePlay, label: "Running" },
   pausing: { variant: "warning", icon: Hourglass, label: "Pausing" },
   paused: { variant: "warning", icon: CirclePause, label: "Paused" },
-  completed: { variant: "success", icon: CircleCheck, label: "Completed" },
+  // Neutral, like coverage: a finished scan says nothing about the data being
+  // safe, least of all when it found nothing (CLAUDE.md, design 2A).
+  completed: { variant: "secondary", icon: CircleCheck, label: "Completed" },
   completed_with_exceptions: { variant: "warning", icon: CircleAlert,
                                label: "Completed with exceptions" },
   stopped: { variant: "outline", icon: Square, label: "Stopped" },

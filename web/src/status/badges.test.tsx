@@ -31,6 +31,13 @@ describe("state → badge map", () => {
     expect(Object.values(COVERAGE).map((s) => s.variant)).not.toContain("success");
   });
 
+  // Regression: a scan with zero findings still showed a green "Completed" badge
+  // above the neutral zero-findings card (CLAUDE.md: zero findings never imply
+  // safe). Found by /review on 2026-11-14 (PR #1).
+  it("never shows a scan state in the success colour", () => {
+    expect(Object.values(SCAN_STATES).map((s) => s.variant)).not.toContain("success");
+  });
+
   it("renders the label as text with a decorative icon", () => {
     const { container } = render(<StatusBadge spec={OUTCOME.verified} />);
     expect(screen.getByText("Redacted")).toBeTruthy();
