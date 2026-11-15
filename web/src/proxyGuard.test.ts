@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { allowedHostsFor, checkUiRequest } from "./proxyGuard";
+import { allowedHostsFor, apiPath, checkUiRequest } from "./proxyGuard";
 
 const HOSTS = allowedHostsFor(5173);
 const OURS = { host: "127.0.0.1:5173", origin: "http://127.0.0.1:5173" };
@@ -35,5 +35,23 @@ describe("checkUiRequest", () => {
     expect(check("POST", { host: OURS.host, "x-pii-csrf": "1" })).toBe("origin_required");
     expect(check("PUT", OURS)).toBe("csrf_header_required");
     expect(check("POST", { ...OURS, "x-pii-csrf": "yes" })).toBe("csrf_header_required");
+  });
+});
+
+// Regression: "/apiv1/..." skipped the guard but was still proxied (PR #1 review).
+describe("apiPath", () => {
+  it("forwards only /api/...", () => {
+    expect(apiPath("/api/v1/upload-scans")).toBe("api");
+    expect(apiPath("/api/")).toBe("api");
+  });
+  it("refuses paths that only start with /api", () => {
+    for (const url of ["/apiv1/upload-scans", "/api.v1/x", "/apix", "/api", "/api?x=1"]) {
+      expect(apiPath(url), url).toBe("refuse");
+    }
+  });
+  it("leaves the app's own files alone", () => {
+    expect(apiPath("/")).toBeNull();
+    expect(apiPath("/assets/index.js")).toBeNull();
+    expect(apiPath("/scans/1/results")).toBeNull();
   });
 });

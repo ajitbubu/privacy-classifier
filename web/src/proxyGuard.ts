@@ -10,7 +10,12 @@
  *    which neither the proxy nor the API answers.
  *
  * Plain GETs stay possible without the header so downloads can be ordinary
- * links; a cross-site page cannot read their responses.
+ * links; a cross-site page cannot read their responses. The dev and preview
+ * servers run with cors: false, so no preflight is ever answered.
+ *
+ * The guard and the proxy must agree on which paths are the API: only "/api/..."
+ * is. Anything else that merely starts with "/api" ("/apiv1", "/api.x") gets
+ * 404, never the proxy (apiPath below).
  */
 
 export const CSRF_HEADER = "x-pii-csrf";
@@ -41,6 +46,15 @@ export function checkUiRequest(req: GuardRequest, allowedHosts: string[]): strin
   if (origin === undefined) return "origin_required";
   if (header(req, CSRF_HEADER) !== "1") return "csrf_header_required";
   return null;
+}
+
+const API_PREFIX = /^\/api\//;
+
+/** "api" for a path the proxy forwards, "refuse" for one that only looks like
+ * it, null for everything else (the app's own files). */
+export function apiPath(url: string): "api" | "refuse" | null {
+  if (!url.startsWith("/api")) return null;
+  return API_PREFIX.test(url) ? "api" : "refuse";
 }
 
 export function allowedHostsFor(port: number): string[] {
