@@ -601,6 +601,14 @@ def test_docx_unread_parts_are_dropped_and_listed():
     settings.element.append(parse_xml(f'<w:attachedTemplate {ns} r:id="{template}"/>'))
     settings.element.append(parse_xml(
         f'<w:docVars {ns}><w:docVar w:name="owner" w:val="{EMAIL}"/></w:docVars>'))
+    source = settings.relate_to(
+        "file:///C:/Users/asha.rao/contacts.xlsx",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/mailMergeSource",
+        is_external=True)
+    settings.element.append(parse_xml(
+        f'<w:mailMerge {ns}><w:mainDocumentType w:val="formLetters"/>'
+        f'<w:query w:val="SELECT * FROM `C:\\Users\\asha.rao\\contacts.xlsx`"/>'
+        f'<w:dataSource r:id="{source}"/></w:mailMerge>'))
     buffer = _io.BytesIO()
     word.save(buffer)
     data = buffer.getvalue()
@@ -612,7 +620,7 @@ def test_docx_unread_parts_are_dropped_and_listed():
     assert leaks == []
     assert redacted.removals == removal_inventory(data, ".docx")
     assert {"1 embedded document", "custom XML data", "document variables",
-            "attached template link"} <= set(redacted.removals)
+            "attached template link", "mail merge settings"} <= set(redacted.removals)
 
 
 def test_replace_across_runs_keeps_the_text_around_the_mask():

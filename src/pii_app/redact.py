@@ -973,8 +973,11 @@ _DOCX_DROP_RELS = ("/comments", "/commentsExtended", "/commentsIds", "/commentsE
                    "/oleObject", "/package", "/hyperlink", "/glossaryDocument",
                    "/aFChunk", "/customXml")
 # Settings children extraction never reads: footnote/endnote layout, document
-# variables (name/value pairs) and the template link (often a user's path).
-_DOCX_DROP_SETTINGS = ("footnotePr", "endnotePr", "docVars", "attachedTemplate")
+# variables (name/value pairs), the template link and mail merge (query and data
+# source, often a user's path).
+_DOCX_DROP_SETTINGS = ("footnotePr", "endnotePr", "docVars", "attachedTemplate", "mailMerge")
+_DOCX_DROP_SETTINGS_RELS = ("/attachedTemplate", "/mailMergeSource", "/mailMergeHeaderSource",
+                            "/recipientData")
 _DOCX_PROPERTY_FIELDS = ("author", "title", "subject", "keywords", "comments",
                          "last_modified_by", "category", "content_status", "identifier")
 
@@ -1036,6 +1039,7 @@ def _docx_count(word) -> dict[str, int]:
     settings = word.settings.element
     found["variables"] = any(True for _e in settings.iter(_W + "docVars"))
     found["template"] = any(True for _e in settings.iter(_W + "attachedTemplate"))
+    found["mail_merge"] = any(True for _e in settings.iter(_W + "mailMerge"))
     return found
 
 
@@ -1077,6 +1081,8 @@ def docx_removals(data: bytes) -> list[str]:
         removed.append("document variables")
     if found["template"]:
         removed.append("attached template link")
+    if found["mail_merge"]:
+        removed.append("mail merge settings")
     if found["properties"]:
         removed.append("document properties (author, title and similar)")
     return removed
@@ -1171,7 +1177,7 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
             element.getparent().remove(element)
     settings_rels = word.part._settings_part.rels
     for rid, rel in list(settings_rels.items()):
-        if rel.reltype.endswith("/attachedTemplate"):
+        if rel.reltype.endswith(_DOCX_DROP_SETTINGS_RELS):
             settings_rels.pop(rid)
     for prop in _DOCX_PROPERTY_FIELDS:
         try:

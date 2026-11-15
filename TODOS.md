@@ -73,7 +73,7 @@
   recoveries, release it as failed (store.py `claim_next_scan`, worker.py `serve`).
 - [x] **Retention sweep: one bad orphan folder stops the rest (P3).** Done. The orphan loop's
   `storage.delete_scan` has no OSError guard (retention.py `sweep`).
-- [ ] **DOCX `w:mailMerge` kept (P3).** Its query and data-source link often hold a file path, like
+- [x] **DOCX `w:mailMerge` kept (P3).** Done. Its query and data-source link often hold a file path, like
   attachedTemplate (redact.py `_DOCX_DROP_SETTINGS`).
 - [ ] **Slow detection can lose a live worker's lease (P3, multi-worker only).** One batch's detection
   refreshes nothing; over 120 s another worker recovers the scan (fencing keeps it correct, the work is
