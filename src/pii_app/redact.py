@@ -129,7 +129,6 @@ def _apply(text: str, spans: list[tuple[int, int, str]]) -> tuple[str, list[tupl
 # extractor names it after the format and, for large files, chunks it with
 # loci "<kind>/chars" whose offsets are also absolute (store.canonical_position).
 PLAIN_LOCI = {"text": "txt/chars", "log": "log/chars"}
-TXT_LOCI = {"text", "txt/chars"}
 
 
 def _decode(data: bytes) -> str:
@@ -778,13 +777,18 @@ _PROPERTY_FIELDS = ("creator", "title", "subject", "description", "keywords",
 
 def _xlsx_unscanned(formulas_book, book) -> dict[str, int]:
     found = {"formulas": 0, "hidden": 0, "names": len(book.defined_names), "comments": 0,
-             "links": 0, "drawings": 0, "headers": 0}
+             "links": 0, "drawings": 0, "headers": 0, "custom": len(book.custom_doc_props),
+             "validations": 0, "conditional": 0, "tables": 0, "pivots": 0}
     for sheet in formulas_book.worksheets:
         found["formulas"] += sum(1 for row in sheet.iter_rows() for c in row if c.data_type == "f")
     for sheet in book.worksheets:
         found["hidden"] += sheet.sheet_state != "visible"
         found["names"] += len(sheet.defined_names)
         found["drawings"] += len(sheet._charts) + len(sheet._images)
+        found["validations"] += len(sheet.data_validations.dataValidation)
+        found["conditional"] += sum(len(rules) for rules in sheet.conditional_formatting._cf_rules.values())
+        found["tables"] += len(sheet.tables)
+        found["pivots"] += len(sheet._pivots)
         hf = sheet.HeaderFooter
         found["headers"] += any(part is not None and (part.left.text or part.center.text or part.right.text)
                                 for part in (hf.oddHeader, hf.oddFooter, hf.evenHeader,
@@ -817,12 +821,27 @@ def xlsx_removals(data: bytes) -> list[str]:
         removed.append("page headers and footers")
     if found["properties"]:
         removed.append("document properties (author, title and similar)")
+    if found["custom"]:
+        removed.append("custom document properties")
+    if found["validations"]:
+        removed.append(_plural(found["validations"], "data validation rule", "data validation rules"))
+    if found["conditional"]:
+        removed.append(_plural(found["conditional"], "conditional formatting rule",
+                               "conditional formatting rules"))
+    if found["tables"]:
+        removed.append(_plural(found["tables"], "table definition", "table definitions")
+                       + " (the cells stay)")
+    if found["pivots"]:
+        removed.append(_plural(found["pivots"], "pivot table", "pivot tables"))
     removed.append("sheet names (replaced with Sheet 1, Sheet 2, ...)")
     return removed
 
 
 def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
+    from openpyxl.formatting.formatting import ConditionalFormattingList
     from openpyxl.packaging.core import DocumentProperties
+    from openpyxl.packaging.custom import CustomPropertyList
+    from openpyxl.worksheet.datavalidation import DataValidationList
     from openpyxl.worksheet.header_footer import HeaderFooter
 
     ordered = _check(list(spans))
@@ -874,6 +893,7 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
             book.remove(sheet)
     book.defined_names.clear()
     book.properties = DocumentProperties(creator=None)  # not even a tool name
+    book.custom_doc_props = CustomPropertyList()
     for position, (_index, sheet) in enumerate(kept, start=1):
         sheet.title = f"__redacted_{position}"
     for position, (_index, sheet) in enumerate(kept, start=1):
@@ -881,6 +901,12 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
         sheet.defined_names.clear()
         sheet._charts, sheet._images = [], []
         sheet.HeaderFooter = HeaderFooter()
+        # openpyxl reads these back and saves them; none is scanned (pivot caches
+        # hold copies of source values, the rest can hold literal text).
+        sheet.data_validations = DataValidationList()
+        sheet.conditional_formatting = ConditionalFormattingList()
+        sheet.tables.clear()
+        sheet._pivots = []
         for row in sheet.iter_rows():
             for cell in row:
                 cell.comment = None

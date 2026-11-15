@@ -425,6 +425,44 @@ def test_xlsx_removal_inventory_lists_what_is_dropped():
         removal_inventory(XLSX_DOC, ".xlsx")
 
 
+# Regression: custom properties and data validations kept the original value in a
+# copy marked verified. Found by /review + /qa on 2026-11-14 (PR #1).
+def test_xlsx_parts_openpyxl_keeps_are_dropped_and_listed():
+    import io as _io
+    import zipfile
+
+    from openpyxl.formatting.rule import Rule
+    from openpyxl.packaging.custom import StringProperty
+    from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.worksheet.table import Table
+
+    def build(book):
+        sheet = book.active
+        sheet.append(["Email", "Note"])
+        sheet.append([EMAIL, "x"])
+        book.custom_doc_props.append(StringProperty(name="Owner", value=EMAIL))
+        rule = DataValidation(type="list", formula1=f'"{EMAIL},other"', prompt=f"use {EMAIL}")
+        sheet.add_data_validation(rule)
+        rule.add("B2")
+        sheet.conditional_formatting.add("B2", Rule(type="containsText", operator="containsText",
+                                                    text=EMAIL, formula=[f'NOT(ISERROR(SEARCH("{EMAIL}",B2)))']))
+        sheet.add_table(Table(displayName="People", ref="A1:B2"))
+
+    data = _xlsx(build)
+    redacted = redact_xlsx(data, spans_for(data, "a.xlsx", "label"))
+    parts = zipfile.ZipFile(_io.BytesIO(redacted.data))
+    assert [n for n in parts.namelist() if EMAIL.encode() in parts.read(n)] == []
+    assert redacted.removals == [
+        "document properties (author, title and similar)",  # openpyxl's default creator
+        "custom document properties",
+        "1 data validation rule",
+        "1 conditional formatting rule",
+        "1 table definition (the cells stay)",
+        "sheet names (replaced with Sheet 1, Sheet 2, ...)",
+    ]
+    verify_rescan(redacted, "a.xlsx")
+
+
 def test_xlsx_sheet_starting_below_a1_still_maps():
     def build(book):
         sheet = book.active
