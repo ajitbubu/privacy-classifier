@@ -128,13 +128,20 @@ class ScanWorker:
     def serve(self, stop: threading.Event, idle_seconds: float = 2.0) -> None:
         last_sweep = 0.0
         while not stop.is_set():
-            self.heartbeat()
-            if time.monotonic() - last_sweep > retention.SWEEP_SECONDS:
-                retention.sweep(self.store, self.storage)
-                last_sweep = time.monotonic()
-            busy = self.run_once()
-            if self.redactions is not None:
-                busy = self.redactions.run_once() or busy
+            try:
+                self.heartbeat()
+                if time.monotonic() - last_sweep > retention.SWEEP_SECONDS:
+                    last_sweep = time.monotonic()
+                    retention.sweep(self.store, self.storage)
+                busy = self.run_once()
+                if self.redactions is not None:
+                    busy = self.redactions.run_once() or busy
+            except Exception as exc:
+                # One failing step (a locked database, a full disk) must not end
+                # the worker: its claims go stale and are recovered. Only the
+                # exception type is logged, never its text (it may hold values).
+                log.error("worker step failed", extra={"error": type(exc).__name__})
+                busy = False
             if not busy:
                 stop.wait(idle_seconds)
 

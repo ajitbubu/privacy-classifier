@@ -123,6 +123,29 @@ def test_a_failed_removal_is_finished_later(env, monkeypatch):
     assert store.get_scan(scan_id)["files_state"] == "deleted"
 
 
+# Regression: an OSError from one removal escaped sweep and ended the worker loop.
+# Found by /review on 2026-11-14 (PR #1).
+def test_sweep_keeps_going_after_a_failed_removal(env, monkeypatch):
+    store, storage, now = env
+    first, second = scanned(store, storage), scanned(store, storage)
+    real = storage.delete_scan
+
+    def broken_for_first(scan_id):
+        if scan_id == first:
+            raise OSError("disk")
+        real(scan_id)
+
+    monkeypatch.setattr(storage, "delete_scan", broken_for_first)
+    now["ms"] += 8 * DAY_MS
+    counts = sweep(store, storage)  # must not raise
+    assert counts["deleted"] == 1 and counts["busy"] == 1
+    assert store.get_scan(first)["files_state"] == "deleting"  # finished next sweep
+    assert store.get_scan(second)["files_state"] == "deleted"
+    monkeypatch.undo()
+    sweep(store, storage)
+    assert store.get_scan(first)["files_state"] == "deleted"
+
+
 def test_sweep_deletes_expired_scans_and_orphans(env):
     store, storage, now = env
     old = scanned(store, storage)

@@ -29,6 +29,8 @@ const REASONS: Record<string, { text: string; fix: string }> = {
                        fix: "Approve again; if it repeats, open and re-save the file." },
   redaction_failed: { text: "This file couldn't be redacted",
                       fix: "Open and re-save the file, then scan and approve again." },
+  verification_detector_failed: { text: "Detection failed while checking the redacted copy",
+                                  fix: "No copy was kept. Approve again; if it repeats, check the detection model." },
     docx_invalid: { text: "The document couldn't be opened for redaction",
                   fix: "Open and re-save it in Word, then scan again." },
     xlsx_invalid: { text: "The workbook couldn't be opened for redaction",

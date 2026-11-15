@@ -383,3 +383,25 @@ def test_rescan_in_batches_keeps_review_decisions(env):
     carried = again[(first["locus"], first["locus_start"], first["entity"])]
     assert (carried["decision"], carried["decided_by"]) == ("keep", "alex")
     assert carried["run_id"] != first["run_id"]
+
+
+# Regression: the serve loop had no exception boundary, so one failing step ended
+# the worker process. Found by /review on 2026-11-14 (PR #1).
+def test_serve_survives_a_failing_step(env, monkeypatch):
+    import threading
+
+    store, storage = env
+    worker = make_worker(store, storage)
+    stop = threading.Event()
+    calls = []
+
+    def flaky_run_once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        stop.set()
+        return False
+
+    monkeypatch.setattr(worker, "run_once", flaky_run_once)
+    worker.serve(stop, idle_seconds=0.01)  # must not raise
+    assert len(calls) == 2

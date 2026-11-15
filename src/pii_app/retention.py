@@ -53,6 +53,11 @@ def sweep(store: Store, storage: EncryptedStorage) -> dict[str, int]:
             counts["deleted"] += 1
         except StoreError:
             counts["busy"] += 1  # e.g. a redaction run; retried next sweep
+        except OSError:
+            # The removal failed: the scan stays "deleting" and the next sweep
+            # finishes it. One bad folder must not stop the others.
+            counts["busy"] += 1
+            log.warning("retention removal failed", extra={"scan_id": scan["id"]})
     for scan_id in storage.scan_ids():
         if store.get_scan(scan_id) is None:
             storage.delete_scan(scan_id)

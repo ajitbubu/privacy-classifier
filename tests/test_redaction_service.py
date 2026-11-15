@@ -429,6 +429,34 @@ def test_large_redaction_failures_leave_no_output(env, monkeypatch, child, statu
     assert _stored_keys(storage) == before  # the written output was deleted
 
 
+# Regression: a detector ScanError during the re-scan escaped run_once and ended
+# the worker; the run was then re-claimed and crashed again. Found by /review on
+# 2026-11-14 (PR #1).
+@pytest.mark.parametrize("large", [False, True])
+def test_detector_failure_during_rescan_fails_the_file_not_the_worker(env, monkeypatch,  # noqa: F811
+                                                                     large):
+    from pii_app import redaction_service
+    from pii_app.schema import ScanError
+
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    if large:
+        monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    before = _stored_keys(storage)
+    svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05)
+    approve(svc, store, scan_id)
+
+    def failing_detector(*_args, **_kwargs):
+        raise ScanError("model_inference_failed")
+
+    monkeypatch.setattr(svc.pipeline, "scan_document", failing_detector)
+    assert svc.run_once() is True  # must not raise
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"], file["output_key"]) == (
+        "failed", "verification_detector_failed", None)
+    assert _stored_keys(storage) == before  # nothing written stays
+
+
 def test_large_redaction_refuses_a_changed_original(env, monkeypatch):  # noqa: F811
     from pii_app import redaction_service
 

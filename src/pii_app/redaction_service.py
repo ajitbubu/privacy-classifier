@@ -135,7 +135,10 @@ def _redact_large_child(conn, source: tuple, extension: str, spans: list, memory
 # Failed, like a scan failure; a writer's refusal leaves it Not redacted.
 _CHILD_FAILURES = {"crashed": "redaction_crashed", "time_limit": "redaction_time_limit",
                    "redaction_memory_limit": "redaction_memory_limit",
-                   "redaction_failed": "redaction_failed"}
+                   "redaction_failed": "redaction_failed",
+                   # The detector failed while re-scanning the output: never "verified"
+                   # and never zero findings (CLAUDE.md), just this file failed.
+                   "verification_detector_failed": "verification_detector_failed"}
 
 
 class RedactionService:
@@ -234,6 +237,8 @@ class RedactionService:
                    self.pipeline.scan_document)
         except RedactionError as exc:
             return "not_redacted", exc.code, None
+        except ScanError:
+            return "failed", "verification_detector_failed", None
         with self.storage.writer(scan_id) as out:
             out.write(redacted.data)
         return "verified", None if spans else "nothing_to_redact", out.result.storage_key
@@ -275,6 +280,8 @@ class RedactionService:
                 on_message=on_batch)
         except RedactionError as exc:
             status, payload = "not_redacted", exc.code
+        except ScanError:  # the re-scan in on_batch; the child is already stopped
+            status, payload = "failed", "verification_detector_failed"
         except BaseException:
             if state["key"]:
                 self.storage.delete(state["key"])
