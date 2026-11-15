@@ -109,7 +109,7 @@
   and SQLite calls inside `async def`; move them to the threadpool.
 - [ ] **Approve / delete race on Postgres (P3).** `begin_delete` checks for queued redaction runs before
   locking the scan row (store.py `begin_delete`); lock it with `with_for_update` first.
-- [ ] **Downloads fail after 200 (P3).** `open_output` / `stream_zip` read storage lazily, so a missing
+- [x] **Downloads fail after 200 (P3).** Done: first chunk read before responding; missing → 404. `open_output` / `stream_zip` read storage lazily, so a missing
   object resets the stream instead of returning 404/409 (redaction_service.py); read the first chunk
   before responding.
 - [ ] **File names (P3).** Display names are masked with rules only (connectors/base.py

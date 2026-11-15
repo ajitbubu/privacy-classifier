@@ -250,7 +250,7 @@ def uploads(request: Request) -> Uploads:
 
 
 _NOT_FOUND = {"scan_not_found", "occurrence_not_found", "output_not_found",
-              "no_redacted_outputs", "file_not_found"}
+              "no_redacted_outputs", "file_not_found", "storage_object_missing"}
 
 
 def _http_error(code: str) -> HTTPException:

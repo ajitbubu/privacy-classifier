@@ -311,7 +311,7 @@ class RedactionService:
         """(download name, plaintext chunks) of one file from the latest run."""
         for file in self._downloadable(scan_id):
             if file["scan_file_id"] == scan_file_id:
-                return _member_names([file])[0], self.storage.read_chunks(file["output_key"])
+                return _member_names([file])[0], _started(self.storage.read_chunks(file["output_key"]))
         raise RedactionError("output_not_found")
 
     def stream_zip(self, scan_id: str) -> Iterator[bytes]:
@@ -320,6 +320,14 @@ class RedactionService:
         raises, so a truncated archive is never presented as complete."""
         files = self._downloadable(scan_id)
         members = list(zip(_member_names(files), [f["output_key"] for f in files]))
+        for _name, key in members:  # missing or corrupt before the first byte: 404/409
+            chunks = self.storage.read_chunks(key)
+            try:
+                next(chunks, None)
+            except StorageError as exc:
+                raise RedactionError(exc.code) from None
+            finally:
+                chunks.close()
         return self._zip(members)
 
     def _zip(self, members: list[tuple[str, str]]) -> Iterator[bytes]:
@@ -332,6 +340,22 @@ class RedactionService:
                         yield sink.drain()
                 yield sink.drain()
         yield sink.drain()
+
+
+def _started(chunks: Iterator[bytes]) -> Iterator[bytes]:
+    """Read the first chunk now, so a missing or corrupt object raises before a
+    streaming response sends "200", not partway through the body."""
+    try:
+        first = next(chunks, None)
+    except StorageError as exc:
+        raise RedactionError(exc.code) from None
+
+    def rest() -> Iterator[bytes]:
+        if first is not None:
+            yield first
+        yield from chunks
+
+    return rest()
 
 
 def strips_unscanned(file: dict) -> bool:

@@ -289,3 +289,23 @@ def test_scan_list_says_when_it_is_cut_short(client, monkeypatch):
     body = client.get("/v1/upload-scans", headers=AUTH).json()
     assert (len(body["scans"]), body["truncated"]) == (2, True)
     assert [s["name"] for s in body["scans"]] == ["three", "two"]  # newest first
+
+
+# Regression: the stored copy was read lazily inside the streaming response, so a
+# missing or corrupt object failed after "200" had been sent (a reset or truncated
+# body). Found by /review on 2026-11-14 (PR #1).
+def test_a_missing_redacted_copy_fails_before_the_download_starts(client):
+    scan_id = new_scan(client)
+    client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
+    run_worker()
+    up = api.app.state.uploads
+    up.redactions.approve(scan_id, "alex", "label", up.store.snapshot_hashes(scan_id, "label"), {})
+    up.redactions.run_once()
+    [file] = up.redactions.outputs(scan_id)["files"]
+    up.storage.delete(file["output_key"])  # e.g. removed by a concurrent delete
+
+    base = f"/v1/upload-scans/{scan_id}/redactions"
+    one = client.get(f"{base}/files/{file['scan_file_id']}", headers=AUTH)
+    assert (one.status_code, one.json()["detail"]) == (404, "storage_object_missing")
+    archive = client.get(f"{base}/archive", headers=AUTH)
+    assert (archive.status_code, archive.json()["detail"]) == (404, "storage_object_missing")
