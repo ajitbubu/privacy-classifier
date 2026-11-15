@@ -1643,8 +1643,8 @@ class Store:
 
     def current_run(self, scan_id: str) -> dict | None:
         """The scan's newest redaction run that isn't superseded, with its
-        approval (who, when), approved item decisions by occurrence id, and
-        per-file status. Used by Scan Results; None before any approval."""
+        approval (who, when) and per-file status. None before any approval.
+        Scan Results counts the approved items in SQL (outcome_counts)."""
         with self._read() as conn:
             run = conn.execute(
                 sa.select(redaction_runs, approvals.c.approved_by,
@@ -1655,12 +1655,26 @@ class Store:
                 .order_by(redaction_runs.c.created_ms.desc())).first()
             if run is None:
                 return None
-            items = {r.occurrence_id: r.decision for r in conn.execute(
-                sa.select(approval_items.c.occurrence_id, approval_items.c.decision)
-                .where(approval_items.c.approval_id == run.approval_id)).all()}
             files = {r.scan_file_id: dict(r._mapping) for r in conn.execute(
                 sa.select(redaction_files).where(redaction_files.c.run_id == run.id)).all()}
-        return {**dict(run._mapping), "items": items, "files": files}
+        return {**dict(run._mapping), "files": files}
+
+    def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple]:
+        """Current findings grouped by (file, entity, approved decision), where
+        the decision is the given approval's item for that finding or None when
+        the approval doesn't cover it: (scan_file_id, entity, decision, count)."""
+        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
+            approval_items.c.approval_id == approval_id)
+        with self._read() as conn:
+            return [tuple(r) for r in conn.execute(
+                sa.select(occurrences.c.scan_file_id, occurrences.c.entity,
+                          approval_items.c.decision, sa.func.count())
+                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                .outerjoin(approval_items, item)
+                .where(scan_files.c.scan_id == scan_id)
+                .where(occurrences.c.run_id == scan_files.c.run_id)
+                .group_by(occurrences.c.scan_file_id, occurrences.c.entity,
+                          approval_items.c.decision)).all()]
 
     def latest_redaction(self, scan_id: str) -> dict | None:
         """The scan's latest completed run, its approval, and per-file results

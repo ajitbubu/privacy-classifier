@@ -79,8 +79,7 @@
   refreshes nothing; over 120 s another worker recovers the scan (fencing keeps it correct, the work is
   wasted). Refresh the lease in `on_batch` before detection (worker.py `_scan_file`).
 - [ ] **Large-scan performance (P2).**
-  - `results.summarize` (src/pii_app/results.py:26) loads every occurrence and approval item to count
-    them; use SQL GROUP BY. (Done: `usePoll` now skips a tick while a request is in flight.)
+  - (Done: Results counts come from one grouped query; `usePoll` skips a tick while a request is in flight.)
   - Preview's partly-redacted check is O(files × occurrences) and `partly_redacted` is O(keep × redact)
     (src/pii_app/preview.py:349, redact.py `partly_redacted`); group once and use bisect like `Masked`.
   - `_merge_occurrences` calls `_upsert_finding` once per item (store.py `_merge_occurrences`); dedupe

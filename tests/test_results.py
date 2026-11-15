@@ -86,3 +86,21 @@ def test_counts_stay_after_files_are_deleted(env):  # noqa: F811
     assert after["totals"] == before["totals"]
     assert after["files_deleted_ms"] is not None
     assert [f["downloadable"] for f in after["files"]] == [False]
+
+
+# Regression: summarize loaded every current finding (resolve_decisions) and every
+# approval item into Python just to count them, on each 3 s poll of a large scan.
+# The counts now come from one grouped query. Found by /review on 2026-11-14 (PR #1).
+def test_counts_come_from_the_database_not_every_finding(env, monkeypatch):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT])
+    store.set_type_decision(scan_id, "PHONE", "keep", None, "Helpline", "alex")
+    approve(store, storage, scan_id).run_once()
+    expected = summarize(store, scan_id)
+
+    def loads_every_finding(*_args, **_kwargs):
+        raise AssertionError("summarize must not load every finding")
+
+    monkeypatch.setattr(store, "resolve_decisions", loads_every_finding)
+    assert "items" not in store.current_run(scan_id)  # no per-finding rows either
+    assert summarize(store, scan_id) == expected
