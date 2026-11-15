@@ -29,6 +29,8 @@ const TABLE: Record<string, ErrorCopy> = {
                     fix: "Start a new scan to add more files." },
   scan_has_no_files: { title: "Add at least one file first.", fix: "Upload a file, then continue." },
   scan_busy: { title: "This scan is busy.", fix: "Pause or stop the scan first." },
+  occurrence_not_current: { title: "This finding is from an earlier scan.",
+                            fix: "Reload the preview, then decide again." },
   invalid_transition: { title: "The scan changed before that could take effect.",
                         fix: "This page now shows its current state." },
   named_actor_required: { title: "Approvals need a named person.",

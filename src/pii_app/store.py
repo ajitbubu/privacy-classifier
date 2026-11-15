@@ -1178,13 +1178,22 @@ class Store:
         """Carry review decisions over from the file's previous results, matched
         by identity (this upload + canonical position + entity): eng run 2.
         `loci` limits the lookup to the positions of one batch."""
+        # The newest run that produced results for this file: usually its current
+        # run, but not after a re-scan where the file failed (no occurrences).
+        source_run = conn.execute(
+            sa.select(occurrences.c.run_id)
+            .join(runs, runs.c.id == occurrences.c.run_id)
+            .where(occurrences.c.scan_file_id == scan_file_id)
+            .order_by(runs.c.started_ms.desc()).limit(1)
+        ).scalar_one_or_none()
+        if source_run is None:
+            return
         query = (
             sa.select(occurrences.c.locus, occurrences.c.locus_start,
                       occurrences.c.locus_end, occurrences.c.entity,
                       *[occurrences.c[f] for f in DECISION_FIELDS])
-            .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
             .where(occurrences.c.scan_file_id == scan_file_id)
-            .where(occurrences.c.run_id == scan_files.c.run_id)
+            .where(occurrences.c.run_id == source_run)
             .where(occurrences.c.decision.is_not(None))
         )
         if loci is not None:
@@ -1362,18 +1371,28 @@ class Store:
         if decision == "keep" and not (reason or "").strip():
             raise StoreError("keep_reason_required")
         with self.engine.begin() as conn:
-            conn.execute(sa.select(scans.c.id).where(scans.c.id == sa.select(scan_files.c.scan_id)
-                         .join(occurrences, occurrences.c.scan_file_id == scan_files.c.id)
-                         .where(occurrences.c.id == occurrence_id).scalar_subquery())
-                         .with_for_update()).first()
+            scan = conn.execute(sa.select(scans.c.state).where(
+                scans.c.id == sa.select(scan_files.c.scan_id)
+                .join(occurrences, occurrences.c.scan_file_id == scan_files.c.id)
+                .where(occurrences.c.id == occurrence_id).scalar_subquery())
+                .with_for_update()).first()
+            if scan is None:
+                raise StoreError("occurrence_not_found")
+            # While the scan runs, its batches are being saved and decisions copied
+            # from the current results; a change now could be lost.
+            if scan.state in ("queued", "running", "pausing"):
+                raise StoreError("scan_busy")
+            current = (sa.select(scan_files.c.run_id)
+                       .where(scan_files.c.id == occurrences.c.scan_file_id).scalar_subquery())
             updated = conn.execute(occurrences.update().where(occurrences.c.id == occurrence_id)
+                                   .where(occurrences.c.run_id == current)
                                    .values(decision=decision, decision_style=style,
                                            decision_reason=reason,
                                            decided_by=actor if decision else None,
                                            decided_ms=self.clock() if decision else None)
                                    ).rowcount
-            if updated != 1:
-                raise StoreError("occurrence_not_found")
+            if updated != 1:  # a past run's finding: the preview it came from is stale
+                raise StoreError("occurrence_not_current")
 
     def resolve_decisions(self, scan_id: str) -> list[dict]:
         """Effective decision for every current finding of a scan, with

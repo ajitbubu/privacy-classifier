@@ -104,6 +104,50 @@ def test_finding_decision_carries_over_a_rescan_by_position(env):  # noqa: F811
         "keep", "Helpline", "occurrence")
 
 
+# Regressions: a decision on a finding from a past run returned 200 and did
+# nothing; one made while the scan was re-running could be lost; and a file that
+# failed on a re-scan orphaned its earlier decisions. Found by /review on
+# 2026-11-14 (PR #1).
+def test_a_decision_on_a_past_runs_finding_is_refused(env):  # noqa: F811
+    store, storage = env
+    scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])
+    old = next(r for r in store.resolve_decisions(scan_id) if r["entity"] == "PHONE")
+    store.requeue_scan(scan_id, {"pack": "GDPR"}, "cfg2")
+    make_worker(store, storage).run_once()
+    with pytest.raises(StoreError) as caught:
+        store.set_occurrence_decision(old["occurrence_id"], "keep", None, "Helpline", "alex")
+    assert caught.value.code == "occurrence_not_current"
+
+
+def test_no_finding_decisions_while_the_scan_runs(env):  # noqa: F811
+    store, storage = env
+    scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])
+    phone = next(r for r in store.resolve_decisions(scan_id) if r["entity"] == "PHONE")
+    store.requeue_scan(scan_id, {"pack": "GDPR"}, "cfg2")  # queued again
+    with pytest.raises(StoreError) as caught:
+        store.set_occurrence_decision(phone["occurrence_id"], "keep", None, "Helpline", "alex")
+    assert caught.value.code == "scan_busy"
+
+
+def test_decisions_survive_a_rescan_where_the_file_failed(env):  # noqa: F811
+    from test_worker import crashing_child
+
+    store, storage = env
+    scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])
+    phone = next(r for r in store.resolve_decisions(scan_id) if r["entity"] == "PHONE")
+    store.set_occurrence_decision(phone["occurrence_id"], "keep", None, "Helpline", "alex")
+
+    store.requeue_scan(scan_id, {"pack": "GDPR"}, "cfg2")
+    make_worker(store, storage, child_target=crashing_child).run_once()  # the file fails
+    assert store.list_scan_files(scan_id)[0]["stage"] == "failed"
+
+    store.requeue_scan(scan_id, {"pack": "GDPR"}, "cfg3")
+    make_worker(store, storage).run_once()  # and succeeds again
+    after = next(r for r in store.resolve_decisions(scan_id) if r["entity"] == "PHONE")
+    assert (after["decision"], after["reason"], after["provenance"]) == (
+        "keep", "Helpline", "occurrence")
+
+
 def test_requeue_only_from_finished_states(env):  # noqa: F811
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])

@@ -92,7 +92,7 @@
 - [ ] **Dense large files hit `finding_limit_exceeded` (P2).** 5,000 findings per 300k-char batch
   (pipeline.py MAX_FINDINGS_PER_DOCUMENT) fails a large CSV with one value per short row. Fails
   explicitly, but decide whether streamed batches should size by findings too.
-- [ ] **Decisions on stale or mid-rescan findings (P2).** `set_occurrence_decision` accepts an
+- [x] **Decisions on stale or mid-rescan findings (P2).** Done: refused (`occurrence_not_current`, `scan_busy`); carry-over uses the newest run with results. `set_occurrence_decision` accepts an
   occurrence from a past run and returns 200 while doing nothing; a decision made during a rescan
   after its batch was saved is not carried; a file that fails on rescan moves `run_id` to a run with no
   occurrences, orphaning earlier decisions (store.py `_carry_decisions`, `record_scan_file`).
