@@ -361,6 +361,9 @@ def _alembic_config(url: str):
     return config
 
 
+READ_ONLY = "pii_read_only"  # connection execution option, set by Store._read
+
+
 def _configure_sqlite(engine: sa.Engine, busy_timeout_ms: int) -> None:
     @event.listens_for(engine, "connect")
     def _on_connect(dbapi_connection, _record):
@@ -373,7 +376,12 @@ def _configure_sqlite(engine: sa.Engine, busy_timeout_ms: int) -> None:
 
     @event.listens_for(engine, "begin")
     def _on_begin(connection):
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        # Writes take the write lock up front (no deferred-upgrade SQLITE_BUSY).
+        # Reads (Store._read) use a plain BEGIN: under WAL they see the last
+        # commit and never wait for a writer, so the API answers while the
+        # worker saves a large batch.
+        read = connection.get_execution_options().get(READ_ONLY)
+        connection.exec_driver_sql("BEGIN" if read else "BEGIN IMMEDIATE")
 
 
 def create_store_engine(url: str, busy_timeout_ms: int = 10_000) -> sa.Engine:
@@ -445,6 +453,10 @@ class Store:
         self.clock = clock
         self._check_schema()
 
+    def _read(self) -> sa.Connection:
+        """A connection for reads only (never write through it)."""
+        return self.engine.connect().execution_options(**{READ_ONLY: True})
+
     def close(self) -> None:
         self.engine.dispose()
 
@@ -452,7 +464,7 @@ class Store:
         from alembic.runtime.migration import MigrationContext
 
         try:
-            with self.engine.connect() as connection:
+            with self._read() as connection:
                 current = MigrationContext.configure(connection).get_current_revision()
         except sa.exc.OperationalError:
             raise StoreError("store_unavailable") from None
@@ -591,7 +603,7 @@ class Store:
     # --- assets and findings -----------------------------------------------------
 
     def asset_state(self, source_id: str, locator: str):
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(assets).where(assets.c.source_id == source_id)
                 .where(assets.c.locator == locator)
@@ -692,7 +704,7 @@ class Store:
         return finding_id, finding_id
 
     def findings_for_source(self, source_id: str) -> list:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(findings, assets.c.locator, assets.c.coverage)
                 .join(assets, findings.c.asset_id == assets.c.id)
@@ -701,14 +713,14 @@ class Store:
             ).all()
 
     def assets_for_source(self, source_id: str) -> list:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(assets).where(assets.c.source_id == source_id)
                 .order_by(assets.c.locator)
             ).all()
 
     def count_runs(self, source_id: str, statuses: tuple[str, ...]) -> int:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.count()).select_from(runs)
                 .where(runs.c.source_id == source_id).where(runs.c.status.in_(statuses))
@@ -716,20 +728,20 @@ class Store:
 
     def last_run_started_ms(self, source_id: str) -> int | None:
         """Start time of the source's latest run attempt (any status)."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.max(runs.c.started_ms)).where(runs.c.source_id == source_id)
             ).scalar_one()
 
     def asset_has_entity(self, asset_id: str, entity: str) -> bool:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(findings.c.id).where(findings.c.asset_id == asset_id)
                 .where(findings.c.entity == entity).limit(1)
             ).first() is not None
 
     def pending_event_count(self, source_id: str) -> int:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.count()).select_from(alert_events)
                 .where(alert_events.c.status != "sent")
@@ -739,7 +751,7 @@ class Store:
             ).scalar_one()
 
     def run(self, run_id: str):
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(sa.select(runs).where(runs.c.id == run_id)).one()
 
     # --- alert outbox ------------------------------------------------------------
@@ -816,7 +828,7 @@ class Store:
             ).rowcount == 1
 
     def event_counts(self) -> dict[str, int]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(
                 sa.select(alert_events.c.status, sa.func.count())
                 .group_by(alert_events.c.status)
@@ -916,13 +928,13 @@ class Store:
                 state="queued", config=config, config_hash=config_hash))
 
     def get_scan(self, scan_id: str) -> dict | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             row = conn.execute(sa.select(scans).where(scans.c.id == scan_id)).first()
         return dict(row._mapping) if row else None
 
     def list_scans(self, limit: int = 200) -> list[dict]:
         """Newest first, for the Running Scans screen."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(scans).order_by(scans.c.created_ms.desc())
                                 .limit(limit)).all()
         return [dict(r._mapping) for r in rows]
@@ -934,7 +946,7 @@ class Store:
         if not scan_ids:
             return {}
         finished = scan_files.c.stage.in_(("done", "failed", "not_scanned"))
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(
                 sa.select(scan_files.c.scan_id,
                           sa.func.sum(sa.case((finished, 1), else_=0)),
@@ -946,14 +958,14 @@ class Store:
                 for scan_id, done, found in rows}
 
     def list_scan_files(self, scan_id: str) -> list[dict]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(scan_files).where(scan_files.c.scan_id == scan_id)
                                 .order_by(scan_files.c.ordinal)).all()
         return [dict(r._mapping) for r in rows]
 
     def list_occurrences(self, scan_file_id: str) -> list[dict]:
         """Current occurrences of a file: those from the run that last scanned it."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(
                 sa.select(occurrences)
                 .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
@@ -997,7 +1009,7 @@ class Store:
         return state
 
     def scan_control(self, scan_id: str) -> str | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(sa.select(scans.c.control)
                                 .where(scans.c.id == scan_id)).scalar_one_or_none()
 
@@ -1009,7 +1021,7 @@ class Store:
         retention refuse it forever. Its unfinished files restart from the
         beginning, and a pause or stop flag still applies at the first checkpoint."""
         cutoff = self.clock() - stale_after_ms
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             queued = conn.execute(
                 sa.select(scans.c.id, scans.c.source_id, scans.c.current_run_id)
                 .where(scans.c.state == "queued").order_by(scans.c.created_ms)
@@ -1263,7 +1275,7 @@ class Store:
                                                      heartbeat_ms=now))
 
     def worker_last_seen(self) -> int | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(sa.select(sa.func.max(workers.c.heartbeat_ms))).scalar()
 
 
@@ -1340,7 +1352,7 @@ class Store:
         """Effective decision for every current finding of a scan, with
         precedence: the finding's own decision, then its type rule, then the
         default (redact). Provenance records which one applied."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return self._resolve(conn, scan_id)
 
     def _resolve(self, conn, scan_id: str) -> list[dict]:
@@ -1383,7 +1395,7 @@ class Store:
     def snapshot_hashes(self, scan_id: str, default_style: str) -> dict[str, str]:
         """One hash per dimension of what an approval covers, so a stale check can
         name what changed since the preview (eng run 2, Section 1 #9)."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return self._snapshot_hashes(conn, scan_id, default_style)[0]
 
     def _snapshot_hashes(self, conn, scan_id: str, default_style: str):
@@ -1411,13 +1423,13 @@ class Store:
             return self._snapshot_hashes(conn, scan_id, default_style)
 
     def type_decisions(self, scan_id: str) -> list[dict]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(type_decisions)
                                 .where(type_decisions.c.scan_id == scan_id)).all()
         return [dict(r._mapping) for r in rows]
 
     def occurrence_scan_id(self, occurrence_id: str) -> str | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(scan_files.c.scan_id)
                 .join(occurrences, occurrences.c.scan_file_id == scan_files.c.id)
@@ -1534,7 +1546,7 @@ class Store:
 
     def redaction_plan(self, run_id: str) -> list[dict]:
         """Each file of the run with its source details and approved items."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             run = conn.execute(sa.select(redaction_runs).where(redaction_runs.c.id == run_id)
                                ).first()
             files = conn.execute(
@@ -1585,7 +1597,7 @@ class Store:
         """The scan's newest redaction run that isn't superseded, with its
         approval (who, when), approved item decisions by occurrence id, and
         per-file status. Used by Scan Results; None before any approval."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             run = conn.execute(
                 sa.select(redaction_runs, approvals.c.approved_by,
                           approvals.c.created_ms.label("approved_ms"))
@@ -1605,7 +1617,7 @@ class Store:
     def latest_redaction(self, scan_id: str) -> dict | None:
         """The scan's latest completed run, its approval, and per-file results
         (eng D26: downloads come from this run only)."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             run = conn.execute(
                 sa.select(redaction_runs, approvals.c.approved_by,
                           approvals.c.created_ms.label("approved_ms"))
@@ -1634,7 +1646,7 @@ class Store:
     IDLE_STATES = ("draft", "paused", "stopped", "completed", "failed")
 
     def begin_delete(self, scan_id: str, stale_after_ms: int) -> Lease:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             scan = conn.execute(sa.select(scans.c.source_id, scans.c.files_state)
                                 .where(scans.c.id == scan_id)).first()
         if scan is None:
@@ -1694,7 +1706,7 @@ class Store:
         self.finish_run(lease, "completed", {})
 
     def expired_scans(self) -> list[dict]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(scans).where(scans.c.expires_ms <= self.clock())
                                 .where(scans.c.files_state != "deleted")).all()
         return [dict(r._mapping) for r in rows]

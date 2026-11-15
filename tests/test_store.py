@@ -326,3 +326,41 @@ def test_superseded_run_cannot_enqueue(store, clock):
     with pytest.raises(LeaseLost):
         store.enqueue_event(old, "run_partial", {})
     assert store.event_counts() == {}
+
+
+# Regression: every SQLite read began with BEGIN IMMEDIATE, so API reads waited for
+# the worker's write lock and failed with "database is locked" (500) while it
+# saved a large batch. Found by /review + /qa on 2026-11-14 (PR #1).
+def _short_timeout(url: str) -> Store:
+    store = Store(url)
+    store.engine.dispose()
+    store.engine = store_mod.create_store_engine(url, busy_timeout_ms=200)
+    return store
+
+
+def test_sqlite_reads_never_wait_for_a_writer(tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    writer, reader = Store(url), _short_timeout(url)
+    try:
+        writer.create_draft_scan("one", "alex", retention_days=7)
+        with writer.engine.begin() as conn:  # the worker, mid-batch
+            conn.execute(store_mod.scans.update().values(name="renamed"))
+            assert [s["name"] for s in reader.list_scans()] == ["one"]  # last commit
+    finally:
+        writer.close()
+        reader.close()
+
+
+def test_sqlite_writes_still_serialise(tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    first, second = Store(url), _short_timeout(url)
+    try:
+        with first.engine.begin() as conn:
+            conn.execute(store_mod.scans.delete())
+            with pytest.raises(sa.exc.OperationalError):  # a second writer still waits
+                second.create_draft_scan("two", "alex", retention_days=7)
+    finally:
+        first.close()
+        second.close()
