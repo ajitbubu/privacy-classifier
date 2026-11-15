@@ -27,6 +27,7 @@ Times are integer milliseconds since the epoch (UTC) on both engines.
 
 import hashlib
 import json
+import logging
 import re
 import time
 import uuid
@@ -41,6 +42,7 @@ from .extract import UPLOAD_MAX_BYTES
 from .keys import IDENTITY_COLUMNS
 from .schema import StoredFinding
 
+log = logging.getLogger(__name__)
 metadata = sa.MetaData()
 
 sources = sa.Table(
@@ -1000,13 +1002,30 @@ class Store:
                                 .where(scans.c.id == scan_id)).scalar_one_or_none()
 
     def claim_next_scan(self, versions: dict, stale_after_ms: int) -> tuple[dict, Lease] | None:
-        """Take the oldest queued scan and its source lease, or return None."""
+        """Take the oldest queued scan and its source lease, or return None.
+
+        A scan left running or pausing by a worker that died (its lease free or
+        stale) is taken over too: otherwise it never finishes and Delete and
+        retention refuse it forever. Its unfinished files restart from the
+        beginning, and a pause or stop flag still applies at the first checkpoint."""
+        cutoff = self.clock() - stale_after_ms
         with self.engine.connect() as conn:
             queued = conn.execute(
-                sa.select(scans.c.id, scans.c.source_id).where(scans.c.state == "queued")
+                sa.select(scans.c.id, scans.c.source_id, scans.c.current_run_id)
+                .where(scans.c.state == "queued").order_by(scans.c.created_ms)
+            ).all()
+            # Checked here first so a live worker's scan doesn't add a skipped run
+            # row on every poll.
+            orphaned = conn.execute(
+                sa.select(scans.c.id, scans.c.source_id, scans.c.current_run_id)
+                .join(leases, leases.c.source_id == scans.c.source_id)
+                .where(scans.c.state.in_(("running", "pausing")))
+                .where(sa.or_(leases.c.holder_run_id.is_(None),
+                              leases.c.heartbeat_ms < cutoff))
                 .order_by(scans.c.created_ms)
             ).all()
-        for scan_id, source_id in queued:
+        candidates = [(row, False) for row in queued] + [(row, True) for row in orphaned]
+        for (scan_id, source_id, old_run_id), recovering in candidates:
             run_id, lease = self.start_run(source_id, {"scan_id": scan_id}, versions,
                                            stale_after_ms)
             if lease is None:
@@ -1014,13 +1033,33 @@ class Store:
             now = self.clock()
             with self.engine.begin() as conn:
                 self._fence(conn, lease)
-                taken = conn.execute(
-                    scans.update().where(scans.c.id == scan_id)
-                    .where(scans.c.state == "queued")
-                    .values(state="running", control=None, current_run_id=run_id,
-                            started_ms=sa.func.coalesce(scans.c.started_ms, now))
-                ).rowcount
+                if recovering:
+                    taken = conn.execute(
+                        scans.update().where(scans.c.id == scan_id)
+                        .where(scans.c.state.in_(("running", "pausing")))
+                        .where(scans.c.current_run_id == old_run_id)
+                        .values(current_run_id=run_id)
+                    ).rowcount
+                    if taken == 1:
+                        unfinished = (scan_files.c.scan_id == scan_id) & scan_files.c.stage.notin_(
+                            ("done", "failed", "not_scanned"))
+                        # Batches the dead run saved are not results (as release_scan).
+                        conn.execute(occurrences.delete()
+                                     .where(occurrences.c.run_id == old_run_id)
+                                     .where(occurrences.c.scan_file_id.in_(
+                                         sa.select(scan_files.c.id).where(unfinished))))
+                        conn.execute(scan_files.update().where(unfinished)
+                                     .values(stage="queued"))
+                else:
+                    taken = conn.execute(
+                        scans.update().where(scans.c.id == scan_id)
+                        .where(scans.c.state == "queued")
+                        .values(state="running", control=None, current_run_id=run_id,
+                                started_ms=sa.func.coalesce(scans.c.started_ms, now))
+                    ).rowcount
             if taken == 1:
+                if recovering:
+                    log.warning("scan recovered from a stopped worker", extra={"scan_id": scan_id})
                 return self.get_scan(scan_id), lease
             # Stopped or claimed between the read and the lease: give the lease back.
             self.finish_run(lease, "cancelled", {})

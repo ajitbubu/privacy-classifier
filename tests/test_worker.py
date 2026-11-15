@@ -405,3 +405,48 @@ def test_serve_survives_a_failing_step(env, monkeypatch):
     monkeypatch.setattr(worker, "run_once", flaky_run_once)
     worker.serve(stop, idle_seconds=0.01)  # must not raise
     assert len(calls) == 2
+
+
+# Regression: a scan whose worker died stayed "running" forever: only queued scans
+# were claimed, so it never finished and Delete / retention refused it (not idle).
+# Found by /review on 2026-11-14 (PR #1).
+def test_a_scan_left_running_by_a_dead_worker_is_recovered(env, monkeypatch):
+    import time
+
+    from pii_app import worker as worker_mod
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    _scan, dead = store.claim_next_scan({}, 60_000)  # this worker then dies
+    first = store.list_scan_files(scan_id)[0]
+    store.set_file_stage(dead, first["id"], "extracting")
+
+    # While its lease is live nobody else takes it, and no run rows pile up.
+    with store.engine.connect() as conn:
+        before = conn.execute(sa.select(sa.func.count()).select_from(store_mod.runs)).scalar()
+    assert store.claim_next_scan({}, 60_000) is None
+    with store.engine.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(store_mod.runs)).scalar() \
+            == before
+
+    time.sleep(0.01)
+    monkeypatch.setattr(worker_mod, "STALE_AFTER_MS", 0)  # the dead lease is now stale
+    assert make_worker(store, storage).run_once() is True
+    scan = store.get_scan(scan_id)
+    assert scan["state"] == "completed"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "done"]
+    assert all(store.list_occurrences(f["id"]) for f in store.list_scan_files(scan_id))
+
+
+def test_a_recovered_scan_still_honours_its_stop_flag(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    store.claim_next_scan({}, 60_000)
+    assert store.request_control(scan_id, "stop") == "running"  # flag only
+    time.sleep(0.01)
+    claimed = store.claim_next_scan({}, 0)
+    assert claimed is not None and claimed[0]["id"] == scan_id
+    make_worker(store, storage)._process(*claimed)
+    assert store.get_scan(scan_id)["state"] == "stopped"
