@@ -648,19 +648,30 @@ _LINE_END = re.compile(r"\r\n|\r|\n")
 def _text_lines(blocks):
     """Lines of text arriving in blocks, ends kept, split exactly as
     io.StringIO(text, newline="") splits them: on \r\n, \r and \n only (not on
-    the other characters str.splitlines treats as breaks)."""
-    pending = ""
+    the other characters str.splitlines treats as breaks). The unfinished line
+    is kept as pieces and joined once, so a very long line stays linear."""
+    partial: list[str] = []
+    held_cr = False  # a block ended in "\r": the next may start with "\n"
     for piece in blocks:
-        pending += piece
+        if held_cr:
+            piece, held_cr = "\r" + piece, False
         cursor = 0
-        for match in _LINE_END.finditer(pending):
-            if match.end() == len(pending) and match.group() == "\r":
-                break  # may be the first half of \r\n
-            yield pending[cursor:match.end()]
+        for match in _LINE_END.finditer(piece):
+            if match.end() == len(piece) and match.group() == "\r":
+                partial.append(piece[cursor:match.start()])
+                held_cr = True
+                break
+            partial.append(piece[cursor:match.end()])
+            yield "".join(partial)
+            partial = []
             cursor = match.end()
-        pending = pending[cursor:]
-    if pending:
-        yield pending
+        else:
+            partial.append(piece[cursor:])
+    if held_cr:
+        partial.append("\r")
+    tail = "".join(partial)
+    if tail:
+        yield tail
 
 
 def _csv_rows(blocks, dialect=None):
@@ -834,15 +845,21 @@ def _stream_pdf(fileobj, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_e
 
 
 def _lines(blocks):
-    """Lines of text arriving in blocks, without their line endings."""
-    pending = ""
+    """Lines of text arriving in blocks, without their line endings. The
+    unfinished line is kept as pieces and joined once (linear on long lines)."""
+    partial: list[str] = []
     for piece in blocks:
-        pending += piece
-        lines = pending.split("\n")
-        pending = lines.pop()
-        yield from (line.rstrip("\r") for line in lines)
-    if pending:
-        yield pending.rstrip("\r")
+        lines = piece.split("\n")
+        if len(lines) == 1:
+            partial.append(piece)
+            continue
+        partial.append(lines[0])
+        yield "".join(partial).rstrip("\r")
+        yield from (line.rstrip("\r") for line in lines[1:-1])
+        partial = [lines[-1]]
+    tail = "".join(partial)
+    if tail:
+        yield tail.rstrip("\r")
 
 
 def extract_documents(

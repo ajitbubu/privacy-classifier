@@ -78,12 +78,11 @@
 - [ ] **Slow detection can lose a live worker's lease (P3, multi-worker only).** One batch's detection
   refreshes nothing; over 120 s another worker recovers the scan (fencing keeps it correct, the work is
   wasted). Refresh the lease in `on_batch` before detection (worker.py `_scan_file`).
-- [ ] **Large-scan performance (P2).**
+- [x] **Large-scan performance (P2).** Done (all sub-items below).
   - (Done: Results counts come from one grouped query; `usePoll` skips a tick while a request is in flight.)
   - (Done: Preview computes partly-redacted once, sorted per file and locus.)
   - (Done: a batch's findings are merged per value and written in bulk.)
-  - `_text_lines` rescans the whole pending buffer per block (extract.py `_text_lines`): O(n²) on one
-    very long line.
+  - (Done: `_text_lines` and `_lines` keep the unfinished line as pieces: linear on long lines.)
   - (Done: `approval_items(occurrence_id)` index, migration 0004.)
 - [ ] **Dense large files hit `finding_limit_exceeded` (P2).** 5,000 findings per 300k-char batch
   (pipeline.py MAX_FINDINGS_PER_DOCUMENT) fails a large CSV with one value per short row. Fails

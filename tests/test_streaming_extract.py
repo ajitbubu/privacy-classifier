@@ -363,3 +363,40 @@ def test_streamed_csv_rows_split_lines_like_the_whole_file(text, step):
 
     blocks = [text[i:i + step] for i in range(0, len(text), step)]
     assert list(_csv_rows(blocks)) == list(csv.reader(io.StringIO(text, newline="")))
+
+
+# Regression: _text_lines and _lines appended each block to the pending text and
+# rescanned all of it, so one very long line (a huge CSV field, JSONL without
+# newlines) cost quadratic time. They now keep the unfinished line as pieces;
+# these pin the exact splitting rules. Found by /review on 2026-11-14 (PR #1).
+def _random_text_and_blocks(rng):
+    alphabet = ["a", "b", "\r", "\n", "\r\n", " ", "\x0b", "é", "xyz" * 5]
+    text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 60)))
+    cuts = sorted(rng.sample(range(len(text) + 1), k=min(len(text) + 1, rng.randint(0, 8))))
+    blocks = [text[a:b] for a, b in zip([0, *cuts], [*cuts, len(text)])]
+    return text, blocks
+
+
+def test_text_lines_split_like_stringio_whatever_the_blocks():
+    import io
+    import random
+
+    from pii_app.extract import _text_lines
+
+    rng = random.Random(11)
+    for _ in range(2000):
+        text, blocks = _random_text_and_blocks(rng)
+        assert list(_text_lines(iter(blocks))) == list(io.StringIO(text, newline="")), (text, blocks)
+
+
+def test_lines_split_on_newline_whatever_the_blocks():
+    import random
+
+    from pii_app.extract import _lines
+
+    rng = random.Random(12)
+    for _ in range(2000):
+        text, blocks = _random_text_and_blocks(rng)
+        *full, last = text.split("\n")  # the last piece counts only if it isn't empty
+        expected = [line.rstrip("\r") for line in full] + ([last.rstrip("\r")] if last else [])
+        assert list(_lines(iter(blocks))) == expected, (text, blocks)
