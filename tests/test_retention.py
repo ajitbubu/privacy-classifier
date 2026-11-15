@@ -224,3 +224,30 @@ def test_sweep_stops_a_running_expired_scan_first(env):
     assert sweep(store, storage)["stopping"] == 1
     assert store.scan_control(scan_id) == "stop"
     assert store.get_scan(scan_id)["files_state"] == "present"
+
+
+# Decided 2026-11-14 (PR #1 review): upload names are masked by pattern rules only,
+# so a person's name can remain; after the files are deleted, no upload-time name
+# survives: every file becomes "File N" (with its type), in the rows and in the
+# saved Results snapshot.
+def test_deleting_files_replaces_their_names(env):
+    from pii_app.results import results
+
+    store, storage, _now = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    make_worker(store, storage).run_once()
+    with store.engine.begin() as conn:
+        conn.execute(store_mod.scan_files.update()
+                     .where(store_mod.scan_files.c.scan_id == scan_id)
+                     .values(display_name="Payroll for Asha Rao.txt"))
+    delete_scan_files(store, storage, scan_id, "user_request")
+
+    assert [f["display_name"] for f in store.list_scan_files(scan_id)] == ["File 1.txt",
+                                                                           "File 2.txt"]
+    shown = results(store, scan_id)
+    assert shown["from_snapshot"] is True
+    assert [f["name"] for f in shown["files"]] == ["File 1.txt", "File 2.txt"]
+    with store.engine.connect() as conn:
+        everything = repr(conn.execute(sa.select(store_mod.scans, store_mod.scan_files)
+                                       .join(store_mod.scan_files)).all())
+    assert "Asha" not in everything

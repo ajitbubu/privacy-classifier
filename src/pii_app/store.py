@@ -1833,6 +1833,19 @@ class Store:
             conn.execute(redaction_files.update()
                          .where(redaction_files.c.scan_file_id.in_(file_ids))
                          .values(output_key=None))
+            # Upload names are masked by pattern rules only (a person's name can
+            # remain): none survives deletion (decided 2026-11-14). "File N.<ext>"
+            # by upload order, in the rows and in the Results snapshot.
+            renamed = {row.id: f"File {n}{row.extension}" for n, row in enumerate(conn.execute(
+                sa.select(scan_files.c.id, scan_files.c.extension)
+                .where(scan_files.c.scan_id == scan_id).order_by(scan_files.c.ordinal)), start=1)}
+            for file_id, name in renamed.items():
+                conn.execute(scan_files.update().where(scan_files.c.id == file_id)
+                             .values(display_name=name))
+            if snapshot:
+                snapshot = {**snapshot, "files": [
+                    {**f, "name": renamed.get(f.get("file_id"), f.get("name"))}
+                    for f in snapshot.get("files", [])]}
             conn.execute(scans.update().where(scans.c.id == scan_id)
                          .values(files_state="deleted", files_deleted_ms=self.clock(),
                                  **({"results_snapshot": snapshot} if snapshot else {})))

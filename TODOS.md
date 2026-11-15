@@ -70,7 +70,7 @@
 - [x] **Decided 2026-11-14: re-extract the stored redacted copy before "verified" (P1).** Done. A fresh
   isolated child extracts the bytes actually stored (small and large paths) and the parent re-scans
   that extraction; the child's own report is no longer trusted. Redaction takes about twice as long.
-- [ ] **Decided 2026-11-14: replace file names on deletion (P1).** On Delete Scan Files Now and
+- [x] **Decided 2026-11-14: replace file names on deletion (P1).** Done ("File N.<ext>"). On Delete Scan Files Now and
   retention, display names become "File 1", "File 2"... (by ordinal); counts and coverage stay.
 - [ ] **Decided 2026-11-14: decision history table (P2).** Migration 0005: every type/finding decision
   set or cleared, with who and when. Not shown in the UI yet.
@@ -116,7 +116,7 @@
 - [x] **Downloads fail after 200 (P3).** Done: first chunk read before responding; missing → 404. `open_output` / `stream_zip` read storage lazily, so a missing
   object resets the stream instead of returning 404/409 (redaction_service.py); read the first chunk
   before responding.
-- [ ] **File names (P3).** Display names are masked with rules only (connectors/base.py
+- [x] **File names (P3).** Done: names replaced on deletion (decided 2026-11-14). Display names are masked with rules only (connectors/base.py
   `mask_locator`) and survive "Delete Scan Files Now" (needs a product decision: Results after
   deletion lists files by name). Done: `validate_filename` refuses control/format characters.
 - [x] **`/v1/upload-scans` caps at 200 scans with no signal (P3).** Done: `truncated` flag + note on Scans. Add `truncated`/`total` or cursor
