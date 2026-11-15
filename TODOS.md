@@ -8,7 +8,7 @@
   measure accuracy (CLAUDE.md forbids unmeasured accuracy claims). Interim: `PII_OCR_LANG=eng+hin`.
   Trigger: pilot sample shows regional-language documents AND a synthetic eval corpus exists.
 
-- [ ] **CI + image build (T-CI, P1 before Wave 4).**
+- [ ] **CI + image build (T-CI, P1 before Wave 4).** CI done (2026-11-14); the Docker image build for air-gapped pilots remains.
   - **What:** git remote; CI job running `pytest` + `ruff check .` on SQLite and a Postgres service;
     Docker image build producing a `docker save` tarball for air-gapped pilots.
   - **Why:** eng D2/D15 require store tests on both engines; Wave 4 has no build/publish path.
@@ -74,7 +74,7 @@
   retention, display names become "File 1", "File 2"... (by ordinal); counts and coverage stay.
 - [x] **Decided 2026-11-14: decision history table (P2).** Done (migration 0005, `decision_events`). Migration 0005: every type/finding decision
   set or cleared, with who and when. Not shown in the UI yet.
-- [ ] **Decided 2026-11-14: GitHub Actions CI (P2).** pytest, ruff, vitest and Playwright on push and
+- [x] **Decided 2026-11-14: GitHub Actions CI (P2).** Done (.github/workflows/ci.yml). pytest, ruff, vitest and Playwright on push and
   PR; pinned action versions; invented data only.
 - [x] **A scan that fails the same way every time is retried forever (P2).** Done: fails after 3 attempts (`scan_recovery_limit`). With the worker's catch-all
   and running-scan recovery, a scan whose `_process` raises the same non-ScanError each time is
