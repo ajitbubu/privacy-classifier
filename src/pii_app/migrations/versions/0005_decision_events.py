@@ -17,7 +17,7 @@ depends_on = None
 def upgrade() -> None:
     op.create_table(
         "decision_events",
-        sa.Column("id", sa.String(36), primary_key=True),
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
         sa.Column("scan_id", sa.String(36), sa.ForeignKey("scans.id"), nullable=False),
         sa.Column("kind", sa.String(10), nullable=False),
         sa.Column("entity", sa.String(100), nullable=False),

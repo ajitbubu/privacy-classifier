@@ -241,7 +241,7 @@ def _events(store, scan_id):
     with store.engine.connect() as conn:
         return [(r.kind, r.entity, r.action, r.decision, r.reason, r.actor) for r in conn.execute(
             sa.select(store_mod.decision_events).where(store_mod.decision_events.c.scan_id == scan_id)
-            .order_by(store_mod.decision_events.c.created_ms, store_mod.decision_events.c.id))]
+            .order_by(store_mod.decision_events.c.id))]  # the order the changes happened
 
 
 def test_every_decision_change_is_recorded_with_who(env):  # noqa: F811

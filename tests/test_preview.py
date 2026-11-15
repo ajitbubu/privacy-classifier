@@ -407,5 +407,6 @@ def test_clearing_a_type_rule_over_http_records_the_person(client):
     store = api.app.state.uploads.store
     with store.engine.connect() as conn:
         rows = conn.execute(sa.select(store_mod.decision_events.c.action,
-                                      store_mod.decision_events.c.actor)).all()
+                                      store_mod.decision_events.c.actor)
+                            .order_by(store_mod.decision_events.c.id)).all()
     assert [tuple(r) for r in rows] == [("set", "alex"), ("cleared", "alex")]

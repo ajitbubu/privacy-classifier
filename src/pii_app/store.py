@@ -240,7 +240,8 @@ type_decisions = sa.Table(
 # occurrences). Values are never stored: only the entity, decision and reason.
 decision_events = sa.Table(
     "decision_events", metadata,
-    sa.Column("id", sa.String(36), primary_key=True),
+    # Increasing: the order of changes, even several within one millisecond.
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("scan_id", sa.String(36), sa.ForeignKey("scans.id"), nullable=False),
     sa.Column("kind", sa.String(10), nullable=False),  # type | finding
     sa.Column("entity", sa.String(100), nullable=False),
@@ -1461,7 +1462,7 @@ class Store:
                          occurrence_id: str | None, decision: str | None, style: str | None,
                          reason: str | None, actor: str) -> None:
         conn.execute(decision_events.insert().values(
-            id=str(uuid.uuid4()), scan_id=scan_id, kind=kind, entity=entity,
+            scan_id=scan_id, kind=kind, entity=entity,
             occurrence_id=occurrence_id, action="set" if decision else "cleared",
             decision=decision, style=style, reason=reason, actor=actor,
             created_ms=self.clock()))
