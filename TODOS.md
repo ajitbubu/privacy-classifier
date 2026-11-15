@@ -67,6 +67,17 @@
 
 ## From /review + /qa of PR #1, 2026-11-14 (deferred; the critical findings were fixed on the branch)
 
+- [ ] **A scan that fails the same way every time is retried forever (P2).** With the worker's catch-all
+  and running-scan recovery, a scan whose `_process` raises the same non-ScanError each time is
+  re-claimed every ~2 min and never reaches a final state, so Delete/retention keep refusing it. After N
+  recoveries, release it as failed (store.py `claim_next_scan`, worker.py `serve`).
+- [ ] **Retention sweep: one bad orphan folder stops the rest (P3).** The orphan loop's
+  `storage.delete_scan` has no OSError guard (retention.py `sweep`).
+- [ ] **DOCX `w:mailMerge` kept (P3).** Its query and data-source link often hold a file path, like
+  attachedTemplate (redact.py `_DOCX_DROP_SETTINGS`).
+- [ ] **Slow detection can lose a live worker's lease (P3, multi-worker only).** One batch's detection
+  refreshes nothing; over 120 s another worker recovers the scan (fencing keeps it correct, the work is
+  wasted). Refresh the lease in `on_batch` before detection (worker.py `_scan_file`).
 - [ ] **Large-scan performance (P2).**
   - `results.summarize` (src/pii_app/results.py:26) loads every occurrence and approval item to count
     them; use SQL GROUP BY. The UI polls it every 3 s and `usePoll` (web/src/hooks/usePoll.ts:33) has
