@@ -41,7 +41,8 @@ export const api = {
   health: () => request<Health>("GET", "/v1/health"),
   catalog: () => request<Catalog>("GET", "/v1/catalog"),
   limits: () => request<Limits>("GET", "/v1/limits"),
-  listScans: () => request<{ scans: Scan[] }>("GET", "/v1/upload-scans"),
+  // truncated: the API lists the newest 200 scans only.
+  listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),
   getScan: (id: string) => request<Scan>("GET", `/v1/upload-scans/${id}`),
   createScan: (name: string) => request<Scan>("POST", "/v1/upload-scans", { name }),
   startScan: (id: string, config: ScanConfig) =>

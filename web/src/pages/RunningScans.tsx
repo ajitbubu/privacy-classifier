@@ -124,6 +124,9 @@ export function RunningScans() {
         <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>
       )}
       {actionError && <p role="alert" className="inline-error">{actionError}</p>}
+      {data?.truncated && (
+        <p className="page-lede">Showing the newest 200 scans. Older scans aren't listed here.</p>
+      )}
 
       {rows.length === 0 && data ? (
         <section aria-label={`${TABS.find((t) => t.id === tab)!.label} scans`} className="card"

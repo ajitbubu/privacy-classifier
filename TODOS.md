@@ -115,7 +115,7 @@
 - [ ] **File names (P3).** Display names are masked with rules only (connectors/base.py
   `mask_locator`) and survive "Delete Scan Files Now"; `validate_filename` allows bidi/control
   characters.
-- [ ] **`/v1/upload-scans` caps at 200 scans with no signal (P3).** Add `truncated`/`total` or cursor
+- [x] **`/v1/upload-scans` caps at 200 scans with no signal (P3).** Done: `truncated` flag + note on Scans. Add `truncated`/`total` or cursor
   paging (api.py `list_upload_scans`, store.py `list_scans`).
 - [x] **Small items (P3).** Done: start-local execs Vite so cleanup stops it; worker.py uses the public
   `jobs.safe_code`/`tier_for`.

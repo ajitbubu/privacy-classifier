@@ -41,6 +41,22 @@ describe("Running Scans", () => {
     expect(within(table).queryByText("Scan d")).toBeNull();  // cancelled draft is gone
   });
 
+  // Regression: the API caps the list; the page must say so (PR #1 review).
+  it("says when only the newest scans are listed", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running")], truncated: true },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    expect(await screen.findByText(/Showing the newest 200 scans/)).toBeTruthy();
+  });
+
+  it("adds no note when the list is complete", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running")], truncated: false },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    await screen.findByRole("table", { name: "Active scans" });
+    expect(screen.queryByText(/Showing the newest/)).toBeNull();
+  });
+
   it("says a queued scan is waiting when no worker is running", async () => {
     mockFetch({ "GET /v1/upload-scans": { scans: [scan("q", "queued")] },
                 "GET /v1/health": { ...HEALTH_OK, worker: "stale" } });

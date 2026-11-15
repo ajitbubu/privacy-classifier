@@ -304,13 +304,19 @@ def create_upload_scan(body: NewScan, actor: str = Depends(authenticate),
     return _scan_view(up.store.get_scan(scan_id), [])
 
 
+SCAN_LIST_LIMIT = 200  # newest first; "truncated" says when older scans were left out
+
+
 @app.get("/v1/upload-scans", dependencies=[Depends(authenticate)])
 def list_upload_scans(up: Uploads = Depends(uploads)):
-    scans = up.store.list_scans()
+    scans = up.store.list_scans(limit=SCAN_LIST_LIMIT + 1)
+    truncated = len(scans) > SCAN_LIST_LIMIT
+    scans = scans[:SCAN_LIST_LIMIT]
     progress = up.store.scan_progress([scan["id"] for scan in scans])
     empty = {"files_finished": 0, "findings": 0}
     return {"scans": [{**_scan_view(scan), "progress": progress.get(scan["id"], empty)}
-                      for scan in scans]}
+                      for scan in scans],
+            "truncated": truncated}
 
 
 WORKER_STALE_MS = 30_000  # the UI banner shows after this long without a heartbeat

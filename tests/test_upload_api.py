@@ -274,3 +274,18 @@ def test_one_upload_has_a_total_size_limit(client, monkeypatch):
     assert (raced.status_code, raced.json()["detail"]) == (413, "upload_size_limit")
     after = {p for p in Path(os.environ["PII_DATA_DIR"]).rglob("*") if p.is_file()}
     assert after == before
+
+
+# Regression: the list stopped at 200 scans with no signal, so older scans (some
+# still holding files) silently vanished from the Scans screen. Found by /review
+# on 2026-11-14 (PR #1).
+def test_scan_list_says_when_it_is_cut_short(client, monkeypatch):
+    monkeypatch.setattr(api, "SCAN_LIST_LIMIT", 2)
+    for name in ("one", "two"):
+        client.post("/v1/upload-scans", json={"name": name}, headers=AUTH)
+    body = client.get("/v1/upload-scans", headers=AUTH).json()
+    assert (len(body["scans"]), body["truncated"]) == (2, False)
+    client.post("/v1/upload-scans", json={"name": "three"}, headers=AUTH)
+    body = client.get("/v1/upload-scans", headers=AUTH).json()
+    assert (len(body["scans"]), body["truncated"]) == (2, True)
+    assert [s["name"] for s in body["scans"]] == ["three", "two"]  # newest first
