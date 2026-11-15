@@ -434,6 +434,7 @@ def test_xlsx_parts_openpyxl_keeps_are_dropped_and_listed():
     from openpyxl.formatting.rule import Rule
     from openpyxl.packaging.custom import StringProperty
     from openpyxl.worksheet.datavalidation import DataValidation
+    from openpyxl.worksheet.scenario import InputCells, Scenario
     from openpyxl.worksheet.table import Table
 
     def build(book):
@@ -447,6 +448,10 @@ def test_xlsx_parts_openpyxl_keeps_are_dropped_and_listed():
         sheet.conditional_formatting.add("B2", Rule(type="containsText", operator="containsText",
                                                     text=EMAIL, formula=[f'NOT(ISERROR(SEARCH("{EMAIL}",B2)))']))
         sheet.add_table(Table(displayName="People", ref="A1:B2"))
+        # Filter values and scenario inputs are copies of cell values too.
+        sheet.auto_filter.ref = "A1:B2"
+        sheet.auto_filter.add_filter_column(0, [EMAIL])
+        sheet.scenarios.append(Scenario(name="s1", inputCells=[InputCells(r="A2", val=EMAIL)]))
 
     data = _xlsx(build)
     redacted = redact_xlsx(data, spans_for(data, "a.xlsx", "label"))
@@ -458,6 +463,8 @@ def test_xlsx_parts_openpyxl_keeps_are_dropped_and_listed():
         "1 data validation rule",
         "1 conditional formatting rule",
         "1 table definition (the cells stay)",
+        "1 sheet filter",
+        "1 scenario",
         "sheet names (replaced with Sheet 1, Sheet 2, ...)",
     ]
     verify_rescan(redacted, "a.xlsx")
@@ -583,7 +590,7 @@ def test_docx_unread_parts_are_dropped_and_listed():
     rid = word.part.relate_to(chunk, RT.A_F_CHUNK)
     body = word.element.body
     body.insert(len(body) - 1, parse_xml(f'<w:altChunk {ns} r:id="{rid}"/>'))
-    data_part = Part(PackURI("/customXml/item1.xml"), "application/xml",
+    data_part = Part(PackURI("/customXml/item99.xml"), "application/xml",
                      f"<d>{EMAIL}</d>".encode(), package)
     word.part.relate_to(data_part, RT.CUSTOM_XML)
     settings = word.part._settings_part

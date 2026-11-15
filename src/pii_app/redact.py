@@ -778,7 +778,8 @@ _PROPERTY_FIELDS = ("creator", "title", "subject", "description", "keywords",
 def _xlsx_unscanned(formulas_book, book) -> dict[str, int]:
     found = {"formulas": 0, "hidden": 0, "names": len(book.defined_names), "comments": 0,
              "links": 0, "drawings": 0, "headers": 0, "custom": len(book.custom_doc_props),
-             "validations": 0, "conditional": 0, "tables": 0, "pivots": 0}
+             "validations": 0, "conditional": 0, "tables": 0, "pivots": 0, "filters": 0,
+             "scenarios": 0}
     for sheet in formulas_book.worksheets:
         found["formulas"] += sum(1 for row in sheet.iter_rows() for c in row if c.data_type == "f")
     for sheet in book.worksheets:
@@ -789,6 +790,8 @@ def _xlsx_unscanned(formulas_book, book) -> dict[str, int]:
         found["conditional"] += sum(len(rules) for rules in sheet.conditional_formatting._cf_rules.values())
         found["tables"] += len(sheet.tables)
         found["pivots"] += len(sheet._pivots)
+        found["filters"] += bool(sheet.auto_filter.ref or sheet.auto_filter.filterColumn)
+        found["scenarios"] += len(sheet.scenarios.scenario)
         hf = sheet.HeaderFooter
         found["headers"] += any(part is not None and (part.left.text or part.center.text or part.right.text)
                                 for part in (hf.oddHeader, hf.oddFooter, hf.evenHeader,
@@ -833,6 +836,10 @@ def xlsx_removals(data: bytes) -> list[str]:
                        + " (the cells stay)")
     if found["pivots"]:
         removed.append(_plural(found["pivots"], "pivot table", "pivot tables"))
+    if found["filters"]:
+        removed.append(_plural(found["filters"], "sheet filter", "sheet filters"))
+    if found["scenarios"]:
+        removed.append(_plural(found["scenarios"], "scenario", "scenarios"))
     removed.append("sheet names (replaced with Sheet 1, Sheet 2, ...)")
     return removed
 
@@ -842,7 +849,9 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
     from openpyxl.packaging.core import DocumentProperties
     from openpyxl.packaging.custom import CustomPropertyList
     from openpyxl.worksheet.datavalidation import DataValidationList
+    from openpyxl.worksheet.filters import AutoFilter
     from openpyxl.worksheet.header_footer import HeaderFooter
+    from openpyxl.worksheet.scenario import ScenarioList
 
     ordered = _check(list(spans))
     source = _xlsx_segments(data)
@@ -907,6 +916,8 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
         sheet.conditional_formatting = ConditionalFormattingList()
         sheet.tables.clear()
         sheet._pivots = []
+        sheet.auto_filter = AutoFilter()  # filter values are copies of cell values
+        sheet.scenarios = ScenarioList()  # so are scenario input values
         for row in sheet.iter_rows():
             for cell in row:
                 cell.comment = None
