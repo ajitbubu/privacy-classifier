@@ -493,3 +493,39 @@ def test_large_redaction_refuses_a_changed_original(env, monkeypatch):  # noqa: 
     svc.run_once()
     file = svc.outputs(scan_id)["files"][0]
     assert (file["status"], file["reason_code"]) == ("failed", "source_changed")
+
+
+# Test gap from /review on 2026-11-14 (PR #1): per-finding Keep/Redact decisions
+# through approve, the stale check and a superseding approval (only type rules and
+# defaults were covered).
+def test_per_finding_decisions_through_approve_stale_and_supersede(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    rows = {r["entity"]: r for r in store.resolve_decisions(scan_id)}
+    store.set_occurrence_decision(rows["EMAIL"]["occurrence_id"], "redact", "blackout", None, "alex")
+    store.set_occurrence_decision(rows["PHONE"]["occurrence_id"], "keep", None, "Helpline", "alex")
+    svc = service(store, storage)
+
+    seen = store.snapshot_hashes(scan_id, "label")
+    store.set_occurrence_decision(rows["PHONE"]["occurrence_id"], "redact", None, None, "alex")
+    assert _stale(svc, store, scan_id, seen) == ["style"]  # a finding's decision changed
+    store.set_occurrence_decision(rows["PHONE"]["occurrence_id"], "keep", None, "Helpline", "alex")
+
+    approve(svc, store, scan_id)
+    with store.engine.connect() as conn:
+        items = {(r.decision, r.style, r.reason, r.provenance) for r in conn.execute(
+            sa.select(store_mod.approval_items)).all()}
+    assert items == {("redact", "blackout", None, "occurrence"),
+                     ("keep", None, "Helpline", "occurrence")}
+    svc.run_once()
+    [first] = svc.outputs(scan_id)["files"]
+    output = storage.read_all(first["output_key"])
+    assert b"alex.morgan" not in output and b"98765" in output  # Keep left the phone
+
+    approve(svc, store, scan_id, style="asterisks")  # supersedes: per-finding choices hold
+    svc.run_once()
+    [second] = svc.outputs(scan_id)["files"]
+    with pytest.raises(StorageError):
+        storage.read_all(first["output_key"])
+    again = storage.read_all(second["output_key"])
+    assert b"alex.morgan" not in again and b"98765" in again

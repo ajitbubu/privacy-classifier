@@ -117,9 +117,10 @@
 - [ ] **Clearing a type rule records no actor (P3, needs a migration).** The rule row (which holds
   `decided_by`) is deleted (api.py `delete_type_decision`). The approval snapshot still names the
   approver and every decision at approval time; a full decision history needs a new table.
-- [ ] **Test gaps (P3).** Detector failure on the scan path (worker.py `_scan_file` ScanError branch);
-  occurrence-level Keep/Redact × approve / stale / supersede; 401 on every `/v1/upload-scans` route;
-  `steady_batches_child` and the between-batch pause/stop tests depend on timing (tests/test_worker.py).
+- [x] **Test gaps (P3).** Done: detector failure on the scan path; per-finding Keep/Redact × approve /
+  stale / supersede; 401 on every `/v1` route (with a check that the list covers them all).
+- [ ] **Timing-sensitive worker tests (P3).** `steady_batches_child` sleeps 0.6 s against a 1 s limit, and
+  the between-batch pause/stop tests can fire before any batch is saved (tests/test_worker.py).
 - [ ] **XLSX header cells holding a detected value are refused, not redacted.** Extraction prefixes each
   data cell with its header, so masking the header changes every row and verification refuses the
   file (safe, but unhelpful).

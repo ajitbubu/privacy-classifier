@@ -475,3 +475,31 @@ def test_a_scan_that_keeps_killing_its_worker_ends_failed(env):
     [file] = store.list_scan_files(scan_id)
     assert (file["stage"], file["coverage"]) == ("not_scanned", "not_scanned")
     assert [r["code"] for r in file["coverage_reasons"]] == ["scan_recovery_limit"]
+
+
+# Test gap from /review on 2026-11-14 (PR #1): the scan-path branch where detection
+# raises ScanError (CLAUDE.md: a detector failure must fail explicitly, never
+# become zero findings), including batches saved before the failure.
+def test_a_detector_failure_fails_the_file_never_zero_findings(env, monkeypatch):
+    from pii_app.schema import ScanError
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    worker = make_worker(store, storage)
+    real = worker.pipeline.scan_document
+    calls = []
+
+    def fails_on_the_second_file(document, *args, **kwargs):
+        calls.append(1)
+        if len(calls) > 1:
+            raise ScanError("model_inference_failed")
+        return real(document, *args, **kwargs)
+
+    monkeypatch.setattr(worker.pipeline, "scan_document", fails_on_the_second_file)
+    worker.run_once()
+    first, second = store.list_scan_files(scan_id)
+    assert (first["stage"], first["coverage"]) == ("done", "scanned")
+    assert (second["stage"], second["coverage"]) == ("failed", "failed")
+    assert second["error_code"] == "model_inference_failed"
+    assert store.list_occurrences(second["id"]) == []  # failed, not "no findings"
+    assert second["findings_count"] == 0 and store.get_scan(scan_id)["state"] == "completed"

@@ -347,3 +347,41 @@ def test_upload_does_its_blocking_work_off_the_event_loop(client, monkeypatch):
     assert {name for name, _ in on_loop} >= {"write", "__exit__", "add_scan_file",
                                              "list_scan_files"}
     assert [name for name, loop in on_loop if loop] == []
+
+
+# Test gap from /review on 2026-11-14 (PR #1): only GET /v1/upload-scans was
+# checked for 401. Every upload-scan route must refuse a request without a key.
+ROUTES_NEEDING_A_KEY = [
+    ("POST", "/v1/upload-scans"), ("GET", "/v1/upload-scans"), ("GET", "/v1/health"),
+    ("DELETE", "/v1/upload-scans/s/files"), ("GET", "/v1/upload-scans/s"),
+    ("PUT", "/v1/upload-scans/s/files"), ("DELETE", "/v1/upload-scans/s/files/f"),
+    ("POST", "/v1/upload-scans/s/start"), ("POST", "/v1/upload-scans/s/control"),
+    ("GET", "/v1/upload-scans/s/results"), ("POST", "/v1/upload-scans/s/rescan"),
+    ("GET", "/v1/upload-scans/s/redactions"), ("GET", "/v1/upload-scans/s/redactions/files/f"),
+    ("GET", "/v1/upload-scans/s/redactions/archive"), ("GET", "/v1/upload-scans/s/preview"),
+    ("PUT", "/v1/upload-scans/s/decisions/types/EMAIL"),
+    ("DELETE", "/v1/upload-scans/s/decisions/types/EMAIL"),
+    ("PUT", "/v1/upload-scans/s/decisions/findings/o"), ("POST", "/v1/upload-scans/s/approve"),
+    ("GET", "/v1/catalog"), ("GET", "/v1/limits"), ("POST", "/v1/scans"),
+]
+
+
+@pytest.mark.parametrize("method, path", ROUTES_NEEDING_A_KEY)
+def test_every_route_needs_a_key(client, method, path):
+    headers = {"X-PII-CSRF": "1", "X-File-Name": "a.txt"}  # past the CSRF check, no key
+    response = client.request(method, path, headers=headers, content=b"x" if method == "PUT" else None)
+    assert response.status_code == 401, (method, path, response.status_code)
+
+
+def test_the_route_list_covers_every_v1_route():
+    """A new route must be added to ROUTES_NEEDING_A_KEY (or this fails)."""
+    names = {"{scan_id}": "s", "{scan_file_id}": "f", "{entity}": "EMAIL", "{occurrence_id}": "o"}
+    routes = set()
+    for route in api.app.routes:
+        if not route.path.startswith("/v1/"):
+            continue
+        path = route.path
+        for template, value in names.items():
+            path = path.replace(template, value)
+        routes |= {(method, path) for method in route.methods if method != "HEAD"}
+    assert routes == set(ROUTES_NEEDING_A_KEY)
