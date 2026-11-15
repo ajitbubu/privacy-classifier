@@ -107,6 +107,15 @@ def test_migration_matches_table_definitions(store):
     assert diff == []
 
 
+# Regression: finish_delete deletes approval_items by occurrence_id, but no index
+# led with it, so every delete or expiry scanned the whole table. Found by
+# /review on 2026-11-14 (PR #1).
+def test_approval_items_are_indexed_by_occurrence(store):
+    with store.engine.connect() as conn:
+        indexes = sa.inspect(conn).get_indexes("approval_items")
+    assert any(i["column_names"] == ["occurrence_id"] for i in indexes)
+
+
 def _upload_scan_with_occurrence(store):
     """Insert the minimum rows for one upload scan with one occurrence."""
     source_id = store.ensure_source("upload-scan-1", "upload")

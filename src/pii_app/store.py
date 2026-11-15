@@ -261,6 +261,8 @@ approval_items = sa.Table(
     sa.Column("reason", sa.String(500), nullable=True),
     # occurrence | rule:<ENTITY> | default
     sa.Column("provenance", sa.String(120), nullable=False),
+    # finish_delete removes items by occurrence; the primary key leads with approval_id.
+    sa.Index("ix_approval_items_occurrence", "occurrence_id"),
 )
 
 redaction_runs = sa.Table(

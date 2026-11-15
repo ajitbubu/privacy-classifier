@@ -87,7 +87,7 @@
     the batch and bulk-write.
   - `_text_lines` rescans the whole pending buffer per block (extract.py `_text_lines`): O(n²) on one
     very long line.
-  - `approval_items` has no index led by `occurrence_id`, used by `finish_delete`'s delete.
+  - (Done: `approval_items(occurrence_id)` index, migration 0004.)
 - [ ] **Dense large files hit `finding_limit_exceeded` (P2).** 5,000 findings per 300k-char batch
   (pipeline.py MAX_FINDINGS_PER_DOCUMENT) fails a large CSV with one value per short row. Fails
   explicitly, but decide whether streamed batches should size by findings too.
