@@ -342,3 +342,18 @@ def test_csv_index_finds_every_row(monkeypatch, seed):
     expected = {spec["path"]: spec["text"] for spec in table_segments(parsed, "csv")}
     for number in range(1, len(rows) + 2):
         assert preview_mod.csv_row_text(reader, index, number) == expected.get(f"csv/row/{number}")
+
+
+
+# Regression: Preview called partly_redacted once per file over the whole list.
+# Found by /review on 2026-11-14 (PR #1).
+def test_preview_computes_partly_redacted_once(client, monkeypatch):
+    from pii_app import preview as preview_mod
+
+    scan_id = scanned(client, files=(("a.txt", TXT), ("b.txt", TXT), ("c.txt", TXT)))
+    calls = []
+    real = preview_mod.partly_redacted
+    monkeypatch.setattr(preview_mod, "partly_redacted",
+                        lambda items: calls.append(len(items)) or real(items))
+    preview(client, scan_id)
+    assert len(calls) == 1  # once over the scan, not once per file

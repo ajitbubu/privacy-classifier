@@ -44,6 +44,29 @@ def item(start, end, decision="redact", style="label", entity="EMAIL", locus="te
 
 # --- overlap resolution (D24, D17) -------------------------------------------------
 
+
+# Regression: partly_redacted compared every Keep item with every Redact item and
+# Preview called it once per file over the whole list, so a "keep EMAIL" rule on a
+# large CSV made each preview page quadratic. Found by /review on 2026-11-14 (PR #1).
+def test_partly_redacted_matches_the_pairwise_rule():
+    import random
+
+    from pii_app.redact import _overlaps
+
+    rng = random.Random(7)
+    for _round in range(200):
+        items = [dict(item(start, start + rng.randint(1, 6),
+                           decision=rng.choice(["keep", "redact"]),
+                           locus=rng.choice(["text", "txt/chars", "csv/row/2/col/email"]),
+                           occurrence_id=f"o{i}"),
+                      scan_file_id=rng.choice(["f1", "f2"]))
+                 for i, start in enumerate(rng.randint(0, 40) for _ in range(rng.randint(0, 25)))]
+        redacts = [i for i in items if i["decision"] == "redact"]
+        expected = {k["occurrence_id"] for k in items
+                    if k["decision"] == "keep" and any(_overlaps(k, r) for r in redacts)}
+        assert partly_redacted(items) == expected
+
+
 def test_overlapping_redacts_merge_with_the_strictest_style():
     spans = merge_spans([item(0, 10, style="partial", entity="PERSON"),
                          item(5, 20, style="blackout", entity="EMAIL", locus="txt/chars"),

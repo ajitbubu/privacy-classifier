@@ -80,8 +80,7 @@
   wasted). Refresh the lease in `on_batch` before detection (worker.py `_scan_file`).
 - [ ] **Large-scan performance (P2).**
   - (Done: Results counts come from one grouped query; `usePoll` skips a tick while a request is in flight.)
-  - Preview's partly-redacted check is O(files × occurrences) and `partly_redacted` is O(keep × redact)
-    (src/pii_app/preview.py:349, redact.py `partly_redacted`); group once and use bisect like `Masked`.
+  - (Done: Preview computes partly-redacted once, sorted per file and locus.)
   - `_merge_occurrences` calls `_upsert_finding` once per item (store.py `_merge_occurrences`); dedupe
     the batch and bulk-write.
   - `_text_lines` rescans the whole pending buffer per block (extract.py `_text_lines`): O(n²) on one

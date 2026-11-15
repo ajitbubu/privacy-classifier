@@ -345,9 +345,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     hashes, resolved = store.preview_state(scan_id, style)
     scan = store.get_scan(scan_id)
     files = {f["id"]: f for f in store.list_scan_files(scan_id)}
-    partly = set()
-    for file_id in files:
-        partly |= partly_redacted([r for r in resolved if r["scan_file_id"] == file_id])
+    partly = partly_redacted(resolved)  # per file and locus inside, in O(n log n)
 
     rows = resolved[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     with ExitStack() as stack:

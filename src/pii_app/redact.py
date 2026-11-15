@@ -1505,9 +1505,35 @@ def merge_spans(items: Iterable[dict]) -> list[Span]:
 def partly_redacted(items: list[dict]) -> set[str]:
     """Occurrence ids of Keep items that overlap a Redact item: Preview marks them
     "Partly redacted: overlaps a redacted finding" (eng D24)."""
-    redacts = [i for i in items if i["decision"] == "redact"]
-    return {k["occurrence_id"] for k in items
-            if k["decision"] == "keep" and any(_overlaps(k, r) for r in redacts)}
+    # Same rule as _overlaps, without comparing every pair: per (file, canonical
+    # locus), Redact ranges sorted by start with a running maximum of their ends;
+    # a Keep overlaps one iff some range starting before its end ends after its start.
+    groups: dict[tuple, list[tuple[int, int]]] = {}
+    for r in items:
+        if r["decision"] == "redact":
+            key = (r.get("scan_file_id"), _canonical_text_locus(r["locus"]))
+            groups.setdefault(key, []).append((r["locus_start"], r["locus_end"]))
+    index = {}
+    for key, ranges in groups.items():
+        ranges.sort()
+        starts, reach, furthest = [], [], -1
+        for start, end in ranges:
+            furthest = max(furthest, end)
+            starts.append(start)
+            reach.append(furthest)
+        index[key] = (starts, reach)
+    partly = set()
+    for k in items:
+        if k["decision"] != "keep":
+            continue
+        found = index.get((k.get("scan_file_id"), _canonical_text_locus(k["locus"])))
+        if found is None:
+            continue
+        starts, reach = found
+        before = bisect.bisect_left(starts, k["locus_end"])  # ranges starting before its end
+        if before and reach[before - 1] > k["locus_start"]:
+            partly.add(k["occurrence_id"])
+    return partly
 
 
 def rescan(redacted: Redacted, documents: Iterable[Document],
