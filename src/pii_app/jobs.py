@@ -170,7 +170,7 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
-def _tier(labels) -> str:
+def tier_for(labels) -> str:
     labels = set(labels)
     for tier in TIER_ORDER[:-1]:
         if tier in labels:
@@ -181,7 +181,7 @@ def _tier(labels) -> str:
 _SAFE_CODE = re.compile(r"^[a-z0-9_]{1,80}$")
 
 
-def _code(value: str) -> str:
+def safe_code(value: str) -> str:
     return value if _SAFE_CODE.match(value or "") else "unexpected_error"
 
 
@@ -335,7 +335,7 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         ):
             stored.extend(pipeline.scan_document(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:
-        code = _code(exc.code)
+        code = safe_code(exc.code)
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
             coverage=f"failed:{code}",
@@ -347,7 +347,7 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
 
     result = store.record_asset(lease, AssetRecord(
         locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
-        coverage="full", tier=_tier(item.internal_label for item in stored),
+        coverage="full", tier=tier_for(item.internal_label for item in stored),
         metadata=ref.metadata,
     ), stored)
     new_keys = result["new_keys"]

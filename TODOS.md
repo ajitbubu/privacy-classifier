@@ -117,9 +117,11 @@
   characters.
 - [ ] **`/v1/upload-scans` caps at 200 scans with no signal (P3).** Add `truncated`/`total` or cursor
   paging (api.py `list_upload_scans`, store.py `list_scans`).
-- [ ] **Small items (P3).** start-local's `(cd web && npx vite) &` may orphan the proxy on exit (use
-  `exec`); clearing a type rule records no actor (api.py `delete_type_decision`); worker.py imports
-  `jobs._code`/`_tier` (private).
+- [x] **Small items (P3).** Done: start-local execs Vite so cleanup stops it; worker.py uses the public
+  `jobs.safe_code`/`tier_for`.
+- [ ] **Clearing a type rule records no actor (P3, needs a migration).** The rule row (which holds
+  `decided_by`) is deleted (api.py `delete_type_decision`). The approval snapshot still names the
+  approver and every decision at approval time; a full decision history needs a new table.
 - [ ] **Test gaps (P3).** Detector failure on the scan path (worker.py `_scan_file` ScanError branch);
   occurrence-level Keep/Redact × approve / stale / supersede; 401 on every `/v1/upload-scans` route;
   `steady_batches_child` and the between-batch pause/stop tests depend on timing (tests/test_worker.py).

@@ -38,7 +38,7 @@ from . import retention
 from .catalog import selected_entities
 from .extract import MAX_BYTES, extract_stream
 from .isolation import run_isolated, set_memory_limit
-from .jobs import _code, _tier, scan_config_hash
+from .jobs import safe_code, scan_config_hash, tier_for
 from .keys import KeyRing, load_keyring
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
@@ -94,7 +94,7 @@ def _extract_child(conn, source: tuple, extension: str, settings: Settings, memo
                     removals = None
         conn.send(("ok", {"removals": removals}))
     except ScanError as exc:
-        conn.send(("failed", _code(exc.code)))
+        conn.send(("failed", safe_code(exc.code)))
     except StorageError as exc:
         conn.send(("failed", exc.code))
     except MemoryError:
@@ -232,7 +232,7 @@ class ScanWorker:
                                            self.poll_seconds, on_tick=tick,
                                            on_message=on_batch)
         except ScanError as exc:  # detection failed: never zero findings
-            status, payload = "failed", _code(exc.code)
+            status, payload = "failed", safe_code(exc.code)
         if status == "interrupted":
             return ChildResult("interrupted", code=payload)
         if status == "failed":
@@ -246,7 +246,7 @@ class ScanWorker:
             return ChildResult("failed", code=code)
         self.store.finish_scan_file(
             lease, file["id"],
-            AssetRecord(coverage="partial" if skipped else "full", tier=_tier(labels),
+            AssetRecord(coverage="partial" if skipped else "full", tier=tier_for(labels),
                         **asset_base),
             coverage="partial" if skipped else "scanned", coverage_reasons=skipped,
             removals=payload.get("removals"))
