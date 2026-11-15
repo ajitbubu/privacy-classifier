@@ -67,7 +67,7 @@
 
 ## From /review + /qa of PR #1, 2026-11-14 (deferred; the critical findings were fixed on the branch)
 
-- [ ] **Decided 2026-11-14: re-extract the stored redacted copy before "verified" (P1).** A fresh
+- [x] **Decided 2026-11-14: re-extract the stored redacted copy before "verified" (P1).** Done. A fresh
   isolated child extracts the bytes actually stored (small and large paths) and the parent re-scans
   that extraction; the child's own report is no longer trusted. Redaction takes about twice as long.
 - [ ] **Decided 2026-11-14: replace file names on deletion (P1).** On Delete Scan Files Now and
@@ -106,7 +106,7 @@
 - [ ] **Parser children hold the master storage key (P3, investigate).** The `EncryptedStorage` object
   is pickled into parser children (worker.py `_scan_file`, redaction_service.py `_redact_large`);
   pass a per-object read handle and keep writes in the parent.
-- [ ] **Verification re-scans the child's documents, not the stored bytes (P3, investigate).**
+- [x] **Verification re-scans the child's documents, not the stored bytes (P3, investigate).** Done (decided 2026-11-14).
   redaction_service.py `_redact_file` stores `redacted.data` but re-scans the documents the child
   reported; re-extract the stored output in a fresh child before marking it verified.
 - [x] **Async upload handler blocks the event loop (P3).** Done: store calls, writes and fsync run in the threadpool. api.py `upload_file` runs AES-GCM, fsync

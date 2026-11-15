@@ -411,11 +411,12 @@ def test_large_csv_redaction_matches_the_in_memory_writer(env, monkeypatch):  # 
 
 
 def large_child_leaving_a_value(conn, source, extension, spans, memory_mb):
-    """Writes an output, claims position 0-23 is masked, then sends an output
-    whose extraction still has an email there: the parent's re-scan refuses."""
+    """Writes an output that still holds an email where it claims position 0-23
+    is masked, and reports that same extraction. The parent re-extracts the
+    stored bytes itself and refuses."""
     storage, _key, scan_id = source
     with storage.writer(scan_id) as out:
-        out.write(b"x")
+        out.write(b"alex.morgan@example.com\n")
     conn.send(("batch", {"output_key": out.result.storage_key,
                          "placed": [("text", 0, 23, "label")]}))
     conn.send(("batch", {"documents": [{"segments": [{
@@ -529,3 +530,57 @@ def test_per_finding_decisions_through_approve_stale_and_supersede(env):  # noqa
         storage.read_all(first["output_key"])
     again = storage.read_all(second["output_key"])
     assert b"alex.morgan" not in again and b"98765" in again
+
+
+
+def small_child_reporting_a_clean_copy(conn, data, extension, spans, memory_mb):
+    """A buggy or compromised writer: returns the original unchanged but claims
+    the email is masked, and reports a clean extraction."""
+    from pii_app.redact import Redacted
+
+    start = data.index(b"alex.morgan")
+    conn.send(("ok", {"redacted": Redacted(data=data, masked=1, removals=[],
+                                           placed=[("text", start, start + 23, "label")]),
+                      "documents": [{"segments": [{"id": "s1", "text": "clean", "method": "utf8",
+                                                   "anchor": {"path": "text"}}],
+                                     "warnings": [], "skipped": []}]}))
+
+
+def large_child_reporting_a_clean_copy(conn, source, extension, spans, memory_mb):
+    """Large-path twin: writes an output that still holds the email, reports a
+    clean extraction of it."""
+    storage, _key, scan_id = source
+    with storage.writer(scan_id) as out:
+        out.write(b"call alex.morgan@example.com today\n")
+    conn.send(("batch", {"output_key": out.result.storage_key,
+                         "placed": [("text", 5, 28, "label")]}))
+    conn.send(("batch", {"documents": [{"segments": [{
+        "id": "s1", "text": "clean", "method": "utf8", "anchor": {"path": "text"}}],
+        "warnings": [], "skipped": []}]}))
+    conn.send(("ok", {"masked": 1}))
+
+
+# Regression: a copy was marked verified after re-scanning the extraction the
+# redaction child *reported*, not the bytes actually stored; a buggy or
+# compromised writer could store a leaking copy marked verified. A fresh child now
+# re-extracts the stored copy. Decided 2026-11-14 (PR #1 review).
+@pytest.mark.parametrize("large", [False, True])
+def test_the_stored_copy_is_re_extracted_before_it_is_verified(env, monkeypatch, large):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    scan_id = scanned(store, storage, [b"Contact alex.morgan@example.com today\n"])
+    before = _stored_keys(storage)
+    if large:
+        monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+        svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05,
+                               large_child_target=large_child_reporting_a_clean_copy)
+    else:
+        svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05,
+                               child_target=small_child_reporting_a_clean_copy)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"], file["output_key"]) == (
+        "not_redacted", "residual_detection", None)
+    assert _stored_keys(storage) == before  # the leaking copy was deleted
