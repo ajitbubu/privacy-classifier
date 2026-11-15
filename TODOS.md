@@ -67,6 +67,15 @@
 
 ## From /review + /qa of PR #1, 2026-11-14 (deferred; the critical findings were fixed on the branch)
 
+- [ ] **Decided 2026-11-14: re-extract the stored redacted copy before "verified" (P1).** A fresh
+  isolated child extracts the bytes actually stored (small and large paths) and the parent re-scans
+  that extraction; the child's own report is no longer trusted. Redaction takes about twice as long.
+- [ ] **Decided 2026-11-14: replace file names on deletion (P1).** On Delete Scan Files Now and
+  retention, display names become "File 1", "File 2"... (by ordinal); counts and coverage stay.
+- [ ] **Decided 2026-11-14: decision history table (P2).** Migration 0005: every type/finding decision
+  set or cleared, with who and when. Not shown in the UI yet.
+- [ ] **Decided 2026-11-14: GitHub Actions CI (P2).** pytest, ruff, vitest and Playwright on push and
+  PR; pinned action versions; invented data only.
 - [x] **A scan that fails the same way every time is retried forever (P2).** Done: fails after 3 attempts (`scan_recovery_limit`). With the worker's catch-all
   and running-scan recovery, a scan whose `_process` raises the same non-ScanError each time is
   re-claimed every ~2 min and never reaches a final state, so Delete/retention keep refusing it. After N
