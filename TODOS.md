@@ -91,7 +91,7 @@
   occurrence from a past run and returns 200 while doing nothing; a decision made during a rescan
   after its batch was saved is not carried; a file that fails on rescan moves `run_id` to a run with no
   occurrences, orphaning earlier decisions (store.py `_carry_decisions`, `record_scan_file`).
-- [ ] **Preview parses untrusted files in the API process (P2).** `source_texts` and the large-file
+- [x] **Preview parses untrusted files in the API process (P2).** Done: source maps and indexes are built in an isolated child. `source_texts` and the large-file
   indexes run openpyxl / python-docx / email parsing in the request thread with no time or memory
   limit (preview.py `_sources`). Move them behind `run_isolated`.
 - [ ] **Parser children hold the master storage key (P3, investigate).** The `EncryptedStorage` object

@@ -90,17 +90,20 @@ def test_csv_preview_uses_the_cell(client):
 def test_pages_hold_25_rows_and_read_each_file_once(client, monkeypatch):
     lines = "".join(f"Email: user{i}@example.com\n" for i in range(30)).encode()
     scan_id = scanned(client, [("a.txt", lines), ("b.txt", TXT)])
-    storage = api.app.state.uploads.storage
+    # Each file is read and mapped once, in an isolated child; its map is then
+    # cached, so a later page only maps the files it hasn't seen.
     reads = []
-    original = storage.read_all
-    monkeypatch.setattr(storage, "read_all", lambda key: reads.append(key) or original(key))
+    original = preview_mod.run_isolated
+    monkeypatch.setattr(preview_mod, "run_isolated",
+                        lambda *args, **kwargs: reads.append(args[2][1]) or original(*args, **kwargs))
+    monkeypatch.setattr(preview_mod, "_cache", type(preview_mod._cache)())
     first = preview(client, scan_id)
     assert (len(first["rows"]), first["page_size"]) == (PAGE_SIZE, 25)
     assert len(reads) == 1  # 25 rows, one file
     reads.clear()
     second = preview(client, scan_id, page=2)
     assert len(second["rows"]) == first["total"] - PAGE_SIZE
-    assert len(reads) == 2  # the rest of a.txt and b.txt
+    assert len(reads) == 1  # a.txt is cached; only b.txt is mapped
 
 
 def test_formats_without_a_source_map_say_so(client):
@@ -357,3 +360,38 @@ def test_preview_computes_partly_redacted_once(client, monkeypatch):
                         lambda items: calls.append(len(items)) or real(items))
     preview(client, scan_id)
     assert len(calls) == 1  # once over the scan, not once per file
+
+
+def crashing_preview_child(conn, *_args):
+    import os
+
+    os._exit(3)  # a parser bug or a bomb: the process dies
+
+
+# Regression: Preview parsed untrusted XLSX/DOCX/EML/JSON (and indexed large files)
+# inside the API process with no time or memory limit; a crafted file could take
+# the API down, and any parser exception was a 500 for the whole page. Parsing now
+# runs in an isolated child. Found by /review on 2026-11-14 (PR #1).
+def test_preview_parses_files_outside_the_api_process(client, monkeypatch):
+    from pii_app import preview as preview_mod
+
+    scan_id = scanned(client)
+
+    def never_in_the_api_process(*_args, **_kwargs):
+        raise AssertionError("parsed in the API process")
+
+    monkeypatch.setattr(preview_mod, "source_texts", never_in_the_api_process)
+    monkeypatch.setattr(preview_mod, "_cache", type(preview_mod._cache)())
+    rows = {r["entity"]: r for r in preview(client, scan_id)["rows"]}
+    assert rows["EMAIL"]["masked"] == "a***.m*****@e******.c**"  # the child read it
+
+
+def test_a_preview_child_that_dies_marks_the_file_unavailable(client, monkeypatch):
+    from pii_app import preview as preview_mod
+
+    scan_id = scanned(client)
+    monkeypatch.setattr(preview_mod, "PREVIEW_CHILD", crashing_preview_child)
+    monkeypatch.setattr(preview_mod, "_cache", type(preview_mod._cache)())
+    body = preview(client, scan_id)  # the page still loads
+    assert body["rows"] and all(r["masked"] is None for r in body["rows"])
+    assert {r["unavailable_reason"] for r in body["rows"]} == {"source_unavailable"}

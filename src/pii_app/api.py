@@ -33,7 +33,7 @@ from .extract import (
 )
 from .keys import KeyRing, api_key_actor, load_api_keys, load_keyring
 from .pipeline import Pipeline
-from .preview import build_preview
+from .preview import PreviewLimits, build_preview
 from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
 from .redact import LARGE_WRITERS, STYLES, RedactionError, redactable_extensions
 from .redaction_service import MAX_REDACT_BYTES, RedactionService
@@ -565,13 +565,15 @@ def _style(scan: dict, style: str | None) -> str:
 
 
 @app.get("/v1/upload-scans/{scan_id}/preview", dependencies=[Depends(authenticate)])
-def get_preview(scan_id: str, page: int = Query(1, ge=1), style: str | None = None,
-                up: Uploads = Depends(uploads)):
+def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
+                style: str | None = None, up: Uploads = Depends(uploads)):
     """One page (25 rows) of findings with masked values, their effective
     decisions, the per-type Decisions table, and the hashes to send back on
     approval. Masked strings are computed now and never stored."""
     scan = _scan(up, scan_id)
-    return build_preview(up.store, up.storage, scan_id, page, _style(scan, style))
+    settings = request.app.state.settings
+    return build_preview(up.store, up.storage, scan_id, page, _style(scan, style),
+                         PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
 
 
 class TypeDecision(BaseModel):

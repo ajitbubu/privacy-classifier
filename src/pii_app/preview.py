@@ -2,9 +2,11 @@
 
 Computed on request, never stored. The page's findings are grouped by file;
 each file is decrypted and mapped once (D13); only masked strings leave this
-module. Values come from the same TXT/CSV source maps the redaction writers use
-(no full extraction of an untrusted file inside the API process); other types
-return masked=None with a reason, and the UI shows the type label.
+module. Values come from the same source maps the redaction writers use. The
+untrusted parsing (source maps, large-file indexes) runs in an isolated child
+with the file time and memory limits (eng D7), never in the API process; a
+child that fails, dies or runs out of time marks that file "source_unavailable".
+Other types return masked=None with a reason, and the UI shows the type label.
 
 Preview mask (D4: a small, deliberate partial reveal, as in the catalog
 examples "R**** S*****" and "XXXX XXXX 4821"):
@@ -21,6 +23,7 @@ import csv
 import io
 import itertools
 import logging
+import multiprocessing
 import threading
 from collections import OrderedDict
 from contextlib import ExitStack
@@ -34,6 +37,7 @@ from .extract import (
     csv_dialect,
     table_segments,
 )
+from .isolation import run_isolated, set_memory_limit
 from .redact import PARTIAL_MIN, STYLES, _canonical_text_locus, _row_cells, mask, partly_redacted
 from .schema import ScanError
 from .storage import EncryptedStorage, StorageError
@@ -162,7 +166,7 @@ INDEX_EVERY_CHARS = 1_000_000
 INDEX_EVERY_ROWS = 2_000
 LARGE_PREVIEW_TYPES = {".txt": "text", ".log": "log", ".csv": "csv"}
 _CACHE_SIZE = 16
-_cache: OrderedDict[str, dict] = OrderedDict()
+_cache: OrderedDict[tuple, object] = OrderedDict()  # (storage key, kind) -> child result
 _cache_lock = threading.Lock()
 _BOM = "\ufeff".encode()
 
@@ -212,7 +216,12 @@ def csv_index(reader) -> dict:
             header_number, header_row = number, row
         if number % INDEX_EVERY_ROWS == 0:
             points.append((number + 1, consumed))  # the reader pulled this row's lines only
-    return {"kind": "csv", "points": points, "dialect": dialect,
+    # Format parameters, not the sniffed class: the index is built in a child
+    # process and must pickle.
+    params = {name: getattr(dialect, name) for name in (
+        "delimiter", "quotechar", "escapechar", "doublequote", "skipinitialspace",
+        "lineterminator", "quoting")}
+    return {"kind": "csv", "points": points, "dialect": params,
             "header_number": header_number, "header_row": header_row}
 
 
@@ -238,7 +247,7 @@ def csv_row_text(reader, index: dict, number: int) -> str | None:
                                                             (number, float("inf"))) - 1]
     reader.seek(offset)
     blocks = _decoded_blocks(reader, encoding="utf-8-sig" if offset == 0 else "utf-8")
-    for current, row in enumerate(csv.reader(_text_lines(blocks), index["dialect"]),
+    for current, row in enumerate(csv.reader(_text_lines(blocks), **index["dialect"]),
                                   start=row_start):
         if current == number:
             if number == header_number:
@@ -247,23 +256,64 @@ def csv_row_text(reader, index: dict, number: int) -> str | None:
     return None
 
 
-class _Large:
-    """Values from a large TXT/LOG/CSV file through its index."""
+def _preview_child(conn, storage: EncryptedStorage, storage_key: str, extension: str,
+                   kind: str | None, memory_mb: int) -> None:
+    """Child process: the untrusted part of a preview. kind None: the source map
+    of a whole file (source_texts); "text"/"log"/"csv": a large file's index."""
+    set_memory_limit(memory_mb)
+    try:
+        if kind is None:
+            conn.send(("ok", source_texts(storage.read_all(storage_key), extension)))
+        else:
+            with storage.open_reader(storage_key) as reader:
+                conn.send(("ok", (csv_index if kind == "csv" else text_index)(reader)))
+    except (StorageError, ScanError):
+        conn.send(("failed", "source_unavailable"))
+    except MemoryError:
+        conn.send(("failed", "source_unavailable"))
 
-    def __init__(self, storage: EncryptedStorage, file: dict, stack: ExitStack):
+
+PREVIEW_CHILD = _preview_child  # tests replace it
+PREVIEW_POLL_SECONDS = 0.05
+
+
+class PreviewLimits:
+    """Time and memory for one preview child (the per-file limits by default)."""
+
+    def __init__(self, timeout_s: float = 300, memory_mb: int = 2048):
+        self.timeout_s, self.memory_mb = timeout_s, memory_mb
+
+
+def _parsed(storage: EncryptedStorage, file: dict, kind: str | None,
+            limits: PreviewLimits) -> tuple[bool, object]:
+    """(ok, result) of the child for this file, cached by storage key. ok is False
+    when the child failed, died or ran out of time; a result of None means the
+    format has no source map."""
+    key = (file["storage_key"], kind)
+    with _cache_lock:
+        if key in _cache:
+            _cache.move_to_end(key)
+            return True, _cache[key]
+    status, payload = run_isolated(
+        multiprocessing.get_context("spawn"), PREVIEW_CHILD,
+        (storage, file["storage_key"], file["extension"], kind, limits.memory_mb),
+        limits.timeout_s, PREVIEW_POLL_SECONDS)
+    if status != "ok":
+        log.info("preview source failed", extra={"code": str(payload)})
+        return False, None
+    with _cache_lock:
+        _cache[key] = payload
+        while len(_cache) > _CACHE_SIZE:
+            _cache.popitem(last=False)
+    return True, payload
+
+
+class _Large:
+    """Values from a large TXT/LOG/CSV file through its index (built in a child)."""
+
+    def __init__(self, storage: EncryptedStorage, file: dict, stack: ExitStack, index: dict):
         self.kind = LARGE_PREVIEW_TYPES[file["extension"]]
         self.reader = stack.enter_context(storage.open_reader(file["storage_key"]))
-        key = file["storage_key"]
-        with _cache_lock:
-            index = _cache.get(key)
-            if index is not None:
-                _cache.move_to_end(key)
-        if index is None:
-            index = (csv_index if self.kind == "csv" else text_index)(self.reader)
-            with _cache_lock:
-                _cache[key] = index
-                while len(_cache) > _CACHE_SIZE:
-                    _cache.popitem(last=False)
         self.index = index
         self._rows: dict[str, str | None] = {}
 
@@ -281,7 +331,7 @@ class _Large:
 
 
 def _sources(storage: EncryptedStorage, scan: dict, files: dict, rows: list,
-             stack: ExitStack) -> dict:
+             stack: ExitStack, limits: PreviewLimits) -> dict:
     """File id -> a value source, or the reason values can't be shown."""
     sources: dict[str, object] = {}
     for file_id in dict.fromkeys(r["scan_file_id"] for r in rows):
@@ -293,17 +343,18 @@ def _sources(storage: EncryptedStorage, scan: dict, files: dict, rows: list,
         if large and file["extension"] not in LARGE_PREVIEW_TYPES:
             sources[file_id] = "file_too_large_to_preview"
             continue
-        try:
-            if large:
-                sources[file_id] = _Large(storage, file, stack)
-                continue
-            data = storage.read_all(file["storage_key"])
-            mapped = source_texts(data, file["extension"])
-            del data
-        except (StorageError, ScanError):
+        kind = LARGE_PREVIEW_TYPES[file["extension"]] if large else None
+        ok, parsed = _parsed(storage, file, kind, limits)
+        if not ok:
             sources[file_id] = "source_unavailable"
             continue
-        sources[file_id] = _Mapped(mapped) if mapped is not None else "format_not_previewable"
+        if large:
+            try:
+                sources[file_id] = _Large(storage, file, stack, parsed)
+            except StorageError:
+                sources[file_id] = "source_unavailable"
+            continue
+        sources[file_id] = _Mapped(parsed) if parsed is not None else "format_not_previewable"
     return sources
 
 
@@ -339,7 +390,7 @@ def _rows(rows: list, sources: dict, files: dict, partly: set, style: str) -> li
 
 
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
-                  style: str) -> dict:
+                  style: str, limits: PreviewLimits | None = None) -> dict:
     if style not in STYLES:
         raise ValueError("unknown_style")
     hashes, resolved = store.preview_state(scan_id, style)
@@ -349,7 +400,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
 
     rows = resolved[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     with ExitStack() as stack:
-        sources = _sources(storage, scan, files, rows, stack)
+        sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
         out_rows = _rows(rows, sources, files, partly, style)
 
     types: dict[str, dict] = {}
