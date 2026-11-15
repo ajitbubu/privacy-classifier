@@ -609,11 +609,11 @@ def put_type_decision(scan_id: str, entity: str, body: TypeDecision,
     return {"entity": entity, "decision": body.decision}
 
 
-@app.delete("/v1/upload-scans/{scan_id}/decisions/types/{entity}",
-            dependencies=[Depends(named_actor)])
-def delete_type_decision(scan_id: str, entity: str, up: Uploads = Depends(uploads)):
+@app.delete("/v1/upload-scans/{scan_id}/decisions/types/{entity}")
+def delete_type_decision(scan_id: str, entity: str, actor: str = Depends(named_actor),
+                         up: Uploads = Depends(uploads)):
     _scan(up, scan_id)
-    up.store.clear_type_decision(scan_id, entity)
+    up.store.clear_type_decision(scan_id, entity, actor)
     return {"entity": entity, "decision": None}
 
 

@@ -72,7 +72,7 @@
   that extraction; the child's own report is no longer trusted. Redaction takes about twice as long.
 - [x] **Decided 2026-11-14: replace file names on deletion (P1).** Done ("File N.<ext>"). On Delete Scan Files Now and
   retention, display names become "File 1", "File 2"... (by ordinal); counts and coverage stay.
-- [ ] **Decided 2026-11-14: decision history table (P2).** Migration 0005: every type/finding decision
+- [x] **Decided 2026-11-14: decision history table (P2).** Done (migration 0005, `decision_events`). Migration 0005: every type/finding decision
   set or cleared, with who and when. Not shown in the UI yet.
 - [ ] **Decided 2026-11-14: GitHub Actions CI (P2).** pytest, ruff, vitest and Playwright on push and
   PR; pinned action versions; invented data only.
@@ -123,7 +123,7 @@
   paging (api.py `list_upload_scans`, store.py `list_scans`).
 - [x] **Small items (P3).** Done: start-local execs Vite so cleanup stops it; worker.py uses the public
   `jobs.safe_code`/`tier_for`.
-- [ ] **Clearing a type rule records no actor (P3, needs a migration).** The rule row (which holds
+- [x] **Clearing a type rule records no actor (P3, needs a migration).** Done via the decision history. The rule row (which holds
   `decided_by`) is deleted (api.py `delete_type_decision`). The approval snapshot still names the
   approver and every decision at approval time; a full decision history needs a new table.
 - [x] **Test gaps (P3).** Done: detector failure on the scan path; per-finding Keep/Redact × approve /

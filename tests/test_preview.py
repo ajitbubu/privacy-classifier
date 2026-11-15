@@ -395,3 +395,17 @@ def test_a_preview_child_that_dies_marks_the_file_unavailable(client, monkeypatc
     body = preview(client, scan_id)  # the page still loads
     assert body["rows"] and all(r["masked"] is None for r in body["rows"])
     assert {r["unavailable_reason"] for r in body["rows"]} == {"source_unavailable"}
+
+
+def test_clearing_a_type_rule_over_http_records_the_person(client):
+    import sqlalchemy as sa
+
+    scan_id = scanned(client)
+    base = f"/v1/upload-scans/{scan_id}/decisions/types/EMAIL"
+    assert client.put(base, json={"decision": "redact"}, headers=NAMED).status_code == 200
+    assert client.delete(base, headers=NAMED).status_code == 200
+    store = api.app.state.uploads.store
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa.select(store_mod.decision_events.c.action,
+                                      store_mod.decision_events.c.actor)).all()
+    assert [tuple(r) for r in rows] == [("set", "alex"), ("cleared", "alex")]

@@ -234,6 +234,26 @@ type_decisions = sa.Table(
                        name="ck_type_decisions_keep_reason"),
 )
 
+# Every review decision set or cleared, with who and when (decided 2026-11-14):
+# the audit trail for changes that don't reach an approval. occurrence_id is not
+# a foreign key, so the trail survives Delete Scan Files Now (which drops
+# occurrences). Values are never stored: only the entity, decision and reason.
+decision_events = sa.Table(
+    "decision_events", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("scan_id", sa.String(36), sa.ForeignKey("scans.id"), nullable=False),
+    sa.Column("kind", sa.String(10), nullable=False),  # type | finding
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("occurrence_id", sa.String(36), nullable=True),
+    sa.Column("action", sa.String(10), nullable=False),  # set | cleared
+    sa.Column("decision", sa.String(10), nullable=True),
+    sa.Column("style", sa.String(20), nullable=True),
+    sa.Column("reason", sa.String(500), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_decision_events_scan_created", "scan_id", "created_ms"),
+)
+
 approvals = sa.Table(
     "approvals", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -1423,13 +1443,28 @@ class Store:
             if updated == 0:
                 conn.execute(type_decisions.insert().values(scan_id=scan_id, entity=entity,
                                                             **values))
+            self._record_decision(conn, scan_id, "type", entity, None, decision, style, reason,
+                                  actor)
 
-    def clear_type_decision(self, scan_id: str, entity: str) -> None:
+    def clear_type_decision(self, scan_id: str, entity: str, actor: str) -> None:
         with self.engine.begin() as conn:
             conn.execute(sa.select(scans.c.id).where(scans.c.id == scan_id)
                          .with_for_update()).first()
-            conn.execute(type_decisions.delete().where(type_decisions.c.scan_id == scan_id)
-                         .where(type_decisions.c.entity == entity))
+            removed = conn.execute(type_decisions.delete()
+                                   .where(type_decisions.c.scan_id == scan_id)
+                                   .where(type_decisions.c.entity == entity)).rowcount
+            if removed:
+                self._record_decision(conn, scan_id, "type", entity, None, None, None, None,
+                                      actor)
+
+    def _record_decision(self, conn, scan_id: str, kind: str, entity: str,
+                         occurrence_id: str | None, decision: str | None, style: str | None,
+                         reason: str | None, actor: str) -> None:
+        conn.execute(decision_events.insert().values(
+            id=str(uuid.uuid4()), scan_id=scan_id, kind=kind, entity=entity,
+            occurrence_id=occurrence_id, action="set" if decision else "cleared",
+            decision=decision, style=style, reason=reason, actor=actor,
+            created_ms=self.clock()))
 
     def set_occurrence_decision(self, occurrence_id: str, decision: str | None,
                                 style: str | None, reason: str | None, actor: str) -> None:
@@ -1439,7 +1474,7 @@ class Store:
         if decision == "keep" and not (reason or "").strip():
             raise StoreError("keep_reason_required")
         with self.engine.begin() as conn:
-            scan = conn.execute(sa.select(scans.c.state).where(
+            scan = conn.execute(sa.select(scans.c.id, scans.c.state).where(
                 scans.c.id == sa.select(scan_files.c.scan_id)
                 .join(occurrences, occurrences.c.scan_file_id == scan_files.c.id)
                 .where(occurrences.c.id == occurrence_id).scalar_subquery())
@@ -1461,6 +1496,10 @@ class Store:
                                    ).rowcount
             if updated != 1:  # a past run's finding: the preview it came from is stale
                 raise StoreError("occurrence_not_current")
+            entity = conn.execute(sa.select(occurrences.c.entity)
+                                  .where(occurrences.c.id == occurrence_id)).scalar_one()
+            self._record_decision(conn, scan.id, "finding", entity, occurrence_id, decision,
+                                  style, reason, actor)
 
     def resolve_decisions(self, scan_id: str) -> list[dict]:
         """Effective decision for every current finding of a scan, with

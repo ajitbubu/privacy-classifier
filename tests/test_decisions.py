@@ -227,3 +227,38 @@ def test_a_batch_rewrites_a_value_stored_under_a_retired_key(env):  # noqa: F811
         rows = conn.execute(sa.select(store_mod.findings.c.key_id, store_mod.findings.c.value_digest,
                                       store_mod.findings.c.detectors)).all()
     assert [tuple(r) for r in rows] == [("k2", "new-digest", ["model", "rules"])]  # one row
+
+
+# Decided 2026-11-14 (PR #1 review): clearing a type rule deleted the only row that
+# named who decided, so it left no trace. Every decision set or cleared (type rule
+# or single finding) is now recorded with who and when, and the record survives
+# file deletion.
+def _events(store, scan_id):
+    import sqlalchemy as sa
+
+    from pii_app import store as store_mod
+
+    with store.engine.connect() as conn:
+        return [(r.kind, r.entity, r.action, r.decision, r.reason, r.actor) for r in conn.execute(
+            sa.select(store_mod.decision_events).where(store_mod.decision_events.c.scan_id == scan_id)
+            .order_by(store_mod.decision_events.c.created_ms, store_mod.decision_events.c.id))]
+
+
+def test_every_decision_change_is_recorded_with_who(env):  # noqa: F811
+    from pii_app.retention import delete_scan_files
+
+    store, storage = env
+    scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])
+    phone = next(r for r in store.resolve_decisions(scan_id) if r["entity"] == "PHONE")
+    store.set_type_decision(scan_id, "PHONE", "keep", None, "Helpline", "alex")
+    store.clear_type_decision(scan_id, "PHONE", "sam")
+    store.set_occurrence_decision(phone["occurrence_id"], "redact", "blackout", None, "alex")
+    store.set_occurrence_decision(phone["occurrence_id"], None, None, None, "sam")
+
+    expected = [("type", "PHONE", "set", "keep", "Helpline", "alex"),
+                ("type", "PHONE", "cleared", None, None, "sam"),
+                ("finding", "PHONE", "set", "redact", None, "alex"),
+                ("finding", "PHONE", "cleared", None, None, "sam")]
+    assert _events(store, scan_id) == expected
+    delete_scan_files(store, storage, scan_id, "user_request")
+    assert _events(store, scan_id) == expected  # the audit trail stays
