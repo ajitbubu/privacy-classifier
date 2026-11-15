@@ -64,3 +64,54 @@
   - "What Was Redacted" log on Scan Results, and "Download Report" (no report generator yet).
   - Saved policies and custom data types on Configure Detection (no backend).
 
+
+## From /review + /qa of PR #1, 2026-11-14 (deferred; the critical findings were fixed on the branch)
+
+- [ ] **Large-scan performance (P2).**
+  - `results.summarize` (src/pii_app/results.py:26) loads every occurrence and approval item to count
+    them; use SQL GROUP BY. The UI polls it every 3 s and `usePoll` (web/src/hooks/usePoll.ts:33) has
+    no in-flight guard, so slow requests pile up: schedule the next poll after the last one returns.
+  - Preview's partly-redacted check is O(files × occurrences) and `partly_redacted` is O(keep × redact)
+    (src/pii_app/preview.py:349, redact.py `partly_redacted`); group once and use bisect like `Masked`.
+  - `_merge_occurrences` calls `_upsert_finding` once per item (store.py `_merge_occurrences`); dedupe
+    the batch and bulk-write.
+  - `_text_lines` rescans the whole pending buffer per block (extract.py `_text_lines`): O(n²) on one
+    very long line.
+  - `approval_items` has no index led by `occurrence_id`, used by `finish_delete`'s delete.
+- [ ] **Dense large files hit `finding_limit_exceeded` (P2).** 5,000 findings per 300k-char batch
+  (pipeline.py MAX_FINDINGS_PER_DOCUMENT) fails a large CSV with one value per short row. Fails
+  explicitly, but decide whether streamed batches should size by findings too.
+- [ ] **Decisions on stale or mid-rescan findings (P2).** `set_occurrence_decision` accepts an
+  occurrence from a past run and returns 200 while doing nothing; a decision made during a rescan
+  after its batch was saved is not carried; a file that fails on rescan moves `run_id` to a run with no
+  occurrences, orphaning earlier decisions (store.py `_carry_decisions`, `record_scan_file`).
+- [ ] **Preview parses untrusted files in the API process (P2).** `source_texts` and the large-file
+  indexes run openpyxl / python-docx / email parsing in the request thread with no time or memory
+  limit (preview.py `_sources`). Move them behind `run_isolated`.
+- [ ] **Parser children hold the master storage key (P3, investigate).** The `EncryptedStorage` object
+  is pickled into parser children (worker.py `_scan_file`, redaction_service.py `_redact_large`);
+  pass a per-object read handle and keep writes in the parent.
+- [ ] **Verification re-scans the child's documents, not the stored bytes (P3, investigate).**
+  redaction_service.py `_redact_file` stores `redacted.data` but re-scans the documents the child
+  reported; re-extract the stored output in a fresh child before marking it verified.
+- [ ] **Async upload handler blocks the event loop (P3).** api.py `upload_file` runs AES-GCM, fsync
+  and SQLite calls inside `async def`; move them to the threadpool.
+- [ ] **Approve / delete race on Postgres (P3).** `begin_delete` checks for queued redaction runs before
+  locking the scan row (store.py `begin_delete`); lock it with `with_for_update` first.
+- [ ] **Downloads fail after 200 (P3).** `open_output` / `stream_zip` read storage lazily, so a missing
+  object resets the stream instead of returning 404/409 (redaction_service.py); read the first chunk
+  before responding.
+- [ ] **File names (P3).** Display names are masked with rules only (connectors/base.py
+  `mask_locator`) and survive "Delete Scan Files Now"; `validate_filename` allows bidi/control
+  characters.
+- [ ] **`/v1/upload-scans` caps at 200 scans with no signal (P3).** Add `truncated`/`total` or cursor
+  paging (api.py `list_upload_scans`, store.py `list_scans`).
+- [ ] **Small items (P3).** start-local's `(cd web && npx vite) &` may orphan the proxy on exit (use
+  `exec`); clearing a type rule records no actor (api.py `delete_type_decision`); worker.py imports
+  `jobs._code`/`_tier` (private).
+- [ ] **Test gaps (P3).** Detector failure on the scan path (worker.py `_scan_file` ScanError branch);
+  occurrence-level Keep/Redact × approve / stale / supersede; 401 on every `/v1/upload-scans` route;
+  `steady_batches_child` and the between-batch pause/stop tests depend on timing (tests/test_worker.py).
+- [ ] **XLSX header cells holding a detected value are refused, not redacted.** Extraction prefixes each
+  data cell with its header, so masking the header changes every row and verification refuses the
+  file (safe, but unhelpful).
