@@ -1706,6 +1706,11 @@ class Store:
         try:
             with self.engine.begin() as conn:
                 self._fence(conn, lease)
+                # Lock the scan row first, as record_approval does: otherwise (on
+                # Postgres) an approval can commit between the check below and the
+                # update, and its redaction writes an output after the files go.
+                conn.execute(sa.select(scans.c.id).where(scans.c.id == scan_id)
+                             .with_for_update()).first()
                 busy = conn.execute(sa.select(redaction_runs.c.id)
                                     .where(redaction_runs.c.scan_id == scan_id)
                                     .where(redaction_runs.c.state.in_(("queued", "running")))

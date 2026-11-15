@@ -82,6 +82,34 @@ def test_delete_is_refused_while_the_scan_works(env):
     assert queued in storage.scan_ids()
 
 
+# Regression: begin_delete checked for queued redaction runs before locking the
+# scan row, so on Postgres an approval committing in between let the delete go
+# ahead and its redaction write an output that survived. record_approval locks
+# the row; delete must too, before the check. (SQLite serialises writers anyway,
+# so this asserts the lock order.) Found by /review on 2026-11-14 (PR #1).
+def test_delete_locks_the_scan_row_before_checking_for_redactions(env):
+    from sqlalchemy import event
+
+    store, storage, _now = env
+    scan_id = scanned(store, storage)
+    seen = []
+
+    @event.listens_for(store.engine, "before_execute")
+    def record(_conn, clause, *_args):
+        table = getattr(getattr(clause, "table", None), "name", None)
+        froms = [getattr(f, "name", None) for f in getattr(clause, "get_final_froms", lambda: [])()]
+        if getattr(clause, "_for_update_arg", None) is not None and "scans" in froms:
+            seen.append("lock scans")
+        elif "redaction_runs" in froms:
+            seen.append("check redactions")
+        elif table == "scans" and clause.is_dml:
+            seen.append("update scans")
+
+    delete_scan_files(store, storage, scan_id, "user_request")
+    event.remove(store.engine, "before_execute", record)
+    assert seen[:3] == ["lock scans", "check redactions", "update scans"]
+
+
 def test_delete_is_refused_while_a_redaction_is_queued(env):
     store, storage, _now = env
     scan_id = scanned(store, storage)
