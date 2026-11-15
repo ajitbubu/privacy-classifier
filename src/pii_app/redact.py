@@ -955,11 +955,15 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _DOCX_DROP_ELEMENTS = ("ins", "del", "moveFrom", "moveTo", "sdt", "drawing", "pict", "object",
                        "fldSimple", "instrText", "commentRangeStart", "commentRangeEnd",
-                       "commentReference", "footnoteReference", "endnoteReference")
+                       "commentReference", "footnoteReference", "endnoteReference", "altChunk")
 _DOCX_DROP_RELS = ("/comments", "/commentsExtended", "/commentsIds", "/commentsExtensible",
                    "/people", "/footnotes", "/endnotes", "/image", "/chart", "/diagramData",
                    "/diagramLayout", "/diagramQuickStyle", "/diagramColors", "/diagramDrawing",
-                   "/oleObject", "/package", "/hyperlink", "/glossaryDocument")
+                   "/oleObject", "/package", "/hyperlink", "/glossaryDocument",
+                   "/aFChunk", "/customXml")
+# Settings children extraction never reads: footnote/endnote layout, document
+# variables (name/value pairs) and the template link (often a user's path).
+_DOCX_DROP_SETTINGS = ("footnotePr", "endnotePr", "docVars", "attachedTemplate")
 _DOCX_PROPERTY_FIELDS = ("author", "title", "subject", "keywords", "comments",
                          "last_modified_by", "category", "content_status", "identifier")
 
@@ -995,7 +999,7 @@ def _docx_parts(word) -> list:
 
 def _docx_count(word) -> dict[str, int]:
     found = dict.fromkeys(("tracked", "comments", "notes", "fields", "controls", "drawings",
-                           "links"), 0)
+                           "links", "chunks", "custom_xml"), 0)
     for part in _docx_parts(word):
         root = part.element
         count = lambda *names: sum(1 for n in names for _e in root.iter(_W + n))  # noqa: E731
@@ -1003,18 +1007,24 @@ def _docx_count(word) -> dict[str, int]:
         found["fields"] += count("fldSimple", "instrText")
         found["controls"] += count("sdt")
         found["drawings"] += count("drawing", "pict", "object")
+        found["chunks"] += count("altChunk")
         found["links"] += sum(1 for h in root.iter(_W + "hyperlink")
                               if h.get("{http://schemas.openxmlformats.org/officeDocument/"
                                        "2006/relationships}id"))
         for rel in part.rels.values():
             if rel.is_external:
                 continue
-            if rel.reltype.endswith("/comments"):
+            if rel.reltype.endswith("/customXml"):
+                found["custom_xml"] += 1
+            elif rel.reltype.endswith("/comments"):
                 found["comments"] += _docx_entries(rel.target_part.blob, "comment")
             elif rel.reltype.endswith(("/footnotes", "/endnotes")):
                 found["notes"] += _docx_entries(rel.target_part.blob, None)
     found["properties"] = any(getattr(word.core_properties, f, None)
                               for f in _DOCX_PROPERTY_FIELDS)
+    settings = word.settings.element
+    found["variables"] = any(True for _e in settings.iter(_W + "docVars"))
+    found["template"] = any(True for _e in settings.iter(_W + "attachedTemplate"))
     return found
 
 
@@ -1048,6 +1058,14 @@ def docx_removals(data: bytes) -> list[str]:
     if found["links"]:
         removed.append(_plural(found["links"], "hyperlink target", "hyperlink targets")
                        + " (the link text stays)")
+    if found["chunks"]:
+        removed.append(_plural(found["chunks"], "embedded document", "embedded documents"))
+    if found["custom_xml"]:
+        removed.append("custom XML data")
+    if found["variables"]:
+        removed.append("document variables")
+    if found["template"]:
+        removed.append("attached template link")
     if found["properties"]:
         removed.append("document properties (author, title and similar)")
     return removed
@@ -1137,9 +1155,13 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
             if rel.reltype.endswith(_DOCX_DROP_RELS):
                 part.rels.pop(rid)
     settings = word.settings.element
-    for name in ("footnotePr", "endnotePr"):
+    for name in _DOCX_DROP_SETTINGS:
         for element in list(settings.iter(_W + name)):
             element.getparent().remove(element)
+    settings_rels = word.part._settings_part.rels
+    for rid, rel in list(settings_rels.items()):
+        if rel.reltype.endswith("/attachedTemplate"):
+            settings_rels.pop(rid)
     for prop in _DOCX_PROPERTY_FIELDS:
         try:
             setattr(word.core_properties, prop, "")

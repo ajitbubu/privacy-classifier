@@ -554,10 +554,58 @@ def test_docx_removal_inventory_lists_what_is_dropped():
         "1 tracked change",
         "1 comment",
         "1 hyperlink target (the link text stays)",
+        "custom XML data",  # python-docx's default template carries a customXml part
         "document properties (author, title and similar)",
     ]
     assert redact_docx(DOCX_DOC, spans_for(DOCX_DOC, "a.docx", "label")).removals == \
         removal_inventory(DOCX_DOC, ".docx")
+
+
+# Regression: embedded chunks, custom XML, document variables and the template
+# link were kept but never scanned. Found by /review on 2026-11-14 (PR #1).
+def test_docx_unread_parts_are_dropped_and_listed():
+    import io as _io
+    import zipfile
+
+    from docx import Document as WordDocument
+    from docx.opc.constants import RELATIONSHIP_TYPE as RT
+    from docx.opc.packuri import PackURI
+    from docx.opc.part import Part
+    from docx.oxml import parse_xml
+
+    ns = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+          'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+    word = WordDocument()
+    word.add_paragraph("Hello")
+    package = word.part.package
+    chunk = Part(PackURI("/word/afchunk1.html"), "text/html",
+                 f"<html><body>{EMAIL}</body></html>".encode(), package)
+    rid = word.part.relate_to(chunk, RT.A_F_CHUNK)
+    body = word.element.body
+    body.insert(len(body) - 1, parse_xml(f'<w:altChunk {ns} r:id="{rid}"/>'))
+    data_part = Part(PackURI("/customXml/item1.xml"), "application/xml",
+                     f"<d>{EMAIL}</d>".encode(), package)
+    word.part.relate_to(data_part, RT.CUSTOM_XML)
+    settings = word.part._settings_part
+    template = settings.relate_to(
+        "file:///C:/Users/asha.rao/letter.dotx",
+        "http://schemas.openxmlformats.org/officeDocument/2006/relationships/attachedTemplate",
+        is_external=True)
+    settings.element.append(parse_xml(f'<w:attachedTemplate {ns} r:id="{template}"/>'))
+    settings.element.append(parse_xml(
+        f'<w:docVars {ns}><w:docVar w:name="owner" w:val="{EMAIL}"/></w:docVars>'))
+    buffer = _io.BytesIO()
+    word.save(buffer)
+    data = buffer.getvalue()
+
+    redacted = redact_docx(data, spans_for(data, "a.docx", "label"))
+    parts = zipfile.ZipFile(_io.BytesIO(redacted.data))
+    leaks = [n for n in parts.namelist()
+             if EMAIL.encode() in parts.read(n) or b"asha.rao" in parts.read(n)]
+    assert leaks == []
+    assert redacted.removals == removal_inventory(data, ".docx")
+    assert {"1 embedded document", "custom XML data", "document variables",
+            "attached template link"} <= set(redacted.removals)
 
 
 def test_replace_across_runs_keeps_the_text_around_the_mask():
