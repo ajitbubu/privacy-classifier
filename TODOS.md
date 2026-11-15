@@ -75,7 +75,7 @@
   `storage.delete_scan` has no OSError guard (retention.py `sweep`).
 - [x] **DOCX `w:mailMerge` kept (P3).** Done. Its query and data-source link often hold a file path, like
   attachedTemplate (redact.py `_DOCX_DROP_SETTINGS`).
-- [ ] **Slow detection can lose a live worker's lease (P3, multi-worker only).** One batch's detection
+- [x] **Slow detection can lose a live worker's lease (P3, multi-worker only).** Done: refreshed before each document. One batch's detection
   refreshes nothing; over 120 s another worker recovers the scan (fencing keeps it correct, the work is
   wasted). Refresh the lease in `on_batch` before detection (worker.py `_scan_file`).
 - [x] **Large-scan performance (P2).** Done (all sub-items below).

@@ -209,6 +209,10 @@ class ScanWorker:
             batches += 1
             stored = []
             for raw in raw_documents:
+                # Detection can be slow (a model on CPU): refresh the lease first, so
+                # a live scan isn't recovered by another worker meanwhile, and stop
+                # early (LeaseLost) if it already was.
+                self.store.heartbeat(lease)
                 stored.extend(self.pipeline.scan_document(Document(**raw),
                                                           self.keyring.fingerprint))
                 # Parts extraction could not read make the file Partly Scanned (eng D25).

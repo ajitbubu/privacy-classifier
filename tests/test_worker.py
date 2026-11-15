@@ -528,3 +528,28 @@ def test_a_detector_failure_fails_the_file_never_zero_findings(env, monkeypatch)
     assert second["error_code"] == "model_inference_failed"
     assert store.list_occurrences(second["id"]) == []  # failed, not "no findings"
     assert second["findings_count"] == 0 and store.get_scan(scan_id)["state"] == "completed"
+
+
+def three_documents_child(conn, source, extension, settings, memory_mb):
+    conn.send(("batch", [_email_doc(1), _email_doc(2), _email_doc(3)]))
+    conn.send(("ok", {"removals": []}))
+
+
+# Regression: one batch's detection refreshed nothing, so detection slower than
+# STALE_AFTER_MS let another worker recover the live scan and throw the work away.
+# The lease is now refreshed before each document is detected. Found by the
+# adversarial re-review on 2026-11-14 (PR #1 fixes).
+def test_the_lease_is_refreshed_before_each_document_is_detected(env, monkeypatch):
+    store, storage = env
+    make_scan(store, storage, [EMAIL_TEXT])
+    worker = make_worker(store, storage, child_target=three_documents_child)
+    events = []
+    real_heartbeat, real_detect = store.heartbeat, worker.pipeline.scan_document
+    monkeypatch.setattr(store, "heartbeat",
+                        lambda lease: events.append("refresh") or real_heartbeat(lease))
+    monkeypatch.setattr(worker.pipeline, "scan_document",
+                        lambda *a, **k: events.append("detect") or real_detect(*a, **k))
+    worker.run_once()
+    detects = [i for i, e in enumerate(events) if e == "detect"]
+    assert len(detects) == 3
+    assert all(events[i - 1] == "refresh" for i in detects)
