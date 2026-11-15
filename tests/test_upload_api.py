@@ -7,6 +7,7 @@ import json
 import os
 import zipfile
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 from fastapi.testclient import TestClient
@@ -385,3 +386,33 @@ def test_the_route_list_covers_every_v1_route():
             path = path.replace(template, value)
         routes |= {(method, path) for method in route.methods if method != "HEAD"}
     assert routes == set(ROUTES_NEEDING_A_KEY)
+
+
+# Regression: upload names could hold invisible control and format characters
+# (bidi overrides, zero-width), so "invoice<RLO>fdp.txt" displays as
+# "invoicetxt.pdf" in the UI, ZIP members and Content-Disposition. Found by
+# /review on 2026-11-14 (PR #1).
+@pytest.mark.parametrize("name", [
+    "invoice‮fdp.txt",   # right-to-left override
+    "report⁦x⁩.txt",  # bidi isolate
+    "notes​.txt",        # zero-width space
+    "line\nbreak.txt",        # control character
+    "bell\x07.txt",
+])
+def test_names_with_invisible_characters_are_refused(client, name):
+    from pii_app.extract import validate_filename
+    from pii_app.schema import ScanError
+
+    with pytest.raises(ScanError) as caught:
+        validate_filename(name)
+    assert caught.value.code == "invalid_filename"
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    response = upload(client, scan_id, name=quote(name))
+    assert (response.status_code, response.json()["detail"]) == (422, "invalid_filename")
+
+
+def test_ordinary_unicode_names_are_still_accepted():
+    from pii_app.extract import validate_filename
+
+    for name in ("résumé.txt", "रिपोर्ट.csv", "报告 2026 (final).xlsx", "Q3 – notes.txt"):
+        assert validate_filename(name)

@@ -2,6 +2,7 @@ import csv
 import datetime as dt
 import io
 import re
+import unicodedata
 import warnings
 import zipfile
 from pathlib import Path
@@ -46,6 +47,10 @@ TABLE_NOTE = (
 
 def validate_filename(name: str) -> str:
     if not name or len(name) > 200 or any(c in name for c in ("\x00", "/", "\\", ":")):
+        raise ScanError("invalid_filename")
+    # Control and format characters (bidi overrides and isolates, zero-width) make a
+    # name display as something else in the UI, ZIP members and downloads.
+    if any(unicodedata.category(c) in ("Cc", "Cf") for c in name):
         raise ScanError("invalid_filename")
     suffix = Path(name).suffix.lower()
     if suffix not in ALLOWED:

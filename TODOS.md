@@ -108,8 +108,8 @@
   object resets the stream instead of returning 404/409 (redaction_service.py); read the first chunk
   before responding.
 - [ ] **File names (P3).** Display names are masked with rules only (connectors/base.py
-  `mask_locator`) and survive "Delete Scan Files Now"; `validate_filename` allows bidi/control
-  characters.
+  `mask_locator`) and survive "Delete Scan Files Now" (needs a product decision: Results after
+  deletion lists files by name). Done: `validate_filename` refuses control/format characters.
 - [x] **`/v1/upload-scans` caps at 200 scans with no signal (P3).** Done: `truncated` flag + note on Scans. Add `truncated`/`total` or cursor
   paging (api.py `list_upload_scans`, store.py `list_scans`).
 - [x] **Small items (P3).** Done: start-local execs Vite so cleanup stops it; worker.py uses the public
