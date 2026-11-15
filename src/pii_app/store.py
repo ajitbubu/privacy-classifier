@@ -421,6 +421,12 @@ def _head_revision() -> str:
     return ScriptDirectory.from_config(_alembic_config("sqlite://")).get_current_head()
 
 
+def _finding_key(item: StoredFinding) -> tuple:
+    """A finding's identity within an asset (the findings table's dedupe key)."""
+    fp = item.fingerprint
+    return (item.structural_path, item.entity, fp.normalization_version, fp.digest)
+
+
 _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
 
 
@@ -708,6 +714,65 @@ class Store:
             first_seen_run_id=run_id, last_seen_run_id=run_id,
         ))
         return finding_id, finding_id
+
+    def _upsert_findings(self, conn, asset_id: str, stored: list[StoredFinding],
+                         run_id: str) -> dict[tuple, str]:
+        """_upsert_finding for a whole batch: one row per distinct value (detectors
+        merged), existing rows read with one IN query per 500 digests, then one
+        bulk UPDATE and one bulk INSERT. A value only stored under a retired key
+        (rare: after key rotation) takes the per-item path. Returns finding ids
+        by _finding_key."""
+        distinct: dict[tuple, tuple[StoredFinding, set[str]]] = {}
+        for item in stored:
+            if item.fingerprint is None:
+                raise StoreError("finding_without_fingerprint")
+            entry = distinct.setdefault(_finding_key(item), (item, set()))
+            entry[1].add(item.detector)
+        existing: dict[tuple, tuple[str, list]] = {}
+        digests = sorted({key[3] for key in distinct})
+        for start in range(0, len(digests), 500):
+            for row in conn.execute(
+                sa.select(findings.c.id, findings.c.structural_path, findings.c.entity,
+                          findings.c.normalization_version, findings.c.value_digest,
+                          findings.c.detectors)
+                .where(findings.c.asset_id == asset_id)
+                .where(findings.c.value_digest.in_(digests[start:start + 500]))
+            ).all():
+                key = (row.structural_path, row.entity, row.normalization_version,
+                       row.value_digest)
+                existing[key] = (row.id, row.detectors)
+
+        ids, updates, inserts = {}, [], []
+        for key, (item, detectors) in distinct.items():
+            fp = item.fingerprint
+            if key in existing:
+                finding_id, old = existing[key]
+                updates.append(dict(b_id=finding_id, value_digest=fp.digest, key_id=fp.key_id,
+                                    detectors=sorted(set(old) | detectors),
+                                    internal_label=item.internal_label, last_seen_run_id=run_id))
+                ids[key] = finding_id
+            elif fp.retired:
+                for detector in sorted(detectors):  # may rewrite a retired-key row
+                    ids[key], _new = self._upsert_finding(
+                        conn, asset_id, item.model_copy(update={"detector": detector}), run_id)
+            else:
+                ids[key] = str(uuid.uuid4())
+                inserts.append(dict(
+                    id=ids[key], asset_id=asset_id, structural_path=item.structural_path,
+                    entity=item.entity, normalization_version=fp.normalization_version,
+                    value_digest=fp.digest, key_id=fp.key_id, detectors=sorted(detectors),
+                    internal_label=item.internal_label, validation=item.validation,
+                    first_seen_run_id=run_id, last_seen_run_id=run_id))
+        if updates:
+            conn.execute(findings.update().where(findings.c.id == sa.bindparam("b_id"))
+                         .values(value_digest=sa.bindparam("value_digest"),
+                                 key_id=sa.bindparam("key_id"),
+                                 detectors=sa.bindparam("detectors"),
+                                 internal_label=sa.bindparam("internal_label"),
+                                 last_seen_run_id=sa.bindparam("last_seen_run_id")), updates)
+        if inserts:
+            conn.execute(findings.insert(), inserts)
+        return ids
 
     def findings_for_source(self, source_id: str) -> list:
         with self._read() as conn:
@@ -1155,8 +1220,9 @@ class Store:
         """Upsert findings and build one occurrence row per distinct position
         and entity (detectors on the same span merge)."""
         merged: dict[tuple, dict] = {}
+        finding_ids = self._upsert_findings(conn, asset_id, stored, lease.run_id)
         for item in stored:
-            finding_id, _new = self._upsert_finding(conn, asset_id, item, lease.run_id)
+            finding_id = finding_ids[_finding_key(item)]
             locus, locus_start, locus_end = canonical_position(
                 item.anchor.path, item.start, item.end)
             key = (locus, locus_start, locus_end, item.entity)

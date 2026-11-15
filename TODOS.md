@@ -81,8 +81,7 @@
 - [ ] **Large-scan performance (P2).**
   - (Done: Results counts come from one grouped query; `usePoll` skips a tick while a request is in flight.)
   - (Done: Preview computes partly-redacted once, sorted per file and locus.)
-  - `_merge_occurrences` calls `_upsert_finding` once per item (store.py `_merge_occurrences`); dedupe
-    the batch and bulk-write.
+  - (Done: a batch's findings are merged per value and written in bulk.)
   - `_text_lines` rescans the whole pending buffer per block (extract.py `_text_lines`): O(n²) on one
     very long line.
   - (Done: `approval_items(occurrence_id)` index, migration 0004.)

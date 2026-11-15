@@ -153,3 +153,77 @@ def test_requeue_only_from_finished_states(env):  # noqa: F811
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
     with pytest.raises(StoreError):
         store.requeue_scan(scan_id, {}, "cfg")  # still queued
+
+
+# Regression: saving a batch ran a SELECT plus an INSERT or UPDATE per finding, so a
+# 2 GB CSV made millions of round trips inside the fenced write transaction (holding
+# SQLite's write lock). Findings are now merged per batch and written in bulk.
+# Found by /review on 2026-11-14 (PR #1).
+def test_a_batch_writes_findings_in_bulk(env):  # noqa: F811
+    import sqlalchemy as sa
+    from sqlalchemy import event
+
+    from pii_app import store as store_mod
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    _scan, lease = store.claim_next_scan({}, 60_000)
+    file = store.list_scan_files(scan_id)[0]
+    record = AssetRecord(locator="upload/0", asset_digest="d", scan_config_hash="c",
+                         coverage="full", tier="CONFIDENTIAL", metadata={})
+    # One value seen before this batch, by the "model" detector.
+    store.add_file_batch(lease, file["id"], record, [_finding("text", 0, 5, "model", "d0")])
+
+    batch = [_finding("text", 100 + 10 * i, 105 + 10 * i, detector, f"d{i % 100}")
+             for i in range(300) for detector in (("rules",) if i % 2 else ("rules", "model"))]
+    statements = []
+    listener = lambda *args: statements.append(1)  # noqa: E731
+    event.listen(store.engine, "before_cursor_execute", listener)
+    store.add_file_batch(lease, file["id"], record, batch)
+    event.remove(store.engine, "before_cursor_execute", listener)
+    assert len(statements) < 30  # not one or more per finding
+
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa.select(store_mod.findings.c.value_digest,
+                                      store_mod.findings.c.detectors)).all()
+    detectors = {digest: sorted(found) for digest, found in rows}
+    assert len(detectors) == 100  # one finding per distinct value
+    assert detectors["d0"] == ["model", "rules"]  # merged with the earlier row
+    # Value d<k> appears at i = k, k+100, k+200 (same parity): even ones were also
+    # found by the model.
+    assert all(detectors[f"d{k}"] == (["model", "rules"] if k % 2 == 0 else ["rules"])
+               for k in range(1, 100))
+    with store.engine.connect() as conn:  # mid-file: rows saved, not yet the file's results
+        occurrences = conn.execute(sa.select(store_mod.occurrences.c.locus_start,
+                                             store_mod.occurrences.c.finding_id)
+                                   .where(store_mod.occurrences.c.scan_file_id == file["id"])
+                                   ).all()
+        digest_of = dict(conn.execute(sa.select(store_mod.findings.c.id,
+                                                store_mod.findings.c.value_digest)).all())
+    assert len(occurrences) == 301  # every position, plus the earlier one
+    by_start = {start: digest_of[finding_id] for start, finding_id in occurrences}
+    assert by_start[100] == "d0" and by_start[110] == "d1" and by_start[1100] == "d0"
+
+
+def test_a_batch_rewrites_a_value_stored_under_a_retired_key(env):  # noqa: F811
+    import sqlalchemy as sa
+
+    from pii_app import store as store_mod
+    from pii_app.schema import Fingerprint
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    _scan, lease = store.claim_next_scan({}, 60_000)
+    file = store.list_scan_files(scan_id)[0]
+    record = AssetRecord(locator="upload/0", asset_digest="d", scan_config_hash="c",
+                         coverage="full", tier="CONFIDENTIAL", metadata={})
+    old = _finding("text", 0, 5, "rules", "old-digest")
+    store.add_file_batch(lease, file["id"], record, [old])
+    rotated = _finding("text", 0, 5, "model", "new-digest").model_copy(update={
+        "fingerprint": Fingerprint(key_id="k2", normalization_version="1", digest="new-digest",
+                                   retired={"k1": "old-digest"})})
+    store.add_file_batch(lease, file["id"], record, [rotated])
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa.select(store_mod.findings.c.key_id, store_mod.findings.c.value_digest,
+                                      store_mod.findings.c.detectors)).all()
+    assert [tuple(r) for r in rows] == [("k2", "new-digest", ["model", "rules"])]  # one row
