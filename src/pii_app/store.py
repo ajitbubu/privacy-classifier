@@ -426,6 +426,10 @@ _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
 # (pdf/page/3) or is None for the whole file. coverage: scanned | partial
 # (Partly Scanned, eng D25) | failed | not_scanned.
 STOPPED_REASON = {"code": "scan_stopped", "locus": None, "detail": None}
+# A scan whose worker stopped this many times (heartbeat went stale or the lease
+# was lost) is failed, not tried again: the same error would recur forever.
+MAX_SCAN_ATTEMPTS = 3
+RECOVERY_LIMIT_REASON = {"code": "scan_recovery_limit", "locus": None, "detail": None}
 
 
 def _digest(value) -> str:
@@ -1071,11 +1075,34 @@ class Store:
                     ).rowcount
             if taken == 1:
                 if recovering:
+                    if self._stopped_attempts(source_id) >= MAX_SCAN_ATTEMPTS:
+                        self._give_up(lease, scan_id)
+                        continue
                     log.warning("scan recovered from a stopped worker", extra={"scan_id": scan_id})
                 return self.get_scan(scan_id), lease
             # Stopped or claimed between the read and the lease: give the lease back.
             self.finish_run(lease, "cancelled", {})
         return None
+
+    def _stopped_attempts(self, source_id: str) -> int:
+        """Runs on this scan's source whose worker stopped mid-scan."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(sa.func.count()).select_from(runs)
+                .where(runs.c.source_id == source_id)
+                .where(runs.c.status.in_(("abandoned", "superseded")))
+            ).scalar_one()
+
+    def _give_up(self, lease: Lease, scan_id: str) -> None:
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            conn.execute(
+                scan_files.update().where(scan_files.c.scan_id == scan_id)
+                .where(scan_files.c.stage.notin_(("done", "failed", "not_scanned")))
+                .values(stage="not_scanned", coverage="not_scanned",
+                        coverage_reasons=[RECOVERY_LIMIT_REASON]))
+        self.release_scan(lease, scan_id, "failed", error_code="scan_recovery_limit")
+        log.error("scan failed: its worker stopped too often", extra={"scan_id": scan_id})
 
     def set_file_stage(self, lease: Lease, scan_file_id: str, stage: str) -> None:
         with self.engine.begin() as conn:

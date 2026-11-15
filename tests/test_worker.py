@@ -450,3 +450,28 @@ def test_a_recovered_scan_still_honours_its_stop_flag(env):
     assert claimed is not None and claimed[0]["id"] == scan_id
     make_worker(store, storage)._process(*claimed)
     assert store.get_scan(scan_id)["state"] == "stopped"
+
+
+# Regression: with the worker's catch-all and running-scan recovery, a scan whose
+# processing raised the same error every time was re-claimed every ~2 min forever,
+# never finishing, so Delete and retention kept refusing it. Found by the
+# adversarial re-review on 2026-11-14 (PR #1 fixes).
+def test_a_scan_that_keeps_killing_its_worker_ends_failed(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    claimed = store.claim_next_scan({}, 60_000)  # attempt 1
+    for _attempt in range(2):  # attempts 2 and 3 die the same way
+        store.set_file_stage(claimed[1], store.list_scan_files(scan_id)[0]["id"], "extracting")
+        time.sleep(0.01)
+        claimed = store.claim_next_scan({}, 0)
+        assert claimed is not None and claimed[0]["id"] == scan_id
+    store.set_file_stage(claimed[1], store.list_scan_files(scan_id)[0]["id"], "extracting")
+    time.sleep(0.01)
+    assert store.claim_next_scan({}, 0) is None  # no fourth try
+    scan = store.get_scan(scan_id)
+    assert (scan["state"], scan["error_code"]) == ("failed", "scan_recovery_limit")
+    [file] = store.list_scan_files(scan_id)
+    assert (file["stage"], file["coverage"]) == ("not_scanned", "not_scanned")
+    assert [r["code"] for r in file["coverage_reasons"]] == ["scan_recovery_limit"]

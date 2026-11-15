@@ -29,6 +29,8 @@ const REASONS: Record<string, { text: string; fix: string }> = {
                        fix: "Approve again; if it repeats, open and re-save the file." },
   redaction_failed: { text: "This file couldn't be redacted",
                       fix: "Open and re-save the file, then scan and approve again." },
+  scan_recovery_limit: { text: "Scanning stopped unexpectedly several times",
+                         fix: "Remove the file that was being scanned, then scan the rest again." },
   verification_detector_failed: { text: "Detection failed while checking the redacted copy",
                                   fix: "No copy was kept. Approve again; if it repeats, check the detection model." },
     docx_invalid: { text: "The document couldn't be opened for redaction",

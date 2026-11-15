@@ -67,7 +67,7 @@
 
 ## From /review + /qa of PR #1, 2026-11-14 (deferred; the critical findings were fixed on the branch)
 
-- [ ] **A scan that fails the same way every time is retried forever (P2).** With the worker's catch-all
+- [x] **A scan that fails the same way every time is retried forever (P2).** Done: fails after 3 attempts (`scan_recovery_limit`). With the worker's catch-all
   and running-scan recovery, a scan whose `_process` raises the same non-ScanError each time is
   re-claimed every ~2 min and never reaches a final state, so Delete/retention keep refusing it. After N
   recoveries, release it as failed (store.py `claim_next_scan`, worker.py `serve`).
