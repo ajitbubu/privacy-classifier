@@ -309,3 +309,41 @@ def test_a_missing_redacted_copy_fails_before_the_download_starts(client):
     assert (one.status_code, one.json()["detail"]) == (404, "storage_object_missing")
     archive = client.get(f"{base}/archive", headers=AUTH)
     assert (archive.status_code, archive.json()["detail"]) == (404, "storage_object_missing")
+
+
+# Regression: upload_file is async but encrypted, wrote and fsynced each chunk and
+# made its store calls on the event loop, so one large upload stalled every other
+# request (polling, health, downloads). Found by /review on 2026-11-14 (PR #1).
+def test_upload_does_its_blocking_work_off_the_event_loop(client, monkeypatch):
+    import asyncio
+
+    from pii_app import storage as storage_mod
+
+    on_loop = []
+
+    def running_loop() -> bool:
+        try:
+            asyncio.get_running_loop()
+            return True
+        except RuntimeError:
+            return False
+
+    def watch(cls, name):
+        real = getattr(cls, name)
+
+        def wrapper(self, *args, **kwargs):
+            on_loop.append((name, running_loop()))
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(cls, name, wrapper)
+
+    watch(storage_mod.ObjectWriter, "write")
+    watch(storage_mod.ObjectWriter, "__exit__")
+    watch(store_mod.Store, "add_scan_file")
+    watch(store_mod.Store, "list_scan_files")
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
+    on_loop.clear()
+    assert upload(client, scan_id).status_code == 201
+    assert {name for name, _ in on_loop} >= {"write", "__exit__", "add_scan_file",
+                                             "list_scan_files"}
+    assert [name for name, loop in on_loop if loop] == []

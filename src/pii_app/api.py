@@ -367,24 +367,35 @@ async def upload_file(scan_id: str, request: Request,
         raise HTTPException(422, "empty_file")
     if content_length > max_file_bytes(extension):
         raise HTTPException(413, "file_size_limit")
-    if _scan(up, scan_id)["state"] != "draft":
-        raise HTTPException(409, "scan_not_draft")
-    used = sum(f["size_bytes"] for f in up.store.list_scan_files(scan_id))
-    if used + content_length > UPLOAD_MAX_BYTES:
-        raise HTTPException(413, "upload_size_limit")
-    if shutil.disk_usage(up.storage.root).free < content_length + FREE_DISK_MARGIN:
-        raise HTTPException(507, "storage_full")
+    # Store calls, encryption, writes and fsync are blocking: they run in the
+    # threadpool so one large upload doesn't stall every other request.
+    await run_in_threadpool(_admit_upload, up, scan_id, content_length)
 
     received = 0
+    pending = bytearray()
     try:
-        with up.storage.writer(scan_id) as writer:
+        writer = up.storage.writer(scan_id)
+        await run_in_threadpool(writer.__enter__)
+    except StorageError:
+        raise HTTPException(404, "scan_not_found") from None
+    try:
+        try:
             async for chunk in request.stream():
                 received += len(chunk)
                 if received > content_length:
                     raise HTTPException(400, "body_exceeds_declared_length")
-                writer.write(chunk)
+                pending += chunk
+                if len(pending) >= UPLOAD_WRITE_BYTES:
+                    await run_in_threadpool(writer.write, bytes(pending))
+                    pending.clear()
             if received != content_length:
                 raise HTTPException(400, "incomplete_upload")
+            if pending:
+                await run_in_threadpool(writer.write, bytes(pending))
+        except BaseException as exc:
+            await run_in_threadpool(writer.__exit__, type(exc), exc, exc.__traceback__)
+            raise
+        await run_in_threadpool(writer.__exit__, None, None, None)
     except ClientDisconnect:
         raise HTTPException(400, "incomplete_upload") from None
     except StorageError:
@@ -393,8 +404,23 @@ async def upload_file(scan_id: str, request: Request,
         if exc.errno == errno.ENOSPC:
             raise HTTPException(507, "storage_full") from None
         raise HTTPException(500, "upload_failed") from None
-    stored = writer.result
+    return await run_in_threadpool(_register_upload, up, scan_id, name, extension, writer.result)
 
+
+UPLOAD_WRITE_BYTES = 1024 * 1024  # bytes handed to the threadpool per write
+
+
+def _admit_upload(up: Uploads, scan_id: str, content_length: int) -> None:
+    if _scan(up, scan_id)["state"] != "draft":
+        raise HTTPException(409, "scan_not_draft")
+    used = sum(f["size_bytes"] for f in up.store.list_scan_files(scan_id))
+    if used + content_length > UPLOAD_MAX_BYTES:
+        raise HTTPException(413, "upload_size_limit")
+    if shutil.disk_usage(up.storage.root).free < content_length + FREE_DISK_MARGIN:
+        raise HTTPException(507, "storage_full")
+
+
+def _register_upload(up: Uploads, scan_id: str, name: str, extension: str, stored) -> dict:
     # Mask the stem only: "a@example.com.txt" is itself an email address, and
     # masking it whole would drop the extension the download needs.
     display_name = mask_locator(name[:-len(extension)], up.keyring.fingerprint) + extension

@@ -105,7 +105,7 @@
 - [ ] **Verification re-scans the child's documents, not the stored bytes (P3, investigate).**
   redaction_service.py `_redact_file` stores `redacted.data` but re-scans the documents the child
   reported; re-extract the stored output in a fresh child before marking it verified.
-- [ ] **Async upload handler blocks the event loop (P3).** api.py `upload_file` runs AES-GCM, fsync
+- [x] **Async upload handler blocks the event loop (P3).** Done: store calls, writes and fsync run in the threadpool. api.py `upload_file` runs AES-GCM, fsync
   and SQLite calls inside `async def`; move them to the threadpool.
 - [x] **Approve / delete race on Postgres (P3).** Done: begin_delete locks the scan row first. `begin_delete` checks for queued redaction runs before
   locking the scan row (store.py `begin_delete`); lock it with `with_for_update` first.
