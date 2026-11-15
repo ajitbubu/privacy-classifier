@@ -71,7 +71,7 @@
   and running-scan recovery, a scan whose `_process` raises the same non-ScanError each time is
   re-claimed every ~2 min and never reaches a final state, so Delete/retention keep refusing it. After N
   recoveries, release it as failed (store.py `claim_next_scan`, worker.py `serve`).
-- [ ] **Retention sweep: one bad orphan folder stops the rest (P3).** The orphan loop's
+- [x] **Retention sweep: one bad orphan folder stops the rest (P3).** Done. The orphan loop's
   `storage.delete_scan` has no OSError guard (retention.py `sweep`).
 - [ ] **DOCX `w:mailMerge` kept (P3).** Its query and data-source link often hold a file path, like
   attachedTemplate (redact.py `_DOCX_DROP_SETTINGS`).

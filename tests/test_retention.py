@@ -146,6 +146,27 @@ def test_sweep_keeps_going_after_a_failed_removal(env, monkeypatch):
     assert store.get_scan(first)["files_state"] == "deleted"
 
 
+# Regression: one orphan folder that couldn't be removed raised out of sweep and
+# left the other orphans for later. Found by the re-review on 2026-11-14 (PR #1).
+def test_sweep_removes_other_orphans_when_one_fails(env, monkeypatch):
+    store, storage, _now = env
+    bad, good = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+    for scan_id in (bad, good):
+        with storage.writer(scan_id) as writer:
+            writer.write(b"left behind")
+    real = storage.delete_scan
+
+    def broken_for_bad(scan_id):
+        if scan_id == bad:
+            raise OSError("disk")
+        real(scan_id)
+
+    monkeypatch.setattr(storage, "delete_scan", broken_for_bad)
+    counts = sweep(store, storage)  # must not raise
+    assert counts["orphans"] == 1
+    assert good not in storage.scan_ids() and bad in storage.scan_ids()  # retried next sweep
+
+
 def test_sweep_deletes_expired_scans_and_orphans(env):
     store, storage, now = env
     old = scanned(store, storage)

@@ -60,7 +60,11 @@ def sweep(store: Store, storage: EncryptedStorage) -> dict[str, int]:
             log.warning("retention removal failed", extra={"scan_id": scan["id"]})
     for scan_id in storage.scan_ids():
         if store.get_scan(scan_id) is None:
-            storage.delete_scan(scan_id)
+            try:
+                storage.delete_scan(scan_id)
+            except OSError:  # left for the next sweep; the other orphans still go
+                log.warning("orphan removal failed", extra={"scan_id": scan_id})
+                continue
             counts["orphans"] += 1
     if any(counts.values()):
         log.info("retention sweep", extra=counts)
