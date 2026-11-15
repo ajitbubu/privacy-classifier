@@ -119,7 +119,7 @@
   approver and every decision at approval time; a full decision history needs a new table.
 - [x] **Test gaps (P3).** Done: detector failure on the scan path; per-finding Keep/Redact × approve /
   stale / supersede; 401 on every `/v1` route (with a check that the list covers them all).
-- [ ] **Timing-sensitive worker tests (P3).** `steady_batches_child` sleeps 0.6 s against a 1 s limit, and
+- [x] **Timing-sensitive worker tests (P3).** Done: control after the first saved batch; first batch sent at once. `steady_batches_child` sleeps 0.6 s against a 1 s limit, and
   the between-batch pause/stop tests can fire before any batch is saved (tests/test_worker.py).
 - [ ] **XLSX header cells holding a detected value are refused, not redacted.** Extraction prefixes each
   data cell with its header, so masking the header changes every row and verification refuses the

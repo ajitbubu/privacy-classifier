@@ -282,8 +282,12 @@ def batch_then_fail_child(conn, source, extension, settings, memory_mb):
 
 
 def steady_batches_child(conn, source, extension, settings, memory_mb):
-    for n in range(4):  # 4 x 0.6 s: longer than the 1 s limit in total, never between
-        time.sleep(0.6)
+    # The first batch goes at once, so process start-up doesn't count against the
+    # limit; then 3 more 0.6 s apart: 1.8 s in total, longer than the 1 s limit,
+    # but never 1 s between two batches.
+    for n in range(4):
+        if n:
+            time.sleep(0.6)
         conn.send(("batch", [_email_doc(n)]))
     conn.send(("ok", {"removals": []}))
 
@@ -320,12 +324,30 @@ def test_large_file_is_scanned_and_saved_batch_by_batch(env):
     assert file["removals"] == []
 
 
-def test_pause_between_batches_keeps_no_partial_results(env):
+def _control_after_first_batch(store, scan_id, action, monkeypatch) -> list[int]:
+    """Request the control right after the first batch is saved (not on a timer),
+    returning the occurrence row counts seen at that moment."""
+    seen: list[int] = []
+    real = store.add_file_batch
+
+    def save_then_control(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not seen:
+            seen.append(len(_all_rows(store, store_mod.occurrences)))
+            store.request_control(scan_id, action)
+        return result
+
+    monkeypatch.setattr(store, "add_file_batch", save_then_control)
+    return seen
+
+
+def test_pause_between_batches_keeps_no_partial_results(env, monkeypatch):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
-    timer = _control_soon(store, scan_id, "pause")
+    seen = _control_after_first_batch(store, scan_id, "pause", monkeypatch)
     make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
-    timer.join()
+    monkeypatch.undo()
+    assert seen == [1]  # a batch was saved before the pause
     assert store.get_scan(scan_id)["state"] == "paused"
     assert store.list_scan_files(scan_id)[0]["stage"] == "queued"
     assert _all_rows(store, store_mod.occurrences) == []  # the saved batch is gone
@@ -338,12 +360,12 @@ def test_pause_between_batches_keeps_no_partial_results(env):
     assert len(_all_rows(store, store_mod.occurrences)) == 1
 
 
-def test_stop_between_batches_keeps_no_partial_results(env):
+def test_stop_between_batches_keeps_no_partial_results(env, monkeypatch):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
-    timer = _control_soon(store, scan_id, "stop")
+    seen = _control_after_first_batch(store, scan_id, "stop", monkeypatch)
     make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
-    timer.join()
+    assert seen == [1]  # a batch was saved before the stop
     assert store.list_scan_files(scan_id)[0]["stage"] == "not_scanned"
     assert _all_rows(store, store_mod.occurrences) == []
 
@@ -360,7 +382,10 @@ def test_failure_after_a_batch_is_a_failed_file_not_partial_findings(env):
 def test_time_limit_is_between_batches_not_for_the_whole_file(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    started = time.monotonic()
     make_worker(store, storage, child_target=steady_batches_child, timeout=1).run_once()
+    # gstack-timing-ok: asserts the file outlasted the limit (the point of the test)
+    assert time.monotonic() - started > 1.5
     file = store.list_scan_files(scan_id)[0]
     assert (file["stage"], file["findings_count"]) == ("done", 4)
 
