@@ -20,7 +20,8 @@ isolated child process).
 - extract.py: bytes -> canonical document segments (TXT/LOG/CSV/PDF/DOCX/XLSX/
   images + OCR); streaming extraction in batches for large files
 - structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
-  path-pattern field spans (customers/*/email)
+  path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro
+  (`columnar`: fastavro) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)
 - ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
 - detect.py: RuleDetector + model adapters (OpenAIPrivacyDetector default, GLiNER2Detector alternative)
 - identifiers.py: country ID rules (format + checksum + nearby label; India
@@ -121,7 +122,7 @@ isolated child process).
   ("eng D<n>" references in code point to decisions recorded there)
 
 ## Commands
-- Install: python -m pip install -e ".[dev,opf]"  (extras: gliner2, paddle, postgres, watch, s3, sftp)
+- Install: python -m pip install -e ".[dev,opf]"  (extras: gliner2, paddle, postgres, watch, s3, sftp, columnar, msg)
 - Tests (no model): pytest
 - Lint: ruff check .
 - Store schema: privacy-scan migrate

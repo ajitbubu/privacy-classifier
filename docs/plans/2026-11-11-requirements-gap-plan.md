@@ -691,7 +691,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
     masked paths only for a destination with include_paths; TLS checks the certificate; email
     needs STARTTLS or TLS except to localhost; a refused delivery leaves the event pending; UDP is
     documented as best-effort. Tests with local UDP/TCP/TLS listeners and a local SMTP server.
-  - [ ] T19b Parquet, Avro and MSG files. Verify: values found with column (or field) paths;
+  - [x] T19b (done 2026-11-16: `columnar` extra (pyarrow, fastavro) and `msg` extra (olefile, BSD; extract-msg is GPL-3.0 and was not used). Scan only: no redacted copy for these types) Parquet, Avro and MSG files. Verify: values found with column (or field) paths;
     a damaged file fails with a fixed code; a missing optional library fails with
     `format_extra_missing`, never zero findings; MSG headers, bodies and one level of
     attachments, as for EML.

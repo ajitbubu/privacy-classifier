@@ -33,7 +33,8 @@ const TYPE_NAMES: Record<string, string> = {
   ".xlsx": "Excel workbook", ".png": "Image (PNG)", ".jpg": "Image (JPEG)",
   ".jpeg": "Image (JPEG)", ".tif": "Image (TIFF)", ".tiff": "Image (TIFF)", ".json": "JSON",
   ".jsonl": "JSON lines", ".xml": "XML", ".yaml": "YAML", ".yml": "YAML", ".eml": "Email",
-  ".log": "Log file",
+  ".log": "Log file", ".parquet": "Parquet table", ".avro": "Avro records",
+  ".msg": "Outlook email",
 };
 // Errors that won't go away on retry: the file itself is the problem.
 const PERMANENT = new Set(["file_size_limit", "unsupported_file_type", "invalid_filename",

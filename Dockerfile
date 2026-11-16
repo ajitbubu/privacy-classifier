@@ -5,6 +5,7 @@
 #   docker build -t privacy-classifier .                          # model-backed (default)
 #   docker build --build-arg EXTRAS="postgres" -t ... .           # rules only, no torch
 #   docker build --build-arg EXTRAS="opf postgres s3 sftp" ...  # + S3 and SFTP sources
+#   ... add "columnar msg" for Parquet, Avro and Outlook .msg files
 # SQL (SQLite, PostgreSQL) and SharePoint sources need no extra.
 #
 # EXTRAS is a space-separated list of the extras in pyproject.toml. The model itself is

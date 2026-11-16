@@ -314,3 +314,127 @@ def eml_parts(data: bytes):
         elif kind == "attachment":
             attachments.append(value)
     return header, bodies, attachments
+
+
+# --- Parquet, Avro, MSG (plan T19b) ---------------------------------------------------
+# Each needs an optional library; without it the file fails with
+# format_extra_missing, never as zero findings.
+
+
+def _cell(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return ""  # binary cells are not text; counted by the caller
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, default=str, ensure_ascii=False)
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+def parquet_rows(data: bytes):
+    """(rows for table_segments, binary cells skipped). Nested values become JSON text."""
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise StructureError("format_extra_missing") from None
+    import io
+
+    try:
+        table = pq.read_table(io.BytesIO(data))
+    except (pa.ArrowException, OSError, ValueError):
+        raise StructureError("parquet_invalid") from None
+    if table.num_rows * max(table.num_columns, 1) > MAX_NODES * 5:
+        raise StructureError("structured_node_limit")
+    header = [str(name) for name in table.column_names]
+    binary = 0
+    rows = [header]
+    for record in table.to_pylist():
+        row = []
+        for name in table.column_names:
+            value = record.get(name)
+            binary += isinstance(value, (bytes, bytearray))
+            row.append(_cell(value))
+        rows.append(row)
+    return rows, binary
+
+
+def avro_records(data: bytes):
+    """The records of an Avro object container file."""
+    try:
+        import fastavro
+    except ImportError:
+        raise StructureError("format_extra_missing") from None
+    import io
+
+    try:
+        return list(fastavro.reader(io.BytesIO(data)))
+    except Exception:  # fastavro raises many types for a damaged file
+        raise StructureError("avro_invalid") from None
+
+
+# Outlook .msg properties (MS-OXMSG): stream "__substg1.0_<id><type>".
+_MSG_HEADERS = (("From", "0C1F"), ("From", "0C1A"), ("To", "0E04"), ("Cc", "0E03"),
+                ("Bcc", "0E02"), ("Subject", "0037"))
+
+
+def _msg_text(ole, prefix: str, prop: str) -> str | None:
+    for kind, codec in (("001F", "utf-16-le"), ("001E", "cp1252")):
+        path = f"{prefix}__substg1.0_{prop}{kind}"
+        if ole.exists(path):
+            return ole.openstream(path).read().decode(codec, errors="replace").rstrip("\x00")
+    return None
+
+
+def msg_parts(data: bytes):
+    """Parse an Outlook .msg. Returns (header spec, body texts, attachments) like
+    eml_parts; embedded messages are not expanded."""
+    try:
+        import olefile
+    except ImportError:
+        raise StructureError("format_extra_missing") from None
+    if not olefile.isOleFile(data):
+        raise StructureError("msg_invalid")
+    try:
+        ole = olefile.OleFileIO(data)
+    except Exception:
+        raise StructureError("msg_invalid") from None
+    try:
+        builder = _Builder()
+        seen = set()
+        for name, prop in _MSG_HEADERS:
+            value = _msg_text(ole, "", prop)
+            if value and (name, value) not in seen:
+                seen.add((name, value))
+                builder.add(name, value, name, True)
+        for entry in sorted({e[0] for e in ole.listdir(streams=False, storages=True)
+                             if e[0].startswith("__recip_version1.0_")}):
+            for prop in ("39FE", "3003"):  # SMTP address, email address
+                value = _msg_text(ole, f"{entry}/", prop)
+                if value and ("Recipient", value) not in seen:
+                    seen.add(("Recipient", value))
+                    builder.add("Recipient", value, "Recipient", True)
+        header = builder.spec("msg/headers", "msg")
+
+        bodies = []
+        body = _msg_text(ole, "", "1000")
+        if body:
+            bodies.append(body)
+        elif ole.exists("__substg1.0_10130102"):  # HTML body, bytes
+            parser = _HtmlText()
+            parser.feed(ole.openstream("__substg1.0_10130102").read().decode("utf-8", "replace"))
+            bodies.append("".join(parser.parts))
+
+        attachments = []
+        for entry in sorted({e[0] for e in ole.listdir(streams=False, storages=True)
+                             if e[0].startswith("__attach_version1.0_")}):
+            name = (_msg_text(ole, f"{entry}/", "3707") or _msg_text(ole, f"{entry}/", "3704")
+                    or "attachment")
+            path = f"{entry}/__substg1.0_37010102"
+            payload = ole.openstream(path).read() if ole.exists(path) else b""
+            attachments.append((name, payload))
+        return header, bodies, attachments
+    finally:
+        ole.close()

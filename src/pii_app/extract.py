@@ -23,6 +23,7 @@ MAX_CELLS = 1_000_000
 ALLOWED = {
     ".txt", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
+    ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (plan T19b)
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -389,23 +390,25 @@ def extract(
                 raise ScanError(exc.code) from None
             notes.append(STRUCTURED_NOTE)
 
-        elif suffix == ".eml":
+        elif suffix in (".eml", ".msg"):
             from . import structured
 
+            kind = suffix[1:]
             try:
-                header, bodies, attachments = structured.eml_parts(data)
+                header, bodies, attachments = (structured.eml_parts(data) if kind == "eml"
+                                               else structured.msg_parts(data))
             except structured.StructureError as exc:
                 raise ScanError(exc.code) from None
             if header:
-                add_spec(header, "eml_headers")
+                add_spec(header, f"{kind}_headers")
             for index, body in enumerate(bodies, start=1):
-                add(body, "eml_body", f"eml/body/{index}")
+                add(body, f"{kind}_body", f"{kind}/body/{index}")
             for index, (name, payload) in enumerate(attachments, start=1):
                 attached = Path(name).suffix.lower()
-                if attached not in ALLOWED or attached == ".eml" or not payload:
+                if attached not in ALLOWED or attached in (".eml", ".msg") or not payload:
                     notes.append(f"Email attachment {index}: type not scanned.")
                     skipped.append(Skip(code="attachment_type_not_scanned",
-                                        locus=f"eml/attachment/{index}"))
+                                        locus=f"{kind}/attachment/{index}"))
                     continue
                 try:
                     inner = extract(payload, f"attachment{attached}", ocr=ocr,
@@ -414,19 +417,46 @@ def extract(
                 except ScanError as exc:
                     notes.append(f"Email attachment {index}: not scanned ({exc.code}).")
                     skipped.append(Skip(code="attachment_failed",
-                                        locus=f"eml/attachment/{index}", detail=exc.code))
+                                        locus=f"{kind}/attachment/{index}", detail=exc.code))
                     continue
                 skipped.extend(
-                    Skip(code=s.code, locus=f"eml/attachment/{index}/{s.locus}", detail=s.detail)
+                    Skip(code=s.code, locus=f"{kind}/attachment/{index}/{s.locus}",
+                         detail=s.detail)
                     for s in inner.skipped)
                 for segment in inner.segments:
-                    add(segment.text, f"eml_attachment/{segment.method}",
-                        f"eml/attachment/{index}/{segment.anchor.path}", segment.anchor.page,
+                    add(segment.text, f"{kind}_attachment/{segment.method}",
+                        f"{kind}/attachment/{index}/{segment.anchor.path}", segment.anchor.page,
                         label_spans=segment.label_spans, field_spans=segment.field_spans,
-                        structure=_join_structure(f"eml/attachment/{index}",
+                        structure=_join_structure(f"{kind}/attachment/{index}",
                                                   segment.structure))
             notes.append("Email: headers, text and HTML bodies, and attachments of "
                          "supported types (one level) are scanned.")
+
+        elif suffix == ".parquet":
+            from . import structured
+
+            try:
+                rows, binary = structured.parquet_rows(data)
+            except structured.StructureError as exc:
+                raise ScanError(exc.code) from None
+            add_table(rows, "parquet", "parquet")
+            notes.append(TABLE_NOTE)
+            if binary:
+                notes.append(f"Parquet: {binary} binary values were not scanned.")
+                skipped.append(Skip(code="binary_values_not_scanned", locus="parquet"))
+
+        elif suffix == ".avro":
+            from . import structured
+
+            try:
+                for number, record in enumerate(structured.avro_records(data), start=1):
+                    for spec in structured.tree_segments(record, "avro",
+                                                         anchor_prefix=str(number),
+                                                         pattern_prefix="*"):
+                        add_spec(spec, "avro")
+            except structured.StructureError as exc:
+                raise ScanError(exc.code) from None
+            notes.append(STRUCTURED_NOTE)
 
         elif suffix == ".pdf":
             if b"%PDF-" not in data[:1024]:
