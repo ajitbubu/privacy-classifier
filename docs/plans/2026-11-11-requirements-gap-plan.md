@@ -695,7 +695,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
     a damaged file fails with a fixed code; a missing optional library fails with
     `format_extra_missing`, never zero findings; MSG headers, bodies and one level of
     attachments, as for EML.
-  - [ ] T19c Helm chart for the scheduled scanner. Verify: `helm lint` passes and `helm template`
+  - [x] T19c (done 2026-11-16: deploy/helm/privacy-scan; CI job `helm` runs helm 3.16.4 lint twice and deploy/helm-check.py, which found the chart equal to deploy/k8s (5 objects). Not installed on a cluster) Helm chart for the scheduled scanner. Verify: `helm lint` passes and `helm template`
     with default values renders the same objects as deploy/k8s; values for image, schedule,
     secrets and egress.
   - [ ] T19d Mainframe fixed-width files with a COBOL copybook. Verify: PIC X, PIC 9, signed,

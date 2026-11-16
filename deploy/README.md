@@ -91,6 +91,32 @@ kubectl apply -k k8s
   not retried; look at it with `privacy-scan runs`.
 - The memory and CPU figures in `k8s/cronjob-scan.yaml` are starting points, not measured.
 
+## Kubernetes with Helm
+
+The chart in `helm/privacy-scan` renders the same objects as `k8s/` with its default
+values, and makes the parts you edit into values: `image`, `schedule`, `jobFile` (the
+whole job file), `secret.items`, `source.claimName` (`null` for a database, bucket, SFTP
+or SharePoint source), `model.enabled` (`false` is rules only) and
+`networkPolicy.egress`.
+
+```bash
+kubectl create namespace privacy-classifier   # or let the chart create it (namespace.create)
+kubectl -n privacy-classifier create secret generic privacy-scan \
+  --from-file=keyring.json --from-file=webhook.url \
+  --from-literal=store-url='postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE'
+helm install privacy-scan helm/privacy-scan -f my-values.yaml
+```
+
+- The secret is never a chart value: create it first, as above.
+- The migrate Job is a Helm hook: it runs after install and before every upgrade, so the
+  schema is current before the next scheduled scan.
+- With `namespace.create: true` (the default) the chart owns the namespace; install with
+  `namespace.create=false` into a namespace you labelled
+  `pod-security.kubernetes.io/enforce=restricted` yourself.
+- CI runs `helm lint` and `deploy/helm-check.py`, which compares `helm template` with `k8s/`.
+  The chart has not been installed on a cluster yet: `deploy/k8s-check.sh` checks the plain
+  manifests.
+
 ## What has been checked, and what has not
 
 Checked on 2026-11-15, on Docker Desktop (arm64):

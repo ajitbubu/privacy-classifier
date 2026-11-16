@@ -116,8 +116,9 @@ isolated child process).
 - tests/eval/, tests/golden/: evaluation corpus/baseline and extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
-- Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite) and Kubernetes
-  manifests (Postgres, egress allowlist) for the scheduled scanner; deploy/smoke.sh
+- Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
+  manifests (Postgres, egress allowlist) and a Helm chart (deploy/helm) for the scheduled
+  scanner; deploy/smoke.sh
 - docs/plans/, docs/designs/: requirements-gap plan and design docs
   ("eng D<n>" references in code point to decisions recorded there)
 
@@ -138,6 +139,7 @@ isolated child process).
 - Web: cd web && npm test | npm run build | npm run check:bundle | npm run e2e
 - Image: deploy/smoke.sh (builds it; checks non-root and a scan with no network)
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
+- Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... pytest tests/test_model_integration.py
 
