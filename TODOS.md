@@ -215,8 +215,10 @@
   NetworkPolicy is enforced. Found: with kind's network plugin a new pod's traffic is unfiltered
   for its first moments. Not checked: a managed Kubernetes service or another network plugin.
 - [x] **Audit trail for `POST /v1/lookup`.** Done 2026-11-15 (migration 0007, `lookup_events`): who, which data type, how many matches, when; never the value or its fingerprint. `GET /v1/lookups` lists it.
-- Still waiting on earlier decisions or outside input: SQL/S3/SFTP/SharePoint connectors and schema
-  drift alerts (gate G0), policy tiers and DPDP citations (legal review), PDF and image redaction
+- Done 2026-11-16: SQL, S3, SFTP and SharePoint connectors, schema drift alerts and retention
+  rules (plan T10, T11, C4, T12). The G0 volume target was never set, so `sample_rows`
+  keeps the plan default of 1000.
+- Still waiting on earlier decisions or outside input: DPDP citations (legal review), PDF and image redaction
   (a licence-cleared library), the "Broad" level (model-backed measurements), Indic OCR (pilot
   evidence), custom data types on Configure Detection, a production way to serve the UI behind
   TLS, design-system upstreaming, and the plan's P2 queue (T19).
