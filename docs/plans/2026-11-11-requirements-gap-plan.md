@@ -647,7 +647,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: W3, A1, A9, E4, O1, O2; blocked by G0 (T7)
   - Files: src/pii_app/connectors/sql.py
   - Verify: sampled(n of N); LOB skipped; quoted evil column; metadata-only never a detection
-- [ ] **T11 (P1, human: ~1.5wk / CC: ~3h)** — connectors — S3, SFTP, SharePoint (+ mounted-share fallback)
+- [x] **T11 (P1, human: ~1.5wk / CC: ~3h)** — connectors — S3, SFTP, SharePoint (+ mounted-share fallback) (done 2026-11-16: connectors/{s3,sftp,sharepoint}.py; extras `s3` (boto3) and `sftp` (paramiko); SharePoint uses the standard library. Tested against moto, a local paramiko server and a fake Graph, never the real services. SharePoint Online only and needs internet (F2): air-gapped sites mount or sync the library and use kind fs, the mounted-share fallback. S3 event feeds and auto-discovery of buckets (C2/C3) not done)
   - Surfaced by: R3 (D12), A13, F2; blocked by G0
   - Files: src/pii_app/connectors/{s3,sftp,sharepoint}.py
   - Verify: moto/fake servers; 403 per object; 429 Retry-After; etag skip

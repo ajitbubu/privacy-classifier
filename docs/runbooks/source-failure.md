@@ -13,6 +13,10 @@ a webhook, a `run_failed` or `run_partial` alert was sent.
 | `sql_url_invalid` | The secret does not hold a SQLAlchemy URL | Write it as `postgresql+psycopg://user:password@host/db` (or `sqlite:///path`) |
 | `sql_driver_missing` | No driver for that database is installed | PostgreSQL needs the `postgres` extra; MySQL, SQL Server and Oracle drivers are not bundled |
 | `sql_connect_failed` | The database refused or did not answer | Check host, port, credentials and the egress allowlist. The URL is never printed |
+| `s3_bucket_missing`, `s3_access_denied`, `s3_unreachable`, `s3_credentials_invalid` | The bucket, its permissions, the endpoint, or the JSON key file | Check `bucket`, the IAM policy (`s3:ListBucket`, `s3:GetObject`), `endpoint_url` and the secret |
+| `sftp_host_key_unknown_or_ssh_error`, `sftp_host_key_mismatch` | The server's key is not in `known_hosts_secret`, or changed | Confirm the key with the server's owner, then update the secret. Never skip this check |
+| `sftp_auth_failed`, `sftp_unreachable` | Wrong key or password, or no route | Check the user, the secret and the egress allowlist |
+| `sharepoint_auth_failed`, `sharepoint_site_missing`, `sharepoint_drive_missing`, `sharepoint_access_denied`, `sharepoint_throttled` | The app registration, site path, library name, Graph permission (`Sites.Read.All` or `Sites.Selected`), or throttling that outlasted 5 tries | Fix the job file or the app's permission; for throttling, run less often |
 | `sql_catalog_unreadable` | The user cannot list tables | Grant catalogue access (`USAGE` on the schema) |
 
 Nothing was read, so nothing changed: earlier findings stay as they were, and no asset is

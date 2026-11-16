@@ -32,3 +32,9 @@ spec:
             cidr: 192.0.2.20/32      # the webhook receiver
       ports:
         - {protocol: TCP, port: 443}
+    # Add one rule per scanned source, for example (plan A10, T10, T11):
+    #   a database (kind: sql)          its address, TCP 5432 (PostgreSQL)
+    #   an S3-compatible store (s3)     its endpoint, TCP 443 (AWS S3: its published ranges)
+    #   an SFTP server (sftp)           its address, TCP 22
+    #   SharePoint Online (sharepoint)  login.microsoftonline.com and graph.microsoft.com,
+    #                                   TCP 443: needs an egress proxy or FQDN policy

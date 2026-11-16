@@ -81,6 +81,11 @@ isolated child process).
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped;
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
+  - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
+    default credential chain
+  - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
+  - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
+    download redirect is followed without the token; needs internet (no air gap)
 - retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
   column:<name>), evaluated for every asset on every run with the run's date; results are
   candidates for review, shown in the report
@@ -114,7 +119,7 @@ isolated child process).
   ("eng D<n>" references in code point to decisions recorded there)
 
 ## Commands
-- Install: python -m pip install -e ".[dev,opf]"  (extras: gliner2, paddle, postgres, watch)
+- Install: python -m pip install -e ".[dev,opf]"  (extras: gliner2, paddle, postgres, watch, s3, sftp)
 - Tests (no model): pytest
 - Lint: ruff check .
 - Store schema: privacy-scan migrate
@@ -177,6 +182,7 @@ isolated child process).
   CI on every push; nothing measures the model, which CI does not have)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
-- Connectors beyond the filesystem and SQL (S3, SFTP, SharePoint); MySQL, SQL Server and
-  Oracle drivers are not bundled
+- Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph);
+  MySQL, SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
+  not supported
 - Policy versioning with legal review

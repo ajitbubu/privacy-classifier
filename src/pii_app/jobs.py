@@ -86,6 +86,70 @@ class SqlSource(_Strict):
     sample_rows: int = Field(default=1000, ge=1, le=100_000)
 
 
+class S3Source(_Strict):
+    """An S3 bucket or S3-compatible store (connectors/s3.py; `s3` extra)."""
+
+    kind: Literal["s3"]
+    bucket: str = Field(min_length=3, max_length=255)
+    prefix: str = ""
+    region: str | None = None
+    endpoint_url: str | None = None  # S3-compatible stores (MinIO, Ceph)
+    credentials_secret: str | None = None  # JSON key file; none = the default chain
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+
+
+class SftpSource(_Strict):
+    """An SFTP server (connectors/sftp.py; `sftp` extra). The host key is pinned
+    by a known_hosts secret; credentials come from secret files."""
+
+    kind: Literal["sftp"]
+    host: str = Field(min_length=1, max_length=253)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str = Field(min_length=1, max_length=64)
+    known_hosts_secret: str
+    key_secret: str | None = None
+    password_secret: str | None = None
+    root: str = "."
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_credential(self):
+        if not (self.key_secret or self.password_secret):
+            raise ValueError("key_secret or password_secret is required")
+        return self
+
+
+class SharePointSource(_Strict):
+    """A SharePoint Online library via Microsoft Graph (connectors/sharepoint.py)."""
+
+    kind: Literal["sharepoint"]
+    tenant_id: str = Field(min_length=1, max_length=100)
+    client_id: str = Field(min_length=1, max_length=100)
+    client_secret_secret: str
+    site_hostname: str = Field(min_length=1, max_length=253)  # contoso.sharepoint.com
+    site_path: str = ""  # sites/HR
+    drive: str = "Documents"
+    folder: str = ""
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+    graph_url: str = "https://graph.microsoft.com/v1.0"  # national clouds differ
+    authority: str = "https://login.microsoftonline.com"
+
+    @model_validator(mode="after")
+    def _https(self):
+        from .connectors.base import SourceError
+        from .connectors.sharepoint import _check_endpoint
+
+        try:
+            _check_endpoint(self.graph_url)
+            _check_endpoint(self.authority)
+        except SourceError:
+            raise ValueError("graph_url and authority must be https") from None
+        return self
+
+
 class WebhookAlert(_Strict):
     kind: Literal["webhook"]
     url_secret: str  # path to a mounted secret file holding the URL
@@ -95,7 +159,8 @@ class WebhookAlert(_Strict):
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-    source: FsSource | SqlSource = Field(discriminator="kind")
+    source: FsSource | SqlSource | S3Source | SftpSource | SharePointSource = Field(
+        discriminator="kind")
     alerts: list[WebhookAlert] = Field(default_factory=list)
     full_rescan_every: int = Field(default=7, ge=1)
     interval_minutes: int | None = Field(default=None, ge=1, le=10080)  # for `serve`
@@ -181,6 +246,29 @@ def build_connector(job: Job, keyring: KeyRing | None = None):
         return SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
                             exclude=source.exclude, mode=source.mode,
                             sample_rows=source.sample_rows, mask=mask)
+    if source.kind == "s3":
+        from .connectors.s3 import S3Connector
+
+        return S3Connector(source.bucket, source.prefix, region=source.region,
+                           endpoint_url=source.endpoint_url,
+                           credentials_secret=source.credentials_secret,
+                           include=source.include, exclude=source.exclude)
+    if source.kind == "sftp":
+        from .connectors.sftp import SftpConnector
+
+        return SftpConnector(source.host, port=source.port, username=source.username,
+                             known_hosts_secret=source.known_hosts_secret,
+                             key_secret=source.key_secret, password_secret=source.password_secret,
+                             root=source.root, include=source.include, exclude=source.exclude)
+    if source.kind == "sharepoint":
+        from .connectors.sharepoint import SharePointConnector
+
+        return SharePointConnector(
+            tenant_id=source.tenant_id, client_id=source.client_id,
+            client_secret_secret=source.client_secret_secret, site_hostname=source.site_hostname,
+            site_path=source.site_path, drive=source.drive, folder=source.folder,
+            include=source.include, exclude=source.exclude, graph_url=source.graph_url,
+            authority=source.authority)
     return FsConnector(source.root, source.include, source.exclude)
 
 
