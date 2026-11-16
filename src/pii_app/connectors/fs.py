@@ -18,8 +18,11 @@ class FsConnector:
     kind = "fs"
 
     def __init__(self, root: str, include: list[str] | None = None,
-                 exclude: list[str] | None = None):
+                 exclude: list[str] | None = None, record_patterns: list[str] | None = None):
         self.root = Path(root)
+        # Patterns of fixed-width record files, each decoded with the copybook at the
+        # same index of the job's `copybooks` (mainframe.py); listed whatever their type.
+        self.record_patterns = record_patterns or []
         self.include = include or ["**"]
         self.exclude = exclude or []
         self.stats = {"skipped_unsupported": 0, "skipped_symlink": 0, "skipped_unreadable_dir": 0}
@@ -72,7 +75,10 @@ class FsConnector:
         relative = path.relative_to(root).as_posix()
         if not self._selected(relative):
             return None
-        if path.suffix.lower() not in ALLOWED:
+        layout = next((i for i, pattern in enumerate(self.record_patterns)
+                       if fnmatch.fnmatch(relative, pattern)
+                       or PurePosixPath(relative).match(pattern)), None)
+        if layout is None and path.suffix.lower() not in ALLOWED:
             self.stats["skipped_unsupported"] += 1
             return None
         stat = path.stat(follow_symlinks=False)
@@ -84,6 +90,7 @@ class FsConnector:
                 "size_bytes": stat.st_size,
                 "modified_ms": stat.st_mtime_ns // 1_000_000,
                 "suffix": path.suffix.lower(),
+                **({"copybook": layout} if layout is not None else {}),
             },
         )
 

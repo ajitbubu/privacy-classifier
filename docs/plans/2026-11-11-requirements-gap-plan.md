@@ -698,7 +698,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - [x] T19c (done 2026-11-16: deploy/helm/privacy-scan; CI job `helm` runs helm 3.16.4 lint twice and deploy/helm-check.py, which found the chart equal to deploy/k8s (5 objects). Not installed on a cluster) Helm chart for the scheduled scanner. Verify: `helm lint` passes and `helm template`
     with default values renders the same objects as deploy/k8s; values for image, schedule,
     secrets and egress.
-  - [ ] T19d Mainframe fixed-width files with a COBOL copybook. Verify: PIC X, PIC 9, signed,
+  - [x] T19d (done 2026-11-16: mainframe.py; `copybooks: [{include, copybook, encoding}]` on a folder source; a changed copybook forces a rescan. Not done: variable-length records (RDW), several record layouts in one file, DB2 for i) Mainframe fixed-width files with a COBOL copybook. Verify: PIC X, PIC 9, signed,
     COMP-3 and OCCURS fields decode from EBCDIC (cp037) into column paths; a record length that
     does not match the copybook fails explicitly; an unsupported clause (REDEFINES, OCCURS
     DEPENDING ON) is refused, never guessed.

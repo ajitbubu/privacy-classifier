@@ -189,6 +189,15 @@
   extraction does not read document properties (PDF CreationDate, DOCX core properties).
   Adding them means storing one more date per asset, from untrusted metadata.
 
+## From plan T19 (2026-11-16)
+
+- [ ] **Mainframe files beyond one fixed layout (P3).** Variable-length records (RDW/BDW
+  prefixes), files with several record types (REDEFINES, OCCURS DEPENDING ON) and files over
+  the 10 MB read limit are refused today. DB2 for i needs IBM's driver (licence), not built.
+- [ ] **Install the Helm chart on a cluster (P2).** CI lints it and checks it renders the
+  same objects as deploy/k8s; nobody has run `helm install` on a cluster yet
+  (deploy/k8s-check.sh covers the plain manifests).
+
 ## Needs a decision (from the /loop of 2026-11-15; nothing below was started)
 
 - [x] **CPU-only `torch` in the image.** Done 2026-11-15: on Linux, `uv.lock` takes `torch` from

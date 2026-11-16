@@ -66,11 +66,20 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class CopybookRule(_Strict):
+    """Fixed-width record files decoded with a COBOL copybook (mainframe.py)."""
+
+    include: str  # a pattern, like the source's include list
+    copybook: str  # path to the copybook text
+    encoding: Literal["cp037", "cp500", "cp1140", "cp273", "cp1047", "ascii", "latin-1"] = "cp037"
+
+
 class FsSource(_Strict):
     kind: Literal["fs"]
     root: str
     include: list[str] = Field(default_factory=lambda: ["**"])
     exclude: list[str] = Field(default_factory=list)
+    copybooks: list[CopybookRule] = Field(default_factory=list)
 
 
 class SqlSource(_Strict):
@@ -303,7 +312,17 @@ def build_connector(job: Job, keyring: KeyRing | None = None):
             site_path=source.site_path, drive=source.drive, folder=source.folder,
             include=source.include, exclude=source.exclude, graph_url=source.graph_url,
             authority=source.authority)
-    return FsConnector(source.root, source.include, source.exclude)
+    connector = FsConnector(source.root, source.include, source.exclude,
+                            record_patterns=[rule.include for rule in source.copybooks])
+    if source.copybooks:
+        from .mainframe import CopybookError, load_layout
+
+        try:
+            connector.layouts = [load_layout(rule.copybook, rule.encoding)
+                                 for rule in source.copybooks]
+        except CopybookError as exc:
+            raise JobConfigError(exc.code) from None
+    return connector
 
 
 def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
@@ -373,6 +392,10 @@ def run_job(
         drain(store, source_id, job.name, sinks, claim_ttl_ms)
 
     config_hash = scan_config_hash(pipeline, settings)
+    if getattr(connector, "layouts", None):  # a changed copybook re-reads the files
+        config_hash = hashlib.sha256(
+            (config_hash + "".join(layout.fingerprint for layout in connector.layouts)).encode()
+        ).hexdigest()
     versions = {
         "policy_version": POLICY_VERSION,
         "model_reference": pipeline.model_reference,
@@ -570,6 +593,8 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
             documents, coverage, extra = connector.scan(ref)
             metadata = {**ref.metadata, **extra}
+        elif "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
+            documents = connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref))
         else:
             documents = extract_documents(
                 connector.read(ref), ref.filename, ocr=settings.ocr,
