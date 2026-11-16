@@ -18,6 +18,10 @@ private-data/
 *.sqlite*
 CLAUDE.local.md
 
+# Deployment secrets and the operator's own job file
+deploy/secrets/
+deploy/jobs/job.yaml
+
 # Local editor/OS files
 .DS_Store
 .vscode/

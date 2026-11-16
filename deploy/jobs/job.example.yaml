@@ -1,0 +1,15 @@
+# Copy to job.yaml (same folder) and edit. Unknown keys are rejected.
+version: 1
+name: share                  # the source's name in the store, reports and alerts
+source:
+  kind: fs
+  root: /source              # where compose / Kubernetes mounts the share, read-only
+  include: ["**"]
+  exclude: []
+interval_minutes: 1440       # used by `privacy-scan serve` (compose); ignored by `run`
+full_rescan_every: 7
+# watch: true                # also read files as they change; needs an image built with
+                             # EXTRAS="opf postgres watch". Network shares often send no events.
+alerts:
+  - kind: webhook
+    url_secret: /run/secrets/webhook_url   # a file holding the URL; it may contain a token

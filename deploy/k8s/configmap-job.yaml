@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: privacy-scan-job
+  namespace: privacy-classifier
+data:
+  job.yaml: |
+    version: 1
+    name: share
+    source:
+      kind: fs
+      root: /source
+    full_rescan_every: 7
+    alerts:
+      - kind: webhook
+        url_secret: /run/secrets/privacy-scan/webhook.url

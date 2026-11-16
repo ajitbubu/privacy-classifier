@@ -1,0 +1,49 @@
+# Test overlay for deploy/k8s-check.sh only: the real manifests, changed just enough
+# to run on a throwaway kind cluster with invented data. Not for deployment.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../k8s
+  - postgres.yaml
+images:
+  - name: privacy-classifier
+    newTag: kind-check
+patches:
+  # Rules only, no webhook, and a source written by an init container (invented data).
+  - target: {kind: ConfigMap, name: privacy-scan-job}
+    patch: |-
+      - op: replace
+        path: /data/job.yaml
+        value: |
+          version: 1
+          name: share
+          source:
+            kind: fs
+            root: /source
+  - target: {kind: CronJob, name: privacy-scan}
+    patch: |-
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/volumes/0
+        value: {name: source, emptyDir: {}}
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/volumes/1
+        value: {name: model, emptyDir: {}}
+      - op: replace
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/2/value
+        value: none
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+        value: {name: PII_OCR, value: "off"}
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/initContainers
+        value:
+          - name: seed
+            image: privacy-classifier:kind-check
+            imagePullPolicy: IfNotPresent
+            command: ["python", "-c", "open('/source/a.txt', 'w').write('Email alex@example.com.\\n')"]
+            securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: {drop: [ALL]}
+            volumeMounts:
+              - {name: source, mountPath: /source}

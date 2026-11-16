@@ -1,0 +1,34 @@
+# Egress allowlist (plan A10): the scanner may reach DNS, the store and the alert
+# sink, and nothing else. No ingress at all. Needs a network plugin that enforces
+# NetworkPolicy. Replace the two example addresses (192.0.2.x is documentation space).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: privacy-scan-egress
+  namespace: privacy-classifier
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: privacy-scan
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32      # PostgreSQL (the store)
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.20/32      # the webhook receiver
+      ports:
+        - {protocol: TCP, port: 443}
