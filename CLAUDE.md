@@ -37,7 +37,8 @@ isolated child process).
 - catalog.py: UI data-type catalog and regulation packs derived from policy
 - normalize.py: per-entity value normalization before fingerprinting
   (bump NORMALIZATION_VERSION on any rule change)
-- keys.py: HMAC key ring (fingerprints, finding identity) and named API keys
+- keys.py: HMAC key ring (fingerprints, finding identity) and named API keys, each
+  with an optional role (viewer < reviewer < admin; api.py holds the one route table)
 - schema.py: public contracts
 
 ### Upload scan + redaction
@@ -162,7 +163,6 @@ isolated child process).
 ## Production gaps
 - TLS in front of the API and a production way to serve the UI (in-app API keys,
   browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
-- Role-based authorization (named API keys identify approvers; no roles yet)
 - Model artifact checksum manifest (revision pin exists; unset = "unpinned")
 - Release gates on the evaluation corpus (tests/eval baseline exists)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;

@@ -24,6 +24,8 @@ export interface Policy {
 /** Who the API says is calling. csrf is set for a browser session only. */
 export interface Session {
   actor: string; signed_in_with: "session" | "api_key";
+  /** null: a key with no role, which may do everything. */
+  role?: "viewer" | "reviewer" | "admin" | null;
   csrf: string | null; expires_ms: number | null;
 }
 /** Options of the styles, one set per scan (backend: redact.StyleOptions). */

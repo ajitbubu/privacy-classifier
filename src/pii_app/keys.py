@@ -131,17 +131,51 @@ def finding_identity(
     )
 
 
-def load_api_keys(path: str) -> dict[str, str]:
-    """Return {sha256 hex: actor}. Invalid content fails startup explicitly."""
+# What a named key may do. Each role includes the ones before it:
+#   viewer    read scans, results, previews, reports and redacted copies
+#   reviewer  also upload and run scans, decide, approve, suppress
+#   admin     also data-subject lookup, custom data types, saved policies,
+#             deleting a scan's files
+# A key with no role may do everything, as before roles existed.
+ROLES = ("viewer", "reviewer", "admin")
+
+
+def _api_key_entries(path: str) -> list[tuple[str, str, str | None]]:
+    """(sha256 hex, actor, role or None) for each entry. An entry's value is the
+    actor's name, or {"actor": name, "role": role}. Invalid content fails
+    startup explicitly."""
     data = _read_json(path, "api_keys_file_unavailable")
     if not isinstance(data, dict) or not data:
         raise KeyConfigError("api_keys_file_invalid")
-    for digest, actor in data.items():
+    entries = []
+    for digest, value in data.items():
         if not isinstance(digest, str) or not _SHA256_HEX.match(digest):
             raise KeyConfigError("api_keys_file_invalid")
+        actor, role = value, None
+        if isinstance(value, dict):
+            if set(value) != {"actor", "role"} or value["role"] not in ROLES:
+                raise KeyConfigError("api_keys_file_invalid")
+            actor, role = value["actor"], value["role"]
         if not isinstance(actor, str) or not actor.strip():
             raise KeyConfigError("api_keys_file_invalid")
-    return dict(data)
+        entries.append((digest, actor, role))
+    return entries
+
+
+def load_api_keys(path: str) -> dict[str, str]:
+    """Return {sha256 hex: actor}. Invalid content fails startup explicitly."""
+    return {digest: actor for digest, actor, _role in _api_key_entries(path)}
+
+
+def load_api_roles(path: str) -> dict[str, str]:
+    """Return {actor: role} for the actors that have one. A role belongs to the
+    person, not the key: two keys of one actor that disagree (or only one of
+    which has a role) are invalid."""
+    seen: dict[str, str | None] = {}
+    for _digest, actor, role in _api_key_entries(path):
+        if seen.setdefault(actor, role) != role:
+            raise KeyConfigError("api_keys_file_invalid")
+    return {actor: role for actor, role in seen.items() if role is not None}
 
 
 def api_key_actor(api_keys: dict[str, str], presented: str | None) -> str | None:

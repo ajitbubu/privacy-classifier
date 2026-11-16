@@ -145,6 +145,31 @@ curl -X POST http://127.0.0.1:8000/v1/scans \
   -F "file=@example.txt"
 ```
 
+#### Named keys and roles
+
+`PII_API_KEYS_FILE` replaces the single `PII_API_KEY` with one key per person, so
+approvals and suppressions record who made them. The file is a JSON object from
+the SHA-256 (hex) of each key to the person:
+
+```json
+{
+  "<sha256 of Asha's key>": {"actor": "asha", "role": "admin"},
+  "<sha256 of Ravi's key>": {"actor": "ravi", "role": "reviewer"},
+  "<sha256 of an older key>": "priya"
+}
+```
+
+| Role | May |
+|---|---|
+| `viewer` | read scans, results, previews, reports and redacted copies |
+| `reviewer` | also upload and run scans, decide, approve, suppress |
+| `admin` | also data-subject lookup, custom data types, saved policies, deleting a scan's files |
+
+A plain name with no role (as `priya` above) may do everything, as before roles
+existed; give every key a role to close that. A role belongs to the person: two
+keys of one person must agree. The API reads the file at startup. A call outside
+the caller's role gets `403 role_required`.
+
 ## Switching model providers
 
 | Variable | Values |

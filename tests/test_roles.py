@@ -1,0 +1,172 @@
+"""Roles on named API keys (viewer < reviewer < admin). A key with no role, and
+the shared key, keep what they could do before roles existed. Invented values only."""
+
+import hashlib
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from test_policies import POLICY
+from test_store import asset, finding, start
+
+import pii_app.api as api
+from pii_app import store as store_mod
+from pii_app.keys import KeyConfigError, load_api_keys, load_api_roles
+
+KEYS = {"viewer": "v" * 40, "reviewer": "r" * 40, "admin": "a" * 40, None: "n" * 40}
+CSRF = {"X-PII-CSRF": "1"}
+
+
+def digest(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def write(tmp_path, content) -> str:
+    path = tmp_path / "api-keys.json"
+    path.write_text(json.dumps(content))
+    return str(path)
+
+
+def as_(role) -> dict:
+    return {**CSRF, "X-API-Key": KEYS[role]}
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    keys_file = write(tmp_path, {
+        digest(key): ({"actor": f"{role}-person", "role": role} if role else "unassigned-person")
+        for role, key in KEYS.items()})
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_STORE_URL", url)
+    monkeypatch.setenv("PII_API_KEYS_FILE", keys_file)
+    for name in ("PII_DATA_DIR", "PII_HMAC_KEYRING", "PII_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    with TestClient(api.app) as test_client:
+        yield test_client
+
+
+def seed() -> str:
+    store = api.app.state.store
+    _, lease = start(store, store.ensure_source("share", "fs"))
+    return store.record_asset(lease, asset(), [finding()])["new_finding_ids"][0]
+
+
+# --- the keys file ------------------------------------------------------------------
+
+def test_a_key_entry_is_a_name_or_a_name_with_a_role(tmp_path):
+    path = write(tmp_path, {"a" * 64: "asha", "b" * 64: {"actor": "ravi", "role": "viewer"},
+                            "c" * 64: {"actor": "ravi", "role": "viewer"}})
+    assert load_api_keys(path) == {"a" * 64: "asha", "b" * 64: "ravi", "c" * 64: "ravi"}
+    assert load_api_roles(path) == {"ravi": "viewer"}  # asha has none: unrestricted
+
+
+@pytest.mark.parametrize("content", [
+    {"a" * 64: {"actor": "asha", "role": "owner"}},            # not a role
+    {"a" * 64: {"actor": "asha"}},                             # role missing
+    {"a" * 64: {"actor": " ", "role": "viewer"}},
+    {"a" * 64: {"actor": "asha", "role": "viewer", "x": 1}},   # nothing else is accepted
+    {"a" * 64: ["asha", "viewer"]},
+])
+def test_an_invalid_role_entry_fails_startup_explicitly(tmp_path, content):
+    path = write(tmp_path, content)
+    with pytest.raises(KeyConfigError):
+        load_api_keys(path)
+
+
+@pytest.mark.parametrize("other", ["asha", {"actor": "asha", "role": "admin"}])
+def test_one_person_cannot_have_two_roles(tmp_path, other):
+    path = write(tmp_path, {"a" * 64: {"actor": "asha", "role": "viewer"}, "b" * 64: other})
+    with pytest.raises(KeyConfigError):
+        load_api_roles(path)
+
+
+# --- the role table -----------------------------------------------------------------
+
+def routes() -> set[tuple[str, str]]:
+    return {(method, route.path) for route in api.app.routes if route.path.startswith("/v1/")
+            for method in route.methods - {"HEAD", "OPTIONS"}}
+
+
+def test_the_role_table_names_only_routes_that_exist():
+    assert api.REVIEWER_WRITES <= routes()
+    assert {("GET", path) for path in api.ADMIN_READS} <= routes()
+
+
+def test_every_write_a_reviewer_cannot_make_is_one_of_these():
+    """A new write route lands here (admin only) until someone lists it."""
+    admin_only = {(m, p) for m, p in routes() if api.required_role(m, p) == "admin"}
+    assert admin_only == {
+        ("GET", "/v1/lookups"), ("POST", "/v1/lookup"),
+        ("POST", "/v1/policies"), ("DELETE", "/v1/policies/{policy_id}"),
+        ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/{custom_type_id}"),
+        ("DELETE", "/v1/upload-scans/{scan_id}/files"),
+    }
+
+
+def test_every_read_but_lookup_history_is_open_to_a_viewer():
+    reads = {p for m, p in routes() if m == "GET"}
+    assert {p for p in reads if api.required_role("GET", p) != "viewer"} == {"/v1/lookups"}
+
+
+# --- what each role may do ----------------------------------------------------------
+
+def test_a_viewer_reads_but_does_not_write(client):
+    path = f"/v1/findings/{seed()}/suppression"
+    assert client.get("/v1/policies", headers=as_("viewer")).status_code == 200
+    assert client.get("/v1/sources/share/suppressions", headers=as_("viewer")).status_code == 200
+    for response in (client.put(path, json={"reason": "r"}, headers=as_("viewer")),
+                     client.post("/v1/upload-scans", json={}, headers=as_("viewer")),
+                     client.post("/v1/policies", json=POLICY, headers=as_("viewer")),
+                     client.get("/v1/lookups", headers=as_("viewer"))):
+        assert (response.status_code, response.json()["detail"]) == (403, "role_required")
+    assert client.get("/v1/sources/share/suppressions", headers=as_("admin")).json()[
+        "suppressions"] == []  # the refused write changed nothing
+
+
+def test_a_reviewer_reviews_but_does_not_administer(client):
+    path = f"/v1/findings/{seed()}/suppression"
+    assert client.put(path, json={"reason": "r"}, headers=as_("reviewer")).status_code == 200
+    assert client.delete(path, headers=as_("reviewer")).status_code == 204
+    for response in (client.post("/v1/policies", json=POLICY, headers=as_("reviewer")),
+                     client.post("/v1/lookup", json={}, headers=as_("reviewer")),
+                     client.delete("/v1/upload-scans/x/files", headers=as_("reviewer"))):
+        assert (response.status_code, response.json()["detail"]) == (403, "role_required")
+    assert client.get("/v1/policies", headers=as_("admin")).json()["policies"] == []
+
+
+@pytest.mark.parametrize("role", ["admin", None])
+def test_an_admin_and_a_key_with_no_role_may_do_everything(client, role):
+    path = f"/v1/findings/{seed()}/suppression"
+    assert client.put(path, json={"reason": "r"}, headers=as_(role)).status_code == 200
+    created = client.post("/v1/policies", json=POLICY, headers=as_(role))
+    assert created.status_code == 201, created.text
+    policy_id = created.json()["id"]
+    assert client.delete(f"/v1/policies/{policy_id}", headers=as_(role)).status_code == 204
+    assert client.get("/v1/lookups", headers=as_(role)).status_code != 403
+
+
+def test_the_role_is_checked_before_the_request_is_looked_at(client):
+    """A refused caller learns nothing about what exists or what is valid."""
+    response = client.put("/v1/findings/nope/suppression", json={}, headers=as_("viewer"))
+    assert (response.status_code, response.json()["detail"]) == (403, "role_required")
+
+
+# --- sessions -----------------------------------------------------------------------
+
+def test_a_session_carries_the_persons_role_and_every_role_can_sign_in_and_out(client):
+    signed_in = client.post("/v1/session", json={"api_key": KEYS["viewer"]}, headers=CSRF)
+    assert signed_in.status_code == 200
+    assert signed_in.json()["role"] == "viewer"
+    writes = {**CSRF, "X-PII-Session-CSRF": signed_in.json()["csrf"]}
+    assert client.get("/v1/session").json()["role"] == "viewer"
+    assert client.get("/v1/policies").status_code == 200
+    refused = client.post("/v1/policies", json=POLICY, headers=writes)
+    assert (refused.status_code, refused.json()["detail"]) == (403, "role_required")
+    assert client.delete("/v1/session", headers=writes).status_code == 204
+
+
+def test_a_key_with_no_role_reports_none(client):
+    assert client.get("/v1/session", headers=as_(None)).json()["role"] is None
+    assert client.get("/v1/session", headers=as_("admin")).json()["role"] == "admin"

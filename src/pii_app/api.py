@@ -35,7 +35,15 @@ from .extract import (
     max_file_bytes,
     validate_filename,
 )
-from .keys import KeyConfigError, KeyRing, api_key_actor, load_api_keys, load_keyring
+from .keys import (
+    ROLES,
+    KeyConfigError,
+    KeyRing,
+    api_key_actor,
+    load_api_keys,
+    load_api_roles,
+    load_keyring,
+)
 from .lookup import lookup
 from .pipeline import Pipeline
 from .preview import PreviewLimits, build_preview
@@ -122,17 +130,64 @@ def _session(request: Request):
     return row if known else None
 
 
+# Roles (keys.ROLES). One table for every route, so what a role may do is read
+# in one place. A read needs viewer unless listed; a write needs admin unless
+# listed, so a new write route is closed to reviewers until someone decides
+# otherwise. Signing in and out is open to every role.
+_UPLOAD = "/v1/upload-scans"
+ADMIN_READS = frozenset({"/v1/lookups"})
+REVIEWER_WRITES = frozenset({
+    ("POST", "/v1/scans"),
+    ("POST", _UPLOAD),
+    ("PUT", _UPLOAD + "/{scan_id}/files"),
+    ("DELETE", _UPLOAD + "/{scan_id}/files/{scan_file_id}"),
+    ("POST", _UPLOAD + "/{scan_id}/start"),
+    ("POST", _UPLOAD + "/{scan_id}/control"),
+    ("POST", _UPLOAD + "/{scan_id}/rescan"),
+    ("PUT", _UPLOAD + "/{scan_id}/decisions/types/{entity}"),
+    ("DELETE", _UPLOAD + "/{scan_id}/decisions/types/{entity}"),
+    ("PUT", _UPLOAD + "/{scan_id}/decisions/findings/{occurrence_id}"),
+    ("POST", _UPLOAD + "/{scan_id}/approve"),
+    ("PUT", "/v1/findings/{finding_id}/suppression"),
+    ("DELETE", "/v1/findings/{finding_id}/suppression"),
+})
+
+
+def required_role(method: str, path: str) -> str:
+    """The least role that may call this route (path as the route declares it)."""
+    if path == "/v1/session":
+        return "viewer"
+    if method in _SAFE_METHODS:
+        return "admin" if path in ADMIN_READS else "viewer"
+    return "reviewer" if (method, path) in REVIEWER_WRITES else "admin"
+
+
+def actor_role(request: Request, actor: str) -> str | None:
+    """The actor's role, or None: a key with no role, or the shared key, may do
+    what it could before roles existed."""
+    return (getattr(request.app.state, "api_roles", None) or {}).get(actor)
+
+
+def _check_role(request: Request, actor: str) -> str:
+    role = actor_role(request, actor)
+    if role is not None:
+        needed = required_role(request.method, request.scope["route"].path)
+        if ROLES.index(role) < ROLES.index(needed):
+            raise HTTPException(403, "role_required")
+    return actor
+
+
 def authenticate(request: Request, x_api_key: str | None = Header(default=None)) -> str:
     """Return the calling actor: from the X-API-Key header, else from the
-    session cookie (see above)."""
+    session cookie (see above). 403 if the actor's role does not cover the route."""
     if x_api_key is None:
         row = _session(request)
         if row is not None:
             if request.method not in _SAFE_METHODS and not secrets.compare_digest(
                     request.headers.get(SESSION_CSRF_HEADER, ""), row.csrf):
                 raise HTTPException(403, "session_csrf_required")
-            return row.actor
-    return _key_actor(request, x_api_key)
+            return _check_role(request, row.actor)
+    return _check_role(request, _key_actor(request, x_api_key))
 
 
 @asynccontextmanager
@@ -140,6 +195,7 @@ async def lifespan(app: FastAPI):
     settings = load_settings()
     keys_file = os.getenv("PII_API_KEYS_FILE")
     app.state.api_keys = load_api_keys(keys_file) if keys_file else None
+    app.state.api_roles = load_api_roles(keys_file) if keys_file else None
     app.state.pipeline = Pipeline(
         model_detector=build_model_detector(settings),
         model_revision=settings.model_revision,
@@ -918,7 +974,8 @@ def sign_in(body: SignIn, request: Request, response: Response,
     response.set_cookie(
         SESSION_COOKIE, token, max_age=SESSION_TTL_MS // 1000, path="/", httponly=True,
         samesite="strict", secure=request.url.scheme == "https")
-    return {"actor": actor, "signed_in_with": "session", "csrf": csrf, "expires_ms": expires_ms}
+    return {"actor": actor, "role": actor_role(request, actor), "signed_in_with": "session",
+            "csrf": csrf, "expires_ms": expires_ms}
 
 
 @app.get("/v1/session")
@@ -928,9 +985,10 @@ def current_session(request: Request, actor: str = Depends(authenticate),
     that was reloaded can keep working."""
     row = None if x_api_key is not None else _session(request)
     if row is None:
-        return {"actor": actor, "signed_in_with": "api_key", "csrf": None, "expires_ms": None}
-    return {"actor": actor, "signed_in_with": "session", "csrf": row.csrf,
-            "expires_ms": row.expires_ms}
+        return {"actor": actor, "role": actor_role(request, actor), "signed_in_with": "api_key",
+                "csrf": None, "expires_ms": None}
+    return {"actor": actor, "role": actor_role(request, actor), "signed_in_with": "session",
+            "csrf": row.csrf, "expires_ms": row.expires_ms}
 
 
 @app.delete("/v1/session", status_code=204)

@@ -47,6 +47,8 @@ const TABLE: Record<string, ErrorCopy> = {
                      fix: "This page now shows its current state." },
   named_actor_required: { title: "Approvals need a named person.",
                           fix: "Sign in with your own API key (PII_API_KEYS_FILE)." },
+  role_required: { title: "Your role does not allow this.",
+                   fix: "Ask an administrator to do it, or to change your role." },
   keep_reason_required: { title: "Keeping a finding needs a reason.",
                           fix: "Add a short reason, then save." },
   approval_stale: { title: "Something changed since you opened this preview.",
