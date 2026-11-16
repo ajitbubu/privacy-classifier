@@ -11,7 +11,7 @@ from .providers import build_extra_detectors, build_model_detector, build_ocr_en
 from .schema import ScanError
 from .settings import load_settings
 
-COMMANDS = {"migrate", "run", "report", "serve"}
+COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources"}
 
 
 def main():
@@ -74,9 +74,25 @@ def ops_main(argv: list[str]) -> None:
     run.add_argument("--job", required=True)
     serve = sub.add_parser("serve", help="run jobs continuously on their interval_minutes")
     serve.add_argument("--job", action="append", required=True)
-    report = sub.add_parser("report", help="write the inventory CSV for a job's source")
+    report = sub.add_parser("report", help="write the inventory report for a job's source")
     report.add_argument("--job", required=True)
     report.add_argument("--out", type=Path)
+    report.add_argument("--format", choices=("csv", "html"), default="csv")
+    runs = sub.add_parser("runs", help="list a job's recent runs, newest first")
+    runs.add_argument("--job", required=True)
+    runs.add_argument("--limit", type=int, default=20)
+    sources = sub.add_parser("sources", help="source checks")
+    actions = sources.add_subparsers(dest="action", required=True)
+    test = actions.add_parser(
+        "test", help="check that a job's source can be listed and read; scans nothing")
+    test.add_argument("--job", required=True)
+    found = actions.add_parser(
+        "discover", help="list a parent folder's folders that no job scans; scans nothing")
+    found.add_argument("--parent", required=True)
+    found.add_argument("--job", action="append", default=[],
+                       help="a job file in use (repeat for each)")
+    found.add_argument("--template", help="write a job file for each unscanned folder, from this job")
+    found.add_argument("--out-dir", type=Path, help="where to write them (with --template)")
     args = parser.parse_args(argv)
 
     store_url = os.getenv("PII_STORE_URL", "")
@@ -89,19 +105,41 @@ def ops_main(argv: list[str]) -> None:
         if args.command == "serve":
             return _serve(args.job, store_url)
 
+        if args.command == "sources" and args.action == "discover":
+            if bool(args.template) != bool(args.out_dir):
+                parser.exit(2, "Use --template and --out-dir together.\n")
+            sys.exit(_discover(args))
+
         job = jobs.load_job(args.job)
+        if args.command == "sources":
+            sys.exit(_test_source(job))
         store = Store(store_url)
         try:
+            if args.command == "runs":
+                source_id = store.source_id(job.name)
+                rows = store.runs_for_source(source_id, args.limit) if source_id else []
+                print(json.dumps({"job": job.name, "runs": [
+                    {"run_id": row.id, "status": row.status, "started": _utc(row.started_ms),
+                     "finished": _utc(row.finished_ms), "error_code": row.error_code,
+                     "summary": row.summary} for row in rows]}, indent=2))
+                return
+
             if args.command == "report":
-                from .report import write_csv
+                from .report import write_csv, write_html
 
                 source_id = store.ensure_source(job.name, job.source.kind)
+
+                def write(handle) -> int:
+                    if args.format == "html":
+                        return write_html(store, source_id, job.name, handle)
+                    return write_csv(store, source_id, handle)
+
                 if args.out:
                     with args.out.open("w", newline="", encoding="utf-8") as handle:
-                        rows = write_csv(store, source_id, handle)
+                        rows = write(handle)
                     print(json.dumps({"rows": rows}))
                 else:
-                    write_csv(store, source_id, sys.stdout)
+                    write(sys.stdout)
                 return
 
             outcome = _job_runner(store)(job)
@@ -123,6 +161,79 @@ def ops_main(argv: list[str]) -> None:
         parser.exit(2, f"Configuration error: {exc}\n")
 
 
+def _utc(ms: int | None) -> str | None:
+    from datetime import UTC, datetime
+
+    return None if ms is None else datetime.fromtimestamp(ms / 1000, UTC).isoformat(
+        timespec="seconds")
+
+
+def _test_source(job) -> int:
+    """`sources test`: list the source, read its first asset, and read the alert
+    secrets. Scans nothing, stores nothing, sends nothing; prints counts and
+    fixed codes only, never a path. Returns the exit code."""
+    from . import jobs
+    from .alerts import WebhookSink
+    from .connectors.base import AssetReadError, SourceError
+
+    for alert in job.alerts:
+        WebhookSink.from_secret_file(alert.url_secret)  # AlertConfigError -> exit 2
+    connector = jobs.build_connector(job)
+    result = {"job": job.name, "kind": job.source.kind}
+    try:
+        first, count = None, 0
+        for ref in connector.list_assets():
+            first = first or ref
+            count += 1
+    except SourceError as exc:
+        print(json.dumps({**result, "status": "failed", "error": exc.code}))
+        return jobs.EXIT_PARTIAL
+    read = None
+    if first is not None:
+        try:
+            connector.read(first)
+            read = "ok"
+        except AssetReadError as exc:
+            read = exc.code
+    ok = read in (None, "ok")
+    print(json.dumps({**result, "status": "ok" if ok else "failed", "assets": count,
+                      "first_asset_read": read, "connector": getattr(connector, "stats", {}),
+                      "alert_secrets_readable": len(job.alerts)}))
+    return jobs.EXIT_OK if ok else jobs.EXIT_PARTIAL
+
+
+def _discover(args) -> int:
+    """`sources discover`: prints counts, masked folder names and generated file
+    names; never a path."""
+    from . import jobs
+    from .connectors.base import SourceError
+    from .discover import discover, write_jobs
+    from .keys import load_keyring
+
+    known = [jobs.load_job(path) for path in args.job]
+    template = jobs.load_job(args.template) if args.template else None
+    keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
+    try:
+        folders, symlinks = discover(args.parent, known, keyring.fingerprint)
+    except SourceError as exc:
+        print(json.dumps({"status": "failed", "error": exc.code}))
+        return jobs.EXIT_PARTIAL
+    by_state = {state: [f for f in folders if f.state == state]
+                for state in ("covered", "partly", "unscanned")}
+
+    def listed(items):
+        return [{"id": f.id, "name": f.name} for f in items]
+
+    result = {"status": "ok", "folders": len(folders), "skipped_symlinks": symlinks,
+              "covered": len(by_state["covered"]), "partly_covered": listed(by_state["partly"]),
+              "unscanned": listed(by_state["unscanned"])}
+    if template is not None:
+        created, existing = write_jobs(folders, template, args.out_dir)
+        result.update(created=created, already_there=existing)
+    print(json.dumps(result, indent=2))
+    return jobs.EXIT_OK
+
+
 def _job_runner(store):
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
     from . import jobs
@@ -137,8 +248,9 @@ def _job_runner(store):
     )
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
     config = jobs.RunnerConfig.from_env()
-    return lambda job: jobs.run_job(job, store=store, pipeline=pipeline, keyring=keyring,
-                                    settings=settings, config=config)
+    return lambda job, only=None: jobs.run_job(
+        job, store=store, pipeline=pipeline, keyring=keyring, settings=settings, config=config,
+        only=only)
 
 
 def _print_outcome(job, outcome) -> None:
@@ -173,14 +285,25 @@ def _serve(job_paths: list[str], store_url: str) -> None:
     for job in loaded:  # fail at startup, not at the first run
         for alert in job.alerts:
             WebhookSink.from_secret_file(alert.url_secret)
+    # Before the model loads: a job that asks for a watch this install cannot do
+    # fails here (JobConfigError), not at its first change.
+    from .watch import ChangeWatcher
+
+    watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded if job.watch}
     store = Store(store_url)
     try:
-        scheduler = Scheduler(loaded, store, _job_runner(store), on_outcome=_print_outcome)
+        runner = _job_runner(store)
+        scheduler = Scheduler(loaded, store, runner, on_outcome=_print_outcome,
+                              watchers=watchers, run_changes=runner)
         stop = threading.Event()
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, stop_handler(stop))
+        for watcher in watchers.values():
+            watcher.start()
         scheduler.serve(stop)
     finally:
+        for watcher in watchers.values():
+            watcher.stop()
         store.close()
 
 

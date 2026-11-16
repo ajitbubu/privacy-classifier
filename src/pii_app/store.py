@@ -18,6 +18,7 @@ Alert event (outbox, at-least-once):
     pending --claim(token, now)--> claimed --ack(token)--> sent
     claimed --release(token)--> pending (attempts + 1)
     claimed, claimed_at older than claim_ttl --> claimable again (new token)
+    claimed --ack(token, "suppressed")--> suppressed (nothing left to report)
 
 SQLite: WAL, busy_timeout on every connection, and BEGIN IMMEDIATE so writers
 queue instead of failing mid-transaction. Never hold a transaction across an
@@ -123,6 +124,80 @@ alert_events = sa.Table(
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("sent_ms", sa.BigInteger, nullable=True),
     sa.Index("ix_alert_events_status", "status", "created_ms"),
+)
+
+# A reviewer's "false positive" mark on one finding (E5). Keyed by the finding
+# row, which is never deleted and keeps its id when a retired-key digest is
+# rewritten to the active key, so a suppression follows its value across key
+# rotation. It is read when an alert is composed and in the report; it never
+# changes what is detected or an asset's tier.
+suppressions = sa.Table(
+    "suppressions", metadata,
+    sa.Column("finding_id", sa.String(36), sa.ForeignKey("findings.id"), primary_key=True),
+    # Free text typed by the reviewer: returned by the API only, never logged.
+    sa.Column("reason", sa.String(500), nullable=False),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+
+# Every suppression set or lifted, with who and when.
+suppression_events = sa.Table(
+    "suppression_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("finding_id", sa.String(36), sa.ForeignKey("findings.id"), nullable=False),
+    sa.Column("action", sa.String(10), nullable=False),  # suppress | lift
+    sa.Column("reason", sa.String(500), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_suppression_events_finding", "finding_id", "created_ms"),
+)
+
+# Custom data types (PRD C2): a named pattern added from Configure Detection.
+# definition is a dictionary.Entry (entity, pattern, label_regex, validator,
+# window). A scan copies the definitions it uses into its own configuration.
+custom_types = sa.Table(
+    "custom_types", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("entity", sa.String(50), nullable=False, unique=True),
+    sa.Column("name", sa.String(60), nullable=False),
+    sa.Column("description", sa.String(200), nullable=False),
+    sa.Column("definition", sa.JSON, nullable=False),
+    sa.Column("created_by", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+
+# Saved policies (PRD C8): a named selection of data types and settings.
+# config is what Configure Detection and Redaction Style hold: pack (where the
+# selection started), data_types, mode, style, style_options, overrides.
+policies = sa.Table(
+    "policies", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("name", sa.String(100), nullable=False, unique=True),
+    sa.Column("config", sa.JSON, nullable=False),
+    sa.Column("created_by", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+
+# Browser sessions. token_hash is the SHA-256 of the cookie's token; the token
+# is never stored. csrf is the value the browser must send back on every write.
+sessions = sa.Table(
+    "sessions", metadata,
+    sa.Column("token_hash", sa.String(64), primary_key=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("csrf", sa.String(64), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("expires_ms", sa.BigInteger, nullable=False),
+)
+
+# Every data-subject lookup: who asked about which data type, and how many
+# findings matched. Never the value or its fingerprint.
+lookup_events = sa.Table(
+    "lookup_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("matches", sa.Integer, nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
 )
 
 # --- upload scans (UI) -------------------------------------------------------------
@@ -269,6 +344,8 @@ approvals = sa.Table(
     sa.Column("sources_hash", sa.String(64), nullable=False),
     # Per-file parts removed beyond the masks (design 3B), read whole.
     sa.Column("removal_inventory", sa.JSON, nullable=False),
+    # The scan's style options when approved (redact.StyleOptions); None = defaults.
+    sa.Column("style_options", sa.JSON, nullable=True),
     sa.Index("ix_approvals_scan_created", "scan_id", "created_ms"),
 )
 
@@ -282,6 +359,8 @@ approval_items = sa.Table(
     sa.Column("reason", sa.String(500), nullable=True),
     # occurrence | rule:<ENTITY> | default
     sa.Column("provenance", sa.String(120), nullable=False),
+    # The value's number within its data type, for numbered labels (PRD X6).
+    sa.Column("label_number", sa.Integer, nullable=True),
     # finish_delete removes items by occurrence; the primary key leads with approval_id.
     sa.Index("ix_approval_items_occurrence", "occurrence_id"),
 )
@@ -476,6 +555,12 @@ def canonical_position(anchor_path: str, start: int, end: int) -> tuple[str, int
     offset = int(match["start"])
     return match["locus"], offset + start, offset + end
 
+
+# A run that read only the files a change watch named (plan C2). It lists
+# nothing else, so it never counts as a listing of the source: assets it did
+# not touch are not "no longer listed", and it does not count towards the
+# periodic full rescan.
+CHANGES_STATUSES = ("changes", "changes_partial")
 
 DECISION_FIELDS = ("decision", "decision_style", "decision_reason", "decided_by", "decided_ms")
 
@@ -798,8 +883,10 @@ class Store:
     def findings_for_source(self, source_id: str) -> list:
         with self._read() as conn:
             return conn.execute(
-                sa.select(findings, assets.c.locator, assets.c.coverage)
+                sa.select(findings, assets.c.locator, assets.c.coverage,
+                          suppressions.c.actor.label("suppressed_by"))
                 .join(assets, findings.c.asset_id == assets.c.id)
+                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
                 .where(assets.c.source_id == source_id)
                 .order_by(assets.c.locator, findings.c.structural_path, findings.c.entity)
             ).all()
@@ -819,10 +906,13 @@ class Store:
             ).scalar_one()
 
     def last_run_started_ms(self, source_id: str) -> int | None:
-        """Start time of the source's latest run attempt (any status)."""
+        """Start time of the source's latest full run attempt (any status). A
+        run of changed files only (CHANGES_STATUSES) is not one: it must not
+        push back the next full listing."""
         with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.max(runs.c.started_ms)).where(runs.c.source_id == source_id)
+                .where(runs.c.status.notin_(CHANGES_STATUSES))
             ).scalar_one()
 
     def asset_has_entity(self, asset_id: str, entity: str) -> bool:
@@ -836,7 +926,7 @@ class Store:
         with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.count()).select_from(alert_events)
-                .where(alert_events.c.status != "sent")
+                .where(alert_events.c.status.in_(("pending", "claimed")))
                 .where(alert_events.c.run_id.in_(
                     sa.select(runs.c.id).where(runs.c.source_id == source_id)
                 ))
@@ -845,6 +935,243 @@ class Store:
     def run(self, run_id: str):
         with self._read() as conn:
             return conn.execute(sa.select(runs).where(runs.c.id == run_id)).one()
+
+    # --- diff and suppressions ---------------------------------------------------
+
+    def source_id(self, name: str) -> str | None:
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(sources.c.id).where(sources.c.name == name)
+            ).scalar_one_or_none()
+
+    def latest_run(self, source_id: str, statuses: tuple[str, ...] | None = None):
+        """The source's newest run, optionally among the given statuses. A run
+        skipped because the source was locked is not a run of the source."""
+        query = (sa.select(runs).where(runs.c.source_id == source_id)
+                 .where(runs.c.status != "skipped_locked")
+                 .order_by(runs.c.started_ms.desc()).limit(1))
+        if statuses is not None:
+            query = query.where(runs.c.status.in_(statuses))
+        with self._read() as conn:
+            return conn.execute(query).first()
+
+    def runs_for_source(self, source_id: str, limit: int) -> list:
+        """The source's runs, newest first (every status, for `privacy-scan runs`)."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(runs).where(runs.c.source_id == source_id)
+                .order_by(runs.c.started_ms.desc()).limit(limit)
+            ).all()
+
+    def unlisted_asset_ids(self, source_id: str) -> set[str]:
+        """Assets the source did not list in its latest run that listed assets
+        (completed or partial). A failed run lists nothing, so an unreachable
+        source never makes its assets look gone."""
+        listing = ("completed", "partial")
+        seen = runs.alias("seen")
+        with self._read() as conn:
+            latest = conn.execute(
+                sa.select(sa.func.max(runs.c.started_ms))
+                .where(runs.c.source_id == source_id).where(runs.c.status.in_(listing))
+            ).scalar_one()
+            if latest is None:
+                return set()
+            return set(conn.execute(
+                sa.select(assets.c.id)
+                .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                .where(assets.c.source_id == source_id)
+                .where(seen.c.started_ms < latest)
+            ).scalars())
+
+    def new_findings(self, run_id: str) -> list:
+        """Findings first seen in a run and not suppressed, counted per asset,
+        entity and label: what a new_findings alert reports when it is sent."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(assets.c.id.label("asset_id"), assets.c.locator,
+                          findings.c.entity, findings.c.internal_label,
+                          sa.func.count().label("count"))
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .where(findings.c.first_seen_run_id == run_id)
+                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+                .group_by(assets.c.id, assets.c.locator, findings.c.entity,
+                          findings.c.internal_label)
+                .order_by(assets.c.locator, findings.c.entity, findings.c.internal_label)
+            ).all()
+
+    def findings_by_digest(self, entity: str, normalization_version: str,
+                           digests: dict[str, str]) -> list:
+        """Findings of scheduled sources whose value has one of these digests
+        (key id -> digest), for the data-subject lookup. Each row also carries
+        its asset's columns for diff.finding_status (id is the asset's)."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(
+                    assets.c.id, assets.c.coverage, assets.c.last_scanned_run_id,
+                    assets.c.locator, assets.c.source_id, sources.c.name.label("source"),
+                    findings.c.id.label("finding_id"), findings.c.structural_path,
+                    findings.c.last_seen_run_id, suppressions.c.actor.label("suppressed_by"))
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .join(sources, assets.c.source_id == sources.c.id)
+                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
+                .where(sources.c.kind != "upload")
+                .where(findings.c.entity == entity)
+                .where(findings.c.normalization_version == normalization_version)
+                .where(sa.or_(*[
+                    (findings.c.key_id == key_id) & (findings.c.value_digest == digest)
+                    for key_id, digest in digests.items()]))
+                .order_by(sources.c.name, assets.c.locator, findings.c.structural_path,
+                          findings.c.id)
+            ).all()
+
+    # --- custom data types ---------------------------------------------------------
+
+    MAX_CUSTOM_TYPES = 100
+
+    def create_custom_type(self, entity: str, name: str, description: str,
+                           definition: dict, actor: str) -> dict:
+        values = dict(id=str(uuid.uuid4()), entity=entity, name=name, description=description,
+                      definition=definition, created_by=actor, created_ms=self.clock())
+        try:
+            with self.engine.begin() as conn:
+                count = conn.execute(sa.select(sa.func.count()).select_from(custom_types)
+                                     ).scalar_one()
+                if count >= self.MAX_CUSTOM_TYPES:
+                    raise StoreError("custom_type_limit")
+                conn.execute(custom_types.insert().values(**values))
+        except sa.exc.IntegrityError:  # the unique entity
+            raise StoreError("custom_type_exists") from None
+        return values
+
+    def list_custom_types(self) -> list[dict]:
+        with self._read() as conn:
+            rows = conn.execute(sa.select(custom_types).order_by(custom_types.c.name)).all()
+        return [dict(row._mapping) for row in rows]
+
+    def delete_custom_type(self, custom_type_id: str) -> None:
+        with self.engine.begin() as conn:
+            removed = conn.execute(custom_types.delete()
+                                   .where(custom_types.c.id == custom_type_id)).rowcount
+        if not removed:
+            raise StoreError("custom_type_not_found")
+
+    # --- saved policies ------------------------------------------------------------
+
+    def create_policy(self, name: str, config: dict, actor: str) -> dict:
+        values = dict(id=str(uuid.uuid4()), name=name, config=config, created_by=actor,
+                      created_ms=self.clock())
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(policies.insert().values(**values))
+        except sa.exc.IntegrityError:  # the unique name
+            raise StoreError("policy_name_taken") from None
+        return values
+
+    def list_policies(self) -> list[dict]:
+        with self._read() as conn:
+            rows = conn.execute(sa.select(policies).order_by(policies.c.name)).all()
+        return [dict(row._mapping) for row in rows]
+
+    def delete_policy(self, policy_id: str) -> None:
+        with self.engine.begin() as conn:
+            removed = conn.execute(policies.delete().where(policies.c.id == policy_id)).rowcount
+        if not removed:
+            raise StoreError("policy_not_found")
+
+    # --- browser sessions ----------------------------------------------------------
+
+    def create_session(self, token_hash: str, actor: str, csrf: str, ttl_ms: int) -> int:
+        """Store a new session and drop expired ones. Returns when it expires."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            conn.execute(sessions.delete().where(sessions.c.expires_ms <= now))
+            conn.execute(sessions.insert().values(
+                token_hash=token_hash, actor=actor, csrf=csrf, created_ms=now,
+                expires_ms=now + ttl_ms))
+        return now + ttl_ms
+
+    def session(self, token_hash: str):
+        """The session, or None when there is none or it has expired."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(sessions).where(sessions.c.token_hash == token_hash)
+                .where(sessions.c.expires_ms > self.clock())
+            ).first()
+
+    def delete_session(self, token_hash: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(sessions.delete().where(sessions.c.token_hash == token_hash))
+
+    def record_lookup(self, actor: str, entity: str, matches: int) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(lookup_events.insert().values(
+                actor=actor, entity=entity, matches=matches, created_ms=self.clock()))
+
+    def lookup_history(self, limit: int) -> list:
+        """Lookups, newest first."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(lookup_events).order_by(lookup_events.c.id.desc()).limit(limit)
+            ).all()
+
+    def _suppressible(self, conn, finding_id: str) -> None:
+        """Only findings of scheduled sources: upload scans are reviewed through
+        their own decisions."""
+        found = conn.execute(
+            sa.select(findings.c.id)
+            .join(assets, findings.c.asset_id == assets.c.id)
+            .join(sources, assets.c.source_id == sources.c.id)
+            .where(findings.c.id == finding_id).where(sources.c.kind != "upload")
+        ).first()
+        if found is None:
+            raise StoreError("finding_not_found")
+
+    def suppress_finding(self, finding_id: str, reason: str, actor: str) -> dict:
+        """Mark a finding a false positive. Repeating it changes nothing: the
+        first reviewer, reason and time stay."""
+        with self.engine.begin() as conn:
+            self._suppressible(conn, finding_id)
+            row = conn.execute(
+                sa.select(suppressions).where(suppressions.c.finding_id == finding_id)
+            ).first()
+            if row is None:
+                values = dict(finding_id=finding_id, reason=reason, actor=actor,
+                              created_ms=self.clock())
+                conn.execute(suppressions.insert().values(**values))
+                conn.execute(suppression_events.insert().values(action="suppress", **values))
+                return values
+            return dict(row._mapping)
+
+    def lift_suppression(self, finding_id: str, actor: str) -> None:
+        with self.engine.begin() as conn:
+            removed = conn.execute(
+                suppressions.delete().where(suppressions.c.finding_id == finding_id)
+            ).rowcount
+            if not removed:
+                raise StoreError("suppression_not_found")
+            conn.execute(suppression_events.insert().values(
+                finding_id=finding_id, action="lift", reason=None, actor=actor,
+                created_ms=self.clock()))
+
+    def suppressions_for_source(self, source_id: str) -> list:
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(suppressions, findings.c.entity, findings.c.structural_path,
+                          findings.c.key_id, assets.c.locator)
+                .join(findings, suppressions.c.finding_id == findings.c.id)
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .where(assets.c.source_id == source_id)
+                .order_by(assets.c.locator, findings.c.structural_path, findings.c.entity,
+                          suppressions.c.finding_id)
+            ).all()
+
+    def suppression_history(self, finding_id: str) -> list:
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(suppression_events)
+                .where(suppression_events.c.finding_id == finding_id)
+                .order_by(suppression_events.c.id)
+            ).all()
 
     # --- alert outbox ------------------------------------------------------------
 
@@ -898,14 +1225,16 @@ class Store:
                                                 row.attempts))
         return claimed
 
-    def ack_event(self, event: ClaimedEvent) -> bool:
-        """Mark sent. Returns False if the claim expired and was taken over."""
+    def ack_event(self, event: ClaimedEvent, status: str = "sent") -> bool:
+        """Mark sent, or "suppressed" when every finding it reported was
+        suppressed before delivery. Returns False if the claim expired and was
+        taken over."""
         with self.engine.begin() as conn:
             return conn.execute(
                 alert_events.update()
                 .where(alert_events.c.id == event.id)
                 .where(alert_events.c.claim_token == event.token)
-                .values(status="sent", sent_ms=self.clock(), claim_token=None)
+                .values(status=status, sent_ms=self.clock(), claim_token=None)
             ).rowcount == 1
 
     def release_event(self, event: ClaimedEvent) -> bool:
@@ -1406,9 +1735,12 @@ class Store:
 
     # --- review decisions (design 3C, eng D22/D27) ----------------------------------
 
-    def requeue_scan(self, scan_id: str, config: dict, config_hash: str) -> None:
+    def requeue_scan(self, scan_id: str, config: dict, config_hash: str,
+                     only_not_scanned: bool = False) -> None:
         """Scan the same uploads again (e.g. with other settings). Every file is
-        queued; its decisions carry over to findings at the same position."""
+        queued; its decisions carry over to findings at the same position.
+        With only_not_scanned, just the files a stop left unscanned are queued
+        ("Scan the Other N Files"); the rest keep their results."""
         with self.engine.begin() as conn:
             updated = conn.execute(
                 scans.update().where(scans.c.id == scan_id)
@@ -1419,8 +1751,12 @@ class Store:
             ).rowcount
             if updated != 1:
                 raise StoreError("invalid_transition")
-            conn.execute(scan_files.update().where(scan_files.c.scan_id == scan_id).values(
-                stage="queued", error_code=None))
+            files = scan_files.update().where(scan_files.c.scan_id == scan_id)
+            if only_not_scanned:
+                files = files.where(scan_files.c.stage == "not_scanned")
+            queued = conn.execute(files.values(stage="queued", error_code=None)).rowcount
+            if only_not_scanned and not queued:
+                raise StoreError("nothing_to_scan")  # rolls the scan row back too
 
     def set_type_decision(self, scan_id: str, entity: str, decision: str, style: str | None,
                           reason: str | None, actor: str) -> None:
@@ -1513,14 +1849,23 @@ class Store:
         rules = {r.entity: r for r in conn.execute(
             sa.select(type_decisions).where(type_decisions.c.scan_id == scan_id)).all()}
         rows = conn.execute(
-            sa.select(occurrences)
+            sa.select(occurrences, findings.c.key_id, findings.c.value_digest)
             .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+            .join(findings, findings.c.id == occurrences.c.finding_id)
             .where(scan_files.c.scan_id == scan_id)
             .where(occurrences.c.run_id == scan_files.c.run_id)
             .order_by(scan_files.c.ordinal, occurrences.c.locus, occurrences.c.locus_start)
         ).all()
+        # Numbered labels (PRD X6): within a data type, each distinct value gets
+        # the next number in the order above, and keeps it wherever it appears
+        # in the scan. The value is known only by its fingerprint.
+        numbers: dict[tuple, int] = {}
+        per_entity: dict[str, int] = {}
         resolved = []
         for row in rows:
+            value = (row.entity, row.key_id, row.value_digest)
+            if value not in numbers:
+                per_entity[row.entity] = numbers[value] = per_entity.get(row.entity, 0) + 1
             if row.decision is not None:
                 item = (row.decision, row.decision_style, row.decision_reason, "occurrence")
             elif row.entity in rules:
@@ -1533,7 +1878,7 @@ class Store:
                              "entity": row.entity, "locus": row.locus,
                              "locus_start": row.locus_start, "locus_end": row.locus_end,
                              "decision": decision, "style": style, "reason": reason,
-                             "provenance": provenance})
+                             "provenance": provenance, "label_number": numbers[value]})
         return resolved
 
     # --- approvals and redaction runs (eng D17, D21, D26) ---------------------------
@@ -1604,7 +1949,7 @@ class Store:
         approval_id, run_id, now = str(uuid.uuid4()), str(uuid.uuid4()), self.clock()
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_state,
-                                          scans.c.current_run_id)
+                                          scans.c.current_run_id, scans.c.config)
                                 .where(scans.c.id == scan_id).with_for_update()).first()
             if scan is None:
                 raise StoreError("scan_not_found")
@@ -1623,7 +1968,8 @@ class Store:
             rows = [dict(approval_id=approval_id, occurrence_id=r["occurrence_id"],
                          decision=r["decision"],
                          style=None if r["decision"] == "keep" else (r["style"] or default_style),
-                         reason=r["reason"], provenance=r["provenance"])
+                         reason=r["reason"], provenance=r["provenance"],
+                         label_number=r["label_number"])
                     for r in resolved]
 
             old_runs = sa.select(redaction_runs.c.id).where(
@@ -1641,6 +1987,8 @@ class Store:
             conn.execute(approvals.insert().values(
                 id=approval_id, scan_id=scan_id, run_id=scan.current_run_id,
                 approved_by=approved_by, created_ms=now, removal_inventory=removal_inventory,
+                # Covered by the "config" hash: the options cannot differ from the preview's.
+                style_options=scan.config.get("style_options"),
                 **{f"{name}_hash": hashes[name]
                    for name in ("occurrences", "config", "style", "sources")}))
             if rows:
@@ -1699,7 +2047,8 @@ class Store:
             raise LeaseLost()
 
     def redaction_plan(self, run_id: str) -> list[dict]:
-        """Each file of the run with its source details and approved items."""
+        """Each file of the run with its source details and approved items; each
+        item carries the approval's style options."""
         with self._read() as conn:
             run = conn.execute(sa.select(redaction_runs).where(redaction_runs.c.id == run_id)
                                ).first()
@@ -1710,14 +2059,18 @@ class Store:
                 .order_by(scan_files.c.ordinal)).all()
             items = conn.execute(
                 sa.select(approval_items.c.decision, approval_items.c.style,
+                          approval_items.c.label_number,
                           approval_items.c.occurrence_id, occurrences.c.scan_file_id,
                           occurrences.c.locus, occurrences.c.locus_start,
                           occurrences.c.locus_end, occurrences.c.entity)
                 .join(occurrences, occurrences.c.id == approval_items.c.occurrence_id)
                 .where(approval_items.c.approval_id == run.approval_id)).all()
+            options = conn.execute(sa.select(approvals.c.style_options)
+                                   .where(approvals.c.id == run.approval_id)).scalar_one()
         by_file: dict[str, list[dict]] = {}
         for item in items:
-            by_file.setdefault(item.scan_file_id, []).append(dict(item._mapping))
+            by_file.setdefault(item.scan_file_id, []).append(
+                {**dict(item._mapping), "options": options})
         return [{**dict(f._mapping), "items": by_file.get(f.id, [])} for f in files]
 
     def redaction_heartbeat(self, run_id: str, generation: int) -> None:
@@ -1766,21 +2119,23 @@ class Store:
         return {**dict(run._mapping), "files": files}
 
     def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple]:
-        """Current findings grouped by (file, entity, approved decision), where
-        the decision is the given approval's item for that finding or None when
-        the approval doesn't cover it: (scan_file_id, entity, decision, count)."""
+        """Current findings grouped by (file, entity, approved decision and
+        style), where the decision is the given approval's item for that finding
+        or None when the approval doesn't cover it:
+        (scan_file_id, entity, decision, style, count)."""
         item = (approval_items.c.occurrence_id == occurrences.c.id) & (
             approval_items.c.approval_id == approval_id)
         with self._read() as conn:
             return [tuple(r) for r in conn.execute(
                 sa.select(occurrences.c.scan_file_id, occurrences.c.entity,
-                          approval_items.c.decision, sa.func.count())
+                          approval_items.c.decision, approval_items.c.style,
+                          sa.func.count())
                 .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
                 .outerjoin(approval_items, item)
                 .where(scan_files.c.scan_id == scan_id)
                 .where(occurrences.c.run_id == scan_files.c.run_id)
                 .group_by(occurrences.c.scan_file_id, occurrences.c.entity,
-                          approval_items.c.decision)).all()]
+                          approval_items.c.decision, approval_items.c.style)).all()]
 
     def latest_redaction(self, scan_id: str) -> dict | None:
         """The scan's latest completed run, its approval, and per-file results

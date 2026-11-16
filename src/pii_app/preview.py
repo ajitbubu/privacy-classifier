@@ -38,9 +38,18 @@ from .extract import (
     table_segments,
 )
 from .isolation import run_isolated, set_memory_limit
-from .redact import PARTIAL_MIN, STYLES, _canonical_text_locus, _row_cells, mask, partly_redacted
+from .redact import (
+    PARTIAL_MIN,
+    STYLES,
+    StyleOptions,
+    _canonical_text_locus,
+    _row_cells,
+    mask,
+    partly_redacted,
+    style_options,
+)
 from .schema import ScanError
-from .storage import EncryptedStorage, StorageError
+from .storage import EncryptedStorage, ObjectAccess, StorageError
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -256,16 +265,17 @@ def csv_row_text(reader, index: dict, number: int) -> str | None:
     return None
 
 
-def _preview_child(conn, storage: EncryptedStorage, storage_key: str, extension: str,
-                   kind: str | None, memory_mb: int) -> None:
-    """Child process: the untrusted part of a preview. kind None: the source map
+def _preview_child(conn, source: ObjectAccess, extension: str, kind: str | None,
+                   memory_mb: int) -> None:
+    """Child process: the untrusted part of a preview, with access to this one
+    object only (not the storage master key). kind None: the source map
     of a whole file (source_texts); "text"/"log"/"csv": a large file's index."""
     set_memory_limit(memory_mb)
     try:
         if kind is None:
-            conn.send(("ok", source_texts(storage.read_all(storage_key), extension)))
+            conn.send(("ok", source_texts(source.read_all(), extension)))
         else:
-            with storage.open_reader(storage_key) as reader:
+            with source.open_reader() as reader:
                 conn.send(("ok", (csv_index if kind == "csv" else text_index)(reader)))
     except (StorageError, ScanError):
         conn.send(("failed", "source_unavailable"))
@@ -294,10 +304,13 @@ def _parsed(storage: EncryptedStorage, file: dict, kind: str | None,
         if key in _cache:
             _cache.move_to_end(key)
             return True, _cache[key]
-    status, payload = run_isolated(
-        multiprocessing.get_context("spawn"), PREVIEW_CHILD,
-        (storage, file["storage_key"], file["extension"], kind, limits.memory_mb),
-        limits.timeout_s, PREVIEW_POLL_SECONDS)
+    try:
+        status, payload = run_isolated(
+            multiprocessing.get_context("spawn"), PREVIEW_CHILD,
+            (storage.access(file["storage_key"]), file["extension"], kind, limits.memory_mb),
+            limits.timeout_s, PREVIEW_POLL_SECONDS)
+    except StorageError as exc:
+        status, payload = "failed", exc.code
     if status != "ok":
         log.info("preview source failed", extra={"code": str(payload)})
         return False, None
@@ -358,7 +371,8 @@ def _sources(storage: EncryptedStorage, scan: dict, files: dict, rows: list,
     return sources
 
 
-def _rows(rows: list, sources: dict, files: dict, partly: set, style: str) -> list[dict]:
+def _rows(rows: list, sources: dict, files: dict, partly: set, style: str,
+          options: StyleOptions) -> list[dict]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
@@ -375,7 +389,7 @@ def _rows(rows: list, sources: dict, files: dict, partly: set, style: str) -> li
             else:
                 masked = preview_mask(value, r["entity"])
                 if effective is not None:
-                    after = mask(value, r["entity"], effective)
+                    after = mask(value, r["entity"], effective, options, r["label_number"])
                 del value
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
@@ -401,7 +415,8 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     rows = resolved[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     with ExitStack() as stack:
         sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
-        out_rows = _rows(rows, sources, files, partly, style)
+        out_rows = _rows(rows, sources, files, partly, style,
+                         style_options(scan["config"].get("style_options")))
 
     types: dict[str, dict] = {}
     for r in resolved:

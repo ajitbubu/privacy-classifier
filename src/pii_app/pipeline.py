@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Callable
 from uuid import uuid4
 
@@ -62,6 +63,20 @@ class Pipeline:
             # Record which checkpoint produced the findings; make a missing pin visible.
             name = getattr(model_detector, "name", None)
             self.model_reference = f"{name}@{model_revision or 'unpinned'}"
+
+    def with_broad_rules(self) -> "Pipeline":
+        """This pipeline at the Broad level (see RuleDetector.broad), for one scan."""
+        scoped = copy.copy(self)
+        scoped.detectors = [RuleDetector(broad=True) if isinstance(d, RuleDetector) else d
+                            for d in self.detectors]
+        return scoped
+
+    def with_detectors(self, extra: list[Detector]) -> "Pipeline":
+        """This pipeline with more detectors, for one scan (its custom data
+        types). The model and the other detectors are shared, not loaded again."""
+        scoped = copy.copy(self)
+        scoped.detectors = [*self.detectors, *extra]
+        return scoped
 
     def scan(
         self,
@@ -151,6 +166,30 @@ class Pipeline:
                         raise ScanError("finding_limit_exceeded")
 
         return findings
+
+    def scan_document_split(
+        self,
+        document: Document,
+        fingerprinter: Fingerprinter | None = None,
+    ) -> list[StoredFinding]:
+        """scan_document for results that are stored, not returned in one
+        response (worker, scheduled runs, the re-scan of a redacted copy). A
+        document with more findings than MAX_FINDINGS_PER_DOCUMENT, such as a
+        CSV with a value in every short row, is scanned in halves by segment
+        instead of failing. Nothing is dropped: one segment over the limit
+        still fails explicitly."""
+        try:
+            return self.scan_document(document, fingerprinter)
+        except ScanError as exc:
+            if exc.code != "finding_limit_exceeded" or len(document.segments) < 2:
+                raise
+        middle = len(document.segments) // 2
+        return [
+            item
+            for part in (document.segments[:middle], document.segments[middle:])
+            for item in self.scan_document_split(
+                document.model_copy(update={"segments": part}), fingerprinter)
+        ]
 
     def _result(self, document: Document, findings: list[Finding]) -> ScanResult:
         notes = [

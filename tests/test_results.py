@@ -35,6 +35,7 @@ def test_before_approval_everything_awaits(env):  # noqa: F811
     assert summary["run"] is None
     assert summary["coverage"] == {"scanned": 2, "partial": 0, "not_scanned": 0, "failed": 0}
     assert [f["outcome"] for f in summary["files"]] == ["awaiting", "awaiting"]
+    assert summary["redaction_log"] == []  # nothing is decided yet
 
 
 def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
@@ -55,6 +56,18 @@ def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
     assert summary["run"]["files_done"] == summary["run"]["files_total"] == 2
     assert summary["run"]["approved_by"] == "alex"
 
+    # "What Was Redacted": per file and data type, with the style or the reason code.
+    first, second = (f["file_id"] for f in summary["files"])
+    assert summary["redaction_log"] == [
+        {"file_id": first, "entity": "EMAIL", "result": "redacted", "style": "label",
+         "reason": None, "count": 1},
+        {"file_id": first, "entity": "PHONE", "result": "not_redacted", "style": None,
+         "reason": "kept_by_reviewer", "count": 1},
+        {"file_id": second, "entity": "EMAIL", "result": "redacted", "style": "label",
+         "reason": None, "count": 1},
+    ]
+    assert "Helpline" not in str(summary)  # the reviewer's Keep reason is not in the log
+
 
 def test_a_file_that_cannot_be_redacted_counts_as_not_redacted_with_its_reason(env):  # noqa: F811
     store, storage = env
@@ -64,6 +77,9 @@ def test_a_file_that_cannot_be_redacted_counts_as_not_redacted_with_its_reason(e
     assert summary["totals"]["not_redacted"] == 1
     assert summary["not_redacted_reasons"] == [{"reason": "format_not_supported", "count": 1}]
     assert summary["files"][0]["outcome"] == "not_redacted"
+    [entry] = summary["redaction_log"]
+    assert (entry["result"], entry["style"], entry["reason"]) == (
+        "not_redacted", None, "format_not_supported")
 
 
 def test_findings_from_a_rescan_after_approval_await_review(env):  # noqa: F811

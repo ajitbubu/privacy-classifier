@@ -84,6 +84,10 @@ class Job(_Strict):
     alerts: list[WebhookAlert] = Field(default_factory=list)
     full_rescan_every: int = Field(default=7, ge=1)
     interval_minutes: int | None = Field(default=None, ge=1, le=10080)  # for `serve`
+    # `serve` also reads files as they change (plan C2); needs the "watch" extra.
+    # The full run every interval_minutes stays: change events can be lost, and
+    # network shares often deliver none.
+    watch: bool = False
     schedule_hint: str | None = None
     retention_rules_ref: str | None = None
 
@@ -194,7 +198,12 @@ def run_job(
     settings: Settings,
     config: RunnerConfig,
     connector=None,
+    only: set[str] | None = None,
 ) -> RunOutcome:
+    """One run of a job. With `only` (source-relative paths from a change
+    watch), a changes run: just those files are read. It lists nothing else,
+    so no other asset is touched or taken to be gone, and it ends as "changes"
+    or "changes_partial" (store.CHANGES_STATUSES), never as a full run."""
     connector = connector or build_connector(job)
     sinks = [WebhookSink.from_secret_file(alert.url_secret) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
@@ -213,7 +222,8 @@ def run_job(
         "scan_config_hash": config_hash,
     }
     completed_before = store.count_runs(source_id, ("completed", "partial"))
-    full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
+    full_rescan = (only is None
+                   and completed_before % job.full_rescan_every == job.full_rescan_every - 1)
 
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
@@ -234,7 +244,8 @@ def run_job(
 
     try:
         try:
-            refs = list(connector.list_assets())
+            refs = (list(connector.list_assets()) if only is None
+                    else connector.refs_for(sorted(only)))
         except SourceError as exc:
             store.finish_run(lease, "failed", {"error": exc.code}, error_code=exc.code,
                              events=[("run_failed", {"run_id": run_id, "error": exc.code})]
@@ -267,7 +278,11 @@ def run_job(
             "connector": getattr(connector, "stats", {}),
             "full_rescan": full_rescan,
         }
-        status = "partial" if failures else "completed"
+        if only is None:
+            status = "partial" if failures else "completed"
+        else:
+            status = "changes_partial" if failures else "changes"
+            summary["changed_paths"] = len(only)
         events = []
         if sinks and new_by_entity:
             payload = {
@@ -298,7 +313,7 @@ def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary)
     delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
     pending = store.pending_event_count(source_id) if sinks else 0
     summary = {**summary, "alerts": {**delivery, "pending": pending}}
-    if status in ("partial", "failed"):
+    if status in ("partial", "failed", "changes_partial"):
         code = EXIT_PARTIAL
     elif pending:
         code = EXIT_ALERTS_PENDING
@@ -333,7 +348,7 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
             data, ref.filename, ocr=settings.ocr, force_pdf_ocr=settings.force_pdf_ocr,
             ocr_lang=settings.ocr_lang, ocr_engine=pipeline.ocr_engine,
         ):
-            stored.extend(pipeline.scan_document(document, keyring.fingerprint))
+            stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:
         code = safe_code(exc.code)
         store.record_asset(lease, AssetRecord(

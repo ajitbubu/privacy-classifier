@@ -15,6 +15,10 @@ counter stops reordering; the last-chunk flag stops truncation (dropping the
 final chunk leaves a chunk that was sealed with last = 0). Every object has
 exactly one last chunk, so an empty upload is one empty sealed chunk.
 
+A process that parses an untrusted file (a parser child) never gets the master
+key: it gets an ObjectAccess, which holds one object's subkey and path, so it
+can read (or write) that object and decrypt nothing else.
+
 Errors are codes, never paths or names (CLAUDE.md: never log filenames).
 """
 
@@ -27,7 +31,7 @@ import shutil
 import stat
 import uuid
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
@@ -82,6 +86,29 @@ def load_key(path: str | None) -> bytes:
     return key
 
 
+@dataclass(frozen=True)
+class ObjectAccess:
+    """Access to one object without the master key: what a parser child is
+    given. From EncryptedStorage.access (an existing object: read only) or
+    new_access (an object still to be written: write once, then read)."""
+    path: Path
+    storage_key: str
+    subkey: bytes = field(repr=False)
+    salt: bytes | None = field(default=None, repr=False)  # only for a new object
+
+    def open_reader(self) -> "DecryptingReader":
+        return DecryptingReader(self.path, self.subkey)
+
+    def read_all(self) -> bytes:
+        with self.open_reader() as reader:
+            return reader.read()
+
+    def writer(self) -> "ObjectWriter":
+        if self.salt is None:
+            raise StorageError("storage_object_read_only")
+        return ObjectWriter(self)
+
+
 def _nonce(prefix: bytes, index: int, last: bool) -> bytes:
     if index > MAX_CHUNKS:
         raise StorageError("storage_object_too_large")
@@ -102,10 +129,36 @@ class EncryptedStorage:
 
     # --- keys and paths --------------------------------------------------------
 
-    def _subkey(self, salt: bytes, storage_key: str) -> AESGCM:
+    def _derive(self, salt: bytes, storage_key: str) -> bytes:
         hkdf = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt,
                     info=b"pii-storage-v1|" + storage_key.encode("ascii"))
-        return AESGCM(hkdf.derive(self._key))
+        return hkdf.derive(self._key)
+
+    def _subkey(self, salt: bytes, storage_key: str) -> AESGCM:
+        return AESGCM(self._derive(salt, storage_key))
+
+    def access(self, storage_key: str) -> ObjectAccess:
+        """Read access to one existing object, safe to hand to a parser child."""
+        path = self._path(storage_key)
+        try:
+            with open(path, "rb") as handle:
+                header = handle.read(HEADER_BYTES)
+        except FileNotFoundError:
+            raise StorageError("storage_object_missing") from None
+        if len(header) != HEADER_BYTES or not header.startswith(MAGIC):
+            raise StorageError("storage_object_corrupt")
+        salt = header[len(MAGIC):len(MAGIC) + SALT_BYTES]
+        return ObjectAccess(path, storage_key, self._derive(salt, storage_key))
+
+    def new_access(self, scan_id: str) -> ObjectAccess:
+        """Access to a new object of a scan: its key is chosen here, so the
+        caller knows what to delete if the writer fails."""
+        directory = self._scan_dir(scan_id)
+        directory.mkdir(mode=0o700, exist_ok=True)
+        storage_key = f"{scan_id}/{uuid.uuid4()}"
+        salt = secrets.token_bytes(SALT_BYTES)
+        return ObjectAccess(self._path(storage_key), storage_key,
+                            self._derive(salt, storage_key), salt)
 
     def _scan_dir(self, scan_id: str) -> Path:
         if not _ID.match(scan_id):
@@ -121,9 +174,7 @@ class EncryptedStorage:
     # --- write -----------------------------------------------------------------
 
     def writer(self, scan_id: str) -> "ObjectWriter":
-        directory = self._scan_dir(scan_id)
-        directory.mkdir(mode=0o700, exist_ok=True)
-        return ObjectWriter(self, f"{scan_id}/{uuid.uuid4()}")
+        return self.new_access(scan_id).writer()
 
     # --- read ------------------------------------------------------------------
 
@@ -170,7 +221,7 @@ class EncryptedStorage:
         decrypts only the chunks it touches, so parsers that need random access
         (ZIP-based XLSX/DOCX, PDF) work on large objects without the whole
         plaintext in memory or on disk."""
-        return DecryptingReader(self, storage_key)
+        return self.access(storage_key).open_reader()
 
     # --- delete ----------------------------------------------------------------
 
@@ -193,14 +244,13 @@ class ObjectWriter:
     the object appears under its final name only after a clean exit, and a
     failed write leaves nothing behind."""
 
-    def __init__(self, storage: EncryptedStorage, storage_key: str):
-        self.storage_key = storage_key
-        self._final = storage._path(storage_key)
+    def __init__(self, access: ObjectAccess):
+        self.storage_key = access.storage_key
+        self._final = access.path
         self._tmp = self._final.with_name(f".{self._final.name}.part")
-        salt = secrets.token_bytes(SALT_BYTES)
         self._prefix = secrets.token_bytes(PREFIX_BYTES)
-        self._header = MAGIC + salt + self._prefix
-        self._aead = storage._subkey(salt, storage_key)
+        self._header = MAGIC + access.salt + self._prefix
+        self._aead = AESGCM(access.subkey)
         self._buffer = bytearray()
         self._index = 0
         self._size = 0
@@ -254,9 +304,8 @@ class DecryptingReader(io.RawIOBase):
     a tampered, reordered or truncated object raises storage_object_corrupt on
     the first read that touches the damage."""
 
-    def __init__(self, storage: EncryptedStorage, storage_key: str):
+    def __init__(self, path: Path, subkey: bytes):
         super().__init__()
-        path = storage._path(storage_key)
         try:
             self._file = open(path, "rb")  # noqa: SIM115 - closed by close()
         except FileNotFoundError:
@@ -267,7 +316,9 @@ class DecryptingReader(io.RawIOBase):
             raise StorageError("storage_object_corrupt")
         self._header = header
         self._prefix = header[len(MAGIC) + SALT_BYTES:]
-        self._aead = storage._subkey(header[len(MAGIC):len(MAGIC) + SALT_BYTES], storage_key)
+        # A subkey derived for another header (the file was replaced since) fails
+        # the first chunk's authentication: storage_object_corrupt.
+        self._aead = AESGCM(subkey)
         sealed = os.fstat(self._file.fileno()).st_size - HEADER_BYTES
         step = CHUNK_BYTES + TAG_BYTES
         self._chunks = max(1, -(-sealed // step))

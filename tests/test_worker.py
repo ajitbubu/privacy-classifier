@@ -553,3 +553,92 @@ def test_the_lease_is_refreshed_before_each_document_is_detected(env, monkeypatc
     detects = [i for i, e in enumerate(events) if e == "detect"]
     assert len(detects) == 3
     assert all(events[i - 1] == "refresh" for i in detects)
+
+
+# "Scan the Other N Files" (TODOS.md, open product question from the UI build):
+# after a stop, only the files left unscanned are scanned; the rest keep their results.
+def slow_log_child(conn, source, extension, settings, memory_mb):
+    from pii_app import worker
+
+    if extension == ".log":
+        time.sleep(60)
+    worker._extract_child(conn, source, extension, settings, memory_mb)
+
+
+def test_rescan_of_only_the_files_a_stop_left_unscanned(env):
+    store, storage = env
+    scan_id = store.create_draft_scan("Q3 records", "alex", retention_days=7)
+    for index, extension in enumerate((".txt", ".log")):
+        with storage.writer(scan_id) as writer:
+            writer.write(EMAIL_TEXT)
+        store.add_scan_file(scan_id, UploadedFile(
+            display_name=f"file-{index}{extension}", extension=extension,
+            size_bytes=writer.result.size_bytes, content_sha256=writer.result.sha256,
+            storage_key=writer.result.storage_key))
+    store.queue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    timer = _control_soon(store, scan_id, "stop")
+    make_worker(store, storage, child_target=slow_log_child).run_once()
+    timer.join()
+    done, left = store.list_scan_files(scan_id)
+    assert (done["stage"], left["stage"]) == ("done", "not_scanned")
+
+    store.requeue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg", only_not_scanned=True)
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "queued"]
+    make_worker(store, storage).run_once()
+
+    assert store.get_scan(scan_id)["state"] == "completed"
+    kept, scanned = store.list_scan_files(scan_id)
+    assert kept["run_id"] == done["run_id"]  # not scanned again
+    assert (scanned["stage"], scanned["coverage"], scanned["findings_count"]) == (
+        "done", "scanned", done["findings_count"])
+    assert scanned["run_id"] != done["run_id"]
+
+    with pytest.raises(StoreError) as error:  # nothing is left unscanned now
+        store.requeue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg", only_not_scanned=True)
+    assert error.value.code == "nothing_to_scan"
+    assert store.get_scan(scan_id)["state"] == "completed"  # and the scan is untouched
+
+
+# TODOS.md (from /review of PR #1): a CSV with a value in every short row has
+# more findings than one document may hold, and failed as finding_limit_exceeded.
+def test_dense_csv_over_the_finding_limit_is_scanned_not_failed(env):
+    from pii_app.pipeline import MAX_FINDINGS_PER_DOCUMENT
+
+    rows = MAX_FINDINGS_PER_DOCUMENT + 500
+    data = ("email\n" + "".join(f"user{n}@example.com\n" for n in range(rows))).encode()
+    store, storage = env
+    scan_id = make_scan(store, storage, [data], extension=".csv")
+    make_worker(store, storage).run_once()
+    [file] = store.list_scan_files(scan_id)
+    assert (file["stage"], file["coverage"], file["error_code"]) == ("done", "scanned", None)
+    assert file["findings_count"] == rows
+
+
+# TODOS.md (from /review of PR #1): the extraction child must not hold the
+# storage master key (bytes(range(32)) in this fixture).
+def keyless_child(conn, source, extension, settings, memory_mb):
+    import pickle
+
+    from pii_app import worker
+
+    if bytes(range(32)) in pickle.dumps(source):
+        os._exit(3)  # reported as extraction_crashed
+    worker._extract_child(conn, source, extension, settings, memory_mb)
+
+
+def test_extraction_child_is_not_given_the_master_key(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    make_worker(store, storage, child_target=keyless_child).run_once()
+    [file] = store.list_scan_files(scan_id)
+    assert (file["stage"], file["error_code"], file["findings_count"]) == ("done", None, 1)
+
+
+def test_missing_original_fails_the_file_with_its_code(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    storage.delete(store.list_scan_files(scan_id)[0]["storage_key"])
+    make_worker(store, storage).run_once()
+    first, second = store.list_scan_files(scan_id)
+    assert (first["stage"], first["error_code"]) == ("failed", "storage_object_missing")
+    assert second["stage"] == "done"  # the scan goes on

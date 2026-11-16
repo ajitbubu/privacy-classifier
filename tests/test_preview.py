@@ -410,3 +410,125 @@ def test_clearing_a_type_rule_over_http_records_the_person(client):
                                       store_mod.decision_events.c.actor)
                             .order_by(store_mod.decision_events.c.id)).all()
     assert [tuple(r) for r in rows] == [("set", "alex"), ("cleared", "alex")]
+
+
+# --- style options (PRD X3, X5, X7; TODOS.md open product question) -------------------
+
+
+def start_with(client, body, files=(("notes.txt", TXT),)):
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=NAMED).json()["id"]
+    for name, data in files:
+        assert upload(client, scan_id, name, data).status_code == 201
+    response = client.post(f"/v1/upload-scans/{scan_id}/start", json=body, headers=NAMED)
+    return scan_id, response
+
+
+def redacted_text(client, scan_id, style):
+    seen = preview(client, scan_id, style=style)
+    approved = client.post(f"/v1/upload-scans/{scan_id}/approve",
+                           json={"style": style, "hashes": seen["hashes"], "confirm": True},
+                           headers=NAMED)
+    assert approved.status_code == 202
+    api.app.state.uploads.redactions.run_once()
+    [file] = client.get(f"/v1/upload-scans/{scan_id}/redactions", headers=NAMED).json()["files"]
+    assert file["status"] == "verified"
+    return seen, client.get(f"/v1/upload-scans/{scan_id}/redactions/files/{file['scan_file_id']}",
+                            headers=NAMED).content.decode()
+
+
+def test_style_options_reach_the_preview_and_the_redacted_copy(client):
+    options = {"asterisk_char": "#", "asterisk_fixed": True}
+    scan_id, started = start_with(client, {"pack": "GDPR", "style": "asterisks",
+                                          "style_options": options})
+    assert started.status_code == 200
+    assert started.json()["config"]["style_options"] == {
+        "asterisk_char": "#", "asterisk_fixed": True, "label_brackets": "square",
+        "label_case": "upper", "partial_keep": 4, "partial_side": "end", "label_text": {},
+        "label_numbered": False}
+    run_worker()
+
+    seen, body = redacted_text(client, scan_id, "asterisks")
+    assert {row["after"] for row in seen["rows"]} == {"#####"}  # what the reviewer approves
+    # is what is written (rules-only mode does not detect the name)
+    assert body == "Name: Alex Morgan\nEmail: #####\nPhone: #####\n"
+    with api.app.state.uploads.store.engine.connect() as conn:  # and kept with the approval
+        [stored] = conn.execute(sa.text("SELECT style_options FROM approvals")).scalars().all()
+    assert json.loads(stored)["asterisk_char"] == "#"
+
+
+def test_label_and_partial_options_in_the_redacted_copy(client):
+    scan_id, _ = start_with(client, {"pack": "GDPR", "style": "label", "style_options": {
+        "label_brackets": "curly", "label_case": "title", "partial_keep": 2, "partial_side": "start"}})
+    run_worker()
+    client.put(f"/v1/upload-scans/{scan_id}/decisions/types/PHONE",
+               json={"decision": "redact", "style": "partial"}, headers=NAMED)
+    _seen, body = redacted_text(client, scan_id, "label")
+    # Partial keeps the first 2 letters/digits ("91"); the "+" and spaces keep the shape.
+    assert body == "Name: Alex Morgan\nEmail: {{Email Address}}\nPhone: +91 ***** *****\n"
+
+
+def test_label_text_reaches_the_preview_and_the_redacted_copy(client):
+    """PRD X4: the label written for a data type can be set, e.g. [WORK EMAIL]."""
+    scan_id, started = start_with(client, {"pack": "GDPR", "style": "label", "style_options": {
+        "label_text": {"EMAIL": "WORK EMAIL", "PHONE": "TEL"}}})
+    assert started.status_code == 200
+    run_worker()
+    seen, body = redacted_text(client, scan_id, "label")
+    assert {row["after"] for row in seen["rows"]} == {"[WORK EMAIL]", "[TEL]"}
+    assert body == "Name: Alex Morgan\nEmail: [WORK EMAIL]\nPhone: [TEL]\n"
+
+
+def test_numbered_labels_give_one_value_one_number_across_the_scan(client):
+    """PRD X6: the same value gets the same number everywhere in the scan."""
+    first = b"From: alex.morgan@example.com\nCc: sam.lee@example.org\nBcc: Alex.Morgan@Example.com\n"
+    second = b"Reply to sam.lee@example.org or kim.rao@example.net. Call +91 98765 43210.\n"
+    scan_id, started = start_with(
+        client, {"pack": "GDPR", "style": "label", "style_options": {"label_numbered": True}},
+        files=(("a.txt", first), ("b.txt", second)))
+    assert started.status_code == 200
+    run_worker()
+
+    seen = preview(client, scan_id, style="label")
+    afters = [row["after"] for row in seen["rows"]]
+    assert afters.count("[EMAIL ADDRESS 1]") == 2  # alex, in two spellings
+    assert afters.count("[EMAIL ADDRESS 2]") == 2  # sam, in both files
+    assert afters.count("[EMAIL ADDRESS 3]") == 1 and afters.count("[PHONE NUMBER 1]") == 1
+
+    client.post(f"/v1/upload-scans/{scan_id}/approve",
+                json={"style": "label", "hashes": seen["hashes"], "confirm": True}, headers=NAMED)
+    api.app.state.uploads.redactions.run_once()
+    files = client.get(f"/v1/upload-scans/{scan_id}/redactions", headers=NAMED).json()["files"]
+    assert [f["status"] for f in files] == ["verified", "verified"]
+    texts = [client.get(f"/v1/upload-scans/{scan_id}/redactions/files/{f['scan_file_id']}",
+                        headers=NAMED).content.decode() for f in files]
+    assert texts == [
+        "From: [EMAIL ADDRESS 1]\nCc: [EMAIL ADDRESS 2]\nBcc: [EMAIL ADDRESS 1]\n",
+        "Reply to [EMAIL ADDRESS 2] or [EMAIL ADDRESS 3]. Call [PHONE NUMBER 1].\n"]
+
+
+def test_labels_are_not_numbered_unless_asked(client):
+    scan_id, _ = start_with(client, {"pack": "GDPR", "style": "label"})
+    run_worker()
+    _seen, body = redacted_text(client, scan_id, "label")
+    assert body == "Name: Alex Morgan\nEmail: [EMAIL ADDRESS]\nPhone: [PHONE NUMBER]\n"
+
+
+def test_scans_without_options_use_the_defaults(client):
+    scan_id, started = start_with(client, {"pack": "GDPR", "style": "label"})
+    assert started.json()["config"]["style_options"]["asterisk_char"] == "*"
+    run_worker()
+    _seen, body = redacted_text(client, scan_id, "label")
+    assert "[EMAIL ADDRESS]" in body
+
+
+@pytest.mark.parametrize("options", [
+    {"asterisk_char": "?"}, {"label_brackets": "round"}, {"partial_keep": 0},
+    {"partial_keep": 9}, {"partial_side": "middle"}, {"number_each_value": True},
+    {"label_text": {"EMAIL": "<b>"}}, {"label_text": {"NOT_A_TYPE": "X"}},
+    {"label_text": {"EMAIL": ""}},
+])
+def test_unknown_style_options_are_refused_at_start(client, options):
+    scan_id, started = start_with(client, {"pack": "GDPR", "style": "label",
+                                          "style_options": options})
+    assert started.status_code == 422
+    assert client.get(f"/v1/upload-scans/{scan_id}", headers=NAMED).json()["state"] == "draft"

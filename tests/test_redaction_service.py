@@ -410,15 +410,53 @@ def test_large_csv_redaction_matches_the_in_memory_writer(env, monkeypatch):  # 
     assert b"@example.com" not in next(iter(large.values()))
 
 
+def keyless_large_child(conn, source, extension, spans, memory_mb):
+    """The real large writer, refusing to run if it was handed the master key."""
+    import os
+    import pickle
+
+    from pii_app import redaction_service
+
+    if bytes(range(32)) in pickle.dumps(source):
+        os._exit(3)
+    redaction_service._redact_large_child(conn, source, extension, spans, memory_mb)
+
+
+def keyless_verify_child(conn, source, extension, memory_mb):
+    import os
+    import pickle
+
+    from pii_app import redaction_service
+
+    if bytes(range(32)) in pickle.dumps(source):
+        os._exit(3)
+    redaction_service._verify_child(conn, source, extension, memory_mb)
+
+
+# TODOS.md (from /review of PR #1): redaction children must not hold the master key.
+def test_redaction_children_are_not_given_the_master_key(env, monkeypatch):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    svc = RedactionService(store, storage, Pipeline(), large_child_target=keyless_large_child,
+                           verify_child_target=keyless_verify_child, poll_seconds=0.05)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    [file] = svc.outputs(scan_id)["files"]
+    assert (file["status"], file["reason_code"]) == ("verified", None)
+    assert b"@example.com" not in storage.read_all(file["output_key"])
+
+
 def large_child_leaving_a_value(conn, source, extension, spans, memory_mb):
     """Writes an output that still holds an email where it claims position 0-23
     is masked, and reports that same extraction. The parent re-extracts the
     stored bytes itself and refuses."""
-    storage, _key, scan_id = source
-    with storage.writer(scan_id) as out:
+    _original, output = source
+    with output.writer() as out:
         out.write(b"alex.morgan@example.com\n")
-    conn.send(("batch", {"output_key": out.result.storage_key,
-                         "placed": [("text", 0, 23, "label")]}))
+    conn.send(("batch", {"placed": [("text", 0, 23, "label")]}))
     conn.send(("batch", {"documents": [{"segments": [{
         "id": "s1", "text": "alex.morgan@example.com", "method": "utf8",
         "anchor": {"path": "text"}}], "warnings": [], "skipped": []}]}))
@@ -426,10 +464,10 @@ def large_child_leaving_a_value(conn, source, extension, spans, memory_mb):
 
 
 def large_child_failing_after_output(conn, source, extension, spans, memory_mb):
-    storage, _key, scan_id = source
-    with storage.writer(scan_id) as out:
+    _original, output = source
+    with output.writer() as out:
         out.write(b"x")
-    conn.send(("batch", {"output_key": out.result.storage_key, "placed": []}))
+    conn.send(("batch", {"placed": []}))
     conn.send(("failed", "verification_failed"))
 
 
@@ -549,11 +587,10 @@ def small_child_reporting_a_clean_copy(conn, data, extension, spans, memory_mb):
 def large_child_reporting_a_clean_copy(conn, source, extension, spans, memory_mb):
     """Large-path twin: writes an output that still holds the email, reports a
     clean extraction of it."""
-    storage, _key, scan_id = source
-    with storage.writer(scan_id) as out:
+    _original, output = source
+    with output.writer() as out:
         out.write(b"call alex.morgan@example.com today\n")
-    conn.send(("batch", {"output_key": out.result.storage_key,
-                         "placed": [("text", 5, 28, "label")]}))
+    conn.send(("batch", {"placed": [("text", 5, 28, "label")]}))
     conn.send(("batch", {"documents": [{"segments": [{
         "id": "s1", "text": "clean", "method": "utf8", "anchor": {"path": "text"}}],
         "warnings": [], "skipped": []}]}))

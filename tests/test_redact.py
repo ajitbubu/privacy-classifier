@@ -222,8 +222,8 @@ def test_json_refuses_positions_it_cannot_map():
 
 
 def test_registry_lists_wave_two_types():
-    assert redactable_extensions() == [".csv", ".docx", ".eml", ".json", ".log", ".txt", ".xlsx",
-                                       ".xml"]
+    assert redactable_extensions() == [".csv", ".docx", ".eml", ".jpeg", ".jpg", ".json", ".log",
+                                       ".pdf", ".png", ".tif", ".tiff", ".txt", ".xlsx", ".xml"]
 
 
 XML_DOC = (b'<?xml version="1.0" encoding="UTF-8"?>\n'
@@ -777,3 +777,219 @@ def test_streamed_csv_refusals_and_checks():
     assert b"sam@example.com" not in out.getvalue()
     with pytest.raises(RedactionError):
         verify_csv_stream(io.BytesIO(data), placed)  # the original isn't the masked copy
+
+
+# TODOS.md (from /review of PR #1): a detected value in an XLSX header cell was
+# refused (verification_failed), because every data row's segment carries the
+# header as its "Header: value" label and so changes when the header is masked.
+def _header_book() -> bytes:
+    import io as _io
+
+    import openpyxl
+
+    book = openpyxl.Workbook()
+    sheet = book.active
+    sheet.append(["Name", f"Contact {EMAIL}", "Phone"])
+    sheet.append(["Sam Lee", "sam.lee@example.org", PHONE])
+    sheet.append(["Asha Rao", "asha.rao@example.org", ""])
+    buffer = _io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize("style", STYLES)
+def test_xlsx_header_cell_holding_a_value_is_redacted(style):
+    data = _header_book()
+    spans = spans_for(data, "a.xlsx", style)
+    assert any(s.locus == "xlsx/sheet/1/row/1" and s.entity == "EMAIL" for s in spans)
+    redacted = redact_xlsx(data, spans)
+    sheets, _book = _cells(redacted.data)
+    flat = repr(sheets)
+    for raw in (EMAIL, "sam.lee@example.org", "asha.rao@example.org", "98765"):
+        assert raw not in flat
+    header = sheets["Sheet 1"][0]
+    assert header[0] == "Name" and header[1].startswith("Contact ") and header[2] == "Phone"
+    assert sheets["Sheet 1"][1][0] == "Sam Lee"
+    assert redacted.masked == len(spans)
+    verify_rescan(redacted, "a.xlsx")  # every mask is where `placed` says it is
+
+
+def test_csv_header_cell_holding_a_value_is_redacted():
+    data = f"Name,Contact {EMAIL}\r\nSam Lee,sam.lee@example.org\r\n".encode()
+    redacted = redact_csv(data, spans_for(data, "a.csv", "label"))
+    assert redacted.data.decode().splitlines() == [
+        "Name,Contact [EMAIL ADDRESS]", "Sam Lee,[EMAIL ADDRESS]"]
+    verify_rescan(redacted, "a.csv")
+
+
+def test_csv_stream_header_cell_holding_a_value_matches_the_in_memory_writer():
+    data = (f"Name,Contact {EMAIL},Phone\r\nSam Lee,sam.lee@example.org,{PHONE}\r\n"
+            f"Asha Rao,asha.rao@example.org,\r\n").encode()
+    spans = spans_for(data, "a.csv", "label")
+    out = io.BytesIO()
+    masked, placed = redact_csv_stream(io.BytesIO(data), spans, out.write)
+    whole = redact_csv(data, spans)
+    assert out.getvalue() == whole.data and masked == whole.masked
+    assert sorted(entry[:4] for entry in placed) == sorted(whole.placed)
+    verify_csv_stream(io.BytesIO(out.getvalue()), placed)
+
+
+# --- style options (PRD X3, X5, X7) --------------------------------------------------
+
+from pii_app.redact import DEFAULT_OPTIONS, StyleOptions, style_options  # noqa: E402
+
+
+def test_mask_style_options():
+    assert mask("Alex", "EMAIL", "asterisks", StyleOptions(asterisk_char="X")) == "XXXX"
+    assert mask("Alex", "EMAIL", "asterisks", StyleOptions(asterisk_char="#")) == "####"
+    # A fixed length does not reveal how long the value was.
+    fixed = StyleOptions(asterisk_fixed=True)
+    assert mask("Al", "EMAIL", "asterisks", fixed) == mask(EMAIL, "EMAIL", "asterisks", fixed) == "*****"
+
+    assert mask(EMAIL, "EMAIL", "label", StyleOptions(label_brackets="angle")) == "<EMAIL ADDRESS>"
+    assert mask(EMAIL, "EMAIL", "label", StyleOptions(label_brackets="curly",
+                                                    label_case="title")) == "{{Email Address}}"
+
+    assert mask(PHONE, "PHONE", "partial", StyleOptions(partial_keep=2)) == "+** ***** ***10"
+    assert mask(PHONE, "PHONE", "partial", StyleOptions(partial_side="start")) == "+91 98*** *****"
+    # At least as many characters are masked as kept: 12 digits cannot keep 6... they can (6 of 12),
+    # but 11 cannot, so nothing is kept.
+    assert mask("123456789012", "PHONE", "partial", StyleOptions(partial_keep=6)) == "******789012"
+    assert mask("12345678901", "PHONE", "partial", StyleOptions(partial_keep=6)) == "***********"
+
+    # Options of one style never change another, and the defaults are today's output.
+    every = StyleOptions("X", True, "angle", "title", 2, "start")
+    assert mask("Alex", "EMAIL", "blackout", every) == "█" * 4
+    for style in STYLES:
+        assert mask(PHONE, "PHONE", style, DEFAULT_OPTIONS) == mask(PHONE, "PHONE", style)
+
+
+@pytest.mark.parametrize("raw", [
+    {"asterisk_char": "?"}, {"asterisk_fixed": "yes"}, {"label_brackets": "round"},
+    {"label_case": "lower"}, {"partial_keep": 0}, {"partial_keep": 7}, {"partial_keep": True},
+    {"partial_side": "middle"}, {"number_each": True},
+])
+def test_unknown_style_options_are_refused(raw):
+    with pytest.raises(RedactionError) as error:
+        style_options(raw)
+    assert error.value.code == "unknown_style_option"
+
+
+def test_stored_style_options_round_trip_and_default():
+    assert style_options(None) == style_options({}) == DEFAULT_OPTIONS
+    raw = {"asterisk_char": "#", "asterisk_fixed": True, "label_brackets": "curly",
+           "label_case": "title", "partial_keep": 3, "partial_side": "start"}
+    assert style_options(raw)._asdict() == {**raw, "label_text": (), "label_numbered": False}
+
+
+def test_numbered_labels():
+    """PRD X6: [PERSON 1], [PERSON 2]. The number arrives with the span."""
+    numbered = style_options({"label_numbered": True})
+    assert mask(EMAIL, "EMAIL", "label", numbered, 3) == "[EMAIL ADDRESS 3]"
+    assert mask(EMAIL, "EMAIL", "label", numbered) == "[EMAIL ADDRESS]"      # number not known
+    assert mask(EMAIL, "EMAIL", "label", DEFAULT_OPTIONS, 3) == "[EMAIL ADDRESS]"  # not asked for
+    assert mask(EMAIL, "EMAIL", "asterisks", numbered, 3) == "*" * len(EMAIL)
+    both = style_options({"label_numbered": True, "label_brackets": "curly", "label_case": "title",
+                          "label_text": {"PHONE": "TEL"}})
+    assert mask(EMAIL, "EMAIL", "label", both, 12) == "{{Email Address 12}}"
+    assert mask(PHONE, "PHONE", "label", both, 2) == "{{TEL 2}}"
+    with pytest.raises(RedactionError):
+        style_options({"label_numbered": "yes"})
+
+
+def test_merged_spans_carry_the_number_of_the_entity_that_names_the_label():
+    items = [
+        dict(locus="text", locus_start=0, locus_end=10, entity="EMAIL", decision="redact",
+             style="label", occurrence_id="a", label_number=4, options={"label_numbered": True}),
+        dict(locus="text", locus_start=5, locus_end=20, entity="PHONE", decision="redact",
+             style="blackout", occurrence_id="b", label_number=9, options={"label_numbered": True}),
+        dict(locus="text", locus_start=30, locus_end=40, entity="EMAIL", decision="redact",
+             style="label", occurrence_id="c", label_number=4, options={"label_numbered": True}),
+    ]
+    first, second = merge_spans(items)
+    assert (first.entity, first.style, first.number) == ("PHONE", "blackout", 9)  # stricter wins
+    assert (second.entity, second.number) == ("EMAIL", 4)
+
+
+def test_label_text_can_be_set_per_data_type():
+    """PRD X4: [AADHAAR], [MRN] where the type's name would be longer."""
+    options = style_options({"label_text": {"EMAIL": "Work email", "PHONE": "TEL"},
+                             "label_brackets": "angle", "label_case": "title"})
+    assert options.label_text == (("EMAIL", "Work email"), ("PHONE", "TEL"))  # hashable, sorted
+    assert mask(EMAIL, "EMAIL", "label", options) == "<Work email>"  # written as typed
+    assert mask(PHONE, "PHONE", "label", options) == "<TEL>"
+    assert mask("Alex", "PERSON", "label", options) == "<Person>"    # others keep their name
+    assert mask(EMAIL, "EMAIL", "asterisks", options) == "*" * len(EMAIL)
+    assert len({Span("text", 0, 4, "EMAIL", "label", options)}) == 1
+
+
+@pytest.mark.parametrize("texts", [
+    {"EMAIL": ""}, {"EMAIL": "x" * 41}, {"EMAIL": "[EMAIL]"}, {"EMAIL": "a<b>"}, {"EMAIL": " lead"},
+    {"EMAIL": "two\nlines"}, {"NOT_A_TYPE": "X"}, {"EMAIL": 5}, ["EMAIL"],
+])
+def test_label_text_that_could_hold_markup_or_brackets_is_refused(texts):
+    with pytest.raises(RedactionError) as error:
+        style_options({"label_text": texts})
+    assert error.value.code == "unknown_style_option"
+
+
+OPTION_SETS = [
+    StyleOptions(label_numbered=True, label_brackets="angle"),
+    StyleOptions(asterisk_char="X", asterisk_fixed=True, label_brackets="curly",
+                 label_case="title", partial_keep=2, partial_side="start"),
+    StyleOptions(asterisk_char="#", label_brackets="angle", partial_keep=6,
+                 label_text=(("EMAIL", "Work email"), ("PHONE", "TEL"))),
+]
+FORMATS = [("a.txt", TXT), ("a.csv", CSV), ("a.log", LOG), ("a.json", JSON_DOC),
+           ("a.xml", XML_DOC), ("a.eml", EML_DOC), ("a.xlsx", XLSX_DOC), ("a.docx", DOCX_DOC)]
+
+
+@pytest.mark.parametrize("options", OPTION_SETS)
+@pytest.mark.parametrize("style", STYLES)
+@pytest.mark.parametrize("filename, data", FORMATS, ids=[name for name, _ in FORMATS])
+def test_every_format_redacts_and_verifies_with_style_options(filename, data, style, options):
+    """Every writer passes the options to the mask, and its own positional check
+    and the re-scan still hold with masks of another length or character."""
+    items = [dict(locus=s.locus, locus_start=s.start, locus_end=s.end, entity=s.entity,
+                  decision="redact", style=s.style, occurrence_id=str(i), label_number=i + 1,
+                  # as the approval stores them
+                  options={**options._asdict(), "label_text": dict(options.label_text)})
+             # (label_number: any number will do here; the store assigns one per value)
+             for i, s in enumerate(spans_for(data, filename, style))]
+    spans = merge_spans(items)
+    assert spans and all(span.options == options for span in spans)
+    writer = WRITERS["." + filename.rsplit(".", 1)[1]]
+    if filename == "a.json" and style == "asterisks" and options.asterisk_char == "X":
+        # JSON_DOC has an email as a field name: a run of X's would read back as
+        # an ordinary field name, so the file is refused with that reason.
+        with pytest.raises(RedactionError) as error:
+            writer(data, spans)
+        assert error.value.code == "key_mask_reads_as_field_name"
+        return
+    redacted = writer(data, spans)
+    assert redacted.masked == len(spans)
+    verify_rescan(redacted, filename)
+    if filename == "a.txt":
+        out = redacted.data.decode()
+        assert EMAIL not in out
+        number = next(span.number for span in spans if span.entity == "EMAIL")
+        assert mask(EMAIL, "EMAIL", style, options, number) in out
+
+
+# Regression: once PDFs and images got writers, the email writer (which keeps
+# attachments it can redact) started handing it PDF and image attachments. Their
+# copy is a picture, which the email's position-by-position check cannot compare.
+@pytest.mark.parametrize("name, subtype, payload", [
+    ("scan.png", "png", b"\x89PNG\r\n\x1a\n" + b"0" * 32),
+    ("record.pdf", "pdf", b"%PDF-1.4\n" + b"0" * 32),
+])
+def test_eml_pdf_and_image_attachments_are_dropped_and_listed(name, subtype, payload):
+    from email.message import EmailMessage
+
+    message = EmailMessage()
+    message["From"], message["To"], message["Subject"] = "a@example.com", "b@example.com", "Hi"
+    message.set_content("Contact alex.morgan@example.com")
+    maintype = "image" if subtype == "png" else "application"
+    message.add_attachment(payload, maintype=maintype, subtype=subtype, filename=name)
+    removals = removal_inventory(message.as_bytes(), ".eml")
+    assert any("1 attachment that can't be redacted yet" in line for line in removals)

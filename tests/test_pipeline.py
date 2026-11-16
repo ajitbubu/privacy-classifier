@@ -18,7 +18,7 @@ from pii_app.detect import (
 )
 from pii_app.pipeline import Pipeline
 from pii_app.policy import classify
-from pii_app.schema import Anchor, ScanError, Segment
+from pii_app.schema import Anchor, Document, ScanError, Segment
 
 
 def segment(text: str) -> Segment:
@@ -551,6 +551,34 @@ def test_finding_limit_fails_instead_of_truncating():
     )
     with pytest.raises(ScanError) as error:
         pipeline.scan(text.encode(), "example.txt", ocr=False)
+    assert error.value.code == "finding_limit_exceeded"
+
+
+# TODOS.md (from /review of PR #1): a dense file, one value in every short row,
+# failed with finding_limit_exceeded. Stored scans now split such a document.
+def _dense_document(segments: int, length: int = 2000) -> Document:
+    return Document(segments=[
+        Segment(id=f"s{n}", text="x" * length, method="utf8", anchor=Anchor(path=f"csv/row/{n}"))
+        for n in range(1, segments + 1)])
+
+
+def test_document_over_the_finding_limit_is_scanned_in_parts_when_stored():
+    pipeline = Pipeline(
+        model_detector=StubDetector(lambda seg: [(seg.id, i, i + 1) for i in range(2000)]))
+    document = _dense_document(4)
+    with pytest.raises(ScanError):
+        pipeline.scan_document(document)
+    found = pipeline.scan_document_split(document)
+    assert len(found) == 8000
+    assert {(item.segment_id, item.start) for item in found} == {
+        (f"s{n}", i) for n in range(1, 5) for i in range(2000)}  # nothing dropped or doubled
+
+
+def test_one_segment_over_the_finding_limit_still_fails():
+    pipeline = Pipeline(
+        model_detector=StubDetector(lambda seg: [(seg.id, i, i + 1) for i in range(5001)]))
+    with pytest.raises(ScanError) as error:
+        pipeline.scan_document_split(_dense_document(1, length=6000))
     assert error.value.code == "finding_limit_exceeded"
 
 

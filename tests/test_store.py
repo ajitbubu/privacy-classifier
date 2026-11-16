@@ -372,3 +372,94 @@ def test_sqlite_writes_still_serialise(tmp_path):
     finally:
         first.close()
         second.close()
+
+
+# --- suppressions and diff (T13; plan A3, A4, E5, O6) -------------------------------
+
+
+def _recorded(store, *items, name="share", kind="fs"):
+    source = store.ensure_source(name, kind)
+    run_id, lease = start(store, source)
+    result = store.record_asset(lease, asset(), list(items) or [finding()])
+    return source, run_id, lease, result["new_finding_ids"]
+
+
+def test_suppression_is_idempotent_and_keeps_its_history(store, clock):
+    _, _, _, [finding_id] = _recorded(store)
+    first = store.suppress_finding(finding_id, "test data", "asha")
+    clock.now += 5
+    again = store.suppress_finding(finding_id, "other words", "ravi")  # double submit
+    assert again == first and first["actor"] == "asha"
+
+    store.lift_suppression(finding_id, "ravi")
+    with pytest.raises(StoreError) as error:
+        store.lift_suppression(finding_id, "ravi")
+    assert error.value.code == "suppression_not_found"
+    assert [(event.action, event.actor) for event in store.suppression_history(finding_id)] == [
+        ("suppress", "asha"), ("lift", "ravi")]
+
+
+def test_only_findings_of_scheduled_sources_can_be_suppressed(store):
+    with pytest.raises(StoreError) as error:
+        store.suppress_finding("no-such-finding", "reason", "asha")
+    assert error.value.code == "finding_not_found"
+
+    # Upload scans are reviewed through their own decisions.
+    _, _, _, [upload_finding] = _recorded(store, name="upload:1", kind="upload")
+    with pytest.raises(StoreError) as error:
+        store.suppress_finding(upload_finding, "reason", "asha")
+    assert error.value.code == "finding_not_found"
+
+
+def test_new_findings_leave_out_suppressed_ones(store):
+    _, run_id, _, ids = _recorded(store, finding(digest="d1"), finding(digest="d2"))
+    assert [(row.entity, row.count) for row in store.new_findings(run_id)] == [("EMAIL", 2)]
+    store.suppress_finding(ids[0], "reason", "asha")
+    assert [(row.entity, row.count) for row in store.new_findings(run_id)] == [("EMAIL", 1)]
+    store.suppress_finding(ids[1], "reason", "asha")
+    assert store.new_findings(run_id) == []
+
+
+def test_suppression_follows_its_value_across_key_rotation(store):
+    """Plan O6: two values in one place, one suppressed. After rotation exactly
+    that one is still suppressed, and neither is a new finding."""
+    source, _, lease, ids = _recorded(store, finding(digest="a-old"), finding(digest="b-old"))
+    store.suppress_finding(ids[0], "reason", "asha")
+    result = store.record_asset(lease, asset(), [
+        finding(digest="a-new", key_id="k2", retired={"k1": "a-old"}),
+        finding(digest="b-new", key_id="k2", retired={"k1": "b-old"}),
+    ])
+    assert result["new_finding_ids"] == []
+    assert {row.value_digest: row.suppressed_by for row in store.findings_for_source(source)} == {
+        "a-new": "asha", "b-new": None}
+
+
+def test_event_closed_as_suppressed_is_not_pending(store):
+    lease = _with_event(store)
+    [event] = store.claim_events(claim_ttl_ms=60_000)
+    assert store.ack_event(event, "suppressed")
+    assert store.event_counts() == {"suppressed": 1}
+    assert store.pending_event_count(lease.source_id) == 0
+
+
+def test_only_a_run_that_listed_assets_makes_an_asset_unlisted(store, clock):
+    """Plan A4: an unreachable source (failed run) must not make assets look gone."""
+    source = store.ensure_source("share", "fs")
+    _, lease = start(store, source)
+    store.record_asset(lease, asset("a.csv"), [finding()])
+    store.record_asset(lease, asset("b.csv"), [finding()])
+    assert store.unlisted_asset_ids(source) == set()  # no finished run yet
+    store.finish_run(lease, "completed", {})
+    assert store.unlisted_asset_ids(source) == set()
+
+    clock.now += 10
+    _, lease = start(store, source)
+    store.record_asset(lease, asset("a.csv"), None)  # b.csv is no longer listed
+    store.finish_run(lease, "partial", {})
+    gone = {store.asset_state(source, "b.csv").id}
+    assert store.unlisted_asset_ids(source) == gone
+
+    clock.now += 10
+    _, lease = start(store, source)
+    store.finish_run(lease, "failed", {}, error_code="source_unreachable")
+    assert store.unlisted_asset_ids(source) == gone  # a.csv is not gone

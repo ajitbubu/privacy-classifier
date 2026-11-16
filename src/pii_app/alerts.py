@@ -4,6 +4,10 @@ Delivery is at-least-once: an event is acked only after every sink accepted it,
 and a crash after sending but before the ack resends it. Receivers de-duplicate
 on event_id. Payloads carry counts and ids, never detected values. Webhook URLs
 can hold tokens, so they are never logged or included in errors.
+
+Each event is composed immediately before it is sent (diff.compose_alert), so
+a finding suppressed while its alert was pending is left out; an alert with
+nothing left to report is closed as "suppressed" without being sent.
 """
 
 import json
@@ -12,6 +16,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from .diff import compose_alert
 from .store import ClaimedEvent, Store
 
 log = logging.getLogger(__name__)
@@ -70,7 +75,12 @@ def drain(store: Store, source_id: str, source: str, sinks: list[WebhookSink],
             break
         progressed = False
         for event in batch:
-            if all(sink.send(event, source) for sink in sinks):
+            outgoing = compose_alert(store, event)
+            if outgoing is None:
+                if store.ack_event(event, "suppressed"):
+                    progressed = True
+                continue
+            if all(sink.send(outgoing, source) for sink in sinks):
                 if store.ack_event(event):
                     sent += 1
                     progressed = True

@@ -36,6 +36,7 @@ from dataclasses import dataclass
 
 from . import retention
 from .catalog import selected_entities
+from .dictionary import custom_detector
 from .extract import MAX_BYTES, extract_stream
 from .isolation import run_isolated, set_memory_limit
 from .jobs import safe_code, scan_config_hash, tier_for
@@ -48,7 +49,7 @@ from .redact import RedactionError, removal_inventory
 from .redaction_service import RedactionService
 from .schema import Document, ScanError
 from .settings import Settings, load_settings
-from .storage import EncryptedStorage, StorageError, load_key
+from .storage import EncryptedStorage, ObjectAccess, StorageError, load_key
 from .store import AssetRecord, LeaseLost, Store
 
 log = logging.getLogger(__name__)
@@ -64,16 +65,17 @@ class ChildResult:
     code: str | None = None  # failure code, or the control action that interrupted
 
 
-def _extract_child(conn, source: tuple, extension: str, settings: Settings, memory_mb: int):
-    """Runs in a fresh process. Applies the memory limit, reads the encrypted
+def _extract_child(conn, source: ObjectAccess, extension: str, settings: Settings,
+                   memory_mb: int):
+    """Runs in a fresh process, with access to this one object only (not the
+    storage master key). Applies the memory limit, reads the encrypted
     original through the seekable reader, and sends each extracted document
     as a ("batch", [dict]) message, then ("ok", {"removals": ...}). Large files
     (Wave 3) are never held whole in memory. Never prints or logs content."""
     set_memory_limit(memory_mb)
-    storage, storage_key = source
     try:
         ocr_engine = build_ocr_engine(settings) if settings.ocr else None
-        with storage.open_reader(storage_key) as reader:
+        with source.open_reader() as reader:
             for document in extract_stream(
                     reader, f"upload{extension}", reader.size, ocr=settings.ocr,
                     force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
@@ -202,6 +204,10 @@ class ScanWorker:
         skipped: list[dict] = []
         batches = 0
 
+        # The scan's own custom data types, from the definitions it copied at start.
+        extra = custom_detector(config)
+        pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
+
         def on_batch(raw_documents: list[dict]) -> None:
             nonlocal batches
             if batches == 0:
@@ -213,8 +219,8 @@ class ScanWorker:
                 # a live scan isn't recovered by another worker meanwhile, and stop
                 # early (LeaseLost) if it already was.
                 self.store.heartbeat(lease)
-                stored.extend(self.pipeline.scan_document(Document(**raw),
-                                                          self.keyring.fingerprint))
+                stored.extend(pipeline.scan_document_split(Document(**raw),
+                                                           self.keyring.fingerprint))
                 # Parts extraction could not read make the file Partly Scanned (eng D25).
                 skipped.extend(raw.get("skipped", []))
             stored = keep_selected(stored, config)
@@ -228,15 +234,17 @@ class ScanWorker:
                 self.store.heartbeat(lease)
             return action
 
-        args = ((self.storage, file["storage_key"]), file["extension"], self.settings,
-                self.settings.file_memory_mb)
         try:
+            args = (self.storage.access(file["storage_key"]), file["extension"],
+                    self.settings, self.settings.file_memory_mb)
             status, payload = run_isolated(self._context, self.child_target, args,
                                            self.settings.file_timeout_seconds,
                                            self.poll_seconds, on_tick=tick,
                                            on_message=on_batch)
         except ScanError as exc:  # detection failed: never zero findings
             status, payload = "failed", safe_code(exc.code)
+        except StorageError as exc:  # the original is missing or damaged
+            status, payload = "failed", exc.code
         if status == "interrupted":
             return ChildResult("interrupted", code=payload)
         if status == "failed":

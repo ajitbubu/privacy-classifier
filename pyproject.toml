@@ -49,6 +49,19 @@ dev = [
 postgres = [
     "psycopg[binary]>=3.2,<4",
 ]
+# Change watch for `privacy-scan serve` (jobs with `watch: true`)
+watch = ["watchdog>=4,<7"]
+
+# The scanner runs on CPU. On Linux (the container image), take torch from the
+# CPU-only index: the default PyPI wheel brings the CUDA libraries with it and
+# made the image 9.85 GB. macOS and `pip install` are unaffected.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [project.scripts]
 privacy-scan = "pii_app.cli:main"

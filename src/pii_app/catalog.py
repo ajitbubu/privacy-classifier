@@ -8,6 +8,7 @@ point for what to look for, not a statement that a law applies.
 Masked examples are invented and already masked; they never come from a scan.
 """
 
+from .dictionary import CUSTOM_ENTITY
 from .policy import ENTITY_TRAITS, FRAMEWORKS, POLICY_VERSION, RULES
 
 # Display groups in the order the UI shows them.
@@ -143,12 +144,28 @@ def selected_entities(config: dict) -> set[str] | None:
     return set(pack_entities(pack))
 
 
+def is_data_type(entity: str) -> bool:
+    """A built-in data type, or a custom one (CUSTOM_<NAME>)."""
+    return entity in DATA_TYPES or CUSTOM_ENTITY.match(entity) is not None
+
+
 def label_for(entity: str) -> str:
-    """Upper-case label used by the Label redaction style, e.g. PHONE NUMBER."""
-    return DATA_TYPES[entity][1].upper()
+    """Upper-case label used by the Label redaction style, e.g. PHONE NUMBER.
+    A custom type's label is its id without the prefix: CUSTOM_EMPLOYEE_CODE
+    -> EMPLOYEE CODE."""
+    if entity in DATA_TYPES:
+        return DATA_TYPES[entity][1].upper()
+    return entity.removeprefix("CUSTOM_").replace("_", " ")
 
 
-def build_catalog() -> dict:
+CUSTOM_CATEGORY = ("custom", "Custom")
+CUSTOM_EXAMPLE = "********"  # a custom type has no example: values are never shown
+
+
+def build_catalog(custom_types: list[dict] | None = None) -> dict:
+    """custom_types: rows of the store's custom types. They are listed under
+    their own category and belong to no pack: a person switches them on."""
+    custom_types = custom_types or []
     data_types = [
         {
             "id": entity,
@@ -159,6 +176,17 @@ def build_catalog() -> dict:
             "label": label_for(entity),
         }
         for entity, (category, name, description, example) in DATA_TYPES.items()
+    ] + [
+        {
+            "id": row["entity"],
+            "category": CUSTOM_CATEGORY[0],
+            "name": row["name"],
+            "description": row["description"],
+            "masked_example": CUSTOM_EXAMPLE,
+            "label": label_for(row["entity"]),
+            "custom_type_id": row["id"],
+        }
+        for row in custom_types
     ]
     packs = [
         {"id": fw, "label": PACK_LABELS[fw], "data_type_ids": pack_entities(fw)}
@@ -168,7 +196,8 @@ def build_catalog() -> dict:
     packs.append({"id": "EVERYTHING", "label": "Everything", "data_type_ids": list(DATA_TYPES)})
     return {
         "policy_version": POLICY_VERSION,
-        "categories": [{"id": cid, "name": cname} for cid, cname in CATEGORIES],
+        "categories": [{"id": cid, "name": cname}
+                       for cid, cname in (*CATEGORIES, *([CUSTOM_CATEGORY] if custom_types else []))],
         "data_types": data_types,
         "packs": packs,
         "notice": (

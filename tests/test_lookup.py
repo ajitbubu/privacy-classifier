@@ -1,0 +1,130 @@
+"""Data-subject lookup (T18; plan E2): a value is matched by its normalized
+fingerprint under the active and retired keys. Invented values only."""
+
+import hashlib
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from test_store import asset, start
+
+import pii_app.api as api
+from pii_app import store as store_mod
+from pii_app.schema import Anchor, StoredFinding
+
+KEY = "k" * 40
+AUTH = {"X-API-Key": KEY}
+AADHAAR = "2345 6789 0124"
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    ring = tmp_path / "keyring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k0": "cd" * 32, "k1": "ab" * 32}}))
+    keys_file = tmp_path / "api-keys.json"
+    keys_file.write_text(json.dumps({hashlib.sha256(KEY.encode()).hexdigest(): "asha"}))
+    for name, value in {"PII_NER_PROVIDER": "none", "PII_STORE_URL": url,
+                        "PII_HMAC_KEYRING": str(ring), "PII_API_KEYS_FILE": str(keys_file)}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("PII_DATA_DIR", raising=False)
+    with TestClient(api.app) as test_client:
+        yield test_client
+
+
+def seed(value, entity="IN_AADHAAR", locator="hr/staff.csv", source="share", kind="fs",
+         retired_key=None):
+    """Store one finding of `value`, fingerprinted by the API's own key ring. With
+    retired_key, as it was stored before that key was retired."""
+    store = api.app.state.store
+    fingerprint = api.app.state.keyring.fingerprint(entity, value)
+    if retired_key:
+        fingerprint = fingerprint.model_copy(update={
+            "key_id": retired_key, "digest": fingerprint.retired[retired_key], "retired": {}})
+    _, lease = start(store, store.ensure_source(source, kind))
+    item = StoredFinding(
+        segment_id="s1", start=0, end=5, entity=entity, detector="rules", id="x",
+        anchor=Anchor(path="csv/row/2"), internal_label="RESTRICTED", mappings=[],
+        structural_path="csv/aadhaar", fingerprint=fingerprint)
+    record = asset(locator)
+    finding_id = store.record_asset(lease, record, [item])["new_finding_ids"][0]
+    store.finish_run(lease, "completed", {})
+    return finding_id
+
+
+def find(client, value, entity="IN_AADHAAR"):
+    return client.post("/v1/lookup", json={"entity": entity, "value": value}, headers=AUTH)
+
+
+def test_two_spellings_of_one_identifier_find_the_same_finding(client):
+    finding_id = seed(AADHAAR)
+    seed("9999 8888 7776", locator="hr/other.csv", source="archive")
+    spaced, unspaced = find(client, AADHAAR), find(client, AADHAAR.replace(" ", ""))
+    assert spaced.status_code == 200 and spaced.json() == unspaced.json()
+    assert spaced.json() == {"entity": "IN_AADHAAR", "matches": [{
+        "source": "share", "locator": "hr/staff.csv", "coverage": "full",
+        "structural_path": "csv/aadhaar", "finding_id": finding_id, "status": "current",
+        "suppressed": False}]}
+    assert AADHAAR not in spaced.text and AADHAAR.replace(" ", "") not in spaced.text
+
+
+def test_a_finding_stored_under_a_retired_key_is_found(client):
+    finding_id = seed(AADHAAR, retired_key="k0")
+    [match] = find(client, AADHAAR).json()["matches"]
+    assert match["finding_id"] == finding_id
+
+
+def test_no_match_other_type_and_upload_findings(client):
+    seed(AADHAAR)
+    seed("alex@example.com", entity="EMAIL", source="upload:1", kind="upload")
+    assert find(client, "1111 2222 3334").json()["matches"] == []
+    assert find(client, AADHAAR, entity="PHONE").json()["matches"] == []  # same digits, other type
+    assert find(client, "alex@example.com", entity="EMAIL").json()["matches"] == []
+
+
+def test_a_suppressed_finding_says_so(client):
+    finding_id = seed(AADHAAR)
+    store = api.app.state.store
+    store.suppress_finding(finding_id, "test record", "asha")
+    [match] = find(client, AADHAAR).json()["matches"]
+    assert (match["suppressed"], match["status"]) == (True, "current")
+    assert "test record" not in json.dumps(match)
+
+
+def test_lookup_refusals(client, monkeypatch):
+    response = find(client, AADHAAR, entity="NOT_A_TYPE")
+    assert (response.status_code, response.json()["detail"]) == (422, "unknown_data_type")
+    assert find(client, "").status_code == 422 and find(client, "x" * 501).status_code == 422
+
+    monkeypatch.setattr(api.app.state, "keyring", None)
+    response = find(client, AADHAAR)
+    assert (response.status_code, response.json()["detail"]) == (503, "hmac_key_unavailable")
+
+
+def test_lookup_needs_a_named_key(client, monkeypatch):
+    monkeypatch.setattr(api.app.state, "api_keys", None)  # the shared PII_API_KEY mode
+    monkeypatch.setenv("PII_API_KEY", KEY)
+    response = find(client, AADHAAR)
+    assert (response.status_code, response.json()["detail"]) == (403, "named_actor_required")
+
+
+def test_every_lookup_is_recorded_without_the_value(client):
+    """TODOS.md, 2026-11-15: lookups needed a named key but left no trail."""
+    seed(AADHAAR)
+    find(client, AADHAAR)
+    find(client, "1111 2222 3334")
+    find(client, AADHAAR, entity="NOT_A_TYPE")  # refused: nothing was looked up
+    listed = client.get("/v1/lookups", headers=AUTH).json()["lookups"]
+    assert [(row["actor"], row["entity"], row["matches"]) for row in listed] == [
+        ("asha", "IN_AADHAAR", 0), ("asha", "IN_AADHAAR", 1)]  # newest first
+    assert all(row["looked_up_ms"] > 0 for row in listed)
+
+    with api.app.state.store.engine.connect() as conn:  # nothing about the value is stored
+        stored = str(conn.exec_driver_sql("SELECT * FROM lookup_events").all())
+    digest = api.app.state.keyring.fingerprint("IN_AADHAAR", AADHAAR).digest
+    assert AADHAAR not in stored and AADHAAR.replace(" ", "") not in stored
+    assert digest not in stored
+
+    newest = client.get("/v1/lookups?limit=1", headers=AUTH).json()["lookups"]
+    assert len(newest) == 1

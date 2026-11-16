@@ -2,6 +2,7 @@
 (Wave 0: T5, T6, E1, E4, E5). Synthetic files and a local webhook only.
 """
 
+import csv
 import io
 import json
 import os
@@ -27,7 +28,7 @@ from pii_app.jobs import (
 )
 from pii_app.keys import load_keyring
 from pii_app.pipeline import Pipeline
-from pii_app.report import write_csv
+from pii_app.report import write_csv, write_html
 from pii_app.settings import Settings
 from pii_app.store import Store
 
@@ -340,6 +341,11 @@ def test_cli_migrate_run_and_report(tmp_path, monkeypatch, capsys, webhook):
     assert cli("report", "--job", str(job), "--out", str(report))[0] == 0
     assert "EMAIL" in report.read_text() and "alex@example.com" not in report.read_text()
 
+    page = tmp_path / "report.html"
+    assert cli("report", "--job", str(job), "--format", "html", "--out", str(page))[0] == 0
+    assert page.read_text().startswith("<!doctype html>") and "EMAIL" in page.read_text()
+    assert "alex@example.com" not in page.read_text()
+
     monkeypatch.setenv("PII_HMAC_KEYRING", str(tmp_path / "missing.json"))
     code, out = cli("run", "--job", str(job))
     assert code == 2 and "hmac_key_unavailable" in out.err
@@ -358,3 +364,270 @@ def test_cli_run_against_unmigrated_store_fails_with_code(tmp_path, monkeypatch,
         main()
     assert exit_info.value.code == 3
     assert "store_not_migrated" in capsys.readouterr().err
+
+
+# --- diff and suppressions (T13; plan A3, A4, E5, O6) --------------------------------
+
+
+def report_rows(env):
+    out = io.StringIO()
+    write_csv(env["store"], env["store"].ensure_source("share", "fs"), out)
+    return list(csv.DictReader(io.StringIO(out.getvalue())))
+
+
+def test_inserting_a_line_does_not_re_alert(env):
+    path = env["root"] / "a.txt"
+    path.write_text("Email alex@example.com.\n")
+    run(env)
+    path.write_text("A new first line.\nEmail alex@example.com.\n")
+    second = run(env)
+    assert second.summary["assets"] == {"scanned": 1}
+    assert second.summary["new_findings"] == 0
+    assert len(env["webhook"].events) == 1
+
+
+def test_report_status_follows_the_latest_read(env):
+    first, second = env["root"] / "a.txt", env["root"] / "b.txt"
+    first.write_text("Email alex@example.com and sam@example.com.")
+    second.write_text("Email kim@example.com.")
+    run(env)
+    assert [row["status"] for row in report_rows(env)] == ["current"] * 3
+
+    first.write_text("Email alex@example.com is the only one left here.")
+    second.unlink()
+    run(env)
+    rows = report_rows(env)
+    assert sorted(row["status"] for row in rows if row["locator"] == "a.txt") == [
+        "current", "not_detected"]
+    assert [row["status"] for row in rows if row["locator"] == "b.txt"] == ["asset_not_listed"]
+
+
+def test_failed_read_carries_findings_as_unverified(env):
+    """Plan A4: a failed asset's earlier findings stay, and are not called gone."""
+    path = env["root"] / "a.txt"
+    path.write_text("Email alex@example.com.")
+    run(env)
+    path.write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # now over the size limit
+    assert run(env).status == "partial"
+    assert [row["status"] for row in report_rows(env)] == ["unverified"]
+
+
+def test_unreachable_source_changes_no_status(env, tmp_path):
+    (env["root"] / "a.txt").write_text("Email alex@example.com.")
+    run(env)
+    job = env["job"].model_copy(update={"source": env["job"].source.model_copy(
+        update={"root": str(tmp_path / "missing")})})
+    assert run(env, job=job).status == "failed"
+    assert [row["status"] for row in report_rows(env)] == ["current"]
+
+
+def test_finding_suppressed_while_its_alert_waits_is_left_out(env):
+    """Plan Section 4: suppress between compose and send. The alert is composed
+    again immediately before it is sent."""
+    (env["root"] / "a.txt").write_text("Email alex@example.com. SSN 123-45-6789.")
+    env["webhook"].status = 500
+    assert run(env).exit_code == EXIT_ALERTS_PENDING
+
+    [ssn] = [row for row in report_rows(env) if row["entity"] == "US_SSN"]
+    env["store"].suppress_finding(ssn["finding_id"], "sample data", "asha")
+    env["webhook"].status = 200
+    assert run(env).exit_code == EXIT_OK
+
+    [event] = env["webhook"].events
+    assert event["payload"]["new_findings"] == 1
+    assert event["payload"]["by_entity"] == {"EMAIL": 1}
+    assert {row["entity"]: row["suppressed_by"] for row in report_rows(env)} == {
+        "EMAIL": "", "US_SSN": "asha"}
+    assert "sample data" not in json.dumps(event)  # the reason stays in the store
+
+
+def test_alert_with_every_finding_suppressed_is_not_sent(env):
+    (env["root"] / "a.txt").write_text("Email alex@example.com.")
+    env["webhook"].status = 500
+    run(env)
+    [row] = report_rows(env)
+    env["store"].suppress_finding(row["finding_id"], "sample data", "asha")
+    env["webhook"].status = 200
+    again = run(env)
+    assert env["webhook"].events == []
+    assert again.exit_code == EXIT_OK and again.summary["alerts"]["pending"] == 0
+
+
+def test_suppression_survives_key_rotation(env):
+    """Plan O6: two values in one log, one suppressed. After the key is rotated
+    and the log is read again, exactly that one is suppressed and nothing re-alerts."""
+    path = env["root"] / "app.log"
+    path.write_text("login alex@example.com\nlogin sam@example.com\n")
+    run(env)
+    first, _ = report_rows(env)
+    env["store"].suppress_finding(first["finding_id"], "service account", "asha")
+
+    ring_path = env["tmp"] / "keyring.json"
+    ring = json.loads(ring_path.read_text())
+    ring_path.write_text(json.dumps({"active": "k2", "keys": {
+        **ring["keys"], "k2": secrets.token_hex(32)}}))
+    path.write_text("login alex@example.com\nlogin sam@example.com\nlogout\n")
+    second = run(env, keyring=load_keyring(str(ring_path)))
+
+    assert second.summary["new_findings"] == 0
+    assert len(env["webhook"].events) == 1
+    rows = report_rows(env)
+    assert len(rows) == 2
+    assert [row["finding_id"] for row in rows if row["suppressed_by"]] == [first["finding_id"]]
+    source_id = env["store"].ensure_source("share", "fs")
+    assert {row.key_id for row in env["store"].findings_for_source(source_id)} == {"k2"}
+
+
+# --- HTML inventory report (T15; plan E3, Section 11) --------------------------------
+
+
+def html_report(env):
+    out = io.StringIO()
+    rows = write_html(env["store"], env["store"].ensure_source("share", "fs"), "share", out)
+    return rows, out.getvalue()
+
+
+def test_html_report_escapes_names_and_holds_no_values(env):
+    (env["root"] / "a<script>alert(1)<&script>.txt").write_text(
+        "Email alex@example.com. SSN 123-45-6789.")
+    (env["root"] / "empty.txt").write_text("nothing personal here")
+    run(env)
+    rows, page = html_report(env)
+    assert rows == 3  # two findings and one asset without any
+    assert "<script" not in page and "a&lt;script&gt;alert(1)&lt;&amp;script&gt;.txt" in page
+    assert "alex@example.com" not in page and "123-45-6789" not in page
+    assert "<dt>Highest tier</dt><dd>RESTRICTED</dd>" in page
+    assert "<dt>New in the latest finished run</dt><dd>2</dd>" in page
+    assert "<td>EMAIL</td><td>1</td><td>1</td>" in page  # By data type
+    assert "class=\"banner\"" not in page  # nothing to warn about
+    assert "default-src 'none'" in page and "<script" not in page and "http" not in page.replace(
+        "http-equiv", "")
+
+
+def test_html_report_for_a_source_never_scanned(env):
+    rows, page = html_report(env)
+    assert rows == 0
+    assert "This source has not been scanned yet." in page and "0 assets." in page
+    assert "<dt>Latest run</dt><dd>never</dd>" in page
+
+
+def test_html_report_leads_with_failed_runs_and_coverage_gaps(env, tmp_path):
+    path = env["root"] / "a.txt"
+    path.write_text("Email alex@example.com.")
+    (env["root"] / "b.txt").write_text("Email sam@example.com.")
+    run(env)
+    path.write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # now over the size limit
+    run(env)
+    _rows, page = html_report(env)
+    assert "1 of 2 assets were not fully read." in page
+    assert "<td>failed:file_size_limit</td>" in page and "<td>unverified</td>" in page
+
+    job = env["job"].model_copy(update={"source": env["job"].source.model_copy(
+        update={"root": str(tmp_path / "missing")})})
+    run(env, job=job)
+    _rows, page = html_report(env)
+    assert "The latest run did not finish (failed" in page
+    assert "What follows is from earlier runs." in page
+    assert "<td>EMAIL</td><td>2</td><td>2</td>" in page  # the earlier inventory is still shown
+
+
+def test_html_report_shows_suppressions(env):
+    (env["root"] / "a.txt").write_text("Email alex@example.com.")
+    run(env)
+    [row] = report_rows(env)
+    env["store"].suppress_finding(row["finding_id"], "sample <b>data</b>", "asha")
+    _rows, page = html_report(env)
+    assert "<dt>Suppressed by a reviewer</dt><dd>1</dd>" in page
+    assert "<td>current</td><td>asha</td>" in page
+    assert "sample" not in page  # the reviewer's reason is not in the report
+
+
+# --- `runs` and `sources test` (T17) -------------------------------------------------
+
+
+@pytest.fixture
+def cli(tmp_path, monkeypatch, capsys, webhook):
+    """Runs privacy-scan against a job on a folder with one file; returns
+    (run(*args) -> (exit code, parsed stdout, stderr), root, job path)."""
+    import sys
+
+    from pii_app.cli import main
+
+    root = tmp_path / "share"
+    root.mkdir()
+    (root / "a.txt").write_text("Email alex@example.com.")
+    ring = tmp_path / "keyring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    hook = tmp_path / "hook.url"
+    hook.write_text(webhook.url)
+    job = tmp_path / "job.yaml"
+    job.write_text(f"version: 1\nname: share\nsource: {{kind: fs, root: '{root}'}}\n"
+                   f"alerts: [{{kind: webhook, url_secret: '{hook}'}}]\n")
+    for name, value in {"PII_STORE_URL": f"sqlite:///{tmp_path / 'store.db'}",
+                        "PII_HMAC_KEYRING": str(ring), "PII_NER_PROVIDER": "none",
+                        "PII_OCR": "off"}.items():
+        monkeypatch.setenv(name, value)
+
+    def run_cli(*args):
+        monkeypatch.setattr(sys, "argv", ["privacy-scan", *args])
+        try:
+            main()
+            code = 0
+        except SystemExit as exit_info:
+            code = exit_info.code or 0
+        captured = capsys.readouterr()
+        return code, json.loads(captured.out) if captured.out.strip() else None, captured.err
+
+    return run_cli, root, job
+
+
+def test_cli_runs_lists_newest_first_without_paths_or_values(cli):
+    run_cli, root, job = cli
+    run_cli("migrate")
+    assert run_cli("runs", "--job", str(job))[1] == {"job": "share", "runs": []}  # never run
+
+    run_cli("run", "--job", str(job))
+    (root / "b.txt").write_text("Email sam@example.com.")
+    run_cli("run", "--job", str(job))
+    code, listed, _err = run_cli("runs", "--job", str(job))
+    assert code == 0
+    newest, oldest = listed["runs"]
+    assert (newest["status"], newest["summary"]["assets"]) == (
+        "completed", {"scanned": 1, "skipped_unchanged": 1})
+    assert oldest["summary"]["new_findings"] == 1 and newest["started"] >= oldest["started"]
+    assert newest["started"].endswith("+00:00") and newest["error_code"] is None
+    text = json.dumps(listed)
+    assert "example.com" not in text and "a.txt" not in text and str(root) not in text
+
+    assert len(run_cli("runs", "--job", str(job), "--limit", "1")[1]["runs"]) == 1
+
+
+def test_cli_sources_test_checks_the_source_and_scans_nothing(cli, tmp_path):
+    run_cli, root, job = cli  # the store is not migrated: this command needs none
+    code, result, _err = run_cli("sources", "test", "--job", str(job))
+    assert code == 0
+    assert (result["status"], result["assets"], result["first_asset_read"]) == ("ok", 1, "ok")
+    assert result["alert_secrets_readable"] == 1
+    assert "a.txt" not in json.dumps(result) and str(root) not in json.dumps(result)
+    assert not (tmp_path / "store.db").exists()
+
+    (root / "a.txt").chmod(0)
+    code, result, _err = run_cli("sources", "test", "--job", str(job))
+    (root / "a.txt").chmod(0o600)
+    assert (code, result["status"], result["first_asset_read"]) == (
+        EXIT_PARTIAL, "failed", "permission_denied")
+
+
+def test_cli_sources_test_reports_an_unreachable_source_and_bad_alert_secret(cli, tmp_path):
+    run_cli, root, job = cli
+    missing = tmp_path / "missing.yaml"
+    missing.write_text(f"version: 1\nname: share\nsource: {{kind: fs, root: '{root}-gone'}}\n")
+    code, result, _err = run_cli("sources", "test", "--job", str(missing))
+    assert (code, result["status"], result["error"]) == (
+        EXIT_PARTIAL, "failed", "source_root_missing")
+
+    bad = tmp_path / "bad.yaml"
+    bad.write_text(f"version: 1\nname: share\nsource: {{kind: fs, root: '{root}'}}\n"
+                   f"alerts: [{{kind: webhook, url_secret: '{tmp_path / 'no-such-file'}'}}]\n")
+    code, _result, err = run_cli("sources", "test", "--job", str(bad))
+    assert code == 2 and "webhook_secret_unreadable" in err

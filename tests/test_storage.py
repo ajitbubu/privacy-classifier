@@ -266,3 +266,49 @@ def test_reader_detects_tampering_and_truncation(tmp_path):
     with pytest.raises(StorageError) as error:
         storage.open_reader(f"{uuid.uuid4()}/00000000-0000-4000-8000-000000000000")
     assert error.value.code == "storage_object_missing"
+
+
+# TODOS.md (from /review of PR #1): parser children were handed the storage
+# object, and with it the master key. They now get one object's access only.
+def test_object_access_reads_its_object_without_the_master_key(storage):
+    import pickle
+
+    first, second = put(storage, b"first object"), put(storage, b"second object")
+    access = storage.access(first.storage_key)
+    assert access.read_all() == b"first object"
+    sent = pickle.dumps(access)  # what a child process receives
+    assert KEY not in sent and KEY.hex().encode() not in sent
+    assert "subkey" not in repr(access) and access.subkey.hex() not in repr(access)
+
+    # One object's subkey opens nothing else.
+    other = storage.access(second.storage_key)
+    swapped = type(access)(other.path, other.storage_key, access.subkey)
+    with pytest.raises(StorageError) as error:
+        swapped.read_all()
+    assert error.value.code == "storage_object_corrupt"
+
+
+def test_object_access_is_read_only_unless_new(storage):
+    stored = put(storage, b"original")
+    with pytest.raises(StorageError) as error:
+        storage.access(stored.storage_key).writer()
+    assert error.value.code == "storage_object_read_only"
+
+    fresh = storage.new_access(str(uuid.uuid4()))
+    with fresh.writer() as writer:
+        writer.write(b"written by a child")
+    assert writer.result.storage_key == fresh.storage_key
+    assert fresh.read_all() == b"written by a child"
+    assert storage.read_all(fresh.storage_key) == b"written by a child"
+
+
+def test_access_to_a_missing_or_damaged_object_fails_with_a_code(storage):
+    with pytest.raises(StorageError) as error:
+        storage.access(f"{uuid.uuid4()}/{uuid.uuid4()}")
+    assert error.value.code == "storage_object_missing"
+    stored = put(storage, b"data")
+    path = storage.root / stored.storage_key
+    path.write_bytes(b"short")
+    with pytest.raises(StorageError) as error:
+        storage.access(stored.storage_key)
+    assert error.value.code == "storage_object_corrupt"

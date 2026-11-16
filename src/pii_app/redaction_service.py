@@ -24,10 +24,12 @@ import multiprocessing
 import zipfile
 from collections.abc import Iterator
 
+from .dictionary import custom_detector
 from .extract import MAX_BYTES, extract_stream
 from .isolation import run_isolated, set_memory_limit
 from .pipeline import Pipeline
 from .redact import (
+    BOXED,
     LARGE_WRITERS,
     STYLES,
     WRITERS,
@@ -39,9 +41,10 @@ from .redact import (
     verify_csv_stream,
     verify_plain_stream,
 )
+from .redact_image import IMAGE_FORMATS
 from .schema import Document, ScanError
-from .settings import Settings
-from .storage import EncryptedStorage, StorageError
+from .settings import Settings, load_settings
+from .storage import EncryptedStorage, ObjectAccess, StorageError
 from .store import LeaseLost, Store
 
 log = logging.getLogger(__name__)
@@ -69,20 +72,28 @@ def _redact_child(conn, data: bytes, extension: str, spans: list, memory_mb: int
         conn.close()
 
 
-def _verify_child(conn, source: tuple, extension: str, memory_mb: int):
+def _verify_child(conn, source: ObjectAccess, extension: str, memory_mb: int):
     """A fresh process that extracts the redacted copy exactly as stored (eng D15,
     decided 2026-11-14), so a copy is "verified" only on the bytes a download
     would serve. Sends ("batch", {"documents": [...]}) per document, then ("ok", {})."""
     set_memory_limit(memory_mb)
-    storage, storage_key = source
     try:
-        with storage.open_reader(storage_key) as output:
-            for document in extract_stream(output, f"upload{extension}", output.size,
-                                           ocr=False):
+        # An image, or a redacted PDF (its pages are images), has no text but
+        # what OCR reads: read it as the scan would. Its writer has already
+        # checked every box on these bytes (redact_image.py, redact_pdf.py).
+        settings = load_settings() if extension in BOXED else None
+        ocr = extension in IMAGE_FORMATS or (extension == ".pdf" and settings.ocr)
+        with source.open_reader() as output:
+            for document in extract_stream(
+                    output, f"upload{extension}", output.size, ocr=ocr,
+                    ocr_lang=settings.ocr_lang if ocr else "eng"):
                 conn.send(("batch", {"documents": [document.model_dump()]}))
         conn.send(("ok", {}))
-    except ScanError:
-        conn.send(("failed", "verification_failed"))
+    except ScanError as exc:
+        if extension in BOXED and exc.code == "no_text_extracted":
+            conn.send(("ok", {}))  # everything readable was covered: nothing is left to scan
+        else:
+            conn.send(("failed", "verification_failed"))
     except StorageError as exc:
         conn.send(("failed", exc.code))
     except MemoryError:
@@ -99,18 +110,18 @@ PROGRESS_BYTES = 64 * 1024 * 1024  # a large child reports progress this often
 
 def _redact_large_child(conn, source: tuple, extension: str, spans: list, memory_mb: int):
     """Large TXT/LOG/CSV (Wave 3): stream the original through the writer into a
-    new encrypted object, check every masked position in it, then send the
-    output's extraction in batches for the parent's re-scan. Messages:
-      ("batch", {"output_key", "placed"})  first: the parent deletes the key on
-                                           any failure from here on
+    new encrypted object, check every masked position in it. `source` is
+    (original, output): access to those two objects only, not the storage
+    master key; the parent chose the output's key and deletes it on any
+    failure. Messages:
+      ("batch", {"placed"})               once the output is written
       ("batch", {"progress": n})          while writing or checking (restarts
                                            the time limit)
       ("ok", {"masked": n})
     The output's extraction for the re-scan comes from _verify_child, which
     reads the stored object afresh."""
     set_memory_limit(memory_mb)
-    storage, storage_key, scan_id = source
-    key = None
+    original, output_access = source
     try:
         written = 0
 
@@ -120,7 +131,7 @@ def _redact_large_child(conn, source: tuple, extension: str, spans: list, memory
             if before // PROGRESS_BYTES != written // PROGRESS_BYTES:
                 conn.send(("batch", {"progress": written}))
 
-        with storage.open_reader(storage_key) as reader, storage.writer(scan_id) as out:
+        with original.open_reader() as reader, output_access.writer() as out:
             def write(data: bytes) -> None:
                 out.write(data)
                 progress(data)
@@ -129,10 +140,8 @@ def _redact_large_child(conn, source: tuple, extension: str, spans: list, memory
             else:
                 masked, placed = redact_plain_stream(reader, spans, LARGE_WRITERS[extension],
                                                      write)
-        key = out.result.storage_key
-        conn.send(("batch", {"output_key": key,
-                             "placed": [entry[:4] for entry in placed]}))
-        with storage.open_reader(key) as output:
+        conn.send(("batch", {"placed": [entry[:4] for entry in placed]}))
+        with output_access.open_reader() as output:
             (verify_csv_stream if extension == ".csv" else verify_plain_stream)(output, placed)
         conn.send(("ok", {"masked": masked}))
     except RedactionError as exc:
@@ -254,12 +263,18 @@ class RedactionService:
             out.write(redacted.data)
         key = out.result.storage_key
         del redacted.data
-        status, reason = self._verify_stored(key, file["extension"], Masked(redacted.placed),
+        status, reason = self._verify_stored(scan_id, key, file["extension"], Masked(redacted.placed),
                                              keep_claim)
         if status != "verified":
             self.storage.delete(key)
             return status, reason, None
-        return "verified", None if spans else "nothing_to_redact", key
+        if not spans:
+            return "verified", "nothing_to_redact", key
+        # PRD X9: a style that is not possible in a file type is replaced by the
+        # nearest one, and the result says so.
+        if file["extension"] in BOXED and any(s.style != "blackout" for s in spans):
+            return "verified", "image_styles_as_black_boxes", key
+        return "verified", None, key
 
     def _redact_large(self, scan_id: str, file: dict,
                       keep_claim) -> tuple[str, str | None, str | None]:
@@ -285,27 +300,31 @@ class RedactionService:
         def on_batch(payload: dict) -> None:
             # Progress and anything else the writer reports (its own view of the
             # output's text included) is not trusted for the re-scan.
-            if "output_key" in payload:
-                state["key"] = payload["output_key"]
+            if "placed" in payload:
                 state["masked"] = Masked(tuple(entry) for entry in payload["placed"])
 
         try:
+            output = self.storage.new_access(scan_id)
+            state["key"] = output.storage_key  # ours to delete unless verified
             status, payload = run_isolated(
                 self._context, self.large_child_target,
-                ((self.storage, file["storage_key"], scan_id), file["extension"], spans,
-                 self.memory_mb),
+                ((self.storage.access(file["storage_key"]), output), file["extension"],
+                 spans, self.memory_mb),
                 self.timeout_s, self.poll_seconds, on_tick=lambda: keep_claim(),
                 on_message=on_batch)
         except RedactionError as exc:
             status, payload = "not_redacted", exc.code
+        except StorageError as exc:
+            status, payload = "failed", exc.code
         except BaseException:
             if state["key"]:
                 self.storage.delete(state["key"])
             raise
-        if status == "ok" and not state["key"]:  # "done" without saying what it wrote
+        if status == "ok" and state["masked"] is None:  # "done" without its masked positions
+            self.storage.delete(state["key"])
             return "failed", "redaction_failed", None
         if status == "ok":
-            status, payload = self._verify_stored(state["key"], file["extension"],
+            status, payload = self._verify_stored(scan_id, state["key"], file["extension"],
                                                   state["masked"], keep_claim)
             if status == "verified":
                 return "verified", None if spans else "nothing_to_redact", state["key"]
@@ -318,26 +337,31 @@ class RedactionService:
         failure = _CHILD_FAILURES.get(payload)
         return ("failed", failure, None) if failure else ("not_redacted", payload, None)
 
-    def _verify_stored(self, key: str, extension: str, masked: Masked,
+    def _verify_stored(self, scan_id: str, key: str, extension: str, masked: Masked,
                        keep_claim) -> tuple[str, str | None]:
         """Re-extract the stored copy in a fresh child and re-scan it here against
-        the masked positions. Returns ("verified", None) or the file's outcome."""
+        the masked positions. Returns ("verified", None) or the file's outcome.
+        The re-scan uses the scan's own detectors, its custom data types included."""
+        extra = custom_detector(self.store.get_scan(scan_id)["config"])
+        pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
 
         def on_batch(payload: dict) -> None:
             if "documents" in payload:
                 masked.check([Document(**d) for d in payload["documents"]],
-                             self.pipeline.scan_document)
+                             pipeline.scan_document_split)
 
         try:
             status, payload = run_isolated(
                 self._context, self.verify_child_target,
-                ((self.storage, key), extension, self.memory_mb),
+                (self.storage.access(key), extension, self.memory_mb),
                 self.timeout_s, self.poll_seconds, on_tick=lambda: keep_claim(),
                 on_message=on_batch)
         except RedactionError as exc:  # a value left at a masked position
             return "not_redacted", exc.code
         except ScanError:  # the detector failed during the re-scan
             return "failed", "verification_detector_failed"
+        except StorageError as exc:
+            return "not_redacted", exc.code
         if status == "ok":
             return "verified", None
         failure = _CHILD_FAILURES.get(payload)

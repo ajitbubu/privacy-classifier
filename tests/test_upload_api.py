@@ -2,6 +2,7 @@
 into encrypted storage, start, control, status, and download the latest
 redaction run. Invented values only."""
 
+import csv
 import io
 import json
 import os
@@ -251,6 +252,50 @@ def test_results_and_rescan_routes(client):
     assert (busy.status_code, busy.json()["detail"]) == (409, "invalid_transition")
 
 
+def test_report_download_has_counts_and_survives_file_deletion(client):
+    """Download Report (TODOS.md): the delete dialog says "Counts and the report stay"."""
+    scan_id = new_scan(client, files=(("notes.txt", CONTENT), ("=cmd.txt", CONTENT)))
+    path = f"/v1/upload-scans/{scan_id}"
+    client.post(f"{path}/start", json={"pack": "GDPR", "mode": "balanced"}, headers=AUTH)
+    run_worker()
+
+    response = client.get(f"{path}/report", headers=AUTH)
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/csv")
+    assert "attachment" in response.headers["content-disposition"]
+    rows = list(csv.DictReader(io.StringIO(response.text)))
+    assert [row["section"] for row in rows] == ["total", "data_type", "file", "file"]
+    assert (rows[0]["detected"], rows[0]["awaiting"]) == ("2", "2")
+    assert (rows[1]["name"], rows[1]["detected"]) == ("EMAIL", "2")
+    assert (rows[2]["name"], rows[2]["coverage"], rows[2]["redaction"]) == (
+        "notes.txt", "scanned", "awaiting")
+    assert rows[3]["name"] == "'=cmd.txt"  # a spreadsheet must not run a file name
+    assert "alex.morgan" not in response.text
+
+    assert client.delete(f"{path}/files", headers=AUTH).status_code < 300
+    after = list(csv.DictReader(io.StringIO(client.get(f"{path}/report", headers=AUTH).text)))
+    assert [row["name"] for row in after[2:]] == ["File 1.txt", "File 2.txt"]
+    assert [row["detected"] for row in after] == [row["detected"] for row in rows]
+    assert client.get("/v1/upload-scans/nope/report", headers=AUTH).status_code == 404
+
+
+def test_rescan_of_only_unscanned_files_keeps_the_settings(client):
+    scan_id = new_scan(client)
+    path = f"/v1/upload-scans/{scan_id}"
+    client.post(f"{path}/start", json={"pack": "GDPR", "mode": "strict"}, headers=AUTH)
+    client.post(f"{path}/control", json={"action": "stop"}, headers=AUTH)  # nothing scanned
+
+    mixed = client.post(f"{path}/rescan", json={"only": "not_scanned", "mode": "balanced"},
+                        headers=AUTH)
+    assert (mixed.status_code, mixed.json()["detail"]) == (422, "mode_not_allowed_with_only")
+    again = client.post(f"{path}/rescan", json={"only": "not_scanned"}, headers=AUTH)
+    assert (again.status_code, again.json()["state"], again.json()["config"]["mode"]) == (
+        200, "queued", "strict")
+    run_worker()
+    nothing = client.post(f"{path}/rescan", json={"only": "not_scanned"}, headers=AUTH)
+    assert (nothing.status_code, nothing.json()["detail"]) == (409, "nothing_to_scan")
+
+
 def test_large_files_of_streamed_types_are_admitted(client):
     scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
     body = CONTENT * (MAX_BYTES // len(CONTENT) + 1)
@@ -358,13 +403,21 @@ ROUTES_NEEDING_A_KEY = [
     ("PUT", "/v1/upload-scans/s/files"), ("DELETE", "/v1/upload-scans/s/files/f"),
     ("POST", "/v1/upload-scans/s/start"), ("POST", "/v1/upload-scans/s/control"),
     ("GET", "/v1/upload-scans/s/results"), ("POST", "/v1/upload-scans/s/rescan"),
+    ("GET", "/v1/upload-scans/s/report"),
     ("GET", "/v1/upload-scans/s/redactions"), ("GET", "/v1/upload-scans/s/redactions/files/f"),
     ("GET", "/v1/upload-scans/s/redactions/archive"), ("GET", "/v1/upload-scans/s/preview"),
     ("PUT", "/v1/upload-scans/s/decisions/types/EMAIL"),
     ("DELETE", "/v1/upload-scans/s/decisions/types/EMAIL"),
     ("PUT", "/v1/upload-scans/s/decisions/findings/o"), ("POST", "/v1/upload-scans/s/approve"),
     ("GET", "/v1/catalog"), ("GET", "/v1/limits"), ("POST", "/v1/scans"),
+    ("PUT", "/v1/findings/x/suppression"), ("DELETE", "/v1/findings/x/suppression"),
+    ("GET", "/v1/sources/share/suppressions"), ("POST", "/v1/lookup"),
+    ("GET", "/v1/lookups"), ("GET", "/v1/session"), ("DELETE", "/v1/session"),
+    ("GET", "/v1/policies"), ("POST", "/v1/policies"), ("DELETE", "/v1/policies/p"),
+    ("GET", "/v1/custom-types"), ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/c"),
 ]
+# Signing in is the one route that takes no key header or cookie: the key is its body.
+PUBLIC_ROUTES = [("POST", "/v1/session")]
 
 
 @pytest.mark.parametrize("method, path", ROUTES_NEEDING_A_KEY)
@@ -376,7 +429,8 @@ def test_every_route_needs_a_key(client, method, path):
 
 def test_the_route_list_covers_every_v1_route():
     """A new route must be added to ROUTES_NEEDING_A_KEY (or this fails)."""
-    names = {"{scan_id}": "s", "{scan_file_id}": "f", "{entity}": "EMAIL", "{occurrence_id}": "o"}
+    names = {"{scan_id}": "s", "{scan_file_id}": "f", "{entity}": "EMAIL", "{occurrence_id}": "o",
+             "{finding_id}": "x", "{source}": "share", "{policy_id}": "p", "{custom_type_id}": "c"}
     routes = set()
     for route in api.app.routes:
         if not route.path.startswith("/v1/"):
@@ -385,7 +439,7 @@ def test_the_route_list_covers_every_v1_route():
         for template, value in names.items():
             path = path.replace(template, value)
         routes |= {(method, path) for method in route.methods if method != "HEAD"}
-    assert routes == set(ROUTES_NEEDING_A_KEY)
+    assert routes == set(ROUTES_NEEDING_A_KEY) | set(PUBLIC_ROUTES)
 
 
 # Regression: upload names could hold invisible control and format characters

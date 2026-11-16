@@ -1,24 +1,28 @@
 import errno
 import hashlib
+import io
 import json
 import os
+import re
 import secrets
 import shutil
 import threading
 import time
+from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Literal
 from urllib.parse import quote, unquote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
-from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from .catalog import DATA_TYPES, build_catalog
+from .catalog import DATA_TYPES, build_catalog, is_data_type
 from .connectors.base import mask_locator
+from .dictionary import CUSTOM_ENTITY, DictionaryError, custom_detector
 from .extract import (
     ALLOWED,
     MAX_BYTES,
@@ -31,12 +35,14 @@ from .extract import (
     max_file_bytes,
     validate_filename,
 )
-from .keys import KeyRing, api_key_actor, load_api_keys, load_keyring
+from .keys import KeyConfigError, KeyRing, api_key_actor, load_api_keys, load_keyring
+from .lookup import lookup
 from .pipeline import Pipeline
 from .preview import PreviewLimits, build_preview
 from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
-from .redact import LARGE_WRITERS, STYLES, RedactionError, redactable_extensions
+from .redact import LABEL_TEXT, LARGE_WRITERS, STYLES, RedactionError, redactable_extensions
 from .redaction_service import MAX_REDACT_BYTES, RedactionService
+from .report import write_scan_report
 from .results import results
 from .retention import delete_scan_files
 from .schema import ScanError, ScanResult
@@ -50,13 +56,38 @@ scan_gate = threading.Lock()
 SHARED_KEY_ACTOR = "shared-key"
 
 
-def authenticate(request: Request, x_api_key: str | None = Header(default=None)) -> str:
-    """Return the calling actor. With PII_API_KEYS_FILE, each key names a person;
-    otherwise the single PII_API_KEY authenticates as the anonymous shared-key
-    actor, which audited actions (tags, suppressions) must reject."""
+# --- who is calling ---------------------------------------------------------------
+#
+# Two ways in, both ending in an actor name:
+#
+#   X-API-Key header   scripts and the single-person local proxy, as before.
+#   session cookie     a person signed in from a browser (POST /v1/session with
+#                      their own API key). The cookie is HttpOnly and
+#                      SameSite=Strict; it holds a random token whose SHA-256
+#                      finds the session. Every write must also send the
+#                      session's CSRF value in X-PII-Session-CSRF, which only a
+#                      page that read the sign-in response can know.
+#
+# A header always wins over a cookie. Keys and tokens are never logged.
+
+SESSION_COOKIE = "pii_session"
+SESSION_CSRF_HEADER = "x-pii-session-csrf"
+SESSION_TTL_MS = 12 * 60 * 60 * 1000  # then the person signs in again
+# Guessing a key: after this many wrong keys within the window, sign-in is
+# refused for everyone until the window has passed. Counted in this process, for
+# all callers together: behind the proxy every caller has the same address.
+SIGN_IN_FAILURES = 10
+SIGN_IN_WINDOW_S = 60.0
+_SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
+
+
+def _key_actor(request: Request, presented: str | None) -> str:
+    """The actor for an API key, or 401. With PII_API_KEYS_FILE, each key names
+    a person; otherwise the single PII_API_KEY authenticates as the anonymous
+    shared-key actor, which audited actions (approvals, suppressions) reject."""
     api_keys = getattr(request.app.state, "api_keys", None)
     if api_keys is not None:
-        actor = api_key_actor(api_keys, x_api_key)
+        actor = api_key_actor(api_keys, presented)
         if actor is None:
             raise HTTPException(401, "unauthorized")
         return actor
@@ -66,9 +97,42 @@ def authenticate(request: Request, x_api_key: str | None = Header(default=None))
     if len(expected) < 32:
         raise HTTPException(503, "server_api_key_not_configured")
 
-    if not x_api_key or not secrets.compare_digest(x_api_key, expected):
+    if not presented or not secrets.compare_digest(presented, expected):
         raise HTTPException(401, "unauthorized")
     return SHARED_KEY_ACTOR
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _session(request: Request):
+    """The live session of this request's cookie, or None. A session ends when
+    it expires, when the person signs out, or when their key leaves the keys file."""
+    token = request.cookies.get(SESSION_COOKIE)
+    store = getattr(request.app.state, "store", None)
+    if not token or store is None:
+        return None
+    row = store.session(_token_hash(token))
+    if row is None:
+        return None
+    api_keys = getattr(request.app.state, "api_keys", None)
+    known = (row.actor in api_keys.values()) if api_keys is not None \
+        else row.actor == SHARED_KEY_ACTOR
+    return row if known else None
+
+
+def authenticate(request: Request, x_api_key: str | None = Header(default=None)) -> str:
+    """Return the calling actor: from the X-API-Key header, else from the
+    session cookie (see above)."""
+    if x_api_key is None:
+        row = _session(request)
+        if row is not None:
+            if request.method not in _SAFE_METHODS and not secrets.compare_digest(
+                    request.headers.get(SESSION_CSRF_HEADER, ""), row.csrf):
+                raise HTTPException(403, "session_csrf_required")
+            return row.actor
+    return _key_actor(request, x_api_key)
 
 
 @asynccontextmanager
@@ -83,10 +147,16 @@ async def lifespan(app: FastAPI):
         ocr_engine=build_ocr_engine(settings),
     )
     app.state.settings = settings
-    app.state.uploads = _build_uploads(settings, app.state.pipeline)
+    app.state.sign_in_failures = deque()  # monotonic times of recent wrong keys
+    store_url = os.getenv("PII_STORE_URL")
+    app.state.store = Store(store_url) if store_url else None
+    ring_file = os.getenv("PII_HMAC_KEYRING")
+    app.state.keyring = load_keyring(ring_file) if ring_file else None
+    app.state.uploads = _build_uploads(settings, app.state.pipeline, app.state.store,
+                                       app.state.keyring)
     yield
-    if app.state.uploads is not None:
-        app.state.uploads.store.close()
+    if app.state.store is not None:
+        app.state.store.close()
 
 
 app = FastAPI(
@@ -105,7 +175,8 @@ async def private_responses(request, call_next):
     return response
 
 
-UI_ROUTES = "/v1/upload-scans"
+# Routes a browser writes to: the upload scans, and signing in and out.
+UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types")
 
 
 @app.middleware("http")
@@ -131,9 +202,11 @@ def health():
 
 
 @app.get("/v1/catalog", dependencies=[Depends(authenticate)])
-def get_catalog():
-    """Data types, display groups and regulation packs for the Configure screen."""
-    return build_catalog()
+def get_catalog(request: Request):
+    """Data types, display groups and regulation packs for the Configure screen,
+    with the custom data types people have added (their own category, no pack)."""
+    store = getattr(request.app.state, "store", None)
+    return build_catalog(store.list_custom_types() if store is not None else None)
 
 
 @app.get("/v1/limits", dependencies=[Depends(authenticate)])
@@ -232,14 +305,14 @@ class Uploads:
     redactions: RedactionService
 
 
-def _build_uploads(settings, pipeline: Pipeline) -> Uploads | None:
-    store_url = os.getenv("PII_STORE_URL")
-    if not (settings.data_dir and store_url):
+def _build_uploads(settings, pipeline: Pipeline, store: Store | None,
+                   keyring: KeyRing | None) -> Uploads | None:
+    if not (settings.data_dir and store):
         return None
-    store = Store(store_url)
+    if keyring is None:
+        raise KeyConfigError("hmac_key_unavailable")
     storage = EncryptedStorage(settings.data_dir, load_key(settings.storage_key_file))
-    return Uploads(store, storage, load_keyring(os.getenv("PII_HMAC_KEYRING")),
-                   RedactionService(store, storage, pipeline))
+    return Uploads(store, storage, keyring, RedactionService(store, storage, pipeline))
 
 
 def uploads(request: Request) -> Uploads:
@@ -250,7 +323,9 @@ def uploads(request: Request) -> Uploads:
 
 
 _NOT_FOUND = {"scan_not_found", "occurrence_not_found", "output_not_found",
-              "no_redacted_outputs", "file_not_found", "storage_object_missing"}
+              "no_redacted_outputs", "file_not_found", "storage_object_missing",
+              "finding_not_found", "suppression_not_found", "policy_not_found",
+              "custom_type_not_found"}
 
 
 def _http_error(code: str) -> HTTPException:
@@ -285,11 +360,36 @@ class NewScan(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
 
+class StyleOptionsBody(BaseModel):
+    """Options of the redaction styles (PRD X3, X5, X7); redact.StyleOptions."""
+    model_config = ConfigDict(extra="forbid")
+
+    asterisk_char: Literal["*", "X", "#"] = "*"
+    asterisk_fixed: bool = False  # a fixed length, so the value's length is not revealed
+    label_brackets: Literal["square", "angle", "curly"] = "square"
+    label_case: Literal["upper", "title"] = "upper"
+    partial_keep: int = Field(default=4, ge=1, le=6)
+    partial_side: Literal["end", "start"] = "end"
+    # "[PERSON 1]", "[PERSON 2]": the same value has the same number in the whole scan (X6).
+    label_numbered: bool = False
+    # Data type -> the text of its label (PRD X4), e.g. {"IN_AADHAAR": "AADHAAR"}.
+    label_text: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("label_text")
+    @classmethod
+    def _label_text(cls, value: dict[str, str]) -> dict[str, str]:
+        for entity, text in value.items():
+            if not is_data_type(entity) or not LABEL_TEXT.match(text):
+                raise ValueError("label_text")
+        return value
+
+
 class ScanConfig(BaseModel):
     pack: str
     data_types: list[str] | None = None  # None: the pack's own types
     mode: Literal["strict", "balanced"] = "balanced"
     style: str = "label"
+    style_options: StyleOptionsBody = Field(default_factory=StyleOptionsBody)
 
 
 class Control(BaseModel):
@@ -449,17 +549,32 @@ def remove_draft_file(scan_id: str, scan_file_id: str, up: Uploads = Depends(upl
     return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
 
 
-@app.post("/v1/upload-scans/{scan_id}/start", dependencies=[Depends(authenticate)])
-def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)):
+def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None:
+    """custom: the custom data types that exist (start), or None to accept any
+    well-formed custom id (a policy may outlive the type it names)."""
     packs = {pack["id"] for pack in build_catalog()["packs"]}
     if body.pack not in packs:
         raise HTTPException(422, "unknown_pack")
+    known = (lambda entity: entity in DATA_TYPES or entity in custom) if custom is not None \
+        else is_data_type
     if body.data_types is not None and (not body.data_types
-                                        or not set(body.data_types) <= set(DATA_TYPES)):
+                                        or not all(known(e) for e in body.data_types)):
         raise HTTPException(422, "unknown_data_type")
     if body.style not in STYLES:
         raise HTTPException(422, "unknown_style")
+
+
+@app.post("/v1/upload-scans/{scan_id}/start", dependencies=[Depends(authenticate)])
+def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)):
+    custom = {row["entity"]: row for row in up.store.list_custom_types()}
+    _check_scan_config(body, set(custom))
     config = body.model_dump()
+    # The definitions of the custom types this scan uses are copied into its
+    # configuration: deleting or re-adding one later cannot change what this
+    # scan looked for.
+    chosen = [custom[entity]["definition"] for entity in body.data_types or [] if entity in custom]
+    if chosen:
+        config["custom_types"] = chosen
     config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     try:
         up.store.queue_scan(scan_id, config, config_hash)
@@ -485,19 +600,36 @@ def get_results(scan_id: str, up: Uploads = Depends(uploads)):
     return results(up.store, scan_id)
 
 
+@app.get("/v1/upload-scans/{scan_id}/report", dependencies=[Depends(authenticate)])
+def download_report(scan_id: str, up: Uploads = Depends(uploads)):
+    """Download Report: the Scan Results counts as CSV. Still available after
+    the scan's files are deleted (from the saved counts)."""
+    _scan(up, scan_id)
+    out = io.StringIO()
+    write_scan_report(results(up.store, scan_id), out)
+    return Response(out.getvalue(), media_type="text/csv; charset=utf-8",
+                    headers=_attachment(f"scan-report-{scan_id[:8]}.csv"))
+
+
 class Rescan(BaseModel):
     mode: Literal["strict", "balanced"] | None = None
+    # "Scan the Other N Files": only the files a stop left unscanned.
+    only: Literal["not_scanned"] | None = None
 
 
 @app.post("/v1/upload-scans/{scan_id}/rescan", dependencies=[Depends(authenticate)])
 def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads)):
     """Scan the same files again, e.g. "Scan Again with Strict Off" (design 2A).
-    Decisions carry over to findings at the same position."""
+    Decisions carry over to findings at the same position. With only, the
+    files already scanned keep their results, so the settings cannot change."""
     scan = _scan(up, scan_id)
+    if body.only and body.mode:
+        raise HTTPException(422, "mode_not_allowed_with_only")
     config = {**scan["config"], **({"mode": body.mode} if body.mode else {})}
     config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     try:
-        up.store.requeue_scan(scan_id, config, config_hash)
+        up.store.requeue_scan(scan_id, config, config_hash,
+                              only_not_scanned=body.only is not None)
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id))
@@ -597,7 +729,7 @@ def _check_style(style: str | None) -> None:
 def put_type_decision(scan_id: str, entity: str, body: TypeDecision,
                       actor: str = Depends(named_actor), up: Uploads = Depends(uploads)):
     _scan(up, scan_id)
-    if entity not in DATA_TYPES:
+    if not is_data_type(entity):
         raise HTTPException(422, "unknown_data_type")
     _check_style(body.style)
     try:
@@ -653,3 +785,269 @@ def approve(scan_id: str, body: Approval, actor: str = Depends(named_actor),
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return {"run_id": run_id, "state": "queued"}
+
+
+# --- scheduled-scan suppressions (plan E5) ----------------------------------------
+# A reviewer marks a finding of a scheduled source a false positive: it is left
+# out of alerts not yet sent and shown as suppressed in the inventory report
+# (which lists finding ids). Detection and the asset's tier do not change.
+# Setting or lifting one needs a named key; both are kept in a history.
+
+def job_store(request: Request) -> Store:
+    store = getattr(request.app.state, "store", None)
+    if store is None:
+        raise HTTPException(503, "store_not_configured")
+    return store
+
+
+class Suppression(BaseModel):
+    reason: str = Field(min_length=1, max_length=500)
+
+
+def _suppression(row: dict) -> dict:
+    return {"finding_id": row["finding_id"], "reason": row["reason"],
+            "suppressed_by": row["actor"], "suppressed_ms": row["created_ms"]}
+
+
+@app.put("/v1/findings/{finding_id}/suppression")
+def suppress_finding(finding_id: str, body: Suppression, actor: str = Depends(named_actor),
+                     store: Store = Depends(job_store)):
+    """Idempotent: repeating it keeps the first reviewer, reason and time."""
+    try:
+        return _suppression(store.suppress_finding(finding_id, body.reason, actor))
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+
+
+@app.delete("/v1/findings/{finding_id}/suppression", status_code=204)
+def lift_suppression(finding_id: str, actor: str = Depends(named_actor),
+                     store: Store = Depends(job_store)):
+    try:
+        store.lift_suppression(finding_id, actor)
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+
+
+@app.get("/v1/sources/{source}/suppressions", dependencies=[Depends(authenticate)])
+def list_suppressions(source: str, request: Request, store: Store = Depends(job_store)):
+    """A source's suppressions (source = the job name). `orphaned` is true when
+    the finding's fingerprint key is no longer in the key ring: the value can
+    never match that finding again, so if it is still there it is reported as
+    a new finding and needs review again. null when this API has no key ring."""
+    source_id = store.source_id(source)
+    if source_id is None:
+        raise HTTPException(404, "source_not_found")
+    keyring = request.app.state.keyring
+    key_ids = None if keyring is None else {keyring.active, *keyring.retired}
+    return {"suppressions": [
+        {**_suppression(row._mapping), "entity": row.entity,
+         "structural_path": row.structural_path, "locator": row.locator,
+         "orphaned": None if key_ids is None else row.key_id not in key_ids}
+        for row in store.suppressions_for_source(source_id)
+    ]}
+
+
+# --- data-subject lookup (plan E2) -------------------------------------------------
+
+class Lookup(BaseModel):
+    entity: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/v1/lookup")
+def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_actor),
+                 store: Store = Depends(job_store)):
+    """Where a value was found in scheduled sources. The value is fingerprinted
+    in memory and never stored, logged or returned. Needs a named key: this
+    route can tell whether a given person's identifier is in the estate, and
+    every lookup is recorded (who, which data type, how many matches)."""
+    keyring = request.app.state.keyring
+    if keyring is None:
+        raise HTTPException(503, "hmac_key_unavailable")
+    try:
+        matches = lookup(store, keyring, body.entity, body.value)
+    except ScanError:
+        raise HTTPException(422, "unknown_data_type") from None
+    store.record_lookup(actor, body.entity, len(matches))  # before the answer leaves
+    return {"entity": body.entity, "matches": matches}
+
+
+@app.get("/v1/lookups", dependencies=[Depends(named_actor)])
+def list_lookups(limit: int = Query(default=100, ge=1, le=1000),
+                 store: Store = Depends(job_store)):
+    """The lookup audit trail, newest first."""
+    return {"lookups": [
+        {"actor": row.actor, "entity": row.entity, "matches": row.matches,
+         "looked_up_ms": row.created_ms} for row in store.lookup_history(limit)]}
+
+
+# --- browser sign-in (TODOS.md "Real browser login") -------------------------------
+
+_sign_in_lock = threading.Lock()
+
+
+class SignIn(BaseModel):
+    api_key: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/v1/session")
+def sign_in(body: SignIn, request: Request, response: Response,
+            store: Store = Depends(job_store)):
+    """Sign in with your own API key. Sets the session cookie and returns the
+    CSRF value to send as X-PII-Session-CSRF on every write. A new session is
+    made each time; the key is checked and then forgotten. Too many wrong
+    keys in a minute and sign-in is refused (429) until the minute has passed."""
+    failures = request.app.state.sign_in_failures
+    with _sign_in_lock:
+        now = time.monotonic()
+        while failures and now - failures[0] > SIGN_IN_WINDOW_S:
+            failures.popleft()
+        if len(failures) >= SIGN_IN_FAILURES:
+            wait = int(SIGN_IN_WINDOW_S - (now - failures[0])) + 1
+            raise HTTPException(429, "too_many_sign_in_attempts",
+                                headers={"Retry-After": str(wait)})
+    try:
+        actor = _key_actor(request, body.api_key)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            with _sign_in_lock:
+                failures.append(time.monotonic())
+        raise
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    expires_ms = store.create_session(_token_hash(token), actor, csrf, SESSION_TTL_MS)
+    response.set_cookie(
+        SESSION_COOKIE, token, max_age=SESSION_TTL_MS // 1000, path="/", httponly=True,
+        samesite="strict", secure=request.url.scheme == "https")
+    return {"actor": actor, "signed_in_with": "session", "csrf": csrf, "expires_ms": expires_ms}
+
+
+@app.get("/v1/session")
+def current_session(request: Request, actor: str = Depends(authenticate),
+                    x_api_key: str | None = Header(default=None)):
+    """Who is signed in. With a session: its CSRF value and expiry, so a page
+    that was reloaded can keep working."""
+    row = None if x_api_key is not None else _session(request)
+    if row is None:
+        return {"actor": actor, "signed_in_with": "api_key", "csrf": None, "expires_ms": None}
+    return {"actor": actor, "signed_in_with": "session", "csrf": row.csrf,
+            "expires_ms": row.expires_ms}
+
+
+@app.delete("/v1/session", status_code=204)
+def sign_out(request: Request, response: Response, _actor: str = Depends(authenticate),
+             store: Store = Depends(job_store)):
+    token = request.cookies.get(SESSION_COOKIE)
+    if token:
+        store.delete_session(_token_hash(token))
+    response.delete_cookie(SESSION_COOKIE, path="/")
+
+
+# --- saved policies (PRD C1, C8) ----------------------------------------------------
+# A policy is a named starting point for Configure Detection: the data types
+# that are on, the confidence level, the default style, its options and any
+# per-type styles. Applying one only fills in the new scan's choices; the scan
+# still stores its own configuration when it starts.
+
+class PolicyBody(ScanConfig):
+    name: str = Field(min_length=1, max_length=100)
+    data_types: list[str] = Field(min_length=1)  # always the full selection
+    overrides: dict[str, str] = Field(default_factory=dict)  # data type -> style
+
+
+def _policy_view(row: dict) -> dict:
+    return {"id": row["id"], "name": row["name"], "created_by": row["created_by"],
+            "created_ms": row["created_ms"], **row["config"]}
+
+
+@app.get("/v1/policies", dependencies=[Depends(authenticate)])
+def list_policies(store: Store = Depends(job_store)):
+    return {"policies": [_policy_view(row) for row in store.list_policies()]}
+
+
+@app.post("/v1/policies", status_code=201)
+def save_policy(body: PolicyBody, actor: str = Depends(authenticate),
+                store: Store = Depends(job_store)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "policy_name_required")
+    _check_scan_config(body)
+    if not all(is_data_type(e) for e in body.overrides) \
+            or not set(body.overrides.values()) <= set(STYLES):
+        raise HTTPException(422, "unknown_style")
+    try:
+        return _policy_view(store.create_policy(name, body.model_dump(exclude={"name"}), actor))
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+
+
+@app.delete("/v1/policies/{policy_id}", status_code=204, dependencies=[Depends(authenticate)])
+def delete_policy(policy_id: str, store: Store = Depends(job_store)):
+    try:
+        store.delete_policy(policy_id)
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+
+
+# --- custom data types (PRD C2 "custom") --------------------------------------------
+# A person adds a named pattern from Configure Detection; a scan that switches
+# it on copies its definition (start_upload_scan). The pattern is a regular
+# expression typed in a browser, so:
+#   - adding or deleting one needs a named key, and records who added it;
+#   - lengths are capped and the expression must compile (dictionary.Entry);
+#   - at scan time every match runs under a time limit, so a slow expression
+#     fails that file explicitly (dictionary_timeout) instead of hanging it;
+#   - patterns are returned to signed-in people, and never logged.
+
+class CustomTypeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=60)
+    description: str = Field(default="", max_length=200)
+    pattern: str = Field(min_length=1, max_length=500)
+    label_regex: str | None = Field(default=None, min_length=1, max_length=200)
+    validator: Literal["none", "luhn", "verhoeff", "mod36"] = "none"
+    window: int = Field(default=40, ge=1, le=200)
+
+
+def _custom_type_view(row: dict) -> dict:
+    definition = row["definition"]
+    return {"id": row["id"], "entity": row["entity"], "name": row["name"],
+            "description": row["description"], "pattern": definition["pattern"],
+            "label_regex": definition["label_regex"], "validator": definition["validator"],
+            "window": definition["window"], "created_by": row["created_by"],
+            "created_ms": row["created_ms"]}
+
+
+@app.get("/v1/custom-types", dependencies=[Depends(authenticate)])
+def list_custom_types(store: Store = Depends(job_store)):
+    return {"custom_types": [_custom_type_view(row) for row in store.list_custom_types()]}
+
+
+@app.post("/v1/custom-types", status_code=201)
+def add_custom_type(body: CustomTypeBody, actor: str = Depends(named_actor),
+                    store: Store = Depends(job_store)):
+    name = " ".join(body.name.split())
+    entity = "CUSTOM_" + re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")[:40].strip("_")
+    if not CUSTOM_ENTITY.match(entity):
+        raise HTTPException(422, "custom_type_name_invalid")
+    definition = {"entity": entity, "pattern": body.pattern, "label_regex": body.label_regex,
+                  "validator": body.validator, "window": body.window}
+    try:
+        custom_detector({"custom_types": [definition]})  # the expressions must compile
+    except DictionaryError:
+        raise HTTPException(422, "custom_type_pattern_invalid") from None
+    try:
+        row = store.create_custom_type(entity, name, body.description.strip(), definition, actor)
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+    return _custom_type_view(row)
+
+
+@app.delete("/v1/custom-types/{custom_type_id}", status_code=204,
+            dependencies=[Depends(named_actor)])
+def delete_custom_type(custom_type_id: str, store: Store = Depends(job_store)):
+    """Scans that already started keep the definition they copied."""
+    try:
+        store.delete_custom_type(custom_type_id)
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
