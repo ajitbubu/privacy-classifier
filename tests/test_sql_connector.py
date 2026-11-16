@@ -182,6 +182,9 @@ def test_connection_is_read_only(env):
     with pytest.raises(sa.exc.SQLAlchemyError):
         with connector.engine().begin() as conn:
             conn.execute(sa.text("DELETE FROM settings"))
+    if connector.engine().dialect.name == "postgresql":  # set at connect, not undone
+        with connector.engine().connect() as conn:
+            assert conn.execute(sa.text("SHOW statement_timeout")).scalar_one() == "1min"
     connector.close()
 
 

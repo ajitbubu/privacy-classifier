@@ -124,8 +124,15 @@ class SqlConnector:
             parsed = sa.engine.make_url(url)
         except sa.exc.ArgumentError:
             raise SourceError("sql_url_invalid") from None
+        connect_args = {}
+        if parsed.get_backend_name() == "postgresql":
+            # Startup options, not SET statements: a SET inside the first
+            # transaction is undone when SQLAlchemy rolls that transaction back.
+            connect_args["options"] = (f"-c default_transaction_read_only=on "
+                                       f"-c statement_timeout={int(STATEMENT_TIMEOUT_MS)}")
         try:
-            engine = sa.create_engine(parsed, poolclass=sa.pool.NullPool)
+            engine = sa.create_engine(parsed, poolclass=sa.pool.NullPool,
+                                      connect_args=connect_args)
         except (ImportError, sa.exc.NoSuchModuleError):
             raise SourceError("sql_driver_missing") from None
         dialect = engine.dialect.name
@@ -136,9 +143,6 @@ class SqlConnector:
             try:
                 if dialect == "sqlite":
                     cursor.execute("PRAGMA query_only = ON")
-                elif dialect == "postgresql":
-                    cursor.execute("SET default_transaction_read_only = on")
-                    cursor.execute(f"SET statement_timeout = {int(STATEMENT_TIMEOUT_MS)}")
             finally:
                 cursor.close()
 
