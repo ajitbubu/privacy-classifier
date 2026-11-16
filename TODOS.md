@@ -178,6 +178,17 @@
   with its header, so masking the header changes every row; the writers now expect the changed
   label in each data row and place the masks after it.
 
+## From plan T12 (2026-11-16)
+
+- [ ] **DPDP citations: legal review (P1 before a DPDP claim in front of a customer).** The
+  DPDP_INDIA mappings in policy.py cite the Act on MeitY's site with s. 2(f) (child: under 18)
+  and s. 9 (children's data) and say the Act has no separate sensitive category. These read
+  right but no lawyer has checked them, so `citation_verified` stays false and every mapping
+  says Candidate. Needs: a reviewer's sign-off recorded with the policy version.
+- [ ] **`doc_created` retention clock (P3).** A rule with `clock: doc_created` is refused today:
+  extraction does not read document properties (PDF CreationDate, DOCX core properties).
+  Adding them means storing one more date per asset, from untrusted metadata.
+
 ## Needs a decision (from the /loop of 2026-11-15; nothing below was started)
 
 - [x] **CPU-only `torch` in the image.** Done 2026-11-15: on Linux, `uv.lock` takes `torch` from

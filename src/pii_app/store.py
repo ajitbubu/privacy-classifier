@@ -915,6 +915,12 @@ class Store:
                 .where(runs.c.status.notin_(CHANGES_STATUSES))
             ).scalar_one()
 
+    def asset_entities(self, asset_id: str) -> set[str]:
+        with self._read() as conn:
+            return set(conn.execute(
+                sa.select(findings.c.entity).where(findings.c.asset_id == asset_id).distinct()
+            ).scalars())
+
     def asset_has_entity(self, asset_id: str, entity: str) -> bool:
         with self._read() as conn:
             return conn.execute(

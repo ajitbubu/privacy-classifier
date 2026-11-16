@@ -47,6 +47,14 @@ before, or a new table appears after the source's first run, the run summary has
 entity types, never values. A sampled table's entities only accumulate: a sample that misses
 a value is not a change.
 
+## Retention rules
+A job with `retention_rules_ref` checks every asset against its rules on every run, using
+the run's date, so a file can cross its limit without changing. The run summary counts
+`retention.assets_exceeding`; the report's `retention_exceeded` column names the rules.
+`clock_unavailable` means the asset has no such date (a column rule on a file, a table
+without the column); it is never counted as within. An invalid rules file stops the run
+before it starts (exit 2, `retention_rules_invalid` with the field names).
+
 ## Database coverage
 A sampled table has coverage `sampled:<read>/<total>`; its findings always show as
 `unverified`, because rows outside the sample were not read. Coverage `metadata_only` means

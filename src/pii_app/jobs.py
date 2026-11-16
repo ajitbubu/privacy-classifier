@@ -233,6 +233,14 @@ def run_job(
     watch), a changes run: just those files are read. It lists nothing else,
     so no other asset is touched or taken to be gone, and it ends as "changes"
     or "changes_partial" (store.CHANGES_STATUSES), never as a full run."""
+    rules = None
+    if job.retention_rules_ref:
+        from .retention_policy import RetentionConfigError, load_rules
+
+        try:
+            rules = load_rules(job.retention_rules_ref)
+        except RetentionConfigError as exc:
+            raise JobConfigError(exc.code, exc.fields) from None
     connector = connector or build_connector(job, keyring)
     sinks = [WebhookSink.from_secret_file(alert.url_secret) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
@@ -262,6 +270,9 @@ def run_job(
         log.info("run skipped: source locked", extra={"run_id": run_id})
         return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
 
+    now_ms = store.clock()  # the run's date, for retention (O3)
+    if rules and hasattr(connector, "retention_rules"):
+        connector.retention_rules, connector.now_ms = rules, now_ms
     heartbeat = _Heartbeat(store, lease, config.heartbeat_seconds)
     heartbeat.start()
     counts = Counter()
@@ -272,6 +283,7 @@ def run_job(
     new_locators: list[str] = []
     drifted: list[dict] = []
     new_tables: list[str] = []
+    over_retention = 0
 
     try:
         try:
@@ -290,7 +302,7 @@ def run_job(
             locator = mask_locator(ref.locator, keyring.fingerprint)
             outcome = _scan_asset(
                 store, lease, connector, pipeline, keyring, settings, ref, locator,
-                config_hash, full_rescan,
+                config_hash, full_rescan, rules, now_ms,
             )
             counts[outcome["result"]] += 1
             if outcome.get("failure"):
@@ -303,6 +315,8 @@ def run_job(
                 new_locators.append(locator)
             if outcome.get("drift"):
                 drifted.append({"asset_id": outcome["asset_id"], **outcome["drift"]})
+            if any(item["status"] == "exceeds" for item in outcome.get("retention", [])):
+                over_retention += 1
             if outcome.get("first_seen") and completed_before:
                 new_tables.append(outcome["asset_id"])
 
@@ -313,6 +327,8 @@ def run_job(
             "connector": getattr(connector, "stats", {}),
             "full_rescan": full_rescan,
         }
+        if rules:
+            summary["retention"] = {"assets_exceeding": over_retention}
         if drifted or new_tables:
             summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
         if only is None:
@@ -396,8 +412,17 @@ def _schema_drift(previous, metadata: dict) -> dict | None:
     return drift if any(drift.values()) else None
 
 
+def _with_retention(metadata: dict, rules, entities: set[str], now_ms: int) -> dict:
+    """Plan A5/O3: the asset's retention results for this run's date."""
+    if not rules:
+        return metadata
+    from .retention_policy import evaluate
+
+    return {**metadata, "retention": evaluate(rules, metadata, entities, now_ms)}
+
+
 def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
-                locator, config_hash, full_rescan) -> dict:
+                locator, config_hash, full_rescan, rules=None, now_ms: int = 0) -> dict:
     previous = store.asset_state(lease.source_id, locator)
     unchanged = (
         previous is not None
@@ -410,11 +435,12 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
 
     resample = getattr(connector, "resample", False)  # databases change in place (O1)
     if unchanged and not full_rescan and not holds_child_age and not resample:
+        metadata = _with_retention(ref.metadata, rules, store.asset_entities(previous.id), now_ms)
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
-            coverage=previous.coverage, tier=previous.tier, metadata=ref.metadata,
+            coverage=previous.coverage, tier=previous.tier, metadata=metadata,
         ), None)
-        return {"result": "skipped_unchanged"}
+        return {"result": "skipped_unchanged", "retention": metadata.get("retention", [])}
 
     coverage, metadata = "full", ref.metadata
     try:
@@ -436,9 +462,12 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
             coverage=f"failed:{code}",
             tier=previous.tier if previous is not None else "UNDETERMINED",
-            # Keep what the last good read recorded (a table's columns, for C4).
-            metadata=({**previous.asset_metadata, **ref.metadata} if previous is not None
-                      else ref.metadata),
+            # Keep what the last good read recorded (a table's columns, for C4,
+            # and its retention results, re-dated for this run).
+            metadata=_with_retention(
+                {**previous.asset_metadata, **ref.metadata} if previous is not None
+                else ref.metadata, rules,
+                store.asset_entities(previous.id) if previous is not None else set(), now_ms),
         ), None)
         log.info("asset failed", extra={"code": code})
         return {"result": "failed", "failure": code}
@@ -456,6 +485,7 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
                     entities[column] = sorted(set(entities.get(column, [])) | set(kept))
         metadata = {**metadata, "column_entities": entities}
         drift = _schema_drift(previous, metadata)
+    metadata = _with_retention(metadata, rules, {item.entity for item in stored}, now_ms)
     result = store.record_asset(lease, AssetRecord(
         locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
         coverage=coverage, tier=tier, metadata=metadata,
@@ -468,5 +498,6 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
             seen.add(key)
             new.append(item)
     return {"result": "scanned", "asset_id": result["asset_id"], "new": new, "drift": drift,
-            "first_seen": previous is None and "column_names" in metadata}
+            "first_seen": previous is None and "column_names" in metadata,
+            "retention": metadata.get("retention", [])}
 

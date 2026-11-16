@@ -651,7 +651,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: R3 (D12), A13, F2; blocked by G0
   - Files: src/pii_app/connectors/{s3,sftp,sharepoint}.py
   - Verify: moto/fake servers; 403 per object; 429 Retry-After; etag skip
-- [ ] **T12 (P1, human: ~3d / CC: ~1h)** — policy — Tiers + order, retention clocks, DPDP citation verification, run-date reclassification
+- [x] **T12 (P1, human: ~3d / CC: ~1h)** — policy — Tiers + order, retention clocks, DPDP citation verification, run-date reclassification (done 2026-11-16 except two parts: tier order with NAME_BASED_CANDIDATE (T10); retention_policy.py with clocks `mtime` and `column:<name>`, re-evaluated every run including unchanged assets, `retention_exceeded` in the CSV and HTML report; child flag only from a labelled DOB was already in detect.py. NOT done: the `doc_created` clock (extraction reads no document properties; such a rule is refused) and DPDP citation verification, which needs legal review, so `citation_verified` stays false. Both are in TODOS.md)
   - Surfaced by: W5, E1, A5, O3
   - Files: src/pii_app/policy.py
   - Verify: tier order; retention crosses with no file change; DOB without label -> no child flag

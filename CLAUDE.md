@@ -81,6 +81,9 @@ isolated child process).
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped;
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
+- retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
+  column:<name>), evaluated for every asset on every run with the run's date; results are
+  candidates for review, shown in the report
 - diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
 - lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,

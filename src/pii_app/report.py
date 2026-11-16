@@ -22,8 +22,15 @@ from .store import CHANGES_STATUSES, Store
 COLUMNS = [
     "locator", "coverage", "asset_tier", "entity", "structural_path",
     "internal_label", "detectors", "first_seen_run_id", "last_seen_run_id",
-    "finding_id", "status", "suppressed_by",
+    "finding_id", "status", "suppressed_by", "retention_exceeded",
 ]
+
+
+def _over(asset) -> str:
+    """Retention rules the asset exceeds (retention_policy.py), "+"-joined."""
+    from .retention_policy import exceeded
+
+    return "+".join(exceeded((asset.asset_metadata or {}).get("retention", [])))
 
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
@@ -49,7 +56,7 @@ def write_csv(store: Store, source_id: str, out: TextIO) -> int:
         if not items:
             writer.writerow([_cell(v) for v in (
                 asset.locator, asset.coverage, asset.tier, "", "", "", "", "", "",
-                "", "asset_not_listed" if asset.id in unlisted else "", "",
+                "", "asset_not_listed" if asset.id in unlisted else "", "", _over(asset),
             )])
             rows += 1
             continue
@@ -59,6 +66,7 @@ def write_csv(store: Store, source_id: str, out: TextIO) -> int:
                 item.structural_path, item.internal_label, "+".join(item.detectors),
                 item.first_seen_run_id, item.last_seen_run_id,
                 item.id, finding_status(item, asset, unlisted), item.suppressed_by,
+                _over(asset),
             )])
             rows += 1
     return rows
@@ -154,6 +162,10 @@ def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
     if gaps:
         banners.append(f"{len(gaps)} of {len(assets)} assets were not fully read. Zero "
                        "findings on those assets is not evidence of no personal data.")
+    over = [asset for asset in assets if _over(asset)]
+    if over:
+        banners.append(f"{len(over)} assets are older than a retention rule allows. These are "
+                       "candidates for review, not deletion instructions.")
     if unlisted:
         banners.append(f"{len(unlisted)} assets are no longer listed by the source; their "
                        "findings are what the last read found.")
@@ -170,6 +182,7 @@ def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
         ("Findings", len(findings)),
         ("New in the latest finished run", new),
         ("Assets not fully read", len(gaps)),
+        ("Over a retention rule", len(over)),
         ("Suppressed by a reviewer", sum(1 for item in findings if item.suppressed_by)),
     ]
 
@@ -183,10 +196,11 @@ def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
         items = by_asset.get(asset.id, [])
         if not items:
             rows.append([asset.locator, asset.coverage, asset.tier, "", "", "", "",
-                         "asset_not_listed" if asset.id in unlisted else "", ""])
+                         "asset_not_listed" if asset.id in unlisted else "", "", _over(asset)])
         rows += [[asset.locator, asset.coverage, asset.tier, item.entity, item.structural_path,
                   item.internal_label, "+".join(item.detectors),
-                  finding_status(item, asset, unlisted), item.suppressed_by] for item in items]
+                  finding_status(item, asset, unlisted), item.suppressed_by, _over(asset)]
+                 for item in items]
 
     parts = [
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">",
@@ -208,7 +222,7 @@ def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
     if assets:
         parts += ["<h2>Assets and findings</h2>", _table(
             ["Asset", "Coverage", "Tier", "Data type", "Where", "Label", "Detectors",
-             "Status", "Suppressed by"], rows)]
+             "Status", "Suppressed by", "Over retention"], rows)]
     else:
         parts.append("<p>0 assets.</p>")
     parts.append("</body></html>\n")

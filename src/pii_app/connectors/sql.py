@@ -107,6 +107,8 @@ class SqlConnector:
         self.sample_rows = sample_rows
         self.mask = mask
         self.stats = {"tables": 0, "binary_columns_skipped": 0}
+        self.retention_rules: list = []  # set by the runner (retention_policy.py)
+        self.now_ms = 0
         self._engine: sa.Engine | None = None
         self._tables: dict[str, sa.Table] = {}
 
@@ -234,6 +236,10 @@ class SqlConnector:
 
         header = [c.name for c in textual]
         nulls = sum(1 for row in rows for value in row if value is None)
+        if self.retention_rules:
+            from ..retention_policy import column_counts
+
+            extra["retention_rows"] = column_counts(self.retention_rules, header, rows, self.now_ms)
         table_rows = [header] + [[_text(value) for value in row] for row in rows]
         documents = list(_batched(table_segments(table_rows, "sql"), "sql", []))
         coverage = "full" if len(rows) >= total else f"sampled:{len(rows)}/{total}"
