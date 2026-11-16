@@ -215,6 +215,7 @@ class SqlConnector:
         textual = [c for c in table.columns if c not in binary]
         self.stats["binary_columns_skipped"] += len(binary)
         extra = {"columns": len(table.columns),
+                 "column_names": sorted(self.mask(c.name) for c in table.columns),
                  "binary_columns_skipped": sorted(self.mask(c.name) for c in binary)}
 
         if self.mode == "metadata_only":

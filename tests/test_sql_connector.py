@@ -257,3 +257,81 @@ def test_watch_is_refused_for_databases(env, tmp_path):
     path.write_text(f"version: 1\nname: db\nwatch: true\nsource: {{kind: sql, url_secret: {env['secret']}}}\n")
     with pytest.raises(JobConfigError):
         load_job(str(path))
+
+
+# --- schema drift (plan C4) -------------------------------------------------------------
+
+
+def drift_job(env, url_secret, **source):
+    hook = env["tmp"] / "hook.url"
+    hook.write_text("http://127.0.0.1:1/hook")  # refused: events stay queued to inspect
+    return Job.model_validate({
+        "version": 1, "name": f"db{uuid.uuid4().hex[:6]}",
+        "source": {"kind": "sql", "url_secret": url_secret, **source},
+        "alerts": [{"kind": "webhook", "url_secret": str(hook)}]})
+
+
+def drift_events(env, j):
+    source_id = env["store"].ensure_source(j.name, "sql")
+    return [e.payload for e in env["store"].claim_events(0, source_id=source_id)
+            if e.kind == "schema_drift"]
+
+
+def test_new_column_and_new_entity_raise_one_drift_alert(env, db_url):
+    j = drift_job(env, env["secret"], include=["settings", "customers"], sample_rows=10)
+    first = run(env, j)
+    assert "schema_drift" not in first.summary and drift_events(env, j) == []
+
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE settings ADD COLUMN contact VARCHAR(100)"))
+        conn.execute(sa.text("UPDATE settings SET contact = 'ops@example.com'"))
+    engine.dispose()
+
+    second = run(env, j)
+    assert second.summary["schema_drift"] == {"tables_changed": 1, "new_tables": 0}
+    [event] = drift_events(env, j)
+    [table] = event["tables"]
+    assert table["added_columns"] == ["contact"]
+    assert table["new_entities_by_column"] == {"contact": ["EMAIL"]}
+    assert "ops@example.com" not in json.dumps(event)
+
+
+def test_dropped_column_and_new_table_are_reported(env, db_url):
+    j = drift_job(env, env["secret"], include=["settings", "extra"])
+    run(env, j)
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text('ALTER TABLE settings DROP COLUMN "value"'))
+        conn.execute(sa.text("CREATE TABLE extra (note VARCHAR(20))"))
+    engine.dispose()
+    second = run(env, j)
+    assert second.summary["schema_drift"] == {"tables_changed": 1, "new_tables": 1}
+    [event] = drift_events(env, j)
+    assert event["tables"][0]["dropped_columns"] == ["value"]
+    assert len(event["new_table_asset_ids"]) == 1
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("DROP TABLE extra"))
+    engine.dispose()
+
+
+def test_a_sample_that_misses_an_entity_does_not_flap(env):
+    from pii_app.jobs import _schema_drift
+
+    previous = type("Prev", (), {"asset_metadata": {
+        "column_names": ["email", "phone"], "column_entities": {"email": ["EMAIL"], "phone": ["PHONE"]}}})
+    now = {"column_names": ["email", "phone"], "column_entities": {"email": ["EMAIL"]}}
+    assert _schema_drift(previous, now) is None
+
+
+def test_metadata_only_drift_uses_column_names(env, db_url):
+    j = drift_job(env, env["secret"], include=["settings"], mode="metadata_only")
+    run(env, j)
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("ALTER TABLE settings ADD COLUMN aadhaar_no VARCHAR(20)"))
+    engine.dispose()
+    run(env, j)
+    [event] = drift_events(env, j)
+    assert event["tables"][0]["new_entities_by_column"] == {"aadhaar_no": ["IN_AADHAAR"]}

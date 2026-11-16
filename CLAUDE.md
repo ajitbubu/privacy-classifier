@@ -79,7 +79,8 @@ isolated child process).
   - fs.py: local dir or SMB/NFS mount; no symlinks
   - sql.py: one asset per table; sampled (newest + random rows) | full |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
-    read-only connection, URL from a secret file, binary columns skipped
+    read-only connection, URL from a secret file, binary columns skipped;
+    schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
 - diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
 - lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,

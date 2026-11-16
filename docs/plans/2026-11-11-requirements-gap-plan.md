@@ -1146,7 +1146,7 @@ cron/K8s CronJob plus `privacy-scan run` remains supported.
 - [x] C3 (filesystem part done 2026-11-15: `privacy-scan sources discover`, discover.py; threat model rows added in Section 3 first; S3 accounts and DB instances wait for T11/T10) Auto-discover new sources: enumerate a configured parent (share root, S3 account, DB instance)
   and report new children as `unscanned` (default) or auto-create jobs from a template (opt-in). Needs
   wider read credentials; record them in the threat model before building.
-- [ ] C4 Schema drift alerts (after T10): new table/column, dropped column, or a column whose entity set
+- [x] C4 (done 2026-11-16: jobs._schema_drift, `schema_drift` alert and run-summary counts; entity sets of sampled tables only accumulate, so a sample that misses a value never alerts) Schema drift alerts (after T10): new table/column, dropped column, or a column whose entity set
   changes -> alert event through the existing outbox (names masked like locators; no values).
 
 C1 done 2026-11-12: src/pii_app/scheduler.py, `serve` in cli.py, Store.last_run_started_ms,

@@ -40,6 +40,13 @@ A failed asset is read again on every run until it succeeds.
 `privacy-scan report --job job.yaml` shows coverage `full` for the asset, and the next run
 is `completed` with exit code 0.
 
+## Schema drift (databases)
+When a table gains or loses a column, a column starts holding an entity it did not hold
+before, or a new table appears after the source's first run, the run summary has
+`schema_drift` counts and a `schema_drift` alert is sent. It lists masked column names and
+entity types, never values. A sampled table's entities only accumulate: a sample that misses
+a value is not a change.
+
 ## Database coverage
 A sampled table has coverage `sampled:<read>/<total>`; its findings always show as
 `unverified`, because rows outside the sample were not read. Coverage `metadata_only` means

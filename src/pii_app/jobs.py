@@ -270,6 +270,8 @@ def run_job(
     new_by_tier = Counter()
     new_asset_ids: list[str] = []
     new_locators: list[str] = []
+    drifted: list[dict] = []
+    new_tables: list[str] = []
 
     try:
         try:
@@ -299,6 +301,10 @@ def run_job(
             if outcome.get("new"):
                 new_asset_ids.append(outcome["asset_id"])
                 new_locators.append(locator)
+            if outcome.get("drift"):
+                drifted.append({"asset_id": outcome["asset_id"], **outcome["drift"]})
+            if outcome.get("first_seen") and completed_before:
+                new_tables.append(outcome["asset_id"])
 
         summary = {
             "assets": dict(counts),
@@ -307,6 +313,8 @@ def run_job(
             "connector": getattr(connector, "stats", {}),
             "full_rescan": full_rescan,
         }
+        if drifted or new_tables:
+            summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
         if only is None:
             status = "partial" if failures else "completed"
         else:
@@ -326,6 +334,10 @@ def run_job(
             events.append(("new_findings", payload))
         if sinks and failures:
             events.append(("run_partial", {"run_id": run_id, "failures": dict(failures)}))
+        if sinks and (drifted or new_tables):
+            # Plan C4. Column names are masked like locators; no values.
+            events.append(("schema_drift", {"run_id": run_id, "tables": drifted[:200],
+                                            "new_table_asset_ids": new_tables[:200]}))
         store.finish_run(lease, status, summary, events=events)
         return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary)
 
@@ -351,6 +363,37 @@ def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary)
     else:
         code = EXIT_OK
     return RunOutcome(run_id, status, summary, code)
+
+
+def _column_entities(stored, metadata: dict, mask) -> dict[str, list[str]]:
+    """Entities per (masked) column of a table: from findings at sql/<column>,
+    or from column names in metadata-only mode."""
+    found: dict[str, set[str]] = {}
+    for item in stored:
+        if item.structural_path.startswith("sql/"):
+            found.setdefault(mask(item.structural_path[4:]), set()).add(item.entity)
+    for candidate in metadata.get("name_based_candidates", []):
+        found.setdefault(candidate["column"], set()).add(candidate["entity"])
+    return {column: sorted(entities) for column, entities in found.items()}
+
+
+def _schema_drift(previous, metadata: dict) -> dict | None:
+    """Plan C4: what changed in a table since its last good read. Only gains in a
+    column's entities count: a sample can miss rows, so a loss is not evidence."""
+    old = previous.asset_metadata if previous is not None else {}
+    if "column_names" not in old:
+        return None
+    old_columns, new_columns = set(old["column_names"]), set(metadata["column_names"])
+    old_entities = old.get("column_entities", {})
+    gained = {}
+    for column, entities in metadata.get("column_entities", {}).items():
+        added = sorted(set(entities) - set(old_entities.get(column, [])))
+        if added:
+            gained[column] = added
+    drift = {"added_columns": sorted(new_columns - old_columns),
+             "dropped_columns": sorted(old_columns - new_columns),
+             "new_entities_by_column": gained}
+    return drift if any(drift.values()) else None
 
 
 def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
@@ -393,7 +436,9 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
             coverage=f"failed:{code}",
             tier=previous.tier if previous is not None else "UNDETERMINED",
-            metadata=ref.metadata,
+            # Keep what the last good read recorded (a table's columns, for C4).
+            metadata=({**previous.asset_metadata, **ref.metadata} if previous is not None
+                      else ref.metadata),
         ), None)
         log.info("asset failed", extra={"code": code})
         return {"result": "failed", "failure": code}
@@ -401,6 +446,16 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
     tier = tier_for(item.internal_label for item in stored)
     if tier == "UNDETERMINED" and metadata.get("name_based_candidates"):
         tier = "NAME_BASED_CANDIDATE"
+    drift = None
+    if "column_names" in metadata:  # a database table
+        entities = _column_entities(stored, metadata,
+                                    lambda name: mask_locator(name, keyring.fingerprint))
+        if previous is not None and coverage != "full" and not previous.coverage.startswith("failed"):
+            for column, kept in previous.asset_metadata.get("column_entities", {}).items():
+                if column in metadata["column_names"]:  # a sample: keep what earlier reads saw
+                    entities[column] = sorted(set(entities.get(column, [])) | set(kept))
+        metadata = {**metadata, "column_entities": entities}
+        drift = _schema_drift(previous, metadata)
     result = store.record_asset(lease, AssetRecord(
         locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
         coverage=coverage, tier=tier, metadata=metadata,
@@ -412,5 +467,6 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         if key in new_keys and key not in seen:
             seen.add(key)
             new.append(item)
-    return {"result": "scanned", "asset_id": result["asset_id"], "new": new}
+    return {"result": "scanned", "asset_id": result["asset_id"], "new": new, "drift": drift,
+            "first_seen": previous is None and "column_names" in metadata}
 
