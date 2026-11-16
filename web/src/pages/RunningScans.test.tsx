@@ -112,7 +112,7 @@ describe("Running Scans", () => {
     mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running")] }, "GET /v1/health": HEALTH_OK });
     render(<AsRole role="viewer"><MemoryRouter><AnnouncerProvider><RunningScans /></AnnouncerProvider></MemoryRouter></AsRole>);
     const table = await screen.findByRole("table", { name: "Active scans" });
-    expect((within(table).getByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await within(table).findByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByRole("button", { name: "New Scan" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("link", { name: "New Scan" })).toBeNull();
     expect(screen.getByText(
@@ -124,7 +124,7 @@ describe("Running Scans", () => {
     mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running")] }, "GET /v1/health": HEALTH_OK });
     render(<AsRole role={role}><MemoryRouter><AnnouncerProvider><RunningScans /></AnnouncerProvider></MemoryRouter></AsRole>);
     const table = await screen.findByRole("table", { name: "Active scans" });
-    expect((within(table).getByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((await within(table).findByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByRole("link", { name: "New Scan" })).toBeTruthy();
     expect(screen.queryByText(/You are signed in as/)).toBeNull();
   });
