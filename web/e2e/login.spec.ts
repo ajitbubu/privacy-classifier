@@ -2,12 +2,17 @@
  * Browser sign-in against the real API, through a proxy that adds no key
  * (playwright.config.ts, port 5175). The key is the e2e reviewer's (stack.mjs).
  */
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
 
 import { file, SAMPLE_TXT } from "./fixtures";
 
 const KEY = "e2e-reviewer-key-0123456789abcdef0123456789";
 test.use({ baseURL: "http://127.0.0.1:5175" });
+
+// The signed-in person's name in the rail. The scans table names who started
+// each scan too, so a page-wide text search matches more than once.
+const signedInAs = (page: Page) =>
+  page.getByRole("complementary", { name: "AI Data Discovery" }).getByText("Priya N.");
 
 test("sign in as yourself, work, and sign out", async ({ page }) => {
   await page.goto("/scans");
@@ -23,7 +28,7 @@ test("sign in as yourself, work, and sign out", async ({ page }) => {
   await page.getByLabel("Your API key").fill(KEY);
   await page.getByRole("button", { name: "Sign In" }).click();
   await expect(page.getByRole("heading", { name: "Scans", exact: true })).toBeVisible();
-  await expect(page.getByText("Priya N.")).toBeVisible();
+  await expect(signedInAs(page)).toBeVisible();
 
   // The session is a cookie page scripts cannot read; the key is nowhere in the page.
   const cookie = (await page.context().cookies()).find((c) => c.name === "pii_session")!;
@@ -42,7 +47,7 @@ test("sign in as yourself, work, and sign out", async ({ page }) => {
   // A reload keeps the session.
   await page.goto("/scans");
   await page.reload();
-  await expect(page.getByText("Priya N.")).toBeVisible();
+  await expect(signedInAs(page)).toBeVisible();
   await expect(signIn).toHaveCount(0);
 
   await page.getByRole("button", { name: "Sign Out" }).click();
@@ -54,7 +59,7 @@ test("a write without the session's CSRF value is refused", async ({ page }) => 
   await page.goto("/scans");
   await page.getByLabel("Your API key").fill(KEY);
   await page.getByRole("button", { name: "Sign In" }).click();
-  await expect(page.getByText("Priya N.")).toBeVisible();
+  await expect(signedInAs(page)).toBeVisible();
   // What a forged request from another page would look like: the cookie, the
   // static header, but not the value only this app holds.
   const forged = await page.request.post("/api/v1/upload-scans", {
