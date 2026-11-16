@@ -679,7 +679,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: E2 (D5)
   - Files: new src/pii_app/lookup.py, src/pii_app/api.py
   - Verify: spaced and unspaced Aadhaar return same assets; retired-key matches
-- [ ] **T19 (P2, human: ~2wk / CC: ~4h)** — product — P2 queue items (Helm, sinks, mainframe, Parquet/MSG, RBAC)
+- [x] **T19 (P2, human: ~2wk / CC: ~4h)** — product — P2 queue items (Helm, sinks, mainframe, Parquet/MSG, RBAC) (done 2026-11-16: T19a-d below; RBAC was already done as roles on API keys)
   - Surfaced by: NOT in scope P2 queue
   - Files: to be determined
   - Verify: per-item acceptance written when scheduled
