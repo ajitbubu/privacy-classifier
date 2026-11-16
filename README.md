@@ -157,7 +157,7 @@ curl -X POST http://127.0.0.1:8000/v1/scans \
 | `PII_DEVICE` | `cpu` (default) or `cuda` |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
-| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `hin+eng`) |
+| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). OCR accuracy on Hindi is not measured. |
 | `PII_OCR_ENGINE` | `tesseract` (default) / `paddle` |
 | `PII_OCR_MODEL_PATH` | Local PaddleOCR model directory (required for `paddle`) |
 

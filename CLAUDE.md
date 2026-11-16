@@ -5,24 +5,121 @@ Local-first document PII discovery and candidate regulatory classification.
 This is not a compliance certification or anonymization service.
 
 ## Current architecture
-- extract.py: bytes -> canonical document segments (TXT/PDF/DOCX/CSV/XLSX/images + OCR)
+Two products share one detection core:
+- Upload scan + redaction: web UI -> API -> encrypted storage -> worker
+  (scan, review, approve, redact, verify).
+- Scheduled source scanning: CLI jobs -> connectors -> store -> alerts/reports.
+
+Runtime (scripts/start-local, all on 127.0.0.1):
+web/ (React + Vite) -> Vite proxy -> api.py (people sign in: session cookie;
+PII_UI_API_KEY makes the proxy add one person's key instead, single-user only)
+-> store.py + storage.py <- worker.py (one scan at a time; parsing in an
+isolated child process).
+
+### Detection core (src/pii_app/)
+- extract.py: bytes -> canonical document segments (TXT/LOG/CSV/PDF/DOCX/XLSX/
+  images + OCR); streaming extraction in batches for large files
+- structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
+  path-pattern field spans (customers/*/email)
 - ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
-- detect.py: rule detector + model adapters (OpenAIPrivacyDetector default, GLiNER2Detector alternative)
-- identifiers.py: country ID rules (format + checksum + nearby label)
-- sensitive.py: special/sensitive-category keyword detector
+- detect.py: RuleDetector + model adapters (OpenAIPrivacyDetector default, GLiNER2Detector alternative)
+- identifiers.py: country ID rules (format + checksum + nearby label; India
+  labels in English and Hindi)
+- sensitive.py: special/sensitive-category keyword detector (review-only)
+- dictionary.py: user-defined YAML dictionary (PII_DICTIONARY_PATH), and the custom
+  data types people add in the UI (/v1/custom-types; a scan copies the definitions
+  it uses into its configuration)
 - settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, ...)
-- providers.py: provider factory — the single model-selection point
-- policy.py: entity -> candidate mappings and internal labels
-- pipeline.py: orchestration, span validation, provenance, result assembly
-- api.py: authenticated local development REST interface
-- cli.py: local file scanner
+- providers.py: provider factory — the single model- and OCR-selection point
+- pipeline.py: orchestration; scan_document() is the single detection loop
+  for uploads and scheduled runs (span validation, dedup, classify, fingerprint)
+- policy.py: entity -> traits -> candidate mappings and internal labels
+- catalog.py: UI data-type catalog and regulation packs derived from policy
+- normalize.py: per-entity value normalization before fingerprinting
+  (bump NORMALIZATION_VERSION on any rule change)
+- keys.py: HMAC key ring (fingerprints, finding identity) and named API keys
 - schema.py: public contracts
 
+### Upload scan + redaction
+- api.py: authenticated REST interface (/v1/upload-scans/*, /v1/catalog,
+  /v1/limits, /v1/health); per-file and per-upload size limits
+  Callers are an X-API-Key header or a browser session (/v1/session: HttpOnly
+  cookie plus a per-session CSRF value on every write).
+  Saved policies (/v1/policies): named starting points for Configure Detection.
+- storage.py: encrypted at-rest storage (AES-GCM-HKDF streaming AEAD);
+  plaintext never touches disk
+  Parser children get an ObjectAccess (one object's subkey), never the master key.
+- worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
+  honours pause/stop, then runs queued redactions and the retention sweep
+- isolation.py: child process with time/memory limits for untrusted parsing
+- results.py: results totals (detected = redacted + not redacted + awaiting)
+- preview.py: masked previews, computed on request, never stored
+- redaction_service.py: approve (refused if anything changed since preview)
+  and run redaction; each output is re-scanned and verified
+- redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles
+  with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly)
+- redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
+  the saved pixels (Tesseract only)
+- redact_pdf.py: PDF writer: every page becomes an image with black boxes; placed
+  from PDFium character boxes that must match the scan's text (scanning unchanged)
+- retention.py: "Delete Scan Files Now" and the retention sweep (PII_RETENTION_DAYS)
+
+### Scheduled source scanning
+- cli.py: `privacy-scan` (migrate | run --job | serve --job ... | report --job |
+  runs --job | sources test --job | sources discover --parent)
+- jobs.py: job file schema and runner (lease, heartbeat, skip unchanged assets,
+  one fenced transaction per asset)
+- scheduler.py: runs many jobs in one process so the model loads once; for jobs
+  with `watch: true`, also runs "changes" runs between full runs
+- watch.py: which files changed, from OS file events (optional `watch` extra)
+- connectors/: source connectors (fs only: local dir or SMB/NFS mount; no
+  symlinks; locators are masked before storage)
+- diff.py: finding status across runs (current | unverified | not_detected |
+  asset_not_listed) and alert composition at send time, without suppressed findings
+- lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
+  matched by its fingerprint; the value is never stored, logged or returned
+- discover.py: folders of a parent that no job scans (`sources discover`); names
+  only, report by default, job files from a template on request
+- alerts.py: at-least-once webhook delivery from the store outbox
+- report.py: inventory report (CSV or static HTML), always with coverage, finding
+  status and suppressions
+  (also the upload scan's Download Report CSV, /v1/upload-scans/{id}/report)
+- Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
+  /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
+
+### Persistence
+- store.py: owns every write (SQLAlchemy Core; SQLite WAL or Postgres via
+  PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
+- migrations/: Alembic schema versions
+
+### Other
+- web/: React 19 + Vite UI (pages: Upload, Configure, ScanProgress,
+  ScanResults, RedactionStyle, RedactionPreview); vitest + Playwright e2e
+- tests/eval/, tests/golden/: evaluation corpus/baseline and extraction fixtures;
+  docs/eval/: recorded measurements (the Broad level: measured, not offered)
+- bench/ocr/: Tesseract vs PaddleOCR comparison
+- Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite) and Kubernetes
+  manifests (Postgres, egress allowlist) for the scheduled scanner; deploy/smoke.sh
+- docs/plans/, docs/designs/: requirements-gap plan and design docs
+  ("eng D<n>" references in code point to decisions recorded there)
+
 ## Commands
-- Install: python -m pip install -e ".[dev,opf]"
+- Install: python -m pip install -e ".[dev,opf]"  (extras: gliner2, paddle, postgres, watch)
 - Tests (no model): pytest
 - Lint: ruff check .
+- Store schema: privacy-scan migrate
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
+- Worker: python -m pii_app.worker
+- Scheduled jobs: privacy-scan run --job job.yaml | privacy-scan serve --job a.yaml --job b.yaml
+- Inventory report: privacy-scan report --job job.yaml [--format html] [--out file]
+- Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
+  (runbooks in docs/runbooks/)
+- Full local stack (API + worker + UI): scripts/start-local
+  (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,
+  PII_API_KEYS_FILE; PII_UI_API_KEY is optional and skips the sign-in page)
+- Web: cd web && npm test | npm run build | npm run check:bundle | npm run e2e
+- Image: deploy/smoke.sh (builds it; checks non-root and a scan with no network)
+- Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... pytest tests/test_model_integration.py
 
@@ -63,10 +160,12 @@ This is not a compliance certification or anonymization service.
 6. Report changed files, test results, and remaining limitations.
 
 ## Production gaps
-- Ingress authentication and upload-body limits
-- Isolated parser/OCR workers with enforced deadlines and memory limits
-- Persistent review workflow and authorization
-- Model revision and artifact checksum manifest
-- Evaluation corpus and release gates
-- Visual coordinates and verified redaction
+- TLS in front of the API and a production way to serve the UI (in-app API keys,
+  browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
+- Role-based authorization (named API keys identify approvers; no roles yet)
+- Model artifact checksum manifest (revision pin exists; unset = "unpinned")
+- Release gates on the evaluation corpus (tests/eval baseline exists)
+- Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
+  some layouts are refused: see TODOS.md)
+- Connectors beyond the filesystem
 - Policy versioning with legal review

@@ -346,6 +346,9 @@ No CRITICAL GAPS remain in this map.
 | Any named key can suppress any finding (no RBAC) | Med | Med | Accepted P1 limit (D13); actor recorded |
 | Malicious archive/attachment bombs in EML | Med | Med | Yes: existing MAX_ZIP_BYTES pattern applied to attachments; depth 1 |
 | New dependencies (sqlalchemy, alembic, psycopg, oracledb, pymssql/pyodbc, pymysql, boto3, paramiko, msal, regex, pyyaml, jinja2) | Med | Med | Yes: per-connector optional extras, pinned in uv.lock |
+| C3 discovery needs read access to a parent, wider than any one job's source (added 2026-11-15, before building) | Med | Med | Yes: lists the parent's immediate folders only (names, never file contents, never deeper); symlinks are not followed; nothing is stored and nothing is scanned. Residual: the account running discovery can list the whole parent |
+| C3: a folder name holds personal data and reaches a report, a job name or an alert | Med | Med | Yes: names are printed masked like locators (keyed tag); a generated job is named `<template>-<hash>`, never after the folder; the real path appears only inside the job file, as in any job file |
+| C3: auto-created jobs widen what is scanned without anyone deciding | Low | High | Yes: off by default (report only); opt-in writes job files, never runs them, never overwrites one, and only inside the folder given |
 High-severity open items: 0. Residual: key+store co-compromise (documented).
 
 ### Section 4: Data Flow & Interaction Edge Cases
@@ -652,27 +655,27 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: W5, E1, A5, O3
   - Files: src/pii_app/policy.py
   - Verify: tier order; retention crosses with no file change; DOB without label -> no child flag
-- [ ] **T13 (P1, human: ~3d / CC: ~1h)** — diff — Identity key, first_seen alerts, carry-forward, suppressions with actor
+- [x] **T13 (P1, human: ~3d / CC: ~1h)** — diff — Identity key, first_seen alerts, carry-forward, suppressions with actor (done 2026-11-15: diff.py, migration 0006, suppression API; see Build status)
   - Surfaced by: A3, A4, E5, O2, O6, O8
   - Files: new src/pii_app/diff.py, src/pii_app/api.py
   - Verify: line insert no re-alert; partial run not removed; suppression migrates on rekey
-- [ ] **T14 (P1, human: ~2d / CC: ~45min)** — alerts — Webhook sink with alert_events outbox
+- [x] **T14 (P1, human: ~2d / CC: ~45min)** — alerts — Webhook sink with alert_events outbox (done in Wave 0 as E5/E2; suppress between compose/send done with T13)
   - Surfaced by: W6, O4, Section 4 ordering
   - Files: new src/pii_app/alerts.py
   - Verify: crash after persist -> replay; 500 -> pending + reported; suppress between compose/send
-- [ ] **T15 (P1, human: ~2d / CC: ~45min)** — report — Inventory CSV + HTML with coverage, autoescape
+- [x] **T15 (P1, human: ~2d / CC: ~45min)** — report — Inventory CSV + HTML with coverage, autoescape (done 2026-11-15: `privacy-scan report --format html`; every store value escaped with html.escape, no template engine; no scripts or external assets. Retention flags wait for T12)
   - Surfaced by: E3, Section 3 XSS, Section 11
   - Files: new src/pii_app/report.py
   - Verify: no fixture value in output; never-scanned source state; HTML-escaped filename
-- [ ] **T16 (P1, human: ~1wk / CC: ~2h)** — deploy — Dockerfile, compose (SQLite), K8s manifests (Postgres), egress allowlist, 413 limit
+- [x] **T16 (P1, human: ~1wk / CC: ~2h)** — deploy — Dockerfile, compose (SQLite), K8s manifests (Postgres), egress allowlist, 413 limit (done 2026-11-15: Dockerfile, deploy/compose.yaml, deploy/k8s/, deploy/smoke.sh in CI; non-root and network-disabled scan checked; compose run checked. Manifests checked on a kind cluster 2026-11-15 (deploy/k8s-check.sh: accepted, migrate and scan complete, NetworkPolicy enforced). NOT checked: model-backed scan in the image, amd64 build, a managed cluster. Measured on arm64: rules-only image 556 MB, model-backed 9.85 GB with the CUDA build of torch, then 1.93 GB once the lock took the CPU-only build on Linux (2026-11-15). The 413 limit already existed in api.py with tests)
   - Surfaced by: W7, R2, R5, A10, A14
   - Files: Dockerfile, deploy/compose.yaml, deploy/k8s/*.yaml, src/pii_app/api.py
   - Verify: non-root; network-disabled smoke job; kubectl --dry-run=client; 413 on oversize
-- [ ] **T17 (P1, human: ~1d / CC: ~30min)** — ops — Runbooks + `privacy-scan runs` + `sources test`
+- [x] **T17 (P1, human: ~1d / CC: ~30min)** — ops — Runbooks + `privacy-scan runs` + `sources test` (done 2026-11-15: both commands, docs/runbooks/ with five runbooks. NOT yet exercised on compose: that waits for T16)
   - Surfaced by: Section 8, Section 9
   - Files: docs/runbooks/*.md, src/pii_app/cli.py
   - Verify: runbook steps executed once on compose
-- [ ] **T18 (P2, human: ~1wk / CC: ~2h)** — lookup — E2 data-subject lookup by normalized HMAC
+- [x] **T18 (P2, human: ~1wk / CC: ~2h)** — lookup — E2 data-subject lookup by normalized HMAC (done 2026-11-15: lookup.py, `POST /v1/lookup`, named key only; scheduled sources only; every lookup is recorded in `lookup_events`, migration 0007)
   - Surfaced by: E2 (D5)
   - Files: new src/pii_app/lookup.py, src/pii_app/api.py
   - Verify: spaced and unspaced Aadhaar return same assets; retired-key matches
@@ -680,7 +683,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: NOT in scope P2 queue
   - Files: to be determined
   - Verify: per-item acceptance written when scheduled
-- [ ] **T20 (P1, human: ~30min / CC: ~5min)** — docs — Update CLAUDE.md architecture list with new modules
+- [x] **T20 (P1, human: ~30min / CC: ~5min)** — docs — Update CLAUDE.md architecture list with new modules (done 2026-11-14: architecture, commands and production gaps rewritten)
   - Surfaced by: Stale diagram audit
   - Files: CLAUDE.md
   - Verify: module list matches src/pii_app/
@@ -1109,6 +1112,23 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
   (uploads keep the single-document limit).
 - Eval corpus extended to 13 entities / 330 values; all precision/recall 1.00 [measured, synthetic].
 
+### Wave 3, diff and suppressions (T13) — complete 2026-11-15
+- Tests: 976 passed, 7 skipped on SQLite; lint clean. Not run on Postgres locally (CI runs the store
+  suite on both engines).
+- Suppressions are keyed by the finding row, not a second identity table: finding rows are never
+  deleted and keep their id when a retired-key digest is rewritten, so a suppression follows its value
+  across rotation with no extra matching. Migration 0006: `suppressions`, `suppression_events` (history).
+- API: `PUT` / `DELETE /v1/findings/{finding_id}/suppression` (named key only, reason required),
+  `GET /v1/sources/{job name}/suppressions` with `orphaned` (finding's key no longer in the ring).
+- Alerts: a new_findings event is composed again from the store immediately before it is sent; one
+  with nothing left is closed as `suppressed` and not sent.
+- Report: new columns `finding_id`, `status` (current | unverified | not_detected | asset_not_listed)
+  and `suppressed_by`. "removed" in the plan text is reported as `not_detected`: a later full read did
+  not find it, which may also mean the detectors or policy changed.
+- Limits: a suppression does not lower an asset's tier; upload-scan findings cannot be suppressed
+  (they have their own decisions); no CLI command and no run-summary count for suppressions yet;
+  sampled assets (O2) wait for T10.
+
 ## Continuous discovery and classification (scope added 2026-11-12, user request)
 
 This reverses the earlier "no in-process scheduler" choice (W6): the user asked for all four items below.
@@ -1119,11 +1139,11 @@ cron/K8s CronJob plus `privacy-scan run` remains supported.
   source leases still exclude a second scheduler or a manual run. SIGTERM/SIGINT finish the current run,
   then exit 0. A crashed run is logged (job name + exception type only) and its lease goes stale ->
   abandoned; other jobs continue. Store errors exit 3 so the supervisor restarts the process.
-- [ ] C2 Near-real-time change watch: per-source change feeds -> scan only changed assets. fs: OS file
+- [x] C2 (filesystem part done 2026-11-15: `watch: true` in a job, watch.py, changes runs in jobs.py; S3 and SQL feeds wait for T11/T10) Near-real-time change watch: per-source change feeds -> scan only changed assets. fs: OS file
   events where available, falling back to polling (SMB/NFS often deliver no events); S3: event
   notifications (after T11); SQL: updated_at/rowversion watermark (after T10). A periodic full listing
   still runs, because event feeds drop events.
-- [ ] C3 Auto-discover new sources: enumerate a configured parent (share root, S3 account, DB instance)
+- [x] C3 (filesystem part done 2026-11-15: `privacy-scan sources discover`, discover.py; threat model rows added in Section 3 first; S3 accounts and DB instances wait for T11/T10) Auto-discover new sources: enumerate a configured parent (share root, S3 account, DB instance)
   and report new children as `unscanned` (default) or auto-create jobs from a template (opt-in). Needs
   wider read credentials; record them in the threat model before building.
 - [ ] C4 Schema drift alerts (after T10): new table/column, dropped column, or a column whose entity set

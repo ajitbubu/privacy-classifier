@@ -2,13 +2,19 @@
 
 ## Deferred from /plan-ceo-review 2026-11-11 (docs/plans/2026-11-11-requirements-gap-plan.md)
 
-- [ ] **Indic-script OCR + Devanagari label detection (E6).** Ship tesseract `hin` (and pilot-chosen
-  regional) packs in the image; add Devanagari label regexes to India ID rules in identifiers.py.
-  Why deferred: no evidence yet that pilot data is regional-language, and no labelled eval set to
-  measure accuracy (CLAUDE.md forbids unmeasured accuracy claims). Interim: `PII_OCR_LANG=eng+hin`.
-  Trigger: pilot sample shows regional-language documents AND a synthetic eval corpus exists.
+- [x] **Indic-script OCR + Devanagari label detection (E6).** Done 2026-11-15, for Hindi:
+  - The image ships tesseract's `hin` pack (+2 MB). The default stays `PII_OCR_LANG=eng`; set
+    `eng+hin` to use it.
+  - Hindi labels for the India ID rules in identifiers.py: Aadhaar, PAN, voter ID, driving
+    licence, vehicle registration, ration card, GST, IFSC, UPI, health account. A label only
+    says where to look; the number's format and checksum still decide, as for English labels.
+  - Not done, and no accuracy is claimed: OCR quality on Hindi documents is unmeasured (no
+    labelled Hindi corpus); other regional scripts; Hindi labels for the rules in detect.py
+    (passport, mobile). A number written in Devanagari digits in a text file is detected, but
+    its fingerprint differs from the same number in Latin digits (normalize.py is unchanged:
+    changing it would re-alert every stored finding). OCR output already uses Latin digits.
 
-- [ ] **CI + image build (T-CI, P1 before Wave 4).** CI done (2026-11-14); the Docker image build for air-gapped pilots remains.
+- [x] **CI + image build (T-CI, P1 before Wave 4).** CI done (2026-11-14). Image done (2026-11-15): Dockerfile, `deploy/smoke.sh` as a CI job, `docker save` steps in deploy/README.md. CI does not publish the tarball; build it where the pilot image is cut.
   - **What:** git remote; CI job running `pytest` + `ruff check .` on SQLite and a Postgres service;
     Docker image build producing a `docker save` tarball for air-gapped pilots.
   - **Why:** eng D2/D15 require store tests on both engines; Wave 4 has no build/publish path.
@@ -20,32 +26,53 @@
 
 ## From /plan-eng-review 2026-11-14 (AI Data Discovery upload UI, ~/.gstack/projects/ajitbubu-privacy-classifier/main-eng-review-20261114-001300.md)
 
-- [ ] **Streaming extraction for files over 10 MB (T-LARGE) — now scheduled as Wave 3 (T11, T12).**
+- [x] **Streaming extraction for files over 10 MB (T-LARGE) — now scheduled as Wave 3 (T11, T12).** Done earlier (checkbox was stale; confirmed 2026-11-15): extract_stream handles TXT, LOG, JSONL, CSV, XLSX and PDF up to 2 GB, tests/test_streaming_extract.py.
   Moved from deferred by eng D2 (build streaming) and D18 (three waves). Wave 3 also raises the
   upload limits and adds the golden-equivalence contract (D11): files under the old limits must
   extract to identical segments, offsets, anchors and warnings.
 
-- [ ] **Real browser login (P1 before any shared deployment).**
-  - **What:** session login (users, HttpOnly cookie, CSRF token) in front of the API.
-  - **Why:** today the local proxy (web/vite.config.ts) adds one person's API key for everyone who can
-    reach 127.0.0.1:5173; audit names come from PII_API_KEYS_FILE, so a shared machine shares an identity.
-  - **Context:** eng D5 chose the proxy for local use; CLAUDE.md lists ingress authentication as a
-    production gap. The proxy's Host/Origin/CSRF checks (web/src/proxyGuard.ts) stay useful behind login.
-  - **Effort:** human ~1 wk / CC ~1 day. **Priority:** P1 before sharing. Approved eng D5.
+- [x] **Real browser login (P1 before any shared deployment).** Done 2026-11-15 (migration 0009).
+  - A person signs in on the app's sign-in page with their own API key from PII_API_KEYS_FILE
+    (no separate password store). The API sets an HttpOnly, SameSite=Strict session cookie (Secure
+    over https), 12 hours, stored as a hash; every write also needs the session's CSRF value
+    (`X-PII-Session-CSRF`), on top of the proxy's Host/Origin/CSRF checks.
+  - The proxy adds a key only when PII_UI_API_KEY is set (one person's own machine); by default it
+    adds none and people sign in. scripts/start-local no longer requires that variable.
+  - Sign-in attempts are limited (2026-11-15): 10 wrong keys in a minute pause sign-in for a
+    minute, for everyone, counted per API process.
+  - Not done: serving the built UI in production (there is still only
+    the Vite dev/preview proxy, and TLS has to come from whatever sits in front).
 
-- [ ] **True PDF text removal and image box redaction (P1, after Wave 2).**
-  - **What:** redaction writers for PDF and images that remove the text, not just cover it.
-  - **Why:** PDF and image uploads are scanned but reported "Not redacted: format not supported".
-  - **Blocked on:** OCR word boxes (positions per word) and a licence-cleared PDF redaction library.
-  - **Effort:** human ~3 wks / CC ~2–3 days. **Priority:** P1 after W2. Approved eng D19.
+- [x] **True PDF text removal and image box redaction (P1, after Wave 2).** Done 2026-11-15, with
+  no change to how files are scanned.
+  - **Images (PNG, JPEG, TIFF):** redact_image.py covers the words of each approved finding with
+    solid black boxes, placed from Tesseract's word boxes, which must match the scan's text word
+    for word or the file is refused. Metadata is dropped.
+  - **PDF:** redact_pdf.py turns every page into an image with black boxes; the copy has no text
+    layer, so text under a box is removed, not covered. A page read as text is placed from
+    PDFium's character boxes, whose characters must be the scan's characters in order (else
+    refused); a page read with OCR is handled as an image. Pictures on text pages, annotations,
+    form fields, document information, bookmarks, links and attachments are not carried over.
+  - **Both:** checked on the saved bytes (each box black; with OCR on, the covered text can no
+    longer be read there). Every style is drawn as a black box and the file's result says so.
+  - **Limits:** the redacted PDF is not searchable and is larger; a PDF whose text PDFium orders
+    differently from the scan (some multi-column layouts) is refused; a picture inside grouped
+    content refuses the file; text drawn as shapes is not found; OCR pages need Tesseract; PDFs
+    over 10 MB are not redacted; PDF and image attachments inside an email are still dropped;
+    Redaction Preview shows no masked preview for PDFs or images. Only small synthetic PDFs
+    were tried: real-world PDFs will show how often the "refused" cases occur.
 
-- [ ] **"Broad" confidence level (P3).**
-  - **What:** define a looser level than Balanced and measure its recall and precision against
-    Balanced on the eval corpus (tests/eval) before it appears in Configure Detection.
-  - **Why:** eng D9 shows only Strict and Balanced because model scores are uncalibrated (CLAUDE.md).
-  - **Effort:** human ~1 wk / CC ~1 day. **Priority:** P3. Approved eng D20.
+- [x] **"Broad" confidence level (P3).** Defined and measured 2026-11-15, rules only; **not
+  offered** in Configure Detection and not accepted by the API (docs/eval/broad-level.md).
+  - Definition: Broad also reports a number that passes an identifier's checksum with no label
+    next to it, for review. Everything else is as Balanced.
+  - Cost, measured: 7% to 19% of random unlabelled numbers of 8 to 12 digits are reported (10% of
+    15-digit ones). On the synthetic corpus Broad adds 17 false positives to Balanced's 0.
+  - Benefit: not measured. The corpus has no unlabelled true identifier, the only thing Broad
+    could find, and no model checkpoint was available.
+  - To revisit: a labelled sample where identifiers appear without labels, and a model-backed run.
 
-- [ ] **Give the UI's additions back to the design system (DT10, P3).**
+- [ ] **Give the UI's additions back to the design system (DT10, P3).** Hand-off written 2026-11-15: docs/design-system-contributions.md (tokens with computed contrast, four components, two defects with suggested fixes). Decided 2026-11-15: the hand-off goes to the design system's maintainers, who apply it in the design system's own source. It is not synced from this repository, which is an app with a vendored copy of the bundle: a sync would make the design system match this app.
   - **What:** upstream to the Data Safeguard UCM design system: the category and redaction-outcome
     tokens (`--cat-*`, `--res-*` in web/src/styles/app.css), the state → Badge + icon map
     (web/src/status/badges.tsx), the focus-trapping dialog (web/src/components/AccessibleDialog.tsx),
@@ -57,12 +84,26 @@
       a global ReactDOM exists; the app keeps ReactDOM off the global object (web/src/ds/setup.ts).
   - **Effort:** human ~0.5 day. **Priority:** P3. Approved design DT10.
 
-- [ ] **Open product questions from the UI build (awaiting a decision).**
-  - Redaction Style options shown in the canvas but not built, because the backend writes four fixed
-    styles: asterisk length and character, bracket style, case, "number each value", partial-mask counts.
-  - "Scan the Other N Files" after a stop (needs a re-scan of only the not-scanned files).
-  - "What Was Redacted" log on Scan Results, and "Download Report" (no report generator yet).
-  - Saved policies and custom data types on Configure Detection (no backend).
+- [x] **Open product questions from the UI build (awaiting a decision).** All built 2026-11-15, as the PRD defines them; see each line below.
+  - (Done 2026-11-15, as the PRD defines them, X3/X5/X7: asterisk character and fixed length,
+    label brackets and case, partial-mask count and side. One set per scan, kept with each approval,
+    migration 0008.) Editable label text (X4) done 2026-11-15: a data type's label can have
+    its own text, letters, digits, spaces, _ and - only, written as typed. Numbered labels (X6) done
+    2026-11-15 (migration 0011): the same value has the same number within its data type across
+    the whole scan, in the order findings are listed (file, then position). A JSON field name holding personal data cannot be masked with
+    the letter X; that file is refused with `key_mask_reads_as_field_name`.
+  - (Done 2026-11-15: "Scan the Other N Files" on a stopped scan. `POST .../rescan {"only":
+    "not_scanned"}` queues only the files a stop left unscanned; settings cannot change with it.)
+  - (Done 2026-11-15: "What Was Redacted" on Scan Results, per file and data type with the style or
+    the reason code; counts only.) (Done 2026-11-15: "Download Report", a CSV of the
+    Scan Results counts at `GET .../report`; still available after the files are deleted.)
+  - (Done 2026-11-15: saved policies, PRD C1/C8, migration 0010. Save as Policy on Configure Detection stores the data types, confidence, style, its options and per-type styles under a unique name; a saved policy is a starting point like a pack. `GET/POST/DELETE /v1/policies`.)
+    (Done 2026-11-15: custom data types, PRD C2, migration 0012. A named pattern added on
+    Configure Detection appears under Custom, off until switched on, in no pack. A scan copies the
+    definitions it uses, so a later delete does not change it. Adding or deleting needs a named
+    key; every match runs under a time limit. `GET/POST/DELETE /v1/custom-types`.)
+    Still open: editing a saved policy or a custom data type in place (delete and add again);
+    trying a pattern against sample text before saving it.
 
 
 ## From /review + /qa of PR #1, 2026-11-14 (deferred; the critical findings were fixed on the branch)
@@ -93,9 +134,10 @@
   - (Done: a batch's findings are merged per value and written in bulk.)
   - (Done: `_text_lines` and `_lines` keep the unfinished line as pieces: linear on long lines.)
   - (Done: `approval_items(occurrence_id)` index, migration 0004.)
-- [ ] **Dense large files hit `finding_limit_exceeded` (P2).** 5,000 findings per 300k-char batch
-  (pipeline.py MAX_FINDINGS_PER_DOCUMENT) fails a large CSV with one value per short row. Fails
-  explicitly, but decide whether streamed batches should size by findings too.
+- [x] **Dense large files hit `finding_limit_exceeded` (P2).** Done 2026-11-15: scans whose results
+  are stored (worker, scheduled runs, the re-scan of a redacted copy) scan a document over the limit
+  in halves by segment (`Pipeline.scan_document_split`). One segment over 5,000 findings still fails
+  explicitly, and `POST /v1/scans` keeps the limit (its findings come back in one response).
 - [x] **Decisions on stale or mid-rescan findings (P2).** Done: refused (`occurrence_not_current`, `scan_busy`); carry-over uses the newest run with results. `set_occurrence_decision` accepts an
   occurrence from a past run and returns 200 while doing nothing; a decision made during a rescan
   after its batch was saved is not carried; a file that fails on rescan moves `run_id` to a run with no
@@ -103,9 +145,10 @@
 - [x] **Preview parses untrusted files in the API process (P2).** Done: source maps and indexes are built in an isolated child. `source_texts` and the large-file
   indexes run openpyxl / python-docx / email parsing in the request thread with no time or memory
   limit (preview.py `_sources`). Move them behind `run_isolated`.
-- [ ] **Parser children hold the master storage key (P3, investigate).** The `EncryptedStorage` object
-  is pickled into parser children (worker.py `_scan_file`, redaction_service.py `_redact_large`);
-  pass a per-object read handle and keep writes in the parent.
+- [x] **Parser children hold the master storage key (P3, investigate).** Done 2026-11-15: children
+  (extraction, large redaction, verification, preview) get a `storage.ObjectAccess`, one object's
+  subkey and path, not the `EncryptedStorage`. The large writer still writes its output itself, but
+  through an access to a key the parent chose (and deletes on failure), so it holds two subkeys.
 - [x] **Verification re-scans the child's documents, not the stored bytes (P3, investigate).** Done (decided 2026-11-14).
   redaction_service.py `_redact_file` stores `redacted.data` but re-scans the documents the child
   reported; re-extract the stored output in a fresh child before marking it verified.
@@ -130,6 +173,41 @@
   stale / supersede; 401 on every `/v1` route (with a check that the list covers them all).
 - [x] **Timing-sensitive worker tests (P3).** Done: control after the first saved batch; first batch sent at once. `steady_batches_child` sleeps 0.6 s against a 1 s limit, and
   the between-batch pause/stop tests can fire before any batch is saved (tests/test_worker.py).
-- [ ] **XLSX header cells holding a detected value are refused, not redacted.** Extraction prefixes each
-  data cell with its header, so masking the header changes every row and verification refuses the
-  file (safe, but unhelpful).
+- [x] **XLSX header cells holding a detected value are refused, not redacted.** Done 2026-11-15, and
+  for CSV too (small and streamed), which had the same defect. Extraction prefixes each data cell
+  with its header, so masking the header changes every row; the writers now expect the changed
+  label in each data row and place the masks after it.
+
+## Needs a decision (from the /loop of 2026-11-15; nothing below was started)
+
+- [x] **CPU-only `torch` in the image.** Done 2026-11-15: on Linux, `uv.lock` takes `torch` from
+  the CPU-only index (`[tool.uv.sources]` in pyproject.toml; same version, `2.15.0+cpu`). The
+  model-backed image went from 9.85 GB to 1.93 GB (arm64, measured); rules-only stays 556 MB.
+  macOS and `pip install` are unaffected. Not measured: an amd64 build.
+- [x] **Folder change watch (plan C2).** Done 2026-11-15 for folders. A job with `watch: true`,
+  under `privacy-scan serve`, reads a file about two seconds after it stops changing, in a
+  "changes" run that reads only the named files. Such a run lists nothing else, so it never makes
+  other files look gone, never delays the next full run and does not count towards the periodic
+  full rescan. Needs the new optional `watch` extra (`watchdog`, pinned in uv.lock); without it a
+  watched job refuses to start. The full run every `interval_minutes` stays the backstop: events
+  can be lost, and SMB/NFS shares often deliver none. Not done: `watch` under `privacy-scan run`
+  or the Kubernetes CronJob (both are one-shot); the image does not include the extra by default.
+- [x] **Auto-discover new sources (plan C3).** Done 2026-11-15 for folders (the only source kind):
+  `privacy-scan sources discover --parent DIR --job a.yaml ...` lists the parent's immediate
+  folders as covered, partly covered or unscanned. Report only by default; `--template` with
+  `--out-dir` writes a job file per unscanned folder (never run, never overwritten). The wider
+  read access was recorded in the plan's threat model first. Not considered: a job's
+  include/exclude patterns; folders deeper than the first level.
+- [x] **Kubernetes manifests against a cluster.** Done 2026-11-15 with `deploy/k8s-check.sh` on a
+  throwaway kind cluster: the API server accepts every manifest under the "restricted" pod
+  security rules; the migrate Job and a scan from the CronJob complete against PostgreSQL; the
+  NetworkPolicy is enforced. Found: with kind's network plugin a new pod's traffic is unfiltered
+  for its first moments. Not checked: a managed Kubernetes service or another network plugin.
+- [x] **Audit trail for `POST /v1/lookup`.** Done 2026-11-15 (migration 0007, `lookup_events`): who, which data type, how many matches, when; never the value or its fingerprint. `GET /v1/lookups` lists it.
+- Still waiting on earlier decisions or outside input: SQL/S3/SFTP/SharePoint connectors and schema
+  drift alerts (gate G0), policy tiers and DPDP citations (legal review), PDF and image redaction
+  (a licence-cleared library), the "Broad" level (model-backed measurements), Indic OCR (pilot
+  evidence), custom data types on Configure Detection, a production way to serve the UI behind
+  TLS, design-system upstreaming, and the plan's P2 queue (T19).
+- Done since this list was written: real browser login, the Redaction Style options (including
+  label text and numbered labels), saved policies, the lookup audit trail.
