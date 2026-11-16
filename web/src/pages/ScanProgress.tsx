@@ -17,7 +17,7 @@ import { formatBytes, formatDateTime, formatDuration } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT, packTypes } from "../setup";
 import { ScanStateBadge } from "../status/badges";
-import { STYLE_NAMES } from "../styleSamples";
+import { optionsSummary, STYLE_NAMES } from "../styleSamples";
 import { StopDialog } from "./RunningScans";
 
 const FINISHED = new Set(["done", "failed", "not_scanned"]);
@@ -62,6 +62,17 @@ export function ScanProgress() {
   if (error && !scan) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
   if (!scan) return <p className="muted" aria-busy="true">Loading scan…</p>;
 
+  const notScanned = files.filter((f) => f.stage === "not_scanned").length;
+  async function scanOthers() {
+    setProblem(null);
+    try {
+      await api.rescanNotScanned(id);
+      await refresh();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setProblem(`${copy.title} ${copy.fix}`);
+    }
+  }
   async function control(action: "pause" | "resume" | "stop") {
     setProblem(null);
     try {
@@ -120,6 +131,11 @@ export function ScanProgress() {
               <Square aria-hidden="true" />{scan.state === "queued" ? "Cancel" : "Stop"}
             </Button>
           )}
+          {scan.state === "stopped" && notScanned > 0 && scan.files_state === "present" && (
+            <Button variant="outline" size="xl" onClick={() => void scanOthers()}>
+              <CirclePlay aria-hidden="true" />Scan the Other {notScanned} {notScanned === 1 ? "File" : "Files"}
+            </Button>
+          )}
           {["completed", "stopped", "failed"].includes(scan.state) && (
             <Button variant="default" size="xl" as={Link} to={`/scans/${id}/results`}>
               {scan.state === "completed" ? "View Results" : "View Partial Results"}
@@ -148,7 +164,7 @@ export function ScanProgress() {
           <Info aria-hidden="true" />
           <span><strong>Stopped with partial results: {finished.filter((f) => f.stage !== "not_scanned").length} of {scan.files_total} files scanned</strong>
             <span style={{ display: "block" }}>Results and redaction cover only the files that finished.
-              The others weren't scanned; start a new scan for them when you're ready.</span></span>
+              The others weren't scanned; scan them when you're ready.</span></span>
         </div>
       )}
       {scan.state === "failed" && (
@@ -317,6 +333,7 @@ export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Cata
     short: CATEGORY_SHORT[c.id] ?? c.name,
     count: catalog.data_types.filter((t) => t.category === c.id && chosen.has(t.id)).length,
   })).filter((c) => c.count > 0) : [];
+  const styleOptions = optionsSummary(config.style_options);
   return (
     <section aria-labelledby="cfg-title" className="card section-pad">
       <h2 id="cfg-title" className="section-title">Configuration Used</h2>
@@ -328,6 +345,7 @@ export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Cata
         <dd>{types.length}{byCategory.length > 0 && ` · ${byCategory.map((c) => `${c.short} ${c.count}`).join(", ")}`}</dd>
         <dt>Confidence</dt><dd>{config.mode === "strict" ? "Strict" : "Balanced"}</dd>
         <dt>Redaction</dt><dd>{config.style ? `${STYLE_NAMES[config.style]} by default` : "—"}</dd>
+        {styleOptions.length > 0 && (<><dt>Style options</dt><dd>{styleOptions.join("; ")}</dd></>)}
       </dl>
     </section>
   );

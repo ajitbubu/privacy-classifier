@@ -1,10 +1,14 @@
 /**
  * Dev server and local "preview" server share one proxy (eng D5):
  *   - binds 127.0.0.1 only;
- *   - /api/* -> the API on 127.0.0.1:8000, with X-API-Key added here from
- *     PII_UI_API_KEY. The key is read by Node and never handed to the browser
- *     bundle (no `define`, no VITE_ prefix); scripts/check-bundle.mjs checks.
- *   - any X-API-Key the browser sends is dropped;
+ *   - /api/* -> the API on 127.0.0.1:8000.
+ *   - Without PII_UI_API_KEY (the default): nothing is added. Each person signs
+ *     in on the app's sign-in page and is known by their session cookie.
+ *   - With PII_UI_API_KEY (one person's own machine): X-API-Key is added here,
+ *     so there is no sign-in and everyone who can reach this port acts as that
+ *     person. The key is read by Node and never handed to the browser bundle
+ *     (no `define`, no VITE_ prefix); scripts/check-bundle.mjs checks.
+ *   - any X-API-Key the browser sends is dropped, in both modes;
  *   - checkUiRequest (src/proxyGuard.ts) runs before the proxy.
  */
 /// <reference types="vitest/config" />
@@ -17,10 +21,12 @@ import { allowedHostsFor, apiPath, checkUiRequest } from "./src/proxyGuard";
 const PORT = Number(process.env.PII_UI_PORT ?? 5173);
 const API = process.env.PII_UI_API_TARGET ?? "http://127.0.0.1:8000";
 
-function apiKey(): string {
+/** The key to add to every request, or null: people sign in themselves. */
+function apiKey(): string | null {
   const key = process.env.PII_UI_API_KEY ?? "";
+  if (key === "") return null;
   if (key.length < 32) {
-    throw new Error("PII_UI_API_KEY must hold the person's API key (32+ characters)");
+    throw new Error("PII_UI_API_KEY, when set, must hold the person's API key (32+ characters)");
   }
   return key;
 }
@@ -65,7 +71,7 @@ function proxy(): Record<string, ProxyOptions> {
       configure(server) {
         server.on("proxyReq", (proxyReq) => {
           proxyReq.removeHeader("x-api-key");
-          proxyReq.setHeader("X-API-Key", key);
+          if (key !== null) proxyReq.setHeader("X-API-Key", key);
         });
       },
     },
@@ -76,7 +82,7 @@ export default defineConfig(({ command }) => {
   // Vitest loads this file too; tests never proxy, so they need no key.
   const serving = command === "serve" && !process.env.VITEST;
   // cors: false: never answer a preflight, so no other origin can call the API
-  // through the key this proxy adds (src/proxyGuard.ts).
+  // through this proxy, with a person's session or an added key (src/proxyGuard.ts).
   const shared = { host: "127.0.0.1", port: PORT, strictPort: true, cors: false,
                    allowedHosts: ["localhost", "127.0.0.1"] };
   return {

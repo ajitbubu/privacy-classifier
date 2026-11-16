@@ -14,5 +14,8 @@ export default defineConfig({
       env: { PII_E2E_API_PORT: "8766" } },
     { command: "npx vite --logLevel warn", url: "http://127.0.0.1:5174", timeout: 60_000,
       env: { PII_UI_PORT: "5174", PII_UI_API_KEY: KEY, PII_UI_API_TARGET: "http://127.0.0.1:8766" } },
+    // A second proxy that adds no key: people sign in (e2e/login.spec.ts).
+    { command: "npx vite --logLevel warn", url: "http://127.0.0.1:5175", timeout: 60_000,
+      env: { PII_UI_PORT: "5175", PII_UI_API_KEY: "", PII_UI_API_TARGET: "http://127.0.0.1:8766" } },
   ],
 });

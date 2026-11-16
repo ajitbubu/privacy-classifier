@@ -94,6 +94,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const typeName = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.name ?? entity;
   const categoryOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.category ?? "pi";
   const scannedCount = coverage.scanned + coverage.partial;
+  const log = results.redaction_log ?? [];
 
   async function remove() {
     setConfirmDelete(false);
@@ -147,6 +148,11 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           {canReview && (
             <Button variant={anyDownload ? "outline" : "default"} size="xl" as={Link} to={`/scans/${scan.id}/preview`}>
               Review and Approve
+            </Button>
+          )}
+          {scan.state !== "draft" && (
+            <Button variant="outline" size="xl" as="a" href={api.reportUrl(scan.id)} download>
+              <Download aria-hidden="true" />Download Report
             </Button>
           )}
         </div>
@@ -336,6 +342,36 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           </TableBody>
         </Table>
       </section>
+
+      {log.length > 0 && (
+        <section aria-labelledby="log-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="section-head" style={{ padding: "0 20px" }}>
+            <h2 id="log-title" className="section-title">What Was Redacted</h2>
+            <p className="muted section-lede">Every decided finding, by file and data type, from the latest approval.</p>
+          </div>
+          <Table aria-labelledby="log-title">
+            <TableHeader><TableRow>
+              <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Data Type</TableHead>
+              <TableHead style={{ textAlign: "right" }}>Occurrences</TableHead>
+              <TableHead style={{ paddingRight: 20 }}>Result</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {log.map((entry) => (
+                <TableRow key={`${entry.file_id}|${entry.entity}|${entry.result}|${entry.style ?? entry.reason}`}>
+                  <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>
+                    {files.find((f) => f.file_id === entry.file_id)?.name ?? "—"}</TableCell>
+                  <TableCell>{typeName(entry.entity)}</TableCell>
+                  <TableCell className="num" style={{ textAlign: "right" }}>{entry.count}</TableCell>
+                  <TableCell style={{ whiteSpace: "normal", paddingRight: 20 }}>
+                    {entry.result === "redacted"
+                      ? `Redacted${entry.style ? ` · ${STYLE_NAMES[entry.style]}` : ""}`
+                      : `Not redacted: ${reasonCopy(entry.reason ?? "not_redacted").text}`}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
+      )}
 
       {results.not_redacted_reasons.length > 0 && (
         <section aria-labelledby="not-title" className="card section-pad">

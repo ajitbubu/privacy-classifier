@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { exampleTypes, sample } from "./styleSamples";
+import { cleanLabelText, DEFAULT_STYLE_OPTIONS as D, exampleTypes, sample } from "./styleSamples";
 import { CATALOG } from "./test/catalog";
 
 const [person, phone] = CATALOG.data_types;
@@ -14,6 +14,47 @@ describe("style samples", () => {
     expect(sample("partial", phone)).toBe("+** ***** *3210");
     // Kept characters of a name are shown as "·", never invented.
     expect(sample("partial", person)).toBe("***** **····");
+  });
+
+  it("mirror the backend's style options", () => {
+    // Each line matches redact.mask(...) with the same options in tests/test_redact.py.
+    expect(sample("asterisks", person, { ...D, asterisk_char: "X" })).toBe("X".repeat(12));
+    expect(sample("asterisks", person, { ...D, asterisk_char: "#", asterisk_fixed: true })).toBe("#####");
+    expect(sample("label", phone, { ...D, label_brackets: "angle" })).toBe("<PHONE NUMBER>");
+    expect(sample("label", phone, { ...D, label_brackets: "curly", label_case: "title" }))
+      .toBe("{{Phone Number}}");
+    expect(sample("partial", phone, { ...D, partial_keep: 2 })).toBe("+** ***** ***10");
+    // The example is already masked ("+91 ***** *3210"): its kept stars show as "·".
+    expect(sample("partial", phone, { ...D, partial_side: "start" })).toBe("+91 ··*** *****");
+    // Kept only when at least as many are masked: 12 characters can keep 6, 11 cannot.
+    expect(sample("partial", phone, { ...D, partial_keep: 6 })).toBe("+** ****· ·3210");
+    expect(sample("partial", person, { ...D, partial_keep: 6 })).toBe("***** ******");
+    // Options of one style never change another.
+    const every = { asterisk_char: "X", asterisk_fixed: true, label_brackets: "angle",
+                    label_case: "title", partial_keep: 2, partial_side: "start", label_text: {}, label_numbered: false } as const;
+    expect(sample("blackout", person, every)).toBe("█".repeat(12));
+    for (const style of ["blackout", "asterisks", "label", "partial"] as const) {
+      expect(sample(style, phone, D)).toBe(sample(style, phone));
+    }
+  });
+
+  it("writes a data type's own label text as typed", () => {
+    const options = { ...D, label_brackets: "angle" as const, label_case: "title" as const,
+                      label_text: { PHONE: "TEL" } };
+    expect(sample("label", phone, options)).toBe("<TEL>");          // not "Tel": as typed
+    expect(sample("label", person, options)).toBe("<Person>");      // others keep their name
+    expect(sample("asterisks", phone, options)).toBe(sample("asterisks", phone));
+    // Only letters, digits, spaces, "_" and "-": nothing that reads as markup or a bracket.
+    expect(cleanLabelText(" <b>Work</b> [email]_1-x ")).toBe("bWorkb email_1-x ");
+    expect(cleanLabelText("x".repeat(50))).toHaveLength(40);
+  });
+
+  it("shows a numbered label with number 1", () => {
+    // Matches redact.mask(..., "label", numbered options, 1) in tests/test_redact.py.
+    expect(sample("label", phone, { ...D, label_numbered: true })).toBe("[PHONE NUMBER 1]");
+    expect(sample("label", phone, { ...D, label_numbered: true, label_brackets: "curly",
+                                    label_text: { PHONE: "TEL" } })).toBe("{{TEL 1}}");
+    expect(sample("asterisks", phone, { ...D, label_numbered: true })).toBe(sample("asterisks", phone));
   });
 
   it("builds the example sentence from selected types only", () => {

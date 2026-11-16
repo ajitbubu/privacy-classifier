@@ -1,6 +1,7 @@
 /**
- * Local proxy guard (eng D5 + outside #9). The proxy adds the API key, so it is
- * the auth boundary: anything that can reach it acts as the signed-in person.
+ * Local proxy guard (eng D5 + outside #9). Requests through the proxy act as a
+ * person: the one whose session cookie the browser sends, or, when the proxy
+ * adds a key (PII_UI_API_KEY), that key's owner for anything that can reach it.
  * Every /api request must therefore come from this app in this browser:
  *
  *  - Host must be one of ours: stops DNS rebinding (evil.example -> 127.0.0.1).

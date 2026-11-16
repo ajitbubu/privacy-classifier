@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { defaultSetup, modification, scanConfig } from "./setup";
+import { defaultSetup, modification, policyFromSetup, scanConfig } from "./setup";
+import { DEFAULT_STYLE_OPTIONS } from "./styleSamples";
 import { CATALOG } from "./test/catalog";
 
 describe("scan setup", () => {
   it("starts from GDPR, Balanced, Label", () => {
     expect(defaultSetup(CATALOG)).toEqual({ pack: "GDPR", selected: ["PERSON", "PHONE", "EMAIL"],
-                                             mode: "balanced", style: "label", overrides: {} });
+                                             mode: "balanced", style: "label", overrides: {},
+                                             options: DEFAULT_STYLE_OPTIONS });
   });
 
   it("sends data_types only when the selection differs from the pack", () => {
@@ -15,6 +17,15 @@ describe("scan setup", () => {
     const changed = { ...setup, selected: ["PERSON", "EMAIL", "BANK_ACCOUNT"] };
     expect(modification(CATALOG, changed)).toEqual({ off: 1, on: 1 });
     expect(scanConfig(CATALOG, changed)).toEqual({ pack: "GDPR", mode: "balanced", style: "label",
+                                                   style_options: DEFAULT_STYLE_OPTIONS,
                                                    data_types: ["BANK_ACCOUNT", "EMAIL", "PERSON"] });
+  });
+
+  it("saves the selection, settings and only the styles of types that are on", () => {
+    const setup = { ...defaultSetup(CATALOG), selected: ["PHONE", "EMAIL"], mode: "strict" as const,
+                    overrides: { EMAIL: "label" as const, PERSON: "blackout" as const } };
+    expect(policyFromSetup("HR records", setup)).toEqual({
+      name: "HR records", pack: "GDPR", data_types: ["EMAIL", "PHONE"], mode: "strict", style: "label",
+      style_options: DEFAULT_STYLE_OPTIONS, overrides: { EMAIL: "label" } });
   });
 });

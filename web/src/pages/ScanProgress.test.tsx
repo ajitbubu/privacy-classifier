@@ -87,12 +87,40 @@ describe("Scan in Progress", () => {
     expect(screen.getByRole("link", { name: "View Partial Results" }).getAttribute("href")).toBe("/scans/s1/results");
   });
 
+  it("scans only the files a stop left unscanned", async () => {
+    const fetchMock = renderPage(
+      scan("stopped", [file(0, "done"), file(1, "not_scanned"), file(2, "not_scanned")]),
+      { "POST /v1/upload-scans/s1/rescan": scan("queued", [file(0, "done"), file(1, "queued"), file(2, "queued")]) });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Scan the Other 2 Files" }));
+    const call = fetchMock.mock.calls.find(([url, init]) =>
+      String(url).endsWith("/rescan") && (init as RequestInit).method === "POST")!;
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({ only: "not_scanned" });
+  });
+
+  it("offers no partial scan once the files are deleted or nothing was left out", async () => {
+    renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned")], { files_state: "deleted" }));
+    await screen.findByText("Stopped with partial results: 1 of 2 files scanned");
+    expect(screen.queryByRole("button", { name: /Scan the Other/ })).toBeNull();
+  });
+
   it("shows the configuration used, including changes to the pack", async () => {
     renderPage(scan("running", [file(0, "queued")]));
     const config = (await screen.findByRole("heading", { name: "Configuration Used" })).closest("section")!;
     expect(config.textContent).toContain("GDPR (modified: 2 types off, 1 on)");
     expect(config.textContent).toContain("2 · PI 1, PFI 1");
     expect(config.textContent).toContain("Label by default");
+    expect(config.textContent).not.toContain("Style options");  // defaults: nothing to say
+  });
+
+  it("names the style options that differ from the defaults", async () => {
+    renderPage(scan("running", [file(0, "queued")], { config: {
+      pack: "GDPR", mode: "balanced", style: "asterisks", data_types: ["PERSON"],
+      style_options: { asterisk_char: "#", asterisk_fixed: true, label_brackets: "curly",
+                       label_case: "title", partial_keep: 2, partial_side: "start", label_text: {}, label_numbered: false } } }));
+    const config = (await screen.findByRole("heading", { name: "Configuration Used" })).closest("section")!;
+    expect(config.textContent).toContain(
+      "asterisks written as #; asterisk masks always 5 characters; labels in {{ }}; " +
+      "labels in Title Case; partial mask keeps 2 at the start");
   });
 });
 

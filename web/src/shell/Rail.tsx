@@ -10,6 +10,8 @@ import {
 } from "lucide-react";
 import { NavLink } from "react-router-dom";
 
+import { useSession } from "../session/SessionGate";
+
 interface Item { key: string; label: string; icon: LucideIcon; to?: string }
 
 const ITEMS: Item[] = [
@@ -23,6 +25,7 @@ const ITEMS: Item[] = [
 ];
 
 export function Rail({ activeCount }: { activeCount: number }) {
+  const { session, signOut } = useSession();
   return (
     <aside className="rail" aria-label="AI Data Discovery">
       <div className="rail-logo">
@@ -55,6 +58,12 @@ export function Rail({ activeCount }: { activeCount: number }) {
           ))}
         </ul>
       </nav>
+      {session?.signed_in_with === "session" && (
+        <div className="rail-user">
+          <span className="rail-user-name"><span className="sr-only">Signed in as </span>{session.actor}</span>
+          <button type="button" className="rail-signout" onClick={() => void signOut()}>Sign Out</button>
+        </div>
+      )}
     </aside>
   );
 }
