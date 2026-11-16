@@ -12,6 +12,7 @@
  */
 import { ArrowLeft, ArrowRight, Info, Plus, RotateCcw, Save, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -123,6 +124,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   onDeleteCustomType?: (custom: CustomType) => Promise<string | null>;
 }) {
   const announce = useAnnounce();
+  const canAdmin = useCan()("admin");
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Policy | null>(null);
   const [adding, setAdding] = useState(false);
@@ -250,7 +252,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
                   </button>
                   {onDeletePolicy && (
                     <button type="button" className="policy-delete" aria-label={`Delete policy ${p.name}`}
-                            onClick={() => { setDialogProblem(null); setDeleting(p); }}>
+                            disabled={!canAdmin} onClick={() => { setDialogProblem(null); setDeleting(p); }}>
                       <Trash2 aria-hidden="true" />
                     </button>
                   )}
@@ -262,6 +264,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         {modified && <p className="muted" style={{ margin: 0, fontSize: 13 }}>Choosing a pack replaces your current selection.</p>}
       </section>
 
+      <RoleBanner need="admin" what="Saving or deleting a policy or a custom data type" />
       <div role="status" aria-live="polite" className="card status-row">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 16px" }}>
           <strong>{packLabel}{modified && " · Modified"}</strong>
@@ -277,7 +280,8 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           {onSavePolicy && chosen.size > 0 && (
-            <Button variant="outline" className="h44" onClick={() => { setDialogProblem(null); setSaving(true); }}>
+            <Button variant="outline" className="h44" disabled={!canAdmin}
+                    onClick={() => { setDialogProblem(null); setSaving(true); }}>
               <Save aria-hidden="true" />Save as Policy
             </Button>
           )}
@@ -352,7 +356,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
                   {onDeleteCustomType && (
                     <button type="button" className="policy-delete" style={{ minHeight: 44 }}
                             aria-label={`Delete custom data type ${c.name}`}
-                            onClick={() => { setDialogProblem(null); setRemoving(c); }}>
+                            disabled={!canAdmin} onClick={() => { setDialogProblem(null); setRemoving(c); }}>
                       <Trash2 aria-hidden="true" />
                     </button>
                   )}
@@ -361,7 +365,8 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
             </ul>
           )}
           <div>
-            <Button variant="outline" className="h44" onClick={() => { setDialogProblem(null); setAdding(true); }}>
+            <Button variant="outline" className="h44" disabled={!canAdmin}
+                    onClick={() => { setDialogProblem(null); setAdding(true); }}>
               <Plus aria-hidden="true" />Add Custom Data Type
             </Button>
           </div>

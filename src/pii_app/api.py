@@ -141,6 +141,8 @@ REVIEWER_WRITES = frozenset({
     ("POST", _UPLOAD),
     ("PUT", _UPLOAD + "/{scan_id}/files"),
     ("DELETE", _UPLOAD + "/{scan_id}/files/{scan_file_id}"),
+    # Cancelling a draft. The handler asks for admin once the scan has started.
+    ("DELETE", _UPLOAD + "/{scan_id}/files"),
     ("POST", _UPLOAD + "/{scan_id}/start"),
     ("POST", _UPLOAD + "/{scan_id}/control"),
     ("POST", _UPLOAD + "/{scan_id}/rescan"),
@@ -493,10 +495,15 @@ def get_health(request: Request):
     return {"api": "ok", "worker": worker, "worker_last_seen_ms": last, "now_ms": now}
 
 
-@app.delete("/v1/upload-scans/{scan_id}/files", dependencies=[Depends(authenticate)])
-def delete_upload_scan_files(scan_id: str, up: Uploads = Depends(uploads)):
+@app.delete("/v1/upload-scans/{scan_id}/files")
+def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depends(authenticate),
+                             up: Uploads = Depends(uploads)):
     """"Delete Scan Files Now" (eng D23): only when idle; 409 scan_busy while the
-    scan is running or pausing or a redaction is queued or running."""
+    scan is running or pausing or a redaction is queued or running. A reviewer
+    may discard a draft (cancelling an upload); after that it needs an admin."""
+    scan = up.store.get_scan(scan_id)
+    if scan is not None and scan["state"] != "draft" and actor_role(request, actor) == "reviewer":
+        raise HTTPException(403, "role_required")
     try:
         delete_scan_files(up.store, up.storage, scan_id, "user_request")
     except StoreError as exc:

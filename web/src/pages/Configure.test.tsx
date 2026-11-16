@@ -10,6 +10,7 @@ import { AnnouncerProvider } from "../components/Announcer";
 import { defaultSetup, type Setup } from "../setup";
 import { DEFAULT_STYLE_OPTIONS } from "../styleSamples";
 import { CATALOG } from "../test/catalog";
+import { AsRole } from "../test/asRole";
 import { ConfigureForm } from "./Configure";
 
 const POLICY: Policy = {
@@ -235,5 +236,21 @@ describe("Configure Detection", () => {
     await user.click(screen.getByRole("button", { name: "Delete custom data type Employee code" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete Data Type" }));
     await waitFor(() => expect(onDelete).toHaveBeenCalledWith(CUSTOM));
+  });
+
+  it("turns saving a policy off for a reviewer and says why; choosing data types stays on", async () => {
+    const user = userEvent.setup();
+    render(<AsRole role="reviewer"><Harness onSavePolicy={vi.fn(async () => null)} /></AsRole>);
+    expect((screen.getByRole("button", { name: "Save as Policy" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("You are signed in as a reviewer. Saving or deleting a policy or a custom data type "
+      + "needs an administrator.")).toBeTruthy();
+    await user.click(screen.getByRole("switch", { name: "Phone number" }));
+    expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("leaves saving a policy on for an administrator", () => {
+    render(<AsRole role="admin"><Harness onSavePolicy={vi.fn(async () => null)} /></AsRole>);
+    expect((screen.getByRole("button", { name: "Save as Policy" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByText(/You are signed in as/)).toBeNull();
   });
 });

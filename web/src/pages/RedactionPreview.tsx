@@ -11,6 +11,7 @@
  */
 import { ArrowLeft, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -51,6 +52,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const [page, setPage] = useState(1);
   const [style, setStyle] = useState<Style>(scan.config.style ?? "label");
   const preview = usePoll(() => api.preview(scan.id, page, style), null, [scan.id, page, style]);
+  const readOnly = !useCan()("reviewer");
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [stale, setStale] = useState<string[] | null>(null);
@@ -104,6 +106,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
         </Button>
       </header>
 
+      <RoleBanner need="reviewer" what="Changing a decision or approving a redaction" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {preview.error && !data && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}</p>}
 
@@ -119,9 +122,9 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
 
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
-          <DecisionsTable data={data} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
+          <DecisionsTable data={data} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
                           onClear={(entity) => act(() => api.clearTypeDecision(scan.id, entity))} />
-          <FindingsTable data={data} page={page} onPage={setPage}
+          <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly}
                          onSet={(row, body) => act(() => api.setFindingDecision(scan.id, row.occurrence_id, body))} />
           <Removals data={data} />
           <section aria-labelledby="approve-title" className="card section-pad">
@@ -134,7 +137,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
             </label>
             <p className="muted" style={{ margin: 0 }}>{data.totals.redact} findings will be redacted, {data.totals.keep} kept.</p>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-              <Button variant="default" size="xl" disabled={!checked || saving} onClick={() => void approve(data)}>
+              <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
                 <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Redact"}
               </Button>
               {!checked && <span className="muted">Tick the box above to turn on Approve and Redact.</span>}
@@ -159,8 +162,8 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
 
 type TypeBody = { decision: "redact" | "keep"; style?: Style | null; reason?: string | null };
 
-function DecisionsTable({ data, onSet, onClear }: {
-  data: Preview; onSet: (entity: string, body: TypeBody) => void; onClear: (entity: string) => void;
+function DecisionsTable({ data, readOnly, onSet, onClear }: {
+  data: Preview; readOnly: boolean; onSet: (entity: string, body: TypeBody) => void; onClear: (entity: string) => void;
 }) {
   const [keeping, setKeeping] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -194,9 +197,11 @@ function DecisionsTable({ data, onSet, onClear }: {
               <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{t.type_name}</TableCell>
               <TableCell className="num" style={{ textAlign: "right" }}>{t.count}</TableCell>
               <TableCell style={{ minWidth: 220, whiteSpace: "normal" }}>
-                <Select className="h44" size="lg" aria-label={`Decision for ${t.type_name}`}
-                        value={keeping === t.entity ? "keep" : valueOf(t)} options={options}
-                        onValueChange={(v: string) => pick(t.entity, v)} />
+                {readOnly ? <span>{options.find((o) => o.value === valueOf(t))?.label}</span> : (
+                  <Select className="h44" size="lg" aria-label={`Decision for ${t.type_name}`}
+                          value={keeping === t.entity ? "keep" : valueOf(t)} options={options}
+                          onValueChange={(v: string) => pick(t.entity, v)} />
+                )}
                 {keeping === t.entity && (
                   <ReasonForm label={`Reason for keeping every ${t.type_name}`}
                               value={reason} onChange={setReason} onCancel={() => setKeeping(null)}
@@ -232,8 +237,8 @@ function ReasonForm({ label, value, onChange, onSave, onCancel }: {
   );
 }
 
-function FindingsTable({ data, page, onPage, onSet }: {
-  data: Preview; page: number; onPage: (p: number) => void;
+function FindingsTable({ data, page, onPage, readOnly, onSet }: {
+  data: Preview; page: number; onPage: (p: number) => void; readOnly: boolean;
   onSet: (row: PreviewRow, body: { decision: "redact" | "keep" | null; reason?: string | null }) => void;
 }) {
   const [keeping, setKeeping] = useState<string | null>(null);
@@ -276,8 +281,10 @@ function FindingsTable({ data, page, onPage, onSet }: {
                 {r.provenance === "occurrence" ? (
                   <>
                     <span>{r.decision === "keep" ? `Kept: ${r.reason}` : "Redact (this finding)"}</span>
-                    <Button variant="ghost" className="h44" aria-label={`Undo the decision for this ${r.type_name}`}
-                            onClick={() => onSet(r, { decision: null })}>Undo</Button>
+                    {!readOnly && (
+                      <Button variant="ghost" className="h44" aria-label={`Undo the decision for this ${r.type_name}`}
+                              onClick={() => onSet(r, { decision: null })}>Undo</Button>
+                    )}
                   </>
                 ) : keeping === r.occurrence_id ? (
                   <ReasonForm label={`Reason for keeping this ${r.type_name}`} value={reason} onChange={setReason}
@@ -288,7 +295,7 @@ function FindingsTable({ data, page, onPage, onSet }: {
                     <span className="muted" style={{ marginRight: 8 }}>
                       {r.decision === "keep" ? "Kept (type rule)" : r.provenance === "default" ? "Redact (default)" : "Redact (type rule)"}
                     </span>
-                    {r.decision === "redact" && (
+                    {r.decision === "redact" && !readOnly && (
                       <Button variant="outline" className="h44" aria-label={`Keep this ${r.type_name} in ${r.file_name}`}
                               onClick={() => { setKeeping(r.occurrence_id); setReason(""); }}>Keep…</Button>
                     )}

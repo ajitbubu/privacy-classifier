@@ -5,6 +5,7 @@
  */
 import { CirclePause, CirclePlay, Plus, Square } from "lucide-react";
 import { useMemo, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -66,6 +67,7 @@ export function RunningScans() {
   const announce = useAnnounce();
   const { data, error, refresh } = usePoll(api.listScans, 3000);
   const health = useHealth();
+  const canRun = useCan()("reviewer");
   const [tab, setTab] = useState<Tab>("active");
   const [startedBy, setStartedBy] = useState<string | undefined>();
   const [period, setPeriod] = useState("7");
@@ -107,10 +109,16 @@ export function RunningScans() {
           <h1 className="page-title">Scans</h1>
           <p className="page-lede">See every scan, how far it has got, and pause or stop it.</p>
         </div>
-        <Button variant="default" size="xl" as={Link} to="/scans/new">
-          <Plus aria-hidden="true" />New Scan
-        </Button>
+        {canRun ? (
+          <Button variant="default" size="xl" as={Link} to="/scans/new">
+            <Plus aria-hidden="true" />New Scan
+          </Button>
+        ) : (
+          <Button variant="default" size="xl" disabled><Plus aria-hidden="true" />New Scan</Button>
+        )}
       </header>
+
+      <RoleBanner need="reviewer" what="Starting, pausing or stopping a scan" />
 
       <TabsList variant="line" className="tabs44" aria-label="Scan lists">
         {TABS.map((t) => (
@@ -139,7 +147,7 @@ export function RunningScans() {
                 View Completed Scans
               </Button>
             )}
-            <Button variant="default" size="xl" as={Link} to="/scans/new">Start a New Scan</Button>
+            {canRun && <Button variant="default" size="xl" as={Link} to="/scans/new">Start a New Scan</Button>}
           </div>
         </section>
       ) : (
@@ -224,20 +232,20 @@ export function RunningScans() {
                            style={{ display: "flex", gap: 6 }}>
                         {scan.state === "running" && (
                           <Button variant="outline" className="h44" aria-label={`Pause ${scan.name}`}
-                                  onClick={() => control(scan, "pause")}>
+                                  disabled={!canRun} onClick={() => control(scan, "pause")}>
                             <CirclePause aria-hidden="true" />Pause
                           </Button>
                         )}
                         {scan.state === "paused" && (
                           <Button variant="default" className="h44" aria-label={`Resume ${scan.name}`}
-                                  onClick={() => control(scan, "resume")}>
+                                  disabled={!canRun} onClick={() => control(scan, "resume")}>
                             <CirclePlay aria-hidden="true" />Resume
                           </Button>
                         )}
                         {canStop && (
                           <Button variant="destructive" className="h44"
                                   aria-label={`${stopLabel} ${scan.name}`}
-                                  onClick={() => setStopping(scan)}>
+                                  disabled={!canRun} onClick={() => setStopping(scan)}>
                             <Square aria-hidden="true" />{stopLabel}
                           </Button>
                         )}

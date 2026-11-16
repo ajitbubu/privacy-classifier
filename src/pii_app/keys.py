@@ -133,7 +133,7 @@ def finding_identity(
 
 # What a named key may do. Each role includes the ones before it:
 #   viewer    read scans, results, previews, reports and redacted copies
-#   reviewer  also upload and run scans, decide, approve, suppress
+#   reviewer  also upload and run scans (and discard a draft), decide, approve, suppress
 #   admin     also data-subject lookup, custom data types, saved policies,
 #             deleting a scan's files
 # A key with no role may do everything, as before roles existed.

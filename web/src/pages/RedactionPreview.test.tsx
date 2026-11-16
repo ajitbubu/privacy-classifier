@@ -7,6 +7,7 @@ import "../ds";
 import type { Preview, Scan } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { mockFetch } from "../test/mockApi";
+import { AsRole } from "../test/asRole";
 import { PreviewScreen } from "./RedactionPreview";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -129,5 +130,25 @@ describe("Will Also Be Removed", () => {
     const section = (await screen.findByRole("heading", { name: "Will Also Be Removed" })).closest("section")!;
     expect(section.textContent).toContain("people.xml: 1 comment, the document type declaration");
     expect(section.textContent).toContain("Other files: nothing else is removed.");
+  });
+
+  it("is read-only for a viewer: no decisions, and Approve stays off", async () => {
+    const user = userEvent.setup();
+    mockFetch({ "GET /v1/upload-scans/s1/preview": preview() });
+    render(
+      <AsRole role="viewer">
+        <MemoryRouter><AnnouncerProvider><PreviewScreen scan={SCAN} /></AnnouncerProvider></MemoryRouter>
+      </AsRole>);
+    const findings = await screen.findByRole("table", { name: "Findings" });
+    expect(within(findings).getByText("a***.m*****@e******.c**")).toBeTruthy();  // still readable
+    expect(within(findings).queryByRole("button", { name: /Keep this/ })).toBeNull();
+    expect(within(findings).queryByRole("button", { name: /Undo the decision/ })).toBeNull();
+    const decisions = screen.getByRole("table", { name: "Decisions" });
+    expect(within(decisions).queryByLabelText("Decision for Email address")).toBeNull();
+    expect(within(decisions).getAllByText("Redact (default style)")).toHaveLength(2);
+    await user.click(screen.getByRole("checkbox"));
+    expect((screen.getByRole("button", { name: "Approve and Redact" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText(
+      "You are signed in as a viewer. Changing a decision or approving a redaction needs a reviewer.")).toBeTruthy();
   });
 });

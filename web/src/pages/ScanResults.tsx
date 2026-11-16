@@ -13,6 +13,7 @@
  */
 import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -80,6 +81,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   scan: Scan; results: Results; catalog: Catalog | null; onChanged: () => void;
 }) {
   const announce = useAnnounce();
+  const can = useCan();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { totals, coverage, run } = results;
@@ -169,9 +171,11 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
         </span>
         {filesPresent && (
           <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            {(!IDLE.has(scan.state) || redacting) && <span className="muted" id="delete-hint">Pause or stop the scan first.</span>}
-            <Button variant="destructive" className="h44" disabled={!IDLE.has(scan.state) || redacting}
-                    aria-describedby={!IDLE.has(scan.state) || redacting ? "delete-hint" : undefined}
+            {!can("admin")
+              ? <span className="muted" id="delete-hint">Deleting a scan's files needs an administrator.</span>
+              : (!IDLE.has(scan.state) || redacting) && <span className="muted" id="delete-hint">Pause or stop the scan first.</span>}
+            <Button variant="destructive" className="h44" disabled={!can("admin") || !IDLE.has(scan.state) || redacting}
+                    aria-describedby={!can("admin") || !IDLE.has(scan.state) || redacting ? "delete-hint" : undefined}
                     onClick={() => setConfirmDelete(true)}>
               <Trash2 aria-hidden="true" />Delete Scan Files Now
             </Button>
@@ -231,7 +235,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
             </ul>
           )}
           {scan.config.mode === "strict" && filesPresent && (
-            <div><Button variant="outline" size="xl" onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button></div>
+            <div><Button variant="outline" size="xl" disabled={!can("reviewer")} onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button></div>
           )}
         </section>
       ) : (

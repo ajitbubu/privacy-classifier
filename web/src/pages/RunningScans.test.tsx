@@ -8,6 +8,7 @@ import "../ds";
 import type { Scan } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { HEALTH_OK, mockFetch } from "../test/mockApi";
+import { AsRole } from "../test/asRole";
 import { RunningScans } from "./RunningScans";
 
 const now = Date.now();
@@ -105,5 +106,26 @@ describe("Running Scans", () => {
       await userEvent.setup().click(screen.getByRole("button", { name: "View Completed Scans" }));
     });
     expect(screen.getByRole("table", { name: "Completed scans" })).toBeTruthy();
+  });
+
+  it("turns scan controls off for a viewer and says why", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running")] }, "GET /v1/health": HEALTH_OK });
+    render(<AsRole role="viewer"><MemoryRouter><AnnouncerProvider><RunningScans /></AnnouncerProvider></MemoryRouter></AsRole>);
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect((within(table).getByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "New Scan" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("link", { name: "New Scan" })).toBeNull();
+    expect(screen.getByText(
+      "You are signed in as a viewer. Starting, pausing or stopping a scan needs a reviewer.")).toBeTruthy();
+    expect(within(table).getByRole("link", { name: "Scan a" })).toBeTruthy();  // reading stays open
+  });
+
+  it.each(["reviewer", "admin", null] as const)("leaves scan controls on for %s", async (role) => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running")] }, "GET /v1/health": HEALTH_OK });
+    render(<AsRole role={role}><MemoryRouter><AnnouncerProvider><RunningScans /></AnnouncerProvider></MemoryRouter></AsRole>);
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect((within(table).getByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole("link", { name: "New Scan" })).toBeTruthy();
+    expect(screen.queryByText(/You are signed in as/)).toBeNull();
   });
 });

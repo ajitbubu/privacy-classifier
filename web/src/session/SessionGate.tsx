@@ -12,6 +12,7 @@
  * never kept in state after the request, in storage, or in the URL. The session
  * itself is an HttpOnly cookie this code cannot read.
  */
+import { Info } from "lucide-react";
 import { createContext, type FormEvent, type ReactNode, useContext, useEffect, useState } from "react";
 
 import { api, ApiError, onUnauthorized, setSessionCsrf } from "../api/client";
@@ -21,8 +22,34 @@ import { Button, Input } from "../ds";
 
 interface SessionContextValue { session: Session | null; signOut: () => Promise<void> }
 
-const SessionContext = createContext<SessionContextValue>({ session: null, signOut: async () => {} });
+export const SessionContext = createContext<SessionContextValue>({ session: null, signOut: async () => {} });
 export const useSession = () => useContext(SessionContext);
+
+// Roles (backend: keys.ROLES; api.py holds the route table). The API decides;
+// this only stops the UI offering what it will refuse.
+const RANK = { viewer: 0, reviewer: 1, admin: 2 } as const;
+export type Role = keyof typeof RANK;
+const A_ROLE: Record<Role, string> = { viewer: "a viewer", reviewer: "a reviewer", admin: "an administrator" };
+
+/** Whether the signed-in person's role covers an action. A key with no role
+ *  (or a session we could not read) may try everything. */
+export function useCan(): (need: Role) => boolean {
+  const role = useSession().session?.role;
+  return (need) => role == null || RANK[role] >= RANK[need];
+}
+
+/** Why some actions on this page are off. `what` reads as a singular subject:
+ *  "Starting, pausing or stopping a scan". Renders nothing when the role allows it. */
+export function RoleBanner({ need, what }: { need: Role; what: string }) {
+  const role = useSession().session?.role;
+  if (role == null || RANK[role] >= RANK[need]) return null;
+  return (
+    <div className="banner banner-info" role="status">
+      <Info aria-hidden="true" />
+      <span>You are signed in as {A_ROLE[role]}. {what} needs {A_ROLE[need]}.</span>
+    </div>
+  );
+}
 
 type State = "checking" | "signed_out" | "unknown" | Session;
 

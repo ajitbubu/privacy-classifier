@@ -8,6 +8,7 @@
  */
 import { ArrowRight, CircleAlert, CloudUpload, File as FileIcon, Folder, RotateCcw, X } from "lucide-react";
 import { type DragEvent, useEffect, useRef, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { useNavigate } from "react-router-dom";
 
 import { api, ApiError, uploadFile } from "../api/client";
@@ -78,6 +79,7 @@ export function Upload() {
   const [scanId, setScanId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const canRun = useCan()("reviewer");
   const scanPromise = useRef<Promise<string> | null>(null);
   const nextKey = useRef(1);
 
@@ -164,6 +166,17 @@ export function Upload() {
   const redactable = done.filter((i) => i.capability === "scan_and_redact").length;
   const canContinue = done.length > 0 && !inFlight && scanId !== null;
   const goNext = () => scanId && navigate(`/scans/${scanId}/configure`);
+
+  if (!canRun) {
+    return (
+      <>
+        <header className="page-header">
+          <div className="page-header-text"><h1 className="page-title">Upload Files</h1></div>
+        </header>
+        <RoleBanner need="reviewer" what="Uploading files and starting a scan" />
+      </>
+    );
+  }
 
   return (
     <>

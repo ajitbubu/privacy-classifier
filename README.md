@@ -181,13 +181,14 @@ the SHA-256 (hex) of each key to the person:
 | Role | May |
 |---|---|
 | `viewer` | read scans, results, previews, reports and redacted copies |
-| `reviewer` | also upload and run scans, decide, approve, suppress |
+| `reviewer` | also upload and run scans (and discard a draft upload), decide, approve, suppress |
 | `admin` | also data-subject lookup, custom data types, saved policies, deleting a scan's files |
 
 A plain name with no role (as `priya` above) may do everything, as before roles
 existed; give every key a role to close that. A role belongs to the person: two
 keys of one person must agree. The API reads the file at startup. A call outside
-the caller's role gets `403 role_required`.
+the caller's role gets `403 role_required`. In the UI, actions outside a person's
+role are shown switched off, with a line saying which role they need.
 
 ## Switching model providers
 

@@ -6,6 +6,7 @@
  */
 import { CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, Square, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -34,6 +35,7 @@ export function ScanProgress() {
   const [interval, setIntervalMs] = useState<number | null>(2000);
   const { data: scan, error, refresh } = usePoll(() => api.getScan(id), interval, [id]);
   const catalog = usePoll(api.catalog, null);
+  const canRun = useCan()("reviewer");
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const lastState = useRef<string | null>(null);
@@ -112,7 +114,7 @@ export function ScanProgress() {
         </div>
         <div role="group" aria-label="Scan controls" style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
           {scan.state === "running" && (
-            <Button variant="outline" size="xl" onClick={() => void control("pause")}>
+            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => void control("pause")}>
               <CirclePause aria-hidden="true" />Pause
             </Button>
           )}
@@ -122,17 +124,17 @@ export function ScanProgress() {
             </Button>
           )}
           {scan.state === "paused" && (
-            <Button variant="default" size="xl" onClick={() => void control("resume")}>
+            <Button variant="default" size="xl" disabled={!canRun} onClick={() => void control("resume")}>
               <CirclePlay aria-hidden="true" />Resume
             </Button>
           )}
           {["queued", "running", "pausing", "paused"].includes(scan.state) && (
-            <Button variant="destructive" size="xl" onClick={() => setStopping(true)}>
+            <Button variant="destructive" size="xl" disabled={!canRun} onClick={() => setStopping(true)}>
               <Square aria-hidden="true" />{scan.state === "queued" ? "Cancel" : "Stop"}
             </Button>
           )}
           {scan.state === "stopped" && notScanned > 0 && scan.files_state === "present" && (
-            <Button variant="outline" size="xl" onClick={() => void scanOthers()}>
+            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => void scanOthers()}>
               <CirclePlay aria-hidden="true" />Scan the Other {notScanned} {notScanned === 1 ? "File" : "Files"}
             </Button>
           )}
@@ -144,6 +146,7 @@ export function ScanProgress() {
         </div>
       </header>
 
+      <RoleBanner need="reviewer" what="Pausing, stopping or continuing a scan" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {scan.state === "pausing" && (
         <div className="banner banner-warn" role="status">

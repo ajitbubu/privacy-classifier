@@ -101,7 +101,6 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         ("GET", "/v1/lookups"), ("POST", "/v1/lookup"),
         ("POST", "/v1/policies"), ("DELETE", "/v1/policies/{policy_id}"),
         ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/{custom_type_id}"),
-        ("DELETE", "/v1/upload-scans/{scan_id}/files"),
     }
 
 
@@ -130,8 +129,7 @@ def test_a_reviewer_reviews_but_does_not_administer(client):
     assert client.put(path, json={"reason": "r"}, headers=as_("reviewer")).status_code == 200
     assert client.delete(path, headers=as_("reviewer")).status_code == 204
     for response in (client.post("/v1/policies", json=POLICY, headers=as_("reviewer")),
-                     client.post("/v1/lookup", json={}, headers=as_("reviewer")),
-                     client.delete("/v1/upload-scans/x/files", headers=as_("reviewer"))):
+                     client.post("/v1/lookup", json={}, headers=as_("reviewer"))):
         assert (response.status_code, response.json()["detail"]) == (403, "role_required")
     assert client.get("/v1/policies", headers=as_("admin")).json()["policies"] == []
 
@@ -151,6 +149,44 @@ def test_the_role_is_checked_before_the_request_is_looked_at(client):
     """A refused caller learns nothing about what exists or what is valid."""
     response = client.put("/v1/findings/nope/suppression", json={}, headers=as_("viewer"))
     assert (response.status_code, response.json()["detail"]) == (403, "role_required")
+
+
+def test_a_reviewer_discards_a_draft_but_only_an_admin_deletes_a_scans_files(
+        client, monkeypatch, tmp_path):
+    """Cancelling an upload must work for the person who made it."""
+    key_file = tmp_path / "storage.key"
+    key_file.write_bytes(bytes(range(32)))
+    key_file.chmod(0o600)
+    keyring = tmp_path / "keyring.json"
+    keyring.write_text(json.dumps({"active": "k1", "keys": {"k1": "ab" * 32}}))
+    for name, value in {"PII_DATA_DIR": str(tmp_path / "data"), "PII_STORAGE_KEY_FILE": str(key_file),
+                        "PII_HMAC_KEYRING": str(keyring), "PII_OCR": "off"}.items():
+        monkeypatch.setenv(name, value)
+    with TestClient(api.app) as uploads:
+        def draft() -> str:
+            scan_id = uploads.post("/v1/upload-scans", json={"name": "Q3"},
+                                   headers=as_("reviewer")).json()["id"]
+            sent = uploads.put(f"/v1/upload-scans/{scan_id}/files", content=b"Contact alex@example.com.\n",
+                               headers={**as_("reviewer"), "X-File-Name": "notes.txt"})
+            assert sent.status_code == 201, sent.text
+            return scan_id
+
+        refused = uploads.delete(f"/v1/upload-scans/{draft()}/files", headers=as_("viewer"))
+        assert (refused.status_code, refused.json()["detail"]) == (403, "role_required")
+        cancelled = uploads.delete(f"/v1/upload-scans/{draft()}/files", headers=as_("reviewer"))
+        assert cancelled.status_code == 200 and cancelled.json()["files_state"] == "deleted"
+
+        started = draft()
+        assert uploads.post(f"/v1/upload-scans/{started}/start", json={"pack": "GDPR"},
+                            headers=as_("reviewer")).status_code == 200
+        uploads.post(f"/v1/upload-scans/{started}/control", json={"action": "stop"},
+                     headers=as_("reviewer"))
+        refused = uploads.delete(f"/v1/upload-scans/{started}/files", headers=as_("reviewer"))
+        assert (refused.status_code, refused.json()["detail"]) == (403, "role_required")
+        assert uploads.get(f"/v1/upload-scans/{started}",
+                           headers=as_("viewer")).json()["files_state"] == "present"
+        assert uploads.delete(f"/v1/upload-scans/{started}/files",
+                              headers=as_("admin")).status_code == 200
 
 
 # --- sessions -----------------------------------------------------------------------
