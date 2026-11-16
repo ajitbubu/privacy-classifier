@@ -95,7 +95,9 @@ isolated child process).
   matched by its fingerprint; the value is never stored, logged or returned
 - discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
-- alerts.py: at-least-once webhook delivery from the store outbox
+- alerts.py: at-least-once delivery from the store outbox to a webhook, syslog (RFC 5424
+  with a CEF body; UDP, TCP or TLS) or email (SMTP with STARTTLS/TLS); masked paths only
+  to a destination with include_paths
 - report.py: inventory report (CSV or static HTML), always with coverage, finding
   status and suppressions
   (also the upload scan's Download Report CSV, /v1/upload-scans/{id}/report)

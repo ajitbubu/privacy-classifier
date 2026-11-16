@@ -32,6 +32,7 @@ spec:
             cidr: 192.0.2.20/32      # the webhook receiver
       ports:
         - {protocol: TCP, port: 443}
+    # A syslog SIEM (TCP 6514 for TLS) or an SMTP relay (TCP 587) needs its own rule too.
     # Add one rule per scanned source, for example (plan A10, T10, T11):
     #   a database (kind: sql)          its address, TCP 5432 (PostgreSQL)
     #   an S3-compatible store (s3)     its endpoint, TCP 443 (AWS S3: its published ranges)

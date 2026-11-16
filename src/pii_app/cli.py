@@ -204,11 +204,11 @@ def _test_source(job) -> int:
     secrets. Scans nothing, stores nothing, sends nothing; prints counts and
     fixed codes only, never a path. Returns the exit code."""
     from . import jobs
-    from .alerts import WebhookSink
+    from .alerts import build_sink
     from .connectors.base import AssetReadError, SourceError
 
     for alert in job.alerts:
-        WebhookSink.from_secret_file(alert.url_secret)  # AlertConfigError -> exit 2
+        build_sink(alert)  # AlertConfigError -> exit 2
     connector = jobs.build_connector(job)
     result = {"job": job.name, "kind": job.source.kind}
     try:
@@ -307,7 +307,7 @@ def _serve(job_paths: list[str], store_url: str) -> None:
     import threading
 
     from . import jobs
-    from .alerts import WebhookSink
+    from .alerts import build_sink
     from .scheduler import Scheduler, check_jobs
     from .store import Store
 
@@ -315,7 +315,7 @@ def _serve(job_paths: list[str], store_url: str) -> None:
     check_jobs(loaded)  # before loading the model or keys
     for job in loaded:  # fail at startup, not at the first run
         for alert in job.alerts:
-            WebhookSink.from_secret_file(alert.url_secret)
+            build_sink(alert)
     # Before the model loads: a job that asks for a watch this install cannot do
     # fails here (JobConfigError), not at its first change.
     from .watch import ChangeWatcher

@@ -18,6 +18,21 @@ pending. Nothing is dropped.
 3. Run the job again once the receiver is back. Pending alerts are delivered at the start
    and at the end of every run of that job, oldest first.
 
+## Syslog and email destinations
+- **Syslog** (`kind: syslog`): a TCP or TLS alert counts as sent once the message is written;
+  UDP once the datagram leaves (no acknowledgement exists, so UDP can lose alerts silently:
+  prefer `transport: tls`). TLS checks the SIEM's certificate against the system store or
+  `ca_file`; a certificate it cannot verify leaves the alert pending.
+- **Email** (`kind: email`): sent once the SMTP server accepts it. STARTTLS (default) or TLS is
+  required; a server that offers neither leaves the alert pending. `security: none` is
+  accepted only for a relay on localhost.
+- Every destination of a job must accept an alert before it is marked sent, so one failing
+  destination makes the others receive it again on the next try.
+- SIEM rules: the message is CEF (`CEF:0|Data Safeguard|Privacy Classifier|...`); the
+  event id is `externalId`, the job name `cs1`, the run `cs2`. Severity: 8 for new
+  Restricted findings, 7 for a failed run, 5 for other new findings or a partial run, 4 for
+  schema drift.
+
 ## What the receiver must handle
 - Delivery is at least once. A crash after sending but before the acknowledgement sends the
   same alert again. De-duplicate on `event_id` (also sent as the `Idempotency-Key` header).

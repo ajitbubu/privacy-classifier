@@ -24,12 +24,12 @@ import threading
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .alerts import WebhookSink, drain
+from .alerts import build_sink, drain
 from .connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
 from .connectors.fs import FsConnector
 from .extract import extract_documents
@@ -156,12 +156,46 @@ class WebhookAlert(_Strict):
     include_paths: bool = False  # masked locators in payloads; off by default
 
 
+class SyslogAlert(_Strict):
+    """Syslog to a SIEM: RFC 5424 with a CEF body (alerts.SyslogSink)."""
+
+    kind: Literal["syslog"]
+    host: str = Field(min_length=1, max_length=253)
+    port: int | None = Field(default=None, ge=1, le=65535)  # 514 udp, 601 tcp, 6514 tls
+    transport: Literal["udp", "tcp", "tls"] = "tls"
+    ca_file: str | None = None  # CA bundle for a private SIEM certificate
+    include_paths: bool = False
+
+
+class EmailAlert(_Strict):
+    """Email through SMTP (alerts.EmailSink)."""
+
+    kind: Literal["email"]
+    smtp_host: str = Field(min_length=1, max_length=253)
+    port: int = Field(default=587, ge=1, le=65535)
+    security: Literal["starttls", "tls", "none"] = "starttls"  # none: localhost only
+    username: str | None = None
+    password_secret: str | None = None
+    sender: str = Field(pattern=r"^[^@\s]+@[^@\s]+$")
+    recipients: list[str] = Field(min_length=1, max_length=50)
+    include_paths: bool = False
+
+    @model_validator(mode="after")
+    def _checks(self):
+        if any(not re.match(r"^[^@\s,]+@[^@\s,]+$", r) for r in self.recipients):
+            raise ValueError("recipients must be email addresses")
+        if self.security == "none" and self.smtp_host not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("security none is only for a relay on localhost")
+        return self
+
+
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: FsSource | SqlSource | S3Source | SftpSource | SharePointSource = Field(
         discriminator="kind")
-    alerts: list[WebhookAlert] = Field(default_factory=list)
+    alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
+        Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
     interval_minutes: int | None = Field(default=None, ge=1, le=10080)  # for `serve`
     # `serve` also reads files as they change (plan C2); needs the "watch" extra.
@@ -330,7 +364,7 @@ def run_job(
         except RetentionConfigError as exc:
             raise JobConfigError(exc.code, exc.fields) from None
     connector = connector or build_connector(job, keyring)
-    sinks = [WebhookSink.from_secret_file(alert.url_secret) for alert in job.alerts]
+    sinks = [build_sink(alert) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
     claim_ttl_ms = int(config.claim_ttl_seconds * 1000)
 

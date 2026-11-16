@@ -683,6 +683,25 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: NOT in scope P2 queue
   - Files: to be determined
   - Verify: per-item acceptance written when scheduled
+  - Scheduled 2026-11-16. Already done elsewhere: E2 lookup (T18), alert retry (the O4 outbox),
+    isolated parser workers (isolation.py), roles on API keys. Waiting on legal review: versioned
+    policy packs. Not built: DB2 for i (IBM driver licence). Acceptance per item:
+  - [x] T19a (done 2026-11-16: alerts.SyslogSink and EmailSink, `kind: syslog | email` in a job's alerts; a webhook also gets locators only with its own include_paths now) Alert destinations: syslog (RFC 5424 over UDP, TCP or TLS; CEF body) and email (SMTP).
+    Verify: CEF header and extension values escaped (`\`, `|`, `=`, newlines); no detected values;
+    masked paths only for a destination with include_paths; TLS checks the certificate; email
+    needs STARTTLS or TLS except to localhost; a refused delivery leaves the event pending; UDP is
+    documented as best-effort. Tests with local UDP/TCP/TLS listeners and a local SMTP server.
+  - [ ] T19b Parquet, Avro and MSG files. Verify: values found with column (or field) paths;
+    a damaged file fails with a fixed code; a missing optional library fails with
+    `format_extra_missing`, never zero findings; MSG headers, bodies and one level of
+    attachments, as for EML.
+  - [ ] T19c Helm chart for the scheduled scanner. Verify: `helm lint` passes and `helm template`
+    with default values renders the same objects as deploy/k8s; values for image, schedule,
+    secrets and egress.
+  - [ ] T19d Mainframe fixed-width files with a COBOL copybook. Verify: PIC X, PIC 9, signed,
+    COMP-3 and OCCURS fields decode from EBCDIC (cp037) into column paths; a record length that
+    does not match the copybook fails explicitly; an unsupported clause (REDEFINES, OCCURS
+    DEPENDING ON) is refused, never guessed.
 - [x] **T20 (P1, human: ~30min / CC: ~5min)** — docs — Update CLAUDE.md architecture list with new modules (done 2026-11-14: architecture, commands and production gaps rewritten)
   - Surfaced by: Stale diagram audit
   - Files: CLAUDE.md
