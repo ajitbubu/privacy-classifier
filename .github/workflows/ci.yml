@@ -43,6 +43,19 @@ jobs:
       - run: ruff check .
       - run: pytest -q
 
+  helm:
+    name: Helm chart (lint, matches deploy/k8s)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - uses: azure/setup-helm@v4.2.0
+        with:
+          version: v3.16.4
+      - run: helm lint deploy/helm/privacy-scan
+      - run: helm lint deploy/helm/privacy-scan --set model.enabled=false --set source.claimName=null
+      - run: python3 -m pip install pyyaml==6.0.2 && python3 deploy/helm-check.py
+
   web:
     name: Web (types, unit tests, bundle check)
     runs-on: ubuntu-24.04

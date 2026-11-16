@@ -1,0 +1,6 @@
+apiVersion: v2
+name: privacy-scan
+description: Scheduled personal-data scanner (Privacy Classifier) with its store migration and egress policy
+type: application
+version: 0.1.0
+appVersion: "0.2.0"

@@ -1,0 +1,71 @@
+# Defaults render the same objects as deploy/k8s (checked in CI by deploy/helm-check.py).
+
+namespace:
+  name: privacy-classifier
+  create: true          # with the "restricted" pod security label
+
+image:
+  repository: privacy-classifier
+  tag: "0.2.0"
+  pullPolicy: IfNotPresent
+
+# Created by you before install (helm never holds these values):
+#   kubectl -n privacy-classifier create secret generic privacy-scan \
+#     --from-file=keyring.json=... --from-file=webhook.url=... --from-literal=store-url=...
+secret:
+  name: privacy-scan
+  # Files mounted at /run/secrets/privacy-scan (alert secrets, source credentials).
+  items: [keyring.json, webhook.url]
+
+schedule: "0 1 * * *"
+successfulJobsHistoryLimit: 3
+failedJobsHistoryLimit: 5
+
+# The job file (see jobs.py). Paths under /run/secrets/privacy-scan are the secret's items.
+jobFile: |
+  version: 1
+  name: share
+  source:
+    kind: fs
+    root: /source
+  full_rescan_every: 7
+  alerts:
+    - kind: webhook
+      url_secret: /run/secrets/privacy-scan/webhook.url
+
+# A folder source is a mounted volume; set claimName: null for remote sources (sql, s3,
+# sftp, sharepoint), which need an egress rule instead.
+source:
+  claimName: privacy-scan-source
+  mountPath: /source
+
+# The provisioned model. enabled: false runs rules only (PII_NER_PROVIDER=none), an
+# explicit choice.
+model:
+  enabled: true
+  provider: openai_privacy_filter
+  claimName: privacy-scan-model
+
+resources:
+  scan:
+    requests: {cpu: "1", memory: 2Gi}
+    limits: {memory: 6Gi}
+  migrate:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 512Mi}
+
+# Egress allowlist (plan A10). DNS is always allowed. Replace the example addresses
+# (192.0.2.x is documentation space) and add one rule per remote source or alert sink.
+networkPolicy:
+  enabled: true
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.10/32      # PostgreSQL (the store)
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - ipBlock:
+            cidr: 192.0.2.20/32      # the webhook receiver
+      ports:
+        - {protocol: TCP, port: 443}

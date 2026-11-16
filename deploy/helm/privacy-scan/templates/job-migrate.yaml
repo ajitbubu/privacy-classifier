@@ -1,0 +1,32 @@
+# Runs after install and before every upgrade, so the store schema is current
+# before the CronJob's next start. The store-url secret must exist first.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: privacy-scan-migrate
+  namespace: {{ .Values.namespace.name }}
+  annotations:
+    helm.sh/hook: post-install,pre-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: privacy-scan
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "privacy-scan.podSecurity" (dict "fsGroup" false) | nindent 8 }}
+      containers:
+        - name: migrate
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: [migrate]
+          env:
+            {{- include "privacy-scan.storeUrl" . | nindent 12 }}
+          securityContext:
+            {{- include "privacy-scan.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources.migrate | nindent 12 }}
