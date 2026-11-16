@@ -6,12 +6,14 @@
 @import "@fontsource/source-sans-3/700.css";
 
 :root {
-  --cat-pi: #2563eb;      --cat-pi-ink: #1d4ed8;
-  --cat-phi: #14a38b;     --cat-phi-ink: #0b6b5b;
-  --cat-pfi: #f2a23a;     --cat-pfi-ink: #8a5300;
-  --cat-sens: #5b21b6;    --cat-sens-ink: #5b21b6;
-  --cat-oid: #c3cedd;     --cat-oid-ink: #475569;
-  --cat-cred: #1b2b4b;    --cat-cred-ink: #1b2b4b;
+  /* Category colours (handoff spec, "Tokens and new components"): fill, tint, ink.
+     Ordered by lightness so they stay apart in greyscale; chip text is ink on tint. */
+  --cat-pi: #086DE8;      --cat-pi-tint: #E7F0FD;    --cat-pi-ink: #0753B0;
+  --cat-phi: #2AB3A0;     --cat-phi-tint: #E1F5F2;   --cat-phi-ink: #0B6458;
+  --cat-pfi: #F59E3B;     --cat-pfi-tint: #FEF0DF;   --cat-pfi-ink: #8A4A00;
+  --cat-sens: #741AF2;    --cat-sens-tint: #F1E8FE;  --cat-sens-ink: #5B12C2;
+  --cat-oid: #C3CBD6;     --cat-oid-tint: #F1F3F6;   --cat-oid-ink: #3F4B5E;
+  --cat-cred: #092339;    --cat-cred-tint: #E3E7EC;  --cat-cred-ink: #092339;
   --cat-custom: #9d174d;  --cat-custom-ink: #9d174d;
 
   /* Redaction outcome fills: redacted solid, awaiting hatched, not dashed. */
@@ -26,6 +28,13 @@ body { background: var(--ucm-page); }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+/* 44px targets everywhere (handoff spec, global overrides). `.h44` stays for
+   the places that already ask for it. */
+.dsg-btn:not(.dsg-btn--link) { --dsg-btn-h: 44px; }
+.dsg-btn--link { min-height: 44px; }
+.dsg-btn[class*="dsg-btn--icon"] { width: 44px; }
+.dsg-select-trigger { height: 44px; }
+.dsg-badge--warning { color: oklch(0.48 0.17 48); }
 .dsg-btn.h44 { --dsg-btn-h: 44px; }
 .dsg-btn.h44.dsg-btn--icon { width: 44px; }
 .card { box-sizing: border-box; background: var(--card); border-radius: var(--radius-card);
@@ -38,36 +47,28 @@ body { background: var(--ucm-page); }
 .shell-main { flex: 999 1 560px; min-width: 0; max-width: 1280px; display: flex;
   flex-direction: column; padding: 8px 8px 32px; }
 
-.rail { box-sizing: border-box; width: 108px; min-height: 900px; display: flex;
-  flex-direction: column; align-items: center; gap: 4px; border-radius: 11.2px;
-  background: var(--sidebar); padding: 20px 8px; color: var(--sidebar-foreground); }
+/* The rail is the design system's Sidebar (108px, navy). Only what the canvas
+   overrides, plus what the component leaves out: a visible focus ring, and the
+   stacked layout below 768px. `.rail` raises specificity over the component's
+   own CSS, which loads later. */
+.rail.dsg-sidebar { align-self: stretch; }
+.rail .dsg-sidebar-item { box-sizing: border-box; min-height: 44px; justify-content: center; }
+.rail .dsg-sidebar-item[aria-current="page"] { color: var(--sidebar-active); }
+.rail .dsg-sidebar-item:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
+.rail .dsg-sidebar-item[aria-disabled="true"] { opacity: .55; }
 .rail-logo { display: flex; flex-direction: column; align-items: center; gap: 6px;
-  margin-bottom: 20px; text-align: center; }
-.rail-logo img { width: 40px; height: 40px; }
-.rail-product { font-size: 11px; line-height: 1.25; font-weight: 600; letter-spacing: .01em; }
-.rail-nav { display: flex; flex-direction: column; gap: 4px; width: 100%; margin: 0;
-  padding: 0; list-style: none; }
-.rail-item { position: relative; box-sizing: border-box; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: 6px; min-height: 64px; width: 100%;
-  border-radius: 6.4px; padding: 8px 4px; color: var(--sidebar-foreground);
-  text-decoration: none; font-size: 13px; font-weight: 500; line-height: 1.2;
-  transition: background-color var(--duration-base); }
-.rail-item svg { width: 24px; height: 24px; flex-shrink: 0; }
-.rail-item:hover { background: color-mix(in oklch, var(--sidebar-accent) 40%, transparent);
-  text-decoration: none; color: var(--sidebar-foreground); }
-.rail-item[aria-current="page"] { background: color-mix(in oklch, var(--sidebar-primary) 22%, transparent);
-  font-weight: 600; }
-.rail-item[aria-current="page"] svg { color: var(--sidebar-active); }
-.rail-item:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
-.rail-count { position: absolute; top: 6px; right: 18px; box-sizing: border-box; min-width: 20px;
-  height: 20px; padding: 0 5px; border-radius: 999px; background: var(--sidebar-active);
-  color: #0d1120; font-size: 11px; font-weight: 700; line-height: 20px; text-align: center; }
+  color: var(--sidebar-active); }
+.rail-logo svg { width: 36px; height: 36px; }
+.rail-brand { font-size: 10px; font-weight: 600; letter-spacing: .02em; color: var(--sidebar-foreground); }
+.rail-product { font-size: 11px; line-height: 1.35; }
+.rail-scans { display: inline-flex; align-items: center; gap: 4px; }
 @media (max-width: 767px) {
-  .rail { width: 100%; min-height: 0; flex-direction: row; padding: 8px; overflow-x: auto; }
-  .rail-logo { margin: 0 8px 0 0; }
-  .rail-product { display: none; }
-  .rail-nav { flex-direction: row; }
-  .rail-item { min-width: 84px; }
+  .rail.dsg-sidebar { width: 100%; flex-direction: row; align-items: center; padding: 8px; overflow-x: auto; }
+  .rail .dsg-sidebar-logo { width: auto; height: auto; margin: 0 8px 0 0; }
+  .rail .dsg-sidebar-nav { flex-direction: row; width: auto; }
+  .rail .dsg-sidebar-item { min-width: 84px; }
+  .rail .dsg-sidebar-footer { margin: 0 0 0 auto; padding: 0 8px; }
+  .rail-brand, .rail-product { display: none; }
 }
 
 /* State badges (StateBadge.dc.html). */
@@ -75,7 +76,7 @@ body { background: var(--ucm-page); }
 .ssb .dsg-badge svg { width: 13px; height: 13px; }
 .ssb-draft .dsg-badge { border: 1px dashed var(--gray-400); color: var(--gray-700); }
 .ssb-stopped .dsg-badge { border-color: var(--gray-700); color: var(--gray-900); }
-.rail-user { margin-top: auto; padding: 12px 6px 4px; width: 100%; box-sizing: border-box; display: flex;
+.rail-user { width: 100%; box-sizing: border-box; display: flex;
   flex-direction: column; align-items: center; gap: 6px; font-size: 12px; text-align: center; }
 .rail-user-name { overflow-wrap: anywhere; font-weight: 600; }
 .rail-signout { background: none; border: 1px solid currentColor; border-radius: 6px; color: inherit;
@@ -85,8 +86,6 @@ body { background: var(--ucm-page); }
 .signin { min-height: 100vh; display: grid; place-items: center; padding: 24px; box-sizing: border-box; }
 .signin-card { width: min(440px, 100%); padding: 28px; display: flex; flex-direction: column; gap: 14px; }
 .signin-wait { padding: 24px; }
-.rail-item--unavailable { opacity: .55; cursor: default; }
-.rail-item--unavailable:hover { background: none; }
 
 /* Page header (all screens). */
 .page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }

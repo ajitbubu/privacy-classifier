@@ -25,8 +25,10 @@ const ns = (globalThis as unknown as Record<string, Namespace>)[NAMESPACE];
 export const USED = [
   "Badge", "Button", "Card", "Checkbox", "Dialog", "DialogContent", "DialogDescription",
   "DialogFooter", "DialogHeader", "DialogTitle", "EmptyState", "Input", "Label", "RadioGroup",
-  "RadioGroupItem", "Select", "Separator", "Skeleton", "Switch", "Table", "TableBody",
+  "RadioGroupItem", "Select", "Separator", "Sidebar", "Skeleton", "StatCard", "Switch", "Table",
+  "TableBody",
   "TableCell", "TableHead", "TableHeader", "TableRow", "TabsList", "TabsTrigger", "Textarea",
+  "UserPill",
 ] as const;
 
 function pick(name: (typeof USED)[number]): Component {
@@ -62,7 +64,9 @@ const RawSelect = pick("Select");
  *  group, the label is announced when focus enters it (design 6A). */
 export const Select: Component = (props) => createElement(RawSelect, { role: "group", ...props });
 export const Separator = pick("Separator");
+export const Sidebar = pick("Sidebar");
 export const Skeleton = pick("Skeleton");
+export const StatCard = pick("StatCard");
 export const Switch = pick("Switch");
 export const Table = pick("Table");
 export const TableBody = pick("TableBody");
@@ -73,3 +77,4 @@ export const TableRow = pick("TableRow");
 export const TabsList = pick("TabsList");
 export const TabsTrigger = pick("TabsTrigger");
 export const Textarea = pick("Textarea");
+export const UserPill = pick("UserPill");

@@ -19,7 +19,7 @@ export interface BadgeSpec { variant: Variant; icon: LucideIcon; label: string }
 
 /** Scan states (canvas StateBadge) plus the derived ones from 1C and 2B. */
 export const SCAN_STATES = {
-  draft: { variant: "ghost", icon: PencilLine, label: "Draft" },
+  draft: { variant: "outline", icon: PencilLine, label: "Draft" },
   queued: { variant: "secondary", icon: Clock, label: "Queued" },
   waiting_for_worker: { variant: "secondary", icon: Clock, label: "Waiting for a worker" },
   running: { variant: "info", icon: CirclePlay, label: "Running" },
@@ -30,7 +30,7 @@ export const SCAN_STATES = {
   completed: { variant: "secondary", icon: CircleCheck, label: "Completed" },
   completed_with_exceptions: { variant: "warning", icon: CircleAlert,
                                label: "Completed with exceptions" },
-  stopped: { variant: "outline", icon: Square, label: "Stopped" },
+  stopped: { variant: "secondary", icon: Square, label: "Stopped" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
 } satisfies Record<string, BadgeSpec>;
 
