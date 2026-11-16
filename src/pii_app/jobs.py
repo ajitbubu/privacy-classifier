@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .alerts import WebhookSink, drain
 from .connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
@@ -43,7 +43,9 @@ from .store import AssetRecord, LeaseLost, Store
 
 log = logging.getLogger(__name__)
 
-TIER_ORDER = ("RESTRICTED", "CONFIDENTIAL", "UNDETERMINED")
+# NAME_BASED_CANDIDATE: a metadata-only SQL table whose column names suggest
+# personal data (plan A9); no value was read, so it is never a detection.
+TIER_ORDER = ("RESTRICTED", "CONFIDENTIAL", "NAME_BASED_CANDIDATE", "UNDETERMINED")
 
 EXIT_OK = 0
 EXIT_ALERTS_PENDING = 4
@@ -71,6 +73,19 @@ class FsSource(_Strict):
     exclude: list[str] = Field(default_factory=list)
 
 
+class SqlSource(_Strict):
+    """A database (connectors/sql.py). The SQLAlchemy URL holds a password, so it
+    lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["sql"]
+    url_secret: str
+    schemas: list[str] | None = None  # default: the connection's default schema
+    include: list[str] = Field(default_factory=lambda: ["*"])  # table or schema.table patterns
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+
+
 class WebhookAlert(_Strict):
     kind: Literal["webhook"]
     url_secret: str  # path to a mounted secret file holding the URL
@@ -80,7 +95,7 @@ class WebhookAlert(_Strict):
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-    source: FsSource
+    source: FsSource | SqlSource = Field(discriminator="kind")
     alerts: list[WebhookAlert] = Field(default_factory=list)
     full_rescan_every: int = Field(default=7, ge=1)
     interval_minutes: int | None = Field(default=None, ge=1, le=10080)  # for `serve`
@@ -90,6 +105,12 @@ class Job(_Strict):
     watch: bool = False
     schedule_hint: str | None = None
     retention_rules_ref: str | None = None
+
+    @model_validator(mode="after")
+    def _watch_needs_folder(self):
+        if self.watch and self.source.kind != "fs":
+            raise ValueError("watch is only for folder sources")
+        return self
 
 
 def load_job(path: str) -> Job:
@@ -151,8 +172,16 @@ class _Heartbeat(threading.Thread):
                 return
 
 
-def build_connector(job: Job) -> FsConnector:
-    return FsConnector(job.source.root, job.source.include, job.source.exclude)
+def build_connector(job: Job, keyring: KeyRing | None = None):
+    source = job.source
+    if source.kind == "sql":
+        from .connectors.sql import SqlConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
+                            exclude=source.exclude, mode=source.mode,
+                            sample_rows=source.sample_rows, mask=mask)
+    return FsConnector(source.root, source.include, source.exclude)
 
 
 def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
@@ -204,7 +233,7 @@ def run_job(
     watch), a changes run: just those files are read. It lists nothing else,
     so no other asset is touched or taken to be gone, and it ends as "changes"
     or "changes_partial" (store.CHANGES_STATUSES), never as a full run."""
-    connector = connector or build_connector(job)
+    connector = connector or build_connector(job, keyring)
     sinks = [WebhookSink.from_secret_file(alert.url_secret) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
     claim_ttl_ms = int(config.claim_ttl_seconds * 1000)
@@ -307,6 +336,8 @@ def run_job(
     finally:
         heartbeat.stop.set()
         heartbeat.join(timeout=5)
+        if hasattr(connector, "close"):
+            connector.close()
 
 
 def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary) -> RunOutcome:
@@ -334,20 +365,27 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
     # Eng D7: a child's age changes without the file changing; always re-read.
     holds_child_age = previous is not None and store.asset_has_entity(previous.id, "CHILD_AGE")
 
-    if unchanged and not full_rescan and not holds_child_age:
+    resample = getattr(connector, "resample", False)  # databases change in place (O1)
+    if unchanged and not full_rescan and not holds_child_age and not resample:
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
             coverage=previous.coverage, tier=previous.tier, metadata=ref.metadata,
         ), None)
         return {"result": "skipped_unchanged"}
 
+    coverage, metadata = "full", ref.metadata
     try:
-        data = connector.read(ref)
         stored = []
-        for document in extract_documents(
-            data, ref.filename, ocr=settings.ocr, force_pdf_ocr=settings.force_pdf_ocr,
-            ocr_lang=settings.ocr_lang, ocr_engine=pipeline.ocr_engine,
-        ):
+        if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
+            documents, coverage, extra = connector.scan(ref)
+            metadata = {**ref.metadata, **extra}
+        else:
+            documents = extract_documents(
+                connector.read(ref), ref.filename, ocr=settings.ocr,
+                force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
+                ocr_engine=pipeline.ocr_engine,
+            )
+        for document in documents:
             stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:
         code = safe_code(exc.code)
@@ -360,10 +398,12 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         log.info("asset failed", extra={"code": code})
         return {"result": "failed", "failure": code}
 
+    tier = tier_for(item.internal_label for item in stored)
+    if tier == "UNDETERMINED" and metadata.get("name_based_candidates"):
+        tier = "NAME_BASED_CANDIDATE"
     result = store.record_asset(lease, AssetRecord(
         locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
-        coverage="full", tier=tier_for(item.internal_label for item in stored),
-        metadata=ref.metadata,
+        coverage=coverage, tier=tier, metadata=metadata,
     ), stored)
     new_keys = result["new_keys"]
     new, seen = [], set()

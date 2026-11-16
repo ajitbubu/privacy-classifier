@@ -75,8 +75,11 @@ isolated child process).
 - scheduler.py: runs many jobs in one process so the model loads once; for jobs
   with `watch: true`, also runs "changes" runs between full runs
 - watch.py: which files changed, from OS file events (optional `watch` extra)
-- connectors/: source connectors (fs only: local dir or SMB/NFS mount; no
-  symlinks; locators are masked before storage)
+- connectors/: source connectors; locators are masked before storage
+  - fs.py: local dir or SMB/NFS mount; no symlinks
+  - sql.py: one asset per table; sampled (newest + random rows) | full |
+    metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
+    read-only connection, URL from a secret file, binary columns skipped
 - diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
 - lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
@@ -170,5 +173,6 @@ isolated child process).
   CI on every push; nothing measures the model, which CI does not have)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
-- Connectors beyond the filesystem
+- Connectors beyond the filesystem and SQL (S3, SFTP, SharePoint); MySQL, SQL Server and
+  Oracle drivers are not bundled
 - Policy versioning with legal review

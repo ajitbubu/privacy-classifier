@@ -1,0 +1,259 @@
+"""SQL connector (plan T10: sampling A1, metadata-only A9, O1, O2). Synthetic data only.
+
+Runs on SQLite always; on PostgreSQL too when PII_TEST_POSTGRES_URL is set.
+"""
+
+import json
+import os
+import secrets
+import sqlite3
+import uuid
+
+import pytest
+import sqlalchemy as sa
+
+from pii_app import store as store_mod
+from pii_app.connectors.sql import SqlConnector, name_candidates
+from pii_app.diff import finding_status
+from pii_app.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job
+from pii_app.keys import load_keyring
+from pii_app.pipeline import Pipeline
+from pii_app.settings import Settings
+from pii_app.store import Store
+
+SETTINGS = Settings(provider="none", ocr=False)
+CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)
+EVIL = 'x"; DROP TABLE customers; --'
+
+
+def make_db(url: str, rows: int = 300):
+    engine = sa.create_engine(url)
+    meta = sa.MetaData()
+    customers = sa.Table(
+        "customers", meta,
+        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("email", sa.String(100)),
+        sa.Column("phone", sa.String(20)),
+        sa.Column("photo", sa.LargeBinary),
+        sa.Column(EVIL, sa.String(50)),
+    )
+    sa.Table("settings", meta, sa.Column("key", sa.String(20)), sa.Column("value", sa.String(20)))
+    sa.Table("kyc", meta, sa.Column("id", sa.Integer, primary_key=True),
+             sa.Column("aadhaar_no", sa.String(20)), sa.Column("customerEmail", sa.String(50)),
+             sa.Column("created_at", sa.DateTime))
+    meta.drop_all(engine)
+    meta.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(customers.insert(), [
+            {"id": i, "email": f"user{i}@example.com", "phone": None if i % 10 == 0 else "555-123-4567",
+             "photo": b"\x89PNG", EVIL: "plain"} for i in range(1, rows + 1)])
+        conn.execute(sa.text("INSERT INTO settings VALUES ('theme', 'dark')"))
+        conn.execute(sa.text("INSERT INTO kyc (id, aadhaar_no, \"customerEmail\") "
+                             "VALUES (1, 'not read', 'not read either')"))
+    engine.dispose()
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def db_url(request, tmp_path):
+    if request.param == "sqlite":
+        url = f"sqlite:///{tmp_path / 'source.db'}"
+    else:
+        base = os.getenv("PII_TEST_POSTGRES_URL")
+        if not base:
+            pytest.skip("PII_TEST_POSTGRES_URL not set")
+        url = base
+    make_db(url)
+    yield url
+    engine = sa.create_engine(url)  # the CI database is shared with the store tests
+    with engine.begin() as conn:
+        for name in ("customers", "settings", "kyc", "broken"):
+            conn.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"' if name == "broken"
+                                 else f'DROP TABLE IF EXISTS "{name}"'))
+    engine.dispose()
+
+
+@pytest.fixture
+def env(tmp_path, db_url):
+    secret = tmp_path / "db.url"
+    secret.write_text(db_url)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    store_url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(store_url)
+    store = Store(store_url)
+    yield {"secret": str(secret), "store": store, "keyring": load_keyring(str(ring)), "tmp": tmp_path}
+    store.close()
+
+
+def job(env, **source):
+    return Job.model_validate({"version": 1, "name": f"db{uuid.uuid4().hex[:6]}",
+                               "source": {"kind": "sql", "url_secret": env["secret"], **source}})
+
+
+def run(env, j):
+    return run_job(j, store=env["store"], pipeline=Pipeline(), keyring=env["keyring"],
+                   settings=SETTINGS, config=CONFIG)
+
+
+def assets(env, j):
+    source_id = env["store"].ensure_source(j.name, "sql")
+    return {a.locator: a for a in env["store"].assets_for_source(source_id)}, source_id
+
+
+# --- sampling (A1, O2) -----------------------------------------------------------------
+
+
+def test_large_table_is_sampled_and_says_so(env):
+    j = job(env, sample_rows=50)
+    outcome = run(env, j)
+    assert outcome.status == "completed"
+    by_locator, source_id = assets(env, j)
+    customers = by_locator["customers"]
+    assert customers.coverage == "sampled:50/300"
+    assert customers.asset_metadata["rows_read"] == 50
+    findings = env["store"].findings_for_source(source_id)
+    assert {f.entity for f in findings if f.asset_id == customers.id} >= {"EMAIL", "PHONE"}
+    assert {f.structural_path for f in findings if f.entity == "EMAIL"} == {"sql/email"}
+
+
+def test_sample_holds_the_newest_rows(env):
+    connector = SqlConnector(env["secret"], sample_rows=20)
+    ref = next(r for r in connector.list_assets() if r.locator == "customers")
+    documents, coverage, extra = connector.scan(ref)
+    text = "\n".join(s.text for d in documents for s in d.segments)
+    for newest in range(291, 301):  # top half of the sample = highest ids
+        assert f"user{newest}@example.com" in text
+    assert coverage == "sampled:20/300" and extra["rows_read"] == 20
+    connector.close()
+
+
+def test_small_table_is_read_whole(env):
+    j = job(env, include=["settings"])
+    run(env, j)
+    by_locator, _ = assets(env, j)
+    assert by_locator["settings"].coverage == "full"
+
+
+def test_full_mode_reads_every_row(env):
+    j = job(env, mode="full", include=["customers"], sample_rows=10)
+    run(env, j)
+    assert assets(env, j)[0]["customers"].coverage == "full"
+
+
+def test_sampled_findings_are_never_reported_as_gone(env):
+    j = job(env, sample_rows=50, include=["customers"])
+    run(env, j)
+    run(env, j)
+    by_locator, source_id = assets(env, j)
+    customers = by_locator["customers"]
+    statuses = {finding_status(f, customers, set())
+                for f in env["store"].findings_for_source(source_id) if f.asset_id == customers.id}
+    assert statuses == {"unverified"}
+
+
+def test_tables_are_read_again_every_run(env):
+    j = job(env, include=["settings"])
+    run(env, j)
+    second = run(env, j)
+    assert second.summary["assets"] == {"scanned": 1}
+
+
+# --- columns ------------------------------------------------------------------------
+
+
+def test_binary_columns_are_skipped_and_listed(env):
+    j = job(env, include=["customers"], sample_rows=10)
+    run(env, j)
+    meta = assets(env, j)[0]["customers"].asset_metadata
+    assert meta["binary_columns_skipped"] == ["photo"]
+    assert meta["null_cells"] > 0  # NULL phones are counted, not scanned
+
+
+def test_hostile_column_name_is_quoted_not_executed(env, db_url):
+    j = job(env, include=["customers"], sample_rows=10)
+    assert run(env, j).status == "completed"
+    engine = sa.create_engine(db_url)
+    assert "customers" in sa.inspect(engine).get_table_names()
+    engine.dispose()
+
+
+def test_connection_is_read_only(env):
+    connector = SqlConnector(env["secret"])
+    with pytest.raises(sa.exc.SQLAlchemyError):
+        with connector.engine().begin() as conn:
+            conn.execute(sa.text("DELETE FROM settings"))
+    connector.close()
+
+
+# --- metadata only (A9) ----------------------------------------------------------------
+
+
+def test_metadata_only_reads_names_not_values(env):
+    j = job(env, mode="metadata_only", include=["kyc"])
+    outcome = run(env, j)
+    by_locator, source_id = assets(env, j)
+    kyc = by_locator["kyc"]
+    assert kyc.coverage == "metadata_only"
+    assert kyc.tier == "NAME_BASED_CANDIDATE"
+    assert {(c["column"], c["entity"]) for c in kyc.asset_metadata["name_based_candidates"]} == {
+        ("aadhaar_no", "IN_AADHAAR"), ("customerEmail", "EMAIL")}
+    assert env["store"].findings_for_source(source_id) == []  # never a detection
+    assert outcome.summary["new_findings"] == 0
+
+
+@pytest.mark.parametrize("column,entity", [
+    ("pan_no", "IN_PAN"), ("PAN", "IN_PAN"), ("mobileNumber", "PHONE"), ("dob", "DATE_OF_BIRTH"),
+    ("ifsc_code", "ROUTING_NUMBER"), ("first_name", "PERSON"), ("pincode", "POSTAL_CODE"),
+])
+def test_column_name_rules(column, entity):
+    assert entity in name_candidates(column)
+
+
+@pytest.mark.parametrize("column", ["company", "japan_region", "panel_id", "status", "amount"])
+def test_ordinary_column_names_are_not_candidates(column):
+    assert name_candidates(column) == []
+
+
+def test_email_address_column_is_not_also_a_postal_address():
+    assert name_candidates("email_address") == ["EMAIL"]
+
+
+# --- failures --------------------------------------------------------------------------
+
+
+def test_missing_url_secret_fails_the_run(env):
+    j = Job.model_validate({"version": 1, "name": "db", "source": {
+        "kind": "sql", "url_secret": str(env["tmp"] / "missing")}})
+    outcome = run(env, j)
+    assert (outcome.status, outcome.summary["error"]) == ("failed", "sql_url_secret_unreadable")
+
+
+def test_connect_failure_never_shows_the_url(env, caplog):
+    secret = env["tmp"] / "bad.url"
+    secret.write_text("postgresql+psycopg://scanner:hunter2@127.0.0.1:1/nodb")
+    j = Job.model_validate({"version": 1, "name": "db", "source": {"kind": "sql", "url_secret": str(secret)}})
+    outcome = run(env, j)
+    assert outcome.summary["error"] in ("sql_connect_failed", "sql_driver_missing")
+    assert "hunter2" not in json.dumps(outcome.summary) + caplog.text
+
+
+def test_unreadable_table_is_a_failed_asset_not_zero(env, db_url):
+    if not db_url.startswith("sqlite"):
+        pytest.skip("SQLite view trick")
+    raw = sqlite3.connect(db_url.removeprefix("sqlite:///"))
+    raw.execute("CREATE TABLE gone (a TEXT)")
+    raw.execute("CREATE VIEW broken AS SELECT a FROM gone")
+    raw.execute("DROP TABLE gone")
+    raw.commit()
+    raw.close()
+    j = job(env, include=["broken"])
+    outcome = run(env, j)
+    assert outcome.status == "partial"
+    assert assets(env, j)[0]["broken"].coverage.startswith("failed:sql_")
+
+
+def test_watch_is_refused_for_databases(env, tmp_path):
+    path = tmp_path / "job.yaml"
+    path.write_text(f"version: 1\nname: db\nwatch: true\nsource: {{kind: sql, url_secret: {env['secret']}}}\n")
+    with pytest.raises(JobConfigError):
+        load_job(str(path))

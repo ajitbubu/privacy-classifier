@@ -222,7 +222,7 @@ def _test_source(job) -> int:
     read = None
     if first is not None:
         try:
-            connector.read(first)
+            getattr(connector, "probe", connector.read)(first)
             read = "ok"
         except AssetReadError as exc:
             read = exc.code

@@ -643,7 +643,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: W2, A2, O7
   - Files: src/pii_app/extract.py
   - Verify: boundary ID found once; XML bomb rejected; email-as-JSON-key masked
-- [ ] **T10 (P1, human: ~1.5wk / CC: ~3h)** — connectors — SQL connector: newest+random sampling, metadata-only mode
+- [x] **T10 (P1, human: ~1.5wk / CC: ~3h)** — connectors — SQL connector: newest+random sampling, metadata-only mode (done 2026-11-16: connectors/sql.py, `source: {kind: sql}`; SQLite and PostgreSQL drivers only; G0 volume target still unset, so `sample_rows` keeps the plan's default of 1000; tests/test_sql_connector.py, PostgreSQL in CI)
   - Surfaced by: W3, A1, A9, E4, O1, O2; blocked by G0 (T7)
   - Files: src/pii_app/connectors/sql.py
   - Verify: sampled(n of N); LOB skipped; quoted evil column; metadata-only never a detection

@@ -9,6 +9,11 @@ a webhook, a `run_failed` or `run_partial` alert was sent.
 | Error code | Meaning | Fix |
 |---|---|---|
 | `source_root_missing` | The job's `root` does not exist or is not a directory | Check the mount (SMB/NFS shares unmount silently) and the path in the job file |
+| `sql_url_secret_unreadable` | The file named by `url_secret` is missing or unreadable | Check the mounted secret |
+| `sql_url_invalid` | The secret does not hold a SQLAlchemy URL | Write it as `postgresql+psycopg://user:password@host/db` (or `sqlite:///path`) |
+| `sql_driver_missing` | No driver for that database is installed | PostgreSQL needs the `postgres` extra; MySQL, SQL Server and Oracle drivers are not bundled |
+| `sql_connect_failed` | The database refused or did not answer | Check host, port, credentials and the egress allowlist. The URL is never printed |
+| `sql_catalog_unreadable` | The user cannot list tables | Grant catalogue access (`USAGE` on the schema) |
 
 Nothing was read, so nothing changed: earlier findings stay as they were, and no asset is
 marked as gone.
@@ -27,6 +32,7 @@ its earlier findings, shown as `unverified` in the report, with coverage `failed
 | `file_size_limit` | The file is over the size limit for its type | None today; the file is not scanned |
 | `document_parse_failed`, `no_text_extracted` | The file is damaged, encrypted or empty | Inspect the file |
 | `symlink_not_followed`, `path_outside_root` | A link points outside the source | Expected: links are never followed |
+| `sql_table_unreadable`, `sql_read_failed` | The table could not be described or read (no `SELECT` grant, a broken view, a 60 s statement timeout on PostgreSQL) | Grant `SELECT`, fix the view, or exclude the table |
 
 A failed asset is read again on every run until it succeeds.
 
@@ -34,5 +40,11 @@ A failed asset is read again on every run until it succeeds.
 `privacy-scan report --job job.yaml` shows coverage `full` for the asset, and the next run
 is `completed` with exit code 0.
 
+## Database coverage
+A sampled table has coverage `sampled:<read>/<total>`; its findings always show as
+`unverified`, because rows outside the sample were not read. Coverage `metadata_only` means
+no values were read at all: tier `NAME_BASED_CANDIDATE` comes from column names only.
+
 ## Never conclude
-Zero findings on an asset with coverage `failed:...` says nothing about its content.
+Zero findings on an asset with coverage `failed:...`, `sampled:...` or `metadata_only` says
+nothing about the rest of its content.
