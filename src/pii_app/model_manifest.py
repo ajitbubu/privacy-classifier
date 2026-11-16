@@ -1,0 +1,79 @@
+"""Model checksum manifest: the SHA-256 of every file in a model directory.
+
+Written once, at provisioning, and kept apart from the model directory (so
+whoever can change the model cannot also change what it is checked against).
+With a manifest configured, the model directory is checked before the model
+loads: a changed, missing or added file fails explicitly, and nothing is loaded.
+Without one the directory is not checked, as before.
+
+Only model file names and digests are read or reported; never document data.
+"""
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+from .schema import ScanError
+
+ALGORITHM = "sha256"
+_HEX = re.compile(r"^[0-9a-f]{64}$")
+_CHUNK = 1024 * 1024
+
+
+def digest_directory(directory: str | Path) -> dict[str, str]:
+    """{relative posix path: sha256 hex} of every file under the directory."""
+    root = Path(directory)
+    if not root.is_dir():
+        raise ScanError("model_directory_unavailable")
+    digests = {}
+    for path in sorted(p for p in root.rglob("*") if p.is_file()):
+        digest = hashlib.sha256()
+        with path.open("rb") as handle:
+            while chunk := handle.read(_CHUNK):
+                digest.update(chunk)
+        digests[path.relative_to(root).as_posix()] = digest.hexdigest()
+    if not digests:
+        raise ScanError("model_directory_empty")
+    return digests
+
+
+def write_manifest(directory: str | Path, out: str | Path) -> int:
+    """Write the manifest of a model directory; return the number of files."""
+    files = digest_directory(directory)
+    Path(out).write_text(
+        json.dumps({"algorithm": ALGORITHM, "files": files}, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8")
+    return len(files)
+
+
+def load_manifest(path: str | Path) -> dict[str, str]:
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError:
+        raise ScanError("model_manifest_unavailable") from None
+    except ValueError:
+        raise ScanError("model_manifest_invalid") from None
+    files = data.get("files") if isinstance(data, dict) else None
+    if (not isinstance(data, dict) or data.get("algorithm") != ALGORITHM
+            or not isinstance(files, dict) or not files
+            or not all(isinstance(name, str) and isinstance(digest, str) and _HEX.match(digest)
+                       for name, digest in files.items())):
+        raise ScanError("model_manifest_invalid")
+    return files
+
+
+def differences(directory: str | Path, manifest: str | Path) -> dict[str, list[str]]:
+    """Model files that differ from the manifest: changed, missing, added."""
+    expected, actual = load_manifest(manifest), digest_directory(directory)
+    return {
+        "changed": sorted(n for n in expected.keys() & actual.keys() if expected[n] != actual[n]),
+        "missing": sorted(expected.keys() - actual.keys()),
+        "added": sorted(actual.keys() - expected.keys()),
+    }
+
+
+def verify(directory: str | Path, manifest: str | Path) -> None:
+    """Raise unless the directory holds exactly the manifest's files."""
+    if any(differences(directory, manifest).values()):
+        raise ScanError("model_files_differ_from_manifest")

@@ -31,6 +31,8 @@ isolated child process).
   it uses into its configuration)
 - settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, ...)
 - providers.py: provider factory — the single model- and OCR-selection point
+- model_manifest.py: SHA-256 manifest of a model directory; with PII_MODEL_MANIFEST
+  set, a directory that differs is never loaded (`privacy-scan model manifest|verify`)
 - pipeline.py: orchestration; scan_document() is the single detection loop
   for uploads and scheduled runs (span validation, dedup, classify, fingerprint)
 - policy.py: entity -> traits -> candidate mappings and internal labels
@@ -129,6 +131,7 @@ isolated child process).
 - Alternative: GLiNER2 via PII_NER_PROVIDER=gliner2.
 - Model selection happens ONLY in providers.py/settings.py via env vars.
 - Model assets load local_files_only=True; scanning must never download.
+- PII_MODEL_MANIFEST (optional): the model directory must match it exactly, or loading fails.
 - Provisioning (download) and inference are separate operations.
 
 ## Non-negotiable rules
@@ -163,8 +166,8 @@ isolated child process).
 ## Production gaps
 - TLS in front of the API and a production way to serve the UI (in-app API keys,
   browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
-- Model artifact checksum manifest (revision pin exists; unset = "unpinned")
-- Release gates on the evaluation corpus (tests/eval baseline exists)
+- A release gate with the model loaded (the rules-only baseline in tests/eval runs in
+  CI on every push; nothing measures the model, which CI does not have)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Connectors beyond the filesystem

@@ -11,7 +11,7 @@ from .providers import build_extra_detectors, build_model_detector, build_ocr_en
 from .schema import ScanError
 from .settings import load_settings
 
-COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources"}
+COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model"}
 
 
 def main():
@@ -93,10 +93,24 @@ def ops_main(argv: list[str]) -> None:
                        help="a job file in use (repeat for each)")
     found.add_argument("--template", help="write a job file for each unscanned folder, from this job")
     found.add_argument("--out-dir", type=Path, help="where to write them (with --template)")
+    model = sub.add_parser("model", help="model checksum manifest; loads no model")
+    model_actions = model.add_subparsers(dest="action", required=True)
+    manifest = model_actions.add_parser(
+        "manifest", help="write the checksums of a provisioned model directory")
+    manifest.add_argument("--path", required=True, help="the model directory")
+    manifest.add_argument("--out", required=True, type=Path,
+                          help="where to write it; keep it outside the model directory")
+    check = model_actions.add_parser(
+        "verify", help="compare a model directory with its manifest")
+    check.add_argument("--path", required=True)
+    check.add_argument("--manifest", required=True)
     args = parser.parse_args(argv)
 
     store_url = os.getenv("PII_STORE_URL", "")
     try:
+        if args.command == "model":
+            sys.exit(_model(args))
+
         if args.command == "migrate":
             migrate(store_url)
             print(json.dumps({"migrated": True}))
@@ -149,6 +163,8 @@ def ops_main(argv: list[str]) -> None:
             store.close()
     except DictionaryError as exc:
         parser.exit(2, f"Dictionary error: {exc.code} {' '.join(exc.fields)}\n")
+    except ScanError as exc:
+        parser.exit(2, f"Model error: {exc.code}\n")
     except jobs.JobConfigError as exc:
         parser.exit(2, f"Job error: {exc.code} {' '.join(exc.fields)}\n")
     except KeyConfigError as exc:
@@ -159,6 +175,21 @@ def ops_main(argv: list[str]) -> None:
         parser.exit(3, f"Store error: {exc.code}\n")
     except ValueError as exc:  # settings errors name env vars only
         parser.exit(2, f"Configuration error: {exc}\n")
+
+
+def _model(args) -> int:
+    """Write or check a model checksum manifest. Prints model file names only."""
+    from . import model_manifest
+
+    if args.action == "manifest":
+        if Path(args.path).resolve() in args.out.resolve().parents:
+            print("Keep the manifest outside the model directory.", file=sys.stderr)
+            return 2
+        print(json.dumps({"files": model_manifest.write_manifest(args.path, args.out)}))
+        return 0
+    found = model_manifest.differences(args.path, args.manifest)
+    print(json.dumps({"verified": not any(found.values()), **found}, indent=2))
+    return 1 if any(found.values()) else 0
 
 
 def _utc(ms: int | None) -> str | None:

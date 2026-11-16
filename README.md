@@ -111,6 +111,25 @@ The OPF adapter needs `config.json`, `model.safetensors`, the tokenizer files an
 without the calibration file. `onnx/` and `original/` are not used and can be
 skipped (`--exclude "onnx/*" "original/*"`).
 
+### Checksum manifest (recommended)
+
+After provisioning, record the SHA-256 of every file in the model directory, and
+keep that file somewhere the model's own storage cannot change (a config
+repository, a read-only mount):
+
+```bash
+privacy-scan model manifest --path models/openai-privacy-filter --out /etc/pii/opf-manifest.json
+export PII_MODEL_MANIFEST=/etc/pii/opf-manifest.json
+```
+
+With `PII_MODEL_MANIFEST` set, the API, the worker and the CLI check the directory
+before loading the model. A changed, missing or added file stops startup with
+`model_files_differ_from_manifest`; nothing is loaded and nothing falls back to
+rules. `privacy-scan model verify --path DIR --manifest FILE` lists which files
+differ (exit code 1). Unset, the directory is not checked. For the combined
+provider use `PII_OPF_MODEL_MANIFEST` and `PII_GLINER2_MODEL_MANIFEST`. The check
+reads the whole directory on each start (a few seconds for a multi-gigabyte model).
+
 ## Run
 
 ### CLI
