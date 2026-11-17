@@ -43,7 +43,7 @@ spec:
                 # Rules-only mode is an explicit choice: set this to "none" and
                 # remove the model volume.
                 - name: PII_NER_PROVIDER
-                  value: openai_privacy_filter
+                  value: gliner2
                 - name: PII_MODEL_PATH
                   value: /models
               securityContext:

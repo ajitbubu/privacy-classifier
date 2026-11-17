@@ -29,7 +29,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# OpenAI Privacy Filter (default model provider)
+# OpenAI Privacy Filter (alternative provider)
 opf = [
   "transformers>=5.22,<6",
   "torch>=2.2,<3"
@@ -39,7 +39,7 @@ paddle = [
   "paddlepaddle>=3.3,<4",
   "paddleocr>=3.7,<4"
 ]
-# GLiNER2 (alternative provider)
+# GLiNER2 (default model provider)
 gliner2 = ["gliner2==2.1.0"]
 dev = [
   "pytest>=8,<10",

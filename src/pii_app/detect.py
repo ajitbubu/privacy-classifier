@@ -506,7 +506,7 @@ class RuleDetector:
 
 
 # ---------------------------------------------------------------------------
-# OpenAI Privacy Filter (openai/privacy-filter) — DEFAULT model provider.
+# OpenAI Privacy Filter (openai/privacy-filter) — ALTERNATIVE provider.
 # Apache 2.0, self-hosted. No OpenAI API key or paid service is required.
 # Model card: https://huggingface.co/openai/privacy-filter
 # ---------------------------------------------------------------------------
@@ -838,7 +838,7 @@ class OpenAIPrivacyDetector:
 
 
 # ---------------------------------------------------------------------------
-# GLiNER2 (fastino/gliner2-privacy-filter-PII-multi) — ALTERNATIVE provider.
+# GLiNER2 (fastino/gliner2-privacy-filter-PII-multi) — DEFAULT model provider (gap T22).
 # Apache 2.0, self-hosted.
 # ---------------------------------------------------------------------------
 

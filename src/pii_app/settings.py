@@ -8,7 +8,7 @@ OCR_ENGINES = {"tesseract", "paddle"}
 
 @dataclass(frozen=True)
 class Settings:
-    provider: str = "openai_privacy_filter"
+    provider: str = "gliner2"  # gap T22: the default model
     model_path: str | None = None
     model_revision: str | None = None
     # Used only by the combined provider (one directory per model).
@@ -53,7 +53,7 @@ def _required(name: str, provider: str) -> str:
 
 
 def load_settings() -> Settings:
-    provider = os.getenv("PII_NER_PROVIDER", "openai_privacy_filter").strip().lower()
+    provider = os.getenv("PII_NER_PROVIDER", "gliner2").strip().lower()
 
     if provider not in PROVIDERS:
         raise ValueError(

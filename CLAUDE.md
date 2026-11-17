@@ -26,7 +26,7 @@ isolated child process).
   `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
   COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON are refused
 - ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
-- detect.py: RuleDetector + model adapters (OpenAIPrivacyDetector default, GLiNER2Detector alternative)
+- detect.py: RuleDetector + model adapters (GLiNER2Detector default, OpenAIPrivacyDetector alternative)
 - identifiers.py: country ID rules (format + checksum + nearby label; India
   labels in English and Hindi)
 - sensitive.py: special/sensitive-category keyword detector (review-only)
@@ -134,7 +134,7 @@ isolated child process).
   `ui design 3B`; tests/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,opf]"  (extras: gliner2, paddle, postgres, watch, s3, sftp, columnar, msg)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: opf, paddle, postgres, watch, s3, sftp, columnar, msg)
 - Tests (no model): pytest
 - Lint: ruff check .
 - Store schema: privacy-scan migrate
@@ -153,13 +153,13 @@ isolated child process).
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
-  PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... pytest tests/test_model_integration.py
+  PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
 - Model accuracy (same env; gliner2 too): python tests/eval/evaluate.py --provider [--write]
   (--write records tests/eval/model-results/<provider>.json)
 
 ## Model policy
-- Default provider: openai/privacy-filter (Apache 2.0, self-hosted, no OpenAI API).
-- Alternative: GLiNER2 via PII_NER_PROVIDER=gliner2.
+- Default provider: GLiNER2 PII, fastino/gliner2-privacy-filter-PII-multi (Apache 2.0, self-hosted).
+- Alternative: openai/privacy-filter via PII_NER_PROVIDER=openai_privacy_filter (no OpenAI API).
 - Model selection happens ONLY in providers.py/settings.py via env vars.
 - Model assets load local_files_only=True; scanning must never download.
 - PII_MODEL_MANIFEST (optional): the model directory must match it exactly, or loading fails.

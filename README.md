@@ -2,8 +2,8 @@
 
 Local-first document PII discovery and candidate regulatory classification.
 
-- Default model backend: **OpenAI Privacy Filter** (`openai/privacy-filter`, Apache 2.0, self-hosted — no OpenAI API key, no paid service)
-- Alternative backend: **GLiNER2 PII** (`fastino/gliner2-privacy-filter-PII-multi`, Apache 2.0)
+- Default model backend: **GLiNER2 PII** (`fastino/gliner2-privacy-filter-PII-multi`, Apache 2.0, self-hosted)
+- Alternative backend: **OpenAI Privacy Filter** (`openai/privacy-filter`, Apache 2.0, self-hosted — no OpenAI API key, no paid service)
 - Switchable by environment variables — extraction, OCR, policy rules, API, and CLI do not change
 - Both models together: `PII_NER_PROVIDER=openai_privacy_filter+gliner2`
 - Deterministic rule recognizers and a sensitive-category keyword detector stay active alongside any model
@@ -43,7 +43,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"          # rules-only mode (no model)
-python -m pip install -e ".[dev,opf]"      # + OpenAI Privacy Filter (default)
+python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 PII (default)
 python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 (alternative)
 
 pytest
@@ -95,13 +95,13 @@ Download the checkpoint into `models/` (git-ignored). Pin an exact revision —
 do not track a moving `main` branch.
 
 ```bash
-# OpenAI Privacy Filter (default)
-huggingface-cli download openai/privacy-filter \
-  --local-dir models/openai-privacy-filter
-
-# GLiNER2 (alternative)
+# GLiNER2 PII (default)
 huggingface-cli download fastino/gliner2-privacy-filter-PII-multi \
   --local-dir models/gliner2-pii
+
+# OpenAI Privacy Filter (alternative; pip extra `opf`)
+huggingface-cli download openai/privacy-filter \
+  --local-dir models/openai-privacy-filter
 ```
 
 Record the revision hash you downloaded in `models/MODELS.md` (create it).
@@ -139,8 +139,8 @@ reads the whole directory on each start (a few seconds for a multi-gigabyte mode
 PII_NER_PROVIDER=none privacy-scan example.txt --no-ocr
 
 # With the default model (offline, local assets only)
-export PII_NER_PROVIDER=openai_privacy_filter
-export PII_MODEL_PATH="$PWD/models/openai-privacy-filter"
+export PII_NER_PROVIDER=gliner2
+export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 privacy-scan example.txt --no-ocr
@@ -150,8 +150,8 @@ privacy-scan example.txt --no-ocr
 
 ```bash
 export PII_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export PII_NER_PROVIDER=openai_privacy_filter
-export PII_MODEL_PATH="$PWD/models/openai-privacy-filter"
+export PII_NER_PROVIDER=gliner2
+export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 
 uvicorn pii_app.api:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
@@ -207,7 +207,7 @@ role are shown switched off, with a line saying which role they need.
 
 | Variable | Values |
 |---|---|
-| `PII_NER_PROVIDER` | `openai_privacy_filter` (default), `gliner2`, `openai_privacy_filter+gliner2`, `none` |
+| `PII_NER_PROVIDER` | `gliner2` (default), `openai_privacy_filter`, `openai_privacy_filter+gliner2`, `none` |
 | `PII_MODEL_PATH` | Absolute path to the local model directory (required for a single model) |
 | `PII_OPF_MODEL_PATH`, `PII_GLINER2_MODEL_PATH` | Model directories for the combined provider (both required) |
 | `PII_OPF_MODEL_REVISION`, `PII_GLINER2_MODEL_REVISION` | Pinned revisions for the combined provider; recorded as `<opf>+<gliner2>@<rev>+<rev>` |

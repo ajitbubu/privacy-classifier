@@ -58,8 +58,8 @@ addresses and contextual personal data are then not comprehensively detected.
 ```bash
 cd deploy
 cp jobs/job.example.yaml jobs/job.yaml         # then edit
-PII_SOURCE_DIR=/mnt/share PII_MODEL_DIR=/srv/models/privacy-filter \
-  PII_NER_PROVIDER=openai_privacy_filter docker compose up -d
+PII_SOURCE_DIR=/mnt/share PII_MODEL_DIR=/srv/models/gliner2-pii \
+  PII_NER_PROVIDER=gliner2 docker compose up -d
 docker compose logs scan                       # one JSON line per run
 docker compose exec scan privacy-scan runs --job /jobs/job.yaml
 docker compose exec scan privacy-scan report --job /jobs/job.yaml --format html > inventory.html

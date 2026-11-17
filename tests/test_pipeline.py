@@ -130,14 +130,15 @@ def test_invalid_pdf_signature_is_rejected():
 # ---------------------------------------------------------------------------
 
 
-def test_default_provider_is_openai_privacy_filter(monkeypatch):
+# gap T22
+def test_default_provider_is_gliner2(monkeypatch):
     monkeypatch.delenv("PII_NER_PROVIDER", raising=False)
     monkeypatch.setenv("PII_MODEL_PATH", "/tmp/some-model-dir")
 
     import pii_app.settings as settings_module
     from pii_app.settings import load_settings
 
-    assert load_settings().provider == "openai_privacy_filter"
+    assert load_settings().provider == "gliner2"
     assert settings_module.PROVIDERS == {
         "openai_privacy_filter", "gliner2", "openai_privacy_filter+gliner2", "none"
     }

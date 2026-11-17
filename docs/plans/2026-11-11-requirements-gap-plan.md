@@ -711,6 +711,12 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Files: tests/eval/build_corpus.py (a second synthetic corpus: tests/eval/model_corpus/ and model_gold.json), tests/eval/evaluate.py (`--provider`), tests/test_model_eval.py
   - Scoring: only the model's own findings count, not the rules'. Entities are compared in classes because the models name the same thing differently (OPF's PRIVATE_DATE and GLiNER2's DATE_OF_BIRTH are both DATE; ACCOUNT_IDENTIFIER and BANK_ACCOUNT are both ACCOUNT). Exact: the normalized value equals a gold value. Overlap: one contains the other (a boundary difference). Results go to tests/eval/model-results/<provider>.json with the model reference; nothing is recorded until someone with the checkpoints runs it.
   - Verify: `PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... python tests/eval/evaluate.py --provider --write`, the same with gliner2, then compare the two files.
+- [x] **T22 (P1, human: ~1h / CC: ~10min)** — product — Default model provider is GLiNER2 PII (added 2026-11-17, user decision; done 2026-11-17)
+  - Decision: `PII_NER_PROVIDER` defaults to `gliner2` (fastino/gliner2-privacy-filter-PII-multi, Apache 2.0). openai/privacy-filter stays available as `openai_privacy_filter`, alone or combined. Reason: the user's v1 engine plan (2026-11-17) builds on GLiNER2 PII: finer labels (date of birth, passport, tax ID, bank account), a score per finding, and LoRA fine-tuning later.
+  - Not measured: the decision was taken before either model was run through the T21 harness, and the GLiNER2 adapter has not been run against a checkpoint in this repo (the `gliner2` package is not in the dev environment). Run T21 for both models before relying on the default.
+  - Effect on an existing install: one that never set `PII_NER_PROVIDER` and points `PII_MODEL_PATH` at an OPF checkpoint now fails at start (`local_model_load_failed`), explicitly; set `PII_NER_PROVIDER=openai_privacy_filter` to keep it.
+  - Files: settings.py, the Kubernetes manifest and Helm values, the Dockerfile's default extras, README, CLAUDE.md
+  - Verify: tests/test_pipeline.py::test_default_provider_is_gliner2; deploy/helm-check.py
 _No new tasks from Section 10 (trajectory notes only)._
 
 ## Reality check
@@ -1120,6 +1126,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | Wave 4 packaging | T16, T17 | complete 2026-11-15 |
 | P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
 | Docs | T20 | complete 2026-11-14 |
+| Default model: GLiNER2 PII | T22 | complete 2026-11-17; not yet measured (T21) |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |
 

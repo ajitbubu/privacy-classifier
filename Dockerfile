@@ -4,7 +4,8 @@
 #
 #   docker build -t privacy-classifier .                          # model-backed (default)
 #   docker build --build-arg EXTRAS="postgres" -t ... .           # rules only, no torch
-#   docker build --build-arg EXTRAS="opf postgres s3 sftp" ...  # + S3 and SFTP sources
+#   docker build --build-arg EXTRAS="gliner2 postgres s3 sftp" ...  # + S3 and SFTP sources
+#   ... use "opf" in place of "gliner2" for openai/privacy-filter
 #   ... add "columnar msg" for Parquet, Avro and Outlook .msg files
 # SQL (SQLite, PostgreSQL) and SharePoint sources need no extra.
 #
@@ -13,7 +14,7 @@
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
 
 FROM ${PYTHON_IMAGE} AS build
-ARG EXTRAS="opf postgres"
+ARG EXTRAS="gliner2 postgres"
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PROJECT_ENVIRONMENT=/opt/venv
 RUN pip install --no-cache-dir uv==0.11.7
 WORKDIR /src
