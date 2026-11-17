@@ -58,8 +58,8 @@ isolated child process).
   Parser children get an ObjectAccess (one object's subkey), never the master key.
 - server.py: production entry point (`uvicorn pii_app.server:create_app --factory`): the API
   and the built UI (PII_UI_DIR) on one origin, Host must be in PII_UI_HOSTS, /api has the
-  Vite proxy's browser checks (web/src/proxyGuard.cases.json runs against both); TLS ends at a
-  proxy in front (docs/plans/2026-11-17-tls-ui-serving-plan.md, in progress)
+  Vite proxy's browser checks (web/src/proxyGuard.cases.json runs against both); only https
+  (HSTS; PII_UI_ALLOW_HTTP=1 for a local trial); TLS ends at a proxy in front or in uvicorn (docs/plans/2026-11-17-tls-ui-serving-plan.md, in progress)
 - worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
   honours pause/stop, then runs queued redactions and the retention sweep
 - isolation.py: child process with time/memory limits for untrusted parsing

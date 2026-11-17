@@ -3,7 +3,11 @@
     uvicorn pii_app.server:create_app --factory --host 0.0.0.0 --no-access-log \\
         --forwarded-allow-ips <the TLS proxy's address>
 
-TLS ends at a reverse proxy in front (serve D1). Paths:
+TLS ends at a reverse proxy in front (serve D1), which sets X-Forwarded-Proto: uvicorn
+believes it only from --forwarded-allow-ips. Or uvicorn ends it itself (--ssl-certfile,
+--ssl-keyfile). A request that did not arrive over https is refused (https_required),
+so a session cookie is always marked Secure, and every response carries HSTS (serve S3).
+PII_UI_ALLOW_HTTP=1 accepts plain http, for a trial on one machine only. Paths:
   /api/...         the API with "/api" removed: what the browser calls, as through the
                    Vite proxy in development
   /v1/..., /health the API as it is, for API-key clients (CLI, scripts)
@@ -13,8 +17,9 @@ TLS ends at a reverse proxy in front (serve D1). Paths:
 Every request must name one of PII_UI_HOSTS in its Host header (DNS rebinding).
 /api requests also pass the browser checks of the Vite proxy (check_ui_request, serve
 S2; web/src/proxyGuard.ts), and any X-API-Key they carry is dropped: a browser is
-known by its session cookie. PII_UI_API_KEY is refused: adding one person's key for everyone who can reach the
-server is a single-user mode of the Vite dev server only (serve D3).
+known by its session cookie. PII_UI_API_KEY is refused: adding one person's key for
+everyone who can reach the server is a single-user mode of the Vite dev server only
+(serve D3).
 """
 
 from __future__ import annotations
@@ -30,6 +35,8 @@ class ServerConfigError(ValueError):
 
 
 API_PREFIX = "/api"
+# A year; not includeSubDomains: other hosts of the customer's domain are not ours to set.
+HSTS = (b"strict-transport-security", b"max-age=31536000")
 SAFE_METHODS = frozenset({"GET", "HEAD"})
 CSRF_HEADER = "x-pii-csrf"
 
@@ -91,7 +98,8 @@ def create_app():
         raise ServerConfigError("ui_api_key_not_allowed")
     from .api import app as api
 
-    return Server(api, ui_root(os.getenv("PII_UI_DIR")), ui_hosts(os.getenv("PII_UI_HOSTS")))
+    return Server(api, ui_root(os.getenv("PII_UI_DIR")), ui_hosts(os.getenv("PII_UI_HOSTS")),
+                  allow_http=os.getenv("PII_UI_ALLOW_HTTP") == "1")
 
 
 def _headers(scope) -> dict[str, str]:
@@ -107,21 +115,26 @@ def _headers(scope) -> dict[str, str]:
 class Server:
     """ASGI app: routes each request to the API or to a file of the built UI."""
 
-    def __init__(self, api, root: Path, hosts: frozenset[str], scheme: str = "https"):
-        self.api, self.root, self.hosts, self.scheme = api, root, hosts, scheme
+    def __init__(self, api, root: Path, hosts: frozenset[str], allow_http: bool = False):
+        self.api, self.root, self.hosts, self.allow_http = api, root, hosts, allow_http
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":  # the API's startup and shutdown
             return await self.api(scope, receive, send)
         if scope["type"] != "http":
             return await send({"type": "websocket.close", "code": 1008})
+        scheme = scope.get("scheme", "http")
+        if scheme == "https":
+            send = _adding(send, [HSTS])
         headers = _headers(scope)
         if headers.get("host") not in self.hosts:
             return await _refuse(scope, receive, send, 403, "host_not_allowed")
+        if scheme != "https" and not self.allow_http:
+            return await _refuse(scope, receive, send, 403, "https_required")
         path = scope["path"]
         kind = api_path(path)
         if kind == "api":
-            error = check_ui_request(scope["method"], headers, self.hosts, self.scheme)
+            error = check_ui_request(scope["method"], headers, self.hosts, scheme)
             if error is not None:
                 return await _refuse(scope, receive, send, 403, error)
             raw = scope.get("raw_path") or path.encode()
@@ -168,6 +181,15 @@ class Server:
         if "." not in parts[-1] and not candidate.exists():
             return self.root / "index.html"
         return None
+
+
+def _adding(send, extra: list[tuple[bytes, bytes]]):
+    """send, with these headers added to the response's start."""
+    async def wrapped(message):
+        if message["type"] == "http.response.start":
+            message = {**message, "headers": [*message.get("headers", ()), *extra]}
+        await send(message)
+    return wrapped
 
 
 async def _refuse(scope, receive, send, status: int, detail: str):
