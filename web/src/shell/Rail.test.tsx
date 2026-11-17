@@ -12,6 +12,7 @@ function Where() {
 }
 
 describe("Rail", () => {
+  // PRD V4
   it("links Scans, marks it current, and announces the active count", () => {
     render(<MemoryRouter initialEntries={["/scans/abc"]}><Rail activeCount={3} /></MemoryRouter>);
     const scans = screen.getByRole("link", { name: /^Scans\s*, 3 active$/ });

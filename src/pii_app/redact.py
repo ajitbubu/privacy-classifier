@@ -1,11 +1,11 @@
-"""Redaction writers, keyed by file extension (eng D1, D15).
+"""Redaction writers, keyed by file extension (ui eng D1, D15).
 
 WRITERS is the single source for which file types can get a redacted copy;
 GET /v1/limits derives its "redactable" list from it, so the UI never states a
 capability the backend lacks.
 
 A writer takes the original bytes and the approved spans, already merged so no
-two overlap (RedactionService, eng D24), and returns the redacted bytes.
+two overlap (RedactionService, ui eng D24), and returns the redacted bytes.
 Positions are never found by searching for text: each span is the stored
 canonical position (store.canonical_position) of an occurrence, mapped back to
 the source through the same parse extraction used:
@@ -16,7 +16,7 @@ the source through the same parse extraction used:
        segment; each must fall inside one cell's value (or one header cell whose
        text extraction kept as-is) or the file is refused, never half-masked.
 
-Verification (eng D15), both must pass or no output is produced:
+Verification (ui eng D15), both must pass or no output is produced:
   1. positional: the output is parsed the same way and every span's new position
      holds exactly its masked form;
   2. re-scan (rescan()): detection over the output finds nothing that overlaps a
@@ -44,13 +44,13 @@ from .schema import Document, ScanError
 from .store import canonical_position
 from .structured import key_name
 
-# Writers for files over the in-memory redaction size (Wave 3, T11): output
+# Writers for files over the in-memory redaction size (Wave 3, ui T11): output
 # streamed into storage. Locus per extension, as for the in-memory writers.
 LARGE_WRITERS = {".txt": "text", ".log": "log", ".csv": "csv"}
 # File types whose copy is a picture: values are covered with boxes, whatever the style.
 BOXED = {*IMAGE_FORMATS, ".pdf"}
 
-# Strictest first: when overlapping spans merge, the earlier style wins (eng D17).
+# Strictest first: when overlapping spans merge, the earlier style wins (ui eng D17).
 STYLES = ("blackout", "asterisks", "label", "partial")
 PARTIAL_KEEP = 4  # trailing letters/digits a partial mask keeps
 PARTIAL_MIN = 8  # values with fewer letters/digits are masked completely
@@ -723,7 +723,7 @@ def redact_json(data: bytes, spans: Iterable[Span]) -> Redacted:
 # targets naming the attribute or text node of each line. Values are masked in
 # place, keeping the whitespace around them. Re-serializing drops what the
 # safe parser never reads (comments, processing instructions, the DOCTYPE):
-# those are listed by removal_inventory before approval (eng D15, design 3B).
+# those are listed by removal_inventory before approval (ui eng D15, design 3B).
 # Spans over a tag or attribute name refuse the file.
 
 _XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -848,7 +848,7 @@ def redact_xml(data: bytes, spans: Iterable[Span]) -> Redacted:
 # Cells are read as extraction reads them (cached values, rows from A1, cell_text)
 # and the writer first checks that its cell map rebuilds extraction's segments
 # exactly; otherwise the file is refused. Masked cells become text. Everything
-# extraction doesn't scan is dropped and listed (eng D15): formulas (replaced by
+# extraction doesn't scan is dropped and listed (ui eng D15): formulas (replaced by
 # their last saved values), hidden sheets, defined names, cell comments,
 # hyperlink targets, charts and images, headers and footers, document
 # properties, and sheet names (replaced with Sheet 1, Sheet 2, ...).
@@ -1011,7 +1011,7 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
         target.value, _ = _apply(value, [(a, b, mask(value[a:b], s.entity, s.style, s.options, s.number))
                                          for a, b, s in items])
 
-    # Drop what extraction doesn't scan (eng D15); listed by xlsx_removals.
+    # Drop what extraction doesn't scan (ui eng D15); listed by xlsx_removals.
     kept = [(index, sheet) for index, sheet in enumerate(sheets, start=1)
             if sheet.sheet_state == "visible"]
     if not kept:
@@ -1080,7 +1080,7 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
 # the runs inside hyperlinks), so a mask is written across the runs it covers:
 # the first run takes the mask, the others lose the covered characters. A
 # paragraph reached twice (merged table cells, linked headers) is edited once.
-# Everything extraction doesn't read is dropped and listed (eng D15): tracked
+# Everything extraction doesn't read is dropped and listed (ui eng D15): tracked
 # changes, comments, footnotes and endnotes, field codes, content controls,
 # images, shapes and text boxes, hyperlink targets (link text stays) and
 # document properties.
@@ -1279,7 +1279,7 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
             if run.text != new:
                 run.text = new
 
-    # Drop what extraction doesn't read (eng D15); listed by docx_removals.
+    # Drop what extraction doesn't read (ui eng D15); listed by docx_removals.
     for part in _docx_parts(word):
         root = part.element
         for name in _DOCX_DROP_ELEMENTS:
@@ -1340,7 +1340,7 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
 
 # --- EML ---------------------------------------------------------------------------
 #
-# A redacted email is rebuilt from the parts that were scanned (eng D15:
+# A redacted email is rebuilt from the parts that were scanned (ui eng D15:
 # sanitized reconstruction), using the same walk as extraction
 # (structured.eml_walk):
 #   - scanned headers (From, To, Cc, Bcc, Reply-To, Subject, Date) masked;
@@ -1556,7 +1556,7 @@ def redact_eml(data: bytes, spans: Iterable[Span]) -> Redacted:
 
 
 def removal_inventory(data: bytes, extension: str) -> list[str]:
-    """What a redacted copy of this file will drop beyond the masks (eng D15),
+    """What a redacted copy of this file will drop beyond the masks (ui eng D15),
     worked out from the original so Preview can show it before approval."""
     if extension == ".xml":
         return xml_removals(_decode(data))
@@ -1615,8 +1615,8 @@ def merge_spans(items: Iterable[dict]) -> list[Span]:
     """Approved items (locus, locus_start, locus_end, entity, decision, style, and
     optionally options: the approval's style options) ->
     non-overlapping spans for a writer. Keep items are ignored, so overlapping
-    characters are redacted (eng D24); overlapping Redact items merge into
-    their union with the strictest style, whose entity names the label (D17)."""
+    characters are redacted (ui eng D24); overlapping Redact items merge into
+    their union with the strictest style, whose entity names the label (ui eng D17)."""
     redacts = sorted(
         (i for i in items if i["decision"] == "redact"),
         key=lambda i: (_canonical_text_locus(i["locus"]), i["locus_start"], i["locus_end"]))
@@ -1639,7 +1639,7 @@ def merge_spans(items: Iterable[dict]) -> list[Span]:
 
 def partly_redacted(items: list[dict]) -> set[str]:
     """Occurrence ids of Keep items that overlap a Redact item: Preview marks them
-    "Partly redacted: overlaps a redacted finding" (eng D24)."""
+    "Partly redacted: overlaps a redacted finding" (ui eng D24)."""
     # Same rule as _overlaps, without comparing every pair: per (file, canonical
     # locus), Redact ranges sorted by start with a running maximum of their ends;
     # a Keep overlaps one iff some range starting before its end ends after its start.
@@ -1680,7 +1680,7 @@ def rescan(redacted: Redacted, documents: Iterable[Document],
     scan_document (no fingerprinter needed). Findings elsewhere are expected:
     they are values the reviewer chose to keep. Partial masks keep a few
     characters by design; their rule is the positional check (only the masked
-    form remains), so they are not re-tested here (eng D15 style rules).
+    form remains), so they are not re-tested here (ui eng D15 style rules).
 
     A finding is left over when it equals, sits inside, or partly overlaps a
     masked position. A finding that strictly contains masked positions, with

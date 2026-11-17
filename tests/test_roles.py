@@ -135,6 +135,7 @@ def test_every_read_but_lookup_history_is_open_to_a_viewer():
 
 # --- what each role may do ----------------------------------------------------------
 
+# PRD S8
 def test_a_viewer_reads_but_does_not_write(client):
     path = f"/v1/findings/{seed()}/suppression"
     assert client.get("/v1/policies", headers=as_("viewer")).status_code == 200

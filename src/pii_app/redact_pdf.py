@@ -15,7 +15,7 @@ extracted, which has no place on the page, so the writer places it again:
       The page is rendered exactly as the scan rendered it and treated as an
       image (redact_image._cover): Tesseract's words must be the scan's words.
 
-What the scan did not read is not carried into the copy (eng D15):
+What the scan did not read is not carried into the copy (ui eng D15):
   - pictures on a page that has text (they were not read). A picture inside
     grouped content cannot be taken out here, so such a file is refused;
   - comments, form fields and other annotations (not drawn);

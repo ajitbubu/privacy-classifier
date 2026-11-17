@@ -78,6 +78,7 @@ SCAN_COLUMNS = [
 ]
 
 
+# PRD R8
 def write_scan_report(results: dict, out: TextIO) -> int:
     """"Download Report" for an upload scan: the Scan Results numbers as CSV,
     from results.results() (live, or the saved copy once the files are
@@ -103,7 +104,7 @@ def write_scan_report(results: dict, out: TextIO) -> int:
     return len(rows)
 
 
-# --- HTML inventory report (plan E3) ------------------------------------------------
+# --- HTML inventory report (gap E3) ------------------------------------------------
 # One static file: no scripts, no external assets. Every value from the store
 # (locators and structural paths are attacker-chosen names) goes through _e.
 

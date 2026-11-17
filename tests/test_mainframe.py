@@ -1,4 +1,4 @@
-"""Fixed-width EBCDIC records with a COBOL copybook (plan T19d). Synthetic data only."""
+"""Fixed-width EBCDIC records with a COBOL copybook (gap T19d). Synthetic data only."""
 
 import json
 import secrets

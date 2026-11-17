@@ -1,5 +1,5 @@
 /**
- * System banner (design 2B): one role="status" line below the page header area
+ * System banner (ui design 2B): one role="status" line below the page header area
  * when the scanning service or its worker is down. Pages keep showing their
  * last data, greyed, while the API is unreachable.
  */

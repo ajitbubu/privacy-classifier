@@ -1104,6 +1104,30 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 
 ## Build status
 
+### Summary (2026-11-17)
+| Wave / item | Tasks | Status |
+|---|---|---|
+| Wave 0 foundations | T1, T2a, T2, T3, T4, T5, T6, T7 | complete 2026-11-12 |
+| Wave 1 content | T8, T9 | complete 2026-11-12 |
+| Gate G0 (D25) | T7 | **open**: see "Gate G0" below |
+| Wave 2 sources | T10, T11 | complete 2026-11-16, built while G0 was open |
+| Wave 3 classify + alert | T12, T13, T14, T15 | complete 2026-11-16; T12 has two parts not done |
+| Wave 4 packaging | T16, T17 | complete 2026-11-15 |
+| P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
+| Docs | T20 | complete 2026-11-14 |
+| Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |
+
+### Gate G0 — open (recorded 2026-11-17)
+- D25 says Wave 2 does not start until G0 passes. G0 needs (1) a nightly volume target agreed with the
+  pilot and (2) the full cycle within that target, with model-backed numbers.
+- Met: the end-to-end cycle test (Wave 0, below) and the rules-only eval baseline.
+- Not met: no volume target is recorded anywhere. On 2026-11-12 (question D30) the user chose to give the
+  target; none has been recorded since. No model-backed throughput has been measured (CI has no model).
+- Wave 2 (T10, T11) was nevertheless built on 2026-11-16. No decision waiving or changing D25 is
+  recorded. The visible effect: `sample_rows` keeps the plan's default of 1000 rows (T10 note).
+- **Decision needed:** record the volume target and measure against it, or record a decision that
+  replaces D25. Until then this plan's P1 is not accepted against G0.
+
 ### Wave 0 — complete 2026-11-12 (gate G0: partly met)
 - Tests: 368 passed, 6 skipped (model tests need a checkpoint); store suite 37/37 on SQLite + Postgres 16.
 - G0 end-to-end cycle: `tests/test_jobs.py::test_g0_cycle_folder_to_store_to_report_to_alert` passes.
@@ -1130,6 +1154,34 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
   attachments; others listed in warnings) .log. Large .txt/.log/.jsonl are chunked for scheduled runs
   (uploads keep the single-document limit).
 - Eval corpus extended to 13 entities / 330 values; all precision/recall 1.00 [measured, synthetic].
+
+### Wave 2, sources (T10, T11) — complete 2026-11-16 (built while gate G0 was open)
+- T10 SQL connector (connectors/sql.py): newest + random sampling, full and metadata-only modes;
+  SQLite and PostgreSQL drivers only; read-only connections. `sample_rows` defaults to 1000 because
+  the G0 volume target is unset. Tests: tests/test_sql_connector.py, PostgreSQL in CI.
+- T11 S3, SFTP, SharePoint connectors (connectors/{s3,sftp,sharepoint}.py). Tested against moto, a
+  local paramiko server and a fake Graph, never the real services. SharePoint Online needs internet
+  (F2); air-gapped sites mount or sync the library and use `kind: fs`.
+- Not done: Oracle/MSSQL drivers (F3), S3 event feeds (C2) and bucket discovery (C3).
+
+### Wave 3, rest (T12, T14, T15) — complete 2026-11-16
+- T12 retention rules (retention_policy.py): clocks `mtime` and `column:<name>`, re-evaluated every
+  run, `retention_exceeded` in the reports. Not done: the `doc_created` clock and DPDP citation
+  verification (needs legal review; `citation_verified` stays false). Both are in TODOS.md.
+- T14 webhook sink and outbox: built in Wave 0 (E5/E2).
+- T15 inventory report as CSV and static HTML (2026-11-15), every store value escaped.
+
+### Wave 4, packaging (T16, T17) — complete 2026-11-15
+- T16 Dockerfile, compose (SQLite), Kubernetes manifests (Postgres, egress allowlist); checked by
+  deploy/smoke.sh in CI and on a kind cluster. Not checked: a model-backed scan in the image, an amd64
+  build, a managed cluster.
+- T17 `privacy-scan runs`, `sources test` and five runbooks in docs/runbooks/.
+
+### P2 queue (T18, T19) — complete 2026-11-16
+- T18 data-subject lookup (lookup.py, `POST /v1/lookup`), every lookup recorded (migration 0007).
+- T19a syslog/CEF and email alert sinks; T19b Parquet, Avro and MSG (scan only); T19c Helm chart
+  (lint and template in CI, not installed on a cluster); T19d COBOL copybook decoding. RBAC was done as
+  roles on API keys.
 
 ### Wave 3, diff and suppressions (T13) — complete 2026-11-15
 - Tests: 976 passed, 7 skipped on SQLite; lint clean. Not run on Postgres locally (CI runs the store

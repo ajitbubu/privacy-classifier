@@ -45,7 +45,7 @@ from .store import AssetRecord, LeaseLost, Store
 log = logging.getLogger(__name__)
 
 # NAME_BASED_CANDIDATE: a metadata-only SQL table whose column names suggest
-# personal data (plan A9); no value was read, so it is never a detection.
+# personal data (gap A9); no value was read, so it is never a detection.
 TIER_ORDER = ("RESTRICTED", "CONFIDENTIAL", "NAME_BASED_CANDIDATE", "UNDETERMINED")
 
 EXIT_OK = 0
@@ -210,7 +210,7 @@ class Job(_Strict):
         Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
     interval_minutes: int | None = Field(default=None, ge=1, le=10080)  # for `serve`
-    # `serve` also reads files as they change (plan C2); needs the "watch" extra.
+    # `serve` also reads files as they change (gap C2); needs the "watch" extra.
     # The full run every interval_minutes stays: change events can be lost, and
     # network shares often deliver none.
     watch: bool = False
@@ -427,7 +427,7 @@ def run_job(
         log.info("run skipped: source locked", extra={"run_id": run_id})
         return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
 
-    now_ms = store.clock()  # the run's date, for retention (O3)
+    now_ms = store.clock()  # the run's date, for retention (gap O3)
     if rules and hasattr(connector, "retention_rules"):
         connector.retention_rules, connector.now_ms = rules, now_ms
     heartbeat = _Heartbeat(store, lease, config.heartbeat_seconds)
@@ -520,7 +520,7 @@ def run_job(
         if sinks and failures:
             events.append(("run_partial", {"run_id": run_id, "failures": dict(failures)}))
         if sinks and (drifted or new_tables):
-            # Plan C4. Column names are masked like locators; no values.
+            # gap C4. Column names are masked like locators; no values.
             events.append(("schema_drift", {"run_id": run_id, "tables": drifted[:200],
                                             "new_table_asset_ids": new_tables[:200]}))
         store.finish_run(lease, status, summary, events=events)
@@ -563,7 +563,7 @@ def _column_entities(stored, metadata: dict, mask) -> dict[str, list[str]]:
 
 
 def _schema_drift(previous, metadata: dict) -> dict | None:
-    """Plan C4: what changed in a table since its last good read. Only gains in a
+    """gap C4: what changed in a table since its last good read. Only gains in a
     column's entities count: a sample can miss rows, so a loss is not evidence."""
     old = previous.asset_metadata if previous is not None else {}
     if "column_names" not in old:
@@ -583,7 +583,7 @@ def _schema_drift(previous, metadata: dict) -> dict | None:
 
 def _with_retention(metadata: dict, rules, entities: set[str], now_ms: int,
                     complete: bool = True) -> dict:
-    """Plan A5/O3: the asset's retention results for this run's date. The
+    """gap A5/O3: the asset's retention results for this run's date. The
     entities the rules matched are kept (retention_entities) for the next
     partial read, which adds to them instead of replacing them."""
     if not rules:
@@ -610,10 +610,10 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         and previous.scan_config_hash == config_hash
         and not previous.coverage.startswith("failed")
     )
-    # Eng D7: a child's age changes without the file changing; always re-read.
+    # gap eng D7: a child's age changes without the file changing; always re-read.
     holds_child_age = previous is not None and store.asset_has_entity(previous.id, "CHILD_AGE")
 
-    resample = getattr(connector, "resample", False)  # databases change in place (O1)
+    resample = getattr(connector, "resample", False)  # databases change in place (gap O1)
     if unchanged and not full_rescan and not holds_child_age and not resample:
         metadata = _with_retention(ref.metadata, rules, _held_entities(store, previous), now_ms,
                                    complete_read(previous.coverage))

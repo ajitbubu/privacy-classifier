@@ -1,4 +1,4 @@
-"""User-defined PII dictionary (Wave 1, T8 / A6). Synthetic values only."""
+"""User-defined PII dictionary (Wave 1, gap T8 / A6). Synthetic values only."""
 
 import time
 

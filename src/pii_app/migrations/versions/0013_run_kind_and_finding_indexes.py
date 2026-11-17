@@ -1,7 +1,7 @@
 """Mark runs of changed files, index findings for lookup and alerts, and bind
 sessions to the key they were signed in with.
 
-- runs.kind: "changes" for a run of changed files only (plan C2); NULL for a full
+- runs.kind: "changes" for a run of changed files only (gap C2); NULL for a full
   run. The scheduler's due time ignores every changes run, whatever its status:
   one that failed or was skipped must not push back the next full listing.
 - ix_findings_digest (POST /v1/lookup) and ix_findings_first_seen (composing a

@@ -1,4 +1,4 @@
-"""Encrypted on-disk storage for uploaded originals and redacted outputs (eng D6).
+"""Encrypted on-disk storage for uploaded originals and redacted outputs (ui eng D6).
 
 Layout: <data_dir>/<scan_id>/<object_id>, directories 0700, files 0600. Every
 object is encrypted; plaintext never touches the disk, not even temporarily.
@@ -129,6 +129,7 @@ def _nonce(prefix: bytes, index: int, last: bool) -> bytes:
     return prefix + index.to_bytes(4, "big") + (b"\x01" if last else b"\x00")
 
 
+# PRD U8: encrypted at rest
 class EncryptedStorage:
     def __init__(self, root: str | Path, key: bytes):
         if len(key) != 32:

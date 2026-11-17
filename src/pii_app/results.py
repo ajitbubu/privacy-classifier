@@ -1,5 +1,5 @@
-"""Scan Results numbers (design 1A, 1C, 2A; eng D24-D26): the
-ResultsAggregator of the eng plan (D3).
+"""Scan Results numbers (ui design 1A, 1C, 2A; ui eng D24-D26): the
+ResultsAggregator of the eng plan (ui eng D3).
 
 Every current finding has exactly one outcome, so detected = redacted + not
 redacted + awaiting holds for the totals, each data type and each file:
@@ -24,6 +24,7 @@ from .store import Store
 PENDING = {"queued", "running"}
 
 
+# PRD R1, R3, R4, R5, R6, X10: results counts
 def summarize(store: Store, scan_id: str) -> dict:
     scan = store.get_scan(scan_id)
     files = store.list_scan_files(scan_id)

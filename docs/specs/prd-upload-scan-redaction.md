@@ -1,0 +1,219 @@
+# AI Data Discovery — PRD: Upload, Scan Control and Redaction Styles
+
+Nov 13, 2026 · Ajit Sahu. Converted from the Word original on 2026-11-17; this Markdown file is now
+the source of truth (the .docx is in git history). Code cites a requirement as `PRD <ID>`, for
+example `# PRD X3`; see [README.md](README.md). tests/test_spec_traceability.py checks that every
+requirement marked Built or Partial is cited by code and by a test, and that nothing cites a
+requirement marked Not built.
+
+**Status** (as of 2026-11-17): **Built** = the requirement as written, or with a difference listed
+in Notes that a recorded decision made; **Partial** = some of it, Notes says what is missing;
+**Not built** = nothing yet. `ui …` refers to docs/plans/2026-11-14-upload-ui-eng-review.md.
+
+Totals: 28 Built, 27 Partial, 10 Not built.
+
+## Summary
+
+This PRD adds the upload-to-redaction workflow to AI Data Discovery: a user uploads files, chooses what to find, watches the scan with time estimates, can pause, resume or stop it, sees how much sensitive data was found and redacted, and chooses how redacted values look. It extends the [product scope](https://claude.ai/artifact/9RMHC45WvWt9oWGYSWgfTc); where the two differ, this PRD is the newer statement.
+
+| \# | Feature | What the user gets |
+|----|----|----|
+| 1 | Upload and scan | Drop files in, start a scan, see what it found |
+| 2 | Detection configuration | Choose which data types to find before the scan starts |
+| 3 | Progress and time | Percent complete, time elapsed, estimated time left, time taken when done |
+| 4 | Scan control | Start, pause, resume and stop; one view of every scan that is running |
+| 5 | Results and redaction styles | Counts of what was detected and redacted, and a choice of black out, asterisks or a label such as \[FIRST NAME\] |
+
+Primary user: the privacy / compliance officer. Secondary: the security analyst who reviews and approves redaction. The requirement IDs below (U, C, P, S, V, R, X) are for tracking in Jira.
+
+## User flow
+
+1.  **Upload.** The user drags files or a folder onto the upload area, or picks them from disk. Each file shows its name, type, size and upload progress.
+2.  **Configure.** The user picks a saved policy or a regulation pack, then switches individual data types on or off. A summary line states what will be looked for, for example "Looking for 18 data types: PI 9, PHI 5, PFI 4".
+3.  **Choose redaction style.** The user picks a default style (black out, asterisks or label) and can override it per data type. A live example shows the result.
+4.  **Start.** The scan starts. The user can leave the page; the scan continues.
+5.  **Watch and control.** A progress view shows percent, files done, findings so far, elapsed and estimated remaining time. The user can pause, resume or stop.
+6.  **Review results.** When the scan finishes (or is stopped), the results page shows counts by category and data type, and the list of findings.
+7.  **Redact.** The user previews before and after, then runs redaction. The output is a new file; the upload is not changed.
+8.  **Download and report.** The user downloads redacted files and a summary report of what was detected and redacted.
+
+## Upload
+
+| ID | Requirement | Priority | Status | Notes |
+|----|----|----|----|----|
+| U1 | Upload by drag and drop or file picker; multiple files and whole folders in one go | Must | Built | No test drops files or picks a folder; the e2e flow uses the picker |
+| U2 | Accepted types: PDF, DOCX, DOC, PPTX, PPT, TXT, RTF, HTML, CSV, XLSX, XLS, Parquet, JSON, XML, LOG, EML, MSG, PST, JPG, PNG, TIFF, BMP, GIF, WEBP, DICOM, ZIP | Must | Partial | Missing DOC, PPTX, PPT, RTF, HTML, XLS, PST, BMP, GIF, WEBP, DICOM, ZIP. Extra: YAML, JSONL, Avro |
+| U3 | File type is read from the content, not the extension; an unsupported or corrupt file is rejected with a reason, and the other files continue | Must | Partial | Type comes from the extension; only PDF, image and OOXML content is checked, and only when the worker parses it. Per-file rejection with a reason works |
+| U4 | Per-file upload progress, with cancel and retry for a single file | Must | Partial | Progress and retry; no cancel while a file uploads |
+| U5 | Limits shown before upload. Proposed: 2 GB per file, 20 GB and 5,000 files per upload; configurable by an admin | Must | Partial | Limits come from /v1/limits (ui design 1B): 2 GB only for streamed types, 10 MB for others; no file-count limit; constants, not admin settings |
+| U6 | Large files upload in chunks and resume after a dropped connection | Should | Not built | One streamed PUT; a drop means retrying the whole file |
+| U7 | ZIP archives are unpacked and each file inside is scanned, with a depth and size limit | Should | Not built | ZIP is not accepted |
+| U8 | Uploaded files are encrypted at rest and deleted after a retention period the admin sets (proposed default: 30 days) | Must | Built | Retention is PII_RETENTION_DAYS, default 7 days (ui eng D6), set in the environment, not the UI |
+| U9 | The user names the upload and can add it to an existing scan group for reporting | Could | Partial | The API takes a name; the UI names it "Upload <date>" and never asks. No scan groups |
+
+## Detection configuration
+
+The user decides what the scan looks for before it starts, on one screen, without leaving the upload flow.
+
+| ID | Requirement | Priority | Status | Notes |
+|----|----|----|----|----|
+| C1 | Start from a saved policy, a regulation pack (DPDP, GDPR, HIPAA, PCI DSS, CCPA / CPRA, GLBA), or "everything" | Must | Partial | No PCI DSS or GLBA pack. Extra packs: UK GDPR, LGPD, PIPEDA, Australia, PDPA, APPI |
+| C2 | Data types are grouped by category (PI, PHI, PFI, sensitive, online identifiers, credentials, custom); a category switch turns the whole group on or off | Must | Built | Custom appears once a custom type exists |
+| C3 | Each data type has its own on / off switch; off means it is not detected, not reported and not redacted | Must | Built | |
+| C4 | A summary line always shows how many types are on, by category | Must | Built | Categories with 0 on are hidden; no test checks the per-category numbers |
+| C5 | Search and filter the data type list | Should | Not built | |
+| C6 | Each data type shows a one-line description and an example, so a non-engineer knows what it is | Should | Built | Examples are masked |
+| C7 | Confidence setting per scan: strict (fewer false alarms), balanced (default), broad (catch more, more review) | Should | Partial | Broad was measured and deliberately not offered (ui eng D9; docs/eval/broad-level.md) |
+| C8 | Save the current selection as a named policy for reuse | Must | Built | Admin only; a policy cannot be edited in place (TODOS.md) |
+| C9 | The configuration is locked once a scan starts and is stored with the scan, so results can always be traced to what was asked for | Must | Built | No test shows the stored configuration unchanged after start |
+| C10 | Re-scan the same upload with a different configuration without uploading again | Should | Partial | Only the confidence mode can change ("Scan Again with Strict Off", ui design 2A) |
+
+## Scan progress and time
+
+| ID | Requirement | Priority | Status | Notes |
+|----|----|----|----|----|
+| P1 | Overall progress bar with percent, based on bytes processed, not file count, so one large file does not stall the bar | Must | Partial | Percent is finished files of all files (ui design 3A); no byte count |
+| P2 | Counters that update live: files done of total, findings so far, files failed | Must | Built | |
+| P3 | Time shown: started at, elapsed, estimated time remaining. Paused time is not counted as elapsed | Must | Partial | Paused time is counted in elapsed; no paused-time field |
+| P4 | The estimate appears after the first 5% or 30 seconds, whichever is later; before that the screen says "Estimating" rather than showing a guess | Must | Not built | The estimate shows after the first finished file; "—" before that |
+| P5 | Current stage per file: queued, extracting text, reading image (OCR), detecting, done, failed | Must | Partial | No separate OCR stage |
+| P6 | The file being processed now is named, with its own progress for large files | Should | Partial | Named, with its stage; no per-file progress |
+| P7 | Updates reach the screen within 2 seconds without a page refresh | Should | Partial | Polling: 2 s on the scan page, 3 s on Scans |
+| P8 | When the scan ends, the record keeps: start time, end time, total duration, active duration (without pauses), files per minute | Must | Partial | Only start and end are stored; files per minute is computed in the UI |
+| P9 | A failed file shows the reason and a retry button; a failed file never fails the whole scan | Must | Partial | Reason shown and the scan carries on; no per-file retry |
+| P10 | Optional email or in-app notice when a scan finishes or fails | Could | Not built | |
+
+The estimate is calculated from the processing rate of the last few minutes, per file type, because a scanned PDF takes far longer than a CSV of the same size. Accuracy target (proposed, to confirm with engineering): once 25% is done, the estimate is within 20% of the actual time for 8 of 10 scans.
+
+## Scan control
+
+A scan is always in exactly one of eight states, and the buttons shown depend on the state.
+
+| State | Meaning | Buttons shown |
+|----|----|----|
+| Draft | Files uploaded, configuration not confirmed | Start, Delete |
+| Queued | Waiting for a free worker | Stop |
+| Running | Files are being processed | Pause, Stop |
+| Pausing | Finishing the file in hand before it pauses | Stop |
+| Paused | No work is happening; progress is saved | Resume, Stop |
+| Completed | Every file is done or marked failed | View Results, Re-scan |
+| Stopped | Ended by the user before the end; results so far are kept | View Results, Re-scan |
+| Failed | The scan could not continue (for example storage unavailable) | Retry, View Results |
+
+| ID | Requirement | Priority | Status | Notes |
+|----|----|----|----|----|
+| S1 | **Start** runs the scan with the confirmed configuration | Must | Built | |
+| S2 | **Pause** finishes the file currently in hand, then stops taking new files. The state shows "Pausing" until that is done | Must | Partial | Changed by ui eng D16: the file in hand is cut off at once and restarts on resume. Not recorded as a change to this PRD |
+| S3 | **Resume** continues from the next unprocessed file. No file is scanned twice and no finding is duplicated | Must | Built | The interrupted file restarts from its start (ui eng D16); no duplicates |
+| S4 | **Stop** ends the scan after a confirmation message. Findings so far are kept and labelled as partial results. A stopped scan cannot be resumed, only re-scanned | Must | Built | |
+| S5 | A paused scan survives a browser close, a logout and a server restart | Must | Built | |
+| S6 | A scan paused for longer than a set period is stopped automatically, with a notice. Proposed: 7 days | Should | Not built | |
+| S7 | Every start, pause, resume and stop is recorded with user and time in the audit log and shown on the scan's timeline | Must | Not built | Control actions keep no actor or time; needs a migration |
+| S8 | Only the scan's owner, an analyst or an admin can control it; a reviewer can only view | Must | Partial | Roles are viewer < reviewer < admin: a reviewer CAN control and a viewer only views, the reverse of this wording. No owner rule |
+| S9 | Results of a partial scan state clearly how much was covered, for example "312 of 1,000 files scanned" | Must | Built | Said for stopped scans, not for failed ones |
+
+## Running scans view
+
+One screen answers "what is scanning right now?" for the whole workspace.
+
+| ID | Requirement | Priority | Status | Notes |
+|----|----|----|----|----|
+| V1 | A list of all scans with tabs: Active (queued, running, pausing, paused), Completed, Stopped and Failed | Must | Built | Active also holds Draft |
+| V2 | Each row shows: name, source or upload, state, progress bar with percent, findings so far, elapsed, estimated time left, started by | Must | Built | |
+| V3 | Pause, resume and stop are available on each row without opening the scan | Must | Built | |
+| V4 | A count of active scans is shown in the main menu and on the Overview screen | Should | Partial | In the menu only; no Overview screen yet |
+| V5 | Filter by state, source, user and date; sort by start time or time left | Should | Partial | State (tabs), user and date; no source filter, no sort |
+| V6 | Select several scans and pause or stop them together | Could | Not built | |
+| V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Partial | The timeline has no control actions (see S7); finished scans open Results |
+
+## Results
+
+The results page leads with three numbers: how many sensitive values were detected, how many were redacted, and how many are still visible.
+
+| ID | Requirement | Priority | Status | Notes |
+|----|----|----|----|----|
+| R1 | Headline counts: total detected, redacted, not redacted, awaiting review. Detected always equals the sum of the other three | Must | Built | |
+| R2 | Each count is given two ways: occurrences (every place a value appears) and unique values (the same phone number 40 times counts once) | Must | Not built | Occurrences only |
+| R3 | Breakdown by category (PI, PHI, PFI and others) and by data type, with detected and redacted side by side | Must | Built | Categories are rolled up in the UI |
+| R4 | Breakdown by file: file name, type, detected, redacted, status | Must | Partial | No file type column; adds coverage and awaiting |
+| R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Partial | Counts per file, type and style; no masked preview, location or time per value (results show no values, even masked) |
+| R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer and file reason codes; no "report only" or "dismissed" |
+| R7 | Verification result per file: the redacted file was re-scanned and nothing remained, or what remained | Must | Partial | Verified, or a reason code such as residual_detection; never what remained |
+| R8 | Download: redacted files (single or as a ZIP) and a summary report in PDF and CSV | Must | Partial | No PDF report |
+| R9 | Clicking any count filters the findings list to exactly those items | Should | Not built | |
+| R10 | Counts for a paused or stopped scan are labelled as partial | Must | Partial | Scan Progress says partial after a stop; Results shows only the state badge |
+
+## Redaction styles
+
+The user chooses how a redacted value looks. There is one default style for the scan, and any data type can override it.
+
+| Style | Example for "Rahul Sharma, phone 98765 43210" | Best for |
+|----|----|----|
+| Black out | █████ ██████, phone █████ █████ | Documents shared outside the company; PDFs and images |
+| Asterisks | \*\*\*\*\* \*\*\*\*\*\*, phone \*\*\*\*\* \*\*\*\*\* | Text files, spreadsheets, databases |
+| Label | \[FIRST NAME\] \[LAST NAME\], phone \[PHONE NUMBER\] | Data that people or AI tools still need to read and understand |
+| Partial mask | R\*\*\*\* S\*\*\*\*\*, phone \*\*\*\*\* \*3210 | Support and operations, where the last digits identify a record |
+
+| ID | Requirement | Priority | Status | Notes |
+|----|----|----|----|----|
+| X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | |
+| X2 | Per data type override, for example names as labels and card numbers as partial mask | Must | Built | Sent as per-type decisions with a style |
+| X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is always 5 |
+| X4 | Label text comes from the data type name and is editable: \[FIRST NAME\], \[LAST NAME\], \[AADHAAR\], \[MRN\] | Must | Built | |
+| X5 | Label options: bracket style (\[ \], \< \>, {{ }}), upper or title case | Should | Built | |
+| X6 | Numbered labels: the same value gets the same number everywhere in the scan (\[PERSON 1\], \[PERSON 2\]), so a reader can still follow who is who | Should | Built | Numbered per data type; off by default |
+| X7 | Partial mask options: how many characters to keep, and from the start or the end | Should | Built | |
+| X8 | A live example on the configuration screen updates as the user changes any option | Must | Built | |
+| X9 | If a style is not possible in a file type, the nearest one is used and the result says so (table below) | Must | Built | Images and PDFs fall back to black boxes |
+| X10 | The style used is recorded per redacted value and shown in the results | Must | Partial | Shown per file and type group; for images and PDFs the requested style is recorded, not the black box drawn |
+
+| File type | Black out | Asterisks | Label | Partial mask |
+|----|----|----|----|----|
+| PDF with text | Yes: text removed, box drawn | Yes | Yes, text shrunk to fit if longer | Yes |
+| Scanned PDF, images, DICOM pixels | Yes | No, falls back to black out | Label drawn on the box if it fits, else black out | No, falls back to black out |
+| DOCX, PPTX, TXT, HTML, email | Yes, as block characters or highlight | Yes | Yes | Yes |
+| CSV, XLSX, JSON, XML, logs, database rows | Shown as block characters | Yes | Yes | Yes |
+
+In every style the original text is removed from the file, not just covered, so it cannot be recovered by copying or by removing a layer.
+
+## Screens to design
+
+Seven screens are new or changed. They will be built in Figma on the Data Safeguard design system, then put through a design critique.
+
+| \# | Screen | Key elements | Status |
+|----|----|----|----|
+| 1 | Upload | Drop area, file list with per-file progress, limits, accepted types | New |
+| 2 | Configure detection | Policy or pack picker, category groups, per-type switches, summary line, confidence setting | New (replaces part of Policy Editor for uploads) |
+| 3 | Redaction style | Default style, per-type override, asterisk and label options, live example | New |
+| 4 | Scan in progress | Progress bar, counters, elapsed and time left, current file and stage, Pause / Resume / Stop, per-file list, timeline | New |
+| 5 | Running scans | Tabs by state, row per scan with progress and inline controls | New |
+| 6 | Scan results | Detected / redacted / not redacted counts, by category, by type, by file, "what was redacted" list, downloads | New |
+| 7 | Redaction preview | Before and after in the chosen style, verification result | Changed from the first design |
+
+States to draw for each screen: empty, loading, normal, error, and for screen 4 each of the eight scan states. New components the design system needs: upload drop area, file row with stage, scan progress card, scan control button group, state badge, style picker with live example, and a count tile that shows detected against redacted.
+
+## Acceptance criteria
+
+- [ ] A user uploads 20 mixed files (PDF, DOCX, XLSX, JPG, EML, LOG), starts a scan and reaches the results page without help or errors.
+- [ ] With only "Email" and "Phone" switched on, the results contain only those two types, even when the files also hold names and card numbers.
+- [ ] During a scan, percent, files done, findings, elapsed and time left all update without a refresh.
+- [ ] Pausing mid-scan, closing the browser, and resuming an hour later finishes the scan with the same findings as an uninterrupted run of the same files.
+- [ ] Stopping at about half way keeps the findings so far and labels them "partial: N of M files".
+- [ ] The Running Scans view shows every active scan in the workspace, and pause, resume and stop work from the row.
+- [ ] On the results page, detected = redacted + not redacted + awaiting review, for the total and for every data type.
+- [ ] The same file redacted three times, once per style, gives black boxes, asterisks, and labels such as \[FIRST NAME\] in the right places, with nothing else changed.
+- [ ] Copying text out of a redacted PDF returns no original value.
+- [ ] No original sensitive value appears in the results page, the report, the database or the logs.
+
+## Out of scope and open questions
+
+Out of scope for this PRD: pause and resume for database and cloud-storage scans (same design, later release); scheduling; replacing values with realistic fake data; reversing a redaction; editing a redacted file in the browser.
+
+Open questions:
+
+- [ ] Does pause wait for the current file (safer, slower to react) or interrupt it and redo that file on resume? This PRD assumes it waits. (The build interrupts it: ui eng D16.)
+- [ ] Should first name and last name be two data types, as the \[FIRST NAME\] \[LAST NAME\] labels need, or one "person name" type? Splitting them needs the name model to tell the two apart, which is harder for Indian names.
+- [ ] Are the upload limits (2 GB per file, 20 GB per upload) and the 30-day retention right for your first customers?
+- [ ] Should labels be numbered by default (\[PERSON 1\]), or plain?
+- [ ] Who may download the original upload after the scan: nobody, the uploader, or admins?
+- [ ] Is a time estimate needed before the scan starts (from file sizes and types), or only once it is running?

@@ -1,4 +1,4 @@
-"""Upload-scan HTTP API (T3 api part, ET3 downloads): create, upload a raw body
+"""Upload-scan HTTP API (ui T3 api part, ui ET3 downloads): create, upload a raw body
 into encrypted storage, start, control, status, and download the latest
 redaction run. Invented values only."""
 
@@ -83,6 +83,7 @@ def test_upload_is_encrypted_and_the_name_is_masked(client):
             assert not path.name.endswith(".part")
 
 
+# PRD U3
 def test_upload_admission_rules(client):
     scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=AUTH).json()["id"]
     cases = [
@@ -107,6 +108,7 @@ def test_upload_admission_rules(client):
     assert (late.status_code, late.json()["detail"]) == (409, "scan_not_draft")
 
 
+# PRD S1, C9
 def test_start_validates_the_configuration(client):
     scan_id = new_scan(client)
     for body, code in (({"pack": "NOPE"}, "unknown_pack"),
@@ -149,6 +151,7 @@ def test_control_errors_are_codes(client):
     assert client.get("/v1/upload-scans/nope", headers=AUTH).status_code == 404
 
 
+# PRD R8
 def test_downloads_come_from_the_latest_run(client):
     scan_id = new_scan(client)
     client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"}, headers=AUTH)
@@ -236,6 +239,7 @@ def test_remove_a_file_from_a_draft(client):
     assert (late.status_code, late.json()["detail"]) == (409, "scan_not_draft")
 
 
+# PRD C10
 def test_results_and_rescan_routes(client):
     scan_id = new_scan(client)
     client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR", "mode": "strict"},
@@ -252,6 +256,7 @@ def test_results_and_rescan_routes(client):
     assert (busy.status_code, busy.json()["detail"]) == (409, "invalid_transition")
 
 
+# PRD R8
 def test_report_download_has_counts_and_survives_file_deletion(client):
     """Download Report (TODOS.md): the delete dialog says "Counts and the report stay"."""
     scan_id = new_scan(client, files=(("notes.txt", CONTENT), ("=cmd.txt", CONTENT)))
@@ -304,6 +309,7 @@ def test_large_files_of_streamed_types_are_admitted(client):
     assert (response.status_code, response.json()["size_bytes"]) == (201, len(body))
 
 
+# PRD U5
 def test_one_upload_has_a_total_size_limit(client, monkeypatch):
     monkeypatch.setattr(api, "UPLOAD_MAX_BYTES", len(CONTENT) * 2)
     monkeypatch.setattr(store_mod, "UPLOAD_MAX_BYTES", len(CONTENT) * 2)
@@ -470,3 +476,9 @@ def test_ordinary_unicode_names_are_still_accepted():
 
     for name in ("résumé.txt", "रिपोर्ट.csv", "报告 2026 (final).xlsx", "Q3 – notes.txt"):
         assert validate_filename(name)
+
+
+# PRD U9
+def test_a_scan_keeps_the_name_it_was_given(client):
+    scan_id = new_scan(client)
+    assert client.get(f"/v1/upload-scans/{scan_id}", headers=AUTH).json()["name"] == "Q3 records"

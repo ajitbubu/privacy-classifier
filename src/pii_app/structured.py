@@ -316,7 +316,7 @@ def eml_parts(data: bytes):
     return header, bodies, attachments
 
 
-# --- Parquet, Avro, MSG (plan T19b) ---------------------------------------------------
+# --- Parquet, Avro, MSG (gap T19b) ---------------------------------------------------
 # Each needs an optional library; without it the file fails with
 # format_extra_missing, never as zero findings.
 

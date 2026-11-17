@@ -28,6 +28,7 @@ const ITEMS: Item[] = [
 
 const isCurrent = (to: string, path: string) => (to === "/" ? path === "/" : path.startsWith(to));
 
+// PRD V4: active scan count in the menu
 export function Rail({ activeCount }: { activeCount: number }) {
   const { session, signOut } = useSession();
   const { pathname } = useLocation();

@@ -1,4 +1,4 @@
-"""SQL connector (plan T10; sampling contract A1, metadata-only A9, O1, O2).
+"""SQL connector (gap T10; sampling contract A1, metadata-only A9, gap O1, O2).
 
 One asset per table (or view). Three modes:
 
@@ -18,7 +18,7 @@ One asset per table (or view). Three modes:
                      NAME_BASED_CANDIDATE; they are never findings, so reports
                      and alerts never count them as detections.
 
-Tables are re-read every run (O1): a database changes in place, and the
+Tables are re-read every run (gap O1): a database changes in place, and the
 catalogue gives no cheap, reliable change token.
 
 Safety:
@@ -31,7 +31,7 @@ Safety:
   never logged; errors carry fixed codes only.
 - Only drivers that are installed work: SQLite (built in) and PostgreSQL (the
   `postgres` extra). MySQL, SQL Server and Oracle drivers are not bundled
-  (licensing, plan F3); such a URL fails with sql_driver_missing.
+  (licensing, gap F3); such a URL fails with sql_driver_missing.
 """
 
 import fnmatch
@@ -116,7 +116,7 @@ def _text(value) -> str:
 
 class SqlConnector:
     kind = "sql"
-    resample = True  # never skipped as unchanged (O1)
+    resample = True  # never skipped as unchanged (gap O1)
 
     def __init__(self, url_secret: str, *, schemas: list[str] | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
@@ -311,7 +311,7 @@ class SqlConnector:
         if not pk:
             query = self._random_rows(table, textual, total, estimated, dialect)
             return [tuple(r) for r in conn.execute(query)]
-        # Newest by primary key, then random rows not already taken (O2).
+        # Newest by primary key, then random rows not already taken (gap O2).
         width = len(textual)
         newest_count = self.sample_rows // 2
         picked: dict[tuple, tuple] = {}

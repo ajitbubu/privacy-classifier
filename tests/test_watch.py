@@ -1,4 +1,4 @@
-"""Change watch (plan C2): runs that read only the files that changed, and the
+"""Change watch (gap C2): runs that read only the files that changed, and the
 watcher that names them. Synthetic files only."""
 
 import importlib.util

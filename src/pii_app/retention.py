@@ -1,5 +1,5 @@
-"""Deleting upload-scan files: "Delete Scan Files Now" (eng D23) and the
-retention sweep (eng D6, default 7 days). Logs carry scan ids and reasons only,
+"""Deleting upload-scan files: "Delete Scan Files Now" (ui eng D23) and the
+retention sweep (ui eng D6, default 7 days). Logs carry scan ids and reasons only,
 never names.
 
 Order: take the scan's lease (Store.begin_delete) -> remove its encrypted
@@ -23,7 +23,7 @@ SWEEP_SECONDS = 300
 def delete_scan_files(store: Store, storage: EncryptedStorage, scan_id: str,
                       reason: str) -> None:
     lease = store.begin_delete(scan_id, STALE_AFTER_MS)
-    # Counts survive deletion (design 2D): take them while the rows exist
+    # Counts survive deletion (ui design 2D): take them while the rows exist
     # (finish_delete is what removes them, so a retry still has them).
     snapshot = summarize(store, scan_id)
     try:
@@ -35,6 +35,7 @@ def delete_scan_files(store: Store, storage: EncryptedStorage, scan_id: str,
     log.info("scan files deleted", extra={"scan_id": scan_id, "reason": reason})
 
 
+# PRD U8: deleted after the retention period
 def sweep(store: Store, storage: EncryptedStorage) -> dict[str, int]:
     """Delete expired scans' files. A scan still working is asked to stop and
     is deleted on a later sweep. Storage folders with no scan row are removed."""

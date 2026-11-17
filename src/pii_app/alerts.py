@@ -85,7 +85,7 @@ class WebhookSink:
             return False
 
 
-# --- syslog / CEF (plan T19a) -------------------------------------------------------
+# --- syslog / CEF (gap T19a) -------------------------------------------------------
 
 EVENT_NAMES = {
     "new_findings": "New personal data found",
@@ -205,7 +205,7 @@ class SyslogSink:
             return False
 
 
-# --- email (plan T19a) ----------------------------------------------------------------
+# --- email (gap T19a) ----------------------------------------------------------------
 
 class EmailSink:
     """Plain-text email through SMTP. STARTTLS (or implicit TLS) with a checked

@@ -1,4 +1,4 @@
-"""ET4 (eng D23, D6): "Delete Scan Files Now" only when idle, and the retention
+"""ui ET4 (ui eng D23, D6): "Delete Scan Files Now" only when idle, and the retention
 sweep. Invented values only."""
 
 import pytest
@@ -196,6 +196,7 @@ def test_sweep_removes_other_orphans_when_one_fails(env, monkeypatch):
     assert good not in storage.scan_ids() and bad in storage.scan_ids()  # retried next sweep
 
 
+# PRD U8
 def test_sweep_deletes_expired_scans_and_orphans(env):
     store, storage, now = env
     old = scanned(store, storage)

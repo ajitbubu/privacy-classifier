@@ -1,7 +1,7 @@
-"""S3 and S3-compatible object stores (plan T11). Needs the `s3` extra (boto3).
+"""S3 and S3-compatible object stores (gap T11). Needs the `s3` extra (boto3).
 
 One asset per object under `bucket`/`prefix`. The change token is the object's
-ETag plus size and last-modified time (plan A8), so unchanged objects are not
+ETag plus size and last-modified time (gap A8), so unchanged objects are not
 downloaded. Objects over the extraction size limit fail without downloading.
 
 Credentials: a secret file holding JSON {"access_key_id", "secret_access_key",

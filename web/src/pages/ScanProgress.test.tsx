@@ -43,6 +43,7 @@ function renderPage(body: Scan, extra: Record<string, unknown> = {}) {
 }
 
 describe("Scan in Progress", () => {
+  // PRD P1, P2, P5, P6
   it("counts finished files only and shows the in-flight file separately", async () => {
     renderPage(scan("running", [file(0, "done", 5), file(1, "failed"), file(2, "detecting"), file(3, "queued")]));
     expect(await screen.findByText("50%")).toBeTruthy();
@@ -55,6 +56,20 @@ describe("Scan in Progress", () => {
     const table = screen.getByRole("table", { name: "Files" });
     expect(within(table).getByText("In progress")).toBeTruthy();
     expect(within(table).getAllByRole("row")[1].textContent).toContain("file-2.txt");  // in flight first
+  });
+
+  // PRD P3
+  it("shows when the scan started, the time elapsed and the time left", async () => {
+    renderPage(scan("running", [file(0, "done"), file(1, "queued")]));
+    expect((await screen.findByText("Elapsed")).nextSibling?.textContent).toBe("10 min");
+    expect(screen.getByText("Estimated Time Left").nextSibling?.textContent).toMatch(/^About /);
+  });
+
+  // PRD P8
+  it("keeps the duration and files per minute of a finished scan", async () => {
+    renderPage(scan("completed", [file(0, "done"), file(1, "done")], { finished_ms: t0 + 120_000 }));
+    expect((await screen.findByText("Elapsed")).nextSibling?.textContent).toBe("2 min");
+    expect(screen.getByText("Speed").nextSibling?.textContent).toBe("1.0");
   });
 
   it("uses the approved pausing and paused copy", async () => {
@@ -80,6 +95,7 @@ describe("Scan in Progress", () => {
       "file-1.txt will be marked Not Scanned. 1 completed file keeps its results.");
   });
 
+  // PRD S9, R10
   it("explains partial results after a stop", async () => {
     renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned"), file(2, "not_scanned")],
                     { finished_ms: t0 + 300_000 }));
@@ -103,6 +119,7 @@ describe("Scan in Progress", () => {
     expect(screen.queryByRole("button", { name: /Scan the Other/ })).toBeNull();
   });
 
+  // PRD V7
   it("shows the configuration used, including changes to the pack", async () => {
     renderPage(scan("running", [file(0, "queued")]));
     const config = (await screen.findByRole("heading", { name: "Configuration Used" })).closest("section")!;
@@ -132,6 +149,7 @@ describe("Stop while paused", () => {
       "The 2 files not yet scanned will be marked Not Scanned. 1 completed file keeps its results.");
   });
 
+  // PRD P9
   it("explains why a file failed", async () => {
     const failed = { ...file(0, "failed"), error_code: "invalid_pdf_signature" };
     renderPage(scan("completed", [failed], { finished_ms: t0 + 1000 }));

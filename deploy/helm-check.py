@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the Helm chart against deploy/k8s (plan T19c).
+"""Check the Helm chart against deploy/k8s (gap T19c).
 
 With default values, `helm template` must render the same objects as the plain
 manifests, apart from Helm's hook annotations on the migrate Job. Run after

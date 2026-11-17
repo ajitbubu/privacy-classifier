@@ -1,4 +1,4 @@
-"""India identifier rules (Wave 1, T8). Synthetic values only."""
+"""India identifier rules (Wave 1, gap T8). Synthetic values only."""
 
 import pytest
 

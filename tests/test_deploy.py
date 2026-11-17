@@ -1,5 +1,5 @@
 """Deployment files (Dockerfile, deploy/): the properties the plan asks of
-them (T16) hold in the files themselves. deploy/smoke.sh and
+them (gap T16) hold in the files themselves. deploy/smoke.sh and
 deploy/k8s-check.sh run them for real, in CI; these checks need no Docker."""
 
 import os

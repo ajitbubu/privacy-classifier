@@ -142,6 +142,7 @@ def _session(request: Request):
 # otherwise. Signing in and out is open to every role.
 _UPLOAD = "/v1/upload-scans"
 ADMIN_READS = frozenset({"/v1/lookups"})
+# PRD S8: who may control a scan
 REVIEWER_WRITES = frozenset({
     ("POST", "/v1/scans"),
     ("POST", _UPLOAD),
@@ -250,7 +251,7 @@ UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-type
 async def require_csrf_header(request, call_next):
     """UI write routes need X-PII-CSRF: 1, which a cross-site page cannot send
     without a CORS preflight this API never answers. The local proxy checks it
-    too (web/src/proxyGuard.ts); this is the second layer (eng D5, outside #9)."""
+    too (web/src/proxyGuard.ts); this is the second layer (ui eng D5, outside #9)."""
     if (request.method not in ("GET", "HEAD", "OPTIONS")
             and request.url.path.startswith(UI_ROUTES)
             and request.headers.get("x-pii-csrf") != "1"):
@@ -276,6 +277,7 @@ def get_catalog(request: Request):
     return build_catalog(store.list_custom_types() if store is not None else None)
 
 
+# PRD U5: limits shown before upload
 @app.get("/v1/limits", dependencies=[Depends(authenticate)])
 def get_limits():
     """Per-file limits and per-type capability, so the UI states only what the
@@ -423,6 +425,7 @@ def _scan_view(scan: dict, files: list[dict] | None = None) -> dict:
     return view
 
 
+# PRD U9: the upload's name
 class NewScan(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 
@@ -451,6 +454,7 @@ class StyleOptionsBody(BaseModel):
         return value
 
 
+# PRD X1, C7: default style and confidence
 class ScanConfig(BaseModel):
     pack: str
     data_types: list[str] | None = None  # None: the pack's own types
@@ -491,7 +495,7 @@ WORKER_STALE_MS = 30_000  # the UI banner shows after this long without a heartb
 
 @app.get("/v1/health", dependencies=[Depends(authenticate)])
 def get_health(request: Request):
-    """API and worker status for the system banner (design 2B). The worker writes
+    """API and worker status for the system banner (ui design 2B). The worker writes
     a heartbeat every loop; none for 30 s means scans and redactions won't move."""
     configured = getattr(request.app.state, "uploads", None)
     now = int(time.time() * 1000)
@@ -507,7 +511,7 @@ def get_health(request: Request):
 @app.delete("/v1/upload-scans/{scan_id}/files")
 def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depends(authenticate),
                              up: Uploads = Depends(uploads)):
-    """"Delete Scan Files Now" (eng D23): only when idle; 409 scan_busy while the
+    """"Delete Scan Files Now" (ui eng D23): only when idle; 409 scan_busy while the
     scan is running or pausing or a redaction is queued or running. A reviewer
     may discard a draft (cancelling an upload); after that it needs an admin."""
     scan = up.store.get_scan(scan_id)
@@ -636,6 +640,7 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
         raise HTTPException(422, "unknown_style")
 
 
+# PRD S1
 @app.post("/v1/upload-scans/{scan_id}/start", dependencies=[Depends(authenticate)])
 def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)):
     custom = {row["entity"]: row for row in up.store.list_custom_types()}
@@ -672,6 +677,7 @@ def get_results(scan_id: str, up: Uploads = Depends(uploads)):
     return results(up.store, scan_id)
 
 
+# PRD R8: summary report (CSV)
 @app.get("/v1/upload-scans/{scan_id}/report", dependencies=[Depends(authenticate)])
 def download_report(scan_id: str, up: Uploads = Depends(uploads)):
     """Download Report: the Scan Results counts as CSV. Still available after
@@ -689,9 +695,10 @@ class Rescan(BaseModel):
     only: Literal["not_scanned"] | None = None
 
 
+# PRD C10: re-scan without uploading again
 @app.post("/v1/upload-scans/{scan_id}/rescan", dependencies=[Depends(authenticate)])
 def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads)):
-    """Scan the same files again, e.g. "Scan Again with Strict Off" (design 2A).
+    """Scan the same files again, e.g. "Scan Again with Strict Off" (ui design 2A).
     Decisions carry over to findings at the same position. With only, the
     files already scanned keep their results, so the settings cannot change."""
     scan = _scan(up, scan_id)
@@ -707,7 +714,7 @@ def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads
     return _scan_view(up.store.get_scan(scan_id))
 
 
-# --- redacted outputs (eng D26: latest completed run only) ----------------------------
+# --- redacted outputs (ui eng D26: latest completed run only) ----------------------------
 
 @app.get("/v1/upload-scans/{scan_id}/redactions", dependencies=[Depends(authenticate)])
 def get_redactions(scan_id: str, up: Uploads = Depends(uploads)):
@@ -750,7 +757,7 @@ def download_redacted_archive(scan_id: str, up: Uploads = Depends(uploads)):
                              headers=_attachment("redacted-files.zip"))
 
 
-# --- review and approval (eng D4, D13, D17, D22, D27; design 3C/3D) -----------------
+# --- review and approval (ui eng D4, D13, D17, D22, D27; ui design 3C/3D) -----------------
 #
 # Decisions and approvals are audited ("Approved by <person>"), so they need a
 # named key from PII_API_KEYS_FILE; the anonymous shared key gets 403.
@@ -845,7 +852,7 @@ class Approval(BaseModel):
 @app.post("/v1/upload-scans/{scan_id}/approve", status_code=202)
 def approve(scan_id: str, body: Approval, actor: str = Depends(named_actor),
             up: Uploads = Depends(uploads)):
-    """Approve and Redact (eng D17): runs exactly the previewed snapshot, or
+    """Approve and Redact (ui eng D17): runs exactly the previewed snapshot, or
     409 approval_stale naming what changed ("Preview again")."""
     _scan(up, scan_id)
     _check_style(body.style)
@@ -859,7 +866,7 @@ def approve(scan_id: str, body: Approval, actor: str = Depends(named_actor),
     return {"run_id": run_id, "state": "queued"}
 
 
-# --- scheduled-scan suppressions (plan E5) ----------------------------------------
+# --- scheduled-scan suppressions (gap E5) ----------------------------------------
 # A reviewer marks a finding of a scheduled source a false positive: it is left
 # out of alerts not yet sent and shown as suppressed in the inventory report
 # (which lists finding ids). Detection and the asset's tier do not change.
@@ -919,7 +926,7 @@ def list_suppressions(source: str, request: Request, store: Store = Depends(job_
     ]}
 
 
-# --- data-subject lookup (plan E2) -------------------------------------------------
+# --- data-subject lookup (gap E2) -------------------------------------------------
 
 class Lookup(BaseModel):
     entity: str = Field(min_length=1, max_length=100)

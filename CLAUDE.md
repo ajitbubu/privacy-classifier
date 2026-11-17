@@ -126,8 +126,11 @@ isolated child process).
 - Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
   manifests (Postgres, egress allowlist) and a Helm chart (deploy/helm) for the scheduled
   scanner; deploy/smoke.sh
-- docs/plans/, docs/designs/: requirements-gap plan and design docs
-  ("eng D<n>" references in code point to decisions recorded there)
+- docs/specs/: the PRD (upload, scan control, redaction styles; each requirement has a
+  build status) and README.md, the citation rules; docs/plans/: the requirements-gap plan
+  (scheduled scanning) and the upload/UI eng + design review; docs/designs/: design docs.
+  Code cites them with a prefix: `PRD X3`, `gap T10` / `gap eng D7`, `ui eng D15` /
+  `ui design 3B`; tests/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
 - Install: python -m pip install -e ".[dev,opf]"  (extras: gliner2, paddle, postgres, watch, s3, sftp, columnar, msg)
@@ -180,10 +183,13 @@ isolated child process).
 - Do not claim tests passed unless they were actually run.
 
 ## Change workflow
-1. Read the relevant module and tests.
+1. Read the relevant module and tests, and the spec item behind them (docs/specs/README.md).
+   A new feature starts as a spec item (PRD row or plan task); a departure from one is
+   recorded in that spec first.
 2. State the proposed change and security implications.
-3. Implement one bounded change.
-4. Add or update regression tests.
+3. Implement one bounded change; cite the spec item in the code (`# PRD S4`, `# gap T11`).
+4. Add or update regression tests, citing the same item. Update the PRD status when a
+   requirement becomes Built or Partial.
 5. Run pytest and ruff check .
 6. Report changed files, test results, and remaining limitations.
 

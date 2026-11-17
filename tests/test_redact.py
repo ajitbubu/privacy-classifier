@@ -1,4 +1,4 @@
-"""T5 (eng D1, D15): TXT/CSV redaction writers, 4 styles, positional
+"""ui T5 (ui eng D1, D15): TXT/CSV redaction writers, 4 styles, positional
 verification and re-scan. Positions come from real detection, mapped with
 store.canonical_position, exactly as stored occurrences are. Invented values."""
 
@@ -161,7 +161,7 @@ def test_errors_carry_codes_not_values():
 
 
 
-# --- Wave 2: LOG and JSON (T10) ----------------------------------------------------
+# --- Wave 2: LOG and JSON (ui T10) ----------------------------------------------------
 
 LOG = f"2026-11-14 10:00:01 INFO login user={EMAIL}\n2026-11-14 10:00:02 INFO ok\n".encode()
 JSON_DOC = json.dumps({
@@ -631,7 +631,7 @@ def test_replace_across_runs_keeps_the_text_around_the_mask():
     assert texts == ["Email: [EMAIL]", "", " today"]
 
 
-# --- streaming plain-text writer (Wave 3, T11 step 4b) -----------------------------------
+# --- streaming plain-text writer (Wave 3, ui T11 step 4b) -----------------------------------
 
 import csv  # noqa: E402
 import io  # noqa: E402

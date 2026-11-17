@@ -1,4 +1,4 @@
-"""Encrypted upload storage (eng D6): round trip, tamper detection, permissions,
+"""Encrypted upload storage (ui eng D6): round trip, tamper detection, permissions,
 key handling and deletion."""
 
 import os
@@ -45,6 +45,7 @@ def test_round_trip_at_chunk_boundaries(storage, size):
     assert stored.sha256 == hashlib.sha256(data).hexdigest()
 
 
+# PRD U8
 def test_plaintext_never_on_disk(storage, tmp_path):
     marker = b"Email alex@example.com phone 9876543210"
     stored = put(storage, marker * 100)

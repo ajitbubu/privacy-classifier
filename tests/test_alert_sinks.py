@@ -1,4 +1,4 @@
-"""Syslog/CEF and email alert destinations (plan T19a). Local listeners only."""
+"""Syslog/CEF and email alert destinations (gap T19a). Local listeners only."""
 
 import datetime
 import json

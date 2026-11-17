@@ -1,4 +1,4 @@
-"""SFTP connector (plan T11) against a local paramiko server on 127.0.0.1.
+"""SFTP connector (gap T11) against a local paramiko server on 127.0.0.1.
 
 The server serves a temporary folder to one user with one key. Synthetic data only.
 """

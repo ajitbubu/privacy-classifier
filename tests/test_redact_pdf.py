@@ -170,7 +170,7 @@ def test_only_the_page_with_the_finding_is_boxed_and_every_page_is_kept():
 
 
 def test_a_picture_on_a_page_with_text_is_not_carried_over():
-    """The scan reads a text page's text, not its pictures (eng D15)."""
+    """The scan reads a text page's text, not its pictures (ui eng D15)."""
     picture = stream_object(b"<< /Type /XObject /Subtype /Image /Width 1 /Height 1 "
                             b"/ColorSpace /DeviceGray /BitsPerComponent 8 >>", b"\x00")
     content = text_stream(LINES) + b" q 150 0 0 150 300 300 cm /Im1 Do Q"

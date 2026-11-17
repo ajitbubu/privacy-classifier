@@ -1,6 +1,6 @@
 /**
  * Scan in Progress (ScanProgress.dc.html and its Pausing / Paused / Stopped
- * variants) with design 3A and 4A: honest pause and stop copy; counters only
+ * variants) with ui design 3A and 4A: honest pause and stop copy; counters only
  * count finished files, so they never go down; the file being scanned shows
  * its own state in Now Scanning; figures are one row inside one card.
  */
@@ -23,6 +23,7 @@ import { StopDialog } from "./RunningScans";
 
 const FINISHED = new Set(["done", "failed", "not_scanned"]);
 const IN_FLIGHT = new Set(["extracting", "detecting"]);
+// PRD P5: stage per file
 const STAGE_LABEL: Record<ScanFile["stage"], string> = {
   queued: "Waiting", extracting: "Extracting text", detecting: "Detecting", done: "Done",
   failed: "Failed", not_scanned: "Not scanned",
@@ -43,6 +44,7 @@ export function ScanProgress() {
 
   const files = scan?.files ?? [];
   const finished = files.filter((f) => FINISHED.has(f.stage));
+  // PRD P1: percent of files finished (not bytes)
   const pct = scan?.files_total ? Math.round((finished.length / scan.files_total) * 100) : 0;
 
   useEffect(() => {
@@ -86,13 +88,17 @@ export function ScanProgress() {
     }
   }
 
+  // PRD P6: the file being scanned now
   const current = files.find((f) => IN_FLIGHT.has(f.stage));
   const restart = current ?? files.find((f) => f.stage === "queued");
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
   const now = Date.now();
+  // PRD P3: started, elapsed, time left
   const elapsedMs = scan.started_ms ? (scan.finished_ms ?? now) - scan.started_ms : 0;
+  // PRD P8: files per minute
   const perMinute = elapsedMs > 60_000 && finished.length ? finished.length / (elapsedMs / 60_000) : null;
+  // PRD S9, R10: a stopped scan says N of M files scanned
   const left = scan.state === "running" && finished.length && scan.started_ms
     ? `About ${formatDuration((elapsedMs / finished.length) * (scan.files_total - finished.length))}`
     : scan.state === "paused" ? "Paused" : "—";
@@ -324,6 +330,7 @@ function nowNote(scan: Scan): string {
   return "Nothing is being scanned.";
 }
 
+// PRD V7: the configuration used
 export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Catalog | null }) {
   const config = scan.config;
   const pack = catalog?.packs.find((p) => p.id === config.pack);

@@ -1,4 +1,4 @@
-"""Retention rules for scheduled sources (plan W5, A5, O3).
+"""Retention rules for scheduled sources (gap W5, A5, O3).
 
 A job names a rules file with `retention_rules_ref`:
 
@@ -13,7 +13,7 @@ A job names a rules file with `retention_rules_ref`:
         clock: column:created_at    # a table's date column, on the rows read
 
 Every run evaluates every rule against every asset with the run's date, including
-assets skipped as unchanged, so an asset crosses its limit without changing (O3).
+assets skipped as unchanged, so an asset crosses its limit without changing (gap O3).
 A result is a candidate for review, never a deletion instruction:
 
   exceeds            the asset (file clock) or some rows read (column clock) are

@@ -61,7 +61,7 @@ export const RadioGroupItem = pick("RadioGroupItem");
 const RawSelect = pick("Select");
 /** The design system's Select puts aria-label / aria-labelledby on a plain
  *  wrapper div, so its trigger button is announced only by its value. As a
- *  group, the label is announced when focus enters it (design 6A). */
+ *  group, the label is announced when focus enters it (ui design 6A). */
 export const Select: Component = (props) => createElement(RawSelect, { role: "group", ...props });
 export const Separator = pick("Separator");
 export const Sidebar = pick("Sidebar");

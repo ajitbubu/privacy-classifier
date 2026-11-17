@@ -1,4 +1,4 @@
-"""Finding folders no job scans (plan C3). Invented names only."""
+"""Finding folders no job scans (gap C3). Invented names only."""
 
 import json
 import secrets

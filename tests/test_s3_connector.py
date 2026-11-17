@@ -1,4 +1,4 @@
-"""S3 connector (plan T11) against moto's in-process S3. Synthetic data only."""
+"""S3 connector (gap T11) against moto's in-process S3. Synthetic data only."""
 
 import json
 import secrets

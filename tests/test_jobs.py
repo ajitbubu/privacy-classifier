@@ -1,5 +1,5 @@
 """Job runner, filesystem connector, CSV report and webhook delivery
-(Wave 0: T5, T6, E1, E4, E5). Synthetic files and a local webhook only.
+(Wave 0: gap T5, T6, E1, E4, E5). Synthetic files and a local webhook only.
 """
 
 import csv
@@ -230,6 +230,7 @@ def test_missing_root_fails_the_run_explicitly(env, tmp_path):
     assert env["webhook"].events[-1]["kind"] == "run_failed"
 
 
+# gap T14: webhook sink and outbox
 def test_webhook_outage_keeps_alerts_pending_until_next_run(env):
     (env["root"] / "a.txt").write_text("Email alex@example.com.")
     env["webhook"].status = 500
@@ -366,7 +367,7 @@ def test_cli_run_against_unmigrated_store_fails_with_code(tmp_path, monkeypatch,
     assert "store_not_migrated" in capsys.readouterr().err
 
 
-# --- diff and suppressions (T13; plan A3, A4, E5, O6) --------------------------------
+# --- diff and suppressions (gap T13; gap A3, A4, E5, O6) --------------------------------
 
 
 def report_rows(env):
@@ -403,7 +404,7 @@ def test_report_status_follows_the_latest_read(env):
 
 
 def test_failed_read_carries_findings_as_unverified(env):
-    """Plan A4: a failed asset's earlier findings stay, and are not called gone."""
+    """gap A4: a failed asset's earlier findings stay, and are not called gone."""
     path = env["root"] / "a.txt"
     path.write_text("Email alex@example.com.")
     run(env)
@@ -454,7 +455,7 @@ def test_alert_with_every_finding_suppressed_is_not_sent(env):
 
 
 def test_suppression_survives_key_rotation(env):
-    """Plan O6: two values in one log, one suppressed. After the key is rotated
+    """gap O6: two values in one log, one suppressed. After the key is rotated
     and the log is read again, exactly that one is suppressed and nothing re-alerts."""
     path = env["root"] / "app.log"
     path.write_text("login alex@example.com\nlogin sam@example.com\n")
@@ -478,7 +479,7 @@ def test_suppression_survives_key_rotation(env):
     assert {row.key_id for row in env["store"].findings_for_source(source_id)} == {"k2"}
 
 
-# --- HTML inventory report (T15; plan E3, Section 11) --------------------------------
+# --- HTML inventory report (gap T15; gap E3, Section 11) --------------------------------
 
 
 def html_report(env):
@@ -542,7 +543,7 @@ def test_html_report_shows_suppressions(env):
     assert "sample" not in page  # the reviewer's reason is not in the report
 
 
-# --- `runs` and `sources test` (T17) -------------------------------------------------
+# --- `runs` and `sources test` (gap T17) -------------------------------------------------
 
 
 @pytest.fixture

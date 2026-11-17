@@ -119,6 +119,7 @@ def test_unsupported_or_unsafe_filename(filename):
         Pipeline().scan(b"Example", filename, ocr=False)
 
 
+# PRD U3
 def test_invalid_pdf_signature_is_rejected():
     with pytest.raises(ScanError, match="invalid_pdf_signature"):
         Pipeline().scan(b"Not a PDF", "example.pdf", ocr=False)
@@ -502,7 +503,7 @@ def test_viterbi_decode_no_valid_path_fails_explicitly():
 
 # ---------------------------------------------------------------------------
 # Regression pins for Pipeline.scan() before the scan_document refactor
-# (eng review D3 / RG1). Each protects behavior the refactor could drop.
+# (gap T2a, eng D3 / RG1). Each protects behavior the refactor could drop.
 # ---------------------------------------------------------------------------
 
 GOLDEN = Path(__file__).parent / "golden" / "scan_baseline.json"

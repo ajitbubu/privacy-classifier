@@ -1,5 +1,5 @@
 /**
- * The three end-to-end flows of eng D12, against the real API, worker and
+ * The three end-to-end flows of ui eng D12, against the real API, worker and
  * proxy. Each flow saves screenshots of the screens it passes through
  * (e2e/screenshots/, not committed) for visual review against the canvas.
  */
@@ -25,6 +25,7 @@ async function uploadAndConfigure(page: Page, files: { name: string; mimeType: s
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
 }
 
+// PRD U1, S1
 test("1. upload → configure → style → start", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV),
                                   file("scan.pdf", "not really a pdf")]);
@@ -58,6 +59,7 @@ test("2a. pause → pausing → paused → resume", async ({ page }) => {
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 60_000 });
 });
 
+// PRD S4, S9
 test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await startMany(page, 40);
   await page.getByRole("button", { name: "Stop" }).click();

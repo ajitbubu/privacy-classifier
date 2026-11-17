@@ -1,4 +1,4 @@
-"""Data-subject lookup (plan E2): where was this value found?
+"""Data-subject lookup (gap E2): where was this value found?
 
 The caller gives a data type and a value ("IN_AADHAAR", "1234 5678 9012").
 The value is normalized and fingerprinted exactly as at detection time, under

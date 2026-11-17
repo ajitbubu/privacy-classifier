@@ -41,6 +41,7 @@ def _model_detector(pipeline):
     return found[0]
 
 
+# gap T1: the model detector is selected by type
 def test_model_loads_and_detects_email():
     pipeline = _pipeline()
     result = pipeline.scan(

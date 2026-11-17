@@ -1,4 +1,4 @@
-"""Upload-scan worker (T3, eng D7/D16): claim, per-file child extraction with
+"""Upload-scan worker (ui T3, eng D7/D16): claim, per-file child extraction with
 limits, pause/resume/stop, failures that never stop the scan, and no stored
 values."""
 
@@ -81,6 +81,7 @@ def test_scan_completes_and_records_positions_not_values(env):
     assert worker.run_once() is False  # nothing left queued
 
 
+# PRD P9
 def test_failed_file_does_not_stop_the_scan(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
@@ -117,6 +118,7 @@ def _control_soon(store, scan_id, action, delay=1.5):
     return timer
 
 
+# PRD S2, S3
 def test_pause_interrupts_the_file_and_resume_restarts_it(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
@@ -144,6 +146,7 @@ def test_stop_marks_the_in_flight_and_remaining_files_not_scanned(env):
         ("not_scanned", "not_scanned"), ("not_scanned", "not_scanned")]
 
 
+# PRD S4
 def test_control_transitions(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
@@ -203,6 +206,7 @@ def _entities(store, scan_id):
     return sorted(o["entity"] for o in store.list_occurrences(file["id"]))
 
 
+# PRD C3
 def test_configure_choices_decide_what_is_kept(env):
     store, storage = env
     text = b"Phone: +91 98765 43210, email alex.morgan@example.com\n"
@@ -238,6 +242,7 @@ def test_strict_keeps_only_checksum_or_label_evidence():
         assert not has_evidence(code), code
 
 
+# PRD C7
 def test_strict_scan_drops_format_only_findings(env):
     store, storage = env
     scan_id = store.create_draft_scan("Q3", "alex", retention_days=7)
@@ -251,7 +256,7 @@ def test_strict_scan_drops_format_only_findings(env):
     assert _entities(store, scan_id) == ["IN_AADHAAR"]  # checksum kept; bare email format dropped
 
 
-# --- large files in batches (Wave 3, T11 step 3) ----------------------------------------
+# --- large files in batches (Wave 3, ui T11 step 3) ----------------------------------------
 #
 # Spawned children don't see monkeypatches, so these child targets set the
 # test-sized limits themselves ("large" = over 100 KB, 20,000 characters per
@@ -341,6 +346,7 @@ def _control_after_first_batch(store, scan_id, action, monkeypatch) -> list[int]
     return seen
 
 
+# PRD S3
 def test_pause_between_batches_keeps_no_partial_results(env, monkeypatch):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
@@ -479,6 +485,7 @@ def test_a_recovered_scan_still_honours_its_stop_flag(env):
 
 # State-machines review (TODOS "Smaller items"): a scan whose worker died while it
 # was pausing is recovered, ends paused at the first checkpoint, and resumes to the end.
+# PRD S5
 def test_a_scan_left_pausing_by_a_dead_worker_ends_paused_and_resumes(env):
     import time
 
@@ -704,3 +711,13 @@ def test_a_skipped_run_does_not_reset_the_recovery_count(env):
         claimed = store.claim_next_scan({}, 0)
     store.start_run(source_id, {"scan_id": scan_id}, {}, stale_after_ms=10**9)  # skipped_locked
     assert store._stopped_attempts(source_id) == 2
+
+
+# PRD P8
+def test_a_finished_scan_keeps_its_start_and_end_times(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    assert make_worker(store, storage).run_once() is True
+    scan = store.get_scan(scan_id)
+    assert scan["state"] == "completed"
+    assert scan["started_ms"] is not None and scan["finished_ms"] >= scan["started_ms"]

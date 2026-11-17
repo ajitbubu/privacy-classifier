@@ -1,4 +1,4 @@
-"""scan_document, table field spans and value normalization (Wave 0, T2).
+"""scan_document, table field spans and value normalization (Wave 0, gap T2).
 
 Synthetic values only.
 """
@@ -139,7 +139,7 @@ def test_public_scan_drops_internal_fields():
     assert "fingerprint" not in dumped and "structural_path" not in dumped
 
 
-# --- Partly Scanned skip reasons (ET5, eng D25) ------------------------------------
+# --- Partly Scanned skip reasons (ui ET5, eng D25) ------------------------------------
 
 
 def two_page_pdf(text: str = "Contact alex.morgan@example.com") -> bytes:

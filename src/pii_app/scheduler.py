@@ -1,4 +1,4 @@
-"""Built-in scheduler (C1): `privacy-scan serve --job a.yaml --job b.yaml`.
+"""Built-in scheduler (gap C1): `privacy-scan serve --job a.yaml --job b.yaml`.
 
 Runs each job every `interval_minutes`, one run at a time, in one process so
 the model loads once.
@@ -10,7 +10,7 @@ the model loads once.
     another process may have run a job meanwhile)
     stop requested (SIGTERM/SIGINT) -> finish the current run, then return
 
-Jobs with `watch: true` are also read as their files change (plan C2):
+Jobs with `watch: true` are also read as their files change (gap C2):
 
     after the due jobs: for each watched job, the paths its watcher has ready
       -> run_changes(job, paths) -> print outcome   (a "changes" run)

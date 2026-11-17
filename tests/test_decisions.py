@@ -1,5 +1,5 @@
-"""ET2: canonical occurrence positions, detector/chunk merging, type rules with
-precedence (eng D22, D27) and decision carry-over across re-scans."""
+"""ui ET2: canonical occurrence positions, detector/chunk merging, type rules with
+precedence (ui eng D22, D27) and decision carry-over across re-scans."""
 
 import pytest
 from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
