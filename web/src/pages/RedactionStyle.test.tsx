@@ -27,6 +27,7 @@ function renderPage() {
 const DRAFT = { id: "s1", state: "draft", files_total: 2, config: {} };
 
 describe("Redaction Style", () => {
+  // PRD X1
   it("previews every style from catalog examples", async () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": DRAFT });
     renderPage();
@@ -38,6 +39,7 @@ describe("Redaction Style", () => {
     expect(screen.queryByRole("button", { name: /Start Scan/ })).toBeNull();
   });
 
+  // PRD X2
   it("starts detection with the setup and the per-type styles", async () => {
     const user = userEvent.setup();
     saveSetup("s1", { ...defaultSetup(CATALOG), mode: "strict", style: "blackout",

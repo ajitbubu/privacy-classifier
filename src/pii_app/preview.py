@@ -1,14 +1,14 @@
-"""Masked previews for Redaction Preview (eng D4, D13, D24; design 3C).
+"""Masked previews for Redaction Preview (ui eng D4, D13, D24; ui design 3C).
 
 Computed on request, never stored. The page's findings are grouped by file;
-each file is decrypted and mapped once (D13); only masked strings leave this
+each file is decrypted and mapped once (ui eng D13); only masked strings leave this
 module. Values come from the same source maps the redaction writers use. The
 untrusted parsing (source maps, large-file indexes) runs in an isolated child
-with the file time and memory limits (eng D7), never in the API process; a
+with the file time and memory limits (ui eng D7), never in the API process; a
 child that fails, dies or runs out of time marks that file "source_unavailable".
 Other types return masked=None with a reason, and the UI shows the type label.
 
-Preview mask (D4: a small, deliberate partial reveal, as in the catalog
+Preview mask (ui eng D4: a small, deliberate partial reveal, as in the catalog
 examples "R**** S*****" and "XXXX XXXX 4821"):
   - dates, ages, card codes and expiries, coordinates, money, message
     contents: every letter and digit masked;
@@ -160,7 +160,7 @@ class _Mapped:
         return None if text is None or end > len(text) else text[start:end]
 
 
-# --- large files (Wave 3, T11 step 4c) ------------------------------------------------
+# --- large files (Wave 3, ui T11 step 4c) ------------------------------------------------
 #
 # Over MAX_BYTES a file isn't decrypted and mapped whole. One pass builds an
 # index of checkpoints, offsets only and never values: for TXT/LOG, character
@@ -438,7 +438,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
         "totals": {"redact": sum(r["decision"] == "redact" for r in resolved),
                    "keep": sum(r["decision"] == "keep" for r in resolved)},
         "types": sorted(types.values(), key=lambda t: (-t["count"], t["entity"])),
-        # What each redacted copy drops beyond the masks (eng D15, design 3B),
+        # What each redacted copy drops beyond the masks (ui eng D15, design 3B),
         # recorded at scan time; part of what the reviewer approves.
         "removals": [{"file_id": f["id"], "name": f["display_name"],
                       "items": f["removals"] or []} for f in files.values()],

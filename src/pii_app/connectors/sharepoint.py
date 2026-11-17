@@ -1,11 +1,11 @@
-"""SharePoint Online document libraries through Microsoft Graph (plan T11).
+"""SharePoint Online document libraries through Microsoft Graph (gap T11).
 
 Standard library only (no extra). An Entra ID app registration with the
 application permission Sites.Read.All (or Sites.Selected) signs in with the
 client-credentials flow; the client secret comes from a secret file.
 
 One asset per file under `folder` in the library `drive`. The change token is
-the item's eTag plus size and modification time (plan A8), so unchanged files
+the item's eTag plus size and modification time (gap A8), so unchanged files
 are not downloaded.
 
 - Throttling: 429 and 503 are retried after Retry-After (capped), up to
@@ -15,7 +15,7 @@ are not downloaded.
   only ever sent to the Graph host.
 - Only https endpoints, except 127.0.0.1/localhost for tests.
 - Needs outbound access to login.microsoftonline.com and graph.microsoft.com
-  (plan F2): an air-gapped site cannot use it. There, sync or mount the library
+  (gap F2): an air-gapped site cannot use it. There, sync or mount the library
   and scan it as a folder (kind: fs).
 - Errors carry fixed codes, never tokens, URLs or file names.
 """

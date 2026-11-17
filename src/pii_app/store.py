@@ -236,7 +236,7 @@ scans = sa.Table(
     sa.Column("expires_ms", sa.BigInteger, nullable=False),
     sa.Column("error_code", sa.String(100), nullable=True),
     # When the files were deleted, and the results counts saved just before, so
-    # Scan Results keeps its counts afterwards (design 2D: "counts stay").
+    # Scan Results keeps its counts afterwards (ui design 2D: "counts stay").
     sa.Column("files_deleted_ms", sa.BigInteger, nullable=True),
     sa.Column("results_snapshot", sa.JSON, nullable=True),
     sa.Index("ix_scans_state_created", "state", "created_ms"),
@@ -266,7 +266,7 @@ scan_files = sa.Table(
     sa.Column("error_code", sa.String(100), nullable=True),
     sa.Column("findings_count", sa.Integer, nullable=False),
     # Parts a redacted copy will drop because extraction doesn't cover them
-    # (eng D15, design 3B), e.g. ["2 comments"]; recorded at scan time.
+    # (ui eng D15, design 3B), e.g. ["2 comments"]; recorded at scan time.
     sa.Column("removals", sa.JSON, nullable=True),
     # Images and PDFs: {locus: storage.segment_digest} of the text the scan read,
     # checked by the redaction writers (None for other types and older scans).
@@ -311,7 +311,7 @@ type_decisions = sa.Table(
     sa.Column("entity", sa.String(100), primary_key=True),
     sa.Column("decision", sa.String(10), nullable=False),  # redact | keep
     sa.Column("style", sa.String(20), nullable=True),
-    # Required when decision is keep (D27).
+    # Required when decision is keep (ui eng D27).
     sa.Column("reason", sa.String(500), nullable=True),
     sa.Column("decided_by", sa.String(200), nullable=False),
     sa.Column("decided_ms", sa.BigInteger, nullable=False),
@@ -352,7 +352,7 @@ approvals = sa.Table(
     sa.Column("config_hash", sa.String(64), nullable=False),
     sa.Column("style_hash", sa.String(64), nullable=False),
     sa.Column("sources_hash", sa.String(64), nullable=False),
-    # Per-file parts removed beyond the masks (design 3B), read whole.
+    # Per-file parts removed beyond the masks (ui design 3B), read whole.
     sa.Column("removal_inventory", sa.JSON, nullable=False),
     # The scan's style options when approved (redact.StyleOptions); None = defaults.
     sa.Column("style_options", sa.JSON, nullable=True),
@@ -543,7 +543,7 @@ _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
 
 # Coverage reasons are {code, locus, detail}: locus names a part of the file
 # (pdf/page/3) or is None for the whole file. coverage: scanned | partial
-# (Partly Scanned, eng D25) | failed | not_scanned.
+# (Partly Scanned, ui eng D25) | failed | not_scanned.
 STOPPED_REASON = {"code": "scan_stopped", "locus": None, "detail": None}
 # A scan whose worker stopped this many times (heartbeat went stale or the lease
 # was lost) is failed, not tried again: the same error would recur forever.
@@ -567,7 +567,7 @@ def canonical_position(anchor_path: str, start: int, end: int) -> tuple[str, int
     return match["locus"], offset + start, offset + end
 
 
-# A run that read only the files a change watch named (plan C2). It lists
+# A run that read only the files a change watch named (gap C2). It lists
 # nothing else, so it never counts as a listing of the source: assets it did
 # not touch are not "no longer listed", and it does not count towards the
 # periodic full rescan.
@@ -1387,6 +1387,7 @@ class Store:
                          .values(files_total=scans.c.files_total - 1))
         return key
 
+    # PRD C9: the configuration is stored and fixed at start
     def queue_scan(self, scan_id: str, config: dict, config_hash: str) -> None:
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
@@ -1413,10 +1414,11 @@ class Store:
                                 .limit(limit)).all()
         return [dict(r._mapping) for r in rows]
 
+    # PRD P2: live counters
     def scan_progress(self, scan_ids: list[str]) -> dict[str, dict]:
         """Per scan: files finished (done, failed or not scanned) and findings in
         finished files, in one grouped query. Counts only ever rise while a scan
-        runs (design 3A): an in-flight file adds nothing until it is done."""
+        runs (ui design 3A): an in-flight file adds nothing until it is done."""
         if not scan_ids:
             return {}
         finished = scan_files.c.stage.in_(("done", "failed", "not_scanned"))
@@ -1449,6 +1451,7 @@ class Store:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    # PRD S2, S4: pause, resume and stop
     _CONTROL = {
         # action -> {from state: (new state, control flag)}
         "pause": {"running": ("pausing", "pause")},
@@ -1457,6 +1460,7 @@ class Store:
                  "running": ("running", "stop"), "pausing": ("pausing", "stop")},
     }
 
+    # PRD S4: stop keeps results so far
     def request_control(self, scan_id: str, action: str) -> str:
         """Apply a user's Pause / Resume / Stop. A running scan only gets a flag;
         the worker acts on it at its next checkpoint. Returns the new state."""
@@ -1487,6 +1491,7 @@ class Store:
             return conn.execute(sa.select(scans.c.control)
                                 .where(scans.c.id == scan_id)).scalar_one_or_none()
 
+    # PRD S5: a paused scan survives a restart
     def claim_next_scan(self, versions: dict, stale_after_ms: int) -> tuple[dict, Lease] | None:
         """Take the oldest queued scan and its source lease, or return None.
 
@@ -1688,7 +1693,7 @@ class Store:
 
     def add_file_batch(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
                        stored: list[StoredFinding]) -> int:
-        """Save one batch of a file scanned in pieces (Wave 3, T11), in one fenced
+        """Save one batch of a file scanned in pieces (Wave 3, ui T11), in one fenced
         transaction. Occurrences merge with those this run already saved for the
         file, so overlapping chunks that found the same value give one row. The
         file's results stay those of its previous run until finish_scan_file;
@@ -1743,6 +1748,7 @@ class Store:
             ))
             return count
 
+    # PRD S3, P8: resume rescans the cut-off file; start and end times kept
     def release_scan(self, lease: Lease, scan_id: str, state: str,
                      error_code: str | None = None) -> None:
         """End the worker's hold on a scan: paused, stopped, completed or failed.
@@ -1799,7 +1805,7 @@ class Store:
             return conn.execute(sa.select(sa.func.max(workers.c.heartbeat_ms))).scalar()
 
 
-    # --- review decisions (design 3C, eng D22/D27) ----------------------------------
+    # --- review decisions (ui design 3C, eng D22/D27) ----------------------------------
 
     def requeue_scan(self, scan_id: str, config: dict, config_hash: str,
                      only_not_scanned: bool = False) -> None:
@@ -1947,7 +1953,7 @@ class Store:
                              "provenance": provenance, "label_number": numbers[value]})
         return resolved
 
-    # --- approvals and redaction runs (eng D17, D21, D26) ---------------------------
+    # --- approvals and redaction runs (ui eng D17, D21, D26) ---------------------------
     #
     # An approval is an immutable snapshot of decisions; each gets exactly one
     # redaction run. A new approval supersedes the scan's earlier runs: their
@@ -2205,7 +2211,7 @@ class Store:
 
     def latest_redaction(self, scan_id: str) -> dict | None:
         """The scan's latest completed run, its approval, and per-file results
-        (eng D26: downloads come from this run only)."""
+        (ui eng D26: downloads come from this run only)."""
         with self._read() as conn:
             run = conn.execute(
                 sa.select(redaction_runs, approvals.c.approved_by,
@@ -2224,7 +2230,7 @@ class Store:
         return {**dict(run._mapping), "files": [dict(f._mapping) for f in files]}
 
 
-    # --- deleting files: on request (eng D23) and at expiry (eng D6) ----------------
+    # --- deleting files: on request (ui eng D23) and at expiry (ui eng D6) ----------------
     #
     # Only an idle scan's files can be deleted: draft, paused, stopped, completed
     # or failed, with no redaction queued or running. Deleting takes the scan's

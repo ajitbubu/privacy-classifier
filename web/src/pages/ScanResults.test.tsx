@@ -42,6 +42,7 @@ function show(r: Results, scan: Scan = SCAN, onChanged = vi.fn()) {
 }
 
 describe("Scan Results", () => {
+  // PRD R1, R3
   it("before approval: everything awaits, nothing is called redacted", () => {
     show(results());
     expect(screen.getByText(/3 detected/).closest("p")!.textContent).toBe(
@@ -78,6 +79,7 @@ describe("Scan Results", () => {
     expect(within(zero).getByRole("button", { name: "Scan Again with Strict Off" })).toBeTruthy();
   });
 
+  // PRD R5, X10
   it("after the run: labels the approval, unlocks downloads, and adds up the reasons", () => {
     const r = results({
       totals: counts(3, 2, 1), by_type: [{ entity: "EMAIL", ...counts(2, 2) }, { entity: "PHONE", ...counts(1, 0, 1) }],

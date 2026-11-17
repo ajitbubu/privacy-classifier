@@ -1,4 +1,4 @@
-"""What changed between runs, read from the store (plan A3, A4, E5).
+"""What changed between runs, read from the store (gap A3, A4, E5).
 
 A finding's identity is (asset, structural_path, entity, normalization version,
 value digest): keys.finding_identity. The store keeps one row per identity with

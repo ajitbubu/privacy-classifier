@@ -1,4 +1,4 @@
-/** Not-redacted and coverage reasons → plain sentence + fix (design 1C: each
+/** Not-redacted and coverage reasons → plain sentence + fix (ui design 1C: each
  *  reason says how to fix it). Unknown codes still show their code. */
 const REASONS: Record<string, { text: string; fix: string }> = {
   kept_by_reviewer: { text: "Kept by reviewer", fix: "Change the decision in Preview to redact it." },

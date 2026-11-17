@@ -1,5 +1,5 @@
 /**
- * Configure Detection (Configure.dc.html) with design 4A, 7A, 7B, 7C:
+ * Configure Detection (Configure.dc.html) with ui design 4A, 7A, 7B, 7C:
  * packs are radio choices that replace the selection (Undo offered); any
  * change shows "<Pack> · Modified" with Reset to Pack; categories are flat
  * sections; examples come from the catalog; confidence is Strict / Balanced.
@@ -32,6 +32,7 @@ const CHECKS = {
   mod36: "Mod-36 check (GSTIN)",
 } as const;
 
+// PRD C7: confidence setting (Broad not offered)
 export const CONFIDENCE = [
   { id: "balanced", label: "Balanced", recommended: true,
     description: "Flags everything the scanner finds. You'll review more." },
@@ -200,6 +201,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
     announce(`Policy ${policy.name} applied`);
   };
 
+  // PRD C4: summary line
   const summary = `${chosen.size} of ${catalog.data_types.length} data types on`;
   return (
     <>

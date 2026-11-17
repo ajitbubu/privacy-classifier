@@ -102,7 +102,7 @@ export interface Preview {
   hashes: Record<string, string>; totals: { redact: number; keep: number };
   types: { entity: string; type_name: string; count: number; redact: number; keep: number;
            rule: { decision: "redact" | "keep"; style: Style | null; reason: string | null } | null }[];
-  /** Per file: what its redacted copy drops beyond the masks (design 3B). */
+  /** Per file: what its redacted copy drops beyond the masks (ui design 3B). */
   removals: { file_id: string; name: string; items: string[] }[];
   rows: PreviewRow[];
 }

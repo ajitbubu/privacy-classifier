@@ -1,4 +1,4 @@
-"""Parquet, Avro and Outlook .msg files (plan T19b). Synthetic data only."""
+"""Parquet, Avro and Outlook .msg files (gap T19b). Synthetic data only."""
 
 import io
 import json

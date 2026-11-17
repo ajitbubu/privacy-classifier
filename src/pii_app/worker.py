@@ -1,4 +1,4 @@
-"""Upload-scan worker (eng D7): `python -m pii_app.worker`.
+"""Upload-scan worker (ui eng D7): `python -m pii_app.worker`.
 
 One process, one scan at a time:
 
@@ -10,7 +10,7 @@ One process, one scan at a time:
          sends it back in bounded batches (Wave 3: files up to 2 GB)
            - while it runs: keep the lease fresh and watch the control flag;
              pause/stop terminate the child at once, also between batches (the
-             file is restarted on resume, or marked not scanned on stop: eng D16)
+             file is restarted on resume, or marked not scanned on stop: ui eng D16)
            - the time limit restarts with each batch
            - over time/memory, crash, or parser error -> file failed, scan goes on
          detect each batch here (the model loads once per worker, not per file)
@@ -61,7 +61,7 @@ STALE_AFTER_MS = 120_000
 @dataclass(frozen=True)
 class ChildResult:
     status: str  # ok | failed | interrupted
-    removals: list | None = None  # parts a redacted copy will drop (eng D15)
+    removals: list | None = None  # parts a redacted copy will drop (ui eng D15)
     code: str | None = None  # failure code, or the control action that interrupted
 
 
@@ -84,7 +84,7 @@ def _extract_child(conn, source: ObjectAccess, extension: str, settings: Setting
             # Worked out here too: it parses the untrusted file, so it stays in
             # the limited child process. A large workbook's inventory needs the
             # whole file in memory; it is left unknown (None) until large-file
-            # redaction (T11 step 4).
+            # redaction (ui T11 step 4).
             if reader.size > MAX_BYTES and extension == ".xlsx":
                 removals = None
             else:
@@ -191,10 +191,11 @@ class ScanWorker:
 
     # --- one file -----------------------------------------------------------------
 
+    # PRD P9: a failed file has a reason and never fails the scan
     def _scan_file(self, lease, scan_id: str, file: dict, config: dict) -> ChildResult:
         """Extract in the child and detect here, one batch at a time: each batch
         is saved before the next is read, and pause/stop are honoured between
-        batches (eng D16: the file restarts on resume). Records the outcome
+        batches (ui eng D16: the file restarts on resume). Records the outcome
         unless interrupted."""
         asset_base = dict(locator=f"upload/{file['ordinal']}", asset_digest=file["content_sha256"],
                           scan_config_hash=self.config_hash, metadata={})
@@ -228,14 +229,14 @@ class ScanWorker:
                 # early (LeaseLost) if it already was.
                 self.store.heartbeat(lease)
                 stored.extend(pipeline.scan_document_split(document, self.keyring.fingerprint))
-                # Parts extraction could not read make the file Partly Scanned (eng D25).
+                # Parts extraction could not read make the file Partly Scanned (ui eng D25).
                 skipped.extend(raw.get("skipped", []))
             stored = keep_selected(stored, config)
             labels.extend(item.internal_label for item in stored)
             self.store.add_file_batch(lease, file["id"], pending, stored)
 
         def tick() -> str | None:
-            # Pause/stop end the child at once (eng D16); otherwise keep the lease.
+            # Pause/stop end the child at once (ui eng D16); otherwise keep the lease.
             action = self.store.scan_control(scan_id)
             if not action:
                 self.store.heartbeat(lease)
@@ -273,7 +274,7 @@ class ScanWorker:
         return ChildResult("ok", removals=payload.get("removals"))
 
 
-# Strict (eng D9, design 7A): "only flags findings confirmed by a checksum or a
+# Strict (ui eng D9, design 7A): "only flags findings confirmed by a checksum or a
 # nearby label". Detectors name their evidence in the validation code; format-
 # only matches (format_candidate, ipv4_format_valid, structure_plausible_...)
 # and model-only results are not evidence.
@@ -285,6 +286,7 @@ def has_evidence(validation: str) -> bool:
             and _EVIDENCE.search(validation) is not None)
 
 
+# PRD C3: a type switched off is not kept
 def keep_selected(stored: list, config: dict) -> list:
     """Apply the scan's Configure Detection choices: only the selected data
     types, and in Strict mode only findings with evidence. Balanced keeps

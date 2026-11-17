@@ -1,4 +1,4 @@
-"""Golden equivalence contract for streaming extraction (eng D11, T12).
+"""Golden equivalence contract for streaming extraction (ui eng D11, T12).
 
 For every fixture under the old limits, extraction must keep producing
 identical documents: segment text, ids, methods, anchors, spans, structure,
@@ -67,7 +67,7 @@ def test_extraction_matches_the_golden_contract(path):
     assert canonical(path) == golden[_key(path)]
 
 
-# --- streaming behaviour (T11) ---------------------------------------------------------
+# --- streaming behaviour (ui T11) ---------------------------------------------------------
 
 import io  # noqa: E402
 import random  # noqa: E402
@@ -179,7 +179,7 @@ def test_large_files_keep_the_refusals(small_limits):
     assert error.value.code == "file_size_limit"
 
 
-# --- XLSX and PDF streamed through a seekable reader (T11 step 2b) ---------------------
+# --- XLSX and PDF streamed through a seekable reader (ui T11 step 2b) ---------------------
 
 
 def _pdf(pages: list[str]) -> bytes:

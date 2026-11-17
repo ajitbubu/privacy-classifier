@@ -1,4 +1,4 @@
-"""ET3 (eng D17, D21, D24, D26): approve-and-run redaction, per-file status,
+"""ui ET3 (ui eng D17, D21, D24, D26): approve-and-run redaction, per-file status,
 Redact wins on overlap, latest-run downloads, streamed ZIP with fixed members.
 Invented values only."""
 
@@ -42,7 +42,7 @@ def item(start, end, decision="redact", style="label", entity="EMAIL", locus="te
                 decision=decision, style=style, occurrence_id=occurrence_id)
 
 
-# --- overlap resolution (D24, D17) -------------------------------------------------
+# --- overlap resolution (ui eng D24, D17) -------------------------------------------------
 
 
 # Regression: partly_redacted compared every Keep item with every Redact item and
@@ -122,6 +122,7 @@ def test_keep_decisions_stay_and_rule_styles_apply(env):  # noqa: F811
     assert styles == {"keep": None, "redact": "asterisks"}  # snapshot is exact
 
 
+# PRD R6
 def test_files_that_cannot_be_redacted_say_why(env):  # noqa: F811
     store, storage = env
     scan_id = scanned(store, storage, [EMAIL_TEXT, EMAIL_TEXT, b"nothing here\n"])
@@ -349,7 +350,7 @@ def test_redaction_runs_in_a_limited_child(env, child, code):  # noqa: F811
     assert (file["status"], file["reason_code"], file["output_key"]) == ("failed", code, None)
 
 
-# --- large TXT/LOG: streamed redaction (Wave 3, T11 step 4b) -----------------------------
+# --- large TXT/LOG: streamed redaction (Wave 3, ui T11 step 4b) -----------------------------
 #
 # MAX_REDACT_BYTES is lowered in the parent so ordinary files take the large
 # path; the child streams whatever it is given.
@@ -604,6 +605,7 @@ def large_child_reporting_a_clean_copy(conn, source, extension, spans, memory_mb
 # redaction child *reported*, not the bytes actually stored; a buggy or
 # compromised writer could store a leaking copy marked verified. A fresh child now
 # re-extracts the stored copy. Decided 2026-11-14 (PR #1 review).
+# PRD R7
 @pytest.mark.parametrize("large", [False, True])
 def test_the_stored_copy_is_re_extracted_before_it_is_verified(env, monkeypatch, large):  # noqa: F811
     from pii_app import redaction_service

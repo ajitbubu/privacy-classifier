@@ -1,4 +1,4 @@
-"""Retention rules for scheduled sources (plan T12: A5, O3). Synthetic data only."""
+"""Retention rules for scheduled sources (gap T12: A5, gap O3). Synthetic data only."""
 
 import csv
 import io
@@ -101,7 +101,7 @@ def test_unreadable_rules_stop_the_run_before_it_starts(env):
     assert env["store"].count_runs(env["store"].ensure_source("share", "fs"), ("completed",)) == 0
 
 
-# --- file clock, re-dated every run (O3) --------------------------------------------------
+# --- file clock, re-dated every run (gap O3) --------------------------------------------------
 
 
 def test_unchanged_file_crosses_its_limit_by_date_alone(env):

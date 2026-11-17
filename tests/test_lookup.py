@@ -1,4 +1,4 @@
-"""Data-subject lookup (T18; plan E2): a value is matched by its normalized
+"""Data-subject lookup (gap T18; gap E2): a value is matched by its normalized
 fingerprint under the active and retired keys. Invented values only."""
 
 import hashlib

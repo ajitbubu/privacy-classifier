@@ -1,4 +1,4 @@
-"""Mainframe record files described by a COBOL copybook (plan T19d).
+"""Mainframe record files described by a COBOL copybook (gap T19d).
 
 Supported: levels 01-49 with group items, PIC X / A / 9 with S and V, repeat
 counts (X(10)), USAGE DISPLAY (with an overpunched trailing sign), COMP-3

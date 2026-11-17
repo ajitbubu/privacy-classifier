@@ -1,4 +1,4 @@
-"""SharePoint connector (plan T11) against a local fake of the Graph and token
+"""SharePoint connector (gap T11) against a local fake of the Graph and token
 endpoints. Synthetic data only."""
 
 import json

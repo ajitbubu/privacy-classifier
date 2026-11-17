@@ -1,4 +1,4 @@
-"""SQL connector (plan T10: sampling A1, metadata-only A9, O1, O2). Synthetic data only.
+"""SQL connector (gap T10: sampling A1, metadata-only A9, gap O1, O2). Synthetic data only.
 
 Runs on SQLite always; on PostgreSQL too when PII_TEST_POSTGRES_URL is set.
 """
@@ -100,7 +100,7 @@ def assets(env, j):
     return {a.locator: a for a in env["store"].assets_for_source(source_id)}, source_id
 
 
-# --- sampling (A1, O2) -----------------------------------------------------------------
+# --- sampling (A1, gap O2) -----------------------------------------------------------------
 
 
 def test_large_table_is_sampled_and_says_so(env):
@@ -265,7 +265,7 @@ def test_watch_is_refused_for_databases(env, tmp_path):
         load_job(str(path))
 
 
-# --- schema drift (plan C4) -------------------------------------------------------------
+# --- schema drift (gap C4) -------------------------------------------------------------
 
 
 def drift_job(env, url_secret, **source):

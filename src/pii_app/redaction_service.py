@@ -1,8 +1,8 @@
-"""Approve-and-run redaction (eng D17, D21, D24, D26), run by the worker.
+"""Approve-and-run redaction (ui eng D17, D21, D24, D26), run by the worker.
 
   approve()   refuse if anything changed since the preview (per-dimension
               hashes), else store the immutable snapshot, queue one run, and
-              delete the outputs of runs it supersedes (D26)
+              delete the outputs of runs it supersedes (ui eng D26)
   run_once()  claim a run; for each file, in upload order:
                 not fully scanned / no writer      -> not_redacted (reason code)
                 original changed since upload      -> failed (source_changed)
@@ -76,7 +76,7 @@ def _redact_child(conn, data: bytes, extension: str, spans: list, memory_mb: int
 
 
 def _verify_child(conn, source: ObjectAccess, extension: str, memory_mb: int):
-    """A fresh process that extracts the redacted copy exactly as stored (eng D15,
+    """A fresh process that extracts the redacted copy exactly as stored (ui eng D15,
     decided 2026-11-14), so a copy is "verified" only on the bytes a download
     would serve. Sends ("batch", {"documents": [...]}) per document, then ("ok", {})."""
     set_memory_limit(memory_mb)
@@ -349,6 +349,7 @@ class RedactionService:
         failure = _CHILD_FAILURES.get(payload)
         return ("failed", failure, None) if failure else ("not_redacted", payload, None)
 
+    # PRD R7: each redacted copy is re-scanned
     def _verify_stored(self, scan_id: str, key: str, extension: str, masked: Masked,
                        keep_claim) -> tuple[str, str | None]:
         """Re-extract the stored copy in a fresh child and re-scan it here against
@@ -379,7 +380,7 @@ class RedactionService:
         failure = _CHILD_FAILURES.get(payload)
         return ("failed", failure) if failure else ("not_redacted", payload)
 
-    # --- downloads (D26) ----------------------------------------------------------
+    # --- downloads (ui eng D26) ----------------------------------------------------------
 
     def outputs(self, scan_id: str) -> dict | None:
         """The latest completed run: approver, time and per-file results."""
@@ -444,7 +445,7 @@ def _started(chunks: Iterator[bytes]) -> Iterator[bytes]:
 
 def strips_unscanned(file: dict) -> bool:
     """A partly scanned file is still redactable when its writer drops exactly
-    the parts that weren't scanned (eng D15). Today: an email whose skipped
+    the parts that weren't scanned (ui eng D15). Today: an email whose skipped
     parts are all attachments, which the email writer leaves out."""
     reasons = file["coverage_reasons"] or []
     return (file["coverage"] == "partial" and file["extension"] == ".eml" and bool(reasons)

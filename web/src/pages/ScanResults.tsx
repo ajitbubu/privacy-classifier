@@ -1,6 +1,6 @@
 /**
- * Scan Results (ScanResults.dc.html) with design 1A, 1C, 2A, 2D, 3D and eng
- * D24-D26:
+ * Scan Results (ScanResults.dc.html) with ui design 1A, 1C, 2A, 2D, 3D and
+ * ui eng D24-D26:
  *  - coverage row above the findings, "Completed with exceptions" when any
  *    file wasn't fully scanned; each file has a Coverage and an Outcome badge;
  *  - detected = redacted + not redacted + awaiting, for totals, categories,
@@ -77,6 +77,7 @@ function OutcomeBar({ counts, label }: { counts: Counts; label: string }) {
   );
 }
 
+// PRD R1, R3, R4, R5, R6, R10, X10
 export function ResultsView({ scan, results, catalog, onChanged }: {
   scan: Scan; results: Results; catalog: Catalog | null; onChanged: () => void;
 }) {

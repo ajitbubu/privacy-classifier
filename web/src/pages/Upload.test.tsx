@@ -69,6 +69,7 @@ describe("Upload", () => {
     expect(screen.queryByText(/2 GB/)).toBeNull();
   });
 
+  // PRD U1, U3
   it("badges each file and rejects before uploading", async () => {
     renderPage();
     await add(file("notes.txt"), file("report.pdf"), file("tool.exe"),
@@ -92,6 +93,7 @@ describe("Upload", () => {
     expect(screen.getByText(/5 files · 2 rejected · 1 of 3 uploaded files can be redacted/)).toBeTruthy();
   });
 
+  // PRD U5
   it("states the per-type and per-upload limits", async () => {
     renderPage();
     const line = (await screen.findByText("Limit:")).parentElement!;
@@ -109,6 +111,7 @@ describe("Upload", () => {
     expect(await screen.findByText("Configure page")).toBeTruthy();
   });
 
+  // PRD U4
   it("offers Retry for interruptions and rejects files the server refuses", async () => {
     uploadFile.mockRejectedValueOnce(new ApiError(0, "upload_interrupted"))
               .mockRejectedValueOnce(new ApiError(422, "empty_file"));

@@ -1,5 +1,5 @@
 /**
- * Redaction Style (RedactionStyle.dc.html) with design 1A and 7B: four styles
+ * Redaction Style (RedactionStyle.dc.html) with ui design 1A and 7B: four styles
  * with examples from the catalog, a per-type override table, and "Start
  * Detection" — redaction itself happens later, after Preview and approval.
  *
@@ -26,6 +26,7 @@ import { cleanLabelText, exampleTypes, sample, STYLE_HOW, STYLE_NAMES } from "..
 
 const STYLES: Style[] = ["blackout", "asterisks", "label", "partial"];
 
+// PRD X1, X8: default style and live example
 export function RedactionStyle() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
@@ -93,6 +94,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
   const sentence = (style: Style) => examples.map((t) => sample(style, t, options)).join(", ");
   const overrideOptions = [{ value: "default", label: "Use default" },
                            ...STYLES.map((s) => ({ value: s, label: STYLE_NAMES[s] }))];
+  // PRD X2: per-type override
   const setOverride = (entity: string, value: string) => {
     const overrides = { ...setup.overrides };
     if (value === "default") delete overrides[entity];

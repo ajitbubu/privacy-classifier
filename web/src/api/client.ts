@@ -1,6 +1,6 @@
 /**
  * The only way the app talks to the backend: same-origin /api, through the
- * local proxy (eng D5). The person is known to the API by their session cookie
+ * local proxy (ui eng D5). The person is known to the API by their session cookie
  * (session/SessionGate.tsx), or by a key the proxy adds on a one-person
  * machine. Every request carries the CSRF header the proxy and the API require
  * for writes, plus the session's own CSRF value when signed in. Errors surface

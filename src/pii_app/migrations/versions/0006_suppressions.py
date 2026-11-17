@@ -1,4 +1,4 @@
-"""Reviewer suppressions (plan E5): a finding marked false positive, and the
+"""Reviewer suppressions (gap E5): a finding marked false positive, and the
 history of every suppression set or lifted, with who and when.
 
 Revision ID: 0006

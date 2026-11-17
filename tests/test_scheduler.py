@@ -1,4 +1,4 @@
-"""Built-in scheduler (C1). Synthetic files only; the clock is the store's clock."""
+"""Built-in scheduler (gap C1). Synthetic files only; the clock is the store's clock."""
 
 import json
 import logging

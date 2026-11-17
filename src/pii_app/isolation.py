@@ -1,5 +1,5 @@
 """Run untrusted-file parsing in a child process with a time and memory limit
-(eng D7). Shared by scanning (worker.py) and redaction (redaction_service.py).
+(ui eng D7). Shared by scanning (worker.py) and redaction (redaction_service.py).
 
 The child receives a pipe and sends one final (status, payload) message. A
 child that streams may first send ("batch", payload) messages: each is handed

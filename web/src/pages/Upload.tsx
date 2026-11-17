@@ -1,5 +1,5 @@
 /**
- * Upload Files (Main.dc.html) with design 1B / DT5: limits and accepted types
+ * Upload Files (Main.dc.html) with ui design 1B / ui DT5: limits and accepted types
  * come from GET /v1/limits; every file row carries a capability badge; files
  * that can't be accepted are rejected before any byte is sent.
  *
@@ -94,6 +94,7 @@ export function Upload() {
     return scanPromise.current;
   }
 
+  // PRD U4: per-file progress and retry
   async function send(item: Item) {
     update(item.key, { status: "uploading", pct: 0, code: undefined });
     try {
@@ -156,6 +157,7 @@ export function Upload() {
     navigate("/scans");
   }
 
+  // PRD U1: drop files or a folder, or pick them
   function onDrop(event: DragEvent) {
     event.preventDefault();
     if (event.dataTransfer.files.length) void addFiles(event.dataTransfer.files);

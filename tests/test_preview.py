@@ -1,4 +1,4 @@
-"""T6 (eng D4, D13, D17, D22, D27): masked previews computed on request,
+"""ui T6 (ui eng D4, D13, D17, D22, D27): masked previews computed on request,
 decisions over HTTP, and Approve and Redact with the "Preview again" check.
 Invented values only."""
 
@@ -262,7 +262,7 @@ def test_word_previews_redacts_and_lists_removals(client):
     assert "[EMAIL ADDRESS]" in text and [raw for raw in DOCX_RAW if raw in text] == []
 
 
-# --- large files through the offsets index (Wave 3, T11 step 4c) ------------------------
+# --- large files through the offsets index (Wave 3, ui T11 step 4c) ------------------------
 
 import io  # noqa: E402
 import random  # noqa: E402

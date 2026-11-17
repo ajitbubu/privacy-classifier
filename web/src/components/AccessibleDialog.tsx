@@ -1,5 +1,5 @@
 /**
- * The design system's Dialog is visual only. This wrapper adds what design 6A
+ * The design system's Dialog is visual only. This wrapper adds what ui design 6A
  * requires: focus moves into the dialog (to the safest action), Tab stays
  * inside, Escape closes, and focus returns to whatever opened it.
  */

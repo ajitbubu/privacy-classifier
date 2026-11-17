@@ -31,7 +31,7 @@ class Segment(BaseModel):
 
 
 class Skip(BaseModel):
-    """A part of a file that extraction did not read (eng D25: Partly Scanned).
+    """A part of a file that extraction did not read (ui eng D25: Partly Scanned).
     Locations are structural (pdf/page/3, eml/attachment/2), never names."""
 
     code: str  # page_without_text_ocr_off | attachment_type_not_scanned | attachment_failed

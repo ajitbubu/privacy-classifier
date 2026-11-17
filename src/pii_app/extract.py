@@ -20,10 +20,11 @@ MAX_PIXELS = 20_000_000
 MAX_ZIP_BYTES = 40 * 1024 * 1024
 MAX_CELLS = 1_000_000
 
+# PRD U2: accepted types (a subset of the PRD's list)
 ALLOWED = {
     ".txt", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
-    ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (plan T19b)
+    ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (gap T19b)
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -46,6 +47,7 @@ TABLE_NOTE = (
 )
 
 
+# PRD U3: rejected with a reason; type from the extension
 def validate_filename(name: str) -> str:
     if not name or len(name) > 200 or any(c in name for c in ("\x00", "/", "\\", ":")):
         raise ScanError("invalid_filename")
@@ -315,7 +317,7 @@ def extract(
 
     segments: list[Segment] = []
     notes: list[str] = []
-    skipped: list[Skip] = []  # parts not read: Partly Scanned (eng D25)
+    skipped: list[Skip] = []  # parts not read: Partly Scanned (ui eng D25)
     char_count = 0
 
     def add(
@@ -601,10 +603,10 @@ def _line_chunks(text: str, size: int, overlap: int):
         start = newline + 1 if newline != -1 and newline + 1 < end else next_start
 
 
-# --- streaming (Wave 3, eng D2/D11) -------------------------------------------
+# --- streaming (Wave 3, ui eng D2/D11) -------------------------------------------
 #
 # Files up to MAX_BYTES keep the exact path above (extract_documents), so their
-# output is unchanged by construction (golden contract, D11). Larger files of
+# output is unchanged by construction (golden contract, ui eng D11). Larger files of
 # the types below are read incrementally from a binary file object and yielded
 # in bounded documents; before Wave 3 they failed with file_size_limit.
 

@@ -1,5 +1,5 @@
 /**
- * Local proxy guard (eng D5 + outside #9). Requests through the proxy act as a
+ * Local proxy guard (ui eng D5 + outside #9). Requests through the proxy act as a
  * person: the one whose session cookie the browser sends, or, when the proxy
  * adds a key (PII_UI_API_KEY), that key's owner for anything that can reach it.
  * Every /api request must therefore come from this app in this browser:

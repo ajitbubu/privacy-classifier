@@ -1,7 +1,7 @@
 /**
  * Scans (RunningScans.dc.html, RunningScansEmpty.dc.html): every scan, how far
  * it has got, and Pause / Resume / Stop. Counts come from finished files only,
- * so they never go down while a scan runs (design 3A).
+ * so they never go down while a scan runs (ui design 3A).
  */
 import { CirclePause, CirclePlay, Plus, Square } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -21,6 +21,7 @@ import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
 
 type Tab = "active" | "completed" | "stopped" | "failed";
+// PRD V1: tabs by state
 const TABS: { id: Tab; label: string; states: ScanState[] }[] = [
   { id: "active", label: "Active", states: ["draft", "queued", "running", "pausing", "paused"] },
   { id: "completed", label: "Completed", states: ["completed"] },
@@ -67,6 +68,7 @@ export function RunningScans() {
   const announce = useAnnounce();
   const { data, error, refresh } = usePoll(api.listScans, 3000);
   const health = useHealth();
+  // PRD S8
   const canRun = useCan()("reviewer");
   const [tab, setTab] = useState<Tab>("active");
   const [startedBy, setStartedBy] = useState<string | undefined>();
@@ -78,6 +80,7 @@ export function RunningScans() {
   const scans = data?.scans ?? [];
   const workerOk = health.data?.worker === "ok";
   const people = [...new Set(scans.map((s) => s.created_by))].sort();
+  // PRD V5: filters (user and date)
   const inPeriod = (s: Scan) => period === "all" ||
     now - s.created_ms <= Number(period) * 86_400_000;
   // A draft whose files were deleted (Cancel on Upload) is gone for the user.
@@ -90,6 +93,7 @@ export function RunningScans() {
     return filtered.filter((s) => states.includes(s.state));
   }, [filtered, tab]);
 
+  // PRD V3: controls on each row
   async function control(scan: Scan, action: "pause" | "resume" | "stop") {
     setActionError(null);
     try {
@@ -195,6 +199,7 @@ export function RunningScans() {
               )}
               {rows.map((scan) => {
                 const finished = scan.progress?.files_finished ?? 0;
+                // PRD V2: row contents
                 const pct = scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0;
                 const canStop = ["queued", "running", "pausing", "paused"].includes(scan.state);
                 const stopLabel = scan.state === "queued" ? "Cancel" : "Stop";
@@ -271,6 +276,7 @@ export function RunningScans() {
   );
 }
 
+// PRD S4: Stop asks for confirmation
 export function StopDialog({ scan, onClose, onConfirm, currentFile }: {
   scan: Scan | null; onClose: () => void; onConfirm: (scan: Scan) => void; currentFile?: string;
 }) {

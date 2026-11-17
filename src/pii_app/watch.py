@@ -1,4 +1,4 @@
-"""Change watch for a folder source (plan C2): which files changed since the
+"""Change watch for a folder source (gap C2): which files changed since the
 last look, from the operating system's file events.
 
     events (created, modified, moved to) --> pending paths, each with the time

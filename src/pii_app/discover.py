@@ -1,4 +1,4 @@
-"""Find folders that no job scans (plan C3).
+"""Find folders that no job scans (gap C3).
 
 Given a parent folder (a share root) and the job files in use, list the
 parent's immediate folders and say which of them no job covers:

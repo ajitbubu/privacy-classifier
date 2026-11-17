@@ -1,7 +1,7 @@
-"""SFTP servers (plan T11). Needs the `sftp` extra (paramiko).
+"""SFTP servers (gap T11). Needs the `sftp` extra (paramiko).
 
 One asset per regular file under `root`. The change token is size plus
-modification time (plan A8), so unchanged files are not downloaded.
+modification time (gap A8), so unchanged files are not downloaded.
 
 Safety:
 - The server's host key must be in the `known_hosts_secret` file; unknown or

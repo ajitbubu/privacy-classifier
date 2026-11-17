@@ -22,6 +22,7 @@ CATEGORIES: list[tuple[str, str]] = [
 ]
 
 # entity -> (category, plain name, one-line description, masked example)
+# PRD C6: description and masked example per type
 DATA_TYPES: dict[str, tuple[str, str, str, str]] = {
     "PERSON": ("pi", "Person", "A person's name.", "R**** S*****"),
     "FIRST_NAME": ("pi", "First name", "A first or given name.", "R****"),

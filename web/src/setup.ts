@@ -1,6 +1,6 @@
 /**
  * New-scan choices carried from Configure Detection to Redaction Style, where
- * Start Detection sends them (design 1A). Kept per browser tab in
+ * Start Detection sends them (ui design 1A). Kept per browser tab in
  * sessionStorage: pack, type ids, mode, style and its options. Never a value or
  * a file name.
  */
@@ -49,7 +49,7 @@ export function clearSetup(scanId: string): void {
   try { window.sessionStorage.removeItem(KEY(scanId)); } catch { /* ignore */ }
 }
 
-/** How the selection differs from its pack (design 7C: "<Pack> (modified: N types off/on)"). */
+/** How the selection differs from its pack (ui design 7C: "<Pack> (modified: N types off/on)"). */
 export function modification(catalog: Catalog, setup: Setup): { off: number; on: number } {
   const pack = new Set(packTypes(catalog, setup.pack));
   const chosen = new Set(setup.selected);

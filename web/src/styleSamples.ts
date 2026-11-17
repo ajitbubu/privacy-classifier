@@ -1,5 +1,5 @@
 /**
- * Style previews built from catalog masked examples (design 7B). They mirror
+ * Style previews built from catalog masked examples (ui design 7B). They mirror
  * the backend writers (src/pii_app/redact.py `mask`) exactly, and never show a
  * value: the input is already a masked example. For Partial Mask, a "·" marks
  * a character that stays visible in the real output.
@@ -57,6 +57,7 @@ function partialShape(example: string, options: StyleOptions): string {
   }).join("");
 }
 
+// PRD X8: live example
 export function sample(style: Style, type: Pick<DataType, "masked_example" | "label"> & { id?: string },
                        options: StyleOptions = DEFAULT_STYLE_OPTIONS): string {
   const example = type.masked_example;

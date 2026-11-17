@@ -22,6 +22,7 @@ describe("usePoll", () => {
     expect(load).toHaveBeenCalledTimes(2);
   });
 
+  // PRD P7
   it("keeps polling on schedule when requests are fast", async () => {
     const load = vi.fn(() => Promise.resolve(1));
     renderHook(() => usePoll(load, 1000));

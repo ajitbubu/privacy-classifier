@@ -1,6 +1,6 @@
 /**
  * Fetch now and then every `intervalMs` while mounted. On failure the last
- * good data stays (design 2B: pages keep their last data while offline) and
+ * good data stays (ui design 2B: pages keep their last data while offline) and
  * `error` says why. A tick is skipped while the previous request is still
  * running, so slow requests never pile up; an explicit refresh() always runs.
  */
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../api/client";
 
+// PRD P7: updates without a refresh (polling)
 export function usePoll<T>(load: () => Promise<T>, intervalMs: number | null,
                            deps: unknown[] = []) {
   const [data, setData] = useState<T | null>(null);

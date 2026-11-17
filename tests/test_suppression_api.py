@@ -1,4 +1,4 @@
-"""Suppression HTTP API for scheduled-scan findings (T13; plan E5, A7, O6).
+"""Suppression HTTP API for scheduled-scan findings (gap T13; gap E5, A7, O6).
 Invented values only. The store is seeded directly: no upload storage is
 configured, so these routes work in a deployment that only runs jobs."""
 
@@ -75,7 +75,7 @@ def test_suppress_list_and_lift(client):
 
 
 def test_suppression_with_a_lost_key_is_listed_as_orphaned(client):
-    """Plan O6: the key that fingerprinted the finding is gone from the ring."""
+    """gap O6: the key that fingerprinted the finding is gone from the ring."""
     finding_id = seed(key_id="k0")
     client.put(f"/v1/findings/{finding_id}/suppression", json={"reason": "r"}, headers=AUTH)
     [listed] = client.get("/v1/sources/share/suppressions", headers=AUTH).json()["suppressions"]
@@ -94,7 +94,7 @@ def test_unknown_finding_source_and_empty_reason(client):
 
 
 def test_shared_key_cannot_suppress_or_lift(monkeypatch, tmp_path):
-    """Plan A7: an audited action needs a key that names a person."""
+    """gap A7: an audited action needs a key that names a person."""
     with make_client(monkeypatch, tmp_path, named=False) as client:
         path = f"/v1/findings/{seed()}/suppression"
         for response in (client.put(path, json={"reason": "r"}, headers=AUTH),

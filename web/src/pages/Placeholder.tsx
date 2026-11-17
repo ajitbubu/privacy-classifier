@@ -1,4 +1,4 @@
-// Stand-in for screens still being built (T8 steps 2+). Removed when the
+// Stand-in for screens still being built (ui T8 steps 2+). Removed when the
 // last screen lands.
 export function Placeholder({ title }: { title: string }) {
   return (

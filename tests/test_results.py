@@ -1,6 +1,6 @@
 """Scan Results numbers (results.py): every finding has exactly one outcome, so
 detected = redacted + not redacted + awaiting holds for totals, types and
-files; counts survive "Delete Scan Files Now" (design 2D). Invented values."""
+files; counts survive "Delete Scan Files Now" (ui design 2D). Invented values."""
 
 from test_decisions import PHONE_AND_EMAIL
 from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
@@ -38,6 +38,7 @@ def test_before_approval_everything_awaits(env):  # noqa: F811
     assert summary["redaction_log"] == []  # nothing is decided yet
 
 
+# PRD R1, R3
 def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
     store, storage = env
     scan_id = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT], extension=".txt")
@@ -69,6 +70,7 @@ def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
     assert "Helpline" not in str(summary)  # the reviewer's Keep reason is not in the log
 
 
+# PRD R4, R6
 def test_a_file_that_cannot_be_redacted_counts_as_not_redacted_with_its_reason(env):  # noqa: F811
     store, storage = env
     scan_id = scanned(store, storage, [EMAIL_TEXT], extension=".yaml")  # no writer for YAML

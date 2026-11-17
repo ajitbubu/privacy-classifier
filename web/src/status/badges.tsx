@@ -1,6 +1,6 @@
 /**
  * One map from every state the backend reports to a design-system Badge
- * variant, a Lucide icon and a label (eng DT2, design 5A, 1C, D25). Screens
+ * variant, a Lucide icon and a label (ui DT2, design 5A, 1C, eng D25). Screens
  * never pick badge colours themselves. Icons are decorative: the label is the
  * text, so colour is never the only signal.
  */
@@ -26,7 +26,7 @@ export const SCAN_STATES = {
   pausing: { variant: "warning", icon: Hourglass, label: "Pausing" },
   paused: { variant: "warning", icon: CirclePause, label: "Paused" },
   // Neutral, like coverage: a finished scan says nothing about the data being
-  // safe, least of all when it found nothing (CLAUDE.md, design 2A).
+  // safe, least of all when it found nothing (CLAUDE.md, ui design 2A).
   completed: { variant: "secondary", icon: CircleCheck, label: "Completed" },
   completed_with_exceptions: { variant: "warning", icon: CircleAlert,
                                label: "Completed with exceptions" },
@@ -35,7 +35,7 @@ export const SCAN_STATES = {
 } satisfies Record<string, BadgeSpec>;
 
 /** File coverage (scan_files.coverage). Never success-coloured: being scanned
- *  is a fact, not a clean bill (design 2A). */
+ *  is a fact, not a clean bill (ui design 2A). */
 export const COVERAGE = {
   scanned: { variant: "secondary", icon: CircleCheck, label: "Scanned" },
   partial: { variant: "warning", icon: CircleDashed, label: "Partly scanned" },
@@ -53,7 +53,7 @@ export const OUTCOME = {
   failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
 } satisfies Record<string, BadgeSpec>;
 
-/** Upload capability (design 1B), from /v1/limits. */
+/** Upload capability (ui design 1B), from /v1/limits. */
 export const CAPABILITY = {
   scan_and_redact: { variant: "info", icon: ShieldCheck, label: "Scan and redact" },
   scan_only: { variant: "outline", icon: CircleMinus, label: "Scan only" },

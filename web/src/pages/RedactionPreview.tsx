@@ -1,6 +1,6 @@
 /**
- * Redaction Preview (RedactionPreview.dc.html) with design 1A, 3B, 3C, 3D and
- * eng D4, D13, D17, D22, D24, D27:
+ * Redaction Preview (RedactionPreview.dc.html) with ui design 1A, 3B, 3C, 3D and
+ * ui eng D4, D13, D17, D22, D24, D27:
  *  - findings 25 per page, each masked before and exactly as it will be written
  *    after; values are masked on the server and never stored;
  *  - Decisions table per data type (Redact / Keep with a reason / another style)

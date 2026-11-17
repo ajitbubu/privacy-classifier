@@ -76,6 +76,7 @@ describe("Configure Detection", () => {
     expect(screen.getByText(CATALOG.notice)).toBeTruthy();
   });
 
+  // PRD C4
   it("marks a changed selection Modified and resets it to the pack", async () => {
     const user = userEvent.setup();
     render(<Harness />);
@@ -97,6 +98,7 @@ describe("Configure Detection", () => {
     expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("true");
   });
 
+  // PRD C7
   it("offers Balanced and Strict with the approved wording", async () => {
     const user = userEvent.setup();
     render(<Harness />);

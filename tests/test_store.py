@@ -1,5 +1,5 @@
 """Store: migrations, run leases with fencing, finding upserts and the alert
-outbox (Wave 0, T3 + eng D2/D4/D5/D6).
+outbox (Wave 0, gap T3 + eng D2/D4/D5/D6).
 
 Runs on SQLite always, and on Postgres when PII_TEST_POSTGRES_URL points at a
 disposable test database (its tables are dropped).
@@ -189,7 +189,7 @@ def test_stale_holder_is_marked_abandoned_and_lease_moves(store, clock):
 
 
 def test_superseded_run_cannot_write_after_takeover(store, clock):
-    """Eng D4: a run that stalls past the timeout and resumes is fenced out."""
+    """gap eng D4: a run that stalls past the timeout and resumes is fenced out."""
     source = store.ensure_source("share", "fs")
     _, old = start(store, source, stale_after=1000)
     clock.now += 1001
@@ -258,7 +258,7 @@ def test_second_detector_on_same_value_is_not_new(store):
 
 
 def test_rotation_rewrites_old_key_rows_without_new_findings(store):
-    """Eng D6: after rotation the same value matches via its retired digest."""
+    """gap eng D6: after rotation the same value matches via its retired digest."""
     source = store.ensure_source("share", "fs")
     _, lease = start(store, source)
     store.record_asset(lease, asset(), [finding(digest="old", key_id="k1")])
@@ -307,7 +307,7 @@ def test_event_is_committed_with_findings_and_sent_once(store):
 
 
 def test_crash_after_claim_is_reclaimed_after_ttl(store, clock):
-    """Eng D5: a claimer that dies does not strand the event."""
+    """gap eng D5: a claimer that dies does not strand the event."""
     _with_event(store)
     first = store.claim_events(claim_ttl_ms=1000)
     clock.now += 1001
@@ -374,7 +374,7 @@ def test_sqlite_writes_still_serialise(tmp_path):
         second.close()
 
 
-# --- suppressions and diff (T13; plan A3, A4, E5, O6) -------------------------------
+# --- suppressions and diff (gap T13; gap A3, A4, E5, O6) -------------------------------
 
 
 def _recorded(store, *items, name="share", kind="fs"):
@@ -445,7 +445,7 @@ def test_new_findings_leave_out_suppressed_ones(store):
 
 
 def test_suppression_follows_its_value_across_key_rotation(store):
-    """Plan O6: two values in one place, one suppressed. After rotation exactly
+    """gap O6: two values in one place, one suppressed. After rotation exactly
     that one is still suppressed, and neither is a new finding."""
     source, _, lease, ids = _recorded(store, finding(digest="a-old"), finding(digest="b-old"))
     store.suppress_finding(ids[0], "reason", "asha")
@@ -467,7 +467,7 @@ def test_event_closed_as_suppressed_is_not_pending(store):
 
 
 def test_only_a_run_that_listed_assets_makes_an_asset_unlisted(store, clock):
-    """Plan A4: an unreachable source (failed run) must not make assets look gone."""
+    """gap A4: an unreachable source (failed run) must not make assets look gone."""
     source = store.ensure_source("share", "fs")
     _, lease = start(store, source)
     store.record_asset(lease, asset("a.csv"), [finding()])

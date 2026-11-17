@@ -1,5 +1,5 @@
 /**
- * One polite live region per page (design 6A). Screens call announce() for
+ * One polite live region per page (ui design 6A). Screens call announce() for
  * state changes ("Scan paused"), never for every poll.
  */
 import { createContext, type ReactNode, useCallback, useContext, useState } from "react";
