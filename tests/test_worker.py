@@ -511,7 +511,7 @@ def test_a_detector_failure_fails_the_file_never_zero_findings(env, monkeypatch)
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
     worker = make_worker(store, storage)
-    real = worker.pipeline.scan_document
+    real = worker.pipeline.scan_document_split
     calls = []
 
     def fails_on_the_second_file(document, *args, **kwargs):
@@ -520,7 +520,7 @@ def test_a_detector_failure_fails_the_file_never_zero_findings(env, monkeypatch)
             raise ScanError("model_inference_failed")
         return real(document, *args, **kwargs)
 
-    monkeypatch.setattr(worker.pipeline, "scan_document", fails_on_the_second_file)
+    monkeypatch.setattr(worker.pipeline, "scan_document_split", fails_on_the_second_file)
     worker.run_once()
     first, second = store.list_scan_files(scan_id)
     assert (first["stage"], first["coverage"]) == ("done", "scanned")
@@ -544,10 +544,10 @@ def test_the_lease_is_refreshed_before_each_document_is_detected(env, monkeypatc
     make_scan(store, storage, [EMAIL_TEXT])
     worker = make_worker(store, storage, child_target=three_documents_child)
     events = []
-    real_heartbeat, real_detect = store.heartbeat, worker.pipeline.scan_document
+    real_heartbeat, real_detect = store.heartbeat, worker.pipeline.scan_document_split
     monkeypatch.setattr(store, "heartbeat",
                         lambda lease: events.append("refresh") or real_heartbeat(lease))
-    monkeypatch.setattr(worker.pipeline, "scan_document",
+    monkeypatch.setattr(worker.pipeline, "scan_document_split",
                         lambda *a, **k: events.append("detect") or real_detect(*a, **k))
     worker.run_once()
     detects = [i for i, e in enumerate(events) if e == "detect"]

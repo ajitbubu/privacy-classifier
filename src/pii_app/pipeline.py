@@ -108,11 +108,22 @@ class Pipeline:
     ) -> list[StoredFinding]:
         """Run every detector over every segment. The single detection loop for
         uploads and scheduled runs. With a fingerprinter, each finding carries a
-        keyed hash of its value; the value itself is never returned."""
+        keyed hash of its value; the value itself is never returned. More than
+        MAX_FINDINGS_PER_DOCUMENT findings fails (finding_limit_exceeded)."""
+        return self._detect(document, fingerprinter, per_segment=False)
+
+    def _detect(
+        self,
+        document: Document,
+        fingerprinter: Fingerprinter | None,
+        *,
+        per_segment: bool,
+    ) -> list[StoredFinding]:
         findings: list[StoredFinding] = []
         seen: set[tuple] = set()
 
         for segment in document.segments:
+            in_segment = 0
             for detector in self.detectors:
                 for detection in detector.detect(segment):
                     if (
@@ -162,7 +173,8 @@ class Pipeline:
                         )
                     )
 
-                    if len(findings) > MAX_FINDINGS_PER_DOCUMENT:
+                    in_segment += 1
+                    if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
                         raise ScanError("finding_limit_exceeded")
 
         return findings
@@ -173,23 +185,12 @@ class Pipeline:
         fingerprinter: Fingerprinter | None = None,
     ) -> list[StoredFinding]:
         """scan_document for results that are stored, not returned in one
-        response (worker, scheduled runs, the re-scan of a redacted copy). A
-        document with more findings than MAX_FINDINGS_PER_DOCUMENT, such as a
-        CSV with a value in every short row, is scanned in halves by segment
-        instead of failing. Nothing is dropped: one segment over the limit
-        still fails explicitly."""
-        try:
-            return self.scan_document(document, fingerprinter)
-        except ScanError as exc:
-            if exc.code != "finding_limit_exceeded" or len(document.segments) < 2:
-                raise
-        middle = len(document.segments) // 2
-        return [
-            item
-            for part in (document.segments[:middle], document.segments[middle:])
-            for item in self.scan_document_split(
-                document.model_copy(update={"segments": part}), fingerprinter)
-        ]
+        response (worker, scheduled runs, the re-scan of a redacted copy). The
+        limit applies to each segment instead of the whole document, so a CSV
+        with a value in every short row is stored in full, and every detector
+        runs over each segment once. Nothing is dropped: one segment over the
+        limit still fails explicitly."""
+        return self._detect(document, fingerprinter, per_segment=True)
 
     def _result(self, document: Document, findings: list[Finding]) -> ScanResult:
         notes = [

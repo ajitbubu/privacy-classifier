@@ -236,11 +236,12 @@
   configured proxy address first.
 - [ ] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
   CONCURRENTLY and block writes to `findings` while they build: run it in a quiet window.
-- [ ] **Smaller items (P3).** Lookup only matches the current normalization version.
-  `scan_document_split` re-detects each half after the finding limit. The state-machines
+- [ ] **Smaller items (P3).** Lookup only matches the current normalization version. The state-machines
   review listed transitions with no test (paused-worker recovery, alert kinds when every
   finding is suppressed or delivery fails, sign-out of an expired session).
-  Done 2026-11-17: a GLiNER2 manifest without a model path fails with
+  Done 2026-11-17: `scan_document_split` applies the finding limit to each segment in one
+  pass, so a dense document is no longer detected again in halves (each segment goes through
+  the model once). A GLiNER2 manifest without a model path fails with
   `model_manifest_without_model_path` (was a TypeError); a linked folder in a model directory
   is refused (`model_directory_has_linked_folder`: its files were never checked); `serve`
   starts each change watch on its own, so one that fails is reported on stderr (job and

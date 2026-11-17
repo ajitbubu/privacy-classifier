@@ -508,10 +508,13 @@ def test_detector_failure_during_rescan_fails_the_file_not_the_worker(env, monke
     svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05)
     approve(svc, store, scan_id)
 
-    def failing_detector(*_args, **_kwargs):
-        raise ScanError("model_inference_failed")
+    class FailingDetector:
+        name = "model/failing"
 
-    monkeypatch.setattr(svc.pipeline, "scan_document", failing_detector)
+        def detect(self, segment):
+            raise ScanError("model_inference_failed")
+
+    svc.pipeline.detectors.append(FailingDetector())
     assert svc.run_once() is True  # must not raise
     file = svc.outputs(scan_id)["files"][0]
     assert (file["status"], file["reason_code"], file["output_key"]) == (

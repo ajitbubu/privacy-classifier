@@ -574,6 +574,18 @@ def test_document_over_the_finding_limit_is_scanned_in_parts_when_stored():
         (f"s{n}", i) for n in range(1, 5) for i in range(2000)}  # nothing dropped or doubled
 
 
+def test_a_document_over_the_finding_limit_is_detected_once_not_again_in_halves():
+    calls = []
+
+    def dense(seg):
+        calls.append(seg.id)
+        return [(seg.id, i, i + 1) for i in range(2000)]
+
+    found = Pipeline(model_detector=StubDetector(dense)).scan_document_split(_dense_document(4))
+    assert len(found) == 8000
+    assert sorted(calls) == ["s1", "s2", "s3", "s4"]  # each segment through the model once
+
+
 def test_one_segment_over_the_finding_limit_still_fails():
     pipeline = Pipeline(
         model_detector=StubDetector(lambda seg: [(seg.id, i, i + 1) for i in range(5001)]))
