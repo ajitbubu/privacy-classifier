@@ -1,5 +1,7 @@
 # Runs after install and before every upgrade, so the store schema is current
 # before the CronJob's next start. The store-url secret must exist first.
+# Deleted when it succeeds (Helm never removes hooks on uninstall); a failed one is
+# kept for its logs until the next install or upgrade replaces it.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -7,7 +9,7 @@ metadata:
   namespace: {{ .Values.namespace.name }}
   annotations:
     helm.sh/hook: post-install,pre-upgrade
-    helm.sh/hook-delete-policy: before-hook-creation
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 0
   template:

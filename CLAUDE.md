@@ -149,7 +149,8 @@ isolated child process).
 - Web: cd web && npm test | npm run build | npm run check:bundle | npm run e2e
 - Image: deploy/smoke.sh (builds it; checks non-root and a scan with no network)
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
-- Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s)
+- Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
+  deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... pytest tests/test_model_integration.py
 

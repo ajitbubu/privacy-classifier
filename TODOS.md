@@ -198,9 +198,12 @@
   (RECFM=V) or `bdw` (RECFM=VB). Each record must be exactly the copybook's length (short
   records are not padded); spanned records (VS/VBS), extended BDWs and malformed descriptors
   fail with `record_descriptor_invalid`. Not tested against a file from a real mainframe.
-- [ ] **Install the Helm chart on a cluster (P2).** CI lints it and checks it renders the
-  same objects as deploy/k8s; nobody has run `helm install` on a cluster yet
-  (deploy/k8s-check.sh covers the plain manifests).
+- [x] **Install the Helm chart on a cluster (P2).** Done 2026-11-17 on kind:
+  deploy/helm-check.sh (a CI job) installs it, runs one scan from its CronJob, upgrades and
+  uninstalls it. It found two things, fixed: a succeeded migrate hook Job stayed after
+  uninstall (now deleted on success), and the README offered `namespace.create: true` for
+  an install, which cannot work (the namespace and secret must exist first). Not checked:
+  a managed Kubernetes service, a failed migrate hook.
 
 ## From /review of PR #2, 2026-11-16 (deferred; the critical findings were fixed on the branch)
 
