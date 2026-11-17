@@ -44,7 +44,7 @@ from .keys import (
     load_api_roles,
     load_keyring,
 )
-from .lookup import lookup
+from .lookup import lookup, sources_awaiting_rescan
 from .pipeline import Pipeline
 from .preview import PreviewLimits, build_preview
 from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
@@ -941,7 +941,10 @@ def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_acto
     except ScanError:
         raise HTTPException(422, "unknown_data_type") from None
     store.record_lookup(actor, body.entity, len(matches))  # before the answer leaves
-    return {"entity": body.entity, "matches": matches}
+    # Sources whose findings of this type predate the current normalization rules
+    # and were not rescanned yet: no match there does not mean absent.
+    return {"entity": body.entity, "matches": matches,
+            "awaiting_rescan": sources_awaiting_rescan(store, body.entity)}
 
 
 @app.get("/v1/lookups", dependencies=[Depends(named_actor)])

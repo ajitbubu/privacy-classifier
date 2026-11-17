@@ -34,7 +34,7 @@ def client(monkeypatch, tmp_path):
 
 
 def seed(value, entity="IN_AADHAAR", locator="hr/staff.csv", source="share", kind="fs",
-         retired_key=None):
+         retired_key=None, normalization_version=None):
     """Store one finding of `value`, fingerprinted by the API's own key ring. With
     retired_key, as it was stored before that key was retired."""
     store = api.app.state.store
@@ -42,6 +42,8 @@ def seed(value, entity="IN_AADHAAR", locator="hr/staff.csv", source="share", kin
     if retired_key:
         fingerprint = fingerprint.model_copy(update={
             "key_id": retired_key, "digest": fingerprint.retired[retired_key], "retired": {}})
+    if normalization_version:  # as stored before the rules last changed
+        fingerprint = fingerprint.model_copy(update={"normalization_version": normalization_version})
     _, lease = start(store, store.ensure_source(source, kind))
     item = StoredFinding(
         segment_id="s1", start=0, end=5, entity=entity, detector="rules", id="x",
@@ -65,7 +67,7 @@ def test_two_spellings_of_one_identifier_find_the_same_finding(client):
     assert spaced.json() == {"entity": "IN_AADHAAR", "matches": [{
         "source": "share", "locator": "hr/staff.csv", "coverage": "full",
         "structural_path": "csv/aadhaar", "finding_id": finding_id, "status": "current",
-        "suppressed": False}]}
+        "suppressed": False}], "awaiting_rescan": []}
     assert AADHAAR not in spaced.text and AADHAAR.replace(" ", "") not in spaced.text
 
 
@@ -128,3 +130,35 @@ def test_every_lookup_is_recorded_without_the_value(client):
 
     newest = client.get("/v1/lookups?limit=1", headers=AUTH).json()["lookups"]
     assert len(newest) == 1
+
+
+# Decided 2026-11-17: a normalization change is handled by rescanning (the version is in
+# scan_config_hash), not by keeping old rules. Until a source's next run, its findings
+# under the old version cannot match, and the answer names that source.
+def test_findings_under_older_normalization_rules_are_named_until_rescanned(client):
+    seed(AADHAAR, source="old-share", normalization_version="0")
+    seed(AADHAAR, source="new-share")
+    body = find(client, AADHAAR).json()
+    assert [m["source"] for m in body["matches"]] == ["new-share"]
+    assert body["awaiting_rescan"] == ["old-share"]
+    assert find(client, AADHAAR, entity="EMAIL").json()["awaiting_rescan"] == []
+
+    seed(AADHAAR, source="old-share")  # its next run rescans the asset under the current rules
+    body = find(client, AADHAAR).json()
+    assert sorted(m["source"] for m in body["matches"]) == ["new-share", "old-share"]
+    assert body["awaiting_rescan"] == []
+
+
+def test_a_normalization_change_makes_the_next_run_rescan():
+    from pii_app import jobs
+    from pii_app.pipeline import Pipeline
+    from pii_app.settings import Settings
+
+    settings = Settings(provider="none", ocr=False)
+    before = jobs.scan_config_hash(Pipeline(), settings)
+    original = jobs.NORMALIZATION_VERSION
+    try:
+        jobs.NORMALIZATION_VERSION = original + "-next"
+        assert jobs.scan_config_hash(Pipeline(), settings) != before
+    finally:
+        jobs.NORMALIZATION_VERSION = original

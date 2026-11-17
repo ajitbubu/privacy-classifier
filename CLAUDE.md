@@ -98,7 +98,8 @@ isolated child process).
 - diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
 - lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
-  matched by its fingerprint; the value is never stored, logged or returned
+  matched by its fingerprint; the value is never stored, logged or returned; sources
+  not yet rescanned after a normalization change are named (awaiting_rescan)
 - discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
 - alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424

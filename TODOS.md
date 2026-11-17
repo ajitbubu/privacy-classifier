@@ -240,10 +240,11 @@
   configured proxy address first.
 - [ ] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
   CONCURRENTLY and block writes to `findings` while they build: run it in a quiet window.
-- [ ] **Smaller items (P3).** Lookup only matches the current normalization version (a
-  finding fingerprinted under an older version needs that version's rules, which are not
-  kept: keep versioned normalizers, or rescan after a bump; a decision, not built).
-  Done 2026-11-17: tests for the transitions the state-machines review listed (a scan left
+- [x] **Smaller items (P3).** Done 2026-11-17: lookup and normalization versions. Decided:
+  rescan, not versioned normalizers. A version change already makes each job's next run
+  rescan (the version is in scan_config_hash); until then /v1/lookup names the sources whose
+  current findings of that type are under an older version (`awaiting_rescan`), so no match
+  there is not read as absent. Also done 2026-11-17: tests for the transitions the state-machines review listed (a scan left
   pausing by a dead worker ends paused and resumes; an alert whose findings were all
   suppressed is closed, not sent; delivery failure is tracked per destination; signing out
   of an expired session is refused and signing in again works). `scan_document_split` applies the finding limit to each segment in one

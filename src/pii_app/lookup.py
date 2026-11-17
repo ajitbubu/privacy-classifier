@@ -9,6 +9,11 @@ findings, and so does a finding still stored under a retired key.
 The value is used in memory only: never stored, logged or returned. A match
 says the value was detected there by a past scan; no match does not show the
 value is absent (it may be in an asset that was not read, or not detected).
+
+Fingerprints include the normalization version. After NORMALIZATION_VERSION
+changes, each source's next run rescans its assets (the version is part of
+scan_config_hash); until then, sources_awaiting_rescan names the sources whose
+findings of this type cannot be compared, so "no match" is not read as "absent".
 """
 
 from .diff import finding_status
@@ -29,3 +34,9 @@ def lookup(store: Store, keyring: KeyRing, entity: str, value: str) -> list[dict
          "suppressed": row.suppressed_by is not None}
         for row in rows
     ]
+
+
+def sources_awaiting_rescan(store: Store, entity: str) -> list[str]:
+    from .normalize import NORMALIZATION_VERSION
+
+    return store.sources_awaiting_rescan(entity, NORMALIZATION_VERSION)
