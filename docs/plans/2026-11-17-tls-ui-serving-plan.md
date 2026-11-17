@@ -1,6 +1,7 @@
 # Plan: TLS and a production way to serve the UI
 
-Status: approved 2026-11-17 (decisions below); nothing is built yet.
+Status: approved 2026-11-17 (decisions below). S1 built 2026-11-17; the branch is not
+for deployment until S2 puts the browser checks on `/api`.
 Closes the CLAUDE.md production gap "TLS in front of the API and a production way to serve
 the UI".
 
@@ -32,7 +33,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 
 ## Proposed design
 
-1. **The API process serves the built UI (S-D2).** A small ASGI entry point
+1. **The API process serves the built UI (D2).** A small ASGI entry point
    (`pii_app.server:app`) mounts:
    - `/api/...` -> the API, prefix stripped, behind a Python port of proxyGuard (Host,
      Sec-Fetch-Site, Origin `https://<host>`, `X-PII-CSRF` on writes, drop `X-API-Key`
@@ -42,7 +43,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
    One origin, so no CORS; the browser never talks to anything else.
 2. **Allowed hosts are configured (`PII_UI_HOSTS`, required).** The Host and Origin checks
    use it instead of 127.0.0.1/localhost. Starting without it is an error, not a default.
-3. **TLS (S-D1).** Either uvicorn terminates it (`--ssl-certfile/--ssl-keyfile`), or a
+3. **TLS (D1).** Either uvicorn terminates it (`--ssl-certfile/--ssl-keyfile`), or a
    reverse proxy the customer runs does, with `--forwarded-allow-ips` set to that proxy and
    `PII_SESSION_COOKIE_SECURE=1`. Plain http is refused unless an explicit local flag is
    set, so a misconfigured install fails rather than sending cookies in clear.
@@ -50,7 +51,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
    (checked against the built bundle: no inline script), `frame-ancestors 'none'`,
    `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`; `Cache-Control:
    no-store` on `/api` and `/v1`.
-5. **`PII_UI_API_KEY` stays a Vite-only, single-user mode (S-D3).** The production entry
+5. **`PII_UI_API_KEY` stays a Vite-only, single-user mode (D3).** The production entry
    point refuses to start if it is set.
 6. **Image and compose.** A Node build stage writes `web/dist` into the image (no Node at
    runtime). compose.yaml gains `api` (the entry point above) and `worker` services next to
@@ -62,7 +63,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 
 | ID | Task | Verify |
 |---|---|---|
-| S1 | `pii_app.server` entry point: mounts, SPA fallback, `PII_UI_DIR`, `PII_UI_HOSTS` | pytest with a built-dist fixture |
+| S1 | `pii_app.server` entry point: mounts, SPA fallback, `PII_UI_DIR`, `PII_UI_HOSTS` (done 2026-11-17: tests/test_server.py; also refuses `PII_UI_API_KEY` (D3), hidden files and symbolic links; `/docs` and `/openapi.json` are not served) | pytest with a built-dist fixture |
 | S2 | Python guard, from a shared case table also used by proxyGuard.test.ts | the same cases pass in pytest and vitest |
 | S3 | TLS: uvicorn certificate options, http refused by default, Secure cookie, HSTS | pytest over a self-signed cert |
 | S4 | Security headers and CSP; bundle check that the build has no inline script | pytest; `npm run check:bundle` |
@@ -70,7 +71,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 | S6 | Playwright e2e against the production entry point over https (sign in, upload, redact) | CI e2e job |
 | S7 | README, runbook, CLAUDE.md; remove the production gap | review |
 
-Effort: about a day of Claude Code work, plus review. S1-S4 are independent of S-D1.
+Effort: about a day of Claude Code work, plus review. S1-S4 are independent of D1.
 
 ## Security implications
 
@@ -84,13 +85,13 @@ Effort: about a day of Claude Code work, plus review. S1-S4 are independent of S
 
 ## Decisions (2026-11-17)
 
-- **S-D1 TLS termination: a reverse proxy the customer runs.** They already manage
+- **D1 TLS termination: a reverse proxy the customer runs.** They already manage
   certificates there; the docs give nginx and Caddy examples. uvicorn's own TLS options
   stay supported for small installs. Not chosen: uvicorn only; shipping a Caddy container.
-- **S-D2 The API process serves the UI**, one origin, with the Python guard tested against
+- **D2 The API process serves the UI**, one origin, with the Python guard tested against
   the same cases as proxyGuard.ts. Not chosen: a separate static server whose config would
   copy the guard by hand.
-- **S-D3 `PII_UI_API_KEY` is refused by the production entry point.** It stays a
+- **D3 `PII_UI_API_KEY` is refused by the production entry point.** It stays a
   single-user mode of the Vite dev server.
-- **S-D4 Citation prefix `serve`** (`serve S3`, `serve S-D2`), registered in
+- **D4 Citation prefix `serve`** (`serve S3`, `serve D2`), registered in
   docs/specs/README.md when the first code cites this plan.
