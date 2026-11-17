@@ -477,6 +477,29 @@ def test_a_recovered_scan_still_honours_its_stop_flag(env):
     assert store.get_scan(scan_id)["state"] == "stopped"
 
 
+# State-machines review (TODOS "Smaller items"): a scan whose worker died while it
+# was pausing is recovered, ends paused at the first checkpoint, and resumes to the end.
+def test_a_scan_left_pausing_by_a_dead_worker_ends_paused_and_resumes(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    _scan, dead = store.claim_next_scan({}, 60_000)  # this worker then dies
+    store.set_file_stage(dead, store.list_scan_files(scan_id)[0]["id"], "extracting")
+    assert store.request_control(scan_id, "pause") == "pausing"
+    time.sleep(0.01)
+    claimed = store.claim_next_scan({}, 0)
+    assert claimed is not None and claimed[0]["id"] == scan_id
+    make_worker(store, storage)._process(*claimed)
+    assert store.get_scan(scan_id)["state"] == "paused"
+    assert all(not store.list_occurrences(f["id"]) for f in store.list_scan_files(scan_id))
+
+    assert store.request_control(scan_id, "resume") == "queued"
+    assert make_worker(store, storage).run_once() is True
+    assert store.get_scan(scan_id)["state"] == "completed"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "done"]
+
+
 # Regression: with the worker's catch-all and running-scan recovery, a scan whose
 # processing raised the same error every time was re-claimed every ~2 min forever,
 # never finishing, so Delete and retention kept refusing it. Found by the

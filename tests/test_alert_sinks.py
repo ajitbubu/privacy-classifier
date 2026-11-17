@@ -409,3 +409,20 @@ def test_destination_keys_are_stable_hashes_without_urls_or_addresses():
     assert mail.key == EmailSink("smtp.example.com", 587, "s@example.com", ["soc@example.com"]).key
     assert mail.key != EmailSink("smtp.example.com", 587, "s@example.com", ["it@example.com"]).key
     assert SyslogSink("h", transport="udp").key != SyslogSink("h", transport="tcp").key
+
+
+# State-machines review (TODOS "Smaller items"): an alert whose findings were all
+# suppressed before delivery is closed as "suppressed" and reaches no destination.
+def test_an_alert_whose_findings_were_all_suppressed_is_closed_not_sent(tmp_path):
+    import sqlalchemy as sa
+
+    store, source_id = _pending_alert(tmp_path)
+    with store.engine.connect() as conn:
+        ids = conn.execute(sa.select(store_mod.findings.c.id)).scalars().all()
+    assert ids
+    for finding_id in ids:
+        store.suppress_finding(finding_id, "test value", "asha")
+    sink = _Fake(True)
+    assert drain(store, source_id, "share", [sink], 0) == {"sent": 0, "failed": 0}
+    assert sink.seen == [] and store.event_counts() == {"suppressed": 1}
+    store.close()

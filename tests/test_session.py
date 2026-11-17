@@ -258,3 +258,19 @@ def test_guessing_spread_over_many_clients_still_hits_a_ceiling(client, monkeypa
         one = TestClient(api.app, client=(f"10.0.{n // 250}.{n % 250}", 50000))
         one.post("/v1/session", json={"api_key": "x" * 40}, headers=CSRF)
     assert client.post("/v1/session", json={"api_key": KEY}, headers=CSRF).status_code == 429
+
+
+# State-machines review (TODOS "Smaller items"): signing out of a session that has
+# already expired is refused as unauthenticated (the UI treats it as signed out),
+# and signing in again works.
+def test_signing_out_of_an_expired_session_is_refused_and_sign_in_still_works(client):
+    csrf = sign_in(client).json()["csrf"]
+    store = api.app.state.store
+    real = store.clock
+    store.clock = lambda: real() + api.SESSION_TTL_MS + 1
+    try:
+        assert client.delete("/v1/session", headers=writes(client, csrf)).status_code == 401
+    finally:
+        store.clock = real
+    sign_in(client)
+    assert client.get("/v1/session").status_code == 200
