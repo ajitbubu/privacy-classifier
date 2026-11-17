@@ -234,10 +234,13 @@
   missed stays (unverified) and keeps the table's tier, but `asset_entities` reads only the
   latest read, so an entity-based retention rule can stop matching while the tier stays
   Restricted. Decide one rule for both.
-- [ ] **Sign-in limits behind a proxy (P3).** Wrong keys are counted per client address, but
-  behind the Vite proxy or a TLS terminator every caller has the proxy's address, so the
-  10-a-minute limit acts for everyone, as before. Trusting X-Forwarded-For needs a
-  configured proxy address first.
+- [x] **Sign-in limits behind a proxy (P3).** Done 2026-11-17: the client address comes
+  from uvicorn's proxy-header handling, which trusts X-Forwarded-For only from
+  `--forwarded-allow-ips` (default 127.0.0.1) and takes the rightmost address a trusted proxy
+  did not add. Behind a TLS terminator, set it to that proxy (README "Sign-in"). The local
+  Vite proxy now drops the X-Forwarded-* values a browser sent and names the address that
+  connected: before, uvicorn trusted it as 127.0.0.1, so a caller could pick a new address
+  for every guess (the 100-a-minute ceiling still held).
 - [ ] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
   CONCURRENTLY and block writes to `findings` while they build: run it in a quiet window.
 - [x] **Smaller items (P3).** Done 2026-11-17: lookup and normalization versions. Decided:

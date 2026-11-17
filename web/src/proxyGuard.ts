@@ -61,3 +61,21 @@ export function apiPath(url: string): "api" | "refuse" | null {
 export function allowedHostsFor(port: number): string[] {
   return [`127.0.0.1:${port}`, `localhost:${port}`];
 }
+
+/** The X-Forwarded-* headers that could name a client or scheme. */
+const FORWARDING_HEADERS = ["forwarded", "x-forwarded-for", "x-forwarded-host",
+  "x-forwarded-port", "x-forwarded-proto"];
+
+interface OutgoingRequest {
+  setHeader(name: string, value: string): unknown;
+  removeHeader(name: string): unknown;
+}
+
+/** uvicorn trusts X-Forwarded-For from 127.0.0.1, which is this proxy, and the
+ * API counts wrong sign-in keys per client address. So the values the browser
+ * sent are dropped and the proxy names the address that actually connected:
+ * otherwise a caller could pick a new "address" for every guess. */
+export function forwardFor(proxyReq: OutgoingRequest, remoteAddress: string | undefined): void {
+  for (const name of FORWARDING_HEADERS) proxyReq.removeHeader(name);
+  if (remoteAddress) proxyReq.setHeader("X-Forwarded-For", remoteAddress);
+}
