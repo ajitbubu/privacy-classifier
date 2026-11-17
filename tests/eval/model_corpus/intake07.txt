@@ -1,0 +1,9 @@
+Patient intake form 7
+Name: Priya Moss
+Date of birth: 1 October 1971
+Address: 67 Hill Crescent, Pune 411063
+Email: priya.moss68@example.com
+Phone: 555-260-4280
+Account number: AC-75664969
+Next appointment: May 2, 2026
+Referred by the City General Hospital outpatient desk.

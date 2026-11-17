@@ -1,0 +1,6 @@
+[support chat 2]
+agent: hi, can I get your full name and date of birth?
+customer: sure, it's Lena Lindqvist, born 1952-12-19
+agent: thanks. and the address on file?
+customer: 43 Lake View Road, Springfield, IL 62757
+agent: got it. I'll text 555-630-8113 when the transfer from account AC-70949335 clears.

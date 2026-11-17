@@ -706,6 +706,11 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: Stale diagram audit
   - Files: CLAUDE.md
   - Verify: module list matches src/pii_app/
+- [x] **T21 (P1, human: ~1d / CC: ~30min)** — tests — Model evaluation harness: compare openai/privacy-filter and GLiNER2 (added 2026-11-17, user request; done 2026-11-17: harness and tests; no model has been run through it yet)
+  - Surfaced by: the production gap "a release gate with the model loaded" and G0's "model-backed numbers". The rules corpus (T7) has no names, addresses, dates or account numbers, so it cannot measure a model.
+  - Files: tests/eval/build_corpus.py (a second synthetic corpus: tests/eval/model_corpus/ and model_gold.json), tests/eval/evaluate.py (`--provider`), tests/test_model_eval.py
+  - Scoring: only the model's own findings count, not the rules'. Entities are compared in classes because the models name the same thing differently (OPF's PRIVATE_DATE and GLiNER2's DATE_OF_BIRTH are both DATE; ACCOUNT_IDENTIFIER and BANK_ACCOUNT are both ACCOUNT). Exact: the normalized value equals a gold value. Overlap: one contains the other (a boundary difference). Results go to tests/eval/model-results/<provider>.json with the model reference; nothing is recorded until someone with the checkpoints runs it.
+  - Verify: `PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... python tests/eval/evaluate.py --provider --write`, the same with gliner2, then compare the two files.
 _No new tasks from Section 10 (trajectory notes only)._
 
 ## Reality check
@@ -1115,6 +1120,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | Wave 4 packaging | T16, T17 | complete 2026-11-15 |
 | P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
 | Docs | T20 | complete 2026-11-14 |
+| Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |
 
 ### Gate G0 — open (recorded 2026-11-17)

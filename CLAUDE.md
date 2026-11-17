@@ -121,6 +121,7 @@ isolated child process).
 - web/: React 19 + Vite UI (pages: Upload, Configure, ScanProgress,
   ScanResults, RedactionStyle, RedactionPreview); vitest + Playwright e2e
 - tests/eval/, tests/golden/: evaluation corpus/baseline and extraction fixtures;
+  tests/eval/model_corpus/: names, addresses, dates, accounts, for comparing the models;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
 - Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
@@ -153,6 +154,8 @@ isolated child process).
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... pytest tests/test_model_integration.py
+- Model accuracy (same env; gliner2 too): python tests/eval/evaluate.py --provider [--write]
+  (--write records tests/eval/model-results/<provider>.json)
 
 ## Model policy
 - Default provider: openai/privacy-filter (Apache 2.0, self-hosted, no OpenAI API).
@@ -198,7 +201,8 @@ isolated child process).
 - TLS in front of the API and a production way to serve the UI (in-app API keys,
   browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
 - A release gate with the model loaded (the rules-only baseline in tests/eval runs in
-  CI on every push; nothing measures the model, which CI does not have)
+  CI on every push; the model harness exists (evaluate.py --provider) but no model
+  result has been recorded, and CI has no model)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph);

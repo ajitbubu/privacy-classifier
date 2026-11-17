@@ -1,0 +1,6 @@
+[support chat 0]
+agent: hi, can I get your full name and date of birth?
+customer: sure, it's Kavya Khan, born 22 June 1991
+agent: thanks. and the address on file?
+customer: 134 Hill Crescent, Pune 411019
+agent: got it. I'll text 555-895-9817 when the transfer from account AC-98969946 clears.

@@ -159,6 +159,100 @@ def main():
     (HERE / "gold.json").write_text(json.dumps(gold, indent=1, sort_keys=True) + "\n")
     print(f"{len(gold)} documents, {sum(len(v) for v in gold.values())} gold values")
 
+    # gap T21: the model corpus has its own seed, so the rules corpus above is unchanged.
+    model_corpus = HERE / "model_corpus"
+    model_corpus.mkdir(exist_ok=True)
+    for old in model_corpus.iterdir():
+        old.unlink()
+    model_gold = {}
+    for name, body, items in model_docs():
+        (model_corpus / name).write_text(body, encoding="utf-8")
+        model_gold[name] = sorted(items)
+    (HERE / "model_gold.json").write_text(json.dumps(model_gold, indent=1, sort_keys=True) + "\n")
+    print(f"{len(model_gold)} model documents, "
+          f"{sum(len(v) for v in model_gold.values())} gold values")
+
+
+# --- Model corpus (gap T21) ------------------------------------------------------------
+# What the rules cannot find and the models are for: names, free-form addresses, dates and
+# account numbers, in forms, letters and chat. Organisation names (Northwind Savings, City
+# General Hospital) are deliberately absent from gold: a PERSON finding on them is a false
+# positive. Every value is generated.
+
+MODEL_FIRST = ["Asha", "Ravi", "Meera", "Arjun", "Kavya", "Sam", "Lena", "Omar", "Priya", "Tom",
+               "Chen", "Fatima", "Diego", "Ingrid", "Kwame", "Yuki"]
+MODEL_LAST = ["Rao", "Iyer", "Shah", "Khan", "Das", "Lee", "Moss", "Park", "Nair", "Bell",
+              "Okafor", "Lindqvist", "Moreno", "Tanaka", "Haddad", "Novak"]
+MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
+          "September", "October", "November", "December"]
+STREETS = ["Lake View Road", "Elm Street", "Station Road", "Park Avenue", "Church Lane",
+           "Mill Street", "Hill Crescent", "Orchard Way"]
+
+
+def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """(file name, text, gold items) for the model corpus; deterministic for a seed."""
+    r = random.Random(seed)
+
+    def person() -> str:
+        return f"{r.choice(MODEL_FIRST)} {r.choice(MODEL_LAST)}"
+
+    def address() -> str:
+        number, street = r.randint(2, 240), r.choice(STREETS)
+        return r.choice([
+            f"{number} {street}, Pune 4110{r.randint(10, 99)}",
+            f"{number} {street}, Springfield, IL 627{r.randint(10, 99)}",
+            f"{number} {street}, Leeds LS{r.randint(1, 9)} {r.randint(1, 9)}AP",
+        ])
+
+    def day(year_from: int, year_to: int) -> str:
+        year, month, dom = r.randint(year_from, year_to), r.randint(1, 12), r.randint(1, 28)
+        return r.choice([f"{dom} {MONTHS[month - 1]} {year}", f"{year}-{month:02d}-{dom:02d}",
+                         f"{MONTHS[month - 1]} {dom}, {year}"])
+
+    def account() -> str:
+        return r.choice([f"{r.randint(10**11, 10**12 - 1)}", f"AC-{r.randint(10**7, 10**8 - 1)}"])
+
+    def mail(name: str) -> str:
+        first, last = name.lower().split()
+        return f"{first}.{last}{r.randint(1, 99)}@example.com"
+
+    def phone() -> str:
+        return f"555-{r.randint(100, 999)}-{r.randint(1000, 9999)}"
+
+    docs = []
+    for index in range(10):
+        name, dob, home, acct = person(), day(1950, 2005), address(), account()
+        email_, phone_, appt = mail(name), phone(), day(2025, 2026)
+        body = (f"Patient intake form {index}\nName: {name}\nDate of birth: {dob}\n"
+                f"Address: {home}\nEmail: {email_}\nPhone: {phone_}\n"
+                f"Account number: {acct}\nNext appointment: {appt}\n"
+                f"Referred by the City General Hospital outpatient desk.\n")
+        docs.append((f"intake{index:02d}.txt", body, [
+            ("PERSON", name), ("DATE_OF_BIRTH", dob), ("ADDRESS", home), ("EMAIL", email_),
+            ("PHONE", phone_), ("ACCOUNT_IDENTIFIER", acct), ("PRIVATE_DATE", appt)]))
+    for index in range(10):
+        name, agent, home, acct = person(), person(), address(), account()
+        email_, called = mail(name), day(2025, 2026)
+        if agent == name:
+            agent = f"{MODEL_FIRST[index]} {MODEL_LAST[-1 - index]}"
+        body = (f"Dear {name},\n\nThank you for calling us on {called}. We have updated the "
+                f"account {acct} and will send the new card to {home}. If anything looks wrong, "
+                f"reply to {email_} or ask {agent} on our support team.\n\n"
+                f"Regards,\nNorthwind Savings\n")
+        docs.append((f"letter{index:02d}.txt", body, [
+            ("PERSON", name), ("PERSON", agent), ("PRIVATE_DATE", called), ("ACCOUNT_IDENTIFIER", acct),
+            ("ADDRESS", home), ("EMAIL", email_)]))
+    for index in range(10):
+        name, dob, home, phone_, acct = person(), day(1950, 2005), address(), phone(), account()
+        body = (f"[support chat {index}]\nagent: hi, can I get your full name and date of birth?\n"
+                f"customer: sure, it's {name}, born {dob}\nagent: thanks. and the address on file?\n"
+                f"customer: {home}\nagent: got it. I'll text {phone_} when the transfer from "
+                f"account {acct} clears.\n")
+        docs.append((f"chat{index:02d}.txt", body, [
+            ("PERSON", name), ("DATE_OF_BIRTH", dob), ("ADDRESS", home), ("PHONE", phone_),
+            ("ACCOUNT_IDENTIFIER", acct)]))
+    return docs
+
 
 if __name__ == "__main__":
     main()

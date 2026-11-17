@@ -1,0 +1,9 @@
+Patient intake form 8
+Name: Fatima Khan
+Date of birth: 1961-05-26
+Address: 71 Mill Street, Pune 411037
+Email: fatima.khan8@example.com
+Phone: 555-145-3254
+Account number: AC-79529381
+Next appointment: 19 July 2025
+Referred by the City General Hospital outpatient desk.

@@ -1,0 +1,9 @@
+Patient intake form 2
+Name: Sam Bell
+Date of birth: February 3, 1971
+Address: 211 Station Road, Springfield, IL 62791
+Email: sam.bell51@example.com
+Phone: 555-715-9394
+Account number: 522997013761
+Next appointment: 2026-08-07
+Referred by the City General Hospital outpatient desk.
