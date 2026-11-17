@@ -11,7 +11,9 @@ TLS ends at a reverse proxy in front (serve D1). Paths:
                    the app's own pages and gets index.html
 
 Every request must name one of PII_UI_HOSTS in its Host header (DNS rebinding).
-PII_UI_API_KEY is refused: adding one person's key for everyone who can reach the
+/api requests also pass the browser checks of the Vite proxy (check_ui_request, serve
+S2; web/src/proxyGuard.ts), and any X-API-Key they carry is dropped: a browser is
+known by its session cookie. PII_UI_API_KEY is refused: adding one person's key for everyone who can reach the
 server is a single-user mode of the Vite dev server only (serve D3).
 """
 
@@ -28,6 +30,42 @@ class ServerConfigError(ValueError):
 
 
 API_PREFIX = "/api"
+SAFE_METHODS = frozenset({"GET", "HEAD"})
+CSRF_HEADER = "x-pii-csrf"
+
+
+def api_path(path: str) -> str | None:
+    """"api" for a path the API serves to the browser, "refuse" for one that only
+    looks like it ("/api", "/apiv1"), None for the UI's files. As apiPath in
+    proxyGuard.ts (serve S2)."""
+    if not path.startswith(API_PREFIX):
+        return None
+    return "api" if path.startswith(API_PREFIX + "/") else "refuse"
+
+
+def check_ui_request(method: str, headers: dict[str, str], hosts, scheme: str) -> str | None:
+    """A fixed error code, or None when a browser request to /api may proceed. As
+    checkUiRequest in proxyGuard.ts, with the scheme of this server (serve S2):
+    - Host must be ours (DNS rebinding);
+    - Sec-Fetch-Site "cross-site" is refused;
+    - an Origin, when sent, must be ours;
+    - writes (anything but GET/HEAD) need our Origin and X-PII-CSRF: 1, which a
+      cross-site page cannot send without a preflight nobody answers."""
+    host = headers.get("host")
+    if not host or host not in hosts:
+        return "host_not_allowed"
+    if headers.get("sec-fetch-site") == "cross-site":
+        return "cross_site_request"
+    origin = headers.get("origin")
+    if origin is not None and origin not in {f"{scheme}://{h}" for h in hosts}:
+        return "origin_not_allowed"
+    if method.upper() in SAFE_METHODS:
+        return None
+    if origin is None:
+        return "origin_required"
+    if headers.get(CSRF_HEADER) != "1":
+        return "csrf_header_required"
+    return None
 
 
 def ui_root(value: str | None) -> Path:
@@ -56,33 +94,43 @@ def create_app():
     return Server(api, ui_root(os.getenv("PII_UI_DIR")), ui_hosts(os.getenv("PII_UI_HOSTS")))
 
 
-def _host(scope) -> str | None:
+def _headers(scope) -> dict[str, str]:
+    """Each header's first value, as the Vite guard reads them; the host lower-cased."""
+    found: dict[str, str] = {}
     for name, value in scope.get("headers", ()):
-        if name == b"host":
-            return value.decode("latin-1").lower()
-    return None
+        found.setdefault(name.decode("latin-1").lower(), value.decode("latin-1"))
+    if "host" in found:
+        found["host"] = found["host"].lower()
+    return found
 
 
 class Server:
     """ASGI app: routes each request to the API or to a file of the built UI."""
 
-    def __init__(self, api, root: Path, hosts: frozenset[str]):
-        self.api, self.root, self.hosts = api, root, hosts
+    def __init__(self, api, root: Path, hosts: frozenset[str], scheme: str = "https"):
+        self.api, self.root, self.hosts, self.scheme = api, root, hosts, scheme
 
     async def __call__(self, scope, receive, send):
         if scope["type"] == "lifespan":  # the API's startup and shutdown
             return await self.api(scope, receive, send)
         if scope["type"] != "http":
             return await send({"type": "websocket.close", "code": 1008})
-        if _host(scope) not in self.hosts:
+        headers = _headers(scope)
+        if headers.get("host") not in self.hosts:
             return await _refuse(scope, receive, send, 403, "host_not_allowed")
         path = scope["path"]
-        if path.startswith(API_PREFIX + "/"):
+        kind = api_path(path)
+        if kind == "api":
+            error = check_ui_request(scope["method"], headers, self.hosts, self.scheme)
+            if error is not None:
+                return await _refuse(scope, receive, send, 403, error)
             raw = scope.get("raw_path") or path.encode()
-            inner = dict(scope, path=path[len(API_PREFIX):],
-                         raw_path=raw[len(API_PREFIX):] if raw.startswith(b"/api/") else raw)
+            inner = dict(
+                scope, path=path[len(API_PREFIX):],
+                raw_path=raw[len(API_PREFIX):] if raw.startswith(b"/api/") else raw,
+                headers=[(n, v) for n, v in scope["headers"] if n.lower() != b"x-api-key"])
             return await self.api(inner, receive, send)
-        if path.startswith(API_PREFIX):  # "/api", "/apiv1": never the API, never a page
+        if kind == "refuse":  # "/api", "/apiv1": never the API, never a page
             return await _refuse(scope, receive, send, 404, "not_found")
         if path == "/health" or path.startswith("/v1/"):
             return await self.api(scope, receive, send)

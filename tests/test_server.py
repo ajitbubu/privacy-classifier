@@ -1,14 +1,41 @@
 """The production entry point (serve S1, D2, D3): the API and the built UI on one origin.
 Invented values only."""
 
+import json
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 from test_session import CSRF, KEY, make_client
 
 import pii_app.api as api
-from pii_app.server import Server, ServerConfigError, create_app, ui_hosts, ui_root
+from pii_app.server import (
+    Server,
+    ServerConfigError,
+    api_path,
+    check_ui_request,
+    create_app,
+    ui_hosts,
+    ui_root,
+)
 
 HOSTS = frozenset({"testserver", "scan.example.com:8443"})
+ORIGIN = {"Origin": "https://testserver"}
+CASES = json.loads((Path(__file__).resolve().parents[1] / "web" / "src"
+                    / "proxyGuard.cases.json").read_text())
+
+
+@pytest.mark.parametrize("case", CASES["requests"], ids=lambda c: c["name"])
+def test_the_browser_checks_match_the_vite_proxy(case):
+    """serve S2: the cases proxyGuard.test.ts runs against the Vite proxy's guard."""
+    hosts = frozenset(CASES["hosts"])
+    assert check_ui_request(case["method"], case["headers"], hosts, CASES["scheme"]) == case["expect"]
+
+
+@pytest.mark.parametrize("case", CASES["paths"], ids=lambda c: c["path"])
+def test_api_paths_match_the_vite_proxy(case):
+    """serve S2: which paths are the API, as apiPath in proxyGuard.ts."""
+    assert api_path(case["path"]) == case["expect"]
 
 
 @pytest.fixture
@@ -94,7 +121,7 @@ def test_signing_in_through_the_ui_path_runs_the_api_with_its_startup(monkeypatc
     with make_client(monkeypatch, tmp_path):  # sets the environment, migrates the store
         pass
     with TestClient(Server(api.app, dist.resolve(), HOSTS)) as client:
-        signed = client.post("/api/v1/session", json={"api_key": KEY}, headers=CSRF)
+        signed = client.post("/api/v1/session", json={"api_key": KEY}, headers={**CSRF, **ORIGIN})
         assert signed.status_code == 200, signed.text
         assert client.get("/api/v1/session").json()["actor"] == "asha"
         assert client.get("/v1/session").json()["actor"] == "asha"
@@ -131,3 +158,26 @@ def test_the_single_user_key_mode_is_refused(monkeypatch, dist):
     monkeypatch.setenv("PII_UI_API_KEY", "u" * 40)
     with pytest.raises(ServerConfigError, match="ui_api_key_not_allowed"):
         create_app()
+
+
+def test_browser_writes_to_the_api_need_our_https_origin_and_header(ui):
+    """serve S2: the checks run on /api in front of the API, with this server's scheme."""
+    body = {"api_key": KEY}
+    assert ui.post("/api/v1/session", json=body, headers=CSRF).json() == {"detail": "origin_required"}
+    for origin in ("http://testserver", "https://evil.example", "null"):
+        refused = ui.post("/api/v1/session", json=body, headers={**CSRF, "Origin": origin})
+        assert refused.json() == {"detail": "origin_not_allowed"}, origin
+    assert ui.post("/api/v1/session", json=body, headers=ORIGIN).json() == {
+        "detail": "csrf_header_required"}
+    cross = ui.get("/api/health", headers={"Sec-Fetch-Site": "cross-site"})
+    assert cross.status_code == 403 and cross.json() == {"detail": "cross_site_request"}
+
+
+def test_a_browser_cannot_use_an_api_key_through_the_ui_path(monkeypatch, tmp_path, dist):
+    """serve S2: on /api a browser is known by its session; X-API-Key is dropped, as the
+    Vite proxy drops it. API-key clients use /v1."""
+    with make_client(monkeypatch, tmp_path):
+        pass
+    with TestClient(Server(api.app, dist.resolve(), HOSTS)) as client:
+        assert client.get("/api/v1/catalog", headers={"X-API-Key": KEY}).status_code == 401
+        assert client.get("/v1/catalog", headers={"X-API-Key": KEY}).status_code == 200

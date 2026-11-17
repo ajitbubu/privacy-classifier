@@ -1,7 +1,7 @@
 # Plan: TLS and a production way to serve the UI
 
-Status: approved 2026-11-17 (decisions below). S1 built 2026-11-17; the branch is not
-for deployment until S2 puts the browser checks on `/api`.
+Status: approved 2026-11-17 (decisions below). S1 and S2 built 2026-11-17. Not for
+deployment before S3 (http refused, Secure cookie, HSTS) and S4 (headers).
 Closes the CLAUDE.md production gap "TLS in front of the API and a production way to serve
 the UI".
 
@@ -64,7 +64,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 | ID | Task | Verify |
 |---|---|---|
 | S1 | `pii_app.server` entry point: mounts, SPA fallback, `PII_UI_DIR`, `PII_UI_HOSTS` (done 2026-11-17: tests/test_server.py; also refuses `PII_UI_API_KEY` (D3), hidden files and symbolic links; `/docs` and `/openapi.json` are not served) | pytest with a built-dist fixture |
-| S2 | Python guard, from a shared case table also used by proxyGuard.test.ts | the same cases pass in pytest and vitest |
+| S2 | Python guard, from a shared case table also used by proxyGuard.test.ts (done 2026-11-17: web/src/proxyGuard.cases.json, 20 requests and 9 paths; X-API-Key dropped on `/api`) | the same cases pass in pytest and vitest |
 | S3 | TLS: uvicorn certificate options, http refused by default, Secure cookie, HSTS | pytest over a self-signed cert |
 | S4 | Security headers and CSP; bundle check that the build has no inline script | pytest; `npm run check:bundle` |
 | S5 | Dockerfile Node build stage; compose `api` + `worker`; deploy/smoke.sh signs in over https | CI image job |
