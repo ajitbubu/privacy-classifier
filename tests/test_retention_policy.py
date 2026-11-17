@@ -195,3 +195,61 @@ def test_bad_rules_file_is_refused_when_the_job_is_loaded(tmp_path):
     with pytest.raises(JobConfigError) as error:
         load_job(str(job_file))
     assert error.value.code == "retention_rules_invalid"
+
+
+# --- sampled tables (TODOS "Sampled tables: retention sees only the latest sample";
+# decided 2026-11-17: a sample proves no absence, for retention as for the tier) -------
+
+
+def test_a_column_rule_on_a_sample_with_no_old_rows_is_not_verified():
+    from pii_app.retention_policy import Rule, evaluate
+
+    rule = [Rule(name="rows-30d", keep_days=30, clock="column:created_at")]
+    sample = {"retention_rows": {"rows-30d": {"rows_over": 0, "rows_dated": 5}}}
+    assert evaluate(rule, sample, set(), 0, complete=False)[0]["status"] == "not_verified"
+    assert evaluate(rule, sample, set(), 0, complete=True)[0]["status"] == "within"
+    old = {"retention_rows": {"rows-30d": {"rows_over": 1, "rows_dated": 5}}}
+    assert evaluate(rule, old, set(), 0, complete=False)[0]["status"] == "exceeds"
+
+
+def test_a_value_a_sample_missed_keeps_its_rule_until_a_full_read(env):
+    rules = env["tmp"] / "mail-rules.yaml"
+    rules.write_text("version: 1\nrules:\n  - name: mail-rows-30d\n    keep_days: 30\n"
+                     "    clock: column:created_at\n    entities: [EMAIL]\n")
+    db = env["tmp"] / "source.db"
+    engine = sa.create_engine(f"sqlite:///{db}")
+    stamp = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(env["now"][0] / 1000 - 86_400))
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE contacts (id INTEGER PRIMARY KEY, note TEXT, created_at DATETIME)"))
+        for i in range(3):
+            conn.execute(sa.text("INSERT INTO contacts VALUES (:i, :n, :c)"),
+                         {"i": i, "n": f"write to u{i}@example.com", "c": stamp})
+    secret = env["tmp"] / "db.url"
+    secret.write_text(f"sqlite:///{db}")
+
+    def job(mode):
+        return Job.model_validate({"version": 1, "name": "crm", "retention_rules_ref": str(rules),
+                                   "source": {"kind": "sql", "url_secret": str(secret),
+                                              "mode": mode, "sample_rows": 2}})
+
+    env["kind"] = "sql"
+    source_id = env["store"].ensure_source("crm", "sql")
+
+    def tier():
+        return next(a for a in env["store"].assets_for_source(source_id)
+                    if a.locator == "contacts").tier
+
+    run(env, job("sampled"))
+    first = asset_retention(env, "crm", "contacts")["mail-rows-30d"]
+    assert first["status"] == "not_verified"  # 2 of 3 rows read, none old
+    held_tier = tier()
+
+    with engine.begin() as conn:  # the next sample sees no email at all
+        conn.execute(sa.text("UPDATE contacts SET note = 'nothing personal'"))
+    run(env, job("sampled"))
+    assert "mail-rows-30d" in asset_retention(env, "crm", "contacts")  # as the tier:
+    assert tier() == held_tier                                          # still held
+
+    run(env, job("full"))  # a complete read shows the emails are gone
+    assert "mail-rows-30d" not in asset_retention(env, "crm", "contacts")
+    engine.dispose()

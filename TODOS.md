@@ -230,10 +230,11 @@
   with `extracted_text_limit`. Codecs: null, deflate, bzip2, xz. snappy, zstandard and lz4
   are refused with `avro_codec_not_supported` (no bounded decompressor in the standard library;
   the image has none of their libraries anyway).
-- [ ] **Sampled tables: retention sees only the latest sample (P3).** A finding a sample
-  missed stays (unverified) and keeps the table's tier, but `asset_entities` reads only the
-  latest read, so an entity-based retention rule can stop matching while the tier stays
-  Restricted. Decide one rule for both.
+- [x] **Sampled tables: retention sees only the latest sample (P3).** Done 2026-11-17, one
+  rule for both: a sample proves no absence. On a partial read, a rule's `entities` also
+  match what earlier reads found (asset metadata `retention_entities`), as the tier keeps
+  them; a complete read resets them. A column-clock rule on a partial read with no old row
+  in the sample is `not_verified`, not `within` (old rows in a sample still mean `exceeds`).
 - [x] **Sign-in limits behind a proxy (P3).** Done 2026-11-17: the client address comes
   from uvicorn's proxy-header handling, which trusts X-Forwarded-For only from
   `--forwarded-allow-ips` (default 127.0.0.1) and takes the rightmost address a trusted proxy

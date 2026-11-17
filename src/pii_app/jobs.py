@@ -581,13 +581,24 @@ def _schema_drift(previous, metadata: dict) -> dict | None:
     return drift if any(drift.values()) else None
 
 
-def _with_retention(metadata: dict, rules, entities: set[str], now_ms: int) -> dict:
-    """Plan A5/O3: the asset's retention results for this run's date."""
+def _with_retention(metadata: dict, rules, entities: set[str], now_ms: int,
+                    complete: bool = True) -> dict:
+    """Plan A5/O3: the asset's retention results for this run's date. The
+    entities the rules matched are kept (retention_entities) for the next
+    partial read, which adds to them instead of replacing them."""
     if not rules:
         return metadata
     from .retention_policy import evaluate
 
-    return {**metadata, "retention": evaluate(rules, metadata, entities, now_ms)}
+    return {**metadata, "retention_entities": sorted(entities),
+            "retention": evaluate(rules, metadata, entities, now_ms, complete)}
+
+
+def _held_entities(store, previous) -> set[str]:
+    """The entities retention matched at the asset's last read: what a sample
+    adds to, and what an unchanged or failed read keeps."""
+    kept = previous.asset_metadata.get("retention_entities")
+    return set(kept) if kept is not None else store.asset_entities(previous.id)
 
 
 def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
@@ -604,7 +615,8 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
 
     resample = getattr(connector, "resample", False)  # databases change in place (O1)
     if unchanged and not full_rescan and not holds_child_age and not resample:
-        metadata = _with_retention(ref.metadata, rules, store.asset_entities(previous.id), now_ms)
+        metadata = _with_retention(ref.metadata, rules, _held_entities(store, previous), now_ms,
+                                   complete_read(previous.coverage))
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
             coverage=previous.coverage, tier=previous.tier, metadata=metadata,
@@ -639,7 +651,8 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
                 # "key": a raw S3 object key stored before 2026-11-16; never kept.
                 {**{k: v for k, v in previous.asset_metadata.items() if k != "key"},
                  **ref.metadata} if previous is not None else ref.metadata, rules,
-                store.asset_entities(previous.id) if previous is not None else set(), now_ms),
+                _held_entities(store, previous) if previous is not None else set(), now_ms,
+                previous is None or complete_read(previous.coverage)),
         ), None)
         log.info("asset failed", extra={"code": code})
         return {"result": "failed", "failure": code}
@@ -663,7 +676,11 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
                     entities[column] = sorted(set(entities.get(column, [])) | set(kept))
         metadata = {**metadata, "column_entities": entities}
         drift = _schema_drift(previous, metadata)
-    metadata = _with_retention(metadata, rules, {item.entity for item in stored}, now_ms)
+    entities = {item.entity for item in stored}
+    complete = complete_read(coverage)
+    if rules and not complete and previous is not None:
+        entities |= _held_entities(store, previous)  # as the tier: a sample proves no absence
+    metadata = _with_retention(metadata, rules, entities, now_ms, complete)
     result = store.record_asset(lease, AssetRecord(
         locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
         coverage=coverage, tier=tier, metadata=metadata,

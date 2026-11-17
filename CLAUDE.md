@@ -94,7 +94,8 @@ isolated child process).
     download redirect is followed without the token; needs internet (no air gap)
 - retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
   column:<name>), evaluated for every asset on every run with the run's date; results are
-  candidates for review, shown in the report
+  candidates for review, shown in the report; on a sampled table a rule keeps the entities
+  earlier samples found (as the tier) and "no old row" is not_verified
 - diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
 - lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
