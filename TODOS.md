@@ -245,8 +245,11 @@
   Vite proxy now drops the X-Forwarded-* values a browser sent and names the address that
   connected: before, uvicorn trusted it as 127.0.0.1, so a caller could pick a new address
   for every guess (the 100-a-minute ceiling still held).
-- [ ] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
+- [x] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
   CONCURRENTLY and block writes to `findings` while they build: run it in a quiet window.
+  Done 2026-11-17: docs/runbooks/migration-failure.md says what it locks, how to size
+  `findings` first, and how to suspend the CronJob around a Helm upgrade. The migration is
+  unchanged (it has shipped); its build time is not measured.
 - [x] **Smaller items (P3).** Done 2026-11-17: lookup and normalization versions. Decided:
   rescan, not versioned normalizers. A version change already makes each job's next run
   rescan (the version is in scan_config_hash); until then /v1/lookup names the sources whose
