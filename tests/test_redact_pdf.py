@@ -314,3 +314,38 @@ def test_a_visible_character_with_no_box_refuses_the_file(monkeypatch):
     with pytest.raises(RedactionError) as error:
         WRITERS[".pdf"](data, spans)
     assert error.value.code == "position_unmapped"
+
+
+# TODOS (2026-11-16 /review of PR #2): the scan records a keyed hash of each page's text,
+# and redaction refuses a file whose text, read again, is not the scan's.
+def test_a_page_whose_text_differs_from_the_scans_is_not_redacted(env):  # noqa: F811
+
+    from pii_app.store import scan_files
+
+    store, storage = env
+    scan_id = store.create_draft_scan("Q3 records", "alex", retention_days=7)
+    with storage.writer(scan_id) as writer:
+        writer.write(build([text_stream(LINES)]))
+    store.add_scan_file(scan_id, UploadedFile(
+        display_name="record.pdf", extension=".pdf", size_bytes=writer.result.size_bytes,
+        content_sha256=writer.result.sha256, storage_key=writer.result.storage_key))
+    store.queue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    ScanWorker(store, storage, Pipeline(), KeyRing("k1", {"k1": b"k" * 32}),
+               Settings(provider="none", ocr=HAS_TESSERACT, file_timeout_seconds=60),
+               poll_seconds=0.1).run_once()
+    [file] = store.list_scan_files(scan_id)
+    recorded = file["segment_digests"]
+    assert set(recorded) == {"pdf/page/1"} and len(recorded["pdf/page/1"]) == 64
+    assert EMAIL not in str(recorded)  # a keyed hash, never the text
+
+    # As if the page now read differently from what the scan read.
+    with store.engine.begin() as conn:
+        conn.execute(scan_files.update().where(scan_files.c.id == file["id"])
+                     .values(segment_digests={"pdf/page/1": "0" * 64}))
+    service = RedactionService(store, storage, Pipeline(), poll_seconds=0.05)
+    service.approve(scan_id, "alex", "blackout", store.snapshot_hashes(scan_id, "blackout"),
+                    {file["id"]: file["removals"]})
+    service.run_once()
+    [output] = service.outputs(scan_id)["files"]
+    assert (output["status"], output["reason_code"], output["output_key"]) == (
+        "not_redacted", "source_map_mismatch", None)

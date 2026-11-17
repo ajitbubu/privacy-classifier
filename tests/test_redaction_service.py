@@ -322,13 +322,13 @@ def test_partly_scanned_files_of_other_kinds_stay_unredacted(env):  # noqa: F811
 
 
 # Child targets must be module-level so the spawned process can import them.
-def crashing_redaction(conn, data, extension, spans, memory_mb):
+def crashing_redaction(conn, data, extension, spans, memory_mb, *_expected):
     import os
 
     os._exit(3)
 
 
-def slow_redaction(conn, data, extension, spans, memory_mb):
+def slow_redaction(conn, data, extension, spans, memory_mb, *_expected):
     import time
 
     time.sleep(60)
@@ -571,7 +571,7 @@ def test_per_finding_decisions_through_approve_stale_and_supersede(env):  # noqa
 
 
 
-def small_child_reporting_a_clean_copy(conn, data, extension, spans, memory_mb):
+def small_child_reporting_a_clean_copy(conn, data, extension, spans, memory_mb, *_expected):
     """A buggy or compromised writer: returns the original unchanged but claims
     the email is masked, and reports a clean extraction."""
     from pii_app.redact import Redacted

@@ -5,7 +5,8 @@ A finding in an image is a position in the text OCR read from it. That text
 has no place in the picture until the words are found again, so the writer:
 
   1. extracts the image exactly as the scan did (same OCR engine and language)
-     and checks the text is the scan's: every span must fit inside it;
+     and checks the text is the scan's: its keyed hash must equal the one the
+     scan recorded (scan_files.segment_digests), and every span must fit in it;
   2. reads the words with their boxes (Tesseract) and requires the same words,
      in the same order, as that text. Otherwise the file is refused
      (source_map_mismatch): positions are never found by searching for a value;
@@ -26,6 +27,7 @@ Limits: Tesseract only (PaddleOCR gives no word boxes here). What OCR did not
 read (handwriting, faces, logos, text it missed) is not found and not covered.
 """
 
+import hmac
 import io
 import re
 import warnings
@@ -36,6 +38,7 @@ from PIL import Image, ImageDraw
 from .extract import _DEVANAGARI_DIGITS, extract
 from .schema import ScanError
 from .settings import load_settings
+from .storage import segment_digest
 
 IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF"}
 IMAGE_REMOVALS = ["image metadata (EXIF, comments and embedded profiles)"]
@@ -71,7 +74,27 @@ def _is_black(region: Image.Image, lossy: bool) -> bool:
     return all(high <= limit for _low, high in region.convert("RGB").getextrema())
 
 
-def redact_image(data: bytes, spans: Iterable, extension: str):
+def check_source(expected: tuple | None, texts: dict[str, str], loci) -> None:
+    """The text read again for each locus a span is in is the text the scan read.
+
+    `expected` is (check key, {locus: digest}) recorded at scan time
+    (worker.py); None for a file scanned before digests were recorded, which
+    keeps the other checks only. Without this, another OCR engine, language or
+    Tesseract version could read different text, and the scan's offsets would
+    put boxes on the wrong words."""
+    from .redact import RedactionError
+
+    if expected is None:
+        return
+    check_key, digests = expected
+    for locus in sorted(set(loci)):
+        recorded = digests.get(locus)
+        if recorded is None or locus not in texts or not hmac.compare_digest(
+                recorded, segment_digest(check_key, locus, texts[locus])):
+            raise RedactionError("source_map_mismatch")
+
+
+def redact_image(data: bytes, spans: Iterable, extension: str, expected: tuple | None = None):
     from .redact import Redacted, RedactionError, _check
 
     ordered = _check(list(spans))
@@ -93,6 +116,7 @@ def redact_image(data: bytes, spans: Iterable, extension: str):
         if span.end > len(texts[span.locus]):
             raise RedactionError("position_out_of_range")
         by_frame.setdefault(int(match.group(1)), []).append(span)
+    check_source(expected, texts, (span.locus for span in ordered))
 
     frames, boxes = [], {}
     try:

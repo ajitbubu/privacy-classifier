@@ -23,6 +23,7 @@ Errors are codes, never paths or names (CLAUDE.md: never log filenames).
 """
 
 import hashlib
+import hmac
 import io
 import os
 import re
@@ -103,10 +104,23 @@ class ObjectAccess:
         with self.open_reader() as reader:
             return reader.read()
 
+    def segment_check_key(self) -> bytes:
+        """Key for keyed hashes of this object's extracted text (segment_digest).
+        Derived from the subkey under its own label: never the encryption key."""
+        return hmac.new(self.subkey, b"pii-segment-check-v1", hashlib.sha256).digest()
+
     def writer(self) -> "ObjectWriter":
         if self.salt is None:
             raise StorageError("storage_object_read_only")
         return ObjectWriter(self)
+
+
+def segment_digest(check_key: bytes, locus: str, text: str) -> str:
+    """Keyed hash of one segment's text, recorded at scan time so redaction can
+    tell that the text it reads again (OCR, PDFium) is the text the scan read.
+    Keyed: a short text (an ID number alone) can't be confirmed by guessing."""
+    message = locus.encode("utf-8") + b"\x00" + text.encode("utf-8")
+    return hmac.new(check_key, message, hashlib.sha256).hexdigest()
 
 
 def _nonce(prefix: bytes, index: int, last: bool) -> bytes:

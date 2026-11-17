@@ -7,6 +7,11 @@ One asset per table (or view). Three modes:
                      is "full" or "sampled:<read>/<total>". A sampled table is
                      never a full read, so its findings are reported as
                      unverified and never as gone (diff.py).
+                     On PostgreSQL a table the catalogue estimates at over
+                     EXACT_COUNT_LIMIT rows is neither counted nor sorted: the
+                     total is the estimate, written "sampled:<read>/~<total>",
+                     and random rows come from TABLESAMPLE SYSTEM, so a large
+                     table is not read in full twice a run.
   full               every row (still split into documents of MAX_CHARS).
   metadata_only      column names only, no values read. Name matches are kept
                      in the asset's metadata as name-based candidates with tier
@@ -41,6 +46,8 @@ from ..schema import Document, ScanError
 from .base import AssetReadError, AssetRef, SourceError
 
 STATEMENT_TIMEOUT_MS = 60_000
+EXACT_COUNT_LIMIT = 1_000_000  # PostgreSQL: above this estimate, no count(*), no sort
+SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than needed
 
 # Column-name rules for metadata_only mode, matched against the name's
 # lower-case words (split on anything that is not a letter or digit).
@@ -81,6 +88,22 @@ def _random(dialect: str):
     if dialect == "oracle":
         return sa.literal_column("dbms_random.value")
     return sa.func.random()  # sqlite, postgresql
+
+
+def _estimate(conn, table: sa.Table) -> int | None:
+    """PostgreSQL's row estimate for a plain or materialised table; None when
+    there is none (a view, another engine, a table never analysed)."""
+    if conn.dialect.name != "postgresql":
+        return None
+    # The quoted name, as SQL would write it: to_regclass parses it, so a name
+    # with quotes or dots is looked up, never executed.
+    name = conn.dialect.identifier_preparer.format_table(table)
+    query = sa.text("SELECT c.reltuples, c.relkind FROM pg_class c "
+                    "WHERE c.oid = to_regclass(:name)")
+    row = conn.execute(query, {"name": name}).first()
+    if row is None or row[1] not in ("r", "m") or row[0] is None or row[0] < 0:
+        return None
+    return int(row[0])
 
 
 def _text(value) -> str:
@@ -235,12 +258,17 @@ class SqlConnector:
             return [], whole, {**extra, "rows_total": None}
         try:
             with self.engine().connect() as conn:
-                total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
+                estimate = _estimate(conn, table) if self.mode == "sampled" else None
+                estimated = estimate is not None and estimate > EXACT_COUNT_LIMIT
+                if estimated:
+                    total = estimate
+                else:
+                    total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
                 to_read = total if self.mode == "full" else min(total, self.sample_rows)
                 if to_read * len(textual) > MAX_CELLS:
                     # Refuse before reading: the rows would be held in memory.
                     raise ScanError("sql_table_too_large")
-                rows = self._rows(conn, table, textual, total)
+                rows = self._rows(conn, table, textual, total, estimated)
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
 
@@ -256,17 +284,32 @@ class SqlConnector:
                                                     self.now_ms)
         table_rows = [header] + [[_text(value) for value in row] for row in rows]
         documents = list(_batched(table_segments(table_rows, "sql"), "sql", []))
-        coverage = whole if len(rows) >= total else f"sampled:{len(rows)}/{total}"
-        return documents, coverage, {**extra, "rows_total": total, "rows_read": len(rows),
-                                     "null_cells": nulls}
+        if estimated:  # never "full": the total is only an estimate
+            coverage = f"sampled:{len(rows)}/~{total}"
+        else:
+            coverage = whole if len(rows) >= total else f"sampled:{len(rows)}/{total}"
+        return documents, coverage, {**extra, "rows_total": total, "rows_total_estimated": estimated,
+                                     "rows_read": len(rows), "null_cells": nulls}
 
-    def _rows(self, conn, table: sa.Table, textual, total: int) -> list[tuple]:
-        if self.mode == "full" or total <= self.sample_rows:
+    def _random_rows(self, table: sa.Table, columns, total: int, estimated: bool, dialect: str):
+        """A query for up to sample_rows random rows of `columns`."""
+        if not estimated:
+            return sa.select(*columns).order_by(_random(dialect)).limit(self.sample_rows)
+        # Large PostgreSQL table: read a share of its pages instead of sorting
+        # every row. The share is small, so a sort of what it returns is cheap.
+        percent = min(100.0, 100.0 * self.sample_rows * SAMPLE_OVERDRAW / max(total, 1))
+        sample = sa.tablesample(table, sa.func.system(percent))
+        sampled = [sample.c[c.name] for c in columns]
+        return sa.select(*sampled).order_by(_random(dialect)).limit(self.sample_rows)
+
+    def _rows(self, conn, table: sa.Table, textual, total: int,
+              estimated: bool = False) -> list[tuple]:
+        if self.mode == "full" or (not estimated and total <= self.sample_rows):
             return [tuple(r) for r in conn.execute(sa.select(*textual))]
         pk = list(table.primary_key.columns)
-        randomly = _random(conn.dialect.name)
+        dialect = conn.dialect.name
         if not pk:
-            query = sa.select(*textual).order_by(randomly).limit(self.sample_rows)
+            query = self._random_rows(table, textual, total, estimated, dialect)
             return [tuple(r) for r in conn.execute(query)]
         # Newest by primary key, then random rows not already taken (O2).
         width = len(textual)
@@ -275,7 +318,7 @@ class SqlConnector:
         newest = sa.select(*textual, *pk).order_by(*[c.desc() for c in pk]).limit(newest_count)
         for row in conn.execute(newest):
             picked[tuple(row[width:])] = tuple(row[:width])
-        extra = sa.select(*textual, *pk).order_by(randomly).limit(self.sample_rows)
+        extra = self._random_rows(table, [*textual, *pk], total, estimated, dialect)
         for row in conn.execute(extra):
             if len(picked) >= self.sample_rows:
                 break

@@ -37,7 +37,7 @@ from collections.abc import Iterable
 from PIL import Image, ImageDraw
 
 from .extract import MAX_PIXELS, extract
-from .redact_image import PAD, _cover, _is_black, _legible, _padded, _words
+from .redact_image import PAD, _cover, _is_black, _legible, _padded, _words, check_source
 from .schema import ScanError
 from .settings import load_settings
 
@@ -133,7 +133,7 @@ def _native_frame(page, text: str, spans: list) -> tuple[Image.Image, list[tuple
     return frame, rects
 
 
-def redact_pdf(data: bytes, spans: Iterable):
+def redact_pdf(data: bytes, spans: Iterable, expected: tuple | None = None):
     import pypdfium2 as pdfium
     from pypdf import PdfReader, PdfWriter
 
@@ -162,6 +162,8 @@ def redact_pdf(data: bytes, spans: Iterable):
         if span.end > len(pages[span.locus].text):
             raise RedactionError("position_out_of_range")
         by_page.setdefault(span.locus, []).append(span)
+    check_source(expected, {locus: segment.text for locus, segment in pages.items()},
+                 (span.locus for span in ordered))
 
     writer, boxes, sizes = PdfWriter(), {}, {}
     source = pdfium.PdfDocument(data)

@@ -45,11 +45,11 @@ from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
 from .policy import POLICY_VERSION
 from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
-from .redact import RedactionError, removal_inventory
+from .redact import BOXED, RedactionError, removal_inventory
 from .redaction_service import RedactionService
 from .schema import Document, ScanError
 from .settings import Settings, load_settings
-from .storage import EncryptedStorage, ObjectAccess, StorageError, load_key
+from .storage import EncryptedStorage, ObjectAccess, StorageError, load_key, segment_digest
 from .store import AssetRecord, LeaseLost, Store
 
 log = logging.getLogger(__name__)
@@ -203,6 +203,9 @@ class ScanWorker:
         labels: list[str] = []
         skipped: list[dict] = []
         batches = 0
+        # Images and PDFs: what redaction will read again must match (redact_image.py).
+        digests: dict[str, str] | None = {} if file["extension"] in BOXED else None
+        check_key = b""
 
         # The scan's own custom data types, from the definitions it copied at start.
         extra = custom_detector(config)
@@ -215,12 +218,16 @@ class ScanWorker:
             batches += 1
             stored = []
             for raw in raw_documents:
+                document = Document(**raw)
+                if digests is not None:
+                    for segment in document.segments:
+                        digests[segment.anchor.path] = segment_digest(
+                            check_key, segment.anchor.path, segment.text)
                 # Detection can be slow (a model on CPU): refresh the lease first, so
                 # a live scan isn't recovered by another worker meanwhile, and stop
                 # early (LeaseLost) if it already was.
                 self.store.heartbeat(lease)
-                stored.extend(pipeline.scan_document_split(Document(**raw),
-                                                           self.keyring.fingerprint))
+                stored.extend(pipeline.scan_document_split(document, self.keyring.fingerprint))
                 # Parts extraction could not read make the file Partly Scanned (eng D25).
                 skipped.extend(raw.get("skipped", []))
             stored = keep_selected(stored, config)
@@ -235,8 +242,9 @@ class ScanWorker:
             return action
 
         try:
-            args = (self.storage.access(file["storage_key"]), file["extension"],
-                    self.settings, self.settings.file_memory_mb)
+            access = self.storage.access(file["storage_key"])
+            check_key = access.segment_check_key()
+            args = (access, file["extension"], self.settings, self.settings.file_memory_mb)
             status, payload = run_isolated(self._context, self.child_target, args,
                                            self.settings.file_timeout_seconds,
                                            self.poll_seconds, on_tick=tick,
@@ -261,7 +269,7 @@ class ScanWorker:
             AssetRecord(coverage="partial" if skipped else "full", tier=tier_for(labels),
                         **asset_base),
             coverage="partial" if skipped else "scanned", coverage_reasons=skipped,
-            removals=payload.get("removals"))
+            removals=payload.get("removals"), segment_digests=digests)
         return ChildResult("ok", removals=payload.get("removals"))
 
 

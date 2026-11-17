@@ -52,13 +52,16 @@ log = logging.getLogger(__name__)
 STALE_AFTER_MS = 120_000
 
 
-def _redact_child(conn, data: bytes, extension: str, spans: list, memory_mb: int):
+def _redact_child(conn, data: bytes, extension: str, spans: list, memory_mb: int,
+                  expected: tuple | None = None):
     """Runs in a fresh process with the memory limit: the writer parses the
     untrusted file. Its output is stored by the parent and re-extracted by a
     separate verify child (_verify_child), never trusted from here."""
     set_memory_limit(memory_mb)
     try:
-        redacted = WRITERS[extension](data, spans)
+        # Images and PDFs check the text they read again against the scan's.
+        options = {"expected": expected} if extension in BOXED else {}
+        redacted = WRITERS[extension](data, spans, **options)
         conn.send(("ok", {"redacted": redacted}))
     except RedactionError as exc:
         conn.send(("failed", exc.code))
@@ -247,12 +250,21 @@ class RedactionService:
             spans = merge_spans(file["items"])
         except RedactionError as exc:
             return "not_redacted", exc.code, None
+        expected = None
+        if file["extension"] in BOXED and file.get("segment_digests") is not None:
+            # The child gets this file's check key, never the storage key.
+            try:
+                check_key = self.storage.access(file["storage_key"]).segment_check_key()
+            except StorageError as exc:
+                return "failed", exc.code, None
+            expected = (check_key, file["segment_digests"])
 
         def tick() -> None:
             keep_claim()  # LeaseLost ends the child and the run
 
         status, payload = run_isolated(self._context, self.child_target,
-                                       (data, file["extension"], spans, self.memory_mb),
+                                       (data, file["extension"], spans, self.memory_mb,
+                                        expected),
                                        self.timeout_s, self.poll_seconds, on_tick=tick)
         del data
         if status != "ok":

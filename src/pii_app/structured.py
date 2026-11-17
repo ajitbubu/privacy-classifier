@@ -375,6 +375,98 @@ def parquet_rows(data: bytes):
     return rows, binary
 
 
+AVRO_MAX_UNCOMPRESSED = PARQUET_MAX_UNCOMPRESSED
+_AVRO_SYNC = 16
+_AVRO_CODECS = ("null", "deflate", "bzip2", "xz")  # the standard library can bound these
+
+
+def _avro_long(data: bytes, at: int) -> tuple[int, int]:
+    """(value, next position) of an Avro zigzag varint."""
+    shift = value = 0
+    while True:
+        if at >= len(data) or shift > 63:
+            raise StructureError("avro_invalid")
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return (value >> 1) ^ -(value & 1), at
+        shift += 7
+
+
+def _avro_bytes(data: bytes, at: int) -> tuple[bytes, int]:
+    size, at = _avro_long(data, at)
+    if size < 0 or at + size > len(data):
+        raise StructureError("avro_invalid")
+    return data[at:at + size], at + size
+
+
+def _inflated_size(codec: str, block: bytes, limit: int) -> int:
+    """Bytes a block decompresses to, counted in pieces and never held whole;
+    stops once past `limit`."""
+    import bz2
+    import lzma
+    import zlib
+
+    chunk = 1 << 20
+    if codec == "null":
+        return len(block)
+    total = 0
+    try:
+        if codec == "deflate":
+            inflater = zlib.decompressobj(-15)
+            pending = block
+            while True:
+                piece = inflater.decompress(pending, chunk)
+                pending = inflater.unconsumed_tail
+                total += len(piece)
+                if total > limit or (not piece and not pending):
+                    return total
+        inflater = bz2.BZ2Decompressor() if codec == "bzip2" else lzma.LZMADecompressor()
+        pending = block
+        while not inflater.eof:
+            total += len(inflater.decompress(pending, chunk))  # later calls drain its buffer
+            pending = b""
+            if total > limit or inflater.needs_input:
+                return total
+        return total
+    except (zlib.error, OSError, lzma.LZMAError, EOFError, ValueError):
+        raise StructureError("avro_invalid") from None
+
+
+def _avro_preflight(data: bytes) -> None:
+    """Refuse an Avro file before fastavro reads it, when its blocks would
+    decompress to more than AVRO_MAX_UNCOMPRESSED: fastavro inflates a whole
+    block before yielding its first record, so a small file with one huge block
+    would otherwise be held in memory (scheduled runs extract in-process)."""
+    if not data.startswith(b"Obj\x01"):
+        raise StructureError("avro_invalid")
+    at, meta = 4, {}
+    while True:  # the header's metadata map
+        count, at = _avro_long(data, at)
+        if count == 0:
+            break
+        if count < 0:
+            count = -count
+            _byte_size, at = _avro_long(data, at)
+        for _ in range(count):
+            key, at = _avro_bytes(data, at)
+            value, at = _avro_bytes(data, at)
+            meta[key] = value
+    codec = meta.get(b"avro.codec", b"null").decode("ascii", "replace")
+    if codec not in _AVRO_CODECS:
+        raise StructureError("avro_codec_not_supported")
+    at += _AVRO_SYNC
+    total = 0
+    while at < len(data):
+        _records, at = _avro_long(data, at)
+        block, at = _avro_bytes(data, at)
+        at += _AVRO_SYNC
+        total += _inflated_size(codec, block, AVRO_MAX_UNCOMPRESSED - total)
+        if total > AVRO_MAX_UNCOMPRESSED:
+            raise StructureError("extracted_text_limit")  # refused before fastavro inflates it
+
+
 def avro_records(data: bytes):
     """The records of an Avro object container file."""
     try:
@@ -385,6 +477,7 @@ def avro_records(data: bytes):
 
     from .extract import MAX_CHARS
 
+    _avro_preflight(data)
     records, chars = [], 0
     try:
         for record in fastavro.reader(io.BytesIO(data)):  # one record at a time

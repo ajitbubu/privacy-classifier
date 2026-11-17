@@ -21,7 +21,7 @@ isolated child process).
   images + OCR); streaming extraction in batches for large files
 - structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
   path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro
-  (`columnar`: fastavro) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)
+  (`columnar`: fastavro; blocks are measured before decoding) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)
 - mainframe.py: fixed-width EBCDIC records decoded with a COBOL copybook (a folder job's
   `copybooks:`); PIC X/9, S, V, COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON
   are refused
@@ -66,7 +66,8 @@ isolated child process).
 - redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles
   with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly)
 - redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
-  the saved pixels (Tesseract only)
+  the saved pixels (Tesseract only); the text read again must match the keyed hash the
+  scan recorded (scan_files.segment_digests), or the file is refused
 - redact_pdf.py: PDF writer: every page becomes an image with black boxes; placed
   from PDFium character boxes that must match the scan's text (scanning unchanged)
 - retention.py: "Delete Scan Files Now" and the retention sweep (PII_RETENTION_DAYS)
@@ -81,7 +82,8 @@ isolated child process).
 - watch.py: which files changed, from OS file events (optional `watch` extra)
 - connectors/: source connectors; locators are masked before storage
   - fs.py: local dir or SMB/NFS mount; no symlinks
-  - sql.py: one asset per table; sampled (newest + random rows) | full |
+  - sql.py: one asset per table; sampled (newest + random rows; on PostgreSQL a table over
+    EXACT_COUNT_LIMIT is estimated from the catalogue and sampled with TABLESAMPLE) | full |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped;
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py

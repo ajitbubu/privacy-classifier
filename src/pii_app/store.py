@@ -265,6 +265,9 @@ scan_files = sa.Table(
     # Parts a redacted copy will drop because extraction doesn't cover them
     # (eng D15, design 3B), e.g. ["2 comments"]; recorded at scan time.
     sa.Column("removals", sa.JSON, nullable=True),
+    # Images and PDFs: {locus: storage.segment_digest} of the text the scan read,
+    # checked by the redaction writers (None for other types and older scans).
+    sa.Column("segment_digests", sa.JSON, nullable=True),
     sa.Column("started_ms", sa.BigInteger, nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
     sa.UniqueConstraint("scan_id", "ordinal", name="uq_scan_files_ordinal"),
@@ -1689,7 +1692,8 @@ class Store:
 
     def finish_scan_file(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
                          coverage: str, coverage_reasons: list[dict],
-                         removals: list[str] | None = None) -> int:
+                         removals: list[str] | None = None,
+                         segment_digests: dict[str, str] | None = None) -> int:
         """Make the batches saved by add_file_batch the file's results. Returns
         the number of occurrences."""
         now = self.clock()
@@ -1704,7 +1708,7 @@ class Store:
             conn.execute(scan_files.update().where(scan_files.c.id == scan_file_id).values(
                 asset_id=asset_id, run_id=lease.run_id, stage="done", coverage=coverage,
                 coverage_reasons=coverage_reasons, error_code=None, removals=removals,
-                findings_count=count, finished_ms=now,
+                segment_digests=segment_digests, findings_count=count, finished_ms=now,
             ))
             return count
 

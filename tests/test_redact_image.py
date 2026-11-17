@@ -207,3 +207,40 @@ def test_an_image_is_scanned_approved_redacted_and_verified(env):  # noqa: F811
     assert (output["status"], output["reason_code"]) == ("verified", "image_styles_as_black_boxes")
     text = read(storage.read_all(output["output_key"]), "scan.png")
     assert EMAIL not in text and "98765" not in text and "Notes: none" in text
+
+
+# --- the scan's own text, checked by its keyed hash ---------------------------------------
+# TODOS (2026-11-16 /review of PR #2): offsets were placed on a fresh OCR reading without
+# checking that it read the scan's text; another engine, language or Tesseract version
+# could put the boxes on the wrong words.
+
+CHECK_KEY = b"c" * 32
+
+
+def digests_for(data: bytes, name: str, key: bytes = CHECK_KEY) -> dict[str, str]:
+    from pii_app.storage import segment_digest
+
+    return {s.anchor.path: segment_digest(key, s.anchor.path, s.text)
+            for s in extract(data, name, ocr=True).segments}
+
+
+def test_text_that_matches_the_scans_hash_is_redacted():
+    data = encoded(page())
+    out = WRITERS[".png"](data, spans_for(data, "a.png"),
+                          expected=(CHECK_KEY, digests_for(data, "a.png")))
+    assert EMAIL not in read(out.data, "a.png")
+
+
+def test_text_read_differently_from_the_scan_refuses_the_file():
+    from pii_app.storage import segment_digest
+
+    data = encoded(page())
+    spans = spans_for(data, "a.png")
+    # What another OCR pass might have read: the same words but one.
+    other = read(data, "a.png").replace("record", "recard")
+    for expected in ((CHECK_KEY, {"image/frame/1": segment_digest(CHECK_KEY, "image/frame/1", other)}),
+                     (CHECK_KEY, {}),  # nothing recorded for that frame
+                     (b"d" * 32, digests_for(data, "a.png"))):  # another file's key
+        with pytest.raises(RedactionError) as error:
+            WRITERS[".png"](data, spans, expected=expected)
+        assert error.value.code == "source_map_mismatch"

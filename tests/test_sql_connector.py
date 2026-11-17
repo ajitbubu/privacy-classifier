@@ -397,3 +397,74 @@ def test_findings_of_a_table_with_skipped_binary_columns_are_current(env):
     statuses = {finding_status(f, customers, set())
                 for f in env["store"].findings_for_source(source_id) if f.asset_id == customers.id}
     assert statuses == {"current"}
+
+
+# --- large tables (TODOS: "Sampled SQL tables are read in full twice a run") ------------
+
+
+def _statements(connector):
+    seen = []
+    sa.event.listen(connector.engine(), "before_cursor_execute",
+                    lambda conn, cursor, statement, *rest: seen.append(statement.lower()))
+    return seen
+
+
+def test_large_postgres_table_is_estimated_not_counted_or_sorted(env, db_url, monkeypatch):
+    import pii_app.connectors.sql as sql_mod
+
+    if not db_url.startswith("postgresql"):
+        pytest.skip("the catalogue estimate and TABLESAMPLE are PostgreSQL only")
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("ANALYZE customers"))  # sets the estimate (300)
+    engine.dispose()
+    monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
+    connector = SqlConnector(env["secret"], sample_rows=50)
+    ref = next(r for r in connector.list_assets() if r.locator == "customers")
+    seen = _statements(connector)
+    documents, coverage, extra = connector.scan(ref)
+    connector.close()
+    assert not any("count(" in s for s in seen)
+    random_reads = [s for s in seen if "random()" in s]
+    assert random_reads and all("tablesample system" in s for s in random_reads)
+    assert coverage == f"sampled:{extra['rows_read']}/~300"
+    assert extra["rows_total_estimated"] is True and extra["rows_total"] == 300
+    assert 25 <= extra["rows_read"] <= 50  # the newest half, plus what the pages held
+    text = "\n".join(s.text for d in documents for s in d.segments)
+    assert "user300@example.com" in text
+
+
+def test_estimated_table_is_never_reported_as_wholly_read(env, db_url, monkeypatch):
+    import pii_app.connectors.sql as sql_mod
+
+    if not db_url.startswith("postgresql"):
+        pytest.skip("PostgreSQL only")
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("ANALYZE customers"))
+    engine.dispose()
+    monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
+    connector = SqlConnector(env["secret"], sample_rows=5000)  # bigger than the table
+    ref = next(r for r in connector.list_assets() if r.locator == "customers")
+    _, coverage, _ = connector.scan(ref)
+    connector.close()
+    assert coverage.startswith("sampled:") and coverage.endswith("/~300")
+
+
+def test_small_or_unestimated_tables_are_still_counted_exactly(env, db_url, monkeypatch):
+    import pii_app.connectors.sql as sql_mod
+
+    monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
+    if db_url.startswith("postgresql"):
+        engine = sa.create_engine(db_url)
+        with engine.begin() as conn:  # a fresh table: no estimate yet (reltuples -1)
+            conn.execute(sa.text("DROP TABLE customers"))
+        engine.dispose()
+        make_db(db_url)
+    connector = SqlConnector(env["secret"], sample_rows=50)
+    ref = next(r for r in connector.list_assets() if r.locator == "customers")
+    seen = _statements(connector)
+    _, coverage, extra = connector.scan(ref)
+    connector.close()
+    assert any("count(" in s for s in seen)
+    assert coverage == "sampled:50/300" and extra["rows_total_estimated"] is False

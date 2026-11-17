@@ -1,6 +1,7 @@
 """Parquet, Avro and Outlook .msg files (plan T19b). Synthetic data only."""
 
 import io
+import json
 import struct
 
 import pytest
@@ -260,3 +261,73 @@ def test_parquet_over_its_uncompressed_budget_is_refused_before_decoding(monkeyp
     with pytest.raises(ScanError) as error:
         extract(out.getvalue(), "big.parquet", ocr=False)
     assert error.value.code == "extracted_text_limit"
+
+
+# --- Avro blocks are measured before fastavro inflates them -----------------------------
+# TODOS (2026-11-16 /review of PR #2): fastavro inflates a whole block before its first
+# record, so a small file with one huge block could fill the scheduler's memory.
+
+AVRO_SCHEMA = {"type": "record", "name": "R", "fields": [{"name": "v", "type": "string"}]}
+
+
+def avro_file(codec: str, records, block_size: int = 16000) -> bytes:
+    fastavro = pytest.importorskip("fastavro")
+    out = io.BytesIO()
+    fastavro.writer(out, AVRO_SCHEMA, records, codec=codec, sync_interval=block_size)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("codec", ["null", "deflate", "bzip2", "xz"])
+def test_avro_block_over_the_size_limit_is_refused_before_it_is_inflated(monkeypatch, codec):
+    import fastavro
+
+    import pii_app.structured as structured
+
+    data = avro_file(codec, [{"v": "x" * 200_000}], block_size=10_000_000)  # one big block
+    monkeypatch.setattr(structured, "AVRO_MAX_UNCOMPRESSED", 100_000)
+
+    def never(*args, **kwargs):
+        raise AssertionError("fastavro must not read the file")
+
+    monkeypatch.setattr(fastavro, "reader", never)
+    with pytest.raises(ScanError) as error:
+        extract(data, "bomb.avro", ocr=False)
+    assert error.value.code == "extracted_text_limit"
+
+
+@pytest.mark.parametrize("codec", ["null", "deflate", "bzip2", "xz"])
+def test_avro_under_the_limit_is_read_in_every_supported_codec(codec):
+    data = avro_file(codec, [{"v": f"user{i}@example.com"} for i in range(500)], block_size=2000)
+    _, items = found(data, "leads.avro")
+    assert sum(1 for e, _, _ in items if e == "EMAIL") == 500
+
+
+def _long(value: int) -> bytes:
+    value = (value << 1) ^ (value >> 63)
+    out = bytearray()
+    while value & ~0x7F:
+        out.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.append(value)
+    return bytes(out)
+
+
+def _avro_header(codec: bytes) -> bytes:
+    schema = json.dumps(AVRO_SCHEMA).encode()
+    entries = [(b"avro.schema", schema), (b"avro.codec", codec)]
+    body = _long(len(entries)) + b"".join(
+        _long(len(k)) + k + _long(len(v)) + v for k, v in entries) + _long(0)
+    return b"Obj\x01" + body + b"S" * 16
+
+
+def test_avro_codec_without_a_bounded_decompressor_is_refused():
+    with pytest.raises(ScanError) as error:
+        extract(_avro_header(b"zstandard"), "z.avro", ocr=False)
+    assert error.value.code == "avro_codec_not_supported"
+
+
+def test_avro_block_that_runs_past_the_file_is_invalid():
+    data = _avro_header(b"deflate") + _long(1) + _long(5000) + b"short"
+    with pytest.raises(ScanError) as error:
+        extract(data, "cut.avro", ocr=False)
+    assert error.value.code == "avro_invalid"
