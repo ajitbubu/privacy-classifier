@@ -153,3 +153,74 @@ def test_changed_copybook_forces_a_rescan(env):
     assert run(env).summary["assets"] == {"skipped_unchanged": 1}
     env["copybook"].write_text(COPYBOOK + "      * reviewed\n")
     assert run(env).summary["assets"] == {"scanned": 1}
+
+
+# --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
+
+
+def test_oversize_file_fails_instead_of_being_cut_at_the_limit(env, monkeypatch):
+    # A file over MAX_BYTES whose record length divides the read cap used to be
+    # decoded truncated and stored as fully scanned.
+    import pii_app.extract as extract_mod
+    import pii_app.mainframe as mf
+
+    monkeypatch.setattr(extract_mod, "MAX_BYTES", RECORD_LENGTH * 2 - 1)  # cap = 2 records
+    layout = mf.load_layout(str(env["copybook"]))
+    from pii_app.schema import ScanError
+
+    with pytest.raises(ScanError) as error:
+        layout.documents(record(1, "a@example.com", 1) * 2)
+    assert error.value.code == "file_size_limit"
+
+
+def test_undecodable_field_fails_the_file(env):
+    from pii_app.mainframe import load_layout
+    from pii_app.schema import ScanError
+
+    bad = bytearray(record(1, "a@example.com", 1))
+    bad[56:60] = b"\xff\xff\xff\xff"  # BALANCE: not packed decimal
+    with pytest.raises(ScanError) as error:
+        load_layout(str(env["copybook"])).documents(bytes(bad))
+    assert error.value.code == "copybook_fields_undecodable"
+
+
+@pytest.mark.parametrize("text,code", [
+    ("01  REC PIC X(20).\n", "copybook_invalid"),  # an 01 with no fields
+    ("01  REC.\n    05  A PIC X(2)\n    05  B PIC 9(4).\n", "copybook_invalid"),  # missing period
+    ("01  REC.\n    05  N PIC S9(4) COMP SYNC.\n", "copybook_sync_not_supported"),
+    ("01  REC.\n    05  A PIC X(2).\n66  B RENAMES A.\n", "copybook_renames_not_supported"),
+    ("01  REC.\n    05  A PIC X(2).\n01  REC2.\n    05  B PIC X.\n", "copybook_one_record_only"),
+    ("REC PIC X.\n", "copybook_invalid"),
+    ("01  REC.\n    05  GRP PIC X.\n        10  C PIC X.\n", "copybook_invalid"),
+])
+def test_malformed_copybooks_are_refused(text, code):
+    with pytest.raises(CopybookError) as error:
+        parse_copybook(text)
+    assert error.value.code == code
+
+
+def test_load_layout_refusals(tmp_path):
+    from pii_app.mainframe import load_layout
+
+    with pytest.raises(CopybookError) as error:
+        load_layout(str(tmp_path / "missing.cpy"))
+    assert error.value.code == "copybook_unreadable"
+    with pytest.raises(CopybookError) as error:
+        load_layout(str(tmp_path / "missing.cpy"), encoding="utf-8")
+    assert error.value.code == "copybook_encoding_not_supported"
+
+
+@pytest.mark.parametrize("text", [
+    "01  REC.\n    05  GRP 10 A PIC X(3).\n",          # a group with its child's entry merged in
+    "01  REC.\n    05  A PIC X(5) 05 B.\n",             # an entry without PIC merged in
+])
+def test_a_level_number_inside_an_entry_is_refused(text):
+    with pytest.raises(CopybookError) as error:
+        parse_copybook(text)
+    assert error.value.code == "copybook_invalid"
+
+
+def test_numbers_that_clauses_take_are_not_levels():
+    root = parse_copybook("01  REC.\n    05  T OCCURS 10 TIMES PIC X(2).\n"
+                          "    05  N PIC 9(2).\n        88  OK VALUE 10 THRU 20.\n")
+    assert [c.name for c in root.children] == ["T", "N"]

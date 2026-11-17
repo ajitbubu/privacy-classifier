@@ -333,6 +333,9 @@ def _cell(value) -> str:
     return str(value)
 
 
+PARQUET_MAX_UNCOMPRESSED = 256 * 1024 * 1024  # footer's own figure, checked before decoding
+
+
 def parquet_rows(data: bytes):
     """(rows for table_segments, binary cells skipped). Nested values become JSON text."""
     try:
@@ -342,22 +345,33 @@ def parquet_rows(data: bytes):
         raise StructureError("format_extra_missing") from None
     import io
 
+    from .extract import MAX_CHARS
+
     try:
-        table = pq.read_table(io.BytesIO(data))
+        parquet = pq.ParquetFile(io.BytesIO(data))
+        meta = parquet.metadata
+        # Sizes come from the footer, before anything is decoded: a small file
+        # can describe millions of rows (dictionary and run-length encoding).
+        if meta.num_rows * max(meta.num_columns, 1) > MAX_NODES * 5:
+            raise StructureError("structured_node_limit")
+        uncompressed = sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))
+        if uncompressed > PARQUET_MAX_UNCOMPRESSED:
+            raise StructureError("extracted_text_limit")  # refused before decompressing
+        header = [str(name) for name in parquet.schema_arrow.names]
+        binary, chars, rows = 0, 0, [header]
+        for batch in parquet.iter_batches(batch_size=64):  # a bounded amount at a time
+            for record in batch.to_pylist():
+                row = []
+                for name in header:
+                    value = record.get(name)
+                    binary += isinstance(value, (bytes, bytearray))
+                    row.append(_cell(value))
+                    chars += len(row[-1])
+                if chars > MAX_CHARS * 2:
+                    raise StructureError("extracted_text_limit")
+                rows.append(row)
     except (pa.ArrowException, OSError, ValueError):
         raise StructureError("parquet_invalid") from None
-    if table.num_rows * max(table.num_columns, 1) > MAX_NODES * 5:
-        raise StructureError("structured_node_limit")
-    header = [str(name) for name in table.column_names]
-    binary = 0
-    rows = [header]
-    for record in table.to_pylist():
-        row = []
-        for name in table.column_names:
-            value = record.get(name)
-            binary += isinstance(value, (bytes, bytearray))
-            row.append(_cell(value))
-        rows.append(row)
     return rows, binary
 
 
@@ -369,10 +383,20 @@ def avro_records(data: bytes):
         raise StructureError("format_extra_missing") from None
     import io
 
+    from .extract import MAX_CHARS
+
+    records, chars = [], 0
     try:
-        return list(fastavro.reader(io.BytesIO(data)))
+        for record in fastavro.reader(io.BytesIO(data)):  # one record at a time
+            chars += len(json.dumps(record, default=str))
+            if len(records) >= MAX_NODES or chars > MAX_CHARS * 2:
+                raise StructureError("extracted_text_limit")
+            records.append(record)
+    except StructureError:
+        raise
     except Exception:  # fastavro raises many types for a damaged file
         raise StructureError("avro_invalid") from None
+    return records
 
 
 # Outlook .msg properties (MS-OXMSG): stream "__substg1.0_<id><type>".
@@ -389,8 +413,9 @@ def _msg_text(ole, prefix: str, prop: str) -> str | None:
 
 
 def msg_parts(data: bytes):
-    """Parse an Outlook .msg. Returns (header spec, body texts, attachments) like
-    eml_parts; embedded messages are not expanded."""
+    """Parse an Outlook .msg. Returns (header spec, body texts, attachments,
+    skip codes): like eml_parts, plus parts that exist but were not read (a
+    body only in compressed RTF). Embedded messages are not expanded."""
     try:
         import olefile
     except ImportError:
@@ -418,7 +443,7 @@ def msg_parts(data: bytes):
                     builder.add("Recipient", value, "Recipient", True)
         header = builder.spec("msg/headers", "msg")
 
-        bodies = []
+        bodies, skipped = [], []
         body = _msg_text(ole, "", "1000")
         if body:
             bodies.append(body)
@@ -426,6 +451,8 @@ def msg_parts(data: bytes):
             parser = _HtmlText()
             parser.feed(ole.openstream("__substg1.0_10130102").read().decode("utf-8", "replace"))
             bodies.append("".join(parser.parts))
+        elif ole.exists("__substg1.0_10090102"):
+            skipped.append("msg_rtf_body_not_scanned")  # compressed RTF only: not read
 
         attachments = []
         for entry in sorted({e[0] for e in ole.listdir(streams=False, storages=True)
@@ -435,6 +462,6 @@ def msg_parts(data: bytes):
             path = f"{entry}/__substg1.0_37010102"
             payload = ole.openstream(path).read() if ole.exists(path) else b""
             attachments.append((name, payload))
-        return header, bodies, attachments
+        return header, bodies, attachments, skipped
     finally:
         ole.close()

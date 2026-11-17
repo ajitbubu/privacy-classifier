@@ -235,7 +235,10 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
             </ul>
           )}
           {scan.config.mode === "strict" && filesPresent && (
-            <div><Button variant="outline" size="xl" disabled={!can("reviewer")} onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button></div>
+            <div>
+              <RoleBanner need="reviewer" what="Scanning again" />
+              <Button variant="outline" size="xl" disabled={!can("reviewer")} onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button>
+            </div>
           )}
         </section>
       ) : (

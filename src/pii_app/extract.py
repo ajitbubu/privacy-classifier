@@ -395,10 +395,16 @@ def extract(
 
             kind = suffix[1:]
             try:
-                header, bodies, attachments = (structured.eml_parts(data) if kind == "eml"
-                                               else structured.msg_parts(data))
+                if kind == "eml":
+                    header, bodies, attachments = structured.eml_parts(data)
+                    unread = []
+                else:
+                    header, bodies, attachments, unread = structured.msg_parts(data)
             except structured.StructureError as exc:
                 raise ScanError(exc.code) from None
+            for code in unread:
+                notes.append("Email body stored only as compressed RTF: not scanned.")
+                skipped.append(Skip(code=code, locus=f"{kind}/body"))
             if header:
                 add_spec(header, f"{kind}_headers")
             for index, body in enumerate(bodies, start=1):

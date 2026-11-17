@@ -78,7 +78,11 @@ def _native_rects(text: str, spans: list, textpage, conv, size) -> list[tuple]:
         for index in sorted({i for offset in range(span.start, span.end) for i in at.get(offset, [])}):
             left, bottom, right, top = textpage.get_charbox(index, loose=True)
             if right <= left or top <= bottom:
-                continue
+                if chr(pdfium_c.FPDFText_GetUnicode(textpage, index)).isspace():
+                    continue  # spaces may have no box; nothing of the value is there
+                # A visible character of the value with no box could not be covered:
+                # refuse rather than leave it showing (2026-11-16 /review of PR #2).
+                raise RedactionError("position_unmapped")
             (x0, y0), (x1, y1) = conv.to_bitmap(left, top), conv.to_bitmap(right, bottom)
             box = [min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)]
             last = lines[-1] if lines else None

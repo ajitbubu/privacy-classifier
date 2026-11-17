@@ -73,6 +73,7 @@ class SharePointConnector:
         self.stats = {"skipped_unsupported": 0, "throttled_retries": 0}
         self._opener = urllib.request.build_opener(_NoRedirect)
         self._token: str | None = None
+        self._token_until = 0.0  # monotonic time to fetch a new token at
         self._drive_id: str | None = None
 
     # --- HTTP -----------------------------------------------------------------
@@ -97,7 +98,7 @@ class SharePointConnector:
         raise _Status(429)
 
     def _token_value(self) -> str:
-        if self._token:
+        if self._token and time.monotonic() < self._token_until:
             return self._token
         secret = read_secret(self.client_secret_secret, "sharepoint_secret_unreadable")
         body = urllib.parse.urlencode({
@@ -108,6 +109,9 @@ class SharePointConnector:
         try:
             data = json.loads(self._send(urllib.request.Request(url, data=body, method="POST")))
             self._token = data["access_token"]
+            # Fetch a new one five minutes before it expires (tokens last about an hour).
+            lifetime = float(data.get("expires_in", 3600))
+            self._token_until = time.monotonic() + max(lifetime - 300, 60)
         except _Status as exc:
             raise SourceError("sharepoint_unreachable" if exc.status == 0
                               else "sharepoint_auth_failed") from None
@@ -115,10 +119,25 @@ class SharePointConnector:
             raise SourceError("sharepoint_auth_failed") from None
         return self._token
 
+    def _authorized(self, url: str, accept: str | None = None) -> bytes:
+        """GET with the bearer token; on 401 (a token revoked or expired early),
+        once more with a new token."""
+        for attempt in range(2):
+            headers = {"Authorization": f"Bearer {self._token_value()}"}
+            if accept:
+                headers["Accept"] = accept
+            try:
+                return self._send(urllib.request.Request(url, headers=headers))
+            except _Status as exc:
+                if exc.status != 401 or attempt:
+                    raise
+                self._token = None
+
     def _get_json(self, url: str) -> dict:
-        request = urllib.request.Request(url, headers={
-            "Authorization": f"Bearer {self._token_value()}", "Accept": "application/json"})
-        return json.loads(self._send(request))
+        try:
+            return json.loads(self._authorized(url, "application/json"))
+        except ValueError:
+            raise _Status(1) from None  # not JSON (or cut at the size cap)
 
     # --- listing -----------------------------------------------------------------
     def _drive(self) -> str:
@@ -164,19 +183,21 @@ class SharePointConnector:
                     if "file" not in item or not self.selection.wanted(relative, self.stats):
                         continue
                     modified = item.get("lastModifiedDateTime", "")
+                    metadata = {"size_bytes": item.get("size", 0), "item_id": item["id"]}
                     try:
-                        modified_ms = int(datetime.fromisoformat(
+                        metadata["modified_ms"] = int(datetime.fromisoformat(
                             modified.replace("Z", "+00:00")).timestamp() * 1000)
                     except ValueError:
-                        modified_ms = 0
+                        pass  # unknown: retention reports clock_unavailable, not 1970
                     yield AssetRef(
                         locator=relative, filename=item["name"],
-                        digest=f"{item.get('eTag', '')}:{item.get('size', 0)}:{modified_ms}",
-                        metadata={"size_bytes": item.get("size", 0), "modified_ms": modified_ms,
-                                  "item_id": item["id"]})
+                        digest=f"{item.get('eTag', '')}:{item.get('size', 0)}:"
+                               f"{metadata.get('modified_ms', '')}",
+                        metadata=metadata)
                 url = page.get("@odata.nextLink")
-                if url:
-                    _check_endpoint(url)
+                if url and (urllib.parse.urlsplit(_check_endpoint(url)).netloc
+                            != urllib.parse.urlsplit(self.graph_url).netloc):
+                    raise SourceError("sharepoint_list_failed")  # the token stays on Graph
 
     # --- reading -----------------------------------------------------------------
     def read(self, ref: AssetRef) -> bytes:
@@ -185,8 +206,7 @@ class SharePointConnector:
         url = f"{self.graph_url}/drives/{self._drive()}/items/{ref.metadata['item_id']}/content"
         try:
             try:
-                return self._send(urllib.request.Request(
-                    url, headers={"Authorization": f"Bearer {self._token_value()}"}))
+                return self._authorized(url)
             except _Status as exc:
                 location = exc.headers.get("Location") if exc.status in (301, 302, 303, 307) else None
                 if not location:

@@ -291,3 +291,26 @@ def test_a_pdf_is_scanned_approved_redacted_and_verified(env):  # noqa: F811
     assert (output["status"], output["reason_code"]) == ("verified", "image_styles_as_black_boxes")
     stored = storage.read_all(output["output_key"])
     assert EMAIL.encode() not in stored and stored.startswith(b"%PDF-")
+
+
+
+# Regression (2026-11-16 /review of PR #2): a character of a value whose PDFium box
+# had no size was skipped, so part of the value could be left uncovered while the
+# file passed (with OCR off, the check only looks at the drawn boxes).
+def test_a_visible_character_with_no_box_refuses_the_file(monkeypatch):
+    data = build([text_stream(LINES)])
+    spans = spans_for(data)
+    real = pdfium.PdfTextPage.get_charbox
+    seen = []
+
+    def flat_once(self, index, loose=False):
+        box = real(self, index, loose=loose)
+        if not seen and chr(pdfium.raw.FPDFText_GetUnicode(self, index)) == "@":
+            seen.append(index)
+            return (box[0], box[1], box[0], box[3])  # no width
+        return box
+
+    monkeypatch.setattr(pdfium.PdfTextPage, "get_charbox", flat_once)
+    with pytest.raises(RedactionError) as error:
+        WRITERS[".pdf"](data, spans)
+    assert error.value.code == "position_unmapped"

@@ -18,7 +18,8 @@ export function WeeklyBarChart({ weeks, max, unit = "thousands" }: {
 }) {
   const slot = (W - LEFT) / Math.max(1, weeks.length);
   const bar = Math.min(BAR, (slot - GAP) * 0.4);
-  const height = (value: number) => (Math.max(0, Math.min(value, max)) / max) * PLOT;
+  const scale = max > 0 ? max : 1; // an empty period draws flat bars, not NaN
+  const height = (value: number) => (Math.max(0, Math.min(value, scale)) / scale) * PLOT;
   const base = TOP + PLOT;
   return (
     <figure className="wchart">
@@ -27,8 +28,8 @@ export function WeeklyBarChart({ weeks, max, unit = "thousands" }: {
         <span><span className="wchart-key wchart-key--red" aria-hidden="true" />Redacted</span>
       </figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label={weeklySummary(weeks, unit)}>
-        {[max, max / 2, 0].map((tick) => (
-          <text key={tick} className="wchart-axis" x={LEFT - 8} y={base - height(tick) + 4}
+        {[max, max / 2, 0].map((tick, i) => (
+          <text key={i} className="wchart-axis" x={LEFT - 8} y={base - height(tick) + 4}
                 textAnchor="end">{tick}</text>
         ))}
         <line className="wchart-base" x1={LEFT} x2={W} y1={base} y2={base} />

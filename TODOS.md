@@ -198,6 +198,46 @@
   same objects as deploy/k8s; nobody has run `helm install` on a cluster yet
   (deploy/k8s-check.sh covers the plain manifests).
 
+## From /review of PR #2, 2026-11-16 (deferred; the critical findings were fixed on the branch)
+
+- [ ] **Sampled SQL tables are read in full twice a run (P2).** `count(*)` and `ORDER BY
+  random()` scan the whole table; on PostgreSQL a large table can hit the 60 s statement
+  timeout every run (`sql_read_failed`). Use the catalogue's row estimate and TABLESAMPLE,
+  and decide how coverage states an estimated total (connectors/sql.py).
+- [ ] **Image and OCR-PDF redaction trust a fresh OCR pass (P2).** Offsets from the scan are
+  placed on a new OCR reading without checking that its text is the scan's; a changed
+  language, engine or Tesseract version could put boxes on the wrong words (the output
+  re-scan catches it only when the value is detected again). Store a keyed hash of each
+  segment's text at scan time and refuse with `source_map_mismatch` when they differ
+  (redact_image.py, redact_pdf.py).
+- [ ] **One failing alert destination resends to the others (P3).** Delivery is all or
+  nothing per event, so a destination with bad credentials makes every working one receive
+  the alert again each run. Ack per destination, or cap attempts (alerts.drain).
+- [ ] **Two reviewers suppressing the same finding at once (P3).** The second insert can
+  fail on the key with a 500; catch IntegrityError and re-read (store.suppress_finding).
+- [ ] **Avro blocks are inflated whole before the budget applies (P2).** fastavro
+  decompresses a deflate/snappy block before yielding its first record, so a small file
+  with one huge block can still use a lot of memory in the scheduler, which runs extraction
+  in-process. Parquet is now refused from its footer's uncompressed size. Fix: cap the block
+  size from the container header, or run scheduled extraction in the isolated child.
+- [ ] **Sampled tables: retention sees only the latest sample (P3).** A finding a sample
+  missed stays (unverified) and keeps the table's tier, but `asset_entities` reads only the
+  latest read, so an entity-based retention rule can stop matching while the tier stays
+  Restricted. Decide one rule for both.
+- [ ] **Sign-in limits behind a proxy (P3).** Wrong keys are counted per client address, but
+  behind the Vite proxy or a TLS terminator every caller has the proxy's address, so the
+  10-a-minute limit acts for everyone, as before. Trusting X-Forwarded-For needs a
+  configured proxy address first.
+- [ ] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
+  CONCURRENTLY and block writes to `findings` while they build: run it in a quiet window.
+- [ ] **Smaller items (P3).** Model manifest: `PII_GLINER2_MODEL_MANIFEST` without a GLiNER2
+  path is a TypeError, and symlinked folders are not walked. Lookup only matches the current
+  normalization version. `scan_document_split` re-detects each half after the finding limit.
+  `serve` starts every change watcher outside the per-job guard (one failing start stops
+  the process; the Linux behaviour was not checked). The state-machines review listed
+  transitions with no test (paused-worker recovery, alert kinds when every finding is
+  suppressed or delivery fails, sign-out of an expired session).
+
 ## Needs a decision (from the /loop of 2026-11-15; nothing below was started)
 
 - [x] **CPU-only `torch` in the image.** Done 2026-11-15: on Linux, `uv.lock` takes `torch` from

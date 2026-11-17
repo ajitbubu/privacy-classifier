@@ -159,6 +159,11 @@ def _api_key_entries(path: str) -> list[tuple[str, str, str | None]]:
         if not isinstance(actor, str) or not actor.strip():
             raise KeyConfigError("api_keys_file_invalid")
         entries.append((digest, actor, role))
+    roles = {role is None for _digest, _actor, role in entries}
+    if roles == {True, False}:
+        # A file that uses roles gives one to every key: a forgotten role must not
+        # quietly mean "may do everything" (2026-11-16 /review of PR #2).
+        raise KeyConfigError("api_keys_role_missing")
     return entries
 
 

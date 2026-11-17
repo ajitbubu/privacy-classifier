@@ -36,8 +36,8 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from ..extract import _batched, table_segments
-from ..schema import Document
+from ..extract import MAX_CELLS, _batched, table_segments
+from ..schema import Document, ScanError
 from .base import AssetReadError, AssetRef, SourceError
 
 STATEMENT_TIMEOUT_MS = 60_000
@@ -229,24 +229,34 @@ class SqlConnector:
                           for c in table.columns for entity in name_candidates(c.name)]
             return [], "metadata_only", {**extra, "name_based_candidates": candidates}
 
+        # Skipped binary columns mean the table was not wholly read.
+        whole = "partial:binary_columns_skipped" if binary else "full"
         if not textual:
-            return [], "full", {**extra, "rows_total": None}
+            return [], whole, {**extra, "rows_total": None}
         try:
             with self.engine().connect() as conn:
                 total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
+                to_read = total if self.mode == "full" else min(total, self.sample_rows)
+                if to_read * len(textual) > MAX_CELLS:
+                    # Refuse before reading: the rows would be held in memory.
+                    raise ScanError("sql_table_too_large")
                 rows = self._rows(conn, table, textual, total)
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
 
-        header = [c.name for c in textual]
+        raw_header = [c.name for c in textual]
+        # Column names become finding paths, which are stored and shown: mask a
+        # name that holds personal data, as locators are.
+        header = [self.mask(name) for name in raw_header]
         nulls = sum(1 for row in rows for value in row if value is None)
         if self.retention_rules:
             from ..retention_policy import column_counts
 
-            extra["retention_rows"] = column_counts(self.retention_rules, header, rows, self.now_ms)
+            extra["retention_rows"] = column_counts(self.retention_rules, raw_header, rows,
+                                                    self.now_ms)
         table_rows = [header] + [[_text(value) for value in row] for row in rows]
         documents = list(_batched(table_segments(table_rows, "sql"), "sql", []))
-        coverage = "full" if len(rows) >= total else f"sampled:{len(rows)}/{total}"
+        coverage = whole if len(rows) >= total else f"sampled:{len(rows)}/{total}"
         return documents, coverage, {**extra, "rows_total": total, "rows_read": len(rows),
                                      "null_cells": nulls}
 

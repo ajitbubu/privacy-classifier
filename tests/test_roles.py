@@ -1,5 +1,6 @@
-"""Roles on named API keys (viewer < reviewer < admin). A key with no role, and
-the shared key, keep what they could do before roles existed. Invented values only."""
+"""Roles on named API keys (viewer < reviewer < admin). A keys file without any
+roles, and the shared key, keep what they could do before roles existed; a file
+that uses roles gives one to every key. Invented values only."""
 
 import hashlib
 import json
@@ -31,19 +32,31 @@ def as_(role) -> dict:
     return {**CSRF, "X-API-Key": KEYS[role]}
 
 
-@pytest.fixture
-def client(monkeypatch, tmp_path):
+def _client(monkeypatch, tmp_path, content):
     url = f"sqlite:///{tmp_path / 'store.db'}"
     store_mod.migrate(url)
-    keys_file = write(tmp_path, {
-        digest(key): ({"actor": f"{role}-person", "role": role} if role else "unassigned-person")
-        for role, key in KEYS.items()})
+    keys_file = write(tmp_path, content)
     monkeypatch.setenv("PII_NER_PROVIDER", "none")
     monkeypatch.setenv("PII_STORE_URL", url)
     monkeypatch.setenv("PII_API_KEYS_FILE", keys_file)
     for name in ("PII_DATA_DIR", "PII_HMAC_KEYRING", "PII_API_KEY"):
         monkeypatch.delenv(name, raising=False)
-    with TestClient(api.app) as test_client:
+    return TestClient(api.app)
+
+
+@pytest.fixture
+def client(monkeypatch, tmp_path):
+    """Every key has a role (a file that uses roles must give one to each)."""
+    content = {digest(key): {"actor": f"{role}-person", "role": role}
+               for role, key in KEYS.items() if role}
+    with _client(monkeypatch, tmp_path, content) as test_client:
+        yield test_client
+
+
+@pytest.fixture
+def unassigned(monkeypatch, tmp_path):
+    """A keys file from before roles: plain names, no role anywhere."""
+    with _client(monkeypatch, tmp_path, {digest(KEYS[None]): "unassigned-person"}) as test_client:
         yield test_client
 
 
@@ -56,10 +69,21 @@ def seed() -> str:
 # --- the keys file ------------------------------------------------------------------
 
 def test_a_key_entry_is_a_name_or_a_name_with_a_role(tmp_path):
-    path = write(tmp_path, {"a" * 64: "asha", "b" * 64: {"actor": "ravi", "role": "viewer"},
+    path = write(tmp_path, {"b" * 64: {"actor": "ravi", "role": "viewer"},
                             "c" * 64: {"actor": "ravi", "role": "viewer"}})
-    assert load_api_keys(path) == {"a" * 64: "asha", "b" * 64: "ravi", "c" * 64: "ravi"}
-    assert load_api_roles(path) == {"ravi": "viewer"}  # asha has none: unrestricted
+    assert load_api_keys(path) == {"b" * 64: "ravi", "c" * 64: "ravi"}
+    assert load_api_roles(path) == {"ravi": "viewer"}
+    plain = write(tmp_path, {"a" * 64: "asha"})  # no roles at all: unrestricted, as before
+    assert (load_api_keys(plain), load_api_roles(plain)) == ({"a" * 64: "asha"}, {})
+
+
+# Regression (2026-11-16 /review of PR #2): one entry without a role, in a file that
+# used roles, got admin rights (lookup, custom patterns) without anyone deciding so.
+def test_a_file_that_uses_roles_gives_one_to_every_key(tmp_path):
+    path = write(tmp_path, {"a" * 64: "asha", "b" * 64: {"actor": "ravi", "role": "viewer"}})
+    with pytest.raises(KeyConfigError) as error:
+        load_api_keys(path)
+    assert error.value.code == "api_keys_role_missing"
 
 
 @pytest.mark.parametrize("content", [
@@ -134,8 +158,7 @@ def test_a_reviewer_reviews_but_does_not_administer(client):
     assert client.get("/v1/policies", headers=as_("admin")).json()["policies"] == []
 
 
-@pytest.mark.parametrize("role", ["admin", None])
-def test_an_admin_and_a_key_with_no_role_may_do_everything(client, role):
+def _may_do_everything(client, role):
     path = f"/v1/findings/{seed()}/suppression"
     assert client.put(path, json={"reason": "r"}, headers=as_(role)).status_code == 200
     created = client.post("/v1/policies", json=POLICY, headers=as_(role))
@@ -143,6 +166,14 @@ def test_an_admin_and_a_key_with_no_role_may_do_everything(client, role):
     policy_id = created.json()["id"]
     assert client.delete(f"/v1/policies/{policy_id}", headers=as_(role)).status_code == 204
     assert client.get("/v1/lookups", headers=as_(role)).status_code != 403
+
+
+def test_an_admin_may_do_everything(client):
+    _may_do_everything(client, "admin")
+
+
+def test_a_key_in_a_file_without_roles_may_do_everything(unassigned):
+    _may_do_everything(unassigned, None)
 
 
 def test_the_role_is_checked_before_the_request_is_looked_at(client):
@@ -203,6 +234,5 @@ def test_a_session_carries_the_persons_role_and_every_role_can_sign_in_and_out(c
     assert client.delete("/v1/session", headers=writes).status_code == 204
 
 
-def test_a_key_with_no_role_reports_none(client):
-    assert client.get("/v1/session", headers=as_(None)).json()["role"] is None
-    assert client.get("/v1/session", headers=as_("admin")).json()["role"] == "admin"
+def test_a_key_with_no_role_reports_none(unassigned):
+    assert unassigned.get("/v1/session", headers=as_(None)).json()["role"] is None

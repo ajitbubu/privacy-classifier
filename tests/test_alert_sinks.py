@@ -271,3 +271,57 @@ def test_refused_delivery_stays_pending_and_paths_go_only_where_asked(tmp_path):
     assert drain(store, source_id, "share", [with_paths, without], 0)["sent"] == 1
     assert "locators" in with_paths.seen[0] and "locators" not in without.seen[0]
     store.close()
+
+
+class _SmtpRefusingOne(_Smtp):
+    def handle(self):
+        self.wfile.write(b"220 test\r\n")
+        data_mode, lines = False, []
+        for raw in self.rfile:
+            line = raw.decode().rstrip("\r\n")
+            if data_mode:
+                if line == ".":
+                    _Smtp.messages.append("\n".join(lines))
+                    data_mode, lines = False, []
+                    self.wfile.write(b"250 queued\r\n")
+                else:
+                    lines.append(line)
+                continue
+            verb = line.split(" ")[0].upper()
+            if verb == "EHLO":
+                self.wfile.write(b"250 test\r\n")
+            elif verb == "RCPT" and "refused@" in line:
+                self.wfile.write(b"450 try later\r\n")
+            elif verb == "DATA":
+                data_mode = True
+                self.wfile.write(b"354 go\r\n")
+            elif verb == "QUIT":
+                self.wfile.write(b"221 bye\r\n")
+                return
+            else:
+                self.wfile.write(b"250 ok\r\n")
+
+
+# Decided in the 2026-11-16 /review of PR #2: a recipient the server refused while
+# others accepted is logged (a count, no address) and the alert counts as
+# delivered; resending would repeat it to everyone, on every run, while a dead
+# address keeps refusing. Every recipient refused leaves it pending.
+def test_partly_refused_email_is_logged_not_resent_and_fully_refused_stays_pending(caplog):
+    import logging
+
+    _Smtp.messages = []
+    server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), _SmtpRefusingOne)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        partly = EmailSink("127.0.0.1", port, "s@example.com",
+                           ["soc@example.com", "refused@example.com"], security="none")
+        with caplog.at_level(logging.WARNING):
+            assert partly.send(EVENT, "share")
+        assert "refused@example.com" not in caplog.text
+        assert any(getattr(r, "refused", 0) == 1 for r in caplog.records)
+        nobody = EmailSink("127.0.0.1", port, "s@example.com", ["refused@example.com"],
+                           security="none")
+        assert not nobody.send(EVENT, "share")
+    finally:
+        server.shutdown()

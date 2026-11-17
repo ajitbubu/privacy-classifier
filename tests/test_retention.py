@@ -166,7 +166,8 @@ def test_sweep_keeps_going_after_a_failed_removal(env, monkeypatch):
     monkeypatch.setattr(storage, "delete_scan", broken_for_first)
     now["ms"] += 8 * DAY_MS
     counts = sweep(store, storage)  # must not raise
-    assert counts["deleted"] == 1 and counts["busy"] == 1
+    # A disk failure is counted as "failed", not "busy" (2026-11-16 /review of PR #2).
+    assert counts["deleted"] == 1 and counts["failed"] == 1 and counts["busy"] == 0
     assert store.get_scan(first)["files_state"] == "deleting"  # finished next sweep
     assert store.get_scan(second)["files_state"] == "deleted"
     monkeypatch.undo()
@@ -206,7 +207,7 @@ def test_sweep_deletes_expired_scans_and_orphans(env):
 
     now["ms"] += 5 * DAY_MS  # old and working are past 7 days; fresh is not
     counts = sweep(store, storage)
-    assert counts == {"deleted": 1, "stopping": 0, "busy": 0, "orphans": 1}
+    assert counts == {"deleted": 1, "stopping": 0, "busy": 0, "failed": 0, "orphans": 1}
     assert store.get_scan(old)["files_state"] == "deleted"
     assert store.get_scan(fresh)["files_state"] == "present"
     assert "00000000-0000-4000-8000-000000000000" not in storage.scan_ids()

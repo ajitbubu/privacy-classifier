@@ -33,4 +33,10 @@ describe("WeeklyBarChart", () => {
     expect(screen.getByText("Found")).toBeTruthy();
     expect(screen.getByText("Redacted")).toBeTruthy();
   });
+
+  it("draws an empty period as flat bars, not NaN", () => {
+    const { container } = render(<WeeklyBarChart max={0} weeks={[{ label: "W1", found: 0, redacted: 0 }]} />);
+    container.querySelectorAll("rect").forEach((r) => expect(r.getAttribute("height")).not.toBe("NaN"));
+    container.querySelectorAll("text").forEach((t) => expect(t.getAttribute("y")).not.toBe("NaN"));
+  });
 });

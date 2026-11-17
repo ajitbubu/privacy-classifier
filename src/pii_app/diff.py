@@ -28,10 +28,16 @@ from .store import ClaimedEvent, Store
 MAX_ALERT_ASSETS = 200
 
 
+def complete_read(coverage: str) -> bool:
+    """Every value that could hold a finding was read. A table whose binary
+    columns were skipped counts: findings come from its text columns, all read."""
+    return coverage in ("full", "partial:binary_columns_skipped")
+
+
 def finding_status(finding, asset, unlisted: set[str]) -> str:
     if asset.id in unlisted:
         return "asset_not_listed"
-    if asset.coverage != "full":
+    if not complete_read(asset.coverage):
         return "unverified"
     if finding.last_seen_run_id != asset.last_scanned_run_id:
         return "not_detected"

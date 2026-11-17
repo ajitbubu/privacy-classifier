@@ -207,3 +207,56 @@ def test_non_ole_msg_fails_explicitly():
     with pytest.raises(ScanError) as error:
         extract(b"From: a@example.com\n\nhello" + b"\0" * 2000, "x.msg", ocr=False)
     assert error.value.code == "msg_invalid"
+
+
+# --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
+
+
+def test_parquet_row_count_is_checked_from_the_footer_before_decoding():
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    out = io.BytesIO()  # a small file describing 1.1M rows
+    pq.write_table(pa.table({"v": pa.array(["x"] * 1_100_000).dictionary_encode()}), out)
+    assert len(out.getvalue()) < 1_000_000
+    with pytest.raises(ScanError) as error:
+        extract(out.getvalue(), "bomb.parquet", ocr=False)
+    assert error.value.code == "structured_node_limit"
+
+
+def test_avro_stops_at_its_budget(monkeypatch):
+    fastavro = pytest.importorskip("fastavro")
+    import pii_app.structured as structured
+
+    monkeypatch.setattr(structured, "MAX_NODES", 5)
+    schema = {"type": "record", "name": "R", "fields": [{"name": "v", "type": "string"}]}
+    out = io.BytesIO()
+    fastavro.writer(out, schema, [{"v": "x"}] * 10)
+    with pytest.raises(ScanError) as error:
+        extract(out.getvalue(), "many.avro", ocr=False)
+    assert error.value.code == "extracted_text_limit"
+
+
+def test_msg_with_only_an_rtf_body_says_the_body_was_not_scanned():
+    pytest.importorskip("olefile")
+    data = compound_file({
+        "__substg1.0_0037001F": _u("Payroll"),
+        "__substg1.0_0C1F001F": _u("asha@example.com"),
+        "__substg1.0_10090102": b"compressed rtf bytes",
+    })
+    document = extract(data, "rtf.msg", ocr=False)
+    assert [s.code for s in document.skipped] == ["msg_rtf_body_not_scanned"]
+
+
+def test_parquet_over_its_uncompressed_budget_is_refused_before_decoding(monkeypatch):
+    pa = pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    import pii_app.structured as structured
+
+    monkeypatch.setattr(structured, "PARQUET_MAX_UNCOMPRESSED", 100)
+    out = io.BytesIO()
+    pq.write_table(pa.table({"email": ["asha@example.com"] * 50}), out)
+    with pytest.raises(ScanError) as error:
+        extract(out.getvalue(), "big.parquet", ocr=False)
+    assert error.value.code == "extracted_text_limit"

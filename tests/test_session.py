@@ -200,3 +200,61 @@ def test_too_many_wrong_keys_pause_sign_in_for_everyone(client, monkeypatch):
 def test_right_keys_do_not_count_towards_the_pause(client):
     for _attempt in range(api.SIGN_IN_FAILURES + 5):
         sign_in(client)
+
+
+# Regression (2026-11-16 /review of PR #2): a non-ASCII session CSRF header made
+# compare_digest raise, a 500 instead of a 403.
+def test_non_ascii_session_csrf_value_is_refused_not_an_error(client):
+    sign_in(client)
+    path = f"/v1/findings/{seed()}/suppression"
+    headers = {**CSRF, "X-PII-Session-CSRF": b"\xe9t\xe9"}  # latin-1 bytes on the wire
+    response = client.put(path, json={"reason": "test data"}, headers=headers)
+    assert (response.status_code, response.json()["detail"]) == (403, "session_csrf_required")
+
+
+# Regressions (2026-11-16 /review of PR #2).
+
+def test_rotating_a_persons_key_ends_their_sessions(client, monkeypatch):
+    # Before: a session was checked by the person's name only, so a session
+    # signed in with a compromised key outlived the key's replacement.
+    sign_in(client)
+    new_key = "n" * 40
+    monkeypatch.setattr(api.app.state, "api_keys",
+                        {hashlib.sha256(new_key.encode()).hexdigest(): "asha",
+                         hashlib.sha256(OTHER.encode()).hexdigest(): "ravi"})
+    assert client.get("/v1/session").status_code == 401
+    assert sign_in(client, new_key).json()["actor"] == "asha"  # the new key signs in
+
+
+def test_a_session_that_names_no_key_must_sign_in_again(client):
+    # Sessions stored before sessions recorded their key (migration 0013).
+    token = "legacy-token"
+    api.app.state.store.create_session(api._token_hash(token), "asha", "c" * 20, 60_000)
+    client.cookies.set(api.SESSION_COOKIE, token)
+    assert client.get("/v1/session").status_code == 401
+
+
+def test_the_cookie_can_be_marked_secure_behind_a_tls_proxy(monkeypatch, tmp_path):
+    monkeypatch.setenv("PII_SESSION_COOKIE_SECURE", "1")
+    with make_client(monkeypatch, tmp_path) as plain_http:
+        cookie = sign_in(plain_http).headers["set-cookie"].lower()
+    assert "secure" in cookie
+
+
+def test_one_client_guessing_keys_does_not_lock_out_another(client, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(api.time, "monotonic", lambda: clock[0])
+    for _attempt in range(api.SIGN_IN_FAILURES):
+        client.post("/v1/session", json={"api_key": "x" * 40}, headers=CSRF)
+    assert client.post("/v1/session", json={"api_key": KEY}, headers=CSRF).status_code == 429
+    elsewhere = TestClient(api.app, client=("10.9.9.9", 50000))  # same app, other address
+    assert sign_in(elsewhere).json()["actor"] == "asha"
+
+
+def test_guessing_spread_over_many_clients_still_hits_a_ceiling(client, monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(api.time, "monotonic", lambda: clock[0])
+    for n in range(api.SIGN_IN_FAILURES_TOTAL):  # no `with`: the app is not restarted
+        one = TestClient(api.app, client=(f"10.0.{n // 250}.{n % 250}", 50000))
+        one.post("/v1/session", json={"api_key": "x" * 40}, headers=CSRF)
+    assert client.post("/v1/session", json={"api_key": KEY}, headers=CSRF).status_code == 429

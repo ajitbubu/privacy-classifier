@@ -6,7 +6,7 @@ counts (X(10)), USAGE DISPLAY (with an overpunched trailing sign), COMP-3
 groups, FILLER (skipped, not scanned), level 88 condition names (ignored).
 
 Refused, never guessed: REDEFINES, OCCURS ... DEPENDING ON, SIGN SEPARATE or
-LEADING, level 66 (RENAMES), PIC P scaling, COMP-1/COMP-2 floating point, and
+LEADING, SYNC/SYNCHRONIZED, level 66 (RENAMES), PIC P scaling, COMP-1/COMP-2 floating point, and
 variable-length records (an RDW prefix). A file whose length is not a whole
 number of records fails with record_length_mismatch.
 
@@ -14,7 +14,9 @@ Each record becomes one segment of "FIELD-NAME: value" lines. Every line's
 field span is the field's path with OCCURS indexes replaced by "*"
 (cobol/PHONES/*/PHONE-NO), so a finding's location never names a record or
 occurrence number. A field whose bytes cannot be decoded (a bad packed digit)
-is left out and counted in the document's warnings.
+fails the whole file with copybook_fields_undecodable: a wrong code page or
+layout looks the same, and a partly decoded file must not pass as scanned. A
+file over the extraction size limit fails with file_size_limit.
 """
 
 import re
@@ -60,7 +62,9 @@ _REFUSED = (("REDEFINES", "copybook_redefines_not_supported"),
             ("COMP-1", "copybook_float_not_supported"),
             ("COMP-2", "copybook_float_not_supported"),
             ("COMPUTATIONAL-1", "copybook_float_not_supported"),
-            ("COMPUTATIONAL-2", "copybook_float_not_supported"))
+            ("COMPUTATIONAL-2", "copybook_float_not_supported"),
+            ("SYNC", "copybook_sync_not_supported"),  # slack bytes would shift every field
+            ("SYNCHRONIZED", "copybook_sync_not_supported"))
 
 
 def _statements(text: str) -> list[str]:
@@ -73,6 +77,21 @@ def _statements(text: str) -> list[str]:
             continue  # comment
         lines.append(line)
     return [s.strip() for s in " ".join(lines).split(". ") if s.strip()]
+
+
+_NUMBER_TAKERS = {"OCCURS", "VALUE", "VALUES", "THRU", "THROUGH", "TO", "IS", "ARE", "PIC",
+                  "PICTURE", "TIMES"}
+
+
+def _stray_level(upper: list[str]) -> bool:
+    """A level number after the first word, where no clause takes a number: the
+    next entry's start, merged in because a period was missing."""
+    for index in range(2, len(upper)):
+        word = upper[index]
+        if re.fullmatch(r"0?[1-9]|[1-4][0-9]|66|77|88", word) and \
+                upper[index - 1] not in _NUMBER_TAKERS and not upper[index - 1].startswith("PIC"):
+            return True
+    return False
 
 
 def _picture(item: Item) -> None:
@@ -114,6 +133,8 @@ def parse_copybook(text: str) -> Item:
         if level == 66:
             raise CopybookError("copybook_renames_not_supported")
         upper = [w.upper() for w in words]
+        if sum(upper.count(w) for w in ("PIC", "PICTURE")) > 1 or _stray_level(upper):
+            raise CopybookError("copybook_invalid")  # two entries without a period between
         for keyword, code in _REFUSED:
             if keyword in upper:
                 raise CopybookError(code)
@@ -145,8 +166,8 @@ def parse_copybook(text: str) -> Item:
             raise CopybookError("copybook_invalid")
         stack[-1].children.append(item)
         stack.append(item)
-    if root is None:
-        raise CopybookError("copybook_invalid")
+    if root is None or not root.children:
+        raise CopybookError("copybook_invalid")  # an 01 with no fields decodes to nothing
     _resolve(root)
     if not 0 < record_length(root) <= MAX_RECORD_BYTES:
         raise CopybookError("copybook_record_length_invalid")
@@ -256,8 +277,11 @@ class Layout:
         return offset
 
     def documents(self, data: bytes):
+        from .extract import MAX_BYTES
         from .schema import ScanError
 
+        if len(data) > MAX_BYTES:  # the reader stops one byte past the limit
+            raise ScanError("file_size_limit")
         size = self.record_length
         if not data or len(data) % size:
             raise ScanError("record_length_mismatch")
@@ -272,9 +296,10 @@ class Layout:
             spec = builder.spec(f"cobol/record/{number + 1}", "cobol")
             if spec:
                 specs.append(spec)
-        warnings = [f"{counts['undecodable']} fields could not be decoded and were not scanned."] \
-            if counts["undecodable"] else []
-        return list(_batched(specs, "cobol", warnings))
+        if counts["undecodable"]:
+            # Never a quiet gap: a wrong code page or layout looks exactly like this.
+            raise ScanError("copybook_fields_undecodable")
+        return list(_batched(specs, "cobol", []))
 
 
 def load_layout(copybook_path: str, encoding: str = "cp037") -> Layout:

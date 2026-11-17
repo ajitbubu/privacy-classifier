@@ -262,3 +262,30 @@ def test_every_decision_change_is_recorded_with_who(env):  # noqa: F811
     assert _events(store, scan_id) == expected
     delete_scan_files(store, storage, scan_id, "user_request")
     assert _events(store, scan_id) == expected  # the audit trail stays
+
+
+# Regression (2026-11-16 /review of PR #2, found by both Codex passes): in a re-scan
+# saved in batches, every batch after the first copied decisions from the run being
+# written (which held only the first batch), so later findings lost their decision.
+def test_decisions_carry_over_into_every_batch_of_a_rescan(env):  # noqa: F811
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    record = AssetRecord(locator="upload/0", asset_digest="d", scan_config_hash="c",
+                         coverage="full", tier="CONFIDENTIAL", metadata={})
+
+    def scan_in_two_batches():
+        _scan, lease = store.claim_next_scan({}, 60_000)
+        file = store.list_scan_files(scan_id)[0]
+        store.add_file_batch(lease, file["id"], record, [_finding("text", 0, 5, digest="d1")])
+        store.add_file_batch(lease, file["id"], record, [_finding("text", 10, 15, digest="d2")])
+        store.finish_scan_file(lease, file["id"], record, "scanned", [])
+        store.release_scan(lease, scan_id, "completed")
+
+    scan_in_two_batches()
+    for row in store.resolve_decisions(scan_id):
+        store.set_occurrence_decision(row["occurrence_id"], "keep", None, "Helpline", "alex")
+    store.requeue_scan(scan_id, {}, "cfg2")
+    scan_in_two_batches()
+    after = store.resolve_decisions(scan_id)
+    assert len(after) == 2
+    assert [(r["decision"], r["provenance"]) for r in after] == [("keep", "occurrence")] * 2

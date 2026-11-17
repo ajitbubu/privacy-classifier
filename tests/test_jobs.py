@@ -631,3 +631,22 @@ def test_cli_sources_test_reports_an_unreachable_source_and_bad_alert_secret(cli
                    f"alerts: [{{kind: webhook, url_secret: '{tmp_path / 'no-such-file'}'}}]\n")
     code, _result, err = run_cli("sources", "test", "--job", str(bad))
     assert code == 2 and "webhook_secret_unreadable" in err
+
+
+# Regression (2026-11-16 /review of PR #2): a source lost mid-run (an SFTP drop,
+# an unmounted share) escaped run_job and left the run "running" until its lease
+# went stale; now the run ends as failed at once.
+def test_source_lost_mid_run_fails_the_run_instead_of_hanging(env):
+    from pii_app.connectors.base import SourceError
+
+    (env["root"] / "a.txt").write_text("contact asha@example.com")
+
+    class Dropping(FsConnector):
+        def read(self, ref):
+            raise SourceError("sftp_connection_lost")
+
+    outcome = run(env, connector=Dropping(str(env["root"])))
+    assert (outcome.status, outcome.summary["error"]) == ("failed", "sftp_connection_lost")
+    source_id = env["store"].ensure_source("share", "fs")
+    assert env["store"].count_runs(source_id, ("running",)) == 0
+    assert run(env).status == "completed"  # the lease was released

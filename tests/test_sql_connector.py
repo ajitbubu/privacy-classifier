@@ -137,7 +137,10 @@ def test_small_table_is_read_whole(env):
 def test_full_mode_reads_every_row(env):
     j = job(env, mode="full", include=["customers"], sample_rows=10)
     run(env, j)
-    assert assets(env, j)[0]["customers"].coverage == "full"
+    customers = assets(env, j)[0]["customers"]
+    # Every row was read, but the photo column was not: never "full".
+    assert customers.coverage == "partial:binary_columns_skipped"
+    assert customers.asset_metadata["rows_read"] == 300
 
 
 def test_sampled_findings_are_never_reported_as_gone(env):
@@ -338,3 +341,59 @@ def test_metadata_only_drift_uses_column_names(env, db_url):
     run(env, j)
     [event] = drift_events(env, j)
     assert event["tables"][0]["new_entities_by_column"] == {"aadhaar_no": ["IN_AADHAAR"]}
+
+
+# --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
+
+
+def test_column_named_after_a_value_is_masked_in_finding_paths(env, db_url):
+    engine = sa.create_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text('CREATE TABLE odd ("ravi@example.com" VARCHAR(50))'))
+        conn.execute(sa.text("INSERT INTO odd VALUES ('asha@example.com')"))
+    engine.dispose()
+    try:
+        j = job(env, include=["odd"])
+        run(env, j)
+        _, source_id = assets(env, j)
+        paths = {f.structural_path for f in env["store"].findings_for_source(source_id)}
+        assert paths and all("ravi@example.com" not in p for p in paths)
+    finally:
+        engine = sa.create_engine(db_url)
+        with engine.begin() as conn:
+            conn.execute(sa.text("DROP TABLE odd"))
+        engine.dispose()
+
+
+def test_table_over_the_cell_limit_is_refused_before_reading(env, monkeypatch):
+    import pii_app.connectors.sql as sql_mod
+
+    monkeypatch.setattr(sql_mod, "MAX_CELLS", 100)
+    j = job(env, mode="full", include=["customers"])
+    outcome = run(env, j)
+    assert outcome.summary["failures"] == {"sql_table_too_large": 1}
+
+
+def test_sampled_table_keeps_its_tier_when_a_sample_misses(env, db_url, monkeypatch):
+    import pii_app.jobs as jobs_mod
+
+    j = job(env, include=["customers"], sample_rows=10)
+    run(env, j)
+    first = assets(env, j)[0]["customers"].tier
+    assert first in ("RESTRICTED", "CONFIDENTIAL")
+    real = jobs_mod.tier_for
+    monkeypatch.setattr(jobs_mod, "tier_for", lambda labels: "UNDETERMINED")  # a sample that missed
+    run(env, j)
+    monkeypatch.setattr(jobs_mod, "tier_for", real)
+    assert assets(env, j)[0]["customers"].tier == first
+
+
+def test_findings_of_a_table_with_skipped_binary_columns_are_current(env):
+    # The text columns were all read: their findings are not "unverified".
+    j = job(env, mode="full", include=["customers"])
+    run(env, j)
+    by_locator, source_id = assets(env, j)
+    customers = by_locator["customers"]
+    statuses = {finding_status(f, customers, set())
+                for f in env["store"].findings_for_source(source_id) if f.asset_id == customers.id}
+    assert statuses == {"current"}

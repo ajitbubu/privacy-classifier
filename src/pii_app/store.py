@@ -74,6 +74,7 @@ runs = sa.Table(
     sa.Column("versions", sa.JSON, nullable=False),
     sa.Column("summary", sa.JSON, nullable=True),
     sa.Column("error_code", sa.String(100), nullable=True),
+    sa.Column("kind", sa.String(20), nullable=True),  # "changes", or NULL for a full run
     sa.Index("ix_runs_source_started", "source_id", "started_ms"),
 )
 
@@ -109,6 +110,8 @@ findings = sa.Table(
     sa.Column("last_seen_run_id", sa.String(36), nullable=False),
     sa.UniqueConstraint(*IDENTITY_COLUMNS, name="uq_findings_identity"),
     sa.Index("ix_findings_asset", "asset_id"),
+    sa.Index("ix_findings_digest", "value_digest", "entity"),
+    sa.Index("ix_findings_first_seen", "first_seen_run_id"),
 )
 
 alert_events = sa.Table(
@@ -187,6 +190,7 @@ sessions = sa.Table(
     sa.Column("csrf", sa.String(64), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("expires_ms", sa.BigInteger, nullable=False),
+    sa.Column("key_digest", sa.String(64), nullable=True),  # the signing-in key's SHA-256
 )
 
 # Every data-subject lookup: who asked about which data type, and how many
@@ -613,7 +617,8 @@ class Store:
             return source_id
 
     def start_run(
-        self, source_id: str, job_snapshot: dict, versions: dict, stale_after_ms: int
+        self, source_id: str, job_snapshot: dict, versions: dict, stale_after_ms: int,
+        kind: str | None = None,
     ) -> tuple[str, Lease | None]:
         """Create a run and try to take the source's lease. Returns (run_id,
         lease); lease is None when a live run holds it (run is skipped_locked).
@@ -635,7 +640,7 @@ class Store:
                 conn.execute(runs.insert().values(
                     id=run_id, source_id=source_id, status="skipped_locked",
                     lease_generation=None, started_ms=now, finished_ms=now,
-                    job_snapshot=job_snapshot, versions=versions,
+                    job_snapshot=job_snapshot, versions=versions, kind=kind,
                 ))
                 return run_id, None
 
@@ -650,7 +655,7 @@ class Store:
                 conn.execute(runs.insert().values(
                     id=run_id, source_id=source_id, status="skipped_locked",
                     lease_generation=None, started_ms=now, finished_ms=now,
-                    job_snapshot=job_snapshot, versions=versions,
+                    job_snapshot=job_snapshot, versions=versions, kind=kind,
                 ))
                 return run_id, None
 
@@ -664,7 +669,7 @@ class Store:
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
-                job_snapshot=job_snapshot, versions=versions,
+                job_snapshot=job_snapshot, versions=versions, kind=kind,
             ))
             return run_id, Lease(source_id, run_id, generation)
 
@@ -913,12 +918,19 @@ class Store:
             return conn.execute(
                 sa.select(sa.func.max(runs.c.started_ms)).where(runs.c.source_id == source_id)
                 .where(runs.c.status.notin_(CHANGES_STATUSES))
+                # Also a changes run that failed, was skipped or was superseded.
+                .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
             ).scalar_one()
 
     def asset_entities(self, asset_id: str) -> set[str]:
+        """Entities the asset's latest read found (not ones a later full read no
+        longer found, which stay in the table as not_detected)."""
         with self._read() as conn:
             return set(conn.execute(
-                sa.select(findings.c.entity).where(findings.c.asset_id == asset_id).distinct()
+                sa.select(findings.c.entity).distinct()
+                .select_from(findings.join(assets, findings.c.asset_id == assets.c.id))
+                .where(findings.c.asset_id == asset_id)
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
             ).scalars())
 
     def asset_has_entity(self, asset_id: str, entity: str) -> bool:
@@ -1086,14 +1098,15 @@ class Store:
 
     # --- browser sessions ----------------------------------------------------------
 
-    def create_session(self, token_hash: str, actor: str, csrf: str, ttl_ms: int) -> int:
+    def create_session(self, token_hash: str, actor: str, csrf: str, ttl_ms: int,
+                       key_digest: str | None = None) -> int:
         """Store a new session and drop expired ones. Returns when it expires."""
         now = self.clock()
         with self.engine.begin() as conn:
             conn.execute(sessions.delete().where(sessions.c.expires_ms <= now))
             conn.execute(sessions.insert().values(
                 token_hash=token_hash, actor=actor, csrf=csrf, created_ms=now,
-                expires_ms=now + ttl_ms))
+                expires_ms=now + ttl_ms, key_digest=key_digest))
         return now + ttl_ms
 
     def session(self, token_hash: str):
@@ -1508,13 +1521,22 @@ class Store:
         return None
 
     def _stopped_attempts(self, source_id: str) -> int:
-        """Runs on this scan's source whose worker stopped mid-scan."""
+        """Runs on this scan's source whose worker stopped mid-scan, since its
+        last run that ended normally: a re-scan starts with a clean count."""
+        stopped = ("abandoned", "superseded")
         with self._read() as conn:
-            return conn.execute(
-                sa.select(sa.func.count()).select_from(runs)
+            last_ended = conn.execute(
+                sa.select(sa.func.max(runs.c.started_ms))
                 .where(runs.c.source_id == source_id)
-                .where(runs.c.status.in_(("abandoned", "superseded")))
+                # Not a run that never started work (skipped_locked, cancelled).
+                .where(runs.c.status.notin_((*stopped, "running", "skipped_locked", "cancelled")))
             ).scalar_one()
+            query = (sa.select(sa.func.count()).select_from(runs)
+                     .where(runs.c.source_id == source_id)
+                     .where(runs.c.status.in_(stopped)))
+            if last_ended is not None:
+                query = query.where(runs.c.started_ms > last_ended)
+            return conn.execute(query).scalar_one()
 
     def _give_up(self, lease: Lease, scan_id: str) -> None:
         with self.engine.begin() as conn:
@@ -1556,7 +1578,7 @@ class Store:
             self._fence(conn, lease)
             asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
             merged = self._merge_occurrences(conn, asset_id, lease, scan_file_id, stored or [])
-            self._carry_decisions(conn, scan_file_id, merged)
+            self._carry_decisions(conn, scan_file_id, merged, lease.run_id)
             conn.execute(occurrences.delete()
                          .where(occurrences.c.scan_file_id == scan_file_id)
                          .where(occurrences.c.run_id == lease.run_id))
@@ -1598,16 +1620,19 @@ class Store:
         return merged
 
     def _carry_decisions(self, conn, scan_file_id: str, merged: dict[tuple, dict],
-                         loci: set[str] | None = None) -> None:
+                         current_run: str, loci: set[str] | None = None) -> None:
         """Carry review decisions over from the file's previous results, matched
         by identity (this upload + canonical position + entity): eng run 2.
         `loci` limits the lookup to the positions of one batch."""
-        # The newest run that produced results for this file: usually its current
-        # run, but not after a re-scan where the file failed (no occurrences).
+        # The newest earlier run that produced results for this file: usually its
+        # current results, but not after a re-scan where the file failed (no
+        # occurrences). Never the run being written: after its first batch it
+        # holds that batch only, and later batches would copy nothing.
         source_run = conn.execute(
             sa.select(occurrences.c.run_id)
             .join(runs, runs.c.id == occurrences.c.run_id)
             .where(occurrences.c.scan_file_id == scan_file_id)
+            .where(occurrences.c.run_id != current_run)
             .order_by(runs.c.started_ms.desc()).limit(1)
         ).scalar_one_or_none()
         if source_run is None:
@@ -1657,7 +1682,7 @@ class Store:
                     if detectors != sorted(old.detectors):
                         conn.execute(occurrences.update().where(occurrences.c.id == old.id)
                                      .values(detectors=detectors))
-            self._carry_decisions(conn, scan_file_id, merged, loci)
+            self._carry_decisions(conn, scan_file_id, merged, lease.run_id, loci)
             if merged:
                 conn.execute(occurrences.insert(), list(merged.values()))
             return len(merged)

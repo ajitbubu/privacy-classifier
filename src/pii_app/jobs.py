@@ -32,6 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .alerts import build_sink, drain
 from .connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
 from .connectors.fs import FsConnector
+from .diff import complete_read
 from .extract import extract_documents
 from .keys import KeyRing
 from .normalize import NORMALIZATION_VERSION
@@ -229,10 +230,18 @@ def load_job(path: str) -> Job:
     except yaml.YAMLError:
         raise JobConfigError("job_file_not_yaml") from None
     try:
-        return Job.model_validate(raw)
+        job = Job.model_validate(raw)
     except ValidationError as exc:
         fields = sorted({".".join(str(part) for part in error["loc"]) for error in exc.errors()})
         raise JobConfigError("job_invalid", fields) from None
+    if job.retention_rules_ref:  # a path to a rules file: check it now, not at the first run
+        from .retention_policy import RetentionConfigError, load_rules
+
+        try:
+            load_rules(job.retention_rules_ref)
+        except RetentionConfigError as exc:
+            raise JobConfigError(exc.code, exc.fields) from None
+    return job
 
 
 @dataclass(frozen=True)
@@ -410,6 +419,7 @@ def run_job(
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
         stale_after_ms=int(config.stale_after_seconds * 1000),
+        kind=None if only is None else "changes",
     )
     if lease is None:
         log.info("run skipped: source locked", extra={"run_id": run_id})
@@ -445,10 +455,22 @@ def run_job(
             if heartbeat.lost.is_set():
                 raise LeaseLost()
             locator = mask_locator(ref.locator, keyring.fingerprint)
-            outcome = _scan_asset(
-                store, lease, connector, pipeline, keyring, settings, ref, locator,
-                config_hash, full_rescan, rules, now_ms,
-            )
+            try:
+                outcome = _scan_asset(
+                    store, lease, connector, pipeline, keyring, settings, ref, locator,
+                    config_hash, full_rescan, rules, now_ms,
+                )
+            except SourceError as exc:
+                # The source went away mid-run (connection lost, mount gone): end
+                # the run as failed now, rather than leave it "running" until its
+                # lease goes stale. Assets not reached keep their earlier state.
+                summary = {"error": exc.code, "assets": dict(counts),
+                           "failures": dict(failures)}
+                store.finish_run(lease, "failed", summary, error_code=exc.code,
+                                 events=[("run_failed", {"run_id": run_id, "error": exc.code})]
+                                 if sinks else None)
+                return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
+                               summary)
             counts[outcome["result"]] += 1
             if outcome.get("failure"):
                 failures[outcome["failure"]] += 1
@@ -612,8 +634,9 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
             # Keep what the last good read recorded (a table's columns, for C4,
             # and its retention results, re-dated for this run).
             metadata=_with_retention(
-                {**previous.asset_metadata, **ref.metadata} if previous is not None
-                else ref.metadata, rules,
+                # "key": a raw S3 object key stored before 2026-11-16; never kept.
+                {**{k: v for k, v in previous.asset_metadata.items() if k != "key"},
+                 **ref.metadata} if previous is not None else ref.metadata, rules,
                 store.asset_entities(previous.id) if previous is not None else set(), now_ms),
         ), None)
         log.info("asset failed", extra={"code": code})
@@ -622,11 +645,17 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
     tier = tier_for(item.internal_label for item in stored)
     if tier == "UNDETERMINED" and metadata.get("name_based_candidates"):
         tier = "NAME_BASED_CANDIDATE"
+    if not complete_read(coverage) and previous is not None and previous.tier in TIER_ORDER \
+            and TIER_ORDER.index(previous.tier) < TIER_ORDER.index(tier):
+        # A partial read (a sample) that missed earlier findings proves nothing:
+        # they stay, as unverified, and so does the tier they set.
+        tier = previous.tier
     drift = None
     if "column_names" in metadata:  # a database table
         entities = _column_entities(stored, metadata,
                                     lambda name: mask_locator(name, keyring.fingerprint))
-        if previous is not None and coverage != "full" and not previous.coverage.startswith("failed"):
+        if previous is not None and not complete_read(coverage) \
+                and not previous.coverage.startswith("failed"):
             for column, kept in previous.asset_metadata.get("column_entities", {}).items():
                 if column in metadata["column_names"]:  # a sample: keep what earlier reads saw
                     entities[column] = sorted(set(entities.get(column, [])) | set(kept))

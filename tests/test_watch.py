@@ -294,3 +294,28 @@ def test_cli_serve_reads_a_changed_file_without_waiting_for_the_next_full_run(en
         assert proc.wait(timeout=30) == 0
     finally:
         proc.kill()
+
+
+# Regression (2026-11-16 /review of PR #2, state-machines and adversarial reviews):
+# only changes runs that ended as changes/changes_partial were left out of the due
+# time, so one that failed (root gone) or was skipped (source locked) pushed the
+# next full listing back by a whole interval.
+def test_a_failed_or_skipped_changes_run_does_not_push_back_the_full_run(watched):
+    import shutil
+
+    scheduler = Scheduler([watched["job"]], watched["store"], watched["run_one"])
+    watched["run_one"](watched["job"])
+    due = scheduler.due_ms(watched["job"])
+
+    source_id = watched["store"].ensure_source("share", "fs")
+    # Another process holds the source (started with the full run, so it moves nothing).
+    _held, lease = watched["store"].start_run(source_id, {}, {}, stale_after_ms=10**9)
+    watched["now"][0] += MINUTE  # within the lease's 120 s, so it still holds
+    assert changes(watched, ["a.txt"]).status == "skipped_locked"
+    assert scheduler.due_ms(watched["job"]) == due
+    watched["store"].finish_run(lease, "completed", {})
+
+    watched["now"][0] += 5 * MINUTE
+    shutil.rmtree(watched["root"])
+    assert changes(watched, ["a.txt"]).status == "failed"
+    assert scheduler.due_ms(watched["job"]) == due

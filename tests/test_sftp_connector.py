@@ -35,7 +35,17 @@ class _Sftp(paramiko.SFTPServerInterface):
     ROOT = ""
 
     def _real(self, path):
-        return os.path.join(self.ROOT, self.canonicalize(path).lstrip("/"))
+        return os.path.join(self.ROOT, os.path.normpath("/" + path).lstrip("/"))
+
+    def canonicalize(self, path):
+        """Like a real server's realpath: links are resolved."""
+        real = os.path.realpath(self._real(path))
+        root = os.path.realpath(self.ROOT)
+        if real == root:
+            return "/"
+        if real.startswith(root + os.sep):
+            return "/" + os.path.relpath(real, root)
+        return "/outside" + real  # resolved to a place outside the served folder
 
     def list_folder(self, path):
         real = self._real(path)
@@ -181,3 +191,64 @@ def test_job_needs_a_credential(tmp_path):
     path.write_text("version: 1\nname: p\nsource: {kind: sftp, host: h, username: u, known_hosts_secret: k}\n")
     with pytest.raises(JobConfigError):
         load_job(str(path))
+
+
+# --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
+
+
+def test_read_refuses_escapes_late_links_and_swapped_folders(server):
+    from pii_app.connectors.base import AssetReadError, AssetRef
+
+    c = connector(server)
+    [ref] = list(c.list_assets())
+    with pytest.raises(AssetReadError) as error:
+        c.read(AssetRef(locator="../secret.txt", filename="secret.txt", digest="x", metadata={}))
+    assert error.value.code == "path_outside_root"
+
+    target = server["served"] / "hr" / "staff.csv"
+    target.unlink()
+    os.symlink(server["tmp"] / "secret.txt", target)
+    with pytest.raises(AssetReadError) as error:
+        c.read(ref)
+    assert error.value.code == "symlink_not_followed"
+
+    # A folder above the file swapped for a link to outside the served folder.
+    outside = server["tmp"] / "elsewhere"
+    outside.mkdir()
+    (outside / "x.txt").write_text("ravi@example.com")
+    (server["served"] / "hr" / "sub").symlink_to(outside)
+    sneaky = AssetRef(locator="sub/x.txt", filename="x.txt", digest="x", metadata={})
+    with pytest.raises(AssetReadError) as error:
+        c.read(sneaky)
+    assert error.value.code == "path_outside_root"
+    c.close()
+
+
+def test_changed_host_key_is_refused(server, tmp_path):
+    other = paramiko.RSAKey.generate(2048)
+    known = tmp_path / "changed"
+    known.write_text(f"[127.0.0.1]:{server['port']} {other.get_name()} {other.get_base64()}\n")
+    with pytest.raises(SourceError) as error:
+        list(connector(server, known_hosts_secret=str(known)).list_assets())
+    assert error.value.code in ("sftp_host_key_mismatch", "sftp_host_key_unknown_or_ssh_error")
+
+
+def test_unreadable_root_is_a_source_failure_not_an_empty_source(server):
+    hr = server["served"] / "hr"
+    hr.chmod(0)
+    try:
+        with pytest.raises(SourceError) as error:
+            list(connector(server).list_assets())
+        assert error.value.code == "source_root_unreadable"
+    finally:
+        hr.chmod(0o755)
+
+
+
+def test_a_connection_lost_while_reading_ends_the_run(server):
+    c = connector(server)
+    [ref] = list(c.list_assets())
+    c.sftp().get_channel().close()  # the server went away after listing
+    with pytest.raises(SourceError) as error:
+        c.read(ref)
+    assert error.value.code == "sftp_connection_lost"

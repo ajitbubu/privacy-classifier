@@ -20,6 +20,8 @@ from collections.abc import Iterator
 from ..extract import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 
+CHANNEL_TIMEOUT_SECONDS = 60  # a server that stops answering must not stall every job
+
 
 class SftpConnector:
     kind = "sftp"
@@ -69,6 +71,7 @@ class SftpConnector:
                            banner_timeout=15, auth_timeout=15, look_for_keys=False,
                            allow_agent=False, **kwargs)
             self._sftp = client.open_sftp()
+            self._sftp.get_channel().settimeout(CHANNEL_TIMEOUT_SECONDS)
         except paramiko.BadHostKeyException:
             client.close()
             raise SourceError("sftp_host_key_mismatch") from None
@@ -89,17 +92,29 @@ class SftpConnector:
             self._client.close()
         self._client = self._sftp = None
 
+    def _lost(self) -> bool:
+        """The connection is gone (paramiko then raises a plain OSError)."""
+        channel = self._sftp.get_channel() if self._sftp is not None else None
+        return channel is None or channel.closed
+
     def _root(self) -> str:
+        import paramiko
+
         sftp = self.sftp()
         try:
             root = sftp.normalize(self.root)
             if not stat_mod.S_ISDIR(sftp.lstat(root).st_mode):
                 raise SourceError("source_root_missing")
+        except (paramiko.SSHException, EOFError, socket.timeout):
+            raise SourceError("sftp_connection_lost") from None
         except OSError:
-            raise SourceError("source_root_missing") from None
+            raise SourceError("sftp_connection_lost" if self._lost()
+                              else "source_root_missing") from None
         return root
 
     def list_assets(self) -> Iterator[AssetRef]:
+        import paramiko
+
         root = self._root()
         sftp = self.sftp()
         pending = [root]
@@ -107,7 +122,11 @@ class SftpConnector:
             directory = pending.pop()
             try:
                 entries = sorted(sftp.listdir_attr(directory), key=lambda e: e.filename)
+            except (paramiko.SSHException, EOFError, socket.timeout):
+                raise SourceError("sftp_connection_lost") from None
             except OSError:
+                if directory == root:  # nothing could be listed: not an empty source
+                    raise SourceError("source_root_unreadable") from None
                 self.stats["skipped_unreadable_dir"] += 1
                 continue
             for entry in entries:
@@ -124,10 +143,12 @@ class SftpConnector:
                 relative = posixpath.relpath(path, root)
                 if not self.selection.wanted(relative, self.stats):
                     continue
-                modified_ms = int(entry.st_mtime or 0) * 1000
+                metadata = {"size_bytes": entry.st_size}
+                if entry.st_mtime is not None:  # unknown: never stored as 1970
+                    metadata["modified_ms"] = int(entry.st_mtime) * 1000
                 yield AssetRef(locator=relative, filename=entry.filename,
-                               digest=f"{entry.st_size}:{modified_ms}",
-                               metadata={"size_bytes": entry.st_size, "modified_ms": modified_ms})
+                               digest=f"{entry.st_size}:{metadata.get('modified_ms', '')}",
+                               metadata=metadata)
 
     def read(self, ref: AssetRef) -> bytes:
         if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
@@ -136,17 +157,29 @@ class SftpConnector:
         path = posixpath.normpath(posixpath.join(root, ref.locator))
         if not path.startswith(root.rstrip("/") + "/"):
             raise AssetReadError("path_outside_root")
+        import paramiko
+
         sftp = self.sftp()
         try:
             if stat_mod.S_ISLNK(sftp.lstat(path).st_mode):
                 raise AssetReadError("symlink_not_followed")
+            # The server's own resolution: catches a folder above the file that was
+            # swapped for a link after listing.
+            if not sftp.normalize(path).startswith(root.rstrip("/") + "/"):
+                raise AssetReadError("path_outside_root")
             with sftp.open(path, "rb") as handle:
                 return handle.read(MAX_BYTES + 1)
-        except FileNotFoundError:
-            raise AssetReadError("asset_vanished") from None
-        except PermissionError:
-            raise AssetReadError("permission_denied") from None
-        except OSError:
+        except (paramiko.SSHException, EOFError, socket.timeout):
+            # The connection is gone: every later read would fail the same way,
+            # so the run ends as failed instead of marking each file.
+            raise SourceError("sftp_connection_lost") from None
+        except OSError as exc:
+            if self._lost():
+                raise SourceError("sftp_connection_lost") from None
+            if isinstance(exc, FileNotFoundError):
+                raise AssetReadError("asset_vanished") from None
+            if isinstance(exc, PermissionError):
+                raise AssetReadError("permission_denied") from None
             raise AssetReadError("read_failed") from None
 
     def probe(self, ref: AssetRef) -> None:

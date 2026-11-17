@@ -164,3 +164,34 @@ def test_table_rows_older_than_the_rule_are_counted(env):
     leads = asset_retention(env, "crm", "leads")["rows-30d"]
     assert (leads["status"], leads["rows_over"], leads["rows_dated"]) == ("exceeds", 2, 4)
     assert asset_retention(env, "crm", "notes")["rows-30d"]["status"] == "clock_unavailable"
+
+
+# Regression (2026-11-16 /review of PR #2): an unchanged file was checked against
+# every entity it had ever held, so a value removed by an edit came back.
+def test_removed_value_does_not_come_back_on_an_unchanged_run(env):
+    path = env["root"] / "mail.txt"
+    path.write_text("contact asha@example.com")
+    old = time.time() - 400 * 86_400
+    os.utime(path, (old, old))
+    j = fs_job(env)
+    run(env, j)
+    assert "mail-1y" in asset_retention(env, "share", "mail.txt")
+    path.write_text("nothing personal here")
+    os.utime(path, (old, old + 1))
+    run(env, j)  # full read: EMAIL gone, so the EMAIL rule no longer applies
+    assert "mail-1y" not in asset_retention(env, "share", "mail.txt")
+    run(env, j)  # unchanged: must not resurrect it
+    assert "mail-1y" not in asset_retention(env, "share", "mail.txt")
+
+
+def test_bad_rules_file_is_refused_when_the_job_is_loaded(tmp_path):
+    from pii_app.jobs import load_job
+
+    rules = tmp_path / "rules.yaml"
+    rules.write_text("version: 1\nrules: []\n")
+    job_file = tmp_path / "job.yaml"
+    job_file.write_text(f"version: 1\nname: x\nretention_rules_ref: {rules}\n"
+                        "source: {kind: fs, root: /data}\n")
+    with pytest.raises(JobConfigError) as error:
+        load_job(str(job_file))
+    assert error.value.code == "retention_rules_invalid"

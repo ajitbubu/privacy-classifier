@@ -256,7 +256,15 @@ class EmailSink:
                     client.starttls(context=context)
                 if self.username:
                     client.login(self.username, self._password or "")
-                client.send_message(self.message(event, source))
+                refused = client.send_message(self.message(event, source))
+            if refused:
+                # Accepted for some recipients: counted as delivered, because a
+                # resend would repeat it to everyone on every run (and to every
+                # other destination) while a dead address keeps refusing. The
+                # count is logged; the addresses are not. Every recipient refused
+                # raises, and the alert stays pending.
+                log.warning("alert email refused by some recipients",
+                            extra={"event_id": event.id, "refused": len(refused)})
             return True
         except (smtplib.SMTPException, OSError, ssl.SSLError):
             return False

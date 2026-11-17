@@ -38,7 +38,7 @@ def delete_scan_files(store: Store, storage: EncryptedStorage, scan_id: str,
 def sweep(store: Store, storage: EncryptedStorage) -> dict[str, int]:
     """Delete expired scans' files. A scan still working is asked to stop and
     is deleted on a later sweep. Storage folders with no scan row are removed."""
-    counts = {"deleted": 0, "stopping": 0, "busy": 0, "orphans": 0}
+    counts = {"deleted": 0, "stopping": 0, "busy": 0, "failed": 0, "orphans": 0}
     for scan in store.expired_scans():
         if scan["state"] in ("queued", "running", "pausing"):
             try:
@@ -56,7 +56,7 @@ def sweep(store: Store, storage: EncryptedStorage) -> dict[str, int]:
         except OSError:
             # The removal failed: the scan stays "deleting" and the next sweep
             # finishes it. One bad folder must not stop the others.
-            counts["busy"] += 1
+            counts["failed"] += 1  # not "busy": a disk problem
             log.warning("retention removal failed", extra={"scan_id": scan["id"]})
     for scan_id in storage.scan_ids():
         if store.get_scan(scan_id) is None:

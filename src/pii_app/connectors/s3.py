@@ -32,7 +32,10 @@ class S3Connector:
                  endpoint_url: str | None = None, credentials_secret: str | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  client=None):
-        self.bucket, self.prefix = bucket, prefix
+        # A prefix names a folder: "exports" and "exports/" both mean "exports/",
+        # so locators stay "a.csv" (as before) and "exportsX.txt" is not in it.
+        self.bucket = bucket
+        self.prefix = prefix if not prefix or prefix.endswith("/") else prefix + "/"
         self.region, self.endpoint_url = region, endpoint_url
         self.credentials_secret = credentials_secret
         self.selection = Selection(include, exclude)
@@ -63,9 +66,9 @@ class S3Connector:
         return self._client
 
     def list_assets(self) -> Iterator[AssetRef]:
+        client = self.client()  # fails with s3_extra_missing before botocore is imported
         from botocore.exceptions import BotoCoreError, ClientError
 
-        client = self.client()
         try:
             pages = client.get_paginator("list_objects_v2").paginate(
                 Bucket=self.bucket, Prefix=self.prefix)
@@ -74,15 +77,18 @@ class S3Connector:
                     key = item["Key"]
                     if key.endswith("/"):
                         continue  # folder marker
-                    relative = key[len(self.prefix):].lstrip("/") if self.prefix else key
+                    # Exactly the key after the prefix: no normalising, so two keys
+                    # never share a locator, and prefix + locator is the key again.
+                    relative = key[len(self.prefix):]
                     if not self.selection.wanted(relative, self.stats):
                         continue
                     modified_ms = int(item["LastModified"].timestamp() * 1000)
                     yield AssetRef(
                         locator=relative, filename=relative.rsplit("/", 1)[-1],
                         digest=f"{item.get('ETag', '').strip(chr(34))}:{item['Size']}:{modified_ms}",
-                        metadata={"size_bytes": item["Size"], "modified_ms": modified_ms,
-                                  "key": key},
+                        # No key here: metadata is stored, and the key can hold personal
+                        # data that the masked locator does not show.
+                        metadata={"size_bytes": item["Size"], "modified_ms": modified_ms},
                     )
         except ClientError as exc:
             code = _code(exc)
@@ -95,13 +101,14 @@ class S3Connector:
             raise SourceError("s3_unreachable") from None
 
     def read(self, ref: AssetRef) -> bytes:
-        from botocore.exceptions import BotoCoreError, ClientError
-
         if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # not downloaded
+        client = self.client()
+        from botocore.exceptions import BotoCoreError, ClientError
+
         try:
-            response = self.client().get_object(
-                Bucket=self.bucket, Key=ref.metadata["key"], Range=f"bytes=0-{MAX_BYTES}")
+            response = client.get_object(
+                Bucket=self.bucket, Key=self.prefix + ref.locator, Range=f"bytes=0-{MAX_BYTES}")
             return response["Body"].read(MAX_BYTES + 1)
         except ClientError as exc:
             code = _code(exc)

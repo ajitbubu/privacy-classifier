@@ -34,6 +34,8 @@ class Graph:
     def __init__(self):
         self.calls, self.throttle_once, self.auth_seen_on_download = [], True, []
         self.bad_secret = False
+        self.tokens_issued, self.reject_next_get, self.foreign_next_link = 0, False, False
+        self.bad_json, self.no_modified = False, False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -51,7 +53,8 @@ class Graph:
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 if outer.bad_secret or "client_secret=s3cret" not in body:
                     return self._json(401, {"error": "invalid_client"})
-                self._json(200, {"access_token": TOKEN})
+                outer.tokens_issued += 1
+                self._json(200, {"access_token": TOKEN, "expires_in": 3599})
 
             def do_GET(self):
                 path = urlsplit(self.path).path
@@ -65,6 +68,9 @@ class Graph:
                     return self.wfile.write(data)
                 if self.headers.get("Authorization") != f"Bearer {TOKEN}":
                     return self._json(401, {})
+                if outer.reject_next_get:  # the token was revoked early
+                    outer.reject_next_get = False
+                    return self._json(401, {})
                 base = f"http://127.0.0.1:{outer.port}/v1.0"
                 if path == "/v1.0/sites/contoso.sharepoint.com:/sites/HR":
                     return self._json(200, {"id": "site1"})
@@ -74,13 +80,23 @@ class Graph:
                     if outer.throttle_once:
                         outer.throttle_once = False
                         return self._json(429, {}, {"Retry-After": "2"})
+                    if outer.bad_json:
+                        data = b"<html>not json</html>"
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        return self.wfile.write(data)
+                    nxt = ("https://elsewhere.example/v1.0/page2" if outer.foreign_next_link
+                           else f"{base}/drives/d1/root/children/page2")
                     return self._json(200, {
                         "value": [{"id": "dirA", "name": "Payroll", "folder": {}}],
-                        "@odata.nextLink": f"{base}/drives/d1/root/children/page2"})
+                        "@odata.nextLink": nxt})
                 if path == "/v1.0/drives/d1/root/children/page2":
-                    return self._json(200, {"value": [
-                        {"id": "f2", "name": "notes.txt", "size": 17, "eTag": "e2",
-                         "lastModifiedDateTime": "2026-11-01T10:00:00Z", "file": {}}]})
+                    item = {"id": "f2", "name": "notes.txt", "size": 17, "eTag": "e2",
+                            "lastModifiedDateTime": "2026-11-01T10:00:00Z", "file": {}}
+                    if outer.no_modified:
+                        del item["lastModifiedDateTime"]
+                    return self._json(200, {"value": [item]})
                 if path == "/v1.0/drives/d1/items/dirA/children":
                     return self._json(200, {"value": [
                         {"id": f, "name": FILES[f][0], "size": len(FILES[f][1]), "eTag": "e" + f,
@@ -178,3 +194,39 @@ def test_plain_http_endpoints_are_refused_except_localhost(tmp_path):
                     "client_secret_secret: x, site_hostname: h, graph_url: 'http://graph.example/v1.0'}\n")
     with pytest.raises(JobConfigError):
         load_job(str(path))
+
+
+# --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
+
+
+def no_wait(graph, **kw):
+    return SharePointConnector(**source(graph, **kw), sleep=lambda s: None)
+
+
+def test_next_link_to_another_host_is_refused(graph):
+    graph.foreign_next_link = True
+    with pytest.raises(SourceError) as error:
+        list(no_wait(graph).list_assets())
+    assert error.value.code == "sharepoint_list_failed"
+
+
+def test_a_rejected_token_is_replaced_once(graph):
+    c = no_wait(graph)
+    refs = list(c.list_assets())
+    graph.reject_next_get = True
+    ref = next(r for r in refs if r.locator == "Payroll/staff.csv")
+    assert b"asha@example.com" in c.read(ref)
+    assert graph.tokens_issued == 2
+
+
+def test_a_page_that_is_not_json_is_a_source_failure(graph):
+    graph.bad_json = True
+    with pytest.raises(SourceError) as error:
+        list(no_wait(graph).list_assets())
+    assert error.value.code == "sharepoint_list_failed"
+
+
+def test_unknown_modified_time_is_left_out(graph):
+    graph.no_modified = True
+    ref = next(r for r in no_wait(graph).list_assets() if r.locator == "notes.txt")
+    assert "modified_ms" not in ref.metadata

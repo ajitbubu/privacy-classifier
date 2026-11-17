@@ -84,7 +84,8 @@ SESSION_TTL_MS = 12 * 60 * 60 * 1000  # then the person signs in again
 # Guessing a key: after this many wrong keys within the window, sign-in is
 # refused for everyone until the window has passed. Counted in this process, for
 # all callers together: behind the proxy every caller has the same address.
-SIGN_IN_FAILURES = 10
+SIGN_IN_FAILURES = 10  # wrong keys a minute from one client address
+SIGN_IN_FAILURES_TOTAL = 100  # and from everyone: a ceiling on spread-out guessing
 SIGN_IN_WINDOW_S = 60.0
 _SAFE_METHODS = ("GET", "HEAD", "OPTIONS")
 
@@ -122,11 +123,16 @@ def _session(request: Request):
     if not token or store is None:
         return None
     row = store.session(_token_hash(token))
-    if row is None:
-        return None
+    if row is None or not row.key_digest:
+        return None  # a session from before sessions named their key: sign in again
+    # The session lives only while the very key it was signed in with is still
+    # configured for the same person: rotating a key ends its sessions.
     api_keys = getattr(request.app.state, "api_keys", None)
-    known = (row.actor in api_keys.values()) if api_keys is not None \
-        else row.actor == SHARED_KEY_ACTOR
+    if api_keys is not None:
+        known = api_keys.get(row.key_digest) == row.actor
+    else:
+        expected = hashlib.sha256(os.getenv("PII_API_KEY", "").encode()).hexdigest()
+        known = row.actor == SHARED_KEY_ACTOR and secrets.compare_digest(row.key_digest, expected)
     return row if known else None
 
 
@@ -185,8 +191,10 @@ def authenticate(request: Request, x_api_key: str | None = Header(default=None))
     if x_api_key is None:
         row = _session(request)
         if row is not None:
+            presented = request.headers.get(SESSION_CSRF_HEADER, "")
+            # Compared as bytes: compare_digest refuses non-ASCII str (a 500, not a 403).
             if request.method not in _SAFE_METHODS and not secrets.compare_digest(
-                    request.headers.get(SESSION_CSRF_HEADER, ""), row.csrf):
+                    presented.encode("utf-8", "surrogateescape"), row.csrf.encode()):
                 raise HTTPException(403, "session_csrf_required")
             return _check_role(request, row.actor)
     return _check_role(request, _key_actor(request, x_api_key))
@@ -205,7 +213,8 @@ async def lifespan(app: FastAPI):
         ocr_engine=build_ocr_engine(settings),
     )
     app.state.settings = settings
-    app.state.sign_in_failures = deque()  # monotonic times of recent wrong keys
+    # Monotonic times of recent wrong keys: "*" for everyone, then per client address.
+    app.state.sign_in_failures = {"*": deque()}
     store_url = os.getenv("PII_STORE_URL")
     app.state.store = Store(store_url) if store_url else None
     ring_file = os.getenv("PII_HMAC_KEYRING")
@@ -960,27 +969,40 @@ def sign_in(body: SignIn, request: Request, response: Response,
     CSRF value to send as X-PII-Session-CSRF on every write. A new session is
     made each time; the key is checked and then forgotten. Too many wrong
     keys in a minute and sign-in is refused (429) until the minute has passed."""
-    failures = request.app.state.sign_in_failures
+    buckets = request.app.state.sign_in_failures
+    client = request.client.host if request.client else "unknown"
     with _sign_in_lock:
         now = time.monotonic()
-        while failures and now - failures[0] > SIGN_IN_WINDOW_S:
-            failures.popleft()
-        if len(failures) >= SIGN_IN_FAILURES:
-            wait = int(SIGN_IN_WINDOW_S - (now - failures[0])) + 1
-            raise HTTPException(429, "too_many_sign_in_attempts",
-                                headers={"Retry-After": str(wait)})
+        for name in list(buckets):
+            bucket = buckets[name]
+            while bucket and now - bucket[0] > SIGN_IN_WINDOW_S:
+                bucket.popleft()
+            if not bucket and name != "*":
+                del buckets[name]  # forget quiet clients
+        for name, limit in ((client, SIGN_IN_FAILURES), ("*", SIGN_IN_FAILURES_TOTAL)):
+            bucket = buckets.get(name)
+            if bucket and len(bucket) >= limit:
+                wait = int(SIGN_IN_WINDOW_S - (now - bucket[0])) + 1
+                raise HTTPException(429, "too_many_sign_in_attempts",
+                                    headers={"Retry-After": str(wait)})
     try:
         actor = _key_actor(request, body.api_key)
     except HTTPException as exc:
         if exc.status_code == 401:
             with _sign_in_lock:
-                failures.append(time.monotonic())
+                stamp = time.monotonic()
+                buckets.setdefault(client, deque()).append(stamp)
+                buckets["*"].append(stamp)
         raise
     token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
-    expires_ms = store.create_session(_token_hash(token), actor, csrf, SESSION_TTL_MS)
+    key_digest = hashlib.sha256(body.api_key.encode("utf-8")).hexdigest()
+    expires_ms = store.create_session(_token_hash(token), actor, csrf, SESSION_TTL_MS, key_digest)
+    # Behind a proxy that ends TLS the API sees http: PII_SESSION_COOKIE_SECURE=1
+    # marks the cookie Secure anyway.
+    secure = request.url.scheme == "https" or os.getenv("PII_SESSION_COOKIE_SECURE") == "1"
     response.set_cookie(
         SESSION_COOKIE, token, max_age=SESSION_TTL_MS // 1000, path="/", httponly=True,
-        samesite="strict", secure=request.url.scheme == "https")
+        samesite="strict", secure=secure)
     return {"actor": actor, "role": actor_role(request, actor), "signed_in_with": "session",
             "csrf": csrf, "expires_ms": expires_ms}
 

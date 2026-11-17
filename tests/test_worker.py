@@ -642,3 +642,42 @@ def test_missing_original_fails_the_file_with_its_code(env):
     first, second = store.list_scan_files(scan_id)
     assert (first["stage"], first["error_code"]) == ("failed", "storage_object_missing")
     assert second["stage"] == "done"  # the scan goes on
+
+
+# Regression (2026-11-16 /review of PR #2, state-machines review): the attempt
+# count was every stopped run the scan ever had, so a scan recovered twice, then
+# finished and re-scanned, failed with scan_recovery_limit after one worker death.
+def test_a_rescan_gets_its_own_recovery_attempts(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    claimed = store.claim_next_scan({}, 60_000)
+    for _attempt in range(2):  # two worker deaths, both recovered
+        time.sleep(0.01)
+        claimed = store.claim_next_scan({}, 0)
+    make_worker(store, storage)._process(*claimed)  # then it finishes
+    assert store.get_scan(scan_id)["state"] == "completed"
+
+    store.requeue_scan(scan_id, {}, "cfg2")
+    store.claim_next_scan({}, 60_000)  # the re-scan's worker dies once
+    time.sleep(0.01)
+    claimed = store.claim_next_scan({}, 0)
+    assert claimed is not None and claimed[0]["id"] == scan_id  # recovered, not failed
+    assert store.get_scan(scan_id)["state"] != "failed"
+
+
+def test_a_skipped_run_does_not_reset_the_recovery_count(env):
+    # A second worker that lost the race writes a skipped_locked run; that run did
+    # no work and must not count as "ended normally" (2026-11-16 re-review).
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    claimed = store.claim_next_scan({}, 60_000)
+    source_id = claimed[1].source_id
+    for _attempt in range(2):
+        time.sleep(0.01)
+        claimed = store.claim_next_scan({}, 0)
+    store.start_run(source_id, {"scan_id": scan_id}, {}, stale_after_ms=10**9)  # skipped_locked
+    assert store._stopped_attempts(source_id) == 2

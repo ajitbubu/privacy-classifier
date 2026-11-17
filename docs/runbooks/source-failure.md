@@ -57,7 +57,9 @@ the run's date, so a file can cross its limit without changing. The run summary 
 `retention.assets_exceeding`; the report's `retention_exceeded` column names the rules.
 `clock_unavailable` means the asset has no such date (a column rule on a file, a table
 without the column); it is never counted as within. An invalid rules file stops the run
-before it starts (exit 2, `retention_rules_invalid` with the field names).
+before it starts (exit 2, `retention_rules_invalid` with the field names); the file is
+also checked when the job file is loaded, so `serve`, `report` and `runs` refuse a job
+whose rules file is missing or invalid.
 
 ## Database coverage
 A sampled table has coverage `sampled:<read>/<total>`; its findings always show as

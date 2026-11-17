@@ -127,3 +127,45 @@ def test_bad_credentials_file_is_a_fixed_code(env):
     with pytest.raises(SourceError) as error:
         list(S3Connector("hr-docs", credentials_secret=str(secret)).list_assets())
     assert error.value.code == "s3_credentials_invalid"
+
+
+# --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
+
+
+def test_object_key_is_not_stored_in_asset_metadata(env):
+    env["s3"].put_object(Bucket="hr-docs", Key="exports/asha@example.com.txt",
+                         Body=b"hello asha@example.com")
+    run(env, job(prefix="exports/"))
+    source_id = env["store"].ensure_source("hr", "s3")
+    stored = json.dumps([dict(a._mapping) for a in env["store"].assets_for_source(source_id)],
+                        default=str)
+    assert "asha@example.com" not in stored  # neither in the locator nor in metadata
+
+
+def test_a_prefix_names_a_folder_so_keys_never_collide(s3):
+    # Before: "data" + lstrip("/") turned "datareport.txt" and "data/report.txt"
+    # into the same locator. A prefix is now a folder, with or without its slash,
+    # and locators keep the shape they had ("report.txt").
+    s3.put_object(Bucket="hr-docs", Key="datareport.txt", Body=b"a")
+    s3.put_object(Bucket="hr-docs", Key="data/report.txt", Body=b"b")
+    for prefix in ("data", "data/"):
+        connector = S3Connector("hr-docs", prefix)
+        refs = {r.locator: r for r in connector.list_assets()}
+        assert set(refs) == {"report.txt"}
+        assert connector.read(refs["report.txt"]) == b"b"
+
+
+def test_missing_extra_is_a_source_failure_not_a_crash(monkeypatch):
+    import builtins
+
+    real = builtins.__import__
+
+    def blocked(name, *args, **kwargs):
+        if name.startswith(("boto3", "botocore")):
+            raise ImportError(name)
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", blocked)
+    with pytest.raises(SourceError) as error:
+        list(S3Connector("hr-docs").list_assets())
+    assert error.value.code == "s3_extra_missing"

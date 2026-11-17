@@ -173,8 +173,7 @@ the SHA-256 (hex) of each key to the person:
 ```json
 {
   "<sha256 of Asha's key>": {"actor": "asha", "role": "admin"},
-  "<sha256 of Ravi's key>": {"actor": "ravi", "role": "reviewer"},
-  "<sha256 of an older key>": "priya"
+  "<sha256 of Ravi's key>": {"actor": "ravi", "role": "reviewer"}
 }
 ```
 
@@ -184,9 +183,18 @@ the SHA-256 (hex) of each key to the person:
 | `reviewer` | also upload and run scans (and discard a draft upload), decide, approve, suppress |
 | `admin` | also data-subject lookup, custom data types, saved policies, deleting a scan's files |
 
-A plain name with no role (as `priya` above) may do everything, as before roles
-existed; give every key a role to close that. A role belongs to the person: two
-keys of one person must agree. The API reads the file at startup. A call outside
+A file of plain names (`{"<sha256>": "priya"}`, no roles anywhere) works as it did
+before roles existed: every key may do everything. A file that uses roles must give
+one to every key, or the API refuses to start (`api_keys_role_missing`): a forgotten
+role never means "may do everything". A role belongs to the person: two keys of
+one person must agree. The API reads the file at startup.
+
+A browser session belongs to the key it was signed in with: replacing a person's
+key (and restarting the API) ends their sessions. Wrong keys at sign-in are
+limited to 10 a minute per client address and 100 a minute in all; past either,
+sign-in answers `429` until the minute has passed. Behind a proxy every caller has
+the proxy's address, so the first limit applies to everyone together. Behind a proxy that ends TLS,
+set `PII_SESSION_COOKIE_SECURE=1` so the session cookie is still marked Secure. A call outside
 the caller's role gets `403 role_required`. In the UI, actions outside a person's
 role are shown switched off, with a line saying which role they need.
 
