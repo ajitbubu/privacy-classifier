@@ -399,6 +399,30 @@ def test_suppression_is_idempotent_and_keeps_its_history(store, clock):
         ("suppress", "asha"), ("lift", "ravi")]
 
 
+# Regression (TODOS, 2026-11-16 /review of PR #2): two reviewers suppressing the same
+# finding at once both passed the "already suppressed?" check; the second insert hit
+# the key and returned a 500.
+def test_two_reviewers_suppressing_at_once_both_get_the_first_suppression(store, url, clock):
+    if url.startswith("sqlite"):
+        pytest.skip("SQLite writers are serialized (BEGIN IMMEDIATE): no race to lose")
+    _, _, _, [finding_id] = _recorded(store)
+    other = Store(url, clock=clock)
+    pending = [True]
+
+    def the_other_reviewer_commits_first(conn, cursor, statement, *rest):
+        # Just before this reviewer's insert, after any check it made.
+        if pending and statement.lstrip().upper().startswith("INSERT INTO SUPPRESSIONS "):
+            pending.clear()
+            other.suppress_finding(finding_id, "seen first", "ravi")
+
+    sa.event.listen(store.engine, "before_cursor_execute", the_other_reviewer_commits_first)
+    result = store.suppress_finding(finding_id, "test data", "asha")
+    other.close()
+    assert (result["actor"], result["reason"]) == ("ravi", "seen first")
+    assert [(e.action, e.actor) for e in store.suppression_history(finding_id)] == [
+        ("suppress", "ravi")]
+
+
 def test_only_findings_of_scheduled_sources_can_be_suppressed(store):
     with pytest.raises(StoreError) as error:
         store.suppress_finding("no-such-finding", "reason", "asha")

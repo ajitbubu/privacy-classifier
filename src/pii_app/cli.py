@@ -302,6 +302,23 @@ def stop_handler(stop):
     return lambda *_: threading.Thread(target=stop.set, daemon=True).start()
 
 
+def _start_watchers(watchers: dict) -> dict:
+    """Start each job's change watch; return the ones that started. One that
+    fails (a root that is gone, the OS's limit on watches) is reported and left
+    out: its job keeps its full runs every interval_minutes, and every other job
+    keeps its watch. The error's message can hold a path, so only its type is shown."""
+    started = {}
+    for name, watcher in watchers.items():
+        try:
+            watcher.start()
+        except Exception as exc:
+            print(json.dumps({"job": name, "watch": "not_started",
+                              "error_type": type(exc).__name__}), file=sys.stderr)
+            continue
+        started[name] = watcher
+    return started
+
+
 def _serve(job_paths: list[str], store_url: str) -> None:
     import signal
     import threading
@@ -324,13 +341,12 @@ def _serve(job_paths: list[str], store_url: str) -> None:
     store = Store(store_url)
     try:
         runner = _job_runner(store)
-        scheduler = Scheduler(loaded, store, runner, on_outcome=_print_outcome,
-                              watchers=watchers, run_changes=runner)
         stop = threading.Event()
         for signum in (signal.SIGTERM, signal.SIGINT):
             signal.signal(signum, stop_handler(stop))
-        for watcher in watchers.values():
-            watcher.start()
+        watchers = _start_watchers(watchers)
+        scheduler = Scheduler(loaded, store, runner, on_outcome=_print_outcome,
+                              watchers=watchers, run_changes=runner)
         scheduler.serve(stop)
     finally:
         for watcher in watchers.values():

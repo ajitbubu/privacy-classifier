@@ -3,6 +3,7 @@ watcher that names them. Synthetic files only."""
 
 import importlib.util
 import io
+import json
 import sys
 import time
 
@@ -319,3 +320,27 @@ def test_a_failed_or_skipped_changes_run_does_not_push_back_the_full_run(watched
     shutil.rmtree(watched["root"])
     assert changes(watched, ["a.txt"]).status == "failed"
     assert scheduler.due_ms(watched["job"]) == due
+
+
+# Regression (TODOS, 2026-11-16 /review of PR #2): `serve` started every change watch
+# outside the per-job guard, so one that failed to start stopped the whole process.
+def test_a_watch_that_fails_to_start_leaves_the_others_running(capsys):
+    from pii_app.cli import _start_watchers
+
+    class Fine:
+        started = False
+
+        def start(self):
+            self.started = True
+
+    class Broken:
+        def start(self):
+            raise OSError(28, "inotify watch limit reached", "/data/private/path")
+
+    fine = Fine()
+    started = _start_watchers({"broken": Broken(), "share": fine})
+    assert started == {"share": fine} and fine.started
+    report = capsys.readouterr()
+    assert json.loads(report.err) == {"job": "broken", "watch": "not_started",
+                                      "error_type": "OSError"}
+    assert "/data/private" not in report.err and report.out == ""

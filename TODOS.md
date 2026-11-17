@@ -215,8 +215,9 @@
 - [ ] **One failing alert destination resends to the others (P3).** Delivery is all or
   nothing per event, so a destination with bad credentials makes every working one receive
   the alert again each run. Ack per destination, or cap attempts (alerts.drain).
-- [ ] **Two reviewers suppressing the same finding at once (P3).** The second insert can
-  fail on the key with a 500; catch IntegrityError and re-read (store.suppress_finding).
+- [x] **Two reviewers suppressing the same finding at once (P3).** Done 2026-11-17:
+  store.suppress_finding inserts first and treats the key conflict as "already suppressed",
+  returning the first reviewer's row (PostgreSQL; SQLite writers were already serialized).
 - [x] **Avro blocks are inflated whole before the budget applies (P2).** Done 2026-11-17:
   before fastavro reads a file, every block is decompressed in 1 MB pieces and counted, never
   held whole; over 256 MB in all (`AVRO_MAX_UNCOMPRESSED`, as for Parquet) the file is refused
@@ -233,46 +234,13 @@
   configured proxy address first.
 - [ ] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
   CONCURRENTLY and block writes to `findings` while they build: run it in a quiet window.
-- [ ] **Smaller items (P3).** Model manifest: `PII_GLINER2_MODEL_MANIFEST` without a GLiNER2
-  path is a TypeError, and symlinked folders are not walked. Lookup only matches the current
-  normalization version. `scan_document_split` re-detects each half after the finding limit.
-  `serve` starts every change watcher outside the per-job guard (one failing start stops
-  the process; the Linux behaviour was not checked). The state-machines review listed
-  transitions with no test (paused-worker recovery, alert kinds when every finding is
-  suppressed or delivery fails, sign-out of an expired session).
-
-## Needs a decision (from the /loop of 2026-11-15; nothing below was started)
-
-- [x] **CPU-only `torch` in the image.** Done 2026-11-15: on Linux, `uv.lock` takes `torch` from
-  the CPU-only index (`[tool.uv.sources]` in pyproject.toml; same version, `2.15.0+cpu`). The
-  model-backed image went from 9.85 GB to 1.93 GB (arm64, measured); rules-only stays 556 MB.
-  macOS and `pip install` are unaffected. Not measured: an amd64 build.
-- [x] **Folder change watch (plan C2).** Done 2026-11-15 for folders. A job with `watch: true`,
-  under `privacy-scan serve`, reads a file about two seconds after it stops changing, in a
-  "changes" run that reads only the named files. Such a run lists nothing else, so it never makes
-  other files look gone, never delays the next full run and does not count towards the periodic
-  full rescan. Needs the new optional `watch` extra (`watchdog`, pinned in uv.lock); without it a
-  watched job refuses to start. The full run every `interval_minutes` stays the backstop: events
-  can be lost, and SMB/NFS shares often deliver none. Not done: `watch` under `privacy-scan run`
-  or the Kubernetes CronJob (both are one-shot); the image does not include the extra by default.
-- [x] **Auto-discover new sources (plan C3).** Done 2026-11-15 for folders (the only source kind):
-  `privacy-scan sources discover --parent DIR --job a.yaml ...` lists the parent's immediate
-  folders as covered, partly covered or unscanned. Report only by default; `--template` with
-  `--out-dir` writes a job file per unscanned folder (never run, never overwritten). The wider
-  read access was recorded in the plan's threat model first. Not considered: a job's
-  include/exclude patterns; folders deeper than the first level.
-- [x] **Kubernetes manifests against a cluster.** Done 2026-11-15 with `deploy/k8s-check.sh` on a
-  throwaway kind cluster: the API server accepts every manifest under the "restricted" pod
-  security rules; the migrate Job and a scan from the CronJob complete against PostgreSQL; the
-  NetworkPolicy is enforced. Found: with kind's network plugin a new pod's traffic is unfiltered
-  for its first moments. Not checked: a managed Kubernetes service or another network plugin.
-- [x] **Audit trail for `POST /v1/lookup`.** Done 2026-11-15 (migration 0007, `lookup_events`): who, which data type, how many matches, when; never the value or its fingerprint. `GET /v1/lookups` lists it.
-- Done 2026-11-16: SQL, S3, SFTP and SharePoint connectors, schema drift alerts and retention
-  rules (plan T10, T11, C4, T12). The G0 volume target was never set, so `sample_rows`
-  keeps the plan default of 1000.
-- Still waiting on earlier decisions or outside input: DPDP citations (legal review), PDF and image redaction
-  (a licence-cleared library), the "Broad" level (model-backed measurements), Indic OCR (pilot
-  evidence), custom data types on Configure Detection, a production way to serve the UI behind
-  TLS, design-system upstreaming, and the plan's P2 queue (T19).
-- Done since this list was written: real browser login, the Redaction Style options (including
-  label text and numbered labels), saved policies, the lookup audit trail.
+- [ ] **Smaller items (P3).** Lookup only matches the current normalization version.
+  `scan_document_split` re-detects each half after the finding limit. The state-machines
+  review listed transitions with no test (paused-worker recovery, alert kinds when every
+  finding is suppressed or delivery fails, sign-out of an expired session).
+  Done 2026-11-17: a GLiNER2 manifest without a model path fails with
+  `model_manifest_without_model_path` (was a TypeError); a linked folder in a model directory
+  is refused (`model_directory_has_linked_folder`: its files were never checked); `serve`
+  starts each change watch on its own, so one that fails is reported on stderr (job and
+  error type) and its job keeps its full runs, instead of the process stopping. Not checked:
+  the Linux inotify behaviour itself.

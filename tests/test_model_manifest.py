@@ -165,3 +165,32 @@ def test_a_command_on_a_missing_directory_reports_a_code(tmp_path, capsys):
     code, _, error = ops(capsys, "model", "verify", "--path", str(tmp_path / "nope"),
                          "--manifest", str(tmp_path / "nope.json"))
     assert (code, error) == (2, "Model error: model_manifest_unavailable\n")
+
+
+# Regressions (TODOS "Smaller items", 2026-11-16 /review of PR #2).
+def test_a_linked_folder_in_the_model_directory_is_refused(model, tmp_path):
+    # Its files would be loaded but never checked: rglob does not enter it.
+    directory, manifest = model
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "extra_weights.bin").write_bytes(b"\x07" * 10)
+    (directory / "adapters").symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(ScanError) as error:
+        verify(directory, manifest)
+    assert error.value.code == "model_directory_has_linked_folder"
+
+
+def test_a_linked_file_is_read_through_its_link(model, tmp_path):
+    directory, manifest = model
+    real = tmp_path / "blob"
+    real.write_bytes((directory / "weights.bin").read_bytes())
+    (directory / "weights.bin").unlink()
+    (directory / "weights.bin").symlink_to(real)  # as the Hugging Face cache lays it out
+    verify(directory, manifest)
+
+
+def test_a_manifest_without_a_model_path_fails_with_a_code(model):
+    _, manifest = model
+    with pytest.raises(ScanError) as error:
+        verify(None, manifest)
+    assert error.value.code == "model_manifest_without_model_path"

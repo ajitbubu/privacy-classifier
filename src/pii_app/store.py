@@ -1150,18 +1150,24 @@ class Store:
 
     def suppress_finding(self, finding_id: str, reason: str, actor: str) -> dict:
         """Mark a finding a false positive. Repeating it changes nothing: the
-        first reviewer, reason and time stay."""
-        with self.engine.begin() as conn:
-            self._suppressible(conn, finding_id)
-            row = conn.execute(
-                sa.select(suppressions).where(suppressions.c.finding_id == finding_id)
-            ).first()
-            if row is None:
-                values = dict(finding_id=finding_id, reason=reason, actor=actor,
-                              created_ms=self.clock())
+        first reviewer, reason and time stay.
+
+        Insert first: the key decides. A check-then-insert let two reviewers
+        submitting at once both pass the check, and the second got a 500."""
+        values = dict(finding_id=finding_id, reason=reason, actor=actor, created_ms=self.clock())
+        try:
+            with self.engine.begin() as conn:
+                self._suppressible(conn, finding_id)
                 conn.execute(suppressions.insert().values(**values))
                 conn.execute(suppression_events.insert().values(action="suppress", **values))
                 return values
+        except sa.exc.IntegrityError:  # already suppressed (the finding exists: checked above)
+            with self._read() as conn:
+                row = conn.execute(
+                    sa.select(suppressions).where(suppressions.c.finding_id == finding_id)
+                ).first()
+            if row is None:  # lifted again in between, or another constraint: never hidden
+                raise
             return dict(row._mapping)
 
     def lift_suppression(self, finding_id: str, actor: str) -> None:
