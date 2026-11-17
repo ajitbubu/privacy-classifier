@@ -224,3 +224,92 @@ def test_numbers_that_clauses_take_are_not_levels():
     root = parse_copybook("01  REC.\n    05  T OCCURS 10 TIMES PIC X(2).\n"
                           "    05  N PIC 9(2).\n        88  OK VALUE 10 THRU 20.\n")
     assert [c.name for c in root.children] == ["T", "N"]
+
+
+# --- variable-length records (TODOS "Mainframe files beyond one fixed layout") ----------
+
+
+def rdw(data: bytes, segment: int = 0) -> bytes:
+    return (len(data) + 4).to_bytes(2, "big") + bytes([segment, 0]) + data
+
+
+def variable_job(env, record_format):
+    return Job.model_validate({"version": 1, "name": "mf", "full_rescan_every": 1000, "source": {
+        "kind": "fs", "root": str(env["root"]),
+        "copybooks": [{"include": "CUST*.dat", "copybook": str(env["copybook"]),
+                       "record_format": record_format}]}})
+
+
+@pytest.mark.parametrize("record_format", ["rdw", "bdw"])
+def test_variable_length_files_are_decoded_record_by_record(env, record_format):
+    import pii_app.mainframe as mf
+
+    records = rdw(record(1, "asha@example.com", -12345)) + rdw(record(2, "ravi@example.com", 500))
+    data = records if record_format == "rdw" else rdw(records)  # one block holding both
+    layout = mf.load_layout(str(env["copybook"]), record_format=record_format)
+    [document] = layout.documents(data)
+    assert [s.anchor.path for s in document.segments] == ["cobol/record/1", "cobol/record/2"]
+    assert "ravi@example.com" in document.segments[1].text
+
+    (env["root"] / "CUSTMAST.dat").write_bytes(data)
+    outcome = run(env, variable_job(env, record_format))
+    assert outcome.status == "completed"
+    source_id = env["store"].ensure_source("mf", "fs")
+    assert ("EMAIL", "cobol/CUST-EMAIL") in {
+        (f.entity, f.structural_path) for f in env["store"].findings_for_source(source_id)}
+
+
+def test_several_blocks_each_with_several_records():
+    import pii_app.mainframe as mf
+
+    layout = mf.Layout(parse_copybook(COPYBOOK), record_format="bdw")
+    one = rdw(rdw(record(1, "a@example.com", 1)) + rdw(record(2, "b@example.com", 2)))
+    two = rdw(rdw(record(3, "c@example.com", 3)))
+    assert len(layout._records(one + two)) == 3
+
+
+@pytest.mark.parametrize("data, code", [
+    (rdw(record(1, "a@example.com", 1)[:-3]), "record_length_mismatch"),  # short: not padded
+    (rdw(record(1, "a@example.com", 1) + b"\x40"), "record_length_mismatch"),  # long: not cut
+    (rdw(record(1, "a@example.com", 1))[:-1], "record_descriptor_invalid"),  # runs past the end
+    (rdw(record(1, "a@example.com", 1), segment=1), "record_descriptor_invalid"),  # spanned
+    (b"\x00\x02\x00\x00", "record_descriptor_invalid"),  # shorter than its own descriptor
+    (b"\x00\x05", "record_descriptor_invalid"),  # a cut descriptor
+    (b"", "record_length_mismatch"),  # an empty file is not a scanned file
+])
+def test_bad_variable_records_are_refused(data, code):
+    import pii_app.mainframe as mf
+    from pii_app.schema import ScanError
+
+    layout = mf.Layout(parse_copybook(COPYBOOK), record_format="rdw")
+    with pytest.raises(ScanError) as error:
+        layout.documents(data)
+    assert error.value.code == code
+
+
+def test_bad_blocks_are_refused():
+    import pii_app.mainframe as mf
+    from pii_app.schema import ScanError
+
+    layout = mf.Layout(parse_copybook(COPYBOOK), record_format="bdw")
+    good = rdw(record(1, "a@example.com", 1))
+    extended = (0x8000 | (len(good) + 8)).to_bytes(2, "big") + b"\0\0" + b"\0\0\0\0" + good
+    for data in (extended, rdw(good)[:-2] + b"\x40\x40" + b"\x40"):
+        with pytest.raises(ScanError) as error:
+            layout.documents(data)
+        assert error.value.code == "record_descriptor_invalid"
+
+
+def test_record_format_is_part_of_the_fingerprint_and_checked(env):
+    import pii_app.mainframe as mf
+
+    fixed = mf.load_layout(str(env["copybook"])).fingerprint
+    assert fixed == mf.load_layout(str(env["copybook"]), record_format="fixed").fingerprint
+    assert fixed != mf.load_layout(str(env["copybook"]), record_format="rdw").fingerprint
+    with pytest.raises(CopybookError) as error:
+        mf.load_layout(str(env["copybook"]), record_format="vbs")
+    assert error.value.code == "copybook_record_format_not_supported"
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):  # refused in the job file too
+        variable_job(env, "vbs")

@@ -191,9 +191,13 @@
 
 ## From plan T19 (2026-11-16)
 
-- [ ] **Mainframe files beyond one fixed layout (P3).** Variable-length records (RDW/BDW
-  prefixes), files with several record types (REDEFINES, OCCURS DEPENDING ON) and files over
-  the 10 MB read limit are refused today. DB2 for i needs IBM's driver (licence), not built.
+- [ ] **Mainframe files beyond one fixed layout (P3).** Files with several record types
+  (REDEFINES, OCCURS DEPENDING ON) and files over the 10 MB read limit are refused today. DB2
+  for i needs IBM's driver (licence), not built.
+  Done 2026-11-17: variable-length records, with a copybook rule's `record_format: rdw`
+  (RECFM=V) or `bdw` (RECFM=VB). Each record must be exactly the copybook's length (short
+  records are not padded); spanned records (VS/VBS), extended BDWs and malformed descriptors
+  fail with `record_descriptor_invalid`. Not tested against a file from a real mainframe.
 - [ ] **Install the Helm chart on a cluster (P2).** CI lints it and checks it renders the
   same objects as deploy/k8s; nobody has run `helm install` on a cluster yet
   (deploy/k8s-check.sh covers the plain manifests).

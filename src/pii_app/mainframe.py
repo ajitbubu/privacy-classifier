@@ -1,4 +1,4 @@
-"""Mainframe fixed-width record files described by a COBOL copybook (plan T19d).
+"""Mainframe record files described by a COBOL copybook (plan T19d).
 
 Supported: levels 01-49 with group items, PIC X / A / 9 with S and V, repeat
 counts (X(10)), USAGE DISPLAY (with an overpunched trailing sign), COMP-3
@@ -6,9 +6,20 @@ counts (X(10)), USAGE DISPLAY (with an overpunched trailing sign), COMP-3
 groups, FILLER (skipped, not scanned), level 88 condition names (ignored).
 
 Refused, never guessed: REDEFINES, OCCURS ... DEPENDING ON, SIGN SEPARATE or
-LEADING, SYNC/SYNCHRONIZED, level 66 (RENAMES), PIC P scaling, COMP-1/COMP-2 floating point, and
-variable-length records (an RDW prefix). A file whose length is not a whole
-number of records fails with record_length_mismatch.
+LEADING, SYNC/SYNCHRONIZED, level 66 (RENAMES), PIC P scaling, COMP-1/COMP-2 floating point.
+
+Record formats (a job's copybook rule, `record_format`):
+- fixed: records back to back. A file whose length is not a whole number of
+  records fails with record_length_mismatch.
+- rdw (RECFM=V, transferred in binary with the descriptors): each record starts
+  with a 4-byte record descriptor word, a big-endian length that counts the
+  descriptor, then two zero bytes.
+- bdw (RECFM=VB): blocks, each starting with a 4-byte block descriptor word (the
+  same shape) and holding whole records with their RDWs.
+A variable record's data must be exactly the copybook's length (a short record
+is not padded, a long one not cut): record_length_mismatch. A descriptor that is
+malformed, runs past the end of its file or block, marks a spanned segment
+(RECFM=VS/VBS) or is an extended BDW fails with record_descriptor_invalid.
 
 Each record becomes one segment of "FIELD-NAME: value" lines. Every line's
 field span is the field's path with OCCURS indexes replaced by "*"
@@ -29,6 +40,7 @@ from .structured import _Builder
 EBCDIC = {"cp037", "cp500", "cp1140", "cp273", "cp1047"}
 ENCODINGS = EBCDIC | {"ascii", "latin-1"}
 MAX_RECORD_BYTES = 32_760
+RECORD_FORMATS = ("fixed", "rdw", "bdw")
 
 
 class CopybookError(Exception):
@@ -247,7 +259,8 @@ def decode_field(item: Item, raw: bytes, encoding: str) -> str:
 class Layout:
     root: Item
     encoding: str = "cp037"
-    fingerprint: str = ""  # copybook text + encoding: a change forces a rescan
+    fingerprint: str = ""  # copybook text, encoding and format: a change forces a rescan
+    record_format: str = "fixed"
 
     @property
     def record_length(self) -> int:
@@ -282,14 +295,11 @@ class Layout:
 
         if len(data) > MAX_BYTES:  # the reader stops one byte past the limit
             raise ScanError("file_size_limit")
-        size = self.record_length
-        if not data or len(data) % size:
-            raise ScanError("record_length_mismatch")
+        records = self._records(data)
         counts = {"undecodable": 0}
         specs = []
-        for number in range(len(data) // size):
+        for number, record in enumerate(records):
             builder = _Builder()
-            record = data[number * size:(number + 1) * size]
             offset = 0  # the 01 item names the record; paths start below it
             for child in self.root.children:
                 offset = self._walk(child, record, offset, "", builder, counts)
@@ -301,10 +311,47 @@ class Layout:
             raise ScanError("copybook_fields_undecodable")
         return list(_batched(specs, "cobol", []))
 
+    def _records(self, data: bytes) -> list[bytes]:
+        from .schema import ScanError
 
-def load_layout(copybook_path: str, encoding: str = "cp037") -> Layout:
+        size = self.record_length
+        if self.record_format == "fixed":
+            if not data or len(data) % size:
+                raise ScanError("record_length_mismatch")
+            return [data[n:n + size] for n in range(0, len(data), size)]
+        if self.record_format == "rdw":
+            records = _described(data)
+        else:
+            records = [record for block in _described(data) for record in _described(block)]
+        if not records or any(len(record) != size for record in records):
+            raise ScanError("record_length_mismatch")
+        return records
+
+
+def _described(data: bytes) -> list[bytes]:
+    """The pieces of `data`, each prefixed by a 4-byte descriptor word (RDW or BDW):
+    a big-endian length that counts the descriptor, then two zero bytes."""
+    from .schema import ScanError
+
+    pieces, offset = [], 0
+    while offset < len(data):
+        word = data[offset:offset + 4]
+        length = int.from_bytes(word[:2], "big") if len(word) == 4 else 0
+        # Nonzero low bytes: a spanned segment (RDW) or an extended BDW. The high
+        # bit set: an extended BDW length. Neither is decoded.
+        if length < 4 or word[2:] != b"\0\0" or length & 0x8000 or offset + length > len(data):
+            raise ScanError("record_descriptor_invalid")
+        pieces.append(data[offset + 4:offset + length])
+        offset += length
+    return pieces
+
+
+def load_layout(copybook_path: str, encoding: str = "cp037",
+                record_format: str = "fixed") -> Layout:
     if encoding not in ENCODINGS:
         raise CopybookError("copybook_encoding_not_supported")
+    if record_format not in RECORD_FORMATS:
+        raise CopybookError("copybook_record_format_not_supported")
     try:
         text = Path(copybook_path).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -314,4 +361,6 @@ def load_layout(copybook_path: str, encoding: str = "cp037") -> Layout:
         raise CopybookError("copybook_invalid")
     import hashlib
 
-    return Layout(root, encoding, hashlib.sha256(f"{encoding}\0{text}".encode()).hexdigest())
+    # A fixed layout keeps the fingerprint it had before formats existed (no rescan).
+    identity = f"{encoding}\0{text}" + ("" if record_format == "fixed" else f"\0{record_format}")
+    return Layout(root, encoding, hashlib.sha256(identity.encode()).hexdigest(), record_format)

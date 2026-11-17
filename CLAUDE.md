@@ -22,9 +22,9 @@ isolated child process).
 - structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
   path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro
   (`columnar`: fastavro; blocks are measured before decoding) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)
-- mainframe.py: fixed-width EBCDIC records decoded with a COBOL copybook (a folder job's
-  `copybooks:`); PIC X/9, S, V, COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON
-  are refused
+- mainframe.py: EBCDIC records decoded with a COBOL copybook (a folder job's
+  `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
+  COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON are refused
 - ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
 - detect.py: RuleDetector + model adapters (OpenAIPrivacyDetector default, GLiNER2Detector alternative)
 - identifiers.py: country ID rules (format + checksum + nearby label; India

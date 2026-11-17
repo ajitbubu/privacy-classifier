@@ -68,11 +68,13 @@ class _Strict(BaseModel):
 
 
 class CopybookRule(_Strict):
-    """Fixed-width record files decoded with a COBOL copybook (mainframe.py)."""
+    """Mainframe record files decoded with a COBOL copybook (mainframe.py)."""
 
     include: str  # a pattern, like the source's include list
     copybook: str  # path to the copybook text
     encoding: Literal["cp037", "cp500", "cp1140", "cp273", "cp1047", "ascii", "latin-1"] = "cp037"
+    # fixed: records back to back; rdw: RECFM=V with record descriptors; bdw: RECFM=VB
+    record_format: Literal["fixed", "rdw", "bdw"] = "fixed"
 
 
 class FsSource(_Strict):
@@ -327,7 +329,7 @@ def build_connector(job: Job, keyring: KeyRing | None = None):
         from .mainframe import CopybookError, load_layout
 
         try:
-            connector.layouts = [load_layout(rule.copybook, rule.encoding)
+            connector.layouts = [load_layout(rule.copybook, rule.encoding, rule.record_format)
                                  for rule in source.copybooks]
         except CopybookError as exc:
             raise JobConfigError(exc.code) from None
