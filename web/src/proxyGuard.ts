@@ -1,6 +1,7 @@
 /**
- * Local proxy guard (eng D5 + outside #9). The proxy adds the API key, so it is
- * the auth boundary: anything that can reach it acts as the signed-in person.
+ * Local proxy guard (ui eng D5 + outside #9). Requests through the proxy act as a
+ * person: the one whose session cookie the browser sends, or, when the proxy
+ * adds a key (PII_UI_API_KEY), that key's owner for anything that can reach it.
  * Every /api request must therefore come from this app in this browser:
  *
  *  - Host must be one of ours: stops DNS rebinding (evil.example -> 127.0.0.1).
@@ -10,7 +11,12 @@
  *    which neither the proxy nor the API answers.
  *
  * Plain GETs stay possible without the header so downloads can be ordinary
- * links; a cross-site page cannot read their responses.
+ * links; a cross-site page cannot read their responses. The dev and preview
+ * servers run with cors: false, so no preflight is ever answered.
+ *
+ * The guard and the proxy must agree on which paths are the API: only "/api/..."
+ * is. Anything else that merely starts with "/api" ("/apiv1", "/api.x") gets
+ * 404, never the proxy (apiPath below).
  */
 
 export const CSRF_HEADER = "x-pii-csrf";
@@ -41,6 +47,15 @@ export function checkUiRequest(req: GuardRequest, allowedHosts: string[]): strin
   if (origin === undefined) return "origin_required";
   if (header(req, CSRF_HEADER) !== "1") return "csrf_header_required";
   return null;
+}
+
+const API_PREFIX = /^\/api\//;
+
+/** "api" for a path the proxy forwards, "refuse" for one that only looks like
+ * it, null for everything else (the app's own files). */
+export function apiPath(url: string): "api" | "refuse" | null {
+  if (!url.startsWith("/api")) return null;
+  return API_PREFIX.test(url) ? "api" : "refuse";
 }
 
 export function allowedHostsFor(port: number): string[] {

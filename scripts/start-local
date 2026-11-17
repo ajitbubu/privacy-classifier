@@ -4,13 +4,15 @@
 # Required environment (see CLAUDE.md for the scanner's own settings):
 #   PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING
 #   PII_API_KEYS_FILE   per-person keys, so approvals name a person
-#   PII_UI_API_KEY      this person's key; only the proxy process reads it
 # Optional: PII_UI_PORT (5173), PII_API_PORT (8000), PII_UI_MODE=dev|preview
+#   PII_UI_API_KEY      skip the sign-in page: the proxy adds this person's key
+#                       for everyone who can reach the UI port. Only for one
+#                       person's own machine; only the proxy process reads it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 for name in PII_STORE_URL PII_DATA_DIR PII_STORAGE_KEY_FILE PII_HMAC_KEYRING \
-            PII_API_KEYS_FILE PII_UI_API_KEY; do
+            PII_API_KEYS_FILE; do
   if [ -z "${!name:-}" ]; then echo "missing $name" >&2; exit 2; fi
 done
 API_PORT="${PII_API_PORT:-8000}"
@@ -24,10 +26,12 @@ trap cleanup EXIT INT TERM
 env -u PII_UI_API_KEY uvicorn pii_app.api:app --host 127.0.0.1 --port "$API_PORT" \
   --no-access-log & pids+=($!)
 env -u PII_UI_API_KEY python -m pii_app.worker & pids+=($!)
+# exec: the PID kept here must be Vite itself, not a subshell or npx wrapper,
+# or cleanup leaves the proxy (which holds PII_UI_API_KEY) running.
 if [ "${PII_UI_MODE:-dev}" = "preview" ]; then
-  (cd web && npm run build && npx vite preview) & pids+=($!)
+  (cd web && npm run build && exec ./node_modules/.bin/vite preview) & pids+=($!)
 else
-  (cd web && npx vite) & pids+=($!)
+  (cd web && exec ./node_modules/.bin/vite) & pids+=($!)
 fi
 # Stop everything when any one of them exits (portable to macOS bash 3.2).
 while kill -0 "${pids[@]}" 2>/dev/null; do sleep 1; done

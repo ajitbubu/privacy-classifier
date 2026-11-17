@@ -111,6 +111,25 @@ The OPF adapter needs `config.json`, `model.safetensors`, the tokenizer files an
 without the calibration file. `onnx/` and `original/` are not used and can be
 skipped (`--exclude "onnx/*" "original/*"`).
 
+### Checksum manifest (recommended)
+
+After provisioning, record the SHA-256 of every file in the model directory, and
+keep that file somewhere the model's own storage cannot change (a config
+repository, a read-only mount):
+
+```bash
+privacy-scan model manifest --path models/openai-privacy-filter --out /etc/pii/opf-manifest.json
+export PII_MODEL_MANIFEST=/etc/pii/opf-manifest.json
+```
+
+With `PII_MODEL_MANIFEST` set, the API, the worker and the CLI check the directory
+before loading the model. A changed, missing or added file stops startup with
+`model_files_differ_from_manifest`; nothing is loaded and nothing falls back to
+rules. `privacy-scan model verify --path DIR --manifest FILE` lists which files
+differ (exit code 1). Unset, the directory is not checked. For the combined
+provider use `PII_OPF_MODEL_MANIFEST` and `PII_GLINER2_MODEL_MANIFEST`. The check
+reads the whole directory on each start (a few seconds for a multi-gigabyte model).
+
 ## Run
 
 ### CLI
@@ -145,6 +164,40 @@ curl -X POST http://127.0.0.1:8000/v1/scans \
   -F "file=@example.txt"
 ```
 
+#### Named keys and roles
+
+`PII_API_KEYS_FILE` replaces the single `PII_API_KEY` with one key per person, so
+approvals and suppressions record who made them. The file is a JSON object from
+the SHA-256 (hex) of each key to the person:
+
+```json
+{
+  "<sha256 of Asha's key>": {"actor": "asha", "role": "admin"},
+  "<sha256 of Ravi's key>": {"actor": "ravi", "role": "reviewer"}
+}
+```
+
+| Role | May |
+|---|---|
+| `viewer` | read scans, results, previews, reports and redacted copies |
+| `reviewer` | also upload and run scans (and discard a draft upload), decide, approve, suppress |
+| `admin` | also data-subject lookup, custom data types, saved policies, deleting a scan's files |
+
+A file of plain names (`{"<sha256>": "priya"}`, no roles anywhere) works as it did
+before roles existed: every key may do everything. A file that uses roles must give
+one to every key, or the API refuses to start (`api_keys_role_missing`): a forgotten
+role never means "may do everything". A role belongs to the person: two keys of
+one person must agree. The API reads the file at startup.
+
+A browser session belongs to the key it was signed in with: replacing a person's
+key (and restarting the API) ends their sessions. Wrong keys at sign-in are
+limited to 10 a minute per client address and 100 a minute in all; past either,
+sign-in answers `429` until the minute has passed. Behind a proxy every caller has
+the proxy's address, so the first limit applies to everyone together. Behind a proxy that ends TLS,
+set `PII_SESSION_COOKIE_SECURE=1` so the session cookie is still marked Secure. A call outside
+the caller's role gets `403 role_required`. In the UI, actions outside a person's
+role are shown switched off, with a line saying which role they need.
+
 ## Switching model providers
 
 | Variable | Values |
@@ -157,7 +210,7 @@ curl -X POST http://127.0.0.1:8000/v1/scans \
 | `PII_DEVICE` | `cpu` (default) or `cuda` |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
-| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `hin+eng`) |
+| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). OCR accuracy on Hindi is not measured. |
 | `PII_OCR_ENGINE` | `tesseract` (default) / `paddle` |
 | `PII_OCR_MODEL_PATH` | Local PaddleOCR model directory (required for `paddle`) |
 

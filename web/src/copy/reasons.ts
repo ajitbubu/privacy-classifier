@@ -1,4 +1,4 @@
-/** Not-redacted and coverage reasons → plain sentence + fix (design 1C: each
+/** Not-redacted and coverage reasons → plain sentence + fix (ui design 1C: each
  *  reason says how to fix it). Unknown codes still show their code. */
 const REASONS: Record<string, { text: string; fix: string }> = {
   kept_by_reviewer: { text: "Kept by reviewer", fix: "Change the decision in Preview to redact it." },
@@ -19,6 +19,17 @@ const REASONS: Record<string, { text: string; fix: string }> = {
                            fix: "The file was left unchanged. Scan it again." },
   source_map_mismatch: { text: "The file couldn't be mapped for redaction",
                          fix: "The file was left unchanged. Scan it again." },
+  key_mask_reads_as_field_name: { text: "A field name holds personal data, and its mask would read as an ordinary name",
+                                  fix: "Scan again with * or # as the asterisk character, or use Label or Black Out for this type." },
+  image_styles_as_black_boxes: { text: "Values are covered with black boxes",
+                                 fix: "Asterisks, labels and partial masks are text, so they can't be written into an image or a PDF page." },
+  pdf_grouped_pictures_not_supported: { text: "This PDF has pictures inside grouped content that can't be taken out safely",
+                                        fix: "Pictures on a text page aren't scanned, so they can't go into the copy. Save the PDF without them, or print it to a new PDF, then scan again." },
+  pdf_unreadable: { text: "The PDF couldn't be read for redaction", fix: "Open and re-save it, then scan again." },
+  pdf_render_pixel_limit: { text: "A page of this PDF is too large to redact", fix: "Split or resize the page, then scan again." },
+  image_redaction_needs_tesseract: { text: "Images and scanned pages can only be redacted with the Tesseract text reader",
+                                     fix: "Scan again with PII_OCR_ENGINE=tesseract." },
+  image_unreadable: { text: "The image couldn't be read for redaction", fix: "Open and re-save it, then scan again." },
   key_collision: { text: "Two masked keys would have the same name",
                    fix: "In Preview, keep one of those keys (with a reason) so they stay distinct." },
   redaction_time_limit: { text: "Redacting this file took too long",
@@ -29,6 +40,10 @@ const REASONS: Record<string, { text: string; fix: string }> = {
                        fix: "Approve again; if it repeats, open and re-save the file." },
   redaction_failed: { text: "This file couldn't be redacted",
                       fix: "Open and re-save the file, then scan and approve again." },
+  scan_recovery_limit: { text: "Scanning stopped unexpectedly several times",
+                         fix: "Remove the file that was being scanned, then scan the rest again." },
+  verification_detector_failed: { text: "Detection failed while checking the redacted copy",
+                                  fix: "No copy was kept. Approve again; if it repeats, check the detection model." },
     docx_invalid: { text: "The document couldn't be opened for redaction",
                   fix: "Open and re-save it in Word, then scan again." },
     xlsx_invalid: { text: "The workbook couldn't be opened for redaction",

@@ -1,3 +1,4 @@
+import copy
 from collections.abc import Callable
 from uuid import uuid4
 
@@ -63,6 +64,20 @@ class Pipeline:
             name = getattr(model_detector, "name", None)
             self.model_reference = f"{name}@{model_revision or 'unpinned'}"
 
+    def with_broad_rules(self) -> "Pipeline":
+        """This pipeline at the Broad level (see RuleDetector.broad), for one scan."""
+        scoped = copy.copy(self)
+        scoped.detectors = [RuleDetector(broad=True) if isinstance(d, RuleDetector) else d
+                            for d in self.detectors]
+        return scoped
+
+    def with_detectors(self, extra: list[Detector]) -> "Pipeline":
+        """This pipeline with more detectors, for one scan (its custom data
+        types). The model and the other detectors are shared, not loaded again."""
+        scoped = copy.copy(self)
+        scoped.detectors = [*self.detectors, *extra]
+        return scoped
+
     def scan(
         self,
         data: bytes,
@@ -93,11 +108,22 @@ class Pipeline:
     ) -> list[StoredFinding]:
         """Run every detector over every segment. The single detection loop for
         uploads and scheduled runs. With a fingerprinter, each finding carries a
-        keyed hash of its value; the value itself is never returned."""
+        keyed hash of its value; the value itself is never returned. More than
+        MAX_FINDINGS_PER_DOCUMENT findings fails (finding_limit_exceeded)."""
+        return self._detect(document, fingerprinter, per_segment=False)
+
+    def _detect(
+        self,
+        document: Document,
+        fingerprinter: Fingerprinter | None,
+        *,
+        per_segment: bool,
+    ) -> list[StoredFinding]:
         findings: list[StoredFinding] = []
         seen: set[tuple] = set()
 
         for segment in document.segments:
+            in_segment = 0
             for detector in self.detectors:
                 for detection in detector.detect(segment):
                     if (
@@ -147,10 +173,24 @@ class Pipeline:
                         )
                     )
 
-                    if len(findings) > MAX_FINDINGS_PER_DOCUMENT:
+                    in_segment += 1
+                    if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
                         raise ScanError("finding_limit_exceeded")
 
         return findings
+
+    def scan_document_split(
+        self,
+        document: Document,
+        fingerprinter: Fingerprinter | None = None,
+    ) -> list[StoredFinding]:
+        """scan_document for results that are stored, not returned in one
+        response (worker, scheduled runs, the re-scan of a redacted copy). The
+        limit applies to each segment instead of the whole document, so a CSV
+        with a value in every short row is stored in full, and every detector
+        runs over each segment once. Nothing is dropped: one segment over the
+        limit still fails explicitly."""
+        return self._detect(document, fingerprinter, per_segment=True)
 
     def _result(self, document: Document, findings: list[Finding]) -> ScanResult:
         notes = [

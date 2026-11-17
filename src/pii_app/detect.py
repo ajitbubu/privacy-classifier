@@ -168,11 +168,20 @@ def dob_ages(value: str, today: date) -> list[int]:
     return ages
 
 
+# Validation of a finding only the Broad level reports: the format and checksum
+# fit, nothing says what the number is. Always for review, never evidence.
+BROAD_ONLY = "broad_unlabelled_number_review"
+
+
 class RuleDetector:
     name = "rules/0.3.0"
 
-    def __init__(self, today: date | None = None):
+    def __init__(self, today: date | None = None, broad: bool = False):
         self.today = today  # fixed date for tests; defaults to the scan date
+        # Broad level: also report a number that passes an identifier's checksum
+        # with no label next to it, for review (BROAD_ONLY). Off by default:
+        # such numbers pass by chance often (docs/eval/broad-level.md).
+        self.broad = broad
 
     def detect(self, segment: Segment) -> list[Detection]:
         text = segment.text
@@ -436,6 +445,8 @@ class RuleDetector:
                     )
                 elif labeled:
                     validation = "validation_failed_review_possible_placeholder_or_ocr"
+                elif self.broad and rule.has_checksum and rule.validate(match.group()):
+                    validation = BROAD_ONLY
                 else:
                     continue
                 add(match, rule.entity, validation)

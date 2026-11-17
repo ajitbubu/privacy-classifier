@@ -1,0 +1,8 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: privacy-scan-job
+  namespace: {{ .Values.namespace.name }}
+data:
+  job.yaml: |
+    {{- .Values.jobFile | nindent 4 }}

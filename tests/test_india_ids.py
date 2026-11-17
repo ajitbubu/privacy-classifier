@@ -1,4 +1,4 @@
-"""India identifier rules (Wave 1, T8). Synthetic values only."""
+"""India identifier rules (Wave 1, gap T8). Synthetic values only."""
 
 import pytest
 
@@ -124,3 +124,74 @@ def test_abha_is_not_labelled_health_data():
 def test_gstin_alone_is_not_restricted():
     label, _ = classify("IN_GSTIN")
     assert label != "RESTRICTED"
+
+
+# --- Hindi (Devanagari) labels (TODOS.md E6). Synthetic values only. -----------------
+
+from pii_app.identifiers import ID_RULES, aadhaar_valid, label_before  # noqa: E402
+
+
+def valid_aadhaar(stem11: str = "23456789012") -> str:
+    number = next(stem11 + str(d) for d in range(10) if aadhaar_valid(stem11 + str(d)))
+    return f"{number[:4]} {number[4:8]} {number[8:]}"
+
+
+AADHAAR = valid_aadhaar()
+
+
+@pytest.mark.parametrize("text, entity, value", [
+    (f"आधार संख्या: {AADHAAR}", "IN_AADHAAR", AADHAAR),
+    (f"आधार नंबर {AADHAAR}", "IN_AADHAAR", AADHAAR),
+    ("पैन: ABCPK1234L", "IN_PAN", "ABCPK1234L"),
+    ("स्थायी लेखा संख्या ABCPK1234L", "IN_PAN", "ABCPK1234L"),
+    ("मतदाता पहचान पत्र ABC1234567", "IN_VOTER_ID", "ABC1234567"),
+    ("भारत निर्वाचन आयोग पहचान पत्र ABC1234567", "IN_VOTER_ID", "ABC1234567"),
+    ("ड्राइविंग लाइसेंस MH12 20110012345", "DRIVERS_LICENSE", "MH12 20110012345"),
+    ("ड्राइविंग लाइसेन्स MH12 20110012345", "DRIVERS_LICENSE", "MH12 20110012345"),
+    ("चालक अनुज्ञप्ति MH12 20110012345", "DRIVERS_LICENSE", "MH12 20110012345"),
+    ("वाहन पंजीकरण MH 12 AB 1234", "VEHICLE_ID", "MH 12 AB 1234"),
+    ("वाहन संख्या MH 12 AB 1234", "VEHICLE_ID", "MH 12 AB 1234"),
+    ("राशन कार्ड MH/2020/123456", "IN_RATION_CARD", "MH/2020/123456"),
+    ("आईएफएससी: HDFC0001234", "ROUTING_NUMBER", "HDFC0001234"),
+    ("यूपीआई आईडी asha.k@okaxis", "IN_UPI_ID", "asha.k@okaxis"),
+    ("स्वास्थ्य खाता 12-3456-7890-1234", "IN_ABHA", "12-3456-7890-1234"),
+])
+def test_hindi_labels_find_the_same_ids_as_english_ones(text, entity, value):
+    assert (entity, value) in [(e, v) for e, v, _validation in found(text)]
+
+
+def test_a_hindi_label_gives_the_same_validation_as_its_english_label():
+    for hindi, english in ((f"आधार {AADHAAR}", f"Aadhaar {AADHAAR}"),
+                           ("पैन ABCPK1234L", "PAN ABCPK1234L")):
+        assert [(e, v, validation) for e, v, validation in found(hindi)] == found(english)
+
+
+@pytest.mark.parametrize("text, entity", [
+    (f"आधारभूत संख्या {AADHAAR}", "IN_AADHAAR"),        # "आधार" inside a longer word
+    (f"निराधार {AADHAAR}", "IN_AADHAAR"),               # ... or at its end
+    ("पैनल ABCPK1234L", "IN_PAN"),                      # "पैन" inside "पैनल" (panel)
+    ("आभा 12-3456-7890-1234", "IN_ABHA"),               # a given name, deliberately not a label
+    ("मतदाताओं ABC1234567", "IN_VOTER_ID"),             # an inflected form is another word here
+    (f"संख्या {AADHAAR}", "IN_AADHAAR"),                # "number" alone names nothing
+])
+def test_hindi_text_that_is_not_the_label_does_not_count(text, entity):
+    assert entity not in [e for e, _v, _validation in found(text)]
+
+
+def test_a_hindi_label_does_not_reach_across_another_value():
+    text = f"आधार {AADHAAR}, फोन 9876 5432 1098"
+    assert [v for e, v, _validation in found(text) if e == "IN_AADHAAR"] == [AADHAAR]
+
+
+def test_a_word_ending_in_a_vowel_sign_is_matched_without_a_word_boundary():
+    """Why _hi uses script lookarounds: there is no \\b after मतदाता."""
+    import re
+
+    rule = next(rule for rule in ID_RULES if rule.entity == "IN_VOTER_ID")
+    assert re.search(r"\bमतदाता\b", "मतदाता ABC1234567") is None  # the naive pattern misses it
+    assert label_before("मतदाता ABC1234567", 7, rule.label)
+
+
+def test_aadhaar_in_devanagari_digits_is_found_with_a_hindi_label():
+    devanagari = AADHAAR.translate(str.maketrans("0123456789", "०१२३४५६७८९"))
+    assert ("IN_AADHAAR", devanagari) in [(e, v) for e, v, _validation in found(f"आधार {devanagari}")]

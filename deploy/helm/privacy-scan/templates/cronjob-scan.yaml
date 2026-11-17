@@ -1,0 +1,82 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: privacy-scan
+  namespace: {{ .Values.namespace.name }}
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  concurrencyPolicy: Forbid          # the store's lease also refuses a second run
+  successfulJobsHistoryLimit: {{ .Values.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      # No retries: exit 4 (alerts pending) and 5 (partial/failed) are results to
+      # look at, and pending alerts are delivered by the next scheduled run.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: privacy-scan
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            {{- include "privacy-scan.podSecurity" (dict "fsGroup" true) | nindent 12 }}
+          containers:
+            - name: scan
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              args: [run, --job, /jobs/job.yaml]
+              env:
+                {{- include "privacy-scan.storeUrl" . | nindent 16 }}
+                - name: PII_HMAC_KEYRING
+                  value: /run/secrets/privacy-scan/keyring.json
+                {{- if .Values.model.enabled }}
+                - name: PII_NER_PROVIDER
+                  value: {{ .Values.model.provider }}
+                - name: PII_MODEL_PATH
+                  value: /models
+                {{- else }}
+                - name: PII_NER_PROVIDER
+                  value: none
+                {{- end }}
+              securityContext:
+                {{- include "privacy-scan.containerSecurity" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.resources.scan | nindent 16 }}
+              volumeMounts:
+                {{- if .Values.source.claimName }}
+                - {name: source, mountPath: {{ .Values.source.mountPath }}, readOnly: true}
+                {{- end }}
+                {{- if .Values.model.enabled }}
+                - {name: model, mountPath: /models, readOnly: true}
+                {{- end }}
+                - {name: job, mountPath: /jobs, readOnly: true}
+                - {name: secrets, mountPath: /run/secrets/privacy-scan, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            {{- if .Values.source.claimName }}
+            - name: source
+              persistentVolumeClaim:
+                claimName: {{ .Values.source.claimName }}
+                readOnly: true
+            {{- end }}
+            {{- if .Values.model.enabled }}
+            - name: model
+              persistentVolumeClaim:
+                claimName: {{ .Values.model.claimName }}
+                readOnly: true
+            {{- end }}
+            - name: job
+              configMap:
+                name: privacy-scan-job
+            - name: secrets
+              secret:
+                secretName: {{ .Values.secret.name }}
+                defaultMode: 0440
+                items:
+                  {{- range .Values.secret.items }}
+                  - {key: {{ . }}, path: {{ . }}}
+                  {{- end }}
+            - name: tmp
+              emptyDir: {}

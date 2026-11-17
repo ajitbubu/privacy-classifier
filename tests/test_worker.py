@@ -1,4 +1,4 @@
-"""Upload-scan worker (T3, eng D7/D16): claim, per-file child extraction with
+"""Upload-scan worker (ui T3, eng D7/D16): claim, per-file child extraction with
 limits, pause/resume/stop, failures that never stop the scan, and no stored
 values."""
 
@@ -81,6 +81,7 @@ def test_scan_completes_and_records_positions_not_values(env):
     assert worker.run_once() is False  # nothing left queued
 
 
+# PRD P9
 def test_failed_file_does_not_stop_the_scan(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
@@ -117,6 +118,7 @@ def _control_soon(store, scan_id, action, delay=1.5):
     return timer
 
 
+# PRD S2, S3
 def test_pause_interrupts_the_file_and_resume_restarts_it(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
@@ -144,6 +146,7 @@ def test_stop_marks_the_in_flight_and_remaining_files_not_scanned(env):
         ("not_scanned", "not_scanned"), ("not_scanned", "not_scanned")]
 
 
+# PRD S4
 def test_control_transitions(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
@@ -203,6 +206,7 @@ def _entities(store, scan_id):
     return sorted(o["entity"] for o in store.list_occurrences(file["id"]))
 
 
+# PRD C3
 def test_configure_choices_decide_what_is_kept(env):
     store, storage = env
     text = b"Phone: +91 98765 43210, email alex.morgan@example.com\n"
@@ -238,6 +242,7 @@ def test_strict_keeps_only_checksum_or_label_evidence():
         assert not has_evidence(code), code
 
 
+# PRD C7
 def test_strict_scan_drops_format_only_findings(env):
     store, storage = env
     scan_id = store.create_draft_scan("Q3", "alex", retention_days=7)
@@ -251,7 +256,7 @@ def test_strict_scan_drops_format_only_findings(env):
     assert _entities(store, scan_id) == ["IN_AADHAAR"]  # checksum kept; bare email format dropped
 
 
-# --- large files in batches (Wave 3, T11 step 3) ----------------------------------------
+# --- large files in batches (Wave 3, ui T11 step 3) ----------------------------------------
 #
 # Spawned children don't see monkeypatches, so these child targets set the
 # test-sized limits themselves ("large" = over 100 KB, 20,000 characters per
@@ -282,8 +287,12 @@ def batch_then_fail_child(conn, source, extension, settings, memory_mb):
 
 
 def steady_batches_child(conn, source, extension, settings, memory_mb):
-    for n in range(4):  # 4 x 0.6 s: longer than the 1 s limit in total, never between
-        time.sleep(0.6)
+    # The first batch goes at once, so process start-up doesn't count against the
+    # limit; then 3 more 0.6 s apart: 1.8 s in total, longer than the 1 s limit,
+    # but never 1 s between two batches.
+    for n in range(4):
+        if n:
+            time.sleep(0.6)
         conn.send(("batch", [_email_doc(n)]))
     conn.send(("ok", {"removals": []}))
 
@@ -320,12 +329,31 @@ def test_large_file_is_scanned_and_saved_batch_by_batch(env):
     assert file["removals"] == []
 
 
-def test_pause_between_batches_keeps_no_partial_results(env):
+def _control_after_first_batch(store, scan_id, action, monkeypatch) -> list[int]:
+    """Request the control right after the first batch is saved (not on a timer),
+    returning the occurrence row counts seen at that moment."""
+    seen: list[int] = []
+    real = store.add_file_batch
+
+    def save_then_control(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not seen:
+            seen.append(len(_all_rows(store, store_mod.occurrences)))
+            store.request_control(scan_id, action)
+        return result
+
+    monkeypatch.setattr(store, "add_file_batch", save_then_control)
+    return seen
+
+
+# PRD S3
+def test_pause_between_batches_keeps_no_partial_results(env, monkeypatch):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
-    timer = _control_soon(store, scan_id, "pause")
+    seen = _control_after_first_batch(store, scan_id, "pause", monkeypatch)
     make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
-    timer.join()
+    monkeypatch.undo()
+    assert seen == [1]  # a batch was saved before the pause
     assert store.get_scan(scan_id)["state"] == "paused"
     assert store.list_scan_files(scan_id)[0]["stage"] == "queued"
     assert _all_rows(store, store_mod.occurrences) == []  # the saved batch is gone
@@ -338,12 +366,12 @@ def test_pause_between_batches_keeps_no_partial_results(env):
     assert len(_all_rows(store, store_mod.occurrences)) == 1
 
 
-def test_stop_between_batches_keeps_no_partial_results(env):
+def test_stop_between_batches_keeps_no_partial_results(env, monkeypatch):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
-    timer = _control_soon(store, scan_id, "stop")
+    seen = _control_after_first_batch(store, scan_id, "stop", monkeypatch)
     make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
-    timer.join()
+    assert seen == [1]  # a batch was saved before the stop
     assert store.list_scan_files(scan_id)[0]["stage"] == "not_scanned"
     assert _all_rows(store, store_mod.occurrences) == []
 
@@ -360,7 +388,10 @@ def test_failure_after_a_batch_is_a_failed_file_not_partial_findings(env):
 def test_time_limit_is_between_batches_not_for_the_whole_file(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    started = time.monotonic()
     make_worker(store, storage, child_target=steady_batches_child, timeout=1).run_once()
+    # gstack-timing-ok: asserts the file outlasted the limit (the point of the test)
+    assert time.monotonic() - started > 1.5
     file = store.list_scan_files(scan_id)[0]
     assert (file["stage"], file["findings_count"]) == ("done", 4)
 
@@ -383,3 +414,310 @@ def test_rescan_in_batches_keeps_review_decisions(env):
     carried = again[(first["locus"], first["locus_start"], first["entity"])]
     assert (carried["decision"], carried["decided_by"]) == ("keep", "alex")
     assert carried["run_id"] != first["run_id"]
+
+
+# Regression: the serve loop had no exception boundary, so one failing step ended
+# the worker process. Found by /review on 2026-11-14 (PR #1).
+def test_serve_survives_a_failing_step(env, monkeypatch):
+    import threading
+
+    store, storage = env
+    worker = make_worker(store, storage)
+    stop = threading.Event()
+    calls = []
+
+    def flaky_run_once():
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("boom")
+        stop.set()
+        return False
+
+    monkeypatch.setattr(worker, "run_once", flaky_run_once)
+    worker.serve(stop, idle_seconds=0.01)  # must not raise
+    assert len(calls) == 2
+
+
+# Regression: a scan whose worker died stayed "running" forever: only queued scans
+# were claimed, so it never finished and Delete / retention refused it (not idle).
+# Found by /review on 2026-11-14 (PR #1).
+def test_a_scan_left_running_by_a_dead_worker_is_recovered(env, monkeypatch):
+    import time
+
+    from pii_app import worker as worker_mod
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    _scan, dead = store.claim_next_scan({}, 60_000)  # this worker then dies
+    first = store.list_scan_files(scan_id)[0]
+    store.set_file_stage(dead, first["id"], "extracting")
+
+    # While its lease is live nobody else takes it, and no run rows pile up.
+    with store.engine.connect() as conn:
+        before = conn.execute(sa.select(sa.func.count()).select_from(store_mod.runs)).scalar()
+    assert store.claim_next_scan({}, 60_000) is None
+    with store.engine.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(store_mod.runs)).scalar() \
+            == before
+
+    time.sleep(0.01)
+    monkeypatch.setattr(worker_mod, "STALE_AFTER_MS", 0)  # the dead lease is now stale
+    assert make_worker(store, storage).run_once() is True
+    scan = store.get_scan(scan_id)
+    assert scan["state"] == "completed"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "done"]
+    assert all(store.list_occurrences(f["id"]) for f in store.list_scan_files(scan_id))
+
+
+def test_a_recovered_scan_still_honours_its_stop_flag(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    store.claim_next_scan({}, 60_000)
+    assert store.request_control(scan_id, "stop") == "running"  # flag only
+    time.sleep(0.01)
+    claimed = store.claim_next_scan({}, 0)
+    assert claimed is not None and claimed[0]["id"] == scan_id
+    make_worker(store, storage)._process(*claimed)
+    assert store.get_scan(scan_id)["state"] == "stopped"
+
+
+# State-machines review (TODOS "Smaller items"): a scan whose worker died while it
+# was pausing is recovered, ends paused at the first checkpoint, and resumes to the end.
+# PRD S5
+def test_a_scan_left_pausing_by_a_dead_worker_ends_paused_and_resumes(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    _scan, dead = store.claim_next_scan({}, 60_000)  # this worker then dies
+    store.set_file_stage(dead, store.list_scan_files(scan_id)[0]["id"], "extracting")
+    assert store.request_control(scan_id, "pause") == "pausing"
+    time.sleep(0.01)
+    claimed = store.claim_next_scan({}, 0)
+    assert claimed is not None and claimed[0]["id"] == scan_id
+    make_worker(store, storage)._process(*claimed)
+    assert store.get_scan(scan_id)["state"] == "paused"
+    assert all(not store.list_occurrences(f["id"]) for f in store.list_scan_files(scan_id))
+
+    assert store.request_control(scan_id, "resume") == "queued"
+    assert make_worker(store, storage).run_once() is True
+    assert store.get_scan(scan_id)["state"] == "completed"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "done"]
+
+
+# Regression: with the worker's catch-all and running-scan recovery, a scan whose
+# processing raised the same error every time was re-claimed every ~2 min forever,
+# never finishing, so Delete and retention kept refusing it. Found by the
+# adversarial re-review on 2026-11-14 (PR #1 fixes).
+def test_a_scan_that_keeps_killing_its_worker_ends_failed(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    claimed = store.claim_next_scan({}, 60_000)  # attempt 1
+    for _attempt in range(2):  # attempts 2 and 3 die the same way
+        store.set_file_stage(claimed[1], store.list_scan_files(scan_id)[0]["id"], "extracting")
+        time.sleep(0.01)
+        claimed = store.claim_next_scan({}, 0)
+        assert claimed is not None and claimed[0]["id"] == scan_id
+    store.set_file_stage(claimed[1], store.list_scan_files(scan_id)[0]["id"], "extracting")
+    time.sleep(0.01)
+    assert store.claim_next_scan({}, 0) is None  # no fourth try
+    scan = store.get_scan(scan_id)
+    assert (scan["state"], scan["error_code"]) == ("failed", "scan_recovery_limit")
+    [file] = store.list_scan_files(scan_id)
+    assert (file["stage"], file["coverage"]) == ("not_scanned", "not_scanned")
+    assert [r["code"] for r in file["coverage_reasons"]] == ["scan_recovery_limit"]
+
+
+# Test gap from /review on 2026-11-14 (PR #1): the scan-path branch where detection
+# raises ScanError (CLAUDE.md: a detector failure must fail explicitly, never
+# become zero findings), including batches saved before the failure.
+def test_a_detector_failure_fails_the_file_never_zero_findings(env, monkeypatch):
+    from pii_app.schema import ScanError
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    worker = make_worker(store, storage)
+    real = worker.pipeline.scan_document_split
+    calls = []
+
+    def fails_on_the_second_file(document, *args, **kwargs):
+        calls.append(1)
+        if len(calls) > 1:
+            raise ScanError("model_inference_failed")
+        return real(document, *args, **kwargs)
+
+    monkeypatch.setattr(worker.pipeline, "scan_document_split", fails_on_the_second_file)
+    worker.run_once()
+    first, second = store.list_scan_files(scan_id)
+    assert (first["stage"], first["coverage"]) == ("done", "scanned")
+    assert (second["stage"], second["coverage"]) == ("failed", "failed")
+    assert second["error_code"] == "model_inference_failed"
+    assert store.list_occurrences(second["id"]) == []  # failed, not "no findings"
+    assert second["findings_count"] == 0 and store.get_scan(scan_id)["state"] == "completed"
+
+
+def three_documents_child(conn, source, extension, settings, memory_mb):
+    conn.send(("batch", [_email_doc(1), _email_doc(2), _email_doc(3)]))
+    conn.send(("ok", {"removals": []}))
+
+
+# Regression: one batch's detection refreshed nothing, so detection slower than
+# STALE_AFTER_MS let another worker recover the live scan and throw the work away.
+# The lease is now refreshed before each document is detected. Found by the
+# adversarial re-review on 2026-11-14 (PR #1 fixes).
+def test_the_lease_is_refreshed_before_each_document_is_detected(env, monkeypatch):
+    store, storage = env
+    make_scan(store, storage, [EMAIL_TEXT])
+    worker = make_worker(store, storage, child_target=three_documents_child)
+    events = []
+    real_heartbeat, real_detect = store.heartbeat, worker.pipeline.scan_document_split
+    monkeypatch.setattr(store, "heartbeat",
+                        lambda lease: events.append("refresh") or real_heartbeat(lease))
+    monkeypatch.setattr(worker.pipeline, "scan_document_split",
+                        lambda *a, **k: events.append("detect") or real_detect(*a, **k))
+    worker.run_once()
+    detects = [i for i, e in enumerate(events) if e == "detect"]
+    assert len(detects) == 3
+    assert all(events[i - 1] == "refresh" for i in detects)
+
+
+# "Scan the Other N Files" (TODOS.md, open product question from the UI build):
+# after a stop, only the files left unscanned are scanned; the rest keep their results.
+def slow_log_child(conn, source, extension, settings, memory_mb):
+    from pii_app import worker
+
+    if extension == ".log":
+        time.sleep(60)
+    worker._extract_child(conn, source, extension, settings, memory_mb)
+
+
+def test_rescan_of_only_the_files_a_stop_left_unscanned(env):
+    store, storage = env
+    scan_id = store.create_draft_scan("Q3 records", "alex", retention_days=7)
+    for index, extension in enumerate((".txt", ".log")):
+        with storage.writer(scan_id) as writer:
+            writer.write(EMAIL_TEXT)
+        store.add_scan_file(scan_id, UploadedFile(
+            display_name=f"file-{index}{extension}", extension=extension,
+            size_bytes=writer.result.size_bytes, content_sha256=writer.result.sha256,
+            storage_key=writer.result.storage_key))
+    store.queue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    timer = _control_soon(store, scan_id, "stop")
+    make_worker(store, storage, child_target=slow_log_child).run_once()
+    timer.join()
+    done, left = store.list_scan_files(scan_id)
+    assert (done["stage"], left["stage"]) == ("done", "not_scanned")
+
+    store.requeue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg", only_not_scanned=True)
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "queued"]
+    make_worker(store, storage).run_once()
+
+    assert store.get_scan(scan_id)["state"] == "completed"
+    kept, scanned = store.list_scan_files(scan_id)
+    assert kept["run_id"] == done["run_id"]  # not scanned again
+    assert (scanned["stage"], scanned["coverage"], scanned["findings_count"]) == (
+        "done", "scanned", done["findings_count"])
+    assert scanned["run_id"] != done["run_id"]
+
+    with pytest.raises(StoreError) as error:  # nothing is left unscanned now
+        store.requeue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg", only_not_scanned=True)
+    assert error.value.code == "nothing_to_scan"
+    assert store.get_scan(scan_id)["state"] == "completed"  # and the scan is untouched
+
+
+# TODOS.md (from /review of PR #1): a CSV with a value in every short row has
+# more findings than one document may hold, and failed as finding_limit_exceeded.
+def test_dense_csv_over_the_finding_limit_is_scanned_not_failed(env):
+    from pii_app.pipeline import MAX_FINDINGS_PER_DOCUMENT
+
+    rows = MAX_FINDINGS_PER_DOCUMENT + 500
+    data = ("email\n" + "".join(f"user{n}@example.com\n" for n in range(rows))).encode()
+    store, storage = env
+    scan_id = make_scan(store, storage, [data], extension=".csv")
+    make_worker(store, storage).run_once()
+    [file] = store.list_scan_files(scan_id)
+    assert (file["stage"], file["coverage"], file["error_code"]) == ("done", "scanned", None)
+    assert file["findings_count"] == rows
+
+
+# TODOS.md (from /review of PR #1): the extraction child must not hold the
+# storage master key (bytes(range(32)) in this fixture).
+def keyless_child(conn, source, extension, settings, memory_mb):
+    import pickle
+
+    from pii_app import worker
+
+    if bytes(range(32)) in pickle.dumps(source):
+        os._exit(3)  # reported as extraction_crashed
+    worker._extract_child(conn, source, extension, settings, memory_mb)
+
+
+def test_extraction_child_is_not_given_the_master_key(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    make_worker(store, storage, child_target=keyless_child).run_once()
+    [file] = store.list_scan_files(scan_id)
+    assert (file["stage"], file["error_code"], file["findings_count"]) == ("done", None, 1)
+
+
+def test_missing_original_fails_the_file_with_its_code(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    storage.delete(store.list_scan_files(scan_id)[0]["storage_key"])
+    make_worker(store, storage).run_once()
+    first, second = store.list_scan_files(scan_id)
+    assert (first["stage"], first["error_code"]) == ("failed", "storage_object_missing")
+    assert second["stage"] == "done"  # the scan goes on
+
+
+# Regression (2026-11-16 /review of PR #2, state-machines review): the attempt
+# count was every stopped run the scan ever had, so a scan recovered twice, then
+# finished and re-scanned, failed with scan_recovery_limit after one worker death.
+def test_a_rescan_gets_its_own_recovery_attempts(env):
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    claimed = store.claim_next_scan({}, 60_000)
+    for _attempt in range(2):  # two worker deaths, both recovered
+        time.sleep(0.01)
+        claimed = store.claim_next_scan({}, 0)
+    make_worker(store, storage)._process(*claimed)  # then it finishes
+    assert store.get_scan(scan_id)["state"] == "completed"
+
+    store.requeue_scan(scan_id, {}, "cfg2")
+    store.claim_next_scan({}, 60_000)  # the re-scan's worker dies once
+    time.sleep(0.01)
+    claimed = store.claim_next_scan({}, 0)
+    assert claimed is not None and claimed[0]["id"] == scan_id  # recovered, not failed
+    assert store.get_scan(scan_id)["state"] != "failed"
+
+
+def test_a_skipped_run_does_not_reset_the_recovery_count(env):
+    # A second worker that lost the race writes a skipped_locked run; that run did
+    # no work and must not count as "ended normally" (2026-11-16 re-review).
+    import time
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    claimed = store.claim_next_scan({}, 60_000)
+    source_id = claimed[1].source_id
+    for _attempt in range(2):
+        time.sleep(0.01)
+        claimed = store.claim_next_scan({}, 0)
+    store.start_run(source_id, {"scan_id": scan_id}, {}, stale_after_ms=10**9)  # skipped_locked
+    assert store._stopped_attempts(source_id) == 2
+
+
+# PRD P8
+def test_a_finished_scan_keeps_its_start_and_end_times(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    assert make_worker(store, storage).run_once() is True
+    scan = store.get_scan(scan_id)
+    assert scan["state"] == "completed"
+    assert scan["started_ms"] is not None and scan["finished_ms"] >= scan["started_ms"]

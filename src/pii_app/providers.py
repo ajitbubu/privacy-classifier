@@ -5,6 +5,7 @@ extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
 from .detect import CombinedDetector, Detector, GLiNER2Detector, OpenAIPrivacyDetector
+from .model_manifest import verify
 from .ocr import PaddleOCREngine, TesseractOCR
 from .schema import ScanError
 from .settings import COMBINED, Settings
@@ -19,6 +20,12 @@ def build_model_detector(settings: Settings) -> Detector | None:
     """
     if not settings.model_enabled:
         return None
+
+    # A model directory that differs from its manifest is never loaded.
+    for directory, manifest in ((settings.model_path, settings.model_manifest),
+                                (settings.gliner2_model_path, settings.gliner2_model_manifest)):
+        if manifest:
+            verify(directory, manifest)
 
     if settings.provider == "openai_privacy_filter":
         return OpenAIPrivacyDetector(settings.model_path, device=settings.device)

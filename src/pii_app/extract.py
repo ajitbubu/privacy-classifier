@@ -2,6 +2,7 @@ import csv
 import datetime as dt
 import io
 import re
+import unicodedata
 import warnings
 import zipfile
 from pathlib import Path
@@ -19,9 +20,11 @@ MAX_PIXELS = 20_000_000
 MAX_ZIP_BYTES = 40 * 1024 * 1024
 MAX_CELLS = 1_000_000
 
+# PRD U2: accepted types (a subset of the PRD's list)
 ALLOWED = {
     ".txt", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
+    ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (gap T19b)
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -44,8 +47,13 @@ TABLE_NOTE = (
 )
 
 
+# PRD U3: rejected with a reason; type from the extension
 def validate_filename(name: str) -> str:
     if not name or len(name) > 200 or any(c in name for c in ("\x00", "/", "\\", ":")):
+        raise ScanError("invalid_filename")
+    # Control and format characters (bidi overrides and isolates, zero-width) make a
+    # name display as something else in the UI, ZIP members and downloads.
+    if any(unicodedata.category(c) in ("Cc", "Cf") for c in name):
         raise ScanError("invalid_filename")
     suffix = Path(name).suffix.lower()
     if suffix not in ALLOWED:
@@ -309,7 +317,7 @@ def extract(
 
     segments: list[Segment] = []
     notes: list[str] = []
-    skipped: list[Skip] = []  # parts not read: Partly Scanned (eng D25)
+    skipped: list[Skip] = []  # parts not read: Partly Scanned (ui eng D25)
     char_count = 0
 
     def add(
@@ -384,23 +392,31 @@ def extract(
                 raise ScanError(exc.code) from None
             notes.append(STRUCTURED_NOTE)
 
-        elif suffix == ".eml":
+        elif suffix in (".eml", ".msg"):
             from . import structured
 
+            kind = suffix[1:]
             try:
-                header, bodies, attachments = structured.eml_parts(data)
+                if kind == "eml":
+                    header, bodies, attachments = structured.eml_parts(data)
+                    unread = []
+                else:
+                    header, bodies, attachments, unread = structured.msg_parts(data)
             except structured.StructureError as exc:
                 raise ScanError(exc.code) from None
+            for code in unread:
+                notes.append("Email body stored only as compressed RTF: not scanned.")
+                skipped.append(Skip(code=code, locus=f"{kind}/body"))
             if header:
-                add_spec(header, "eml_headers")
+                add_spec(header, f"{kind}_headers")
             for index, body in enumerate(bodies, start=1):
-                add(body, "eml_body", f"eml/body/{index}")
+                add(body, f"{kind}_body", f"{kind}/body/{index}")
             for index, (name, payload) in enumerate(attachments, start=1):
                 attached = Path(name).suffix.lower()
-                if attached not in ALLOWED or attached == ".eml" or not payload:
+                if attached not in ALLOWED or attached in (".eml", ".msg") or not payload:
                     notes.append(f"Email attachment {index}: type not scanned.")
                     skipped.append(Skip(code="attachment_type_not_scanned",
-                                        locus=f"eml/attachment/{index}"))
+                                        locus=f"{kind}/attachment/{index}"))
                     continue
                 try:
                     inner = extract(payload, f"attachment{attached}", ocr=ocr,
@@ -409,19 +425,46 @@ def extract(
                 except ScanError as exc:
                     notes.append(f"Email attachment {index}: not scanned ({exc.code}).")
                     skipped.append(Skip(code="attachment_failed",
-                                        locus=f"eml/attachment/{index}", detail=exc.code))
+                                        locus=f"{kind}/attachment/{index}", detail=exc.code))
                     continue
                 skipped.extend(
-                    Skip(code=s.code, locus=f"eml/attachment/{index}/{s.locus}", detail=s.detail)
+                    Skip(code=s.code, locus=f"{kind}/attachment/{index}/{s.locus}",
+                         detail=s.detail)
                     for s in inner.skipped)
                 for segment in inner.segments:
-                    add(segment.text, f"eml_attachment/{segment.method}",
-                        f"eml/attachment/{index}/{segment.anchor.path}", segment.anchor.page,
+                    add(segment.text, f"{kind}_attachment/{segment.method}",
+                        f"{kind}/attachment/{index}/{segment.anchor.path}", segment.anchor.page,
                         label_spans=segment.label_spans, field_spans=segment.field_spans,
-                        structure=_join_structure(f"eml/attachment/{index}",
+                        structure=_join_structure(f"{kind}/attachment/{index}",
                                                   segment.structure))
             notes.append("Email: headers, text and HTML bodies, and attachments of "
                          "supported types (one level) are scanned.")
+
+        elif suffix == ".parquet":
+            from . import structured
+
+            try:
+                rows, binary = structured.parquet_rows(data)
+            except structured.StructureError as exc:
+                raise ScanError(exc.code) from None
+            add_table(rows, "parquet", "parquet")
+            notes.append(TABLE_NOTE)
+            if binary:
+                notes.append(f"Parquet: {binary} binary values were not scanned.")
+                skipped.append(Skip(code="binary_values_not_scanned", locus="parquet"))
+
+        elif suffix == ".avro":
+            from . import structured
+
+            try:
+                for number, record in enumerate(structured.avro_records(data), start=1):
+                    for spec in structured.tree_segments(record, "avro",
+                                                         anchor_prefix=str(number),
+                                                         pattern_prefix="*"):
+                        add_spec(spec, "avro")
+            except structured.StructureError as exc:
+                raise ScanError(exc.code) from None
+            notes.append(STRUCTURED_NOTE)
 
         elif suffix == ".pdf":
             if b"%PDF-" not in data[:1024]:
@@ -560,10 +603,10 @@ def _line_chunks(text: str, size: int, overlap: int):
         start = newline + 1 if newline != -1 and newline + 1 < end else next_start
 
 
-# --- streaming (Wave 3, eng D2/D11) -------------------------------------------
+# --- streaming (Wave 3, ui eng D2/D11) -------------------------------------------
 #
 # Files up to MAX_BYTES keep the exact path above (extract_documents), so their
-# output is unchanged by construction (golden contract, D11). Larger files of
+# output is unchanged by construction (golden contract, ui eng D11). Larger files of
 # the types below are read incrementally from a binary file object and yielded
 # in bounded documents; before Wave 3 they failed with file_size_limit.
 
@@ -648,19 +691,30 @@ _LINE_END = re.compile(r"\r\n|\r|\n")
 def _text_lines(blocks):
     """Lines of text arriving in blocks, ends kept, split exactly as
     io.StringIO(text, newline="") splits them: on \r\n, \r and \n only (not on
-    the other characters str.splitlines treats as breaks)."""
-    pending = ""
+    the other characters str.splitlines treats as breaks). The unfinished line
+    is kept as pieces and joined once, so a very long line stays linear."""
+    partial: list[str] = []
+    held_cr = False  # a block ended in "\r": the next may start with "\n"
     for piece in blocks:
-        pending += piece
+        if held_cr:
+            piece, held_cr = "\r" + piece, False
         cursor = 0
-        for match in _LINE_END.finditer(pending):
-            if match.end() == len(pending) and match.group() == "\r":
-                break  # may be the first half of \r\n
-            yield pending[cursor:match.end()]
+        for match in _LINE_END.finditer(piece):
+            if match.end() == len(piece) and match.group() == "\r":
+                partial.append(piece[cursor:match.start()])
+                held_cr = True
+                break
+            partial.append(piece[cursor:match.end()])
+            yield "".join(partial)
+            partial = []
             cursor = match.end()
-        pending = pending[cursor:]
-    if pending:
-        yield pending
+        else:
+            partial.append(piece[cursor:])
+    if held_cr:
+        partial.append("\r")
+    tail = "".join(partial)
+    if tail:
+        yield tail
 
 
 def _csv_rows(blocks, dialect=None):
@@ -834,15 +888,21 @@ def _stream_pdf(fileobj, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_e
 
 
 def _lines(blocks):
-    """Lines of text arriving in blocks, without their line endings."""
-    pending = ""
+    """Lines of text arriving in blocks, without their line endings. The
+    unfinished line is kept as pieces and joined once (linear on long lines)."""
+    partial: list[str] = []
     for piece in blocks:
-        pending += piece
-        lines = pending.split("\n")
-        pending = lines.pop()
-        yield from (line.rstrip("\r") for line in lines)
-    if pending:
-        yield pending.rstrip("\r")
+        lines = piece.split("\n")
+        if len(lines) == 1:
+            partial.append(piece)
+            continue
+        partial.append(lines[0])
+        yield "".join(partial).rstrip("\r")
+        yield from (line.rstrip("\r") for line in lines[1:-1])
+        partial = [lines[-1]]
+    tail = "".join(partial)
+    if tail:
+        yield tail.rstrip("\r")
 
 
 def extract_documents(

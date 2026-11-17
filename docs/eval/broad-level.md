@@ -1,0 +1,72 @@
+# The "Broad" confidence level: definition and measurement
+
+Measured 2026-11-15 with `tests/eval/broad.py`, rules only (no model). Reproduce with
+`.venv/bin/python tests/eval/broad.py`; the random sample is seeded.
+
+## Result
+
+Broad is defined and measured, and is **not offered** in Configure Detection or accepted by
+the API. On the evidence below it adds review work and no measured benefit.
+
+## What the levels do
+
+| Level | A number that passes an identifier's checksum, with no label next to it |
+|---|---|
+| Strict | Not reported |
+| Balanced (default) | Not reported |
+| Broad | Reported for review, as `broad_unlabelled_number_review` |
+
+Everything else is the same at Balanced and Broad. The identifiers concerned are the ones
+with a checksum that are not distinctive on their own: Aadhaar, UK NHS number, German tax
+ID, Canadian SIN, Australian Medicare number and TFN, Brazilian CPF (unpunctuated), IMEI and
+Japanese My Number. Identifiers that already stand alone (IBAN, GSTIN, NRIC, punctuated CPF)
+are reported at every level.
+
+## 1. What an unlabelled number costs
+
+20,000 random numbers of each length, each after a word that is not a label ("ref 123...").
+The share Broad reports is a property of the checksums, not of any corpus.
+
+| Digits | Reported by Broad | As |
+|---|---|---|
+| 8 | 9.4% | Tax ID |
+| 9 | 18.1% | Canadian SIN, tax ID |
+| 10 | 14.0% | UK NHS number, Australian Medicare number |
+| 11 | 7.0% | Australian Medicare number, CPF, tax ID |
+| 12 | 18.6% | Aadhaar, Japanese My Number |
+| 13, 14, 16 | 0% | (no rule of that length) |
+| 15 | 9.8% | IMEI |
+
+So in a file of order numbers, row ids or phone numbers of 8 to 12 digits, Broad reports
+roughly one in five to one in fourteen of them as an identifier candidate. Balanced reports
+none.
+
+## 2. The synthetic corpus
+
+| | True positives | False positives | Missed |
+|---|---|---|---|
+| Balanced | 330 | 0 | 0 |
+| Broad | 330 | 17 | 0 |
+
+Broad found nothing that Balanced missed, and added 17 false positives: 3 as Aadhaar, 9 as
+Japanese My Number and 5 as UK NHS number.
+
+This shows the cost only. The corpus was written for the rules, so every true identifier in
+it has its label and Balanced already finds all of them. It contains no unlabelled true
+identifier, which is the only thing Broad could find. The benefit of Broad is therefore
+**not measured**: it depends on how often real documents carry identifiers with no label
+near them, and synthetic data cannot say.
+
+## What would change the answer
+
+- A labelled sample of real-shaped documents in which identifiers appear without labels
+  (for example a spreadsheet column headed "ID"), to measure what Broad finds.
+- A model-backed measurement. With a model, "broader" could also mean a lower score
+  threshold; model scores are uncalibrated, and no checkpoint was available for this run.
+
+## Where it lives
+
+- `RuleDetector(broad=True)` in `src/pii_app/detect.py`, and
+  `Pipeline.with_broad_rules()`. Nothing else constructs them: the scan configuration's
+  `mode` accepts only `strict` and `balanced`.
+- `tests/test_broad_level.py` pins the definition and that the API refuses `broad`.

@@ -1,4 +1,4 @@
-"""Semi-structured formats and chunking (Wave 1, T9 / A2 / O7). Synthetic only."""
+"""Semi-structured formats and chunking (Wave 1, gap T9 / A2 / O7). Synthetic only."""
 
 import json
 

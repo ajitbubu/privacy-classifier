@@ -1,4 +1,4 @@
-"""ET3 (eng D17, D21, D24, D26): approve-and-run redaction, per-file status,
+"""ui ET3 (ui eng D17, D21, D24, D26): approve-and-run redaction, per-file status,
 Redact wins on overlap, latest-run downloads, streamed ZIP with fixed members.
 Invented values only."""
 
@@ -42,7 +42,30 @@ def item(start, end, decision="redact", style="label", entity="EMAIL", locus="te
                 decision=decision, style=style, occurrence_id=occurrence_id)
 
 
-# --- overlap resolution (D24, D17) -------------------------------------------------
+# --- overlap resolution (ui eng D24, D17) -------------------------------------------------
+
+
+# Regression: partly_redacted compared every Keep item with every Redact item and
+# Preview called it once per file over the whole list, so a "keep EMAIL" rule on a
+# large CSV made each preview page quadratic. Found by /review on 2026-11-14 (PR #1).
+def test_partly_redacted_matches_the_pairwise_rule():
+    import random
+
+    from pii_app.redact import _overlaps
+
+    rng = random.Random(7)
+    for _round in range(200):
+        items = [dict(item(start, start + rng.randint(1, 6),
+                           decision=rng.choice(["keep", "redact"]),
+                           locus=rng.choice(["text", "txt/chars", "csv/row/2/col/email"]),
+                           occurrence_id=f"o{i}"),
+                      scan_file_id=rng.choice(["f1", "f2"]))
+                 for i, start in enumerate(rng.randint(0, 40) for _ in range(rng.randint(0, 25)))]
+        redacts = [i for i in items if i["decision"] == "redact"]
+        expected = {k["occurrence_id"] for k in items
+                    if k["decision"] == "keep" and any(_overlaps(k, r) for r in redacts)}
+        assert partly_redacted(items) == expected
+
 
 def test_overlapping_redacts_merge_with_the_strictest_style():
     spans = merge_spans([item(0, 10, style="partial", entity="PERSON"),
@@ -99,6 +122,7 @@ def test_keep_decisions_stay_and_rule_styles_apply(env):  # noqa: F811
     assert styles == {"keep": None, "redact": "asterisks"}  # snapshot is exact
 
 
+# PRD R6
 def test_files_that_cannot_be_redacted_say_why(env):  # noqa: F811
     store, storage = env
     scan_id = scanned(store, storage, [EMAIL_TEXT, EMAIL_TEXT, b"nothing here\n"])
@@ -299,13 +323,13 @@ def test_partly_scanned_files_of_other_kinds_stay_unredacted(env):  # noqa: F811
 
 
 # Child targets must be module-level so the spawned process can import them.
-def crashing_redaction(conn, data, extension, spans, memory_mb):
+def crashing_redaction(conn, data, extension, spans, memory_mb, *_expected):
     import os
 
     os._exit(3)
 
 
-def slow_redaction(conn, data, extension, spans, memory_mb):
+def slow_redaction(conn, data, extension, spans, memory_mb, *_expected):
     import time
 
     time.sleep(60)
@@ -326,7 +350,7 @@ def test_redaction_runs_in_a_limited_child(env, child, code):  # noqa: F811
     assert (file["status"], file["reason_code"], file["output_key"]) == ("failed", code, None)
 
 
-# --- large TXT/LOG: streamed redaction (Wave 3, T11 step 4b) -----------------------------
+# --- large TXT/LOG: streamed redaction (Wave 3, ui T11 step 4b) -----------------------------
 #
 # MAX_REDACT_BYTES is lowered in the parent so ordinary files take the large
 # path; the child streams whatever it is given.
@@ -387,14 +411,53 @@ def test_large_csv_redaction_matches_the_in_memory_writer(env, monkeypatch):  # 
     assert b"@example.com" not in next(iter(large.values()))
 
 
+def keyless_large_child(conn, source, extension, spans, memory_mb):
+    """The real large writer, refusing to run if it was handed the master key."""
+    import os
+    import pickle
+
+    from pii_app import redaction_service
+
+    if bytes(range(32)) in pickle.dumps(source):
+        os._exit(3)
+    redaction_service._redact_large_child(conn, source, extension, spans, memory_mb)
+
+
+def keyless_verify_child(conn, source, extension, memory_mb):
+    import os
+    import pickle
+
+    from pii_app import redaction_service
+
+    if bytes(range(32)) in pickle.dumps(source):
+        os._exit(3)
+    redaction_service._verify_child(conn, source, extension, memory_mb)
+
+
+# TODOS.md (from /review of PR #1): redaction children must not hold the master key.
+def test_redaction_children_are_not_given_the_master_key(env, monkeypatch):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    svc = RedactionService(store, storage, Pipeline(), large_child_target=keyless_large_child,
+                           verify_child_target=keyless_verify_child, poll_seconds=0.05)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    [file] = svc.outputs(scan_id)["files"]
+    assert (file["status"], file["reason_code"]) == ("verified", None)
+    assert b"@example.com" not in storage.read_all(file["output_key"])
+
+
 def large_child_leaving_a_value(conn, source, extension, spans, memory_mb):
-    """Writes an output, claims position 0-23 is masked, then sends an output
-    whose extraction still has an email there: the parent's re-scan refuses."""
-    storage, _key, scan_id = source
-    with storage.writer(scan_id) as out:
-        out.write(b"x")
-    conn.send(("batch", {"output_key": out.result.storage_key,
-                         "placed": [("text", 0, 23, "label")]}))
+    """Writes an output that still holds an email where it claims position 0-23
+    is masked, and reports that same extraction. The parent re-extracts the
+    stored bytes itself and refuses."""
+    _original, output = source
+    with output.writer() as out:
+        out.write(b"alex.morgan@example.com\n")
+    conn.send(("batch", {"placed": [("text", 0, 23, "label")]}))
     conn.send(("batch", {"documents": [{"segments": [{
         "id": "s1", "text": "alex.morgan@example.com", "method": "utf8",
         "anchor": {"path": "text"}}], "warnings": [], "skipped": []}]}))
@@ -402,10 +465,10 @@ def large_child_leaving_a_value(conn, source, extension, spans, memory_mb):
 
 
 def large_child_failing_after_output(conn, source, extension, spans, memory_mb):
-    storage, _key, scan_id = source
-    with storage.writer(scan_id) as out:
+    _original, output = source
+    with output.writer() as out:
         out.write(b"x")
-    conn.send(("batch", {"output_key": out.result.storage_key, "placed": []}))
+    conn.send(("batch", {"placed": []}))
     conn.send(("failed", "verification_failed"))
 
 
@@ -429,6 +492,37 @@ def test_large_redaction_failures_leave_no_output(env, monkeypatch, child, statu
     assert _stored_keys(storage) == before  # the written output was deleted
 
 
+# Regression: a detector ScanError during the re-scan escaped run_once and ended
+# the worker; the run was then re-claimed and crashed again. Found by /review on
+# 2026-11-14 (PR #1).
+@pytest.mark.parametrize("large", [False, True])
+def test_detector_failure_during_rescan_fails_the_file_not_the_worker(env, monkeypatch,  # noqa: F811
+                                                                     large):
+    from pii_app import redaction_service
+    from pii_app.schema import ScanError
+
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    if large:
+        monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    before = _stored_keys(storage)
+    svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05)
+    approve(svc, store, scan_id)
+
+    class FailingDetector:
+        name = "model/failing"
+
+        def detect(self, segment):
+            raise ScanError("model_inference_failed")
+
+    svc.pipeline.detectors.append(FailingDetector())
+    assert svc.run_once() is True  # must not raise
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"], file["output_key"]) == (
+        "failed", "verification_detector_failed", None)
+    assert _stored_keys(storage) == before  # nothing written stays
+
+
 def test_large_redaction_refuses_a_changed_original(env, monkeypatch):  # noqa: F811
     from pii_app import redaction_service
 
@@ -442,3 +536,93 @@ def test_large_redaction_refuses_a_changed_original(env, monkeypatch):  # noqa: 
     svc.run_once()
     file = svc.outputs(scan_id)["files"][0]
     assert (file["status"], file["reason_code"]) == ("failed", "source_changed")
+
+
+# Test gap from /review on 2026-11-14 (PR #1): per-finding Keep/Redact decisions
+# through approve, the stale check and a superseding approval (only type rules and
+# defaults were covered).
+def test_per_finding_decisions_through_approve_stale_and_supersede(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    rows = {r["entity"]: r for r in store.resolve_decisions(scan_id)}
+    store.set_occurrence_decision(rows["EMAIL"]["occurrence_id"], "redact", "blackout", None, "alex")
+    store.set_occurrence_decision(rows["PHONE"]["occurrence_id"], "keep", None, "Helpline", "alex")
+    svc = service(store, storage)
+
+    seen = store.snapshot_hashes(scan_id, "label")
+    store.set_occurrence_decision(rows["PHONE"]["occurrence_id"], "redact", None, None, "alex")
+    assert _stale(svc, store, scan_id, seen) == ["style"]  # a finding's decision changed
+    store.set_occurrence_decision(rows["PHONE"]["occurrence_id"], "keep", None, "Helpline", "alex")
+
+    approve(svc, store, scan_id)
+    with store.engine.connect() as conn:
+        items = {(r.decision, r.style, r.reason, r.provenance) for r in conn.execute(
+            sa.select(store_mod.approval_items)).all()}
+    assert items == {("redact", "blackout", None, "occurrence"),
+                     ("keep", None, "Helpline", "occurrence")}
+    svc.run_once()
+    [first] = svc.outputs(scan_id)["files"]
+    output = storage.read_all(first["output_key"])
+    assert b"alex.morgan" not in output and b"98765" in output  # Keep left the phone
+
+    approve(svc, store, scan_id, style="asterisks")  # supersedes: per-finding choices hold
+    svc.run_once()
+    [second] = svc.outputs(scan_id)["files"]
+    with pytest.raises(StorageError):
+        storage.read_all(first["output_key"])
+    again = storage.read_all(second["output_key"])
+    assert b"alex.morgan" not in again and b"98765" in again
+
+
+
+def small_child_reporting_a_clean_copy(conn, data, extension, spans, memory_mb, *_expected):
+    """A buggy or compromised writer: returns the original unchanged but claims
+    the email is masked, and reports a clean extraction."""
+    from pii_app.redact import Redacted
+
+    start = data.index(b"alex.morgan")
+    conn.send(("ok", {"redacted": Redacted(data=data, masked=1, removals=[],
+                                           placed=[("text", start, start + 23, "label")]),
+                      "documents": [{"segments": [{"id": "s1", "text": "clean", "method": "utf8",
+                                                   "anchor": {"path": "text"}}],
+                                     "warnings": [], "skipped": []}]}))
+
+
+def large_child_reporting_a_clean_copy(conn, source, extension, spans, memory_mb):
+    """Large-path twin: writes an output that still holds the email, reports a
+    clean extraction of it."""
+    _original, output = source
+    with output.writer() as out:
+        out.write(b"call alex.morgan@example.com today\n")
+    conn.send(("batch", {"placed": [("text", 5, 28, "label")]}))
+    conn.send(("batch", {"documents": [{"segments": [{
+        "id": "s1", "text": "clean", "method": "utf8", "anchor": {"path": "text"}}],
+        "warnings": [], "skipped": []}]}))
+    conn.send(("ok", {"masked": 1}))
+
+
+# Regression: a copy was marked verified after re-scanning the extraction the
+# redaction child *reported*, not the bytes actually stored; a buggy or
+# compromised writer could store a leaking copy marked verified. A fresh child now
+# re-extracts the stored copy. Decided 2026-11-14 (PR #1 review).
+# PRD R7
+@pytest.mark.parametrize("large", [False, True])
+def test_the_stored_copy_is_re_extracted_before_it_is_verified(env, monkeypatch, large):  # noqa: F811
+    from pii_app import redaction_service
+
+    store, storage = env
+    scan_id = scanned(store, storage, [b"Contact alex.morgan@example.com today\n"])
+    before = _stored_keys(storage)
+    if large:
+        monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+        svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05,
+                               large_child_target=large_child_reporting_a_clean_copy)
+    else:
+        svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05,
+                               child_target=small_child_reporting_a_clean_copy)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"], file["output_key"]) == (
+        "not_redacted", "residual_detection", None)
+    assert _stored_keys(storage) == before  # the leaking copy was deleted

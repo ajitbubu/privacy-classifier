@@ -1,0 +1,145 @@
+# Deploying the scheduled scanner
+
+One image runs the `privacy-scan` CLI, and also holds the API and the upload worker.
+This folder deploys the scheduled scanner in two ways:
+
+- `compose.yaml`: one server, SQLite store, `privacy-scan serve` running continuously.
+- `k8s/`: Kubernetes, PostgreSQL store, a CronJob running `privacy-scan run`.
+
+The web UI is not deployed by either. People now sign in to it as themselves (a session
+cookie), but it is still served only by the Vite dev/preview proxy on 127.0.0.1; a production
+way to serve it, behind TLS, has not been built.
+
+## Build
+
+```bash
+docker build -t privacy-classifier:0.2.0 .                               # model-backed
+docker build --build-arg EXTRAS="postgres" -t privacy-classifier:0.2.0 . # rules only
+deploy/smoke.sh                                                           # build + checks
+```
+
+`EXTRAS` lists extras from pyproject.toml. Versions come from `uv.lock`. The model is never
+in the image. Add `watch` (`EXTRAS="opf postgres watch"`) for jobs that set `watch: true`.
+
+Size, measured on arm64: rules only 556 MB; model-backed 1.93 GB. On Linux the lock takes
+`torch` from the CPU-only index (`2.15.0+cpu`); with the default CUDA build the same image was
+9.85 GB. An amd64 build has not been measured.
+
+For a site with no internet access, carry the image as a file:
+
+```bash
+docker save privacy-classifier:0.2.0 | gzip > privacy-classifier-0.2.0.tar.gz
+docker load < privacy-classifier-0.2.0.tar.gz        # on the target
+```
+
+## What you provide
+
+| What | Compose | Kubernetes |
+|---|---|---|
+| The share to scan, read-only | `PII_SOURCE_DIR` | PersistentVolumeClaim `privacy-scan-source` |
+| The provisioned model | `PII_MODEL_DIR` | PersistentVolumeClaim `privacy-scan-model` |
+| Fingerprint key ring | `secrets/keyring.json` | Secret `privacy-scan`, key `keyring.json` |
+| Webhook URL | `secrets/webhook.url` | Secret `privacy-scan`, key `webhook.url` |
+| Job file | `jobs/job.yaml` (copy `jobs/job.example.yaml`) | `k8s/configmap-job.yaml` |
+| Store | a Docker volume (SQLite) | Secret `privacy-scan`, key `store-url` |
+
+The key ring format and how to rotate it are in
+[docs/runbooks/key-rotation.md](../docs/runbooks/key-rotation.md). `deploy/secrets/` is
+ignored by git.
+
+The container runs as uid 10001. On a Linux host the secret files and the store volume must
+be readable by that uid, for example `chown 10001 secrets/* && chmod 0400 secrets/*`.
+
+Rules-only mode is a choice you make explicitly: `PII_NER_PROVIDER=none`. Names, free-form
+addresses and contextual personal data are then not comprehensively detected.
+
+## Compose
+
+```bash
+cd deploy
+cp jobs/job.example.yaml jobs/job.yaml         # then edit
+PII_SOURCE_DIR=/mnt/share PII_MODEL_DIR=/srv/models/privacy-filter \
+  PII_NER_PROVIDER=openai_privacy_filter docker compose up -d
+docker compose logs scan                       # one JSON line per run
+docker compose exec scan privacy-scan runs --job /jobs/job.yaml
+docker compose exec scan privacy-scan report --job /jobs/job.yaml --format html > inventory.html
+```
+
+The scanner's network is internal: it has no route out. To deliver alerts, attach the
+webhook receiver (or a forwarding proxy) to the `privacy-classifier_sinks` network and use
+its service name in `secrets/webhook.url`. If the job has no `alerts`, the file must still
+exist; it is not read.
+
+## Kubernetes
+
+```bash
+kubectl apply -f k8s/namespace.yaml
+kubectl -n privacy-classifier create secret generic privacy-scan \
+  --from-file=keyring.json --from-file=webhook.url \
+  --from-literal=store-url='postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE'
+# edit k8s/configmap-job.yaml, k8s/networkpolicy.yaml and the image name, then:
+kubectl apply -k k8s
+```
+
+- `k8s/networkpolicy.yaml` allows DNS, the store and the webhook receiver, and nothing
+  else. Replace its two example addresses. It only has effect with a network plugin that
+  enforces NetworkPolicy.
+- `k8s/job-migrate.yaml` creates or upgrades the schema. Run it again for each release,
+  before the next scheduled scan (see
+  [docs/runbooks/migration-failure.md](../docs/runbooks/migration-failure.md)).
+- A scan that exits 4 (alerts pending) or 5 (partial or failed) shows as a failed Job. It is
+  not retried; look at it with `privacy-scan runs`.
+- The memory and CPU figures in `k8s/cronjob-scan.yaml` are starting points, not measured.
+
+## Kubernetes with Helm
+
+The chart in `helm/privacy-scan` renders the same objects as `k8s/` with its default
+values, and makes the parts you edit into values: `image`, `schedule`, `jobFile` (the
+whole job file), `secret.items`, `source.claimName` (`null` for a database, bucket, SFTP
+or SharePoint source), `model.enabled` (`false` is rules only) and
+`networkPolicy.egress`.
+
+```bash
+kubectl create namespace privacy-classifier   # or let the chart create it (namespace.create)
+kubectl -n privacy-classifier create secret generic privacy-scan \
+  --from-file=keyring.json --from-file=webhook.url \
+  --from-literal=store-url='postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE'
+helm install privacy-scan helm/privacy-scan -f my-values.yaml
+```
+
+- The secret is never a chart value: create it first, as above.
+- The migrate Job is a Helm hook: it runs after install and before every upgrade, so the
+  schema is current before the next scheduled scan.
+- With `namespace.create: true` (the default) the chart owns the namespace; install with
+  `namespace.create=false` into a namespace you labelled
+  `pod-security.kubernetes.io/enforce=restricted` yourself.
+- CI runs `helm lint` and `deploy/helm-check.py`, which compares `helm template` with `k8s/`.
+  The chart has not been installed on a cluster yet: `deploy/k8s-check.sh` checks the plain
+  manifests.
+
+## What has been checked, and what has not
+
+Checked on 2026-11-15, on Docker Desktop (arm64):
+- `deploy/smoke.sh`: the rules-only image runs as uid 10001, and migrate, `sources test`,
+  a run and a report work with `--network none`, a read-only root filesystem and all
+  capabilities dropped.
+- `compose.yaml`: migrate, then one scheduled run, as uid 10001, with no route to the
+  internet from inside the container.
+- The default (model-backed) image builds, and `torch`, `transformers`, `psycopg` and the
+  API import in it with the network disabled.
+- `deploy/k8s-check.sh`, on a throwaway kind cluster (Kubernetes from kind v0.32.0):
+  - the API server accepts every manifest in `k8s/`, with no warning from the namespace's
+    "restricted" pod security rules;
+  - the migrate Job and one scan started from the CronJob complete against PostgreSQL, as
+    uid 10001 (rules only, invented data, through the `k8s-check/` test overlay);
+  - the NetworkPolicy is enforced: the store is reachable and another pod's port is not.
+
+One thing that check showed: with kind's network plugin, a new pod's traffic is not
+filtered for its first moments (a connection made within about a second of the pod starting
+got through; 20 seconds later it was blocked). How long that window is depends on the
+network plugin. Do not rely on the policy for traffic a pod sends the instant it starts.
+
+Not checked:
+- A model-backed scan in the image: no model was mounted.
+- An amd64 build.
+- The manifests on a managed Kubernetes service, or with another network plugin.

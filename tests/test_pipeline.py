@@ -18,7 +18,7 @@ from pii_app.detect import (
 )
 from pii_app.pipeline import Pipeline
 from pii_app.policy import classify
-from pii_app.schema import Anchor, ScanError, Segment
+from pii_app.schema import Anchor, Document, ScanError, Segment
 
 
 def segment(text: str) -> Segment:
@@ -119,6 +119,7 @@ def test_unsupported_or_unsafe_filename(filename):
         Pipeline().scan(b"Example", filename, ocr=False)
 
 
+# PRD U3
 def test_invalid_pdf_signature_is_rejected():
     with pytest.raises(ScanError, match="invalid_pdf_signature"):
         Pipeline().scan(b"Not a PDF", "example.pdf", ocr=False)
@@ -502,7 +503,7 @@ def test_viterbi_decode_no_valid_path_fails_explicitly():
 
 # ---------------------------------------------------------------------------
 # Regression pins for Pipeline.scan() before the scan_document refactor
-# (eng review D3 / RG1). Each protects behavior the refactor could drop.
+# (gap T2a, eng D3 / RG1). Each protects behavior the refactor could drop.
 # ---------------------------------------------------------------------------
 
 GOLDEN = Path(__file__).parent / "golden" / "scan_baseline.json"
@@ -551,6 +552,46 @@ def test_finding_limit_fails_instead_of_truncating():
     )
     with pytest.raises(ScanError) as error:
         pipeline.scan(text.encode(), "example.txt", ocr=False)
+    assert error.value.code == "finding_limit_exceeded"
+
+
+# TODOS.md (from /review of PR #1): a dense file, one value in every short row,
+# failed with finding_limit_exceeded. Stored scans now split such a document.
+def _dense_document(segments: int, length: int = 2000) -> Document:
+    return Document(segments=[
+        Segment(id=f"s{n}", text="x" * length, method="utf8", anchor=Anchor(path=f"csv/row/{n}"))
+        for n in range(1, segments + 1)])
+
+
+def test_document_over_the_finding_limit_is_scanned_in_parts_when_stored():
+    pipeline = Pipeline(
+        model_detector=StubDetector(lambda seg: [(seg.id, i, i + 1) for i in range(2000)]))
+    document = _dense_document(4)
+    with pytest.raises(ScanError):
+        pipeline.scan_document(document)
+    found = pipeline.scan_document_split(document)
+    assert len(found) == 8000
+    assert {(item.segment_id, item.start) for item in found} == {
+        (f"s{n}", i) for n in range(1, 5) for i in range(2000)}  # nothing dropped or doubled
+
+
+def test_a_document_over_the_finding_limit_is_detected_once_not_again_in_halves():
+    calls = []
+
+    def dense(seg):
+        calls.append(seg.id)
+        return [(seg.id, i, i + 1) for i in range(2000)]
+
+    found = Pipeline(model_detector=StubDetector(dense)).scan_document_split(_dense_document(4))
+    assert len(found) == 8000
+    assert sorted(calls) == ["s1", "s2", "s3", "s4"]  # each segment through the model once
+
+
+def test_one_segment_over_the_finding_limit_still_fails():
+    pipeline = Pipeline(
+        model_detector=StubDetector(lambda seg: [(seg.id, i, i + 1) for i in range(5001)]))
+    with pytest.raises(ScanError) as error:
+        pipeline.scan_document_split(_dense_document(1, length=6000))
     assert error.value.code == "finding_limit_exceeded"
 
 

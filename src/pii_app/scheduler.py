@@ -1,4 +1,4 @@
-"""Built-in scheduler (C1): `privacy-scan serve --job a.yaml --job b.yaml`.
+"""Built-in scheduler (gap C1): `privacy-scan serve --job a.yaml --job b.yaml`.
 
 Runs each job every `interval_minutes`, one run at a time, in one process so
 the model loads once.
@@ -10,8 +10,15 @@ the model loads once.
     another process may have run a job meanwhile)
     stop requested (SIGTERM/SIGINT) -> finish the current run, then return
 
-Due times come from the store (the latest run start for the source), so a
-restart neither reruns every job nor forgets an overdue one. Source leases
+Jobs with `watch: true` are also read as their files change (gap C2):
+
+    after the due jobs: for each watched job, the paths its watcher has ready
+      -> run_changes(job, paths) -> print outcome   (a "changes" run)
+    a full run forgets the job's pending changes first: it reads every file
+
+Due times come from the store (the latest full run start for the source), so a
+restart neither reruns every job nor forgets an overdue one. A changes run
+never pushes a full run back. Source leases
 still keep a second scheduler or a manual `run` from overlapping a run.
 
 A run that raises is logged with the job name and exception type only (never
@@ -30,6 +37,7 @@ from .store import Store, StoreError
 log = logging.getLogger(__name__)
 
 MAX_WAIT_SECONDS = 60.0
+WATCH_WAIT_SECONDS = 1.0  # how often pending changes are looked at
 
 
 def check_jobs(jobs: list[Job]) -> None:
@@ -43,9 +51,13 @@ def check_jobs(jobs: list[Job]) -> None:
 
 class Scheduler:
     def __init__(self, jobs: list[Job], store: Store, run_one: Callable[[Job], RunOutcome],
-                 on_outcome: Callable[[Job, RunOutcome | None], None] = lambda job, out: None):
+                 on_outcome: Callable[[Job, RunOutcome | None], None] = lambda job, out: None,
+                 watchers: dict | None = None,
+                 run_changes: Callable[[Job, set[str]], RunOutcome] | None = None):
+        """watchers: job name -> an object with take() and discard() (watch.ChangeWatcher)."""
         check_jobs(jobs)
         self.jobs, self.store, self.run_one, self.on_outcome = jobs, store, run_one, on_outcome
+        self.watchers, self.run_changes = watchers or {}, run_changes
         self.source_ids = {job.name: store.ensure_source(job.name, job.source.kind)
                            for job in jobs}
         # A run can fail before it records anything in the store; remembering
@@ -67,24 +79,44 @@ class Scheduler:
                 break
             started += 1
             self.attempted_ms[job.name] = self.store.clock()
-            try:
-                outcome = self.run_one(job)
-            except StoreError:
-                raise
-            except Exception as exc:  # keep other jobs running; never log the message
-                log.error("scheduled run crashed",
-                          extra={"job": job.name, "error_type": type(exc).__name__})
-                outcome = None
-            self.on_outcome(job, outcome)
+            if job.name in self.watchers:
+                self.watchers[job.name].discard()  # this run reads every file
+            self.on_outcome(job, self._guarded(job, lambda job=job: self.run_one(job)))
+        return started
+
+    def _guarded(self, job: Job, run: Callable[[], RunOutcome]) -> RunOutcome | None:
+        try:
+            return run()
+        except StoreError:
+            raise
+        except Exception as exc:  # keep other jobs running; never log the message
+            log.error("scheduled run crashed",
+                      extra={"job": job.name, "error_type": type(exc).__name__})
+            return None
+
+    def run_changed(self, stop: threading.Event | None = None) -> int:
+        """A changes run for every watched job with changes ready. Returns runs started."""
+        started = 0
+        for job in self.jobs:
+            if job.name not in self.watchers or (stop is not None and stop.is_set()):
+                continue
+            paths = self.watchers[job.name].take()
+            if not paths:
+                continue
+            started += 1
+            self.on_outcome(job, self._guarded(
+                job, lambda job=job, paths=paths: self.run_changes(job, paths)))
         return started
 
     def seconds_until_next(self) -> float:
         next_due = min(self.due_ms(job) for job in self.jobs)
-        return max(0.0, min(MAX_WAIT_SECONDS, (next_due - self.store.clock()) / 1000))
+        limit = WATCH_WAIT_SECONDS if self.watchers else MAX_WAIT_SECONDS
+        return max(0.0, min(limit, (next_due - self.store.clock()) / 1000))
 
     def serve(self, stop: threading.Event) -> None:
         while not stop.is_set():
             self.run_pending(stop)
+            self.run_changed(stop)
             if stop.is_set():
                 return
             stop.wait(self.seconds_until_next())

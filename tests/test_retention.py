@@ -1,4 +1,4 @@
-"""ET4 (eng D23, D6): "Delete Scan Files Now" only when idle, and the retention
+"""ui ET4 (ui eng D23, D6): "Delete Scan Files Now" only when idle, and the retention
 sweep. Invented values only."""
 
 import pytest
@@ -82,6 +82,34 @@ def test_delete_is_refused_while_the_scan_works(env):
     assert queued in storage.scan_ids()
 
 
+# Regression: begin_delete checked for queued redaction runs before locking the
+# scan row, so on Postgres an approval committing in between let the delete go
+# ahead and its redaction write an output that survived. record_approval locks
+# the row; delete must too, before the check. (SQLite serialises writers anyway,
+# so this asserts the lock order.) Found by /review on 2026-11-14 (PR #1).
+def test_delete_locks_the_scan_row_before_checking_for_redactions(env):
+    from sqlalchemy import event
+
+    store, storage, _now = env
+    scan_id = scanned(store, storage)
+    seen = []
+
+    @event.listens_for(store.engine, "before_execute")
+    def record(_conn, clause, *_args):
+        table = getattr(getattr(clause, "table", None), "name", None)
+        froms = [getattr(f, "name", None) for f in getattr(clause, "get_final_froms", lambda: [])()]
+        if getattr(clause, "_for_update_arg", None) is not None and "scans" in froms:
+            seen.append("lock scans")
+        elif "redaction_runs" in froms:
+            seen.append("check redactions")
+        elif table == "scans" and clause.is_dml:
+            seen.append("update scans")
+
+    delete_scan_files(store, storage, scan_id, "user_request")
+    event.remove(store.engine, "before_execute", record)
+    assert seen[:3] == ["lock scans", "check redactions", "update scans"]
+
+
 def test_delete_is_refused_while_a_redaction_is_queued(env):
     store, storage, _now = env
     scan_id = scanned(store, storage)
@@ -123,6 +151,52 @@ def test_a_failed_removal_is_finished_later(env, monkeypatch):
     assert store.get_scan(scan_id)["files_state"] == "deleted"
 
 
+# Regression: an OSError from one removal escaped sweep and ended the worker loop.
+# Found by /review on 2026-11-14 (PR #1).
+def test_sweep_keeps_going_after_a_failed_removal(env, monkeypatch):
+    store, storage, now = env
+    first, second = scanned(store, storage), scanned(store, storage)
+    real = storage.delete_scan
+
+    def broken_for_first(scan_id):
+        if scan_id == first:
+            raise OSError("disk")
+        real(scan_id)
+
+    monkeypatch.setattr(storage, "delete_scan", broken_for_first)
+    now["ms"] += 8 * DAY_MS
+    counts = sweep(store, storage)  # must not raise
+    # A disk failure is counted as "failed", not "busy" (2026-11-16 /review of PR #2).
+    assert counts["deleted"] == 1 and counts["failed"] == 1 and counts["busy"] == 0
+    assert store.get_scan(first)["files_state"] == "deleting"  # finished next sweep
+    assert store.get_scan(second)["files_state"] == "deleted"
+    monkeypatch.undo()
+    sweep(store, storage)
+    assert store.get_scan(first)["files_state"] == "deleted"
+
+
+# Regression: one orphan folder that couldn't be removed raised out of sweep and
+# left the other orphans for later. Found by the re-review on 2026-11-14 (PR #1).
+def test_sweep_removes_other_orphans_when_one_fails(env, monkeypatch):
+    store, storage, _now = env
+    bad, good = "00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"
+    for scan_id in (bad, good):
+        with storage.writer(scan_id) as writer:
+            writer.write(b"left behind")
+    real = storage.delete_scan
+
+    def broken_for_bad(scan_id):
+        if scan_id == bad:
+            raise OSError("disk")
+        real(scan_id)
+
+    monkeypatch.setattr(storage, "delete_scan", broken_for_bad)
+    counts = sweep(store, storage)  # must not raise
+    assert counts["orphans"] == 1
+    assert good not in storage.scan_ids() and bad in storage.scan_ids()  # retried next sweep
+
+
+# PRD U8
 def test_sweep_deletes_expired_scans_and_orphans(env):
     store, storage, now = env
     old = scanned(store, storage)
@@ -134,7 +208,7 @@ def test_sweep_deletes_expired_scans_and_orphans(env):
 
     now["ms"] += 5 * DAY_MS  # old and working are past 7 days; fresh is not
     counts = sweep(store, storage)
-    assert counts == {"deleted": 1, "stopping": 0, "busy": 0, "orphans": 1}
+    assert counts == {"deleted": 1, "stopping": 0, "busy": 0, "failed": 0, "orphans": 1}
     assert store.get_scan(old)["files_state"] == "deleted"
     assert store.get_scan(fresh)["files_state"] == "present"
     assert "00000000-0000-4000-8000-000000000000" not in storage.scan_ids()
@@ -152,3 +226,30 @@ def test_sweep_stops_a_running_expired_scan_first(env):
     assert sweep(store, storage)["stopping"] == 1
     assert store.scan_control(scan_id) == "stop"
     assert store.get_scan(scan_id)["files_state"] == "present"
+
+
+# Decided 2026-11-14 (PR #1 review): upload names are masked by pattern rules only,
+# so a person's name can remain; after the files are deleted, no upload-time name
+# survives: every file becomes "File N" (with its type), in the rows and in the
+# saved Results snapshot.
+def test_deleting_files_replaces_their_names(env):
+    from pii_app.results import results
+
+    store, storage, _now = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    make_worker(store, storage).run_once()
+    with store.engine.begin() as conn:
+        conn.execute(store_mod.scan_files.update()
+                     .where(store_mod.scan_files.c.scan_id == scan_id)
+                     .values(display_name="Payroll for Asha Rao.txt"))
+    delete_scan_files(store, storage, scan_id, "user_request")
+
+    assert [f["display_name"] for f in store.list_scan_files(scan_id)] == ["File 1.txt",
+                                                                           "File 2.txt"]
+    shown = results(store, scan_id)
+    assert shown["from_snapshot"] is True
+    assert [f["name"] for f in shown["files"]] == ["File 1.txt", "File 2.txt"]
+    with store.engine.connect() as conn:
+        everything = repr(conn.execute(sa.select(store_mod.scans, store_mod.scan_files)
+                                       .join(store_mod.scan_files)).all())
+    assert "Asha" not in everything

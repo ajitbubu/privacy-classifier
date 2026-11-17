@@ -1,0 +1,223 @@
+"""SharePoint Online document libraries through Microsoft Graph (gap T11).
+
+Standard library only (no extra). An Entra ID app registration with the
+application permission Sites.Read.All (or Sites.Selected) signs in with the
+client-credentials flow; the client secret comes from a secret file.
+
+One asset per file under `folder` in the library `drive`. The change token is
+the item's eTag plus size and modification time (gap A8), so unchanged files
+are not downloaded.
+
+- Throttling: 429 and 503 are retried after Retry-After (capped), up to
+  MAX_ATTEMPTS, then fail with a fixed code.
+- Downloads: Graph answers /content with a redirect to a pre-authorised URL.
+  The redirect is followed by hand, without the bearer token, so the token is
+  only ever sent to the Graph host.
+- Only https endpoints, except 127.0.0.1/localhost for tests.
+- Needs outbound access to login.microsoftonline.com and graph.microsoft.com
+  (gap F2): an air-gapped site cannot use it. There, sync or mount the library
+  and scan it as a folder (kind: fs).
+- Errors carry fixed codes, never tokens, URLs or file names.
+"""
+
+import json
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Callable, Iterator
+from datetime import datetime
+
+from ..extract import MAX_BYTES
+from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
+
+MAX_ATTEMPTS = 5
+MAX_RETRY_AFTER_SECONDS = 60
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None  # surfaced as HTTPError 302; followed by hand without the token
+
+
+def _check_endpoint(url: str) -> str:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https" or (parts.scheme == "http"
+                                   and parts.hostname in ("127.0.0.1", "localhost")):
+        return url.rstrip("/")
+    raise SourceError("sharepoint_endpoint_not_https")
+
+
+class _Status(Exception):
+    def __init__(self, status: int, headers=None):
+        self.status, self.headers = status, headers or {}
+
+
+class SharePointConnector:
+    kind = "sharepoint"
+
+    def __init__(self, *, tenant_id: str, client_id: str, client_secret_secret: str,
+                 site_hostname: str, site_path: str, drive: str = "Documents", folder: str = "",
+                 include: list[str] | None = None, exclude: list[str] | None = None,
+                 graph_url: str = "https://graph.microsoft.com/v1.0",
+                 authority: str = "https://login.microsoftonline.com",
+                 sleep: Callable[[float], None] | None = None):
+        self.tenant_id, self.client_id = tenant_id, client_id
+        self.client_secret_secret = client_secret_secret
+        self.site_hostname, self.site_path = site_hostname, site_path.strip("/")
+        self.drive_name, self.folder = drive, folder.strip("/")
+        self.selection = Selection(include, exclude)
+        self.graph_url = _check_endpoint(graph_url)
+        self.authority = _check_endpoint(authority)
+        self.sleep = sleep or (lambda seconds: time.sleep(seconds))
+        self.stats = {"skipped_unsupported": 0, "throttled_retries": 0}
+        self._opener = urllib.request.build_opener(_NoRedirect)
+        self._token: str | None = None
+        self._token_until = 0.0  # monotonic time to fetch a new token at
+        self._drive_id: str | None = None
+
+    # --- HTTP -----------------------------------------------------------------
+    def _send(self, request: urllib.request.Request) -> bytes:
+        """The body, retrying throttling. Raises _Status for other HTTP errors."""
+        for attempt in range(MAX_ATTEMPTS):
+            try:
+                with self._opener.open(request, timeout=60) as response:
+                    return response.read(MAX_BYTES + 1)
+            except urllib.error.HTTPError as exc:
+                if exc.code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
+                    try:
+                        wait = float(exc.headers.get("Retry-After", "5"))
+                    except ValueError:
+                        wait = 5.0
+                    self.stats["throttled_retries"] += 1
+                    self.sleep(min(max(wait, 0.0), MAX_RETRY_AFTER_SECONDS))
+                    continue
+                raise _Status(exc.code, exc.headers) from None
+            except (urllib.error.URLError, TimeoutError, OSError):
+                raise _Status(0) from None
+        raise _Status(429)
+
+    def _token_value(self) -> str:
+        if self._token and time.monotonic() < self._token_until:
+            return self._token
+        secret = read_secret(self.client_secret_secret, "sharepoint_secret_unreadable")
+        body = urllib.parse.urlencode({
+            "client_id": self.client_id, "client_secret": secret,
+            "scope": "https://graph.microsoft.com/.default", "grant_type": "client_credentials",
+        }).encode()
+        url = f"{self.authority}/{urllib.parse.quote(self.tenant_id)}/oauth2/v2.0/token"
+        try:
+            data = json.loads(self._send(urllib.request.Request(url, data=body, method="POST")))
+            self._token = data["access_token"]
+            # Fetch a new one five minutes before it expires (tokens last about an hour).
+            lifetime = float(data.get("expires_in", 3600))
+            self._token_until = time.monotonic() + max(lifetime - 300, 60)
+        except _Status as exc:
+            raise SourceError("sharepoint_unreachable" if exc.status == 0
+                              else "sharepoint_auth_failed") from None
+        except (ValueError, KeyError):
+            raise SourceError("sharepoint_auth_failed") from None
+        return self._token
+
+    def _authorized(self, url: str, accept: str | None = None) -> bytes:
+        """GET with the bearer token; on 401 (a token revoked or expired early),
+        once more with a new token."""
+        for attempt in range(2):
+            headers = {"Authorization": f"Bearer {self._token_value()}"}
+            if accept:
+                headers["Accept"] = accept
+            try:
+                return self._send(urllib.request.Request(url, headers=headers))
+            except _Status as exc:
+                if exc.status != 401 or attempt:
+                    raise
+                self._token = None
+
+    def _get_json(self, url: str) -> dict:
+        try:
+            return json.loads(self._authorized(url, "application/json"))
+        except ValueError:
+            raise _Status(1) from None  # not JSON (or cut at the size cap)
+
+    # --- listing -----------------------------------------------------------------
+    def _drive(self) -> str:
+        if self._drive_id:
+            return self._drive_id
+        site_ref = f"{self.site_hostname}:/{urllib.parse.quote(self.site_path)}" if self.site_path \
+            else self.site_hostname
+        try:
+            site = self._get_json(f"{self.graph_url}/sites/{site_ref}")
+            drives = self._get_json(f"{self.graph_url}/sites/{site['id']}/drives")
+        except _Status as exc:
+            raise SourceError(self._source_code(exc, "sharepoint_site_missing")) from None
+        for drive in drives.get("value", []):
+            if drive.get("name") == self.drive_name:
+                self._drive_id = drive["id"]
+                return self._drive_id
+        raise SourceError("sharepoint_drive_missing")
+
+    @staticmethod
+    def _source_code(exc: _Status, missing: str) -> str:
+        return {0: "sharepoint_unreachable", 401: "sharepoint_auth_failed",
+                403: "sharepoint_access_denied", 404: missing,
+                429: "sharepoint_throttled"}.get(exc.status, "sharepoint_list_failed")
+
+    def list_assets(self) -> Iterator[AssetRef]:
+        drive = self._drive()
+        base = f"{self.graph_url}/drives/{drive}"
+        start = (f"{base}/root:/{urllib.parse.quote(self.folder)}:/children" if self.folder
+                 else f"{base}/root/children")
+        pending = [(start, "")]
+        while pending:
+            url, prefix = pending.pop()
+            while url:
+                try:
+                    page = self._get_json(url)
+                except _Status as exc:
+                    raise SourceError(self._source_code(exc, "sharepoint_folder_missing")) from None
+                for item in page.get("value", []):
+                    relative = f"{prefix}{item['name']}"
+                    if "folder" in item:
+                        pending.append((f"{base}/items/{item['id']}/children", relative + "/"))
+                        continue
+                    if "file" not in item or not self.selection.wanted(relative, self.stats):
+                        continue
+                    modified = item.get("lastModifiedDateTime", "")
+                    metadata = {"size_bytes": item.get("size", 0), "item_id": item["id"]}
+                    try:
+                        metadata["modified_ms"] = int(datetime.fromisoformat(
+                            modified.replace("Z", "+00:00")).timestamp() * 1000)
+                    except ValueError:
+                        pass  # unknown: retention reports clock_unavailable, not 1970
+                    yield AssetRef(
+                        locator=relative, filename=item["name"],
+                        digest=f"{item.get('eTag', '')}:{item.get('size', 0)}:"
+                               f"{metadata.get('modified_ms', '')}",
+                        metadata=metadata)
+                url = page.get("@odata.nextLink")
+                if url and (urllib.parse.urlsplit(_check_endpoint(url)).netloc
+                            != urllib.parse.urlsplit(self.graph_url).netloc):
+                    raise SourceError("sharepoint_list_failed")  # the token stays on Graph
+
+    # --- reading -----------------------------------------------------------------
+    def read(self, ref: AssetRef) -> bytes:
+        if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
+            raise AssetReadError("file_size_limit")  # not downloaded
+        url = f"{self.graph_url}/drives/{self._drive()}/items/{ref.metadata['item_id']}/content"
+        try:
+            try:
+                return self._authorized(url)
+            except _Status as exc:
+                location = exc.headers.get("Location") if exc.status in (301, 302, 303, 307) else None
+                if not location:
+                    raise
+            if urllib.parse.urlsplit(location).scheme != "https" and \
+                    urllib.parse.urlsplit(location).hostname not in ("127.0.0.1", "localhost"):
+                raise AssetReadError("read_failed")
+            return self._send(urllib.request.Request(location))  # no token
+        except _Status as exc:
+            raise AssetReadError({403: "permission_denied", 404: "asset_vanished",
+                                  429: "throttled"}.get(exc.status, "read_failed")) from None
+
+    def probe(self, ref: AssetRef) -> None:
+        self.read(ref)

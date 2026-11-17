@@ -1,11 +1,11 @@
-"""Redaction writers, keyed by file extension (eng D1, D15).
+"""Redaction writers, keyed by file extension (ui eng D1, D15).
 
 WRITERS is the single source for which file types can get a redacted copy;
 GET /v1/limits derives its "redactable" list from it, so the UI never states a
 capability the backend lacks.
 
 A writer takes the original bytes and the approved spans, already merged so no
-two overlap (RedactionService, eng D24), and returns the redacted bytes.
+two overlap (RedactionService, ui eng D24), and returns the redacted bytes.
 Positions are never found by searching for text: each span is the stored
 canonical position (store.canonical_position) of an occurrence, mapped back to
 the source through the same parse extraction used:
@@ -16,7 +16,7 @@ the source through the same parse extraction used:
        segment; each must fall inside one cell's value (or one header cell whose
        text extraction kept as-is) or the file is refused, never half-masked.
 
-Verification (eng D15), both must pass or no output is produced:
+Verification (ui eng D15), both must pass or no output is produced:
   1. positional: the output is parsed the same way and every span's new position
      holds exactly its masked form;
   2. re-scan (rescan()): detection over the output finds nothing that overlaps a
@@ -33,18 +33,24 @@ import json
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from functools import partial
 from typing import NamedTuple
 
-from .catalog import label_for
+from .catalog import is_data_type, label_for
 from .extract import _decode_text, csv_dialect, table_segments
+from .redact_image import IMAGE_FORMATS, IMAGE_REMOVALS, redact_image
+from .redact_pdf import PDF_REMOVALS, redact_pdf
 from .schema import Document, ScanError
 from .store import canonical_position
+from .structured import key_name
 
-# Writers for files over the in-memory redaction size (Wave 3, T11): output
+# Writers for files over the in-memory redaction size (Wave 3, ui T11): output
 # streamed into storage. Locus per extension, as for the in-memory writers.
 LARGE_WRITERS = {".txt": "text", ".log": "log", ".csv": "csv"}
+# File types whose copy is a picture: values are covered with boxes, whatever the style.
+BOXED = {*IMAGE_FORMATS, ".pdf"}
 
-# Strictest first: when overlapping spans merge, the earlier style wins (eng D17).
+# Strictest first: when overlapping spans merge, the earlier style wins (ui eng D17).
 STYLES = ("blackout", "asterisks", "label", "partial")
 PARTIAL_KEEP = 4  # trailing letters/digits a partial mask keeps
 PARTIAL_MIN = 8  # values with fewer letters/digits are masked completely
@@ -57,12 +63,69 @@ class RedactionError(Exception):
         self.code = code
 
 
+# Options of the styles (PRD X3, X4, X5, X7). One set per scan, chosen with the
+# style before detection starts and kept with each approval.
+ASTERISK_CHARS = ("*", "X", "#")
+FIXED_LENGTH = 5  # a fixed-length mask hides how long the value was
+BRACKETS = {"square": ("[", "]"), "angle": ("<", ">"), "curly": ("{{", "}}")}
+LABEL_CASES = ("upper", "title")
+PARTIAL_SIDES = ("end", "start")
+PARTIAL_KEEP_RANGE = range(1, 7)
+# A label's own text (X4): letters, digits, spaces, "_" and "-", so it can hold
+# no markup and nothing that reads as a bracket.
+LABEL_TEXT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
+
+
+class StyleOptions(NamedTuple):
+    asterisk_char: str = "*"
+    asterisk_fixed: bool = False  # True: always FIXED_LENGTH characters
+    label_brackets: str = "square"
+    label_case: str = "upper"
+    partial_keep: int = PARTIAL_KEEP  # letters/digits left visible
+    partial_side: str = "end"  # which end they are kept at
+    # (data type, text) pairs, sorted: the label written for that type instead
+    # of its name, exactly as typed. Stored as an object {data type: text}.
+    label_text: tuple[tuple[str, str], ...] = ()
+    # Numbered labels (X6): "[PERSON 1]". The number comes with each span.
+    label_numbered: bool = False
+
+
+DEFAULT_OPTIONS = StyleOptions()
+
+
+def style_options(raw: dict | None) -> StyleOptions:
+    """Options from a stored scan configuration or approval. None is the
+    defaults; an unknown key or value refuses rather than being ignored."""
+    raw = dict(raw or {})
+    texts = raw.pop("label_text", None) or {}
+    if not isinstance(texts, dict) or not all(
+            is_data_type(entity) and isinstance(text, str) and LABEL_TEXT.match(text)
+            for entity, text in texts.items()):
+        raise RedactionError("unknown_style_option")
+    try:
+        options = StyleOptions(**raw, label_text=tuple(sorted(texts.items())))
+    except TypeError:
+        raise RedactionError("unknown_style_option") from None
+    if (options.asterisk_char not in ASTERISK_CHARS
+            or not isinstance(options.asterisk_fixed, bool)
+            or not isinstance(options.label_numbered, bool)
+            or options.label_brackets not in BRACKETS
+            or options.label_case not in LABEL_CASES
+            or isinstance(options.partial_keep, bool)
+            or options.partial_keep not in PARTIAL_KEEP_RANGE
+            or options.partial_side not in PARTIAL_SIDES):
+        raise RedactionError("unknown_style_option")
+    return options
+
+
 class Span(NamedTuple):
     locus: str
     start: int
     end: int
     entity: str
     style: str
+    options: StyleOptions = DEFAULT_OPTIONS
+    number: int | None = None  # the value's number within its data type, if known
 
 
 @dataclass
@@ -74,22 +137,33 @@ class Redacted:
     placed: list[tuple[str, int, int, str]] = field(default_factory=list)
 
 
-def mask(value: str, entity: str, style: str) -> str:
+def mask(value: str, entity: str, style: str,
+         options: StyleOptions = DEFAULT_OPTIONS, number: int | None = None) -> str:
     """The masked form of one value. Only the writer, in memory, sees `value`."""
     if style == "blackout":
         return "█" * len(value)
     if style == "asterisks":
-        return "*" * len(value)
+        return options.asterisk_char * (FIXED_LENGTH if options.asterisk_fixed else len(value))
     if style == "label":
-        return f"[{label_for(entity)}]"
+        opening, closing = BRACKETS[options.label_brackets]
+        suffix = f" {number}" if options.label_numbered and number is not None else ""
+        own = dict(options.label_text).get(entity)
+        if own is not None:  # written as typed; the case option is for names
+            return f"{opening}{own}{suffix}{closing}"
+        label = label_for(entity)
+        return (f"{opening}{label.title() if options.label_case == 'title' else label}"
+                f"{suffix}{closing}")
     if style == "partial":
+        # Kept only when at least as many characters are masked as stay visible
+        # (the default keeps 4 of 8 or more); shorter values are masked completely.
         alnum = sum(ch.isalnum() for ch in value)
-        keep = PARTIAL_KEEP if alnum >= PARTIAL_MIN else 0
+        keep = options.partial_keep if alnum >= 2 * options.partial_keep else 0
         out, seen = [], 0
         for ch in value:
             if ch.isalnum():
                 seen += 1
-                out.append(ch if seen > alnum - keep else "*")
+                visible = seen <= keep if options.partial_side == "start" else seen > alnum - keep
+                out.append(ch if visible else "*")
             else:
                 out.append(ch)  # separators keep the value's shape
         return "".join(out)
@@ -129,7 +203,6 @@ def _apply(text: str, spans: list[tuple[int, int, str]]) -> tuple[str, list[tupl
 # extractor names it after the format and, for large files, chunks it with
 # loci "<kind>/chars" whose offsets are also absolute (store.canonical_position).
 PLAIN_LOCI = {"text": "txt/chars", "log": "log/chars"}
-TXT_LOCI = {"text", "txt/chars"}
 
 
 def _decode(data: bytes) -> str:
@@ -160,7 +233,7 @@ def _redact_plain(data: bytes, spans: Iterable[Span], locus: str) -> Redacted:
     text = _decode(data)
     if ordered and ordered[-1].end > len(text):
         raise RedactionError("position_out_of_range")
-    replacements = [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style))
+    replacements = [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style, s.options, s.number))
                     for s in ordered]
     output, placed = _apply(text, replacements)
     out = _decode(_encode(output, data))
@@ -208,7 +281,7 @@ def redact_plain_stream(source, spans: Iterable[Span], locus: str,
                     value.append(piece)
                     cursor += len(piece)
                     if position + cursor == span.end:
-                        replacement = mask("".join(value), span.entity, span.style)
+                        replacement = mask("".join(value), span.entity, span.style, span.options, span.number)
                         write(replacement.encode("utf-8"))
                         placed.append((locus, out_position, out_position + len(replacement),
                                        span.style, replacement))
@@ -307,6 +380,42 @@ def _row_cells(rows: list[list[str]], path: str = "csv") -> dict[int, tuple[str,
     return built
 
 
+# A detected value in a header cell is masked like any other, but the header is
+# also the "Header: " label of its column in every data row's segment. So a
+# masked header changes those rows' text, and moves the positions after it.
+
+def _renamed_headers(segment: str, cells: list[_Cell],
+                     spans: list[Span]) -> dict[int, tuple[int, str]]:
+    """Header cells holding a masked value: column -> (old label length, new label)."""
+    renamed = {}
+    for cell in cells:
+        inside = sorted((s for s in spans if cell.start <= s.start and s.end <= cell.end),
+                        key=lambda s: s.start)
+        if inside:
+            old = segment[cell.start:cell.end]
+            new, _placed = _apply(old, [
+                (s.start - cell.start, s.end - cell.start,
+                 mask(segment[s.start:s.end], s.entity, s.style, s.options, s.number)) for s in inside])
+            renamed[cell.column] = (len(old), new)
+    return renamed
+
+
+def _masked_segment(segment: str, cells: list[_Cell], spans: list[Span],
+                    renamed: dict[int, tuple[int, str]]) -> tuple[str, list[tuple]]:
+    """A row's segment after its masks and, for a data row, its changed labels.
+    Returns the text and (start, end, replacement, span) per mask, positions in
+    the new text. Pass renamed={} for the header row itself."""
+    changes = [(s.start, s.end, mask(segment[s.start:s.end], s.entity, s.style, s.options, s.number), s)
+               for s in spans]
+    changes += [(c.start - 2 - renamed[c.column][0], c.start - 2, renamed[c.column][1], None)
+                for c in cells if c.column in renamed]  # "<label>: <value>"
+    changes.sort(key=lambda change: change[0])
+    text, positions = _apply(segment, [change[:3] for change in changes])
+    return text, [(start, end, replacement, span)
+                  for (start, end), (_a, _b, replacement, span) in zip(positions, changes)
+                  if span is not None]
+
+
 def _parse_csv(text: str, dialect) -> list[list[str]]:
     try:
         return list(csv.reader(io.StringIO(text, newline=""), dialect))
@@ -346,7 +455,7 @@ def redact_csv(data: bytes, spans: Iterable[Span]) -> Redacted:
     for (row, column), cell_spans in edits.items():
         value = rows[row][column]
         rows[row][column], _placed = _apply(value, [
-            (start, end, mask(value[start:end], span.entity, span.style))
+            (start, end, mask(value[start:end], span.entity, span.style, span.options, span.number))
             for start, end, span in cell_spans])
 
     terminator = "\r\n" if "\r\n" in text else "\n"
@@ -360,15 +469,16 @@ def redact_csv(data: bytes, spans: Iterable[Span]) -> Redacted:
     by_locus: dict[str, list[Span]] = {}
     for span in ordered:
         by_locus.setdefault(span.locus, []).append(span)
+    header = min(cells_by_row, default=None)
+    renamed = {} if header is None else _renamed_headers(
+        *cells_by_row[header], by_locus.get(f"csv/row/{header}", []))
     for locus, locus_spans in by_locus.items():
-        source, _cells = cells_by_row[_row_number(locus)]
-        locus_spans.sort(key=lambda s: s.start)
-        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style))
-                        for s in locus_spans]
-        _expected, positions = _apply(source, replacements)
-        row = out_rows.get(_row_number(locus))
-        for (start, end), (_s, _e, replacement), span in zip(positions, replacements,
-                                                              locus_spans):
+        number = _row_number(locus)
+        source, cells = cells_by_row[number]
+        _expected, masks = _masked_segment(source, cells, locus_spans,
+                                           {} if number == header else renamed)
+        row = out_rows.get(number)
+        for start, end, replacement, span in masks:
             if row is None or row[0][start:end] != replacement:
                 raise RedactionError("verification_failed")
             placed.append((locus, start, end, span.style))
@@ -431,8 +541,12 @@ def redact_csv_stream(source, spans: Iterable[Span],
         buffer = io.StringIO(newline="")
         writer = None
         placed, seen = [], set()
+        renamed = None  # set at the header row (the first row with a segment)
         for number, row, segment, cells in _stream_row_cells(rows):
             row_spans = by_row.get(number) if segment is not None else None
+            is_header = segment is not None and renamed is None
+            if is_header:
+                renamed = _renamed_headers(segment, cells, row_spans or [])
             if row_spans:
                 seen.add(number)
                 edits: dict[int, list] = {}
@@ -449,14 +563,12 @@ def redact_csv_stream(source, spans: Iterable[Span],
                 for column, cell_spans in edits.items():
                     value = row[column]
                     row[column], _p = _apply(value, [
-                        (start, end, mask(value[start:end], span.entity, span.style))
+                        (start, end, mask(value[start:end], span.entity, span.style, span.options, span.number))
                         for start, end, span in cell_spans])
-                replacements = [(s.start, s.end, mask(segment[s.start:s.end], s.entity, s.style))
-                                for s in row_spans]
-                _expected, positions = _apply(segment, replacements)
+                _expected, masks = _masked_segment(segment, cells, row_spans,
+                                                   {} if is_header else renamed)
                 placed.extend((f"csv/row/{number}", start, end, span.style, replacement)
-                              for (start, end), (_s, _e, replacement), span
-                              in zip(positions, replacements, row_spans))
+                              for start, end, replacement, span in masks)
             if writer is None:
                 writer = csv.writer(buffer, rows.dialect, lineterminator=terminator)
             writer.writerow(row)
@@ -559,14 +671,20 @@ def redact_json(data: bytes, spans: Iterable[Span]) -> Redacted:
 
     def masked(base: str, edits: list) -> str:
         edits.sort(key=lambda e: e[0])
-        out, _ = _apply(base, [(a, b, mask(base[a:b], s.entity, s.style)) for a, b, s in edits])
+        out, _ = _apply(base, [(a, b, mask(base[a:b], s.entity, s.style, s.options, s.number)) for a, b, s in edits])
         return out
 
     for base, container, slot, edits in value_edits.values():
         container[slot] = masked(base, edits)  # a masked number becomes a string
     renames: dict[int, tuple[dict, dict]] = {}
     for base, container, slot, edits in key_edits.values():
-        renames.setdefault(id(container), (container, {}))[1][slot] = masked(base, edits)
+        name = masked(base, edits)
+        # Extraction reads a plain name as a field label, not as text. A mask
+        # that is a plain name (a run of the letter X) would not read back as
+        # the masked value, so it is refused with its own reason.
+        if key_name(name) != "{key}":
+            raise RedactionError("key_mask_reads_as_field_name")
+        renames.setdefault(id(container), (container, {}))[1][slot] = name
     for container, names in renames.values():
         items = list(container.items())
         new_keys = [names.get(k, k) for k, _v in items]
@@ -589,7 +707,7 @@ def redact_json(data: bytes, spans: Iterable[Span]) -> Redacted:
         by_locus.setdefault(span.locus, []).append(span)
     for locus, locus_spans in by_locus.items():
         source = specs[locus]["text"]
-        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style))
+        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style, s.options, s.number))
                         for s in sorted(locus_spans, key=lambda s: s.start)]
         expected, positions = _apply(source, replacements)
         if out_specs.get(locus, {}).get("text") != expected:
@@ -605,7 +723,7 @@ def redact_json(data: bytes, spans: Iterable[Span]) -> Redacted:
 # targets naming the attribute or text node of each line. Values are masked in
 # place, keeping the whitespace around them. Re-serializing drops what the
 # safe parser never reads (comments, processing instructions, the DOCTYPE):
-# those are listed by removal_inventory before approval (eng D15, design 3B).
+# those are listed by removal_inventory before approval (ui eng D15, design 3B).
 # Spans over a tag or attribute name refuse the file.
 
 _XML_COMMENT = re.compile(r"<!--.*?-->", re.S)
@@ -685,7 +803,7 @@ def redact_xml(data: bytes, spans: Iterable[Span]) -> Redacted:
 
     for kind, node, attr, raw, _lead, items in edits.values():
         items.sort(key=lambda e: e[0])
-        new, _ = _apply(raw, [(a, b, mask(raw[a:b], s.entity, s.style)) for a, b, s in items])
+        new, _ = _apply(raw, [(a, b, mask(raw[a:b], s.entity, s.style, s.options, s.number)) for a, b, s in items])
         if kind == "attr":
             node.set(attr, new)
         elif kind == "text":
@@ -715,7 +833,7 @@ def redact_xml(data: bytes, spans: Iterable[Span]) -> Redacted:
     for locus, locus_spans in by_locus.items():
         source = specs[locus]["text"]
         locus_spans.sort(key=lambda s: s.start)
-        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style))
+        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style, s.options, s.number))
                         for s in locus_spans]
         expected, positions = _apply(source, replacements)
         if out_specs.get(locus, {}).get("text") != expected:
@@ -730,7 +848,7 @@ def redact_xml(data: bytes, spans: Iterable[Span]) -> Redacted:
 # Cells are read as extraction reads them (cached values, rows from A1, cell_text)
 # and the writer first checks that its cell map rebuilds extraction's segments
 # exactly; otherwise the file is refused. Masked cells become text. Everything
-# extraction doesn't scan is dropped and listed (eng D15): formulas (replaced by
+# extraction doesn't scan is dropped and listed (ui eng D15): formulas (replaced by
 # their last saved values), hidden sheets, defined names, cell comments,
 # hyperlink targets, charts and images, headers and footers, document
 # properties, and sheet names (replaced with Sheet 1, Sheet 2, ...).
@@ -778,13 +896,21 @@ _PROPERTY_FIELDS = ("creator", "title", "subject", "description", "keywords",
 
 def _xlsx_unscanned(formulas_book, book) -> dict[str, int]:
     found = {"formulas": 0, "hidden": 0, "names": len(book.defined_names), "comments": 0,
-             "links": 0, "drawings": 0, "headers": 0}
+             "links": 0, "drawings": 0, "headers": 0, "custom": len(book.custom_doc_props),
+             "validations": 0, "conditional": 0, "tables": 0, "pivots": 0, "filters": 0,
+             "scenarios": 0}
     for sheet in formulas_book.worksheets:
         found["formulas"] += sum(1 for row in sheet.iter_rows() for c in row if c.data_type == "f")
     for sheet in book.worksheets:
         found["hidden"] += sheet.sheet_state != "visible"
         found["names"] += len(sheet.defined_names)
         found["drawings"] += len(sheet._charts) + len(sheet._images)
+        found["validations"] += len(sheet.data_validations.dataValidation)
+        found["conditional"] += sum(len(rules) for rules in sheet.conditional_formatting._cf_rules.values())
+        found["tables"] += len(sheet.tables)
+        found["pivots"] += len(sheet._pivots)
+        found["filters"] += bool(sheet.auto_filter.ref or sheet.auto_filter.filterColumn)
+        found["scenarios"] += len(sheet.scenarios.scenario)
         hf = sheet.HeaderFooter
         found["headers"] += any(part is not None and (part.left.text or part.center.text or part.right.text)
                                 for part in (hf.oddHeader, hf.oddFooter, hf.evenHeader,
@@ -817,13 +943,34 @@ def xlsx_removals(data: bytes) -> list[str]:
         removed.append("page headers and footers")
     if found["properties"]:
         removed.append("document properties (author, title and similar)")
+    if found["custom"]:
+        removed.append("custom document properties")
+    if found["validations"]:
+        removed.append(_plural(found["validations"], "data validation rule", "data validation rules"))
+    if found["conditional"]:
+        removed.append(_plural(found["conditional"], "conditional formatting rule",
+                               "conditional formatting rules"))
+    if found["tables"]:
+        removed.append(_plural(found["tables"], "table definition", "table definitions")
+                       + " (the cells stay)")
+    if found["pivots"]:
+        removed.append(_plural(found["pivots"], "pivot table", "pivot tables"))
+    if found["filters"]:
+        removed.append(_plural(found["filters"], "sheet filter", "sheet filters"))
+    if found["scenarios"]:
+        removed.append(_plural(found["scenarios"], "scenario", "scenarios"))
     removed.append("sheet names (replaced with Sheet 1, Sheet 2, ...)")
     return removed
 
 
 def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
+    from openpyxl.formatting.formatting import ConditionalFormattingList
     from openpyxl.packaging.core import DocumentProperties
+    from openpyxl.packaging.custom import CustomPropertyList
+    from openpyxl.worksheet.datavalidation import DataValidationList
+    from openpyxl.worksheet.filters import AutoFilter
     from openpyxl.worksheet.header_footer import HeaderFooter
+    from openpyxl.worksheet.scenario import ScenarioList
 
     ordered = _check(list(spans))
     source = _xlsx_segments(data)
@@ -861,10 +1008,10 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
 
         value = cell_text(target.value)
         items.sort(key=lambda e: e[0])
-        target.value, _ = _apply(value, [(a, b, mask(value[a:b], s.entity, s.style))
+        target.value, _ = _apply(value, [(a, b, mask(value[a:b], s.entity, s.style, s.options, s.number))
                                          for a, b, s in items])
 
-    # Drop what extraction doesn't scan (eng D15); listed by xlsx_removals.
+    # Drop what extraction doesn't scan (ui eng D15); listed by xlsx_removals.
     kept = [(index, sheet) for index, sheet in enumerate(sheets, start=1)
             if sheet.sheet_state == "visible"]
     if not kept:
@@ -874,6 +1021,7 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
             book.remove(sheet)
     book.defined_names.clear()
     book.properties = DocumentProperties(creator=None)  # not even a tool name
+    book.custom_doc_props = CustomPropertyList()
     for position, (_index, sheet) in enumerate(kept, start=1):
         sheet.title = f"__redacted_{position}"
     for position, (_index, sheet) in enumerate(kept, start=1):
@@ -881,6 +1029,14 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
         sheet.defined_names.clear()
         sheet._charts, sheet._images = [], []
         sheet.HeaderFooter = HeaderFooter()
+        # openpyxl reads these back and saves them; none is scanned (pivot caches
+        # hold copies of source values, the rest can hold literal text).
+        sheet.data_validations = DataValidationList()
+        sheet.conditional_formatting = ConditionalFormattingList()
+        sheet.tables.clear()
+        sheet._pivots = []
+        sheet.auto_filter = AutoFilter()  # filter values are copies of cell values
+        sheet.scenarios = ScenarioList()  # so are scenario input values
         for row in sheet.iter_rows():
             for cell in row:
                 cell.comment = None
@@ -896,17 +1052,20 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
     for span in ordered:
         by_locus.setdefault(span.locus, []).append(span)
     placed, expected = [], {}
+    headers = {index: min(rows) for index, rows in maps.items() if rows}
+    renamed = {index: _renamed_headers(*maps[index][number],
+                                       by_locus.get(f"xlsx/sheet/{index}/row/{number}", []))
+               for index, number in headers.items()}
     for locus, text in source.items():
-        index = int(locus.split("/")[2])
+        index, number = int(locus.split("/")[2]), int(locus.split("/")[4])
         if index not in renumber:
             continue  # a hidden sheet: removed
         new_locus = f"xlsx/sheet/{renumber[index]}/" + "/".join(locus.split("/")[3:])
-        items = sorted(by_locus.get(locus, []), key=lambda s: s.start)
-        new_text, positions = _apply(text, [(s.start, s.end, mask(text[s.start:s.end],
-                                                                  s.entity, s.style))
-                                            for s in items])
+        new_text, masks = _masked_segment(
+            text, maps[index][number][1], by_locus.get(locus, []),
+            {} if number == headers[index] else renamed[index])
         expected[new_locus] = new_text
-        placed += [(new_locus, a, b, s.style) for (a, b), s in zip(positions, items)]
+        placed += [(new_locus, a, b, s.style) for a, b, _replacement, s in masks]
     if out != expected:
         raise RedactionError("verification_failed")
     return Redacted(data=output, masked=len(ordered), removals=xlsx_removals(data),
@@ -921,7 +1080,7 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
 # the runs inside hyperlinks), so a mask is written across the runs it covers:
 # the first run takes the mask, the others lose the covered characters. A
 # paragraph reached twice (merged table cells, linked headers) is edited once.
-# Everything extraction doesn't read is dropped and listed (eng D15): tracked
+# Everything extraction doesn't read is dropped and listed (ui eng D15): tracked
 # changes, comments, footnotes and endnotes, field codes, content controls,
 # images, shapes and text boxes, hyperlink targets (link text stays) and
 # document properties.
@@ -929,11 +1088,18 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 _DOCX_DROP_ELEMENTS = ("ins", "del", "moveFrom", "moveTo", "sdt", "drawing", "pict", "object",
                        "fldSimple", "instrText", "commentRangeStart", "commentRangeEnd",
-                       "commentReference", "footnoteReference", "endnoteReference")
+                       "commentReference", "footnoteReference", "endnoteReference", "altChunk")
 _DOCX_DROP_RELS = ("/comments", "/commentsExtended", "/commentsIds", "/commentsExtensible",
                    "/people", "/footnotes", "/endnotes", "/image", "/chart", "/diagramData",
                    "/diagramLayout", "/diagramQuickStyle", "/diagramColors", "/diagramDrawing",
-                   "/oleObject", "/package", "/hyperlink", "/glossaryDocument")
+                   "/oleObject", "/package", "/hyperlink", "/glossaryDocument",
+                   "/aFChunk", "/customXml")
+# Settings children extraction never reads: footnote/endnote layout, document
+# variables (name/value pairs), the template link and mail merge (query and data
+# source, often a user's path).
+_DOCX_DROP_SETTINGS = ("footnotePr", "endnotePr", "docVars", "attachedTemplate", "mailMerge")
+_DOCX_DROP_SETTINGS_RELS = ("/attachedTemplate", "/mailMergeSource", "/mailMergeHeaderSource",
+                            "/recipientData")
 _DOCX_PROPERTY_FIELDS = ("author", "title", "subject", "keywords", "comments",
                          "last_modified_by", "category", "content_status", "identifier")
 
@@ -969,7 +1135,7 @@ def _docx_parts(word) -> list:
 
 def _docx_count(word) -> dict[str, int]:
     found = dict.fromkeys(("tracked", "comments", "notes", "fields", "controls", "drawings",
-                           "links"), 0)
+                           "links", "chunks", "custom_xml"), 0)
     for part in _docx_parts(word):
         root = part.element
         count = lambda *names: sum(1 for n in names for _e in root.iter(_W + n))  # noqa: E731
@@ -977,18 +1143,25 @@ def _docx_count(word) -> dict[str, int]:
         found["fields"] += count("fldSimple", "instrText")
         found["controls"] += count("sdt")
         found["drawings"] += count("drawing", "pict", "object")
+        found["chunks"] += count("altChunk")
         found["links"] += sum(1 for h in root.iter(_W + "hyperlink")
                               if h.get("{http://schemas.openxmlformats.org/officeDocument/"
                                        "2006/relationships}id"))
         for rel in part.rels.values():
             if rel.is_external:
                 continue
-            if rel.reltype.endswith("/comments"):
+            if rel.reltype.endswith("/customXml"):
+                found["custom_xml"] += 1
+            elif rel.reltype.endswith("/comments"):
                 found["comments"] += _docx_entries(rel.target_part.blob, "comment")
             elif rel.reltype.endswith(("/footnotes", "/endnotes")):
                 found["notes"] += _docx_entries(rel.target_part.blob, None)
     found["properties"] = any(getattr(word.core_properties, f, None)
                               for f in _DOCX_PROPERTY_FIELDS)
+    settings = word.settings.element
+    found["variables"] = any(True for _e in settings.iter(_W + "docVars"))
+    found["template"] = any(True for _e in settings.iter(_W + "attachedTemplate"))
+    found["mail_merge"] = any(True for _e in settings.iter(_W + "mailMerge"))
     return found
 
 
@@ -1022,6 +1195,16 @@ def docx_removals(data: bytes) -> list[str]:
     if found["links"]:
         removed.append(_plural(found["links"], "hyperlink target", "hyperlink targets")
                        + " (the link text stays)")
+    if found["chunks"]:
+        removed.append(_plural(found["chunks"], "embedded document", "embedded documents"))
+    if found["custom_xml"]:
+        removed.append("custom XML data")
+    if found["variables"]:
+        removed.append("document variables")
+    if found["template"]:
+        removed.append("attached template link")
+    if found["mail_merge"]:
+        removed.append("mail merge settings")
     if found["properties"]:
         removed.append("document properties (author, title and similar)")
     return removed
@@ -1091,12 +1274,12 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
         texts = [r.text for r in runs]
         text = paragraph.text
         for (start, end), span in reversed(ordered_items):
-            _replace_across_runs(texts, start, end, mask(text[start:end], span.entity, span.style))
+            _replace_across_runs(texts, start, end, mask(text[start:end], span.entity, span.style, span.options, span.number))
         for run, new in zip(runs, texts):
             if run.text != new:
                 run.text = new
 
-    # Drop what extraction doesn't read (eng D15); listed by docx_removals.
+    # Drop what extraction doesn't read (ui eng D15); listed by docx_removals.
     for part in _docx_parts(word):
         root = part.element
         for name in _DOCX_DROP_ELEMENTS:
@@ -1111,9 +1294,13 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
             if rel.reltype.endswith(_DOCX_DROP_RELS):
                 part.rels.pop(rid)
     settings = word.settings.element
-    for name in ("footnotePr", "endnotePr"):
+    for name in _DOCX_DROP_SETTINGS:
         for element in list(settings.iter(_W + name)):
             element.getparent().remove(element)
+    settings_rels = word.part._settings_part.rels
+    for rid, rel in list(settings_rels.items()):
+        if rel.reltype.endswith(_DOCX_DROP_SETTINGS_RELS):
+            settings_rels.pop(rid)
     for prop in _DOCX_PROPERTY_FIELDS:
         try:
             setattr(word.core_properties, prop, "")
@@ -1140,7 +1327,7 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
         if text is None:
             continue
         items = applied.get(id(paragraph._p), [])
-        new_text, positions = _apply(text, [(a, b, mask(text[a:b], s.entity, s.style))
+        new_text, positions = _apply(text, [(a, b, mask(text[a:b], s.entity, s.style, s.options, s.number))
                                             for (a, b), s in items])
         if new_text.strip():
             expected[path] = new_text
@@ -1153,14 +1340,16 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
 
 # --- EML ---------------------------------------------------------------------------
 #
-# A redacted email is rebuilt from the parts that were scanned (eng D15:
+# A redacted email is rebuilt from the parts that were scanned (ui eng D15:
 # sanitized reconstruction), using the same walk as extraction
 # (structured.eml_walk):
 #   - scanned headers (From, To, Cc, Bcc, Reply-To, Subject, Date) masked;
 #     every other header is dropped;
 #   - text bodies masked; HTML bodies become plain text (only their visible
 #     text was scanned; markup, scripts and styles are dropped);
-#   - attachments with a writer are redacted by it and renamed
+#   - attachments with a writer that works on text positions are redacted by it
+#     (not PDFs or images, BOXED: their copy is a picture, which the checks
+#     below cannot compare position by position) and renamed
 #     attachment-<n><ext> (file names are not scanned); others are dropped;
 #   - other parts (inline images, ...) are dropped.
 # Everything dropped is listed by eml_removals before approval.
@@ -1197,7 +1386,7 @@ def eml_removals(message) -> list[str]:
             others += 1
         elif kind == "attachment":
             ext = _eml_attachment_ext(value[0])
-            if ext in WRITERS and ext != ".eml" and value[1]:
+            if ext in WRITERS and ext not in BOXED and ext != ".eml" and value[1]:
                 kept += 1
             else:
                 dropped += 1
@@ -1267,7 +1456,7 @@ def redact_eml(data: bytes, spans: Iterable[Span]) -> Redacted:
         items = sorted(items, key=lambda s: s.start)
         if items and items[-1].end > len(text):
             raise RedactionError("position_out_of_range")
-        return _apply(text, [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style))
+        return _apply(text, [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style, s.options, s.number))
                              for s in items])
 
     # Headers: a span inside one header's value is used as is. A span across
@@ -1337,7 +1526,7 @@ def redact_eml(data: bytes, spans: Iterable[Span]) -> Redacted:
     kept = 0
     for index, (part, (filename, payload)) in enumerate(attachments, start=1):
         ext = _eml_attachment_ext(filename)
-        writer = WRITERS.get(ext) if ext != ".eml" and payload else None
+        writer = WRITERS.get(ext) if ext not in BOXED and ext != ".eml" and payload else None
         items = attachment_spans.pop(index, [])
         if writer is None:
             continue  # dropped and listed (eml_removals)
@@ -1367,7 +1556,7 @@ def redact_eml(data: bytes, spans: Iterable[Span]) -> Redacted:
 
 
 def removal_inventory(data: bytes, extension: str) -> list[str]:
-    """What a redacted copy of this file will drop beyond the masks (eng D15),
+    """What a redacted copy of this file will drop beyond the masks (ui eng D15),
     worked out from the original so Preview can show it before approval."""
     if extension == ".xml":
         return xml_removals(_decode(data))
@@ -1382,6 +1571,10 @@ def removal_inventory(data: bytes, extension: str) -> list[str]:
             return eml_removals(eml_message(data))
         except StructureError as exc:
             raise RedactionError(exc.code) from None
+    if extension in IMAGE_FORMATS:
+        return list(IMAGE_REMOVALS)
+    if extension == ".pdf":
+        return list(PDF_REMOVALS)
     return []
 
 
@@ -1394,6 +1587,10 @@ WRITERS: dict[str, Callable[[bytes, Iterable[Span]], Redacted]] = {
     ".log": redact_log,
     ".csv": redact_csv,
     ".json": redact_json,
+    # Images: black boxes over the words OCR read (redact_image.py).
+    **{extension: partial(redact_image, extension=extension) for extension in IMAGE_FORMATS},
+    # PDF: every page becomes an image with black boxes (redact_pdf.py).
+    ".pdf": redact_pdf,
 }
 
 
@@ -1415,10 +1612,11 @@ def _overlaps(a: dict, b: dict) -> bool:
 
 
 def merge_spans(items: Iterable[dict]) -> list[Span]:
-    """Approved items (locus, locus_start, locus_end, entity, decision, style) ->
+    """Approved items (locus, locus_start, locus_end, entity, decision, style, and
+    optionally options: the approval's style options) ->
     non-overlapping spans for a writer. Keep items are ignored, so overlapping
-    characters are redacted (eng D24); overlapping Redact items merge into
-    their union with the strictest style, whose entity names the label (D17)."""
+    characters are redacted (ui eng D24); overlapping Redact items merge into
+    their union with the strictest style, whose entity names the label (ui eng D17)."""
     redacts = sorted(
         (i for i in items if i["decision"] == "redact"),
         key=lambda i: (_canonical_text_locus(i["locus"]), i["locus_start"], i["locus_end"]))
@@ -1431,18 +1629,46 @@ def merge_spans(items: Iterable[dict]) -> list[Span]:
             last["locus_end"] = max(last["locus_end"], item["locus_end"])
             if STYLES.index(item["style"]) < STYLES.index(last["style"]):
                 last["style"], last["entity"] = item["style"], item["entity"]
+                last["label_number"] = item.get("label_number")
         else:
             merged.append({**item, "locus": _canonical_text_locus(item["locus"])})
-    return [Span(m["locus"], m["locus_start"], m["locus_end"], m["entity"], m["style"])
+    return [Span(m["locus"], m["locus_start"], m["locus_end"], m["entity"], m["style"],
+                 style_options(m.get("options")), m.get("label_number"))
             for m in merged]
 
 
 def partly_redacted(items: list[dict]) -> set[str]:
     """Occurrence ids of Keep items that overlap a Redact item: Preview marks them
-    "Partly redacted: overlaps a redacted finding" (eng D24)."""
-    redacts = [i for i in items if i["decision"] == "redact"]
-    return {k["occurrence_id"] for k in items
-            if k["decision"] == "keep" and any(_overlaps(k, r) for r in redacts)}
+    "Partly redacted: overlaps a redacted finding" (ui eng D24)."""
+    # Same rule as _overlaps, without comparing every pair: per (file, canonical
+    # locus), Redact ranges sorted by start with a running maximum of their ends;
+    # a Keep overlaps one iff some range starting before its end ends after its start.
+    groups: dict[tuple, list[tuple[int, int]]] = {}
+    for r in items:
+        if r["decision"] == "redact":
+            key = (r.get("scan_file_id"), _canonical_text_locus(r["locus"]))
+            groups.setdefault(key, []).append((r["locus_start"], r["locus_end"]))
+    index = {}
+    for key, ranges in groups.items():
+        ranges.sort()
+        starts, reach, furthest = [], [], -1
+        for start, end in ranges:
+            furthest = max(furthest, end)
+            starts.append(start)
+            reach.append(furthest)
+        index[key] = (starts, reach)
+    partly = set()
+    for k in items:
+        if k["decision"] != "keep":
+            continue
+        found = index.get((k.get("scan_file_id"), _canonical_text_locus(k["locus"])))
+        if found is None:
+            continue
+        starts, reach = found
+        before = bisect.bisect_left(starts, k["locus_end"])  # ranges starting before its end
+        if before and reach[before - 1] > k["locus_start"]:
+            partly.add(k["occurrence_id"])
+    return partly
 
 
 def rescan(redacted: Redacted, documents: Iterable[Document],
@@ -1454,7 +1680,7 @@ def rescan(redacted: Redacted, documents: Iterable[Document],
     scan_document (no fingerprinter needed). Findings elsewhere are expected:
     they are values the reviewer chose to keep. Partial masks keep a few
     characters by design; their rule is the positional check (only the masked
-    form remains), so they are not re-tested here (eng D15 style rules).
+    form remains), so they are not re-tested here (ui eng D15 style rules).
 
     A finding is left over when it equals, sits inside, or partly overlaps a
     masked position. A finding that strictly contains masked positions, with

@@ -1,22 +1,38 @@
 /**
- * Configure Detection (Configure.dc.html) with design 4A, 7A, 7B, 7C:
+ * Configure Detection (Configure.dc.html) with ui design 4A, 7A, 7B, 7C:
  * packs are radio choices that replace the selection (Undo offered); any
  * change shows "<Pack> · Modified" with Reset to Pack; categories are flat
  * sections; examples come from the catalog; confidence is Strict / Balanced.
- * No saved policies: the backend has none yet.
+ * Saved policies (PRD C1, C8): the current choices can be saved under a name,
+ * and a saved policy is a starting point like a pack (it replaces the
+ * selection, with Undo). A policy also carries the style choices made on the
+ * next step, when there are any.
+ * Custom data types (PRD C2): a named pattern someone adds here. It appears
+ * under its own category, off until switched on, and belongs to no pack.
  */
-import { ArrowLeft, ArrowRight, Info, RotateCcw, Undo2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ArrowRight, Info, Plus, RotateCcw, Save, Trash2, Undo2 } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
-import { api } from "../api/client";
-import type { Catalog } from "../api/types";
+import { api, ApiError } from "../api/client";
+import type { Catalog, CustomType, NewCustomType, Policy } from "../api/types";
+import { AccessibleDialog } from "../components/AccessibleDialog";
+import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
-import { Button, Switch } from "../ds";
+import { Button, Input, Select, Switch } from "../ds";
 import { usePoll } from "../hooks/usePoll";
-import { CATEGORY_SHORT, loadSetup, modification, packTypes, saveSetup, type Setup } from "../setup";
+import { CATEGORY_SHORT, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
+         setupFromPolicy, type Setup } from "../setup";
 
+/** The checks a custom data type's matches can be put through. */
+const CHECKS = {
+  none: "No check", luhn: "Luhn check (payment cards)", verhoeff: "Verhoeff check (Aadhaar)",
+  mod36: "Mod-36 check (GSTIN)",
+} as const;
+
+// PRD C7: confidence setting (Broad not offered)
 export const CONFIDENCE = [
   { id: "balanced", label: "Balanced", recommended: true,
     description: "Flags everything the scanner finds. You'll review more." },
@@ -30,6 +46,8 @@ export function Configure() {
   const navigate = useNavigate();
   const catalog = usePoll(api.catalog, null);
   const scan = usePoll(() => api.getScan(id), null, [id]);
+  const policies = usePoll(api.policies, null);  // optional: the page works without them
+  const customTypes = usePoll(api.customTypes, null);  // optional, likewise
   const [setup, setSetup] = useState<Setup | null>(null);
   const [undo, setUndo] = useState<Setup | null>(null);
 
@@ -46,16 +64,115 @@ export function Configure() {
       <p role="alert">This scan has already started. <Link to={`/scans/${id}`}>See its progress</Link>.</p>
     );
   }
+  const problem = (caught: unknown) => {
+    const code = caught instanceof ApiError ? caught.code : "unexpected_error";
+    if (code === "named_actor_required") return "This needs your own sign-in, not a shared key.";
+    const copy = errorCopy(code);
+    return `${copy.title} ${copy.fix}`.trim();
+  };
+  const current = setup;
   return <ConfigureForm catalog={catalog.data} setup={setup} files={scan.data.files_total}
+                        policies={policies.data?.policies ?? []}
+                        onSavePolicy={async (name) => {
+                          try {
+                            await api.savePolicy(policyFromSetup(name, current));
+                            await policies.refresh();
+                            return null;
+                          } catch (caught) { return problem(caught); }
+                        }}
+                        onDeletePolicy={async (policy) => {
+                          try {
+                            await api.deletePolicy(policy.id);
+                            await policies.refresh();
+                            return null;
+                          } catch (caught) { return problem(caught); }
+                        }}
+                        customTypes={customTypes.data?.custom_types ?? []}
+                        onAddCustomType={async (body) => {
+                          try {
+                            const added = await api.addCustomType(body);
+                            await Promise.all([catalog.refresh(), customTypes.refresh()]);
+                            // Switched on for this scan: that is why it was added.
+                            setSetup((now) => now && { ...now, selected: [...now.selected, added.entity] });
+                            return null;
+                          } catch (caught) { return problem(caught); }
+                        }}
+                        onDeleteCustomType={async (custom) => {
+                          try {
+                            await api.deleteCustomType(custom.id);
+                            await Promise.all([catalog.refresh(), customTypes.refresh()]);
+                            setSetup((now) => now && {
+                              ...now, selected: now.selected.filter((t) => t !== custom.entity) });
+                            return null;
+                          } catch (caught) { return problem(caught); }
+                        }}
                         undo={undo} onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
                         onBack={() => navigate("/scans/new")}
                         onContinue={() => navigate(`/scans/${id}/style`)} />;
 }
 
-export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue }: {
+export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
+                                policies = [], onSavePolicy, onDeletePolicy,
+                                customTypes = [], onAddCustomType, onDeleteCustomType }: {
   catalog: Catalog; setup: Setup; files: number; undo: Setup | null;
   onChange: (next: Setup, undoTo?: Setup) => void; onBack: () => void; onContinue: () => void;
+  policies?: Policy[];
+  /** Both return a problem to show, or null when done. */
+  onSavePolicy?: (name: string) => Promise<string | null>;
+  onDeletePolicy?: (policy: Policy) => Promise<string | null>;
+  customTypes?: CustomType[];
+  onAddCustomType?: (body: NewCustomType) => Promise<string | null>;
+  onDeleteCustomType?: (custom: CustomType) => Promise<string | null>;
 }) {
+  const announce = useAnnounce();
+  const canAdmin = useCan()("admin");
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState<Policy | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [check, setCheck] = useState<NewCustomType["validator"]>("none");
+  const [removing, setRemoving] = useState<CustomType | null>(null);
+  const [dialogProblem, setDialogProblem] = useState<string | null>(null);
+  const closeDialogs = () => {
+    setSaving(false); setDeleting(null); setAdding(false); setRemoving(null); setDialogProblem(null);
+  };
+
+  async function addCustomType(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const field = (name: string) =>
+      (event.currentTarget.elements.namedItem(name) as HTMLInputElement).value.trim();
+    const [name, pattern, label] = [field("custom-name"), field("custom-pattern"), field("custom-label")];
+    if (!name || !pattern) { setDialogProblem("Give it a name and a pattern."); return; }
+    const failed = await onAddCustomType!({
+      name, description: field("custom-description"), pattern, label_regex: label || null,
+      validator: check });
+    if (failed) { setDialogProblem(failed); return; }
+    closeDialogs();
+    setCheck("none");
+    announce(`Custom data type ${name} added and switched on`);
+  }
+  async function deleteCustomType(custom: CustomType) {
+    const failed = await onDeleteCustomType!(custom);
+    if (failed) { setDialogProblem(failed); return; }
+    closeDialogs();
+    announce(`Custom data type ${custom.name} deleted`);
+  }
+
+  async function savePolicy(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = ((event.currentTarget.elements.namedItem("policy-name") as HTMLInputElement).value).trim();
+    if (!name) { setDialogProblem("Give the policy a name."); return; }
+    const failed = await onSavePolicy!(name);
+    if (failed) { setDialogProblem(failed); return; }
+    closeDialogs();
+    announce(`Policy ${name} saved`);
+  }
+  async function deletePolicy(policy: Policy) {
+    const failed = await onDeletePolicy!(policy);
+    if (failed) { setDialogProblem(failed); return; }
+    closeDialogs();
+    announce(`Policy ${policy.name} deleted`);
+  }
+
   const chosen = useMemo(() => new Set(setup.selected), [setup.selected]);
   const { off, on } = modification(catalog, setup);
   const modified = off + on > 0;
@@ -78,6 +195,13 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
     onChange({ ...setup, pack, selected: packTypes(catalog, pack) }, modified ? setup : undefined);
   };
 
+  // Like a pack, a policy replaces the whole selection; Undo brings it back.
+  const applyPolicy = (policy: Policy) => {
+    onChange(setupFromPolicy(catalog, policy), setup);
+    announce(`Policy ${policy.name} applied`);
+  };
+
+  // PRD C4: summary line
   const summary = `${chosen.size} of ${catalog.data_types.length} data types on`;
   return (
     <>
@@ -116,9 +240,33 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           ))}
         </div>
         <p className="muted notice"><Info aria-hidden="true" />{catalog.notice}</p>
+        {policies.length > 0 && (
+          <div className="policies">
+            <h3 id="policies-title" className="cat-title">Saved Policies</h3>
+            <ul className="policy-list" aria-labelledby="policies-title">
+              {policies.map((p) => (
+                <li key={p.id}>
+                  <button type="button" className="pack policy-apply" onClick={() => applyPolicy(p)}
+                          aria-label={`Use policy ${p.name}`}>
+                    <span className="pack-name">{p.name}</span>
+                    <span className="pack-count">{p.data_types.length} types ·{" "}
+                      {p.mode === "strict" ? "Strict" : "Balanced"} · saved by {p.created_by}</span>
+                  </button>
+                  {onDeletePolicy && (
+                    <button type="button" className="policy-delete" aria-label={`Delete policy ${p.name}`}
+                            disabled={!canAdmin} onClick={() => { setDialogProblem(null); setDeleting(p); }}>
+                      <Trash2 aria-hidden="true" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {modified && <p className="muted" style={{ margin: 0, fontSize: 13 }}>Choosing a pack replaces your current selection.</p>}
       </section>
 
+      <RoleBanner need="admin" what="Saving or deleting a policy or a custom data type" />
       <div role="status" aria-live="polite" className="card status-row">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 16px" }}>
           <strong>{packLabel}{modified && " · Modified"}</strong>
@@ -133,6 +281,12 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           </span>
         </div>
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+          {onSavePolicy && chosen.size > 0 && (
+            <Button variant="outline" className="h44" disabled={!canAdmin}
+                    onClick={() => { setDialogProblem(null); setSaving(true); }}>
+              <Save aria-hidden="true" />Save as Policy
+            </Button>
+          )}
           {undo && (
             <Button variant="outline" className="h44" onClick={() => onChange(undo)}>
               <Undo2 aria-hidden="true" />Undo
@@ -183,6 +337,44 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         })}
       </section>
 
+      {onAddCustomType && (
+        <section aria-labelledby="custom-title" className="card section-pad">
+          <div className="section-head">
+            <h2 id="custom-title" className="section-title">Custom Data Types</h2>
+            <p className="muted section-lede">Look for something of your own, such as an employee code,
+              by its pattern. A custom type is switched on like any other, under Custom above.</p>
+          </div>
+          {customTypes.length > 0 && (
+            <ul className="custom-list" aria-labelledby="custom-title">
+              {customTypes.map((c) => (
+                <li key={c.id}>
+                  <span className="sw sw-custom" aria-hidden="true" />
+                  <span className="custom-text">
+                    <strong>{c.name}</strong>
+                    <span className="muted">Pattern: <span className="ex">{c.pattern}</span>
+                      {c.label_regex && <> · after: <span className="ex">{c.label_regex}</span></>}
+                      {c.validator !== "none" && ` · ${CHECKS[c.validator]}`} · added by {c.created_by}</span>
+                  </span>
+                  {onDeleteCustomType && (
+                    <button type="button" className="policy-delete" style={{ minHeight: 44 }}
+                            aria-label={`Delete custom data type ${c.name}`}
+                            disabled={!canAdmin} onClick={() => { setDialogProblem(null); setRemoving(c); }}>
+                      <Trash2 aria-hidden="true" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          <div>
+            <Button variant="outline" className="h44" disabled={!canAdmin}
+                    onClick={() => { setDialogProblem(null); setAdding(true); }}>
+              <Plus aria-hidden="true" />Add Custom Data Type
+            </Button>
+          </div>
+        </section>
+      )}
+
       <section aria-labelledby="conf-title" className="card section-pad">
         <div className="section-head">
           <h2 id="conf-title" className="section-title">How Sure Should We Be?</h2>
@@ -201,6 +393,62 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           {CONFIDENCE.find((c) => c.id === setup.mode)!.description}
         </p>
       </section>
+
+      <AccessibleDialog open={saving} onClose={closeDialogs} title="Save as policy"
+        description={`Saves the ${chosen.size} data types that are on, the confidence level and the redaction style, so a later scan can start from them.`}
+        footer={<>
+          <Button variant="outline" onClick={closeDialogs}>Cancel</Button>
+          <Button variant="default" type="submit" form="policy-form">Save Policy</Button>
+        </>}>
+        <form id="policy-form" onSubmit={(event) => void savePolicy(event)}
+              style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <label htmlFor="policy-name" style={{ fontWeight: 500 }}>Policy name</label>
+          <Input id="policy-name" name="policy-name" maxLength={100} data-autofocus autoComplete="off"
+                 aria-describedby={dialogProblem ? "policy-problem" : undefined} />
+          {dialogProblem && <p id="policy-problem" role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
+        </form>
+      </AccessibleDialog>
+      <AccessibleDialog open={adding} onClose={closeDialogs} title="Add a custom data type"
+        description="It is found by its pattern, a regular expression. A pattern that takes too long on a file fails that file with a clear reason; it never hangs the scan."
+        footer={<>
+          <Button variant="outline" onClick={closeDialogs}>Cancel</Button>
+          <Button variant="default" type="submit" form="custom-form">Add Data Type</Button>
+        </>}>
+        <form id="custom-form" className="custom-form" onSubmit={(event) => void addCustomType(event)}>
+          <label>Name
+            <Input name="custom-name" maxLength={60} data-autofocus autoComplete="off" /></label>
+          <label>What it is <span className="hint">Optional. Shown under the name.</span>
+            <Input name="custom-description" maxLength={200} autoComplete="off" /></label>
+          <label>Pattern <span className="hint">A regular expression, for example EMP-\d{"{6}"}</span>
+            <Input name="custom-pattern" maxLength={500} autoComplete="off" spellCheck={false}
+                   style={{ fontFamily: "var(--font-mono, monospace)" }} /></label>
+          <label>Only after these words <span className="hint">Optional. A regular expression for a
+            label that must come just before the value, for example employee\s+code</span>
+            <Input name="custom-label" maxLength={200} autoComplete="off" spellCheck={false}
+                   style={{ fontFamily: "var(--font-mono, monospace)" }} /></label>
+          <label>Check
+            <Select className="h44" size="lg" aria-label="Check" value={check}
+                    onValueChange={(v: string) => setCheck(v as NewCustomType["validator"])}
+                    options={Object.entries(CHECKS).map(([value, label]) => ({ value, label }))} /></label>
+          {dialogProblem && <p role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
+        </form>
+      </AccessibleDialog>
+      <AccessibleDialog open={removing !== null} onClose={closeDialogs} title="Delete this custom data type?"
+        description={`Delete "${removing?.name ?? ""}"? Scans that already started keep looking for it. New scans can't switch it on. This can't be undone.`}
+        footer={<>
+          <Button variant="outline" data-autofocus onClick={closeDialogs}>Keep It</Button>
+          <Button variant="destructive" onClick={() => void deleteCustomType(removing!)}>Delete Data Type</Button>
+        </>}>
+        {dialogProblem && <p role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
+      </AccessibleDialog>
+      <AccessibleDialog open={deleting !== null} onClose={closeDialogs} title="Delete this policy?"
+        description={`Delete the policy "${deleting?.name ?? ""}"? Scans that started from it keep their own settings. This can't be undone.`}
+        footer={<>
+          <Button variant="outline" data-autofocus onClick={closeDialogs}>Keep Policy</Button>
+          <Button variant="destructive" onClick={() => void deletePolicy(deleting!)}>Delete Policy</Button>
+        </>}>
+        {dialogProblem && <p role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
+      </AccessibleDialog>
 
       <div className="card footer-bar">
         <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back to Upload</Button>

@@ -24,14 +24,15 @@ import threading
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from .alerts import WebhookSink, drain
+from .alerts import build_sink, drain
 from .connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
 from .connectors.fs import FsConnector
+from .diff import complete_read
 from .extract import extract_documents
 from .keys import KeyRing
 from .normalize import NORMALIZATION_VERSION
@@ -43,7 +44,9 @@ from .store import AssetRecord, LeaseLost, Store
 
 log = logging.getLogger(__name__)
 
-TIER_ORDER = ("RESTRICTED", "CONFIDENTIAL", "UNDETERMINED")
+# NAME_BASED_CANDIDATE: a metadata-only SQL table whose column names suggest
+# personal data (gap A9); no value was read, so it is never a detection.
+TIER_ORDER = ("RESTRICTED", "CONFIDENTIAL", "NAME_BASED_CANDIDATE", "UNDETERMINED")
 
 EXIT_OK = 0
 EXIT_ALERTS_PENDING = 4
@@ -64,11 +67,99 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class CopybookRule(_Strict):
+    """Mainframe record files decoded with a COBOL copybook (mainframe.py)."""
+
+    include: str  # a pattern, like the source's include list
+    copybook: str  # path to the copybook text
+    encoding: Literal["cp037", "cp500", "cp1140", "cp273", "cp1047", "ascii", "latin-1"] = "cp037"
+    # fixed: records back to back; rdw: RECFM=V with record descriptors; bdw: RECFM=VB
+    record_format: Literal["fixed", "rdw", "bdw"] = "fixed"
+
+
 class FsSource(_Strict):
     kind: Literal["fs"]
     root: str
     include: list[str] = Field(default_factory=lambda: ["**"])
     exclude: list[str] = Field(default_factory=list)
+    copybooks: list[CopybookRule] = Field(default_factory=list)
+
+
+class SqlSource(_Strict):
+    """A database (connectors/sql.py). The SQLAlchemy URL holds a password, so it
+    lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["sql"]
+    url_secret: str
+    schemas: list[str] | None = None  # default: the connection's default schema
+    include: list[str] = Field(default_factory=lambda: ["*"])  # table or schema.table patterns
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+
+
+class S3Source(_Strict):
+    """An S3 bucket or S3-compatible store (connectors/s3.py; `s3` extra)."""
+
+    kind: Literal["s3"]
+    bucket: str = Field(min_length=3, max_length=255)
+    prefix: str = ""
+    region: str | None = None
+    endpoint_url: str | None = None  # S3-compatible stores (MinIO, Ceph)
+    credentials_secret: str | None = None  # JSON key file; none = the default chain
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+
+
+class SftpSource(_Strict):
+    """An SFTP server (connectors/sftp.py; `sftp` extra). The host key is pinned
+    by a known_hosts secret; credentials come from secret files."""
+
+    kind: Literal["sftp"]
+    host: str = Field(min_length=1, max_length=253)
+    port: int = Field(default=22, ge=1, le=65535)
+    username: str = Field(min_length=1, max_length=64)
+    known_hosts_secret: str
+    key_secret: str | None = None
+    password_secret: str | None = None
+    root: str = "."
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _one_credential(self):
+        if not (self.key_secret or self.password_secret):
+            raise ValueError("key_secret or password_secret is required")
+        return self
+
+
+class SharePointSource(_Strict):
+    """A SharePoint Online library via Microsoft Graph (connectors/sharepoint.py)."""
+
+    kind: Literal["sharepoint"]
+    tenant_id: str = Field(min_length=1, max_length=100)
+    client_id: str = Field(min_length=1, max_length=100)
+    client_secret_secret: str
+    site_hostname: str = Field(min_length=1, max_length=253)  # contoso.sharepoint.com
+    site_path: str = ""  # sites/HR
+    drive: str = "Documents"
+    folder: str = ""
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+    graph_url: str = "https://graph.microsoft.com/v1.0"  # national clouds differ
+    authority: str = "https://login.microsoftonline.com"
+
+    @model_validator(mode="after")
+    def _https(self):
+        from .connectors.base import SourceError
+        from .connectors.sharepoint import _check_endpoint
+
+        try:
+            _check_endpoint(self.graph_url)
+            _check_endpoint(self.authority)
+        except SourceError:
+            raise ValueError("graph_url and authority must be https") from None
+        return self
 
 
 class WebhookAlert(_Strict):
@@ -77,15 +168,60 @@ class WebhookAlert(_Strict):
     include_paths: bool = False  # masked locators in payloads; off by default
 
 
+class SyslogAlert(_Strict):
+    """Syslog to a SIEM: RFC 5424 with a CEF body (alerts.SyslogSink)."""
+
+    kind: Literal["syslog"]
+    host: str = Field(min_length=1, max_length=253)
+    port: int | None = Field(default=None, ge=1, le=65535)  # 514 udp, 601 tcp, 6514 tls
+    transport: Literal["udp", "tcp", "tls"] = "tls"
+    ca_file: str | None = None  # CA bundle for a private SIEM certificate
+    include_paths: bool = False
+
+
+class EmailAlert(_Strict):
+    """Email through SMTP (alerts.EmailSink)."""
+
+    kind: Literal["email"]
+    smtp_host: str = Field(min_length=1, max_length=253)
+    port: int = Field(default=587, ge=1, le=65535)
+    security: Literal["starttls", "tls", "none"] = "starttls"  # none: localhost only
+    username: str | None = None
+    password_secret: str | None = None
+    sender: str = Field(pattern=r"^[^@\s]+@[^@\s]+$")
+    recipients: list[str] = Field(min_length=1, max_length=50)
+    include_paths: bool = False
+
+    @model_validator(mode="after")
+    def _checks(self):
+        if any(not re.match(r"^[^@\s,]+@[^@\s,]+$", r) for r in self.recipients):
+            raise ValueError("recipients must be email addresses")
+        if self.security == "none" and self.smtp_host not in ("localhost", "127.0.0.1", "::1"):
+            raise ValueError("security none is only for a relay on localhost")
+        return self
+
+
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-    source: FsSource
-    alerts: list[WebhookAlert] = Field(default_factory=list)
+    source: FsSource | SqlSource | S3Source | SftpSource | SharePointSource = Field(
+        discriminator="kind")
+    alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
+        Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
     interval_minutes: int | None = Field(default=None, ge=1, le=10080)  # for `serve`
+    # `serve` also reads files as they change (gap C2); needs the "watch" extra.
+    # The full run every interval_minutes stays: change events can be lost, and
+    # network shares often deliver none.
+    watch: bool = False
     schedule_hint: str | None = None
     retention_rules_ref: str | None = None
+
+    @model_validator(mode="after")
+    def _watch_needs_folder(self):
+        if self.watch and self.source.kind != "fs":
+            raise ValueError("watch is only for folder sources")
+        return self
 
 
 def load_job(path: str) -> Job:
@@ -96,10 +232,18 @@ def load_job(path: str) -> Job:
     except yaml.YAMLError:
         raise JobConfigError("job_file_not_yaml") from None
     try:
-        return Job.model_validate(raw)
+        job = Job.model_validate(raw)
     except ValidationError as exc:
         fields = sorted({".".join(str(part) for part in error["loc"]) for error in exc.errors()})
         raise JobConfigError("job_invalid", fields) from None
+    if job.retention_rules_ref:  # a path to a rules file: check it now, not at the first run
+        from .retention_policy import RetentionConfigError, load_rules
+
+        try:
+            load_rules(job.retention_rules_ref)
+        except RetentionConfigError as exc:
+            raise JobConfigError(exc.code, exc.fields) from None
+    return job
 
 
 @dataclass(frozen=True)
@@ -147,8 +291,49 @@ class _Heartbeat(threading.Thread):
                 return
 
 
-def build_connector(job: Job) -> FsConnector:
-    return FsConnector(job.source.root, job.source.include, job.source.exclude)
+def build_connector(job: Job, keyring: KeyRing | None = None):
+    source = job.source
+    if source.kind == "sql":
+        from .connectors.sql import SqlConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
+                            exclude=source.exclude, mode=source.mode,
+                            sample_rows=source.sample_rows, mask=mask)
+    if source.kind == "s3":
+        from .connectors.s3 import S3Connector
+
+        return S3Connector(source.bucket, source.prefix, region=source.region,
+                           endpoint_url=source.endpoint_url,
+                           credentials_secret=source.credentials_secret,
+                           include=source.include, exclude=source.exclude)
+    if source.kind == "sftp":
+        from .connectors.sftp import SftpConnector
+
+        return SftpConnector(source.host, port=source.port, username=source.username,
+                             known_hosts_secret=source.known_hosts_secret,
+                             key_secret=source.key_secret, password_secret=source.password_secret,
+                             root=source.root, include=source.include, exclude=source.exclude)
+    if source.kind == "sharepoint":
+        from .connectors.sharepoint import SharePointConnector
+
+        return SharePointConnector(
+            tenant_id=source.tenant_id, client_id=source.client_id,
+            client_secret_secret=source.client_secret_secret, site_hostname=source.site_hostname,
+            site_path=source.site_path, drive=source.drive, folder=source.folder,
+            include=source.include, exclude=source.exclude, graph_url=source.graph_url,
+            authority=source.authority)
+    connector = FsConnector(source.root, source.include, source.exclude,
+                            record_patterns=[rule.include for rule in source.copybooks])
+    if source.copybooks:
+        from .mainframe import CopybookError, load_layout
+
+        try:
+            connector.layouts = [load_layout(rule.copybook, rule.encoding, rule.record_format)
+                                 for rule in source.copybooks]
+        except CopybookError as exc:
+            raise JobConfigError(exc.code) from None
+    return connector
 
 
 def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
@@ -170,7 +355,7 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
-def _tier(labels) -> str:
+def tier_for(labels) -> str:
     labels = set(labels)
     for tier in TIER_ORDER[:-1]:
         if tier in labels:
@@ -181,7 +366,7 @@ def _tier(labels) -> str:
 _SAFE_CODE = re.compile(r"^[a-z0-9_]{1,80}$")
 
 
-def _code(value: str) -> str:
+def safe_code(value: str) -> str:
     return value if _SAFE_CODE.match(value or "") else "unexpected_error"
 
 
@@ -194,9 +379,22 @@ def run_job(
     settings: Settings,
     config: RunnerConfig,
     connector=None,
+    only: set[str] | None = None,
 ) -> RunOutcome:
-    connector = connector or build_connector(job)
-    sinks = [WebhookSink.from_secret_file(alert.url_secret) for alert in job.alerts]
+    """One run of a job. With `only` (source-relative paths from a change
+    watch), a changes run: just those files are read. It lists nothing else,
+    so no other asset is touched or taken to be gone, and it ends as "changes"
+    or "changes_partial" (store.CHANGES_STATUSES), never as a full run."""
+    rules = None
+    if job.retention_rules_ref:
+        from .retention_policy import RetentionConfigError, load_rules
+
+        try:
+            rules = load_rules(job.retention_rules_ref)
+        except RetentionConfigError as exc:
+            raise JobConfigError(exc.code, exc.fields) from None
+    connector = connector or build_connector(job, keyring)
+    sinks = [build_sink(alert) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
     claim_ttl_ms = int(config.claim_ttl_seconds * 1000)
 
@@ -205,6 +403,10 @@ def run_job(
         drain(store, source_id, job.name, sinks, claim_ttl_ms)
 
     config_hash = scan_config_hash(pipeline, settings)
+    if getattr(connector, "layouts", None):  # a changed copybook re-reads the files
+        config_hash = hashlib.sha256(
+            (config_hash + "".join(layout.fingerprint for layout in connector.layouts)).encode()
+        ).hexdigest()
     versions = {
         "policy_version": POLICY_VERSION,
         "model_reference": pipeline.model_reference,
@@ -213,16 +415,21 @@ def run_job(
         "scan_config_hash": config_hash,
     }
     completed_before = store.count_runs(source_id, ("completed", "partial"))
-    full_rescan = completed_before % job.full_rescan_every == job.full_rescan_every - 1
+    full_rescan = (only is None
+                   and completed_before % job.full_rescan_every == job.full_rescan_every - 1)
 
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
         stale_after_ms=int(config.stale_after_seconds * 1000),
+        kind=None if only is None else "changes",
     )
     if lease is None:
         log.info("run skipped: source locked", extra={"run_id": run_id})
         return RunOutcome(run_id, "skipped_locked", {}, EXIT_OK)
 
+    now_ms = store.clock()  # the run's date, for retention (gap O3)
+    if rules and hasattr(connector, "retention_rules"):
+        connector.retention_rules, connector.now_ms = rules, now_ms
     heartbeat = _Heartbeat(store, lease, config.heartbeat_seconds)
     heartbeat.start()
     counts = Counter()
@@ -231,10 +438,14 @@ def run_job(
     new_by_tier = Counter()
     new_asset_ids: list[str] = []
     new_locators: list[str] = []
+    drifted: list[dict] = []
+    new_tables: list[str] = []
+    over_retention = 0
 
     try:
         try:
-            refs = list(connector.list_assets())
+            refs = (list(connector.list_assets()) if only is None
+                    else connector.refs_for(sorted(only)))
         except SourceError as exc:
             store.finish_run(lease, "failed", {"error": exc.code}, error_code=exc.code,
                              events=[("run_failed", {"run_id": run_id, "error": exc.code})]
@@ -246,10 +457,22 @@ def run_job(
             if heartbeat.lost.is_set():
                 raise LeaseLost()
             locator = mask_locator(ref.locator, keyring.fingerprint)
-            outcome = _scan_asset(
-                store, lease, connector, pipeline, keyring, settings, ref, locator,
-                config_hash, full_rescan,
-            )
+            try:
+                outcome = _scan_asset(
+                    store, lease, connector, pipeline, keyring, settings, ref, locator,
+                    config_hash, full_rescan, rules, now_ms,
+                )
+            except SourceError as exc:
+                # The source went away mid-run (connection lost, mount gone): end
+                # the run as failed now, rather than leave it "running" until its
+                # lease goes stale. Assets not reached keep their earlier state.
+                summary = {"error": exc.code, "assets": dict(counts),
+                           "failures": dict(failures)}
+                store.finish_run(lease, "failed", summary, error_code=exc.code,
+                                 events=[("run_failed", {"run_id": run_id, "error": exc.code})]
+                                 if sinks else None)
+                return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
+                               summary)
             counts[outcome["result"]] += 1
             if outcome.get("failure"):
                 failures[outcome["failure"]] += 1
@@ -259,6 +482,12 @@ def run_job(
             if outcome.get("new"):
                 new_asset_ids.append(outcome["asset_id"])
                 new_locators.append(locator)
+            if outcome.get("drift"):
+                drifted.append({"asset_id": outcome["asset_id"], **outcome["drift"]})
+            if any(item["status"] == "exceeds" for item in outcome.get("retention", [])):
+                over_retention += 1
+            if outcome.get("first_seen") and completed_before:
+                new_tables.append(outcome["asset_id"])
 
         summary = {
             "assets": dict(counts),
@@ -267,7 +496,15 @@ def run_job(
             "connector": getattr(connector, "stats", {}),
             "full_rescan": full_rescan,
         }
-        status = "partial" if failures else "completed"
+        if rules:
+            summary["retention"] = {"assets_exceeding": over_retention}
+        if drifted or new_tables:
+            summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
+        if only is None:
+            status = "partial" if failures else "completed"
+        else:
+            status = "changes_partial" if failures else "changes"
+            summary["changed_paths"] = len(only)
         events = []
         if sinks and new_by_entity:
             payload = {
@@ -282,6 +519,10 @@ def run_job(
             events.append(("new_findings", payload))
         if sinks and failures:
             events.append(("run_partial", {"run_id": run_id, "failures": dict(failures)}))
+        if sinks and (drifted or new_tables):
+            # gap C4. Column names are masked like locators; no values.
+            events.append(("schema_drift", {"run_id": run_id, "tables": drifted[:200],
+                                            "new_table_asset_ids": new_tables[:200]}))
         store.finish_run(lease, status, summary, events=events)
         return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary)
 
@@ -292,13 +533,15 @@ def run_job(
     finally:
         heartbeat.stop.set()
         heartbeat.join(timeout=5)
+        if hasattr(connector, "close"):
+            connector.close()
 
 
 def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary) -> RunOutcome:
     delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
     pending = store.pending_event_count(source_id) if sinks else 0
     summary = {**summary, "alerts": {**delivery, "pending": pending}}
-    if status in ("partial", "failed"):
+    if status in ("partial", "failed", "changes_partial"):
         code = EXIT_PARTIAL
     elif pending:
         code = EXIT_ALERTS_PENDING
@@ -307,8 +550,48 @@ def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary)
     return RunOutcome(run_id, status, summary, code)
 
 
+def _column_entities(stored, metadata: dict, mask) -> dict[str, list[str]]:
+    """Entities per (masked) column of a table: from findings at sql/<column>,
+    or from column names in metadata-only mode."""
+    found: dict[str, set[str]] = {}
+    for item in stored:
+        if item.structural_path.startswith("sql/"):
+            found.setdefault(mask(item.structural_path[4:]), set()).add(item.entity)
+    for candidate in metadata.get("name_based_candidates", []):
+        found.setdefault(candidate["column"], set()).add(candidate["entity"])
+    return {column: sorted(entities) for column, entities in found.items()}
+
+
+def _schema_drift(previous, metadata: dict) -> dict | None:
+    """gap C4: what changed in a table since its last good read. Only gains in a
+    column's entities count: a sample can miss rows, so a loss is not evidence."""
+    old = previous.asset_metadata if previous is not None else {}
+    if "column_names" not in old:
+        return None
+    old_columns, new_columns = set(old["column_names"]), set(metadata["column_names"])
+    old_entities = old.get("column_entities", {})
+    gained = {}
+    for column, entities in metadata.get("column_entities", {}).items():
+        added = sorted(set(entities) - set(old_entities.get(column, [])))
+        if added:
+            gained[column] = added
+    drift = {"added_columns": sorted(new_columns - old_columns),
+             "dropped_columns": sorted(old_columns - new_columns),
+             "new_entities_by_column": gained}
+    return drift if any(drift.values()) else None
+
+
+def _with_retention(metadata: dict, rules, entities: set[str], now_ms: int) -> dict:
+    """gap A5/O3: the asset's retention results for this run's date."""
+    if not rules:
+        return metadata
+    from .retention_policy import evaluate
+
+    return {**metadata, "retention": evaluate(rules, metadata, entities, now_ms)}
+
+
 def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
-                locator, config_hash, full_rescan) -> dict:
+                locator, config_hash, full_rescan, rules=None, now_ms: int = 0) -> dict:
     previous = store.asset_state(lease.source_id, locator)
     unchanged = (
         previous is not None
@@ -316,39 +599,74 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         and previous.scan_config_hash == config_hash
         and not previous.coverage.startswith("failed")
     )
-    # Eng D7: a child's age changes without the file changing; always re-read.
+    # gap eng D7: a child's age changes without the file changing; always re-read.
     holds_child_age = previous is not None and store.asset_has_entity(previous.id, "CHILD_AGE")
 
-    if unchanged and not full_rescan and not holds_child_age:
+    resample = getattr(connector, "resample", False)  # databases change in place (gap O1)
+    if unchanged and not full_rescan and not holds_child_age and not resample:
+        metadata = _with_retention(ref.metadata, rules, store.asset_entities(previous.id), now_ms)
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
-            coverage=previous.coverage, tier=previous.tier, metadata=ref.metadata,
+            coverage=previous.coverage, tier=previous.tier, metadata=metadata,
         ), None)
-        return {"result": "skipped_unchanged"}
+        return {"result": "skipped_unchanged", "retention": metadata.get("retention", [])}
 
+    coverage, metadata = "full", ref.metadata
     try:
-        data = connector.read(ref)
         stored = []
-        for document in extract_documents(
-            data, ref.filename, ocr=settings.ocr, force_pdf_ocr=settings.force_pdf_ocr,
-            ocr_lang=settings.ocr_lang, ocr_engine=pipeline.ocr_engine,
-        ):
-            stored.extend(pipeline.scan_document(document, keyring.fingerprint))
+        if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
+            documents, coverage, extra = connector.scan(ref)
+            metadata = {**ref.metadata, **extra}
+        elif "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
+            documents = connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref))
+        else:
+            documents = extract_documents(
+                connector.read(ref), ref.filename, ocr=settings.ocr,
+                force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
+                ocr_engine=pipeline.ocr_engine,
+            )
+        for document in documents:
+            stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:
-        code = _code(exc.code)
+        code = safe_code(exc.code)
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
             coverage=f"failed:{code}",
             tier=previous.tier if previous is not None else "UNDETERMINED",
-            metadata=ref.metadata,
+            # Keep what the last good read recorded (a table's columns, for C4,
+            # and its retention results, re-dated for this run).
+            metadata=_with_retention(
+                # "key": a raw S3 object key stored before 2026-11-16; never kept.
+                {**{k: v for k, v in previous.asset_metadata.items() if k != "key"},
+                 **ref.metadata} if previous is not None else ref.metadata, rules,
+                store.asset_entities(previous.id) if previous is not None else set(), now_ms),
         ), None)
         log.info("asset failed", extra={"code": code})
         return {"result": "failed", "failure": code}
 
+    tier = tier_for(item.internal_label for item in stored)
+    if tier == "UNDETERMINED" and metadata.get("name_based_candidates"):
+        tier = "NAME_BASED_CANDIDATE"
+    if not complete_read(coverage) and previous is not None and previous.tier in TIER_ORDER \
+            and TIER_ORDER.index(previous.tier) < TIER_ORDER.index(tier):
+        # A partial read (a sample) that missed earlier findings proves nothing:
+        # they stay, as unverified, and so does the tier they set.
+        tier = previous.tier
+    drift = None
+    if "column_names" in metadata:  # a database table
+        entities = _column_entities(stored, metadata,
+                                    lambda name: mask_locator(name, keyring.fingerprint))
+        if previous is not None and not complete_read(coverage) \
+                and not previous.coverage.startswith("failed"):
+            for column, kept in previous.asset_metadata.get("column_entities", {}).items():
+                if column in metadata["column_names"]:  # a sample: keep what earlier reads saw
+                    entities[column] = sorted(set(entities.get(column, [])) | set(kept))
+        metadata = {**metadata, "column_entities": entities}
+        drift = _schema_drift(previous, metadata)
+    metadata = _with_retention(metadata, rules, {item.entity for item in stored}, now_ms)
     result = store.record_asset(lease, AssetRecord(
         locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
-        coverage="full", tier=_tier(item.internal_label for item in stored),
-        metadata=ref.metadata,
+        coverage=coverage, tier=tier, metadata=metadata,
     ), stored)
     new_keys = result["new_keys"]
     new, seen = [], set()
@@ -357,5 +675,7 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         if key in new_keys and key not in seen:
             seen.add(key)
             new.append(item)
-    return {"result": "scanned", "asset_id": result["asset_id"], "new": new}
+    return {"result": "scanned", "asset_id": result["asset_id"], "new": new, "drift": drift,
+            "first_seen": previous is None and "column_names" in metadata,
+            "retention": metadata.get("retention", [])}
 

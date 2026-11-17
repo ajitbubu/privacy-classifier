@@ -15,6 +15,7 @@ startup. Errors name fields only, never pattern text or document content.
 """
 
 import hashlib
+import json
 import re
 from pathlib import Path
 from typing import Literal
@@ -28,7 +29,7 @@ from .policy import ENTITY_TRAITS
 from .schema import Detection, ScanError, Segment
 
 MATCH_TIMEOUT_SECONDS = 0.5
-_CUSTOM = re.compile(r"^CUSTOM_[A-Z0-9_]{1,40}$")
+CUSTOM_ENTITY = re.compile(r"^CUSTOM_[A-Z0-9_]{1,40}$")
 _ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
@@ -85,7 +86,7 @@ class Entry(_Strict):
     @field_validator("entity")
     @classmethod
     def known_or_custom(cls, value: str) -> str:
-        if value not in ENTITY_TRAITS and not _CUSTOM.match(value):
+        if value not in ENTITY_TRAITS and not CUSTOM_ENTITY.match(value):
             raise ValueError("entity must be a registered entity or CUSTOM_<NAME>")
         return value
 
@@ -143,6 +144,20 @@ class DictionaryDetector:
         except TimeoutError:
             raise ScanError("dictionary_timeout") from None
         return results
+
+
+def custom_detector(config: dict) -> DictionaryDetector | None:
+    """The detector for the custom data types a scan chose (its configuration's
+    "custom_types": the definitions copied in when it started), or None."""
+    entries = config.get("custom_types") or []
+    if not entries:
+        return None
+    try:
+        spec = DictionaryFile.model_validate({"version": 1, "name": "scan", "entries": entries})
+    except ValidationError:
+        raise DictionaryError("dictionary_invalid") from None
+    content = json.dumps(entries, sort_keys=True).encode("utf-8")
+    return DictionaryDetector(spec, hashlib.sha256(content).hexdigest())
 
 
 def load_dictionary(path: str) -> DictionaryDetector:

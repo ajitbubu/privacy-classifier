@@ -1,5 +1,5 @@
-"""Scan Results numbers (design 1A, 1C, 2A; eng D24-D26): the
-ResultsAggregator of the eng plan (D3).
+"""Scan Results numbers (ui design 1A, 1C, 2A; ui eng D24-D26): the
+ResultsAggregator of the eng plan (ui eng D3).
 
 Every current finding has exactly one outcome, so detected = redacted + not
 redacted + awaiting holds for the totals, each data type and each file:
@@ -9,6 +9,10 @@ redacted + awaiting holds for the totals, each data type and each file:
   redacted      approved Redact, and its file's redacted copy was verified
   not_redacted  approved Keep ("kept_by_reviewer"), or approved Redact in a
                 file that could not be redacted (the file's reason code)
+
+redaction_log ("What Was Redacted") lists the decided findings per file and
+data type: how many were redacted and in which style, and how many were not,
+with the reason code. A reviewer's Keep reason (free text) is not included.
 
 Only counts, ids and fixed codes; no values, masked or otherwise.
 """
@@ -20,19 +24,21 @@ from .store import Store
 PENDING = {"queued", "running"}
 
 
+# PRD R1, R3, R4, R5, R6, X10: results counts
 def summarize(store: Store, scan_id: str) -> dict:
     scan = store.get_scan(scan_id)
     files = store.list_scan_files(scan_id)
-    resolved = store.resolve_decisions(scan_id)
+    # Counted in the database: a large scan has far more findings than groups.
     run = store.current_run(scan_id)
+    groups = store.outcome_counts(scan_id, run["approval_id"] if run else None)
 
-    def outcome(row: dict) -> tuple[str, str | None]:
-        if run is None or row["occurrence_id"] not in run["items"]:
+    def outcome(scan_file_id: str, decision: str | None) -> tuple[str, str | None]:
+        if run is None or decision is None:  # no approval covers it
             return "awaiting", None
-        file = run["files"].get(row["scan_file_id"])
+        file = run["files"].get(scan_file_id)
         if file is None or file["status"] in PENDING:
             return "awaiting", None
-        if run["items"][row["occurrence_id"]] == "keep":
+        if decision == "keep":
             return "not_redacted", "kept_by_reviewer"
         if file["status"] == "verified":
             return "redacted", None
@@ -42,13 +48,17 @@ def summarize(store: Store, scan_id: str) -> dict:
         return {"detected": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0}
 
     totals, by_type, by_file, reasons = empty(), {}, {f["id"]: empty() for f in files}, Counter()
-    for row in resolved:
-        result, reason = outcome(row)
-        for bucket in (totals, by_type.setdefault(row["entity"], empty()), by_file[row["scan_file_id"]]):
-            bucket["detected"] += 1
-            bucket[result] += 1
+    log = Counter()
+    for scan_file_id, entity, decision, style, count in groups:
+        result, reason = outcome(scan_file_id, decision)
+        if result != "awaiting":
+            log[(scan_file_id, entity, result, style if result == "redacted" else None,
+                 reason)] += count
+        for bucket in (totals, by_type.setdefault(entity, empty()), by_file[scan_file_id]):
+            bucket["detected"] += count
+            bucket[result] += count
         if reason:
-            reasons[reason] += 1
+            reasons[reason] += count
 
     coverage = Counter(f["coverage"] or "not_scanned" for f in files if f["stage"] != "queued")
     run_view = None
@@ -57,6 +67,13 @@ def summarize(store: Store, scan_id: str) -> dict:
         run_view = {"id": run["id"], "state": run["state"], "approved_by": run["approved_by"],
                     "approved_ms": run["approved_ms"], "finished_ms": run["finished_ms"],
                     "files_done": done, "files_total": len(run["files"])}
+    order = {f["id"]: index for index, f in enumerate(files)}
+    redaction_log = [
+        {"file_id": file_id, "entity": entity, "result": result, "style": style,
+         "reason": reason, "count": count}
+        for (file_id, entity, result, style, reason), count in sorted(
+            log.items(), key=lambda kv: (order[kv[0][0]], kv[0][1], kv[0][2], kv[0][3] or ""))
+    ]
     file_views = []
     for f in files:
         rf = (run or {}).get("files", {}).get(f["id"])
@@ -75,6 +92,7 @@ def summarize(store: Store, scan_id: str) -> dict:
         "files": file_views,
         "coverage": {key: coverage.get(key, 0) for key in ("scanned", "partial", "not_scanned", "failed")},
         "not_redacted_reasons": [{"reason": r, "count": n} for r, n in reasons.most_common()],
+        "redaction_log": redaction_log,
         "run": run_view,
         "files_state": scan["files_state"],
         "files_deleted_ms": scan["files_deleted_ms"],

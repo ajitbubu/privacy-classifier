@@ -1,5 +1,5 @@
 /**
- * The three end-to-end flows of eng D12, against the real API, worker and
+ * The three end-to-end flows of ui eng D12, against the real API, worker and
  * proxy. Each flow saves screenshots of the screens it passes through
  * (e2e/screenshots/, not committed) for visual review against the canvas.
  */
@@ -25,6 +25,7 @@ async function uploadAndConfigure(page: Page, files: { name: string; mimeType: s
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
 }
 
+// PRD U1, S1
 test("1. upload → configure → style → start", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV),
                                   file("scan.pdf", "not really a pdf")]);
@@ -58,6 +59,7 @@ test("2a. pause → pausing → paused → resume", async ({ page }) => {
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 60_000 });
 });
 
+// PRD S4, S9
 test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await startMany(page, 40);
   await page.getByRole("button", { name: "Stop" }).click();
@@ -67,6 +69,12 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await dialog.getByRole("button", { name: "Stop Scan" }).click();
   await expect(page.getByText(/Stopped with partial results/)).toBeVisible();
   await shot(page, "7-stopped");
+
+  // The files the stop left unscanned can be scanned later; the rest keep their results.
+  await page.getByRole("button", { name: /^Scan the Other \d+ Files?$/ }).click();
+  await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 90_000 });
+  await expect(page.getByText(/Stopped with partial results/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Scan the Other/ })).toHaveCount(0);
   await page.goto("/scans");
   await expect(page.getByRole("heading", { name: "Scans", exact: true })).toBeVisible();
   await shot(page, "8-running-scans");
@@ -103,4 +111,135 @@ test("3. preview → approve → run → download", async ({ page }) => {
   expect(body).not.toContain("alex.morgan@example.com");
   expect(body).toContain("[EMAIL ADDRESS]");
   expect(body).toContain("+91 98765 43210");  // kept by the reviewer's rule
+
+  // What Was Redacted: per file and data type, with the style or the reason.
+  const log = page.locator("section", { has: page.getByRole("heading", { name: "What Was Redacted" }) });
+  await expect(log.getByRole("row", { name: /notes\.txt.*Email address.*1.*Redacted · Label/ })).toBeVisible();
+  await expect(log.getByRole("row", { name: /notes\.txt.*Phone number.*1.*Not redacted: Kept by reviewer/ })).toBeVisible();
+  await expect(log).not.toContainText("Company helpline");  // the reviewer's reason is not in the log
+
+  // Download Report: the counts as CSV, no detected values.
+  const report = await page.getByRole("link", { name: "Download Report" }).getAttribute("href");
+  const csv = await page.request.get(report!, { headers: { "X-PII-CSRF": "1" } });
+  expect(csv.headers()["content-type"]).toContain("text/csv");
+  const text = await csv.text();
+  expect(text.split("\n")[0].trim()).toBe(
+    "section,name,coverage,coverage_reason,detected,redacted,not_redacted,awaiting,redaction,redaction_reason");
+  expect(text).toContain("file,notes.txt,scanned,");
+  for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
+});
+
+test("4. style options: chosen on Redaction Style, shown in Preview, written to the copy", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
+
+  const choose = async (group: string, option: string | RegExp) => {
+    const select = page.getByRole("group", { name: group });
+    await select.getByRole("button").first().click();
+    await select.getByRole("option", { name: option }).click();
+  };
+  await page.getByRole("radio", { name: /^Asterisks/ }).check({ force: true });
+  await choose("Asterisk character", /^#/);
+  await choose("Asterisk length", "Always 5 characters");
+  // The live examples follow the options (PRD X8).
+  const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
+  await expect(compare.locator(".compare-row--on dd")).toHaveText(/^#####(, #####)*$/);
+  await shot(page, "12-style-options");
+
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
+  await expect(page.getByText("#####").first()).toBeVisible();
+  await noRawValues(page);
+  await page.getByRole("checkbox").click();
+  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
+
+  const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
+  const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
+  expect(body).toBe("Name: Alex Morgan\nEmail: #####\nPhone: #####\n");
+});
+
+test("5. save the choices as a policy, start another scan from it, delete it", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  const phone = page.getByRole("switch", { name: "Phone number" });
+  await expect(phone).toHaveAttribute("aria-checked", "true");
+  await phone.click();
+  await page.getByRole("radio", { name: /^Strict/ }).check({ force: true });
+  await page.getByRole("button", { name: "Save as Policy" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Policy name").fill("Support desk");
+  await dialog.getByRole("button", { name: "Save Policy" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use policy Support desk" })).toBeVisible();
+  await shot(page, "14-configure-policy");
+
+  // A new scan starts from the pack; the saved policy brings the choices back.
+  await uploadAndConfigure(page, [file("other.txt", SAMPLE_TXT)]);
+  await expect(page.getByRole("switch", { name: "Phone number" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Use policy Support desk" }).click();
+  await expect(page.getByRole("switch", { name: "Phone number" })).toHaveAttribute("aria-checked", "false");
+  await expect(page.getByRole("radio", { name: /^Strict/ })).toBeChecked();
+  await expect(page.getByRole("status").filter({ hasText: "Modified" })).toBeVisible();
+
+  // The same name cannot be saved twice.
+  await page.getByRole("button", { name: "Save as Policy" }).click();
+  await dialog.getByLabel("Policy name").fill("Support desk");
+  await dialog.getByRole("button", { name: "Save Policy" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("already exists");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByRole("button", { name: "Delete policy Support desk" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Delete Policy" }).click();
+  await expect(page.getByRole("button", { name: "Use policy Support desk" })).toHaveCount(0);
+});
+
+test("6. a data type's own label text is written to the copy", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
+  await page.getByText("Change per type").click();
+  await page.getByRole("textbox", { name: "Label text for Email address" }).fill("WORK EMAIL");
+  await shot(page, "15-label-text");
+
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  await expect(page.getByText("[WORK EMAIL]").first()).toBeVisible();
+  await page.getByRole("checkbox").click();
+  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
+  const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
+  const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
+  expect(body).toBe("Name: Alex Morgan\nEmail: [WORK EMAIL]\nPhone: [PHONE NUMBER]\n");
+});
+
+test("7. numbered labels: one value, one number, in every file", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT),
+                                  file("other.txt", "Cc: sam.lee@example.org, alex.morgan@example.com\n")]);
+  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  const numbering = page.getByRole("group", { name: "Label numbering" });
+  await numbering.getByRole("button").first().click();
+  await numbering.getByRole("option", { name: "Number each value" }).click();
+  const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
+  await expect(compare.locator(".compare-row--on dd")).toContainText("[EMAIL ADDRESS 1]");
+
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
+  await noRawValues(page);
+  await page.getByRole("checkbox").click();
+  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
+
+  const text = async (name: string) => {
+    const href = await page.getByRole("link", { name: `Download redacted ${name}` }).getAttribute("href");
+    return (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
+  };
+  expect(await text("notes.txt")).toBe("Name: Alex Morgan\nEmail: [EMAIL ADDRESS 1]\nPhone: [PHONE NUMBER 1]\n");
+  // The second file's new address is number 2; the one seen before keeps number 1.
+  expect(await text("other.txt")).toBe("Cc: [EMAIL ADDRESS 2], [EMAIL ADDRESS 1]\n");
 });

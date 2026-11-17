@@ -1,0 +1,42 @@
+# Run once per release, before the CronJob's next start:
+#   kubectl -n privacy-classifier delete job privacy-scan-migrate --ignore-not-found
+#   kubectl apply -f job-migrate.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: privacy-scan-migrate
+  namespace: privacy-classifier
+spec:
+  backoffLimit: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: privacy-scan
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: migrate
+          image: privacy-classifier:0.2.0
+          imagePullPolicy: IfNotPresent
+          args: [migrate]
+          env:
+            - name: PII_STORE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: privacy-scan
+                  key: store-url
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}

@@ -1,15 +1,26 @@
 /**
  * The only way the app talks to the backend: same-origin /api, through the
- * local proxy that adds the API key (eng D5). Every request carries the CSRF
- * header the proxy and the API require for writes. Errors surface the API's
- * fixed code, never a message built from data.
+ * local proxy (ui eng D5). The person is known to the API by their session cookie
+ * (session/SessionGate.tsx), or by a key the proxy adds on a one-person
+ * machine. Every request carries the CSRF header the proxy and the API require
+ * for writes, plus the session's own CSRF value when signed in. Errors surface
+ * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, Health, Limits, Preview, Redactions, Results, Scan, ScanConfig, ScanFile, Style,
+  Catalog, CustomType, Health, Limits, NewCustomType, Policy, Preview, Redactions, Results, Scan,
+  ScanConfig, ScanFile, Session, Style,
 } from "./types";
 
 export const API_BASE = "/api";
-const HEADERS = { "X-PII-CSRF": "1" };
+
+// The signed-in session's CSRF value: held in memory only, never in storage.
+let sessionCsrf: string | null = null;
+let unauthorized: (() => void) | null = null;
+export const setSessionCsrf = (value: string | null) => { sessionCsrf = value; };
+/** Called on any 401: the session ended, so the sign-in form must come back. */
+export const onUnauthorized = (handler: (() => void) | null) => { unauthorized = handler; };
+const baseHeaders = (): Record<string, string> =>
+  sessionCsrf ? { "X-PII-CSRF": "1", "X-PII-Session-CSRF": sessionCsrf } : { "X-PII-CSRF": "1" };
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, public detail?: unknown) {
@@ -22,7 +33,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   try {
     response = await fetch(`${API_BASE}${path}`, {
       method,
-      headers: body === undefined ? HEADERS : { ...HEADERS, "Content-Type": "application/json" },
+      headers: body === undefined ? baseHeaders()
+        : { ...baseHeaders(), "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -30,6 +42,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   }
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
+    if (response.status === 401) unauthorized?.();
     const detail = payload?.detail;
     const code = typeof detail === "string" ? detail : detail?.code ?? `http_${response.status}`;
     throw new ApiError(response.status, code, detail);
@@ -38,10 +51,21 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
 }
 
 export const api = {
+  session: () => request<Session>("GET", "/v1/session"),
+  signIn: (apiKey: string) => request<Session>("POST", "/v1/session", { api_key: apiKey }),
+  signOut: () => request<null>("DELETE", "/v1/session"),
+  customTypes: () => request<{ custom_types: CustomType[] }>("GET", "/v1/custom-types"),
+  addCustomType: (body: NewCustomType) => request<CustomType>("POST", "/v1/custom-types", body),
+  deleteCustomType: (id: string) => request<null>("DELETE", `/v1/custom-types/${id}`),
+  policies: () => request<{ policies: Policy[] }>("GET", "/v1/policies"),
+  savePolicy: (policy: Omit<Policy, "id" | "created_by" | "created_ms">) =>
+    request<Policy>("POST", "/v1/policies", policy),
+  deletePolicy: (id: string) => request<null>("DELETE", `/v1/policies/${id}`),
   health: () => request<Health>("GET", "/v1/health"),
   catalog: () => request<Catalog>("GET", "/v1/catalog"),
   limits: () => request<Limits>("GET", "/v1/limits"),
-  listScans: () => request<{ scans: Scan[] }>("GET", "/v1/upload-scans"),
+  // truncated: the API lists the newest 200 scans only.
+  listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),
   getScan: (id: string) => request<Scan>("GET", `/v1/upload-scans/${id}`),
   createScan: (name: string) => request<Scan>("POST", "/v1/upload-scans", { name }),
   startScan: (id: string, config: ScanConfig) =>
@@ -69,8 +93,11 @@ export const api = {
   results: (id: string) => request<Results>("GET", `/v1/upload-scans/${id}/results`),
   rescan: (id: string, mode?: "strict" | "balanced") =>
     request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, mode ? { mode } : {}),
+  rescanNotScanned: (id: string) =>
+    request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, { only: "not_scanned" }),
   fileDownloadUrl: (id: string, fileId: string) =>
     `${API_BASE}/v1/upload-scans/${id}/redactions/files/${fileId}`,
+  reportUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/report`,
   archiveUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/redactions/archive`,
 };
 
@@ -81,7 +108,7 @@ export function uploadFile(scanId: string, file: File,
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", `${API_BASE}/v1/upload-scans/${scanId}/files`);
-    xhr.setRequestHeader("X-PII-CSRF", "1");
+    for (const [name, value] of Object.entries(baseHeaders())) xhr.setRequestHeader(name, value);
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(event.loaded / event.total);
@@ -90,6 +117,7 @@ export function uploadFile(scanId: string, file: File,
     xhr.onload = () => {
       let payload: { detail?: unknown } | null = null;
       try { payload = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
+      if (xhr.status === 401) unauthorized?.();
       if (xhr.status >= 200 && xhr.status < 300) resolve(payload as unknown as ScanFile);
       else reject(new ApiError(xhr.status,
         typeof payload?.detail === "string" ? payload.detail : `http_${xhr.status}`));

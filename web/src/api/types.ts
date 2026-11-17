@@ -15,8 +15,32 @@ export interface ScanFile {
   findings_count: number; started_ms: number | null; finished_ms: number | null;
 }
 
+/** A saved policy (PRD C8): a named selection of data types and settings. */
+export interface Policy {
+  id: string; name: string; created_by: string; created_ms: number;
+  pack: string; data_types: string[]; mode: "strict" | "balanced"; style: Style;
+  style_options: StyleOptions; overrides: Record<string, Style>;
+}
+/** Who the API says is calling. csrf is set for a browser session only. */
+export interface Session {
+  actor: string; signed_in_with: "session" | "api_key";
+  /** null: a key with no role, which may do everything. */
+  role?: "viewer" | "reviewer" | "admin" | null;
+  csrf: string | null; expires_ms: number | null;
+}
+/** Options of the styles, one set per scan (backend: redact.StyleOptions). */
+export interface StyleOptions {
+  asterisk_char: "*" | "X" | "#"; asterisk_fixed: boolean;
+  label_brackets: "square" | "angle" | "curly"; label_case: "upper" | "title";
+  partial_keep: number; partial_side: "end" | "start";
+  /** Data type id -> the text of its label, written as typed (PRD X4). */
+  label_text: Record<string, string>;
+  /** "[PERSON 1]": the same value has the same number in the whole scan (PRD X6). */
+  label_numbered: boolean;
+}
 export interface ScanConfig {
   pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced"; style?: Style;
+  style_options?: StyleOptions;
 }
 
 export interface Scan {
@@ -31,7 +55,16 @@ export interface Scan {
 export interface DataType {
   id: string; category: string; name: string; description: string; masked_example: string;
   label: string;
+  /** Set for a custom data type: the id to delete it by. */
+  custom_type_id?: string;
 }
+/** A custom data type (PRD C2): a named pattern someone added. */
+export interface CustomType {
+  id: string; entity: string; name: string; description: string; pattern: string;
+  label_regex: string | null; validator: "none" | "luhn" | "verhoeff" | "mod36"; window: number;
+  created_by: string; created_ms: number;
+}
+export type NewCustomType = Pick<CustomType, "name" | "description" | "pattern" | "label_regex" | "validator">;
 export interface Catalog {
   policy_version: string;
   categories: { id: string; name: string }[];
@@ -69,7 +102,7 @@ export interface Preview {
   hashes: Record<string, string>; totals: { redact: number; keep: number };
   types: { entity: string; type_name: string; count: number; redact: number; keep: number;
            rule: { decision: "redact" | "keep"; style: Style | null; reason: string | null } | null }[];
-  /** Per file: what its redacted copy drops beyond the masks (design 3B). */
+  /** Per file: what its redacted copy drops beyond the masks (ui design 3B). */
   removals: { file_id: string; name: string; items: string[] }[];
   rows: PreviewRow[];
 }
@@ -90,6 +123,9 @@ export interface Results {
                      outcome_reason: string | null; downloadable: boolean })[];
   coverage: Record<Coverage, number>;
   not_redacted_reasons: { reason: string; count: number }[];
+  /** "What Was Redacted". Missing in counts saved before this was added. */
+  redaction_log?: { file_id: string; entity: string; result: "redacted" | "not_redacted";
+                    style: Style | null; reason: string | null; count: number }[];
   run: { id: string; state: string; approved_by: string; approved_ms: number;
          finished_ms: number | null; files_done: number; files_total: number } | null;
   files_state: "present" | "deleting" | "deleted"; files_deleted_ms: number | null;

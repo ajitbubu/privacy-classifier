@@ -1,11 +1,12 @@
 /**
  * Scan in Progress (ScanProgress.dc.html and its Pausing / Paused / Stopped
- * variants) with design 3A and 4A: honest pause and stop copy; counters only
+ * variants) with ui design 3A and 4A: honest pause and stop copy; counters only
  * count finished files, so they never go down; the file being scanned shows
  * its own state in Now Scanning; figures are one row inside one card.
  */
 import { CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, Square, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -17,11 +18,12 @@ import { formatBytes, formatDateTime, formatDuration } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT, packTypes } from "../setup";
 import { ScanStateBadge } from "../status/badges";
-import { STYLE_NAMES } from "../styleSamples";
+import { optionsSummary, STYLE_NAMES } from "../styleSamples";
 import { StopDialog } from "./RunningScans";
 
 const FINISHED = new Set(["done", "failed", "not_scanned"]);
 const IN_FLIGHT = new Set(["extracting", "detecting"]);
+// PRD P5: stage per file
 const STAGE_LABEL: Record<ScanFile["stage"], string> = {
   queued: "Waiting", extracting: "Extracting text", detecting: "Detecting", done: "Done",
   failed: "Failed", not_scanned: "Not scanned",
@@ -34,6 +36,7 @@ export function ScanProgress() {
   const [interval, setIntervalMs] = useState<number | null>(2000);
   const { data: scan, error, refresh } = usePoll(() => api.getScan(id), interval, [id]);
   const catalog = usePoll(api.catalog, null);
+  const canRun = useCan()("reviewer");
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const lastState = useRef<string | null>(null);
@@ -41,6 +44,7 @@ export function ScanProgress() {
 
   const files = scan?.files ?? [];
   const finished = files.filter((f) => FINISHED.has(f.stage));
+  // PRD P1: percent of files finished (not bytes)
   const pct = scan?.files_total ? Math.round((finished.length / scan.files_total) * 100) : 0;
 
   useEffect(() => {
@@ -62,6 +66,17 @@ export function ScanProgress() {
   if (error && !scan) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
   if (!scan) return <p className="muted" aria-busy="true">Loading scan…</p>;
 
+  const notScanned = files.filter((f) => f.stage === "not_scanned").length;
+  async function scanOthers() {
+    setProblem(null);
+    try {
+      await api.rescanNotScanned(id);
+      await refresh();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setProblem(`${copy.title} ${copy.fix}`);
+    }
+  }
   async function control(action: "pause" | "resume" | "stop") {
     setProblem(null);
     try {
@@ -73,13 +88,17 @@ export function ScanProgress() {
     }
   }
 
+  // PRD P6: the file being scanned now
   const current = files.find((f) => IN_FLIGHT.has(f.stage));
   const restart = current ?? files.find((f) => f.stage === "queued");
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
   const now = Date.now();
+  // PRD P3: started, elapsed, time left
   const elapsedMs = scan.started_ms ? (scan.finished_ms ?? now) - scan.started_ms : 0;
+  // PRD P8: files per minute
   const perMinute = elapsedMs > 60_000 && finished.length ? finished.length / (elapsedMs / 60_000) : null;
+  // PRD S9, R10: a stopped scan says N of M files scanned
   const left = scan.state === "running" && finished.length && scan.started_ms
     ? `About ${formatDuration((elapsedMs / finished.length) * (scan.files_total - finished.length))}`
     : scan.state === "paused" ? "Paused" : "—";
@@ -101,7 +120,7 @@ export function ScanProgress() {
         </div>
         <div role="group" aria-label="Scan controls" style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
           {scan.state === "running" && (
-            <Button variant="outline" size="xl" onClick={() => void control("pause")}>
+            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => void control("pause")}>
               <CirclePause aria-hidden="true" />Pause
             </Button>
           )}
@@ -111,13 +130,18 @@ export function ScanProgress() {
             </Button>
           )}
           {scan.state === "paused" && (
-            <Button variant="default" size="xl" onClick={() => void control("resume")}>
+            <Button variant="default" size="xl" disabled={!canRun} onClick={() => void control("resume")}>
               <CirclePlay aria-hidden="true" />Resume
             </Button>
           )}
           {["queued", "running", "pausing", "paused"].includes(scan.state) && (
-            <Button variant="destructive" size="xl" onClick={() => setStopping(true)}>
+            <Button variant="destructive" size="xl" disabled={!canRun} onClick={() => setStopping(true)}>
               <Square aria-hidden="true" />{scan.state === "queued" ? "Cancel" : "Stop"}
+            </Button>
+          )}
+          {scan.state === "stopped" && notScanned > 0 && scan.files_state === "present" && (
+            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => void scanOthers()}>
+              <CirclePlay aria-hidden="true" />Scan the Other {notScanned} {notScanned === 1 ? "File" : "Files"}
             </Button>
           )}
           {["completed", "stopped", "failed"].includes(scan.state) && (
@@ -128,6 +152,7 @@ export function ScanProgress() {
         </div>
       </header>
 
+      <RoleBanner need="reviewer" what="Pausing, stopping or continuing a scan" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {scan.state === "pausing" && (
         <div className="banner banner-warn" role="status">
@@ -148,7 +173,7 @@ export function ScanProgress() {
           <Info aria-hidden="true" />
           <span><strong>Stopped with partial results: {finished.filter((f) => f.stage !== "not_scanned").length} of {scan.files_total} files scanned</strong>
             <span style={{ display: "block" }}>Results and redaction cover only the files that finished.
-              The others weren't scanned; start a new scan for them when you're ready.</span></span>
+              The others weren't scanned; scan them when you're ready.</span></span>
         </div>
       )}
       {scan.state === "failed" && (
@@ -305,6 +330,7 @@ function nowNote(scan: Scan): string {
   return "Nothing is being scanned.";
 }
 
+// PRD V7: the configuration used
 export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Catalog | null }) {
   const config = scan.config;
   const pack = catalog?.packs.find((p) => p.id === config.pack);
@@ -317,6 +343,7 @@ export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Cata
     short: CATEGORY_SHORT[c.id] ?? c.name,
     count: catalog.data_types.filter((t) => t.category === c.id && chosen.has(t.id)).length,
   })).filter((c) => c.count > 0) : [];
+  const styleOptions = optionsSummary(config.style_options);
   return (
     <section aria-labelledby="cfg-title" className="card section-pad">
       <h2 id="cfg-title" className="section-title">Configuration Used</h2>
@@ -328,6 +355,7 @@ export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Cata
         <dd>{types.length}{byCategory.length > 0 && ` · ${byCategory.map((c) => `${c.short} ${c.count}`).join(", ")}`}</dd>
         <dt>Confidence</dt><dd>{config.mode === "strict" ? "Strict" : "Balanced"}</dd>
         <dt>Redaction</dt><dd>{config.style ? `${STYLE_NAMES[config.style]} by default` : "—"}</dd>
+        {styleOptions.length > 0 && (<><dt>Style options</dt><dd>{styleOptions.join("; ")}</dd></>)}
       </dl>
     </section>
   );

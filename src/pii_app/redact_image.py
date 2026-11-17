@@ -1,0 +1,202 @@
+"""Image redaction (PNG, JPEG, TIFF): solid black boxes over the words of each
+approved finding. The pixels are replaced, so nothing is left under the box.
+
+A finding in an image is a position in the text OCR read from it. That text
+has no place in the picture until the words are found again, so the writer:
+
+  1. extracts the image exactly as the scan did (same OCR engine and language)
+     and checks the text is the scan's: its keyed hash must equal the one the
+     scan recorded (scan_files.segment_digests), and every span must fit in it;
+  2. reads the words with their boxes (Tesseract) and requires the same words,
+     in the same order, as that text. Otherwise the file is refused
+     (source_map_mismatch): positions are never found by searching for a value;
+  3. covers every word a span touches. A span inside a word ("Email:a@b.c,")
+     covers the whole word: more is hidden, never less;
+  4. saves a new image from pixels only, so metadata is dropped (IMAGE_REMOVALS);
+  5. checks the result: each box is black in the saved bytes, and reading the
+     saved image again does not find the covered word, or a piece of it, where
+     it was (residual_detection). OCR reads a solid box as stray marks ("i!",
+     "a"), so the question is whether the original can be read, not whether
+     anything can.
+
+Every style is drawn as a black box: asterisks, labels and partial masks are
+text, and there is no text to write them into (PRD X9). The caller says so on
+the file (redaction_service: image_styles_as_black_boxes).
+
+Limits: Tesseract only (PaddleOCR gives no word boxes here). What OCR did not
+read (handwriting, faces, logos, text it missed) is not found and not covered.
+"""
+
+import hmac
+import io
+import re
+import warnings
+from collections.abc import Iterable
+
+from PIL import Image, ImageDraw
+
+from .extract import _DEVANAGARI_DIGITS, extract
+from .schema import ScanError
+from .settings import load_settings
+from .storage import segment_digest
+
+IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF"}
+IMAGE_REMOVALS = ["image metadata (EXIF, comments and embedded profiles)"]
+PAD = 2  # pixels added around a word's box: OCR boxes can sit tight on the glyphs
+# JPEG is lossy: a black box comes back as nearly black, with ringing at its edges.
+JPEG_BLACK = 48
+_LOCUS = re.compile(r"^image/frame/(\d+)$")
+
+
+def _words(image: Image.Image, lang: str) -> list[tuple[str, tuple[int, int, int, int]]]:
+    """(text, box) of each word Tesseract reads, in reading order. The text gets
+    the same digit normalization as extraction's."""
+    import pytesseract
+
+    data = pytesseract.image_to_data(image.convert("RGB"), lang=lang, timeout=30,
+                                     output_type=pytesseract.Output.DICT)
+    return [
+        (text.translate(_DEVANAGARI_DIGITS), (left, top, left + width, top + height))
+        for text, left, top, width, height in zip(
+            data["text"], data["left"], data["top"], data["width"], data["height"])
+        if text.strip()
+    ]
+
+
+def _padded(box, size) -> tuple[int, int, int, int]:
+    left, top, right, bottom = box
+    return (max(0, left - PAD), max(0, top - PAD), min(size[0], right + PAD),
+            min(size[1], bottom + PAD))
+
+
+def _is_black(region: Image.Image, lossy: bool) -> bool:
+    limit = JPEG_BLACK if lossy else 0
+    return all(high <= limit for _low, high in region.convert("RGB").getextrema())
+
+
+def check_source(expected: tuple | None, texts: dict[str, str], loci) -> None:
+    """The text read again for each locus a span is in is the text the scan read.
+
+    `expected` is (check key, {locus: digest}) recorded at scan time
+    (worker.py); None for a file scanned before digests were recorded, which
+    keeps the other checks only. Without this, another OCR engine, language or
+    Tesseract version could read different text, and the scan's offsets would
+    put boxes on the wrong words."""
+    from .redact import RedactionError
+
+    if expected is None:
+        return
+    check_key, digests = expected
+    for locus in sorted(set(loci)):
+        recorded = digests.get(locus)
+        if recorded is None or locus not in texts or not hmac.compare_digest(
+                recorded, segment_digest(check_key, locus, texts[locus])):
+            raise RedactionError("source_map_mismatch")
+
+
+def redact_image(data: bytes, spans: Iterable, extension: str, expected: tuple | None = None):
+    from .redact import Redacted, RedactionError, _check
+
+    ordered = _check(list(spans))
+    settings = load_settings()
+    if settings.ocr_engine != "tesseract":
+        raise RedactionError("image_redaction_needs_tesseract")
+    lang = settings.ocr_lang
+    try:
+        document = extract(data, f"upload{extension}", ocr=True, ocr_lang=lang)
+    except ScanError as exc:
+        raise RedactionError(exc.code) from None
+    texts = {segment.anchor.path: segment.text for segment in document.segments}
+
+    by_frame: dict[int, list] = {}
+    for span in ordered:
+        match = _LOCUS.match(span.locus)
+        if match is None or span.locus not in texts:
+            raise RedactionError("position_unmapped")
+        if span.end > len(texts[span.locus]):
+            raise RedactionError("position_out_of_range")
+        by_frame.setdefault(int(match.group(1)), []).append(span)
+    check_source(expected, texts, (span.locus for span in ordered))
+
+    frames, boxes = [], {}
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", Image.DecompressionBombWarning)
+            with Image.open(io.BytesIO(data)) as image:
+                for index in range(getattr(image, "n_frames", 1)):
+                    image.seek(index)
+                    # Pixels only: a fresh image carries none of the original's metadata.
+                    frame = Image.new("RGB", image.size)
+                    frame.paste(image.convert("RGB"))
+                    number = index + 1
+                    if number in by_frame:
+                        boxes[number] = _cover(frame, texts[f"image/frame/{number}"],
+                                               by_frame[number], lang)
+                    frames.append(frame)
+    except RedactionError:
+        raise
+    except Exception:
+        raise RedactionError("image_unreadable") from None
+
+    buffer = io.BytesIO()
+    options = {"quality": 95} if IMAGE_FORMATS[extension] == "JPEG" else {}
+    if len(frames) > 1:
+        options.update(save_all=True, append_images=frames[1:])
+    frames[0].save(buffer, format=IMAGE_FORMATS[extension], **options)
+    output = buffer.getvalue()
+
+    _verify(output, boxes, lang, lossy=IMAGE_FORMATS[extension] == "JPEG")
+    return Redacted(data=output, masked=len(ordered), removals=list(IMAGE_REMOVALS))
+
+
+def _cover(frame: Image.Image, text: str, spans: list, lang: str) -> list[tuple]:
+    """Black out the words each span touches. Returns (box drawn, word covered)."""
+    from .redact import RedactionError
+
+    tokens = [(match.start(), match.end(), match.group()) for match in re.finditer(r"\S+", text)]
+    words = _words(frame, lang)
+    if [token for _start, _end, token in tokens] != [word for word, _box in words]:
+        raise RedactionError("source_map_mismatch")
+    draw, drawn = ImageDraw.Draw(frame), []
+    for span in spans:
+        touched = [(box, word) for (start, end, _token), (word, box) in zip(tokens, words)
+                   if start < span.end and span.start < end]
+        if not touched:
+            raise RedactionError("position_unmapped")
+        for box, word in touched:
+            padded = _padded(box, frame.size)
+            # rectangle() includes its far edge; the box is half-open.
+            draw.rectangle((padded[0], padded[1], padded[2] - 1, padded[3] - 1), fill=(0, 0, 0))
+            drawn.append((padded, word))
+    return drawn
+
+
+def _legible(read: str, covered: str) -> bool:
+    """Whether what OCR now reads in a box is the covered word or a piece of it."""
+    read = "".join(char for char in read if char.isalnum()).casefold()
+    covered = "".join(char for char in covered if char.isalnum()).casefold()
+    if not read or not covered:
+        return False
+    if len(read) < 3 or len(covered) < 3:
+        return read == covered  # too short to tell a piece from a stray mark
+    return read in covered or covered in read
+
+
+def _verify(output: bytes, boxes: dict[int, list[tuple]], lang: str, lossy: bool) -> None:
+    """On the bytes that will be stored: every box is black, and reading the
+    image again does not find a covered word where it was."""
+    from .redact import RedactionError
+
+    with Image.open(io.BytesIO(output)) as image:
+        for number, drawn in boxes.items():
+            image.seek(number - 1)
+            frame = image.convert("RGB")
+            for box, _covered in drawn:
+                if box[2] - box[0] < 1 or box[3] - box[1] < 1 or not _is_black(
+                        frame.crop(box), lossy):
+                    raise RedactionError("verification_failed")
+            for read, (left, top, right, bottom) in _words(frame, lang):
+                x, y = (left + right) / 2, (top + bottom) / 2
+                if any(box[0] <= x < box[2] and box[1] <= y < box[3] and _legible(read, covered)
+                       for box, covered in drawn):
+                    raise RedactionError("residual_detection")

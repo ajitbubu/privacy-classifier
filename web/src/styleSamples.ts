@@ -1,10 +1,26 @@
 /**
- * Style previews built from catalog masked examples (design 7B). They mirror
+ * Style previews built from catalog masked examples (ui design 7B). They mirror
  * the backend writers (src/pii_app/redact.py `mask`) exactly, and never show a
  * value: the input is already a masked example. For Partial Mask, a "·" marks
  * a character that stays visible in the real output.
  */
-import type { DataType, Style } from "./api/types";
+import type { DataType, Style, StyleOptions } from "./api/types";
+
+/** The backend's defaults (redact.DEFAULT_OPTIONS). */
+export const DEFAULT_STYLE_OPTIONS: StyleOptions = {
+  asterisk_char: "*", asterisk_fixed: false, label_brackets: "square", label_case: "upper",
+  partial_keep: 4, partial_side: "end", label_text: {}, label_numbered: false,
+};
+/** What a label's own text may hold (backend: redact.LABEL_TEXT), as it is typed. */
+export const cleanLabelText = (text: string) =>
+  text.replace(/[^A-Za-z0-9 _-]/g, "").replace(/^[ _-]+/, "").slice(0, 40);
+const FIXED_LENGTH = 5;
+const BRACKETS = { square: ["[", "]"], angle: ["<", ">"], curly: ["{{", "}}"] } as const;
+
+/** Python's str.title(): a letter is upper case after a non-letter, else lower. */
+const titleCase = (text: string) =>
+  text.toLowerCase().replace(/(^|[^\p{L}])(\p{L})/gu, (_m, before: string, letter: string) =>
+    before + letter.toUpperCase());
 
 export const STYLE_NAMES: Record<Style, string> = {
   blackout: "Black Out", asterisks: "Asterisks", label: "Label", partial: "Partial Mask",
@@ -15,37 +31,69 @@ export const STYLE_HOW: Record<Style, { short: string; how: string }> = {
               how: "Each value becomes solid bars, one per character. The original text is " +
                    "removed from the file, not just covered." },
   asterisks: { short: "Replaces each character with an asterisk.",
-               how: "Each character becomes *, so the mask is as long as the value was." },
+               how: "Each character becomes the asterisk character you choose. By default the mask " +
+                    "is as long as the value was; a fixed length hides how long it was." },
   label: { short: "Swaps the value for the name of its data type.",
-           how: "Each value becomes its data type in upper case and square brackets, " +
-                "for example [EMAIL ADDRESS]." },
+           how: "Each value becomes its data type in brackets, for example [EMAIL ADDRESS]. " +
+                "You can change the brackets and the case." },
   partial: { short: "Keeps a few characters so people can still match records.",
-             how: "Values with 8 or more letters and digits keep their last 4; shorter values " +
-                  "are fully masked. Spaces, dots, dashes and @ stay so the shape is recognisable." },
+             how: "A value keeps a few letters and digits (4 at the end by default) when at least " +
+                  "as many are masked; shorter values are fully masked. Spaces, dots, dashes and @ " +
+                  "stay so the shape is recognisable." },
 };
 
-const KEEP = 4;
-const MIN = 8;
-
-/** The backend's partial rule, applied to a masked example: "·" = kept. */
-function partialShape(example: string): string {
+/** The backend's partial rule, applied to a masked example: "·" = kept. Characters
+ *  are kept only when at least as many are masked as stay visible. */
+function partialShape(example: string, options: StyleOptions): string {
   const isChar = (ch: string) => ch === "*" || /[\p{L}\p{N}]/u.test(ch);
   const total = [...example].filter(isChar).length;
-  const keep = total >= MIN ? KEEP : 0;
+  const keep = total >= 2 * options.partial_keep ? options.partial_keep : 0;
   let seen = 0;
   return [...example].map((ch) => {
     if (!isChar(ch)) return ch;
     seen += 1;
-    return seen > total - keep ? (ch === "*" ? "·" : ch) : "*";
+    const visible = options.partial_side === "start" ? seen <= keep : seen > total - keep;
+    return visible ? (ch === "*" ? "·" : ch) : "*";
   }).join("");
 }
 
-export function sample(style: Style, type: Pick<DataType, "masked_example" | "label">): string {
+// PRD X8: live example
+export function sample(style: Style, type: Pick<DataType, "masked_example" | "label"> & { id?: string },
+                       options: StyleOptions = DEFAULT_STYLE_OPTIONS): string {
   const example = type.masked_example;
   if (style === "blackout") return "█".repeat([...example].length);
-  if (style === "asterisks") return "*".repeat([...example].length);
-  if (style === "label") return `[${type.label}]`;
-  return partialShape(example);
+  if (style === "asterisks") {
+    return options.asterisk_char.repeat(options.asterisk_fixed ? FIXED_LENGTH : [...example].length);
+  }
+  if (style === "label") {
+    const [open, close] = BRACKETS[options.label_brackets];
+    const own = type.id === undefined ? undefined : options.label_text[type.id];
+    // An example can only show one value, so a numbered label shows number 1.
+    const suffix = options.label_numbered ? " 1" : "";
+    if (own) return `${open}${own}${suffix}${close}`;  // written as typed
+    return `${open}${options.label_case === "title" ? titleCase(type.label) : type.label}${suffix}${close}`;
+  }
+  return partialShape(example, options);
+}
+
+/** The options that differ from the defaults, in words (Configuration Used). */
+export function optionsSummary(options: StyleOptions | undefined): string[] {
+  if (!options) return [];
+  const d = DEFAULT_STYLE_OPTIONS;
+  const out: string[] = [];
+  if (options.asterisk_char !== d.asterisk_char) out.push(`asterisks written as ${options.asterisk_char}`);
+  if (options.asterisk_fixed) out.push(`asterisk masks always ${FIXED_LENGTH} characters`);
+  if (options.label_brackets !== d.label_brackets) {
+    out.push(`labels in ${BRACKETS[options.label_brackets].join(" ")}`);
+  }
+  if (options.label_case !== d.label_case) out.push("labels in Title Case");
+  if (options.partial_keep !== d.partial_keep || options.partial_side !== d.partial_side) {
+    out.push(`partial mask keeps ${options.partial_keep} at the ${options.partial_side}`);
+  }
+  if (options.label_numbered) out.push("labels numbered per value");
+  const own = Object.keys(options.label_text ?? {}).length;
+  if (own > 0) out.push(`own label text for ${own} data ${own === 1 ? "type" : "types"}`);
+  return out;
 }
 
 /** The example sentence's types: person, phone, email if available. */

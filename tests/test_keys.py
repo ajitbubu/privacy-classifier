@@ -1,4 +1,4 @@
-"""HMAC key ring, finding identity and named API keys (Wave 0, T4).
+"""HMAC key ring, finding identity and named API keys (Wave 0, gap T4).
 
 Keys here are random test keys generated per test, never real secrets.
 """

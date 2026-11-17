@@ -17,7 +17,10 @@ Alert event (outbox, at-least-once):
 
     pending --claim(token, now)--> claimed --ack(token)--> sent
     claimed --release(token)--> pending (attempts + 1)
+    claimed --record_delivery(token, key)--> claimed (delivered_to + key; a retry
+        skips that destination)
     claimed, claimed_at older than claim_ttl --> claimable again (new token)
+    claimed --ack(token, "suppressed")--> suppressed (nothing left to report)
 
 SQLite: WAL, busy_timeout on every connection, and BEGIN IMMEDIATE so writers
 queue instead of failing mid-transaction. Never hold a transaction across an
@@ -27,6 +30,7 @@ Times are integer milliseconds since the epoch (UTC) on both engines.
 
 import hashlib
 import json
+import logging
 import re
 import time
 import uuid
@@ -41,6 +45,7 @@ from .extract import UPLOAD_MAX_BYTES
 from .keys import IDENTITY_COLUMNS
 from .schema import StoredFinding
 
+log = logging.getLogger(__name__)
 metadata = sa.MetaData()
 
 sources = sa.Table(
@@ -71,6 +76,7 @@ runs = sa.Table(
     sa.Column("versions", sa.JSON, nullable=False),
     sa.Column("summary", sa.JSON, nullable=True),
     sa.Column("error_code", sa.String(100), nullable=True),
+    sa.Column("kind", sa.String(20), nullable=True),  # "changes", or NULL for a full run
     sa.Index("ix_runs_source_started", "source_id", "started_ms"),
 )
 
@@ -106,6 +112,8 @@ findings = sa.Table(
     sa.Column("last_seen_run_id", sa.String(36), nullable=False),
     sa.UniqueConstraint(*IDENTITY_COLUMNS, name="uq_findings_identity"),
     sa.Index("ix_findings_asset", "asset_id"),
+    sa.Index("ix_findings_digest", "value_digest", "entity"),
+    sa.Index("ix_findings_first_seen", "first_seen_run_id"),
 )
 
 alert_events = sa.Table(
@@ -120,7 +128,83 @@ alert_events = sa.Table(
     sa.Column("claimed_ms", sa.BigInteger, nullable=True),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("sent_ms", sa.BigInteger, nullable=True),
+    sa.Column("delivered_to", sa.JSON, nullable=True),  # destination keys that accepted it
     sa.Index("ix_alert_events_status", "status", "created_ms"),
+)
+
+# A reviewer's "false positive" mark on one finding (E5). Keyed by the finding
+# row, which is never deleted and keeps its id when a retired-key digest is
+# rewritten to the active key, so a suppression follows its value across key
+# rotation. It is read when an alert is composed and in the report; it never
+# changes what is detected or an asset's tier.
+suppressions = sa.Table(
+    "suppressions", metadata,
+    sa.Column("finding_id", sa.String(36), sa.ForeignKey("findings.id"), primary_key=True),
+    # Free text typed by the reviewer: returned by the API only, never logged.
+    sa.Column("reason", sa.String(500), nullable=False),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+
+# Every suppression set or lifted, with who and when.
+suppression_events = sa.Table(
+    "suppression_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("finding_id", sa.String(36), sa.ForeignKey("findings.id"), nullable=False),
+    sa.Column("action", sa.String(10), nullable=False),  # suppress | lift
+    sa.Column("reason", sa.String(500), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_suppression_events_finding", "finding_id", "created_ms"),
+)
+
+# Custom data types (PRD C2): a named pattern added from Configure Detection.
+# definition is a dictionary.Entry (entity, pattern, label_regex, validator,
+# window). A scan copies the definitions it uses into its own configuration.
+custom_types = sa.Table(
+    "custom_types", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("entity", sa.String(50), nullable=False, unique=True),
+    sa.Column("name", sa.String(60), nullable=False),
+    sa.Column("description", sa.String(200), nullable=False),
+    sa.Column("definition", sa.JSON, nullable=False),
+    sa.Column("created_by", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+
+# Saved policies (PRD C8): a named selection of data types and settings.
+# config is what Configure Detection and Redaction Style hold: pack (where the
+# selection started), data_types, mode, style, style_options, overrides.
+policies = sa.Table(
+    "policies", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("name", sa.String(100), nullable=False, unique=True),
+    sa.Column("config", sa.JSON, nullable=False),
+    sa.Column("created_by", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+
+# Browser sessions. token_hash is the SHA-256 of the cookie's token; the token
+# is never stored. csrf is the value the browser must send back on every write.
+sessions = sa.Table(
+    "sessions", metadata,
+    sa.Column("token_hash", sa.String(64), primary_key=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("csrf", sa.String(64), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("expires_ms", sa.BigInteger, nullable=False),
+    sa.Column("key_digest", sa.String(64), nullable=True),  # the signing-in key's SHA-256
+)
+
+# Every data-subject lookup: who asked about which data type, and how many
+# findings matched. Never the value or its fingerprint.
+lookup_events = sa.Table(
+    "lookup_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("matches", sa.Integer, nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
 )
 
 # --- upload scans (UI) -------------------------------------------------------------
@@ -152,7 +236,7 @@ scans = sa.Table(
     sa.Column("expires_ms", sa.BigInteger, nullable=False),
     sa.Column("error_code", sa.String(100), nullable=True),
     # When the files were deleted, and the results counts saved just before, so
-    # Scan Results keeps its counts afterwards (design 2D: "counts stay").
+    # Scan Results keeps its counts afterwards (ui design 2D: "counts stay").
     sa.Column("files_deleted_ms", sa.BigInteger, nullable=True),
     sa.Column("results_snapshot", sa.JSON, nullable=True),
     sa.Index("ix_scans_state_created", "state", "created_ms"),
@@ -182,8 +266,11 @@ scan_files = sa.Table(
     sa.Column("error_code", sa.String(100), nullable=True),
     sa.Column("findings_count", sa.Integer, nullable=False),
     # Parts a redacted copy will drop because extraction doesn't cover them
-    # (eng D15, design 3B), e.g. ["2 comments"]; recorded at scan time.
+    # (ui eng D15, design 3B), e.g. ["2 comments"]; recorded at scan time.
     sa.Column("removals", sa.JSON, nullable=True),
+    # Images and PDFs: {locus: storage.segment_digest} of the text the scan read,
+    # checked by the redaction writers (None for other types and older scans).
+    sa.Column("segment_digests", sa.JSON, nullable=True),
     sa.Column("started_ms", sa.BigInteger, nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
     sa.UniqueConstraint("scan_id", "ordinal", name="uq_scan_files_ordinal"),
@@ -224,12 +311,33 @@ type_decisions = sa.Table(
     sa.Column("entity", sa.String(100), primary_key=True),
     sa.Column("decision", sa.String(10), nullable=False),  # redact | keep
     sa.Column("style", sa.String(20), nullable=True),
-    # Required when decision is keep (D27).
+    # Required when decision is keep (ui eng D27).
     sa.Column("reason", sa.String(500), nullable=True),
     sa.Column("decided_by", sa.String(200), nullable=False),
     sa.Column("decided_ms", sa.BigInteger, nullable=False),
     sa.CheckConstraint("decision <> 'keep' OR reason IS NOT NULL",
                        name="ck_type_decisions_keep_reason"),
+)
+
+# Every review decision set or cleared, with who and when (decided 2026-11-14):
+# the audit trail for changes that don't reach an approval. occurrence_id is not
+# a foreign key, so the trail survives Delete Scan Files Now (which drops
+# occurrences). Values are never stored: only the entity, decision and reason.
+decision_events = sa.Table(
+    "decision_events", metadata,
+    # Increasing: the order of changes, even several within one millisecond.
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("scan_id", sa.String(36), sa.ForeignKey("scans.id"), nullable=False),
+    sa.Column("kind", sa.String(10), nullable=False),  # type | finding
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("occurrence_id", sa.String(36), nullable=True),
+    sa.Column("action", sa.String(10), nullable=False),  # set | cleared
+    sa.Column("decision", sa.String(10), nullable=True),
+    sa.Column("style", sa.String(20), nullable=True),
+    sa.Column("reason", sa.String(500), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_decision_events_scan_created", "scan_id", "created_ms"),
 )
 
 approvals = sa.Table(
@@ -244,8 +352,10 @@ approvals = sa.Table(
     sa.Column("config_hash", sa.String(64), nullable=False),
     sa.Column("style_hash", sa.String(64), nullable=False),
     sa.Column("sources_hash", sa.String(64), nullable=False),
-    # Per-file parts removed beyond the masks (design 3B), read whole.
+    # Per-file parts removed beyond the masks (ui design 3B), read whole.
     sa.Column("removal_inventory", sa.JSON, nullable=False),
+    # The scan's style options when approved (redact.StyleOptions); None = defaults.
+    sa.Column("style_options", sa.JSON, nullable=True),
     sa.Index("ix_approvals_scan_created", "scan_id", "created_ms"),
 )
 
@@ -259,6 +369,10 @@ approval_items = sa.Table(
     sa.Column("reason", sa.String(500), nullable=True),
     # occurrence | rule:<ENTITY> | default
     sa.Column("provenance", sa.String(120), nullable=False),
+    # The value's number within its data type, for numbered labels (PRD X6).
+    sa.Column("label_number", sa.Integer, nullable=True),
+    # finish_delete removes items by occurrence; the primary key leads with approval_id.
+    sa.Index("ix_approval_items_occurrence", "occurrence_id"),
 )
 
 redaction_runs = sa.Table(
@@ -344,6 +458,7 @@ class ClaimedEvent:
     kind: str
     payload: dict
     attempts: int
+    delivered: tuple[str, ...] = ()  # destinations that already accepted it
 
 
 def _now_ms() -> int:
@@ -359,6 +474,9 @@ def _alembic_config(url: str):
     return config
 
 
+READ_ONLY = "pii_read_only"  # connection execution option, set by Store._read
+
+
 def _configure_sqlite(engine: sa.Engine, busy_timeout_ms: int) -> None:
     @event.listens_for(engine, "connect")
     def _on_connect(dbapi_connection, _record):
@@ -371,7 +489,12 @@ def _configure_sqlite(engine: sa.Engine, busy_timeout_ms: int) -> None:
 
     @event.listens_for(engine, "begin")
     def _on_begin(connection):
-        connection.exec_driver_sql("BEGIN IMMEDIATE")
+        # Writes take the write lock up front (no deferred-upgrade SQLITE_BUSY).
+        # Reads (Store._read) use a plain BEGIN: under WAL they see the last
+        # commit and never wait for a writer, so the API answers while the
+        # worker saves a large batch.
+        read = connection.get_execution_options().get(READ_ONLY)
+        connection.exec_driver_sql("BEGIN" if read else "BEGIN IMMEDIATE")
 
 
 def create_store_engine(url: str, busy_timeout_ms: int = 10_000) -> sa.Engine:
@@ -409,13 +532,23 @@ def _head_revision() -> str:
     return ScriptDirectory.from_config(_alembic_config("sqlite://")).get_current_head()
 
 
+def _finding_key(item: StoredFinding) -> tuple:
+    """A finding's identity within an asset (the findings table's dedupe key)."""
+    fp = item.fingerprint
+    return (item.structural_path, item.entity, fp.normalization_version, fp.digest)
+
+
 _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
 
 
 # Coverage reasons are {code, locus, detail}: locus names a part of the file
 # (pdf/page/3) or is None for the whole file. coverage: scanned | partial
-# (Partly Scanned, eng D25) | failed | not_scanned.
+# (Partly Scanned, ui eng D25) | failed | not_scanned.
 STOPPED_REASON = {"code": "scan_stopped", "locus": None, "detail": None}
+# A scan whose worker stopped this many times (heartbeat went stale or the lease
+# was lost) is failed, not tried again: the same error would recur forever.
+MAX_SCAN_ATTEMPTS = 3
+RECOVERY_LIMIT_REASON = {"code": "scan_recovery_limit", "locus": None, "detail": None}
 
 
 def _digest(value) -> str:
@@ -434,6 +567,12 @@ def canonical_position(anchor_path: str, start: int, end: int) -> tuple[str, int
     return match["locus"], offset + start, offset + end
 
 
+# A run that read only the files a change watch named (gap C2). It lists
+# nothing else, so it never counts as a listing of the source: assets it did
+# not touch are not "no longer listed", and it does not count towards the
+# periodic full rescan.
+CHANGES_STATUSES = ("changes", "changes_partial")
+
 DECISION_FIELDS = ("decision", "decision_style", "decision_reason", "decided_by", "decided_ms")
 
 
@@ -443,6 +582,10 @@ class Store:
         self.clock = clock
         self._check_schema()
 
+    def _read(self) -> sa.Connection:
+        """A connection for reads only (never write through it)."""
+        return self.engine.connect().execution_options(**{READ_ONLY: True})
+
     def close(self) -> None:
         self.engine.dispose()
 
@@ -450,7 +593,7 @@ class Store:
         from alembic.runtime.migration import MigrationContext
 
         try:
-            with self.engine.connect() as connection:
+            with self._read() as connection:
                 current = MigrationContext.configure(connection).get_current_revision()
         except sa.exc.OperationalError:
             raise StoreError("store_unavailable") from None
@@ -481,7 +624,8 @@ class Store:
             return source_id
 
     def start_run(
-        self, source_id: str, job_snapshot: dict, versions: dict, stale_after_ms: int
+        self, source_id: str, job_snapshot: dict, versions: dict, stale_after_ms: int,
+        kind: str | None = None,
     ) -> tuple[str, Lease | None]:
         """Create a run and try to take the source's lease. Returns (run_id,
         lease); lease is None when a live run holds it (run is skipped_locked).
@@ -503,7 +647,7 @@ class Store:
                 conn.execute(runs.insert().values(
                     id=run_id, source_id=source_id, status="skipped_locked",
                     lease_generation=None, started_ms=now, finished_ms=now,
-                    job_snapshot=job_snapshot, versions=versions,
+                    job_snapshot=job_snapshot, versions=versions, kind=kind,
                 ))
                 return run_id, None
 
@@ -518,7 +662,7 @@ class Store:
                 conn.execute(runs.insert().values(
                     id=run_id, source_id=source_id, status="skipped_locked",
                     lease_generation=None, started_ms=now, finished_ms=now,
-                    job_snapshot=job_snapshot, versions=versions,
+                    job_snapshot=job_snapshot, versions=versions, kind=kind,
                 ))
                 return run_id, None
 
@@ -532,7 +676,7 @@ class Store:
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
-                job_snapshot=job_snapshot, versions=versions,
+                job_snapshot=job_snapshot, versions=versions, kind=kind,
             ))
             return run_id, Lease(source_id, run_id, generation)
 
@@ -589,7 +733,7 @@ class Store:
     # --- assets and findings -----------------------------------------------------
 
     def asset_state(self, source_id: str, locator: str):
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(assets).where(assets.c.source_id == source_id)
                 .where(assets.c.locator == locator)
@@ -689,56 +833,377 @@ class Store:
         ))
         return finding_id, finding_id
 
+    def _upsert_findings(self, conn, asset_id: str, stored: list[StoredFinding],
+                         run_id: str) -> dict[tuple, str]:
+        """_upsert_finding for a whole batch: one row per distinct value (detectors
+        merged), existing rows read with one IN query per 500 digests, then one
+        bulk UPDATE and one bulk INSERT. A value only stored under a retired key
+        (rare: after key rotation) takes the per-item path. Returns finding ids
+        by _finding_key."""
+        distinct: dict[tuple, tuple[StoredFinding, set[str]]] = {}
+        for item in stored:
+            if item.fingerprint is None:
+                raise StoreError("finding_without_fingerprint")
+            entry = distinct.setdefault(_finding_key(item), (item, set()))
+            entry[1].add(item.detector)
+        existing: dict[tuple, tuple[str, list]] = {}
+        digests = sorted({key[3] for key in distinct})
+        for start in range(0, len(digests), 500):
+            for row in conn.execute(
+                sa.select(findings.c.id, findings.c.structural_path, findings.c.entity,
+                          findings.c.normalization_version, findings.c.value_digest,
+                          findings.c.detectors)
+                .where(findings.c.asset_id == asset_id)
+                .where(findings.c.value_digest.in_(digests[start:start + 500]))
+            ).all():
+                key = (row.structural_path, row.entity, row.normalization_version,
+                       row.value_digest)
+                existing[key] = (row.id, row.detectors)
+
+        ids, updates, inserts = {}, [], []
+        for key, (item, detectors) in distinct.items():
+            fp = item.fingerprint
+            if key in existing:
+                finding_id, old = existing[key]
+                updates.append(dict(b_id=finding_id, value_digest=fp.digest, key_id=fp.key_id,
+                                    detectors=sorted(set(old) | detectors),
+                                    internal_label=item.internal_label, last_seen_run_id=run_id))
+                ids[key] = finding_id
+            elif fp.retired:
+                for detector in sorted(detectors):  # may rewrite a retired-key row
+                    ids[key], _new = self._upsert_finding(
+                        conn, asset_id, item.model_copy(update={"detector": detector}), run_id)
+            else:
+                ids[key] = str(uuid.uuid4())
+                inserts.append(dict(
+                    id=ids[key], asset_id=asset_id, structural_path=item.structural_path,
+                    entity=item.entity, normalization_version=fp.normalization_version,
+                    value_digest=fp.digest, key_id=fp.key_id, detectors=sorted(detectors),
+                    internal_label=item.internal_label, validation=item.validation,
+                    first_seen_run_id=run_id, last_seen_run_id=run_id))
+        if updates:
+            conn.execute(findings.update().where(findings.c.id == sa.bindparam("b_id"))
+                         .values(value_digest=sa.bindparam("value_digest"),
+                                 key_id=sa.bindparam("key_id"),
+                                 detectors=sa.bindparam("detectors"),
+                                 internal_label=sa.bindparam("internal_label"),
+                                 last_seen_run_id=sa.bindparam("last_seen_run_id")), updates)
+        if inserts:
+            conn.execute(findings.insert(), inserts)
+        return ids
+
     def findings_for_source(self, source_id: str) -> list:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
-                sa.select(findings, assets.c.locator, assets.c.coverage)
+                sa.select(findings, assets.c.locator, assets.c.coverage,
+                          suppressions.c.actor.label("suppressed_by"))
                 .join(assets, findings.c.asset_id == assets.c.id)
+                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
                 .where(assets.c.source_id == source_id)
                 .order_by(assets.c.locator, findings.c.structural_path, findings.c.entity)
             ).all()
 
     def assets_for_source(self, source_id: str) -> list:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(assets).where(assets.c.source_id == source_id)
                 .order_by(assets.c.locator)
             ).all()
 
     def count_runs(self, source_id: str, statuses: tuple[str, ...]) -> int:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.count()).select_from(runs)
                 .where(runs.c.source_id == source_id).where(runs.c.status.in_(statuses))
             ).scalar_one()
 
     def last_run_started_ms(self, source_id: str) -> int | None:
-        """Start time of the source's latest run attempt (any status)."""
-        with self.engine.connect() as conn:
+        """Start time of the source's latest full run attempt (any status). A
+        run of changed files only (CHANGES_STATUSES) is not one: it must not
+        push back the next full listing."""
+        with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.max(runs.c.started_ms)).where(runs.c.source_id == source_id)
+                .where(runs.c.status.notin_(CHANGES_STATUSES))
+                # Also a changes run that failed, was skipped or was superseded.
+                .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
             ).scalar_one()
 
+    def asset_entities(self, asset_id: str) -> set[str]:
+        """Entities the asset's latest read found (not ones a later full read no
+        longer found, which stay in the table as not_detected)."""
+        with self._read() as conn:
+            return set(conn.execute(
+                sa.select(findings.c.entity).distinct()
+                .select_from(findings.join(assets, findings.c.asset_id == assets.c.id))
+                .where(findings.c.asset_id == asset_id)
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+            ).scalars())
+
     def asset_has_entity(self, asset_id: str, entity: str) -> bool:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(findings.c.id).where(findings.c.asset_id == asset_id)
                 .where(findings.c.entity == entity).limit(1)
             ).first() is not None
 
     def pending_event_count(self, source_id: str) -> int:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(sa.func.count()).select_from(alert_events)
-                .where(alert_events.c.status != "sent")
+                .where(alert_events.c.status.in_(("pending", "claimed")))
                 .where(alert_events.c.run_id.in_(
                     sa.select(runs.c.id).where(runs.c.source_id == source_id)
                 ))
             ).scalar_one()
 
     def run(self, run_id: str):
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(sa.select(runs).where(runs.c.id == run_id)).one()
+
+    # --- diff and suppressions ---------------------------------------------------
+
+    def source_id(self, name: str) -> str | None:
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(sources.c.id).where(sources.c.name == name)
+            ).scalar_one_or_none()
+
+    def latest_run(self, source_id: str, statuses: tuple[str, ...] | None = None):
+        """The source's newest run, optionally among the given statuses. A run
+        skipped because the source was locked is not a run of the source."""
+        query = (sa.select(runs).where(runs.c.source_id == source_id)
+                 .where(runs.c.status != "skipped_locked")
+                 .order_by(runs.c.started_ms.desc()).limit(1))
+        if statuses is not None:
+            query = query.where(runs.c.status.in_(statuses))
+        with self._read() as conn:
+            return conn.execute(query).first()
+
+    def runs_for_source(self, source_id: str, limit: int) -> list:
+        """The source's runs, newest first (every status, for `privacy-scan runs`)."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(runs).where(runs.c.source_id == source_id)
+                .order_by(runs.c.started_ms.desc()).limit(limit)
+            ).all()
+
+    def unlisted_asset_ids(self, source_id: str) -> set[str]:
+        """Assets the source did not list in its latest run that listed assets
+        (completed or partial). A failed run lists nothing, so an unreachable
+        source never makes its assets look gone."""
+        listing = ("completed", "partial")
+        seen = runs.alias("seen")
+        with self._read() as conn:
+            latest = conn.execute(
+                sa.select(sa.func.max(runs.c.started_ms))
+                .where(runs.c.source_id == source_id).where(runs.c.status.in_(listing))
+            ).scalar_one()
+            if latest is None:
+                return set()
+            return set(conn.execute(
+                sa.select(assets.c.id)
+                .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                .where(assets.c.source_id == source_id)
+                .where(seen.c.started_ms < latest)
+            ).scalars())
+
+    def new_findings(self, run_id: str) -> list:
+        """Findings first seen in a run and not suppressed, counted per asset,
+        entity and label: what a new_findings alert reports when it is sent."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(assets.c.id.label("asset_id"), assets.c.locator,
+                          findings.c.entity, findings.c.internal_label,
+                          sa.func.count().label("count"))
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .where(findings.c.first_seen_run_id == run_id)
+                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+                .group_by(assets.c.id, assets.c.locator, findings.c.entity,
+                          findings.c.internal_label)
+                .order_by(assets.c.locator, findings.c.entity, findings.c.internal_label)
+            ).all()
+
+    def findings_by_digest(self, entity: str, normalization_version: str,
+                           digests: dict[str, str]) -> list:
+        """Findings of scheduled sources whose value has one of these digests
+        (key id -> digest), for the data-subject lookup. Each row also carries
+        its asset's columns for diff.finding_status (id is the asset's)."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(
+                    assets.c.id, assets.c.coverage, assets.c.last_scanned_run_id,
+                    assets.c.locator, assets.c.source_id, sources.c.name.label("source"),
+                    findings.c.id.label("finding_id"), findings.c.structural_path,
+                    findings.c.last_seen_run_id, suppressions.c.actor.label("suppressed_by"))
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .join(sources, assets.c.source_id == sources.c.id)
+                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
+                .where(sources.c.kind != "upload")
+                .where(findings.c.entity == entity)
+                .where(findings.c.normalization_version == normalization_version)
+                .where(sa.or_(*[
+                    (findings.c.key_id == key_id) & (findings.c.value_digest == digest)
+                    for key_id, digest in digests.items()]))
+                .order_by(sources.c.name, assets.c.locator, findings.c.structural_path,
+                          findings.c.id)
+            ).all()
+
+    # --- custom data types ---------------------------------------------------------
+
+    MAX_CUSTOM_TYPES = 100
+
+    def create_custom_type(self, entity: str, name: str, description: str,
+                           definition: dict, actor: str) -> dict:
+        values = dict(id=str(uuid.uuid4()), entity=entity, name=name, description=description,
+                      definition=definition, created_by=actor, created_ms=self.clock())
+        try:
+            with self.engine.begin() as conn:
+                count = conn.execute(sa.select(sa.func.count()).select_from(custom_types)
+                                     ).scalar_one()
+                if count >= self.MAX_CUSTOM_TYPES:
+                    raise StoreError("custom_type_limit")
+                conn.execute(custom_types.insert().values(**values))
+        except sa.exc.IntegrityError:  # the unique entity
+            raise StoreError("custom_type_exists") from None
+        return values
+
+    def list_custom_types(self) -> list[dict]:
+        with self._read() as conn:
+            rows = conn.execute(sa.select(custom_types).order_by(custom_types.c.name)).all()
+        return [dict(row._mapping) for row in rows]
+
+    def delete_custom_type(self, custom_type_id: str) -> None:
+        with self.engine.begin() as conn:
+            removed = conn.execute(custom_types.delete()
+                                   .where(custom_types.c.id == custom_type_id)).rowcount
+        if not removed:
+            raise StoreError("custom_type_not_found")
+
+    # --- saved policies ------------------------------------------------------------
+
+    def create_policy(self, name: str, config: dict, actor: str) -> dict:
+        values = dict(id=str(uuid.uuid4()), name=name, config=config, created_by=actor,
+                      created_ms=self.clock())
+        try:
+            with self.engine.begin() as conn:
+                conn.execute(policies.insert().values(**values))
+        except sa.exc.IntegrityError:  # the unique name
+            raise StoreError("policy_name_taken") from None
+        return values
+
+    def list_policies(self) -> list[dict]:
+        with self._read() as conn:
+            rows = conn.execute(sa.select(policies).order_by(policies.c.name)).all()
+        return [dict(row._mapping) for row in rows]
+
+    def delete_policy(self, policy_id: str) -> None:
+        with self.engine.begin() as conn:
+            removed = conn.execute(policies.delete().where(policies.c.id == policy_id)).rowcount
+        if not removed:
+            raise StoreError("policy_not_found")
+
+    # --- browser sessions ----------------------------------------------------------
+
+    def create_session(self, token_hash: str, actor: str, csrf: str, ttl_ms: int,
+                       key_digest: str | None = None) -> int:
+        """Store a new session and drop expired ones. Returns when it expires."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            conn.execute(sessions.delete().where(sessions.c.expires_ms <= now))
+            conn.execute(sessions.insert().values(
+                token_hash=token_hash, actor=actor, csrf=csrf, created_ms=now,
+                expires_ms=now + ttl_ms, key_digest=key_digest))
+        return now + ttl_ms
+
+    def session(self, token_hash: str):
+        """The session, or None when there is none or it has expired."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(sessions).where(sessions.c.token_hash == token_hash)
+                .where(sessions.c.expires_ms > self.clock())
+            ).first()
+
+    def delete_session(self, token_hash: str) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(sessions.delete().where(sessions.c.token_hash == token_hash))
+
+    def record_lookup(self, actor: str, entity: str, matches: int) -> None:
+        with self.engine.begin() as conn:
+            conn.execute(lookup_events.insert().values(
+                actor=actor, entity=entity, matches=matches, created_ms=self.clock()))
+
+    def lookup_history(self, limit: int) -> list:
+        """Lookups, newest first."""
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(lookup_events).order_by(lookup_events.c.id.desc()).limit(limit)
+            ).all()
+
+    def _suppressible(self, conn, finding_id: str) -> None:
+        """Only findings of scheduled sources: upload scans are reviewed through
+        their own decisions."""
+        found = conn.execute(
+            sa.select(findings.c.id)
+            .join(assets, findings.c.asset_id == assets.c.id)
+            .join(sources, assets.c.source_id == sources.c.id)
+            .where(findings.c.id == finding_id).where(sources.c.kind != "upload")
+        ).first()
+        if found is None:
+            raise StoreError("finding_not_found")
+
+    def suppress_finding(self, finding_id: str, reason: str, actor: str) -> dict:
+        """Mark a finding a false positive. Repeating it changes nothing: the
+        first reviewer, reason and time stay.
+
+        Insert first: the key decides. A check-then-insert let two reviewers
+        submitting at once both pass the check, and the second got a 500."""
+        values = dict(finding_id=finding_id, reason=reason, actor=actor, created_ms=self.clock())
+        try:
+            with self.engine.begin() as conn:
+                self._suppressible(conn, finding_id)
+                conn.execute(suppressions.insert().values(**values))
+                conn.execute(suppression_events.insert().values(action="suppress", **values))
+                return values
+        except sa.exc.IntegrityError:  # already suppressed (the finding exists: checked above)
+            with self._read() as conn:
+                row = conn.execute(
+                    sa.select(suppressions).where(suppressions.c.finding_id == finding_id)
+                ).first()
+            if row is None:  # lifted again in between, or another constraint: never hidden
+                raise
+            return dict(row._mapping)
+
+    def lift_suppression(self, finding_id: str, actor: str) -> None:
+        with self.engine.begin() as conn:
+            removed = conn.execute(
+                suppressions.delete().where(suppressions.c.finding_id == finding_id)
+            ).rowcount
+            if not removed:
+                raise StoreError("suppression_not_found")
+            conn.execute(suppression_events.insert().values(
+                finding_id=finding_id, action="lift", reason=None, actor=actor,
+                created_ms=self.clock()))
+
+    def suppressions_for_source(self, source_id: str) -> list:
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(suppressions, findings.c.entity, findings.c.structural_path,
+                          findings.c.key_id, assets.c.locator)
+                .join(findings, suppressions.c.finding_id == findings.c.id)
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .where(assets.c.source_id == source_id)
+                .order_by(assets.c.locator, findings.c.structural_path, findings.c.entity,
+                          suppressions.c.finding_id)
+            ).all()
+
+    def suppression_history(self, finding_id: str) -> list:
+        with self._read() as conn:
+            return conn.execute(
+                sa.select(suppression_events)
+                .where(suppression_events.c.finding_id == finding_id)
+                .order_by(suppression_events.c.id)
+            ).all()
 
     # --- alert outbox ------------------------------------------------------------
 
@@ -789,17 +1254,40 @@ class Store:
                 ).rowcount
                 if updated == 1:
                     claimed.append(ClaimedEvent(row.id, token, row.kind, row.payload,
-                                                row.attempts))
+                                                row.attempts, tuple(row.delivered_to or ())))
         return claimed
 
-    def ack_event(self, event: ClaimedEvent) -> bool:
-        """Mark sent. Returns False if the claim expired and was taken over."""
+    def ack_event(self, event: ClaimedEvent, status: str = "sent") -> bool:
+        """Mark sent, or "suppressed" when every finding it reported was
+        suppressed before delivery. Returns False if the claim expired and was
+        taken over."""
         with self.engine.begin() as conn:
             return conn.execute(
                 alert_events.update()
                 .where(alert_events.c.id == event.id)
                 .where(alert_events.c.claim_token == event.token)
-                .values(status="sent", sent_ms=self.clock(), claim_token=None)
+                .values(status=status, sent_ms=self.clock(), claim_token=None)
+            ).rowcount == 1
+
+    def record_delivery(self, event: ClaimedEvent, key: str) -> bool:
+        """Note that one destination accepted the event, so a retry skips it.
+        Returns False if the claim expired and was taken over."""
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                sa.select(alert_events.c.delivered_to)
+                .where(alert_events.c.id == event.id)
+                .where(alert_events.c.claim_token == event.token)
+            ).first()
+            if row is None:
+                return False
+            delivered = list(row.delivered_to or [])
+            if key not in delivered:
+                delivered.append(key)
+            return conn.execute(
+                alert_events.update()
+                .where(alert_events.c.id == event.id)
+                .where(alert_events.c.claim_token == event.token)
+                .values(delivered_to=delivered)
             ).rowcount == 1
 
     def release_event(self, event: ClaimedEvent) -> bool:
@@ -814,7 +1302,7 @@ class Store:
             ).rowcount == 1
 
     def event_counts(self) -> dict[str, int]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(
                 sa.select(alert_events.c.status, sa.func.count())
                 .group_by(alert_events.c.status)
@@ -899,6 +1387,7 @@ class Store:
                          .values(files_total=scans.c.files_total - 1))
         return key
 
+    # PRD C9: the configuration is stored and fixed at start
     def queue_scan(self, scan_id: str, config: dict, config_hash: str) -> None:
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
@@ -914,25 +1403,26 @@ class Store:
                 state="queued", config=config, config_hash=config_hash))
 
     def get_scan(self, scan_id: str) -> dict | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             row = conn.execute(sa.select(scans).where(scans.c.id == scan_id)).first()
         return dict(row._mapping) if row else None
 
     def list_scans(self, limit: int = 200) -> list[dict]:
         """Newest first, for the Running Scans screen."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(scans).order_by(scans.c.created_ms.desc())
                                 .limit(limit)).all()
         return [dict(r._mapping) for r in rows]
 
+    # PRD P2: live counters
     def scan_progress(self, scan_ids: list[str]) -> dict[str, dict]:
         """Per scan: files finished (done, failed or not scanned) and findings in
         finished files, in one grouped query. Counts only ever rise while a scan
-        runs (design 3A): an in-flight file adds nothing until it is done."""
+        runs (ui design 3A): an in-flight file adds nothing until it is done."""
         if not scan_ids:
             return {}
         finished = scan_files.c.stage.in_(("done", "failed", "not_scanned"))
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(
                 sa.select(scan_files.c.scan_id,
                           sa.func.sum(sa.case((finished, 1), else_=0)),
@@ -944,14 +1434,14 @@ class Store:
                 for scan_id, done, found in rows}
 
     def list_scan_files(self, scan_id: str) -> list[dict]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(scan_files).where(scan_files.c.scan_id == scan_id)
                                 .order_by(scan_files.c.ordinal)).all()
         return [dict(r._mapping) for r in rows]
 
     def list_occurrences(self, scan_file_id: str) -> list[dict]:
         """Current occurrences of a file: those from the run that last scanned it."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(
                 sa.select(occurrences)
                 .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
@@ -961,6 +1451,7 @@ class Store:
             ).all()
         return [dict(r._mapping) for r in rows]
 
+    # PRD S2, S4: pause, resume and stop
     _CONTROL = {
         # action -> {from state: (new state, control flag)}
         "pause": {"running": ("pausing", "pause")},
@@ -969,6 +1460,7 @@ class Store:
                  "running": ("running", "stop"), "pausing": ("pausing", "stop")},
     }
 
+    # PRD S4: stop keeps results so far
     def request_control(self, scan_id: str, action: str) -> str:
         """Apply a user's Pause / Resume / Stop. A running scan only gets a flag;
         the worker acts on it at its next checkpoint. Returns the new state."""
@@ -995,18 +1487,36 @@ class Store:
         return state
 
     def scan_control(self, scan_id: str) -> str | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(sa.select(scans.c.control)
                                 .where(scans.c.id == scan_id)).scalar_one_or_none()
 
+    # PRD S5: a paused scan survives a restart
     def claim_next_scan(self, versions: dict, stale_after_ms: int) -> tuple[dict, Lease] | None:
-        """Take the oldest queued scan and its source lease, or return None."""
-        with self.engine.connect() as conn:
+        """Take the oldest queued scan and its source lease, or return None.
+
+        A scan left running or pausing by a worker that died (its lease free or
+        stale) is taken over too: otherwise it never finishes and Delete and
+        retention refuse it forever. Its unfinished files restart from the
+        beginning, and a pause or stop flag still applies at the first checkpoint."""
+        cutoff = self.clock() - stale_after_ms
+        with self._read() as conn:
             queued = conn.execute(
-                sa.select(scans.c.id, scans.c.source_id).where(scans.c.state == "queued")
+                sa.select(scans.c.id, scans.c.source_id, scans.c.current_run_id)
+                .where(scans.c.state == "queued").order_by(scans.c.created_ms)
+            ).all()
+            # Checked here first so a live worker's scan doesn't add a skipped run
+            # row on every poll.
+            orphaned = conn.execute(
+                sa.select(scans.c.id, scans.c.source_id, scans.c.current_run_id)
+                .join(leases, leases.c.source_id == scans.c.source_id)
+                .where(scans.c.state.in_(("running", "pausing")))
+                .where(sa.or_(leases.c.holder_run_id.is_(None),
+                              leases.c.heartbeat_ms < cutoff))
                 .order_by(scans.c.created_ms)
             ).all()
-        for scan_id, source_id in queued:
+        candidates = [(row, False) for row in queued] + [(row, True) for row in orphaned]
+        for (scan_id, source_id, old_run_id), recovering in candidates:
             run_id, lease = self.start_run(source_id, {"scan_id": scan_id}, versions,
                                            stale_after_ms)
             if lease is None:
@@ -1014,17 +1524,69 @@ class Store:
             now = self.clock()
             with self.engine.begin() as conn:
                 self._fence(conn, lease)
-                taken = conn.execute(
-                    scans.update().where(scans.c.id == scan_id)
-                    .where(scans.c.state == "queued")
-                    .values(state="running", control=None, current_run_id=run_id,
-                            started_ms=sa.func.coalesce(scans.c.started_ms, now))
-                ).rowcount
+                if recovering:
+                    taken = conn.execute(
+                        scans.update().where(scans.c.id == scan_id)
+                        .where(scans.c.state.in_(("running", "pausing")))
+                        .where(scans.c.current_run_id == old_run_id)
+                        .values(current_run_id=run_id)
+                    ).rowcount
+                    if taken == 1:
+                        unfinished = (scan_files.c.scan_id == scan_id) & scan_files.c.stage.notin_(
+                            ("done", "failed", "not_scanned"))
+                        # Batches the dead run saved are not results (as release_scan).
+                        conn.execute(occurrences.delete()
+                                     .where(occurrences.c.run_id == old_run_id)
+                                     .where(occurrences.c.scan_file_id.in_(
+                                         sa.select(scan_files.c.id).where(unfinished))))
+                        conn.execute(scan_files.update().where(unfinished)
+                                     .values(stage="queued"))
+                else:
+                    taken = conn.execute(
+                        scans.update().where(scans.c.id == scan_id)
+                        .where(scans.c.state == "queued")
+                        .values(state="running", control=None, current_run_id=run_id,
+                                started_ms=sa.func.coalesce(scans.c.started_ms, now))
+                    ).rowcount
             if taken == 1:
+                if recovering:
+                    if self._stopped_attempts(source_id) >= MAX_SCAN_ATTEMPTS:
+                        self._give_up(lease, scan_id)
+                        continue
+                    log.warning("scan recovered from a stopped worker", extra={"scan_id": scan_id})
                 return self.get_scan(scan_id), lease
             # Stopped or claimed between the read and the lease: give the lease back.
             self.finish_run(lease, "cancelled", {})
         return None
+
+    def _stopped_attempts(self, source_id: str) -> int:
+        """Runs on this scan's source whose worker stopped mid-scan, since its
+        last run that ended normally: a re-scan starts with a clean count."""
+        stopped = ("abandoned", "superseded")
+        with self._read() as conn:
+            last_ended = conn.execute(
+                sa.select(sa.func.max(runs.c.started_ms))
+                .where(runs.c.source_id == source_id)
+                # Not a run that never started work (skipped_locked, cancelled).
+                .where(runs.c.status.notin_((*stopped, "running", "skipped_locked", "cancelled")))
+            ).scalar_one()
+            query = (sa.select(sa.func.count()).select_from(runs)
+                     .where(runs.c.source_id == source_id)
+                     .where(runs.c.status.in_(stopped)))
+            if last_ended is not None:
+                query = query.where(runs.c.started_ms > last_ended)
+            return conn.execute(query).scalar_one()
+
+    def _give_up(self, lease: Lease, scan_id: str) -> None:
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            conn.execute(
+                scan_files.update().where(scan_files.c.scan_id == scan_id)
+                .where(scan_files.c.stage.notin_(("done", "failed", "not_scanned")))
+                .values(stage="not_scanned", coverage="not_scanned",
+                        coverage_reasons=[RECOVERY_LIMIT_REASON]))
+        self.release_scan(lease, scan_id, "failed", error_code="scan_recovery_limit")
+        log.error("scan failed: its worker stopped too often", extra={"scan_id": scan_id})
 
     def set_file_stage(self, lease: Lease, scan_file_id: str, stage: str) -> None:
         with self.engine.begin() as conn:
@@ -1055,7 +1617,7 @@ class Store:
             self._fence(conn, lease)
             asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
             merged = self._merge_occurrences(conn, asset_id, lease, scan_file_id, stored or [])
-            self._carry_decisions(conn, scan_file_id, merged)
+            self._carry_decisions(conn, scan_file_id, merged, lease.run_id)
             conn.execute(occurrences.delete()
                          .where(occurrences.c.scan_file_id == scan_file_id)
                          .where(occurrences.c.run_id == lease.run_id))
@@ -1075,8 +1637,9 @@ class Store:
         """Upsert findings and build one occurrence row per distinct position
         and entity (detectors on the same span merge)."""
         merged: dict[tuple, dict] = {}
+        finding_ids = self._upsert_findings(conn, asset_id, stored, lease.run_id)
         for item in stored:
-            finding_id, _new = self._upsert_finding(conn, asset_id, item, lease.run_id)
+            finding_id = finding_ids[_finding_key(item)]
             locus, locus_start, locus_end = canonical_position(
                 item.anchor.path, item.start, item.end)
             key = (locus, locus_start, locus_end, item.entity)
@@ -1096,17 +1659,29 @@ class Store:
         return merged
 
     def _carry_decisions(self, conn, scan_file_id: str, merged: dict[tuple, dict],
-                         loci: set[str] | None = None) -> None:
+                         current_run: str, loci: set[str] | None = None) -> None:
         """Carry review decisions over from the file's previous results, matched
         by identity (this upload + canonical position + entity): eng run 2.
         `loci` limits the lookup to the positions of one batch."""
+        # The newest earlier run that produced results for this file: usually its
+        # current results, but not after a re-scan where the file failed (no
+        # occurrences). Never the run being written: after its first batch it
+        # holds that batch only, and later batches would copy nothing.
+        source_run = conn.execute(
+            sa.select(occurrences.c.run_id)
+            .join(runs, runs.c.id == occurrences.c.run_id)
+            .where(occurrences.c.scan_file_id == scan_file_id)
+            .where(occurrences.c.run_id != current_run)
+            .order_by(runs.c.started_ms.desc()).limit(1)
+        ).scalar_one_or_none()
+        if source_run is None:
+            return
         query = (
             sa.select(occurrences.c.locus, occurrences.c.locus_start,
                       occurrences.c.locus_end, occurrences.c.entity,
                       *[occurrences.c[f] for f in DECISION_FIELDS])
-            .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
             .where(occurrences.c.scan_file_id == scan_file_id)
-            .where(occurrences.c.run_id == scan_files.c.run_id)
+            .where(occurrences.c.run_id == source_run)
             .where(occurrences.c.decision.is_not(None))
         )
         if loci is not None:
@@ -1118,7 +1693,7 @@ class Store:
 
     def add_file_batch(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
                        stored: list[StoredFinding]) -> int:
-        """Save one batch of a file scanned in pieces (Wave 3, T11), in one fenced
+        """Save one batch of a file scanned in pieces (Wave 3, ui T11), in one fenced
         transaction. Occurrences merge with those this run already saved for the
         file, so overlapping chunks that found the same value give one row. The
         file's results stay those of its previous run until finish_scan_file;
@@ -1146,14 +1721,15 @@ class Store:
                     if detectors != sorted(old.detectors):
                         conn.execute(occurrences.update().where(occurrences.c.id == old.id)
                                      .values(detectors=detectors))
-            self._carry_decisions(conn, scan_file_id, merged, loci)
+            self._carry_decisions(conn, scan_file_id, merged, lease.run_id, loci)
             if merged:
                 conn.execute(occurrences.insert(), list(merged.values()))
             return len(merged)
 
     def finish_scan_file(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
                          coverage: str, coverage_reasons: list[dict],
-                         removals: list[str] | None = None) -> int:
+                         removals: list[str] | None = None,
+                         segment_digests: dict[str, str] | None = None) -> int:
         """Make the batches saved by add_file_batch the file's results. Returns
         the number of occurrences."""
         now = self.clock()
@@ -1168,10 +1744,11 @@ class Store:
             conn.execute(scan_files.update().where(scan_files.c.id == scan_file_id).values(
                 asset_id=asset_id, run_id=lease.run_id, stage="done", coverage=coverage,
                 coverage_reasons=coverage_reasons, error_code=None, removals=removals,
-                findings_count=count, finished_ms=now,
+                segment_digests=segment_digests, findings_count=count, finished_ms=now,
             ))
             return count
 
+    # PRD S3, P8: resume rescans the cut-off file; start and end times kept
     def release_scan(self, lease: Lease, scan_id: str, state: str,
                      error_code: str | None = None) -> None:
         """End the worker's hold on a scan: paused, stopped, completed or failed.
@@ -1224,15 +1801,18 @@ class Store:
                                                      heartbeat_ms=now))
 
     def worker_last_seen(self) -> int | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(sa.select(sa.func.max(workers.c.heartbeat_ms))).scalar()
 
 
-    # --- review decisions (design 3C, eng D22/D27) ----------------------------------
+    # --- review decisions (ui design 3C, eng D22/D27) ----------------------------------
 
-    def requeue_scan(self, scan_id: str, config: dict, config_hash: str) -> None:
+    def requeue_scan(self, scan_id: str, config: dict, config_hash: str,
+                     only_not_scanned: bool = False) -> None:
         """Scan the same uploads again (e.g. with other settings). Every file is
-        queued; its decisions carry over to findings at the same position."""
+        queued; its decisions carry over to findings at the same position.
+        With only_not_scanned, just the files a stop left unscanned are queued
+        ("Scan the Other N Files"); the rest keep their results."""
         with self.engine.begin() as conn:
             updated = conn.execute(
                 scans.update().where(scans.c.id == scan_id)
@@ -1243,8 +1823,12 @@ class Store:
             ).rowcount
             if updated != 1:
                 raise StoreError("invalid_transition")
-            conn.execute(scan_files.update().where(scan_files.c.scan_id == scan_id).values(
-                stage="queued", error_code=None))
+            files = scan_files.update().where(scan_files.c.scan_id == scan_id)
+            if only_not_scanned:
+                files = files.where(scan_files.c.stage == "not_scanned")
+            queued = conn.execute(files.values(stage="queued", error_code=None)).rowcount
+            if only_not_scanned and not queued:
+                raise StoreError("nothing_to_scan")  # rolls the scan row back too
 
     def set_type_decision(self, scan_id: str, entity: str, decision: str, style: str | None,
                           reason: str | None, actor: str) -> None:
@@ -1268,13 +1852,28 @@ class Store:
             if updated == 0:
                 conn.execute(type_decisions.insert().values(scan_id=scan_id, entity=entity,
                                                             **values))
+            self._record_decision(conn, scan_id, "type", entity, None, decision, style, reason,
+                                  actor)
 
-    def clear_type_decision(self, scan_id: str, entity: str) -> None:
+    def clear_type_decision(self, scan_id: str, entity: str, actor: str) -> None:
         with self.engine.begin() as conn:
             conn.execute(sa.select(scans.c.id).where(scans.c.id == scan_id)
                          .with_for_update()).first()
-            conn.execute(type_decisions.delete().where(type_decisions.c.scan_id == scan_id)
-                         .where(type_decisions.c.entity == entity))
+            removed = conn.execute(type_decisions.delete()
+                                   .where(type_decisions.c.scan_id == scan_id)
+                                   .where(type_decisions.c.entity == entity)).rowcount
+            if removed:
+                self._record_decision(conn, scan_id, "type", entity, None, None, None, None,
+                                      actor)
+
+    def _record_decision(self, conn, scan_id: str, kind: str, entity: str,
+                         occurrence_id: str | None, decision: str | None, style: str | None,
+                         reason: str | None, actor: str) -> None:
+        conn.execute(decision_events.insert().values(
+            scan_id=scan_id, kind=kind, entity=entity,
+            occurrence_id=occurrence_id, action="set" if decision else "cleared",
+            decision=decision, style=style, reason=reason, actor=actor,
+            created_ms=self.clock()))
 
     def set_occurrence_decision(self, occurrence_id: str, decision: str | None,
                                 style: str | None, reason: str | None, actor: str) -> None:
@@ -1284,38 +1883,61 @@ class Store:
         if decision == "keep" and not (reason or "").strip():
             raise StoreError("keep_reason_required")
         with self.engine.begin() as conn:
-            conn.execute(sa.select(scans.c.id).where(scans.c.id == sa.select(scan_files.c.scan_id)
-                         .join(occurrences, occurrences.c.scan_file_id == scan_files.c.id)
-                         .where(occurrences.c.id == occurrence_id).scalar_subquery())
-                         .with_for_update()).first()
+            scan = conn.execute(sa.select(scans.c.id, scans.c.state).where(
+                scans.c.id == sa.select(scan_files.c.scan_id)
+                .join(occurrences, occurrences.c.scan_file_id == scan_files.c.id)
+                .where(occurrences.c.id == occurrence_id).scalar_subquery())
+                .with_for_update()).first()
+            if scan is None:
+                raise StoreError("occurrence_not_found")
+            # While the scan runs, its batches are being saved and decisions copied
+            # from the current results; a change now could be lost.
+            if scan.state in ("queued", "running", "pausing"):
+                raise StoreError("scan_busy")
+            current = (sa.select(scan_files.c.run_id)
+                       .where(scan_files.c.id == occurrences.c.scan_file_id).scalar_subquery())
             updated = conn.execute(occurrences.update().where(occurrences.c.id == occurrence_id)
+                                   .where(occurrences.c.run_id == current)
                                    .values(decision=decision, decision_style=style,
                                            decision_reason=reason,
                                            decided_by=actor if decision else None,
                                            decided_ms=self.clock() if decision else None)
                                    ).rowcount
-            if updated != 1:
-                raise StoreError("occurrence_not_found")
+            if updated != 1:  # a past run's finding: the preview it came from is stale
+                raise StoreError("occurrence_not_current")
+            entity = conn.execute(sa.select(occurrences.c.entity)
+                                  .where(occurrences.c.id == occurrence_id)).scalar_one()
+            self._record_decision(conn, scan.id, "finding", entity, occurrence_id, decision,
+                                  style, reason, actor)
 
     def resolve_decisions(self, scan_id: str) -> list[dict]:
         """Effective decision for every current finding of a scan, with
         precedence: the finding's own decision, then its type rule, then the
         default (redact). Provenance records which one applied."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return self._resolve(conn, scan_id)
 
     def _resolve(self, conn, scan_id: str) -> list[dict]:
         rules = {r.entity: r for r in conn.execute(
             sa.select(type_decisions).where(type_decisions.c.scan_id == scan_id)).all()}
         rows = conn.execute(
-            sa.select(occurrences)
+            sa.select(occurrences, findings.c.key_id, findings.c.value_digest)
             .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+            .join(findings, findings.c.id == occurrences.c.finding_id)
             .where(scan_files.c.scan_id == scan_id)
             .where(occurrences.c.run_id == scan_files.c.run_id)
             .order_by(scan_files.c.ordinal, occurrences.c.locus, occurrences.c.locus_start)
         ).all()
+        # Numbered labels (PRD X6): within a data type, each distinct value gets
+        # the next number in the order above, and keeps it wherever it appears
+        # in the scan. The value is known only by its fingerprint.
+        numbers: dict[tuple, int] = {}
+        per_entity: dict[str, int] = {}
         resolved = []
         for row in rows:
+            value = (row.entity, row.key_id, row.value_digest)
+            if value not in numbers:
+                per_entity[row.entity] = numbers[value] = per_entity.get(row.entity, 0) + 1
             if row.decision is not None:
                 item = (row.decision, row.decision_style, row.decision_reason, "occurrence")
             elif row.entity in rules:
@@ -1328,10 +1950,10 @@ class Store:
                              "entity": row.entity, "locus": row.locus,
                              "locus_start": row.locus_start, "locus_end": row.locus_end,
                              "decision": decision, "style": style, "reason": reason,
-                             "provenance": provenance})
+                             "provenance": provenance, "label_number": numbers[value]})
         return resolved
 
-    # --- approvals and redaction runs (eng D17, D21, D26) ---------------------------
+    # --- approvals and redaction runs (ui eng D17, D21, D26) ---------------------------
     #
     # An approval is an immutable snapshot of decisions; each gets exactly one
     # redaction run. A new approval supersedes the scan's earlier runs: their
@@ -1344,7 +1966,7 @@ class Store:
     def snapshot_hashes(self, scan_id: str, default_style: str) -> dict[str, str]:
         """One hash per dimension of what an approval covers, so a stale check can
         name what changed since the preview (eng run 2, Section 1 #9)."""
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return self._snapshot_hashes(conn, scan_id, default_style)[0]
 
     def _snapshot_hashes(self, conn, scan_id: str, default_style: str):
@@ -1372,13 +1994,13 @@ class Store:
             return self._snapshot_hashes(conn, scan_id, default_style)
 
     def type_decisions(self, scan_id: str) -> list[dict]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(type_decisions)
                                 .where(type_decisions.c.scan_id == scan_id)).all()
         return [dict(r._mapping) for r in rows]
 
     def occurrence_scan_id(self, occurrence_id: str) -> str | None:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             return conn.execute(
                 sa.select(scan_files.c.scan_id)
                 .join(occurrences, occurrences.c.scan_file_id == scan_files.c.id)
@@ -1399,7 +2021,7 @@ class Store:
         approval_id, run_id, now = str(uuid.uuid4()), str(uuid.uuid4()), self.clock()
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_state,
-                                          scans.c.current_run_id)
+                                          scans.c.current_run_id, scans.c.config)
                                 .where(scans.c.id == scan_id).with_for_update()).first()
             if scan is None:
                 raise StoreError("scan_not_found")
@@ -1418,7 +2040,8 @@ class Store:
             rows = [dict(approval_id=approval_id, occurrence_id=r["occurrence_id"],
                          decision=r["decision"],
                          style=None if r["decision"] == "keep" else (r["style"] or default_style),
-                         reason=r["reason"], provenance=r["provenance"])
+                         reason=r["reason"], provenance=r["provenance"],
+                         label_number=r["label_number"])
                     for r in resolved]
 
             old_runs = sa.select(redaction_runs.c.id).where(
@@ -1436,6 +2059,8 @@ class Store:
             conn.execute(approvals.insert().values(
                 id=approval_id, scan_id=scan_id, run_id=scan.current_run_id,
                 approved_by=approved_by, created_ms=now, removal_inventory=removal_inventory,
+                # Covered by the "config" hash: the options cannot differ from the preview's.
+                style_options=scan.config.get("style_options"),
                 **{f"{name}_hash": hashes[name]
                    for name in ("occurrences", "config", "style", "sources")}))
             if rows:
@@ -1494,8 +2119,9 @@ class Store:
             raise LeaseLost()
 
     def redaction_plan(self, run_id: str) -> list[dict]:
-        """Each file of the run with its source details and approved items."""
-        with self.engine.connect() as conn:
+        """Each file of the run with its source details and approved items; each
+        item carries the approval's style options."""
+        with self._read() as conn:
             run = conn.execute(sa.select(redaction_runs).where(redaction_runs.c.id == run_id)
                                ).first()
             files = conn.execute(
@@ -1505,14 +2131,18 @@ class Store:
                 .order_by(scan_files.c.ordinal)).all()
             items = conn.execute(
                 sa.select(approval_items.c.decision, approval_items.c.style,
+                          approval_items.c.label_number,
                           approval_items.c.occurrence_id, occurrences.c.scan_file_id,
                           occurrences.c.locus, occurrences.c.locus_start,
                           occurrences.c.locus_end, occurrences.c.entity)
                 .join(occurrences, occurrences.c.id == approval_items.c.occurrence_id)
                 .where(approval_items.c.approval_id == run.approval_id)).all()
+            options = conn.execute(sa.select(approvals.c.style_options)
+                                   .where(approvals.c.id == run.approval_id)).scalar_one()
         by_file: dict[str, list[dict]] = {}
         for item in items:
-            by_file.setdefault(item.scan_file_id, []).append(dict(item._mapping))
+            by_file.setdefault(item.scan_file_id, []).append(
+                {**dict(item._mapping), "options": options})
         return [{**dict(f._mapping), "items": by_file.get(f.id, [])} for f in files]
 
     def redaction_heartbeat(self, run_id: str, generation: int) -> None:
@@ -1544,9 +2174,9 @@ class Store:
 
     def current_run(self, scan_id: str) -> dict | None:
         """The scan's newest redaction run that isn't superseded, with its
-        approval (who, when), approved item decisions by occurrence id, and
-        per-file status. Used by Scan Results; None before any approval."""
-        with self.engine.connect() as conn:
+        approval (who, when) and per-file status. None before any approval.
+        Scan Results counts the approved items in SQL (outcome_counts)."""
+        with self._read() as conn:
             run = conn.execute(
                 sa.select(redaction_runs, approvals.c.approved_by,
                           approvals.c.created_ms.label("approved_ms"))
@@ -1556,17 +2186,33 @@ class Store:
                 .order_by(redaction_runs.c.created_ms.desc())).first()
             if run is None:
                 return None
-            items = {r.occurrence_id: r.decision for r in conn.execute(
-                sa.select(approval_items.c.occurrence_id, approval_items.c.decision)
-                .where(approval_items.c.approval_id == run.approval_id)).all()}
             files = {r.scan_file_id: dict(r._mapping) for r in conn.execute(
                 sa.select(redaction_files).where(redaction_files.c.run_id == run.id)).all()}
-        return {**dict(run._mapping), "items": items, "files": files}
+        return {**dict(run._mapping), "files": files}
+
+    def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple]:
+        """Current findings grouped by (file, entity, approved decision and
+        style), where the decision is the given approval's item for that finding
+        or None when the approval doesn't cover it:
+        (scan_file_id, entity, decision, style, count)."""
+        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
+            approval_items.c.approval_id == approval_id)
+        with self._read() as conn:
+            return [tuple(r) for r in conn.execute(
+                sa.select(occurrences.c.scan_file_id, occurrences.c.entity,
+                          approval_items.c.decision, approval_items.c.style,
+                          sa.func.count())
+                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                .outerjoin(approval_items, item)
+                .where(scan_files.c.scan_id == scan_id)
+                .where(occurrences.c.run_id == scan_files.c.run_id)
+                .group_by(occurrences.c.scan_file_id, occurrences.c.entity,
+                          approval_items.c.decision, approval_items.c.style)).all()]
 
     def latest_redaction(self, scan_id: str) -> dict | None:
         """The scan's latest completed run, its approval, and per-file results
-        (eng D26: downloads come from this run only)."""
-        with self.engine.connect() as conn:
+        (ui eng D26: downloads come from this run only)."""
+        with self._read() as conn:
             run = conn.execute(
                 sa.select(redaction_runs, approvals.c.approved_by,
                           approvals.c.created_ms.label("approved_ms"))
@@ -1584,7 +2230,7 @@ class Store:
         return {**dict(run._mapping), "files": [dict(f._mapping) for f in files]}
 
 
-    # --- deleting files: on request (eng D23) and at expiry (eng D6) ----------------
+    # --- deleting files: on request (ui eng D23) and at expiry (ui eng D6) ----------------
     #
     # Only an idle scan's files can be deleted: draft, paused, stopped, completed
     # or failed, with no redaction queued or running. Deleting takes the scan's
@@ -1595,7 +2241,7 @@ class Store:
     IDLE_STATES = ("draft", "paused", "stopped", "completed", "failed")
 
     def begin_delete(self, scan_id: str, stale_after_ms: int) -> Lease:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             scan = conn.execute(sa.select(scans.c.source_id, scans.c.files_state)
                                 .where(scans.c.id == scan_id)).first()
         if scan is None:
@@ -1609,6 +2255,11 @@ class Store:
         try:
             with self.engine.begin() as conn:
                 self._fence(conn, lease)
+                # Lock the scan row first, as record_approval does: otherwise (on
+                # Postgres) an approval can commit between the check below and the
+                # update, and its redaction writes an output after the files go.
+                conn.execute(sa.select(scans.c.id).where(scans.c.id == scan_id)
+                             .with_for_update()).first()
                 busy = conn.execute(sa.select(redaction_runs.c.id)
                                     .where(redaction_runs.c.scan_id == scan_id)
                                     .where(redaction_runs.c.state.in_(("queued", "running")))
@@ -1649,13 +2300,26 @@ class Store:
             conn.execute(redaction_files.update()
                          .where(redaction_files.c.scan_file_id.in_(file_ids))
                          .values(output_key=None))
+            # Upload names are masked by pattern rules only (a person's name can
+            # remain): none survives deletion (decided 2026-11-14). "File N.<ext>"
+            # by upload order, in the rows and in the Results snapshot.
+            renamed = {row.id: f"File {n}{row.extension}" for n, row in enumerate(conn.execute(
+                sa.select(scan_files.c.id, scan_files.c.extension)
+                .where(scan_files.c.scan_id == scan_id).order_by(scan_files.c.ordinal)), start=1)}
+            for file_id, name in renamed.items():
+                conn.execute(scan_files.update().where(scan_files.c.id == file_id)
+                             .values(display_name=name))
+            if snapshot:
+                snapshot = {**snapshot, "files": [
+                    {**f, "name": renamed.get(f.get("file_id"), f.get("name"))}
+                    for f in snapshot.get("files", [])]}
             conn.execute(scans.update().where(scans.c.id == scan_id)
                          .values(files_state="deleted", files_deleted_ms=self.clock(),
                                  **({"results_snapshot": snapshot} if snapshot else {})))
         self.finish_run(lease, "completed", {})
 
     def expired_scans(self) -> list[dict]:
-        with self.engine.connect() as conn:
+        with self._read() as conn:
             rows = conn.execute(sa.select(scans).where(scans.c.expires_ms <= self.clock())
                                 .where(scans.c.files_state != "deleted")).all()
         return [dict(r._mapping) for r in rows]

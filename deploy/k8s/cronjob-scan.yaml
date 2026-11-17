@@ -1,0 +1,84 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: privacy-scan
+  namespace: privacy-classifier
+spec:
+  schedule: "0 1 * * *"
+  concurrencyPolicy: Forbid          # the store's lease also refuses a second run
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      # No retries: exit 4 (alerts pending) and 5 (partial/failed) are results to
+      # look at, and pending alerts are delivered by the next scheduled run.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: privacy-scan
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: scan
+              image: privacy-classifier:0.2.0
+              imagePullPolicy: IfNotPresent
+              args: [run, --job, /jobs/job.yaml]
+              env:
+                - name: PII_STORE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: privacy-scan
+                      key: store-url
+                - name: PII_HMAC_KEYRING
+                  value: /run/secrets/privacy-scan/keyring.json
+                # Rules-only mode is an explicit choice: set this to "none" and
+                # remove the model volume.
+                - name: PII_NER_PROVIDER
+                  value: openai_privacy_filter
+                - name: PII_MODEL_PATH
+                  value: /models
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: [ALL]
+              # Starting points, not measured: size them from a real run.
+              resources:
+                requests: {cpu: "1", memory: 2Gi}
+                limits: {memory: 6Gi}
+              volumeMounts:
+                - {name: source, mountPath: /source, readOnly: true}
+                - {name: model, mountPath: /models, readOnly: true}
+                - {name: job, mountPath: /jobs, readOnly: true}
+                - {name: secrets, mountPath: /run/secrets/privacy-scan, readOnly: true}
+                - {name: tmp, mountPath: /tmp}
+          volumes:
+            - name: source
+              persistentVolumeClaim:
+                claimName: privacy-scan-source   # the share to scan (you provide it)
+                readOnly: true
+            - name: model
+              persistentVolumeClaim:
+                claimName: privacy-scan-model    # the provisioned model (you provide it)
+                readOnly: true
+            - name: job
+              configMap:
+                name: privacy-scan-job
+            - name: secrets
+              secret:
+                secretName: privacy-scan
+                defaultMode: 0440
+                items:
+                  - {key: keyring.json, path: keyring.json}
+                  - {key: webhook.url, path: webhook.url}
+            - name: tmp
+              emptyDir: {}

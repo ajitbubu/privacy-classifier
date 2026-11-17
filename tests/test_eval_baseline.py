@@ -1,4 +1,4 @@
-"""Detection quality gate on the synthetic corpus (Wave 0, T7 / gate G0).
+"""Detection quality gate on the synthetic corpus (Wave 0, gap T7 / gate G0).
 
 Fails if any entity's precision or recall drops below the recorded baseline,
 or if an entity disappears. Rebuild the corpus and re-record the baseline only

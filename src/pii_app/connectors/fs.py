@@ -18,8 +18,11 @@ class FsConnector:
     kind = "fs"
 
     def __init__(self, root: str, include: list[str] | None = None,
-                 exclude: list[str] | None = None):
+                 exclude: list[str] | None = None, record_patterns: list[str] | None = None):
         self.root = Path(root)
+        # Patterns of fixed-width record files, each decoded with the copybook at the
+        # same index of the job's `copybooks` (mainframe.py); listed whatever their type.
+        self.record_patterns = record_patterns or []
         self.include = include or ["**"]
         self.exclude = exclude or []
         self.stats = {"skipped_unsupported": 0, "skipped_symlink": 0, "skipped_unreadable_dir": 0}
@@ -62,23 +65,60 @@ class FsConnector:
                     continue
                 if not entry.is_file(follow_symlinks=False):
                     continue
-                relative = Path(entry.path).relative_to(root).as_posix()
-                if not self._selected(relative):
+                ref = self._ref(root, Path(entry.path))
+                if ref is not None:
+                    yield ref
+
+    def _ref(self, root: Path, path: Path) -> AssetRef | None:
+        """The asset for one regular file under root, or None when the job does
+        not select it or its type is not supported (counted)."""
+        relative = path.relative_to(root).as_posix()
+        if not self._selected(relative):
+            return None
+        layout = next((i for i, pattern in enumerate(self.record_patterns)
+                       if fnmatch.fnmatch(relative, pattern)
+                       or PurePosixPath(relative).match(pattern)), None)
+        if layout is None and path.suffix.lower() not in ALLOWED:
+            self.stats["skipped_unsupported"] += 1
+            return None
+        stat = path.stat(follow_symlinks=False)
+        return AssetRef(
+            locator=relative,
+            filename=path.name,
+            digest=f"{stat.st_size}:{stat.st_mtime_ns}",
+            metadata={
+                "size_bytes": stat.st_size,
+                "modified_ms": stat.st_mtime_ns // 1_000_000,
+                "suffix": path.suffix.lower(),
+                **({"copybook": layout} if layout is not None else {}),
+            },
+        )
+
+    def refs_for(self, relatives: list[str]) -> list[AssetRef]:
+        """Assets for these paths (relative to the root), under the rules of
+        list_assets: inside the root, no symlink anywhere on the way, a regular
+        file, selected by the job, a supported type. A path that no longer
+        exists is left out: the next full listing notices that it is gone."""
+        root = self._resolved_root()
+        refs = []
+        for relative in relatives:
+            path = root / relative
+            try:
+                inside = path.parent.resolve(strict=True)
+                if inside != root and root not in inside.parents:
                     continue
-                if Path(entry.name).suffix.lower() not in ALLOWED:
-                    self.stats["skipped_unsupported"] += 1
+                # resolve() followed any link in the folders above: refuse if it did.
+                if inside != path.parent or path.is_symlink():
+                    self.stats["skipped_symlink"] += 1
                     continue
-                stat = entry.stat(follow_symlinks=False)
-                yield AssetRef(
-                    locator=relative,
-                    filename=entry.name,
-                    digest=f"{stat.st_size}:{stat.st_mtime_ns}",
-                    metadata={
-                        "size_bytes": stat.st_size,
-                        "modified_ms": stat.st_mtime_ns // 1_000_000,
-                        "suffix": Path(entry.name).suffix.lower(),
-                    },
-                )
+                if not path.is_file():
+                    continue
+                ref = self._ref(root, path)
+            except OSError:
+                continue
+            if ref is not None:
+                refs.append(ref)
+        return refs
 
     def read(self, ref: AssetRef) -> bytes:
         root = self._resolved_root()

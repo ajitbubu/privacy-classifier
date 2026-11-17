@@ -314,3 +314,247 @@ def eml_parts(data: bytes):
         elif kind == "attachment":
             attachments.append(value)
     return header, bodies, attachments
+
+
+# --- Parquet, Avro, MSG (gap T19b) ---------------------------------------------------
+# Each needs an optional library; without it the file fails with
+# format_extra_missing, never as zero findings.
+
+
+def _cell(value) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return ""  # binary cells are not text; counted by the caller
+    if isinstance(value, (dict, list, tuple)):
+        return json.dumps(value, default=str, ensure_ascii=False)
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
+
+
+PARQUET_MAX_UNCOMPRESSED = 256 * 1024 * 1024  # footer's own figure, checked before decoding
+
+
+def parquet_rows(data: bytes):
+    """(rows for table_segments, binary cells skipped). Nested values become JSON text."""
+    try:
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+    except ImportError:
+        raise StructureError("format_extra_missing") from None
+    import io
+
+    from .extract import MAX_CHARS
+
+    try:
+        parquet = pq.ParquetFile(io.BytesIO(data))
+        meta = parquet.metadata
+        # Sizes come from the footer, before anything is decoded: a small file
+        # can describe millions of rows (dictionary and run-length encoding).
+        if meta.num_rows * max(meta.num_columns, 1) > MAX_NODES * 5:
+            raise StructureError("structured_node_limit")
+        uncompressed = sum(meta.row_group(i).total_byte_size for i in range(meta.num_row_groups))
+        if uncompressed > PARQUET_MAX_UNCOMPRESSED:
+            raise StructureError("extracted_text_limit")  # refused before decompressing
+        header = [str(name) for name in parquet.schema_arrow.names]
+        binary, chars, rows = 0, 0, [header]
+        for batch in parquet.iter_batches(batch_size=64):  # a bounded amount at a time
+            for record in batch.to_pylist():
+                row = []
+                for name in header:
+                    value = record.get(name)
+                    binary += isinstance(value, (bytes, bytearray))
+                    row.append(_cell(value))
+                    chars += len(row[-1])
+                if chars > MAX_CHARS * 2:
+                    raise StructureError("extracted_text_limit")
+                rows.append(row)
+    except (pa.ArrowException, OSError, ValueError):
+        raise StructureError("parquet_invalid") from None
+    return rows, binary
+
+
+AVRO_MAX_UNCOMPRESSED = PARQUET_MAX_UNCOMPRESSED
+_AVRO_SYNC = 16
+_AVRO_CODECS = ("null", "deflate", "bzip2", "xz")  # the standard library can bound these
+
+
+def _avro_long(data: bytes, at: int) -> tuple[int, int]:
+    """(value, next position) of an Avro zigzag varint."""
+    shift = value = 0
+    while True:
+        if at >= len(data) or shift > 63:
+            raise StructureError("avro_invalid")
+        byte = data[at]
+        at += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            return (value >> 1) ^ -(value & 1), at
+        shift += 7
+
+
+def _avro_bytes(data: bytes, at: int) -> tuple[bytes, int]:
+    size, at = _avro_long(data, at)
+    if size < 0 or at + size > len(data):
+        raise StructureError("avro_invalid")
+    return data[at:at + size], at + size
+
+
+def _inflated_size(codec: str, block: bytes, limit: int) -> int:
+    """Bytes a block decompresses to, counted in pieces and never held whole;
+    stops once past `limit`."""
+    import bz2
+    import lzma
+    import zlib
+
+    chunk = 1 << 20
+    if codec == "null":
+        return len(block)
+    total = 0
+    try:
+        if codec == "deflate":
+            inflater = zlib.decompressobj(-15)
+            pending = block
+            while True:
+                piece = inflater.decompress(pending, chunk)
+                pending = inflater.unconsumed_tail
+                total += len(piece)
+                if total > limit or (not piece and not pending):
+                    return total
+        inflater = bz2.BZ2Decompressor() if codec == "bzip2" else lzma.LZMADecompressor()
+        pending = block
+        while not inflater.eof:
+            total += len(inflater.decompress(pending, chunk))  # later calls drain its buffer
+            pending = b""
+            if total > limit or inflater.needs_input:
+                return total
+        return total
+    except (zlib.error, OSError, lzma.LZMAError, EOFError, ValueError):
+        raise StructureError("avro_invalid") from None
+
+
+def _avro_preflight(data: bytes) -> None:
+    """Refuse an Avro file before fastavro reads it, when its blocks would
+    decompress to more than AVRO_MAX_UNCOMPRESSED: fastavro inflates a whole
+    block before yielding its first record, so a small file with one huge block
+    would otherwise be held in memory (scheduled runs extract in-process)."""
+    if not data.startswith(b"Obj\x01"):
+        raise StructureError("avro_invalid")
+    at, meta = 4, {}
+    while True:  # the header's metadata map
+        count, at = _avro_long(data, at)
+        if count == 0:
+            break
+        if count < 0:
+            count = -count
+            _byte_size, at = _avro_long(data, at)
+        for _ in range(count):
+            key, at = _avro_bytes(data, at)
+            value, at = _avro_bytes(data, at)
+            meta[key] = value
+    codec = meta.get(b"avro.codec", b"null").decode("ascii", "replace")
+    if codec not in _AVRO_CODECS:
+        raise StructureError("avro_codec_not_supported")
+    at += _AVRO_SYNC
+    total = 0
+    while at < len(data):
+        _records, at = _avro_long(data, at)
+        block, at = _avro_bytes(data, at)
+        at += _AVRO_SYNC
+        total += _inflated_size(codec, block, AVRO_MAX_UNCOMPRESSED - total)
+        if total > AVRO_MAX_UNCOMPRESSED:
+            raise StructureError("extracted_text_limit")  # refused before fastavro inflates it
+
+
+def avro_records(data: bytes):
+    """The records of an Avro object container file."""
+    try:
+        import fastavro
+    except ImportError:
+        raise StructureError("format_extra_missing") from None
+    import io
+
+    from .extract import MAX_CHARS
+
+    _avro_preflight(data)
+    records, chars = [], 0
+    try:
+        for record in fastavro.reader(io.BytesIO(data)):  # one record at a time
+            chars += len(json.dumps(record, default=str))
+            if len(records) >= MAX_NODES or chars > MAX_CHARS * 2:
+                raise StructureError("extracted_text_limit")
+            records.append(record)
+    except StructureError:
+        raise
+    except Exception:  # fastavro raises many types for a damaged file
+        raise StructureError("avro_invalid") from None
+    return records
+
+
+# Outlook .msg properties (MS-OXMSG): stream "__substg1.0_<id><type>".
+_MSG_HEADERS = (("From", "0C1F"), ("From", "0C1A"), ("To", "0E04"), ("Cc", "0E03"),
+                ("Bcc", "0E02"), ("Subject", "0037"))
+
+
+def _msg_text(ole, prefix: str, prop: str) -> str | None:
+    for kind, codec in (("001F", "utf-16-le"), ("001E", "cp1252")):
+        path = f"{prefix}__substg1.0_{prop}{kind}"
+        if ole.exists(path):
+            return ole.openstream(path).read().decode(codec, errors="replace").rstrip("\x00")
+    return None
+
+
+def msg_parts(data: bytes):
+    """Parse an Outlook .msg. Returns (header spec, body texts, attachments,
+    skip codes): like eml_parts, plus parts that exist but were not read (a
+    body only in compressed RTF). Embedded messages are not expanded."""
+    try:
+        import olefile
+    except ImportError:
+        raise StructureError("format_extra_missing") from None
+    if not olefile.isOleFile(data):
+        raise StructureError("msg_invalid")
+    try:
+        ole = olefile.OleFileIO(data)
+    except Exception:
+        raise StructureError("msg_invalid") from None
+    try:
+        builder = _Builder()
+        seen = set()
+        for name, prop in _MSG_HEADERS:
+            value = _msg_text(ole, "", prop)
+            if value and (name, value) not in seen:
+                seen.add((name, value))
+                builder.add(name, value, name, True)
+        for entry in sorted({e[0] for e in ole.listdir(streams=False, storages=True)
+                             if e[0].startswith("__recip_version1.0_")}):
+            for prop in ("39FE", "3003"):  # SMTP address, email address
+                value = _msg_text(ole, f"{entry}/", prop)
+                if value and ("Recipient", value) not in seen:
+                    seen.add(("Recipient", value))
+                    builder.add("Recipient", value, "Recipient", True)
+        header = builder.spec("msg/headers", "msg")
+
+        bodies, skipped = [], []
+        body = _msg_text(ole, "", "1000")
+        if body:
+            bodies.append(body)
+        elif ole.exists("__substg1.0_10130102"):  # HTML body, bytes
+            parser = _HtmlText()
+            parser.feed(ole.openstream("__substg1.0_10130102").read().decode("utf-8", "replace"))
+            bodies.append("".join(parser.parts))
+        elif ole.exists("__substg1.0_10090102"):
+            skipped.append("msg_rtf_body_not_scanned")  # compressed RTF only: not read
+
+        attachments = []
+        for entry in sorted({e[0] for e in ole.listdir(streams=False, storages=True)
+                             if e[0].startswith("__attach_version1.0_")}):
+            name = (_msg_text(ole, f"{entry}/", "3707") or _msg_text(ole, f"{entry}/", "3704")
+                    or "attachment")
+            path = f"{entry}/__substg1.0_37010102"
+            payload = ole.openstream(path).read() if ole.exists(path) else b""
+            attachments.append((name, payload))
+        return header, bodies, attachments, skipped
+    finally:
+        ole.close()

@@ -44,11 +44,38 @@ gliner2 = ["gliner2==2.1.0"]
 dev = [
   "pytest>=8,<10",
   "httpx>=0.28,<1",
-  "ruff>=0.11,<1"
+  "ruff>=0.11,<1",
+  "moto[s3]>=5,<6",
 ]
 postgres = [
     "psycopg[binary]>=3.2,<4",
 ]
+# Change watch for `privacy-scan serve` (jobs with `watch: true`)
+watch = ["watchdog>=4,<7"]
+s3 = [
+    "boto3>=1.34,<2",
+]
+sftp = [
+    "paramiko>=3.4,<6",
+]
+columnar = [
+    "fastavro>=1.9,<2",
+    "pyarrow>=17,<27",
+]
+msg = [
+    "olefile>=0.47,<1",
+]
+
+# The scanner runs on CPU. On Linux (the container image), take torch from the
+# CPU-only index: the default PyPI wheel brings the CUDA libraries with it and
+# made the image 9.85 GB. macOS and `pip install` are unaffected.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [project.scripts]
 privacy-scan = "pii_app.cli:main"

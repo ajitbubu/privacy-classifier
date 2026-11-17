@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AnnouncerProvider } from "./components/Announcer";
@@ -9,6 +10,7 @@ import { ScanProgress } from "./pages/ScanProgress";
 import { ScanResults } from "./pages/ScanResults";
 import { RunningScans } from "./pages/RunningScans";
 import { Upload } from "./pages/Upload";
+import { SessionGate } from "./session/SessionGate";
 import { AppShell } from "./shell/AppShell";
 
 /** Routes for the 7 designed screens, in the order a scan moves through them. */
@@ -22,9 +24,13 @@ export const ROUTES = {
   preview: "/scans/:id/preview",
 } as const;
 
+// Development builds only: the import is dropped from the production bundle.
+const DevComponents = import.meta.env.DEV ? lazy(() => import("./pages/DevComponents")) : null;
+
 export function App() {
   return (
     <AnnouncerProvider>
+      <SessionGate>
       <AppShell>
         <Routes>
           <Route path="/" element={<Navigate to={ROUTES.runningScans} replace />} />
@@ -35,9 +41,14 @@ export function App() {
           <Route path={ROUTES.progress} element={<ScanProgress />} />
           <Route path={ROUTES.results} element={<ScanResults />} />
           <Route path={ROUTES.preview} element={<RedactionPreview />} />
+          {DevComponents && (
+            <Route path="/dev/components"
+                   element={<Suspense fallback={<p className="muted" aria-busy="true">Loading…</p>}><DevComponents /></Suspense>} />
+          )}
           <Route path="*" element={<Placeholder title="Page not found" />} />
         </Routes>
       </AppShell>
+      </SessionGate>
     </AnnouncerProvider>
   );
 }

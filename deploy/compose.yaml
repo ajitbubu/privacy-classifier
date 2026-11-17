@@ -1,0 +1,60 @@
+# The scheduled scanner on one server, with a SQLite store (plan T16).
+#
+#   cd deploy
+#   PII_SOURCE_DIR=/mnt/share PII_NER_PROVIDER=none docker compose up -d
+#
+# See README.md in this folder for the secrets, the job file and the model.
+# The API, the upload worker and the web UI are not part of this file.
+name: privacy-classifier
+
+x-scanner: &scanner
+  image: ${PII_IMAGE:-privacy-classifier:latest}
+  user: "10001:10001"
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    PII_STORE_URL: sqlite:////var/lib/pii/store.db
+    PII_HMAC_KEYRING: /run/secrets/hmac_keyring
+    # Rules-only mode is an explicit choice (none); there is no default here.
+    PII_NER_PROVIDER: ${PII_NER_PROVIDER:?set PII_NER_PROVIDER (openai_privacy_filter, gliner2 or none)}
+    PII_MODEL_PATH: /models
+    PII_OCR: ${PII_OCR:-on}
+  volumes:
+    - store:/var/lib/pii
+    - ${PII_SOURCE_DIR:?set PII_SOURCE_DIR to the folder or mounted share to scan}:/source:ro
+    - ${PII_MODEL_DIR:-./no-model}:/models:ro
+    - ${PII_JOBS_DIR:-./jobs}:/jobs:ro
+  secrets: [hmac_keyring, webhook_url]
+  # No route out: the scanner reaches only containers attached to this network
+  # (attach your webhook receiver or a forwarding proxy to it).
+  networks: [sinks]
+
+services:
+  migrate:
+    <<: *scanner
+    command: [migrate]
+    restart: "no"
+
+  scan:
+    <<: *scanner
+    command: [serve, --job, /jobs/job.yaml]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 10m   # SIGTERM lets the current run finish
+
+networks:
+  sinks:
+    internal: true
+
+volumes:
+  store: {}
+
+secrets:
+  hmac_keyring:
+    file: ${PII_SECRETS_DIR:-./secrets}/keyring.json
+  webhook_url:
+    file: ${PII_SECRETS_DIR:-./secrets}/webhook.url

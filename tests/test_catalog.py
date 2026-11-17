@@ -10,6 +10,7 @@ def test_catalog_covers_every_policy_entity_and_nothing_else():
     assert set(catalog.DATA_TYPES) == set(ENTITY_TRAITS)
 
 
+# PRD C6
 def test_every_data_type_has_a_known_category_and_a_masked_example():
     categories = {cid for cid, _ in catalog.CATEGORIES}
     for entity, (category, name, description, example) in catalog.DATA_TYPES.items():
@@ -70,13 +71,15 @@ def test_catalog_endpoint_returns_the_catalog(monkeypatch):
     assert body["notice"]
 
 
+# PRD U2
 def test_limits_state_only_real_capabilities(monkeypatch):
     with _client(monkeypatch) as client:
         body = client.get("/v1/limits", headers={"X-API-Key": KEY}).json()
     assert body["max_file_bytes"] == MAX_BYTES
     assert body["accepted_extensions"] == sorted(ALLOWED)
-    # Only types with a registered writer are advertised as redactable (T5).
-    assert body["redactable_extensions"] == [".csv", ".docx", ".eml", ".json", ".log", ".txt",
+    # Only types with a registered writer are advertised as redactable (ui T5).
+    assert body["redactable_extensions"] == [".csv", ".docx", ".eml", ".jpeg", ".jpg", ".json",
+                                              ".log", ".pdf", ".png", ".tif", ".tiff", ".txt",
                                               ".xlsx", ".xml"]
     assert set(body["redactable_extensions"]) <= set(body["accepted_extensions"])
     # Upload scans: batch-read types up to 2 GB, 20 GB per upload, redaction to 10 MB.

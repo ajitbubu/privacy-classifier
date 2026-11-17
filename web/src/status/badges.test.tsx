@@ -8,7 +8,7 @@ const DS_VARIANTS = ["accent", "default", "destructive", "ghost", "info", "link"
                      "secondary", "success", "warning"];
 
 // Every state the backend can report (store.py / api.py). Adding one there
-// without a badge here fails this test (ET6 badge-map drift test).
+// without a badge here fails this test (ui ET6 badge-map drift test).
 const BACKEND_SCAN_STATES: ScanState[] = ["draft", "queued", "running", "pausing", "paused",
                                           "completed", "stopped", "failed"];
 const BACKEND_COVERAGE: Coverage[] = ["scanned", "partial", "failed", "not_scanned"];
@@ -27,8 +27,15 @@ describe("state → badge map", () => {
     }
   });
 
-  it("never shows coverage in the success colour (design 2A)", () => {
+  it("never shows coverage in the success colour (ui design 2A)", () => {
     expect(Object.values(COVERAGE).map((s) => s.variant)).not.toContain("success");
+  });
+
+  // Regression: a scan with zero findings still showed a green "Completed" badge
+  // above the neutral zero-findings card (CLAUDE.md: zero findings never imply
+  // safe). Found by /review on 2026-11-14 (PR #1).
+  it("never shows a scan state in the success colour", () => {
+    expect(Object.values(SCAN_STATES).map((s) => s.variant)).not.toContain("success");
   });
 
   it("renders the label as text with a decorative icon", () => {

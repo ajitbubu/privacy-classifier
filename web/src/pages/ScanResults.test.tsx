@@ -42,12 +42,16 @@ function show(r: Results, scan: Scan = SCAN, onChanged = vi.fn()) {
 }
 
 describe("Scan Results", () => {
+  // PRD R1, R3
   it("before approval: everything awaits, nothing is called redacted", () => {
     show(results());
     expect(screen.getByText(/3 detected/).closest("p")!.textContent).toBe(
       "3 detected = 0 redacted + 0 not redacted + 3 awaiting review.");
     expect(screen.getAllByRole("link", { name: /Review and Approve|Preview and Approve/ }).length).toBeGreaterThan(0);
     expect(screen.queryByRole("link", { name: /Download Redacted Files/ })).toBeNull();
+    expect(screen.getByRole("link", { name: "Download Report" }).getAttribute("href"))
+      .toBe("/api/v1/upload-scans/s1/report");
+    expect(screen.queryByRole("heading", { name: "What Was Redacted" })).toBeNull();
     expect(screen.getByRole("group", { name: "File retention" }).textContent).toContain("Files are kept until");
     expect(screen.getAllByText("Awaiting approval")).toHaveLength(2);
   });
@@ -75,10 +79,14 @@ describe("Scan Results", () => {
     expect(within(zero).getByRole("button", { name: "Scan Again with Strict Off" })).toBeTruthy();
   });
 
+  // PRD R5, X10
   it("after the run: labels the approval, unlocks downloads, and adds up the reasons", () => {
     const r = results({
       totals: counts(3, 2, 1), by_type: [{ entity: "EMAIL", ...counts(2, 2) }, { entity: "PHONE", ...counts(1, 0, 1) }],
       not_redacted_reasons: [{ reason: "kept_by_reviewer", count: 1 }],
+      redaction_log: [
+        { file_id: "a", entity: "EMAIL", result: "redacted", style: "label", reason: null, count: 2 },
+        { file_id: "b", entity: "PHONE", result: "not_redacted", style: null, reason: "kept_by_reviewer", count: 1 }],
       run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0 + 300_000,
              finished_ms: t0 + 400_000, files_done: 2, files_total: 2 } });
     r.files = r.files.map((f) => ({ ...f, outcome: "verified", downloadable: true, awaiting: 0 }));
@@ -89,7 +97,10 @@ describe("Scan Results", () => {
     expect(screen.getByRole("link", { name: /Download Redacted Files/ }).getAttribute("href"))
       .toBe("/api/v1/upload-scans/s1/redactions/archive");
     expect(screen.getByRole("link", { name: "Download redacted a.txt" })).toBeTruthy();
-    expect(screen.getByText("Kept by reviewer")).toBeTruthy();
+    expect(screen.getAllByText("Kept by reviewer").length).toBeGreaterThan(0);
+    const log = screen.getByRole("heading", { name: "What Was Redacted" }).closest("section")!;
+    expect(within(log).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
+      "a.txtEmail address2Redacted · Label", "b.txtPhone number1Not redacted: Kept by reviewer"]);
     expect(screen.getByText("1 = 1 occurrences not redacted.")).toBeTruthy();
   });
 

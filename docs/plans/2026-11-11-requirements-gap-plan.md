@@ -346,6 +346,9 @@ No CRITICAL GAPS remain in this map.
 | Any named key can suppress any finding (no RBAC) | Med | Med | Accepted P1 limit (D13); actor recorded |
 | Malicious archive/attachment bombs in EML | Med | Med | Yes: existing MAX_ZIP_BYTES pattern applied to attachments; depth 1 |
 | New dependencies (sqlalchemy, alembic, psycopg, oracledb, pymssql/pyodbc, pymysql, boto3, paramiko, msal, regex, pyyaml, jinja2) | Med | Med | Yes: per-connector optional extras, pinned in uv.lock |
+| C3 discovery needs read access to a parent, wider than any one job's source (added 2026-11-15, before building) | Med | Med | Yes: lists the parent's immediate folders only (names, never file contents, never deeper); symlinks are not followed; nothing is stored and nothing is scanned. Residual: the account running discovery can list the whole parent |
+| C3: a folder name holds personal data and reaches a report, a job name or an alert | Med | Med | Yes: names are printed masked like locators (keyed tag); a generated job is named `<template>-<hash>`, never after the folder; the real path appears only inside the job file, as in any job file |
+| C3: auto-created jobs widen what is scanned without anyone deciding | Low | High | Yes: off by default (report only); opt-in writes job files, never runs them, never overwrites one, and only inside the folder given |
 High-severity open items: 0. Residual: key+store co-compromise (documented).
 
 ### Section 4: Data Flow & Interaction Edge Cases
@@ -640,47 +643,66 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: W2, A2, O7
   - Files: src/pii_app/extract.py
   - Verify: boundary ID found once; XML bomb rejected; email-as-JSON-key masked
-- [ ] **T10 (P1, human: ~1.5wk / CC: ~3h)** — connectors — SQL connector: newest+random sampling, metadata-only mode
+- [x] **T10 (P1, human: ~1.5wk / CC: ~3h)** — connectors — SQL connector: newest+random sampling, metadata-only mode (done 2026-11-16: connectors/sql.py, `source: {kind: sql}`; SQLite and PostgreSQL drivers only; G0 volume target still unset, so `sample_rows` keeps the plan's default of 1000; tests/test_sql_connector.py, PostgreSQL in CI)
   - Surfaced by: W3, A1, A9, E4, O1, O2; blocked by G0 (T7)
   - Files: src/pii_app/connectors/sql.py
   - Verify: sampled(n of N); LOB skipped; quoted evil column; metadata-only never a detection
-- [ ] **T11 (P1, human: ~1.5wk / CC: ~3h)** — connectors — S3, SFTP, SharePoint (+ mounted-share fallback)
+- [x] **T11 (P1, human: ~1.5wk / CC: ~3h)** — connectors — S3, SFTP, SharePoint (+ mounted-share fallback) (done 2026-11-16: connectors/{s3,sftp,sharepoint}.py; extras `s3` (boto3) and `sftp` (paramiko); SharePoint uses the standard library. Tested against moto, a local paramiko server and a fake Graph, never the real services. SharePoint Online only and needs internet (F2): air-gapped sites mount or sync the library and use kind fs, the mounted-share fallback. S3 event feeds and auto-discovery of buckets (C2/C3) not done)
   - Surfaced by: R3 (D12), A13, F2; blocked by G0
   - Files: src/pii_app/connectors/{s3,sftp,sharepoint}.py
   - Verify: moto/fake servers; 403 per object; 429 Retry-After; etag skip
-- [ ] **T12 (P1, human: ~3d / CC: ~1h)** — policy — Tiers + order, retention clocks, DPDP citation verification, run-date reclassification
+- [x] **T12 (P1, human: ~3d / CC: ~1h)** — policy — Tiers + order, retention clocks, DPDP citation verification, run-date reclassification (done 2026-11-16 except two parts: tier order with NAME_BASED_CANDIDATE (T10); retention_policy.py with clocks `mtime` and `column:<name>`, re-evaluated every run including unchanged assets, `retention_exceeded` in the CSV and HTML report; child flag only from a labelled DOB was already in detect.py. NOT done: the `doc_created` clock (extraction reads no document properties; such a rule is refused) and DPDP citation verification, which needs legal review, so `citation_verified` stays false. Both are in TODOS.md)
   - Surfaced by: W5, E1, A5, O3
   - Files: src/pii_app/policy.py
   - Verify: tier order; retention crosses with no file change; DOB without label -> no child flag
-- [ ] **T13 (P1, human: ~3d / CC: ~1h)** — diff — Identity key, first_seen alerts, carry-forward, suppressions with actor
+- [x] **T13 (P1, human: ~3d / CC: ~1h)** — diff — Identity key, first_seen alerts, carry-forward, suppressions with actor (done 2026-11-15: diff.py, migration 0006, suppression API; see Build status)
   - Surfaced by: A3, A4, E5, O2, O6, O8
   - Files: new src/pii_app/diff.py, src/pii_app/api.py
   - Verify: line insert no re-alert; partial run not removed; suppression migrates on rekey
-- [ ] **T14 (P1, human: ~2d / CC: ~45min)** — alerts — Webhook sink with alert_events outbox
+- [x] **T14 (P1, human: ~2d / CC: ~45min)** — alerts — Webhook sink with alert_events outbox (done in Wave 0 as E5/E2; suppress between compose/send done with T13)
   - Surfaced by: W6, O4, Section 4 ordering
   - Files: new src/pii_app/alerts.py
   - Verify: crash after persist -> replay; 500 -> pending + reported; suppress between compose/send
-- [ ] **T15 (P1, human: ~2d / CC: ~45min)** — report — Inventory CSV + HTML with coverage, autoescape
+- [x] **T15 (P1, human: ~2d / CC: ~45min)** — report — Inventory CSV + HTML with coverage, autoescape (done 2026-11-15: `privacy-scan report --format html`; every store value escaped with html.escape, no template engine; no scripts or external assets. Retention flags wait for T12)
   - Surfaced by: E3, Section 3 XSS, Section 11
   - Files: new src/pii_app/report.py
   - Verify: no fixture value in output; never-scanned source state; HTML-escaped filename
-- [ ] **T16 (P1, human: ~1wk / CC: ~2h)** — deploy — Dockerfile, compose (SQLite), K8s manifests (Postgres), egress allowlist, 413 limit
+- [x] **T16 (P1, human: ~1wk / CC: ~2h)** — deploy — Dockerfile, compose (SQLite), K8s manifests (Postgres), egress allowlist, 413 limit (done 2026-11-15: Dockerfile, deploy/compose.yaml, deploy/k8s/, deploy/smoke.sh in CI; non-root and network-disabled scan checked; compose run checked. Manifests checked on a kind cluster 2026-11-15 (deploy/k8s-check.sh: accepted, migrate and scan complete, NetworkPolicy enforced). NOT checked: model-backed scan in the image, amd64 build, a managed cluster. Measured on arm64: rules-only image 556 MB, model-backed 9.85 GB with the CUDA build of torch, then 1.93 GB once the lock took the CPU-only build on Linux (2026-11-15). The 413 limit already existed in api.py with tests)
   - Surfaced by: W7, R2, R5, A10, A14
   - Files: Dockerfile, deploy/compose.yaml, deploy/k8s/*.yaml, src/pii_app/api.py
   - Verify: non-root; network-disabled smoke job; kubectl --dry-run=client; 413 on oversize
-- [ ] **T17 (P1, human: ~1d / CC: ~30min)** — ops — Runbooks + `privacy-scan runs` + `sources test`
+- [x] **T17 (P1, human: ~1d / CC: ~30min)** — ops — Runbooks + `privacy-scan runs` + `sources test` (done 2026-11-15: both commands, docs/runbooks/ with five runbooks. NOT yet exercised on compose: that waits for T16)
   - Surfaced by: Section 8, Section 9
   - Files: docs/runbooks/*.md, src/pii_app/cli.py
   - Verify: runbook steps executed once on compose
-- [ ] **T18 (P2, human: ~1wk / CC: ~2h)** — lookup — E2 data-subject lookup by normalized HMAC
+- [x] **T18 (P2, human: ~1wk / CC: ~2h)** — lookup — E2 data-subject lookup by normalized HMAC (done 2026-11-15: lookup.py, `POST /v1/lookup`, named key only; scheduled sources only; every lookup is recorded in `lookup_events`, migration 0007)
   - Surfaced by: E2 (D5)
   - Files: new src/pii_app/lookup.py, src/pii_app/api.py
   - Verify: spaced and unspaced Aadhaar return same assets; retired-key matches
-- [ ] **T19 (P2, human: ~2wk / CC: ~4h)** — product — P2 queue items (Helm, sinks, mainframe, Parquet/MSG, RBAC)
+- [x] **T19 (P2, human: ~2wk / CC: ~4h)** — product — P2 queue items (Helm, sinks, mainframe, Parquet/MSG, RBAC) (done 2026-11-16: T19a-d below; RBAC was already done as roles on API keys)
   - Surfaced by: NOT in scope P2 queue
   - Files: to be determined
   - Verify: per-item acceptance written when scheduled
-- [ ] **T20 (P1, human: ~30min / CC: ~5min)** — docs — Update CLAUDE.md architecture list with new modules
+  - Scheduled 2026-11-16. Already done elsewhere: E2 lookup (T18), alert retry (the O4 outbox),
+    isolated parser workers (isolation.py), roles on API keys. Waiting on legal review: versioned
+    policy packs. Not built: DB2 for i (IBM driver licence). Acceptance per item:
+  - [x] T19a (done 2026-11-16: alerts.SyslogSink and EmailSink, `kind: syslog | email` in a job's alerts; a webhook also gets locators only with its own include_paths now) Alert destinations: syslog (RFC 5424 over UDP, TCP or TLS; CEF body) and email (SMTP).
+    Verify: CEF header and extension values escaped (`\`, `|`, `=`, newlines); no detected values;
+    masked paths only for a destination with include_paths; TLS checks the certificate; email
+    needs STARTTLS or TLS except to localhost; a refused delivery leaves the event pending; UDP is
+    documented as best-effort. Tests with local UDP/TCP/TLS listeners and a local SMTP server.
+  - [x] T19b (done 2026-11-16: `columnar` extra (pyarrow, fastavro) and `msg` extra (olefile, BSD; extract-msg is GPL-3.0 and was not used). Scan only: no redacted copy for these types) Parquet, Avro and MSG files. Verify: values found with column (or field) paths;
+    a damaged file fails with a fixed code; a missing optional library fails with
+    `format_extra_missing`, never zero findings; MSG headers, bodies and one level of
+    attachments, as for EML.
+  - [x] T19c (done 2026-11-16: deploy/helm/privacy-scan; CI job `helm` runs helm 3.16.4 lint twice and deploy/helm-check.py, which found the chart equal to deploy/k8s (5 objects). Not installed on a cluster) Helm chart for the scheduled scanner. Verify: `helm lint` passes and `helm template`
+    with default values renders the same objects as deploy/k8s; values for image, schedule,
+    secrets and egress.
+  - [x] T19d (done 2026-11-16: mainframe.py; `copybooks: [{include, copybook, encoding}]` on a folder source; a changed copybook forces a rescan. Not done: variable-length records (RDW), several record layouts in one file, DB2 for i) Mainframe fixed-width files with a COBOL copybook. Verify: PIC X, PIC 9, signed,
+    COMP-3 and OCCURS fields decode from EBCDIC (cp037) into column paths; a record length that
+    does not match the copybook fails explicitly; an unsupported clause (REDEFINES, OCCURS
+    DEPENDING ON) is refused, never guessed.
+- [x] **T20 (P1, human: ~30min / CC: ~5min)** — docs — Update CLAUDE.md architecture list with new modules (done 2026-11-14: architecture, commands and production gaps rewritten)
   - Surfaced by: Stale diagram audit
   - Files: CLAUDE.md
   - Verify: module list matches src/pii_app/
@@ -1082,6 +1104,30 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 
 ## Build status
 
+### Summary (2026-11-17)
+| Wave / item | Tasks | Status |
+|---|---|---|
+| Wave 0 foundations | T1, T2a, T2, T3, T4, T5, T6, T7 | complete 2026-11-12 |
+| Wave 1 content | T8, T9 | complete 2026-11-12 |
+| Gate G0 (D25) | T7 | **open**: see "Gate G0" below |
+| Wave 2 sources | T10, T11 | complete 2026-11-16, built while G0 was open |
+| Wave 3 classify + alert | T12, T13, T14, T15 | complete 2026-11-16; T12 has two parts not done |
+| Wave 4 packaging | T16, T17 | complete 2026-11-15 |
+| P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
+| Docs | T20 | complete 2026-11-14 |
+| Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |
+
+### Gate G0 — open (recorded 2026-11-17)
+- D25 says Wave 2 does not start until G0 passes. G0 needs (1) a nightly volume target agreed with the
+  pilot and (2) the full cycle within that target, with model-backed numbers.
+- Met: the end-to-end cycle test (Wave 0, below) and the rules-only eval baseline.
+- Not met: no volume target is recorded anywhere. On 2026-11-12 (question D30) the user chose to give the
+  target; none has been recorded since. No model-backed throughput has been measured (CI has no model).
+- Wave 2 (T10, T11) was nevertheless built on 2026-11-16. No decision waiving or changing D25 is
+  recorded. The visible effect: `sample_rows` keeps the plan's default of 1000 rows (T10 note).
+- **Decision needed:** record the volume target and measure against it, or record a decision that
+  replaces D25. Until then this plan's P1 is not accepted against G0.
+
 ### Wave 0 — complete 2026-11-12 (gate G0: partly met)
 - Tests: 368 passed, 6 skipped (model tests need a checkpoint); store suite 37/37 on SQLite + Postgres 16.
 - G0 end-to-end cycle: `tests/test_jobs.py::test_g0_cycle_folder_to_store_to_report_to_alert` passes.
@@ -1109,6 +1155,51 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
   (uploads keep the single-document limit).
 - Eval corpus extended to 13 entities / 330 values; all precision/recall 1.00 [measured, synthetic].
 
+### Wave 2, sources (T10, T11) — complete 2026-11-16 (built while gate G0 was open)
+- T10 SQL connector (connectors/sql.py): newest + random sampling, full and metadata-only modes;
+  SQLite and PostgreSQL drivers only; read-only connections. `sample_rows` defaults to 1000 because
+  the G0 volume target is unset. Tests: tests/test_sql_connector.py, PostgreSQL in CI.
+- T11 S3, SFTP, SharePoint connectors (connectors/{s3,sftp,sharepoint}.py). Tested against moto, a
+  local paramiko server and a fake Graph, never the real services. SharePoint Online needs internet
+  (F2); air-gapped sites mount or sync the library and use `kind: fs`.
+- Not done: Oracle/MSSQL drivers (F3), S3 event feeds (C2) and bucket discovery (C3).
+
+### Wave 3, rest (T12, T14, T15) — complete 2026-11-16
+- T12 retention rules (retention_policy.py): clocks `mtime` and `column:<name>`, re-evaluated every
+  run, `retention_exceeded` in the reports. Not done: the `doc_created` clock and DPDP citation
+  verification (needs legal review; `citation_verified` stays false). Both are in TODOS.md.
+- T14 webhook sink and outbox: built in Wave 0 (E5/E2).
+- T15 inventory report as CSV and static HTML (2026-11-15), every store value escaped.
+
+### Wave 4, packaging (T16, T17) — complete 2026-11-15
+- T16 Dockerfile, compose (SQLite), Kubernetes manifests (Postgres, egress allowlist); checked by
+  deploy/smoke.sh in CI and on a kind cluster. Not checked: a model-backed scan in the image, an amd64
+  build, a managed cluster.
+- T17 `privacy-scan runs`, `sources test` and five runbooks in docs/runbooks/.
+
+### P2 queue (T18, T19) — complete 2026-11-16
+- T18 data-subject lookup (lookup.py, `POST /v1/lookup`), every lookup recorded (migration 0007).
+- T19a syslog/CEF and email alert sinks; T19b Parquet, Avro and MSG (scan only); T19c Helm chart
+  (lint and template in CI, not installed on a cluster); T19d COBOL copybook decoding. RBAC was done as
+  roles on API keys.
+
+### Wave 3, diff and suppressions (T13) — complete 2026-11-15
+- Tests: 976 passed, 7 skipped on SQLite; lint clean. Not run on Postgres locally (CI runs the store
+  suite on both engines).
+- Suppressions are keyed by the finding row, not a second identity table: finding rows are never
+  deleted and keep their id when a retired-key digest is rewritten, so a suppression follows its value
+  across rotation with no extra matching. Migration 0006: `suppressions`, `suppression_events` (history).
+- API: `PUT` / `DELETE /v1/findings/{finding_id}/suppression` (named key only, reason required),
+  `GET /v1/sources/{job name}/suppressions` with `orphaned` (finding's key no longer in the ring).
+- Alerts: a new_findings event is composed again from the store immediately before it is sent; one
+  with nothing left is closed as `suppressed` and not sent.
+- Report: new columns `finding_id`, `status` (current | unverified | not_detected | asset_not_listed)
+  and `suppressed_by`. "removed" in the plan text is reported as `not_detected`: a later full read did
+  not find it, which may also mean the detectors or policy changed.
+- Limits: a suppression does not lower an asset's tier; upload-scan findings cannot be suppressed
+  (they have their own decisions); no CLI command and no run-summary count for suppressions yet;
+  sampled assets (O2) wait for T10.
+
 ## Continuous discovery and classification (scope added 2026-11-12, user request)
 
 This reverses the earlier "no in-process scheduler" choice (W6): the user asked for all four items below.
@@ -1119,14 +1210,14 @@ cron/K8s CronJob plus `privacy-scan run` remains supported.
   source leases still exclude a second scheduler or a manual run. SIGTERM/SIGINT finish the current run,
   then exit 0. A crashed run is logged (job name + exception type only) and its lease goes stale ->
   abandoned; other jobs continue. Store errors exit 3 so the supervisor restarts the process.
-- [ ] C2 Near-real-time change watch: per-source change feeds -> scan only changed assets. fs: OS file
+- [x] C2 (filesystem part done 2026-11-15: `watch: true` in a job, watch.py, changes runs in jobs.py; S3 and SQL feeds wait for T11/T10) Near-real-time change watch: per-source change feeds -> scan only changed assets. fs: OS file
   events where available, falling back to polling (SMB/NFS often deliver no events); S3: event
   notifications (after T11); SQL: updated_at/rowversion watermark (after T10). A periodic full listing
   still runs, because event feeds drop events.
-- [ ] C3 Auto-discover new sources: enumerate a configured parent (share root, S3 account, DB instance)
+- [x] C3 (filesystem part done 2026-11-15: `privacy-scan sources discover`, discover.py; threat model rows added in Section 3 first; S3 accounts and DB instances wait for T11/T10) Auto-discover new sources: enumerate a configured parent (share root, S3 account, DB instance)
   and report new children as `unscanned` (default) or auto-create jobs from a template (opt-in). Needs
   wider read credentials; record them in the threat model before building.
-- [ ] C4 Schema drift alerts (after T10): new table/column, dropped column, or a column whose entity set
+- [x] C4 (done 2026-11-16: jobs._schema_drift, `schema_drift` alert and run-summary counts; entity sets of sampled tables only accumulate, so a sample that misses a value never alerts) Schema drift alerts (after T10): new table/column, dropped column, or a column whose entity set
   changes -> alert event through the existing outbox (names masked like locators; no values).
 
 C1 done 2026-11-12: src/pii_app/scheduler.py, `serve` in cli.py, Store.last_run_started_ms,

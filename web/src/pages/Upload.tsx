@@ -1,5 +1,5 @@
 /**
- * Upload Files (Main.dc.html) with design 1B / DT5: limits and accepted types
+ * Upload Files (Main.dc.html) with ui design 1B / ui DT5: limits and accepted types
  * come from GET /v1/limits; every file row carries a capability badge; files
  * that can't be accepted are rejected before any byte is sent.
  *
@@ -8,6 +8,7 @@
  */
 import { ArrowRight, CircleAlert, CloudUpload, File as FileIcon, Folder, RotateCcw, X } from "lucide-react";
 import { type DragEvent, useEffect, useRef, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { useNavigate } from "react-router-dom";
 
 import { api, ApiError, uploadFile } from "../api/client";
@@ -32,7 +33,8 @@ const TYPE_NAMES: Record<string, string> = {
   ".xlsx": "Excel workbook", ".png": "Image (PNG)", ".jpg": "Image (JPEG)",
   ".jpeg": "Image (JPEG)", ".tif": "Image (TIFF)", ".tiff": "Image (TIFF)", ".json": "JSON",
   ".jsonl": "JSON lines", ".xml": "XML", ".yaml": "YAML", ".yml": "YAML", ".eml": "Email",
-  ".log": "Log file",
+  ".log": "Log file", ".parquet": "Parquet table", ".avro": "Avro records",
+  ".msg": "Outlook email",
 };
 // Errors that won't go away on retry: the file itself is the problem.
 const PERMANENT = new Set(["file_size_limit", "unsupported_file_type", "invalid_filename",
@@ -78,6 +80,7 @@ export function Upload() {
   const [scanId, setScanId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const canRun = useCan()("reviewer");
   const scanPromise = useRef<Promise<string> | null>(null);
   const nextKey = useRef(1);
 
@@ -91,6 +94,7 @@ export function Upload() {
     return scanPromise.current;
   }
 
+  // PRD U4: per-file progress and retry
   async function send(item: Item) {
     update(item.key, { status: "uploading", pct: 0, code: undefined });
     try {
@@ -153,6 +157,7 @@ export function Upload() {
     navigate("/scans");
   }
 
+  // PRD U1: drop files or a folder, or pick them
   function onDrop(event: DragEvent) {
     event.preventDefault();
     if (event.dataTransfer.files.length) void addFiles(event.dataTransfer.files);
@@ -164,6 +169,17 @@ export function Upload() {
   const redactable = done.filter((i) => i.capability === "scan_and_redact").length;
   const canContinue = done.length > 0 && !inFlight && scanId !== null;
   const goNext = () => scanId && navigate(`/scans/${scanId}/configure`);
+
+  if (!canRun) {
+    return (
+      <>
+        <header className="page-header">
+          <div className="page-header-text"><h1 className="page-title">Upload Files</h1></div>
+        </header>
+        <RoleBanner need="reviewer" what="Uploading files and starting a scan" />
+      </>
+    );
+  }
 
   return (
     <>

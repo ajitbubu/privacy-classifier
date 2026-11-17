@@ -1,10 +1,11 @@
 /**
  * Scans (RunningScans.dc.html, RunningScansEmpty.dc.html): every scan, how far
  * it has got, and Pause / Resume / Stop. Counts come from finished files only,
- * so they never go down while a scan runs (design 3A).
+ * so they never go down while a scan runs (ui design 3A).
  */
 import { CirclePause, CirclePlay, Plus, Square } from "lucide-react";
 import { useMemo, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -20,6 +21,7 @@ import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
 
 type Tab = "active" | "completed" | "stopped" | "failed";
+// PRD V1: tabs by state
 const TABS: { id: Tab; label: string; states: ScanState[] }[] = [
   { id: "active", label: "Active", states: ["draft", "queued", "running", "pausing", "paused"] },
   { id: "completed", label: "Completed", states: ["completed"] },
@@ -66,6 +68,8 @@ export function RunningScans() {
   const announce = useAnnounce();
   const { data, error, refresh } = usePoll(api.listScans, 3000);
   const health = useHealth();
+  // PRD S8
+  const canRun = useCan()("reviewer");
   const [tab, setTab] = useState<Tab>("active");
   const [startedBy, setStartedBy] = useState<string | undefined>();
   const [period, setPeriod] = useState("7");
@@ -76,6 +80,7 @@ export function RunningScans() {
   const scans = data?.scans ?? [];
   const workerOk = health.data?.worker === "ok";
   const people = [...new Set(scans.map((s) => s.created_by))].sort();
+  // PRD V5: filters (user and date)
   const inPeriod = (s: Scan) => period === "all" ||
     now - s.created_ms <= Number(period) * 86_400_000;
   // A draft whose files were deleted (Cancel on Upload) is gone for the user.
@@ -88,6 +93,7 @@ export function RunningScans() {
     return filtered.filter((s) => states.includes(s.state));
   }, [filtered, tab]);
 
+  // PRD V3: controls on each row
   async function control(scan: Scan, action: "pause" | "resume" | "stop") {
     setActionError(null);
     try {
@@ -107,10 +113,16 @@ export function RunningScans() {
           <h1 className="page-title">Scans</h1>
           <p className="page-lede">See every scan, how far it has got, and pause or stop it.</p>
         </div>
-        <Button variant="default" size="xl" as={Link} to="/scans/new">
-          <Plus aria-hidden="true" />New Scan
-        </Button>
+        {canRun ? (
+          <Button variant="default" size="xl" as={Link} to="/scans/new">
+            <Plus aria-hidden="true" />New Scan
+          </Button>
+        ) : (
+          <Button variant="default" size="xl" disabled><Plus aria-hidden="true" />New Scan</Button>
+        )}
       </header>
+
+      <RoleBanner need="reviewer" what="Starting, pausing or stopping a scan" />
 
       <TabsList variant="line" className="tabs44" aria-label="Scan lists">
         {TABS.map((t) => (
@@ -124,6 +136,9 @@ export function RunningScans() {
         <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>
       )}
       {actionError && <p role="alert" className="inline-error">{actionError}</p>}
+      {data?.truncated && (
+        <p className="page-lede">Showing the newest 200 scans. Older scans aren't listed here.</p>
+      )}
 
       {rows.length === 0 && data ? (
         <section aria-label={`${TABS.find((t) => t.id === tab)!.label} scans`} className="card"
@@ -136,7 +151,7 @@ export function RunningScans() {
                 View Completed Scans
               </Button>
             )}
-            <Button variant="default" size="xl" as={Link} to="/scans/new">Start a New Scan</Button>
+            {canRun && <Button variant="default" size="xl" as={Link} to="/scans/new">Start a New Scan</Button>}
           </div>
         </section>
       ) : (
@@ -184,6 +199,7 @@ export function RunningScans() {
               )}
               {rows.map((scan) => {
                 const finished = scan.progress?.files_finished ?? 0;
+                // PRD V2: row contents
                 const pct = scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0;
                 const canStop = ["queued", "running", "pausing", "paused"].includes(scan.state);
                 const stopLabel = scan.state === "queued" ? "Cancel" : "Stop";
@@ -221,20 +237,20 @@ export function RunningScans() {
                            style={{ display: "flex", gap: 6 }}>
                         {scan.state === "running" && (
                           <Button variant="outline" className="h44" aria-label={`Pause ${scan.name}`}
-                                  onClick={() => control(scan, "pause")}>
+                                  disabled={!canRun} onClick={() => control(scan, "pause")}>
                             <CirclePause aria-hidden="true" />Pause
                           </Button>
                         )}
                         {scan.state === "paused" && (
                           <Button variant="default" className="h44" aria-label={`Resume ${scan.name}`}
-                                  onClick={() => control(scan, "resume")}>
+                                  disabled={!canRun} onClick={() => control(scan, "resume")}>
                             <CirclePlay aria-hidden="true" />Resume
                           </Button>
                         )}
                         {canStop && (
                           <Button variant="destructive" className="h44"
                                   aria-label={`${stopLabel} ${scan.name}`}
-                                  onClick={() => setStopping(scan)}>
+                                  disabled={!canRun} onClick={() => setStopping(scan)}>
                             <Square aria-hidden="true" />{stopLabel}
                           </Button>
                         )}
@@ -260,6 +276,7 @@ export function RunningScans() {
   );
 }
 
+// PRD S4: Stop asks for confirmation
 export function StopDialog({ scan, onClose, onConfirm, currentFile }: {
   scan: Scan | null; onClose: () => void; onConfirm: (scan: Scan) => void; currentFile?: string;
 }) {

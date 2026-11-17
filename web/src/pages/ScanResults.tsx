@@ -1,6 +1,6 @@
 /**
- * Scan Results (ScanResults.dc.html) with design 1A, 1C, 2A, 2D, 3D and eng
- * D24-D26:
+ * Scan Results (ScanResults.dc.html) with ui design 1A, 1C, 2A, 2D, 3D and
+ * ui eng D24-D26:
  *  - coverage row above the findings, "Completed with exceptions" when any
  *    file wasn't fully scanned; each file has a Coverage and an Outcome badge;
  *  - detected = redacted + not redacted + awaiting, for totals, categories,
@@ -13,6 +13,7 @@
  */
 import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -76,10 +77,12 @@ function OutcomeBar({ counts, label }: { counts: Counts; label: string }) {
   );
 }
 
+// PRD R1, R3, R4, R5, R6, R10, X10
 export function ResultsView({ scan, results, catalog, onChanged }: {
   scan: Scan; results: Results; catalog: Catalog | null; onChanged: () => void;
 }) {
   const announce = useAnnounce();
+  const can = useCan();
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { totals, coverage, run } = results;
@@ -94,6 +97,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const typeName = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.name ?? entity;
   const categoryOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.category ?? "pi";
   const scannedCount = coverage.scanned + coverage.partial;
+  const log = results.redaction_log ?? [];
 
   async function remove() {
     setConfirmDelete(false);
@@ -149,6 +153,11 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               Review and Approve
             </Button>
           )}
+          {scan.state !== "draft" && (
+            <Button variant="outline" size="xl" as="a" href={api.reportUrl(scan.id)} download>
+              <Download aria-hidden="true" />Download Report
+            </Button>
+          )}
         </div>
       </header>
 
@@ -163,9 +172,11 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
         </span>
         {filesPresent && (
           <span style={{ display: "inline-flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-            {(!IDLE.has(scan.state) || redacting) && <span className="muted" id="delete-hint">Pause or stop the scan first.</span>}
-            <Button variant="destructive" className="h44" disabled={!IDLE.has(scan.state) || redacting}
-                    aria-describedby={!IDLE.has(scan.state) || redacting ? "delete-hint" : undefined}
+            {!can("admin")
+              ? <span className="muted" id="delete-hint">Deleting a scan's files needs an administrator.</span>
+              : (!IDLE.has(scan.state) || redacting) && <span className="muted" id="delete-hint">Pause or stop the scan first.</span>}
+            <Button variant="destructive" className="h44" disabled={!can("admin") || !IDLE.has(scan.state) || redacting}
+                    aria-describedby={!can("admin") || !IDLE.has(scan.state) || redacting ? "delete-hint" : undefined}
                     onClick={() => setConfirmDelete(true)}>
               <Trash2 aria-hidden="true" />Delete Scan Files Now
             </Button>
@@ -225,7 +236,10 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
             </ul>
           )}
           {scan.config.mode === "strict" && filesPresent && (
-            <div><Button variant="outline" size="xl" onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button></div>
+            <div>
+              <RoleBanner need="reviewer" what="Scanning again" />
+              <Button variant="outline" size="xl" disabled={!can("reviewer")} onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button>
+            </div>
           )}
         </section>
       ) : (
@@ -336,6 +350,36 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           </TableBody>
         </Table>
       </section>
+
+      {log.length > 0 && (
+        <section aria-labelledby="log-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="section-head" style={{ padding: "0 20px" }}>
+            <h2 id="log-title" className="section-title">What Was Redacted</h2>
+            <p className="muted section-lede">Every decided finding, by file and data type, from the latest approval.</p>
+          </div>
+          <Table aria-labelledby="log-title">
+            <TableHeader><TableRow>
+              <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Data Type</TableHead>
+              <TableHead style={{ textAlign: "right" }}>Occurrences</TableHead>
+              <TableHead style={{ paddingRight: 20 }}>Result</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {log.map((entry) => (
+                <TableRow key={`${entry.file_id}|${entry.entity}|${entry.result}|${entry.style ?? entry.reason}`}>
+                  <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>
+                    {files.find((f) => f.file_id === entry.file_id)?.name ?? "—"}</TableCell>
+                  <TableCell>{typeName(entry.entity)}</TableCell>
+                  <TableCell className="num" style={{ textAlign: "right" }}>{entry.count}</TableCell>
+                  <TableCell style={{ whiteSpace: "normal", paddingRight: 20 }}>
+                    {entry.result === "redacted"
+                      ? `Redacted${entry.style ? ` · ${STYLE_NAMES[entry.style]}` : ""}`
+                      : `Not redacted: ${reasonCopy(entry.reason ?? "not_redacted").text}`}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </section>
+      )}
 
       {results.not_redacted_reasons.length > 0 && (
         <section aria-labelledby="not-title" className="card section-pad">
