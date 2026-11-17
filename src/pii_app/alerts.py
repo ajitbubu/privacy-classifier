@@ -1,8 +1,10 @@
 """Alert delivery from the store's outbox.
 
-Delivery is at-least-once: an event is acked only after every sink accepted it,
-and a crash after sending but before the ack resends it. Receivers de-duplicate
-on event_id. Payloads carry counts and ids, never detected values. Webhook URLs
+Delivery is at-least-once per destination: each destination that accepts an
+event is recorded (alert_events.delivered_to), a retry sends only to the ones
+that have not, and the event is acked once all have. A crash after sending but
+before that record resends it to that destination. Receivers de-duplicate on
+event_id. Payloads carry counts and ids, never detected values. Webhook URLs
 can hold tokens, so they are never logged or included in errors.
 
 Destinations: a webhook (JSON POST), syslog (RFC 5424 with a CEF body, over
@@ -15,6 +17,7 @@ a finding suppressed while its alert was pending is left out; an alert with
 nothing left to report is closed as "suppressed" without being sent.
 """
 
+import hashlib
 import json
 import logging
 import socket
@@ -37,11 +40,19 @@ class AlertConfigError(Exception):
         super().__init__(code)
 
 
+def destination_key(kind: str, *parts) -> str:
+    """A stable name for one destination, stored with each event it accepted.
+    A hash: a webhook URL can hold a token, and addresses are not stored."""
+    identity = json.dumps([kind, *parts], separators=(",", ":"))
+    return f"{kind}:{hashlib.sha256(identity.encode()).hexdigest()[:16]}"
+
+
 class WebhookSink:
     def __init__(self, url: str, timeout_seconds: float = 10.0, include_paths: bool = False):
         if not url.startswith(("https://", "http://")):
             raise AlertConfigError("webhook_url_invalid")
         self._url = url
+        self.key = destination_key("webhook", url)
         self.timeout_seconds = timeout_seconds
         self.include_paths = include_paths
 
@@ -155,6 +166,7 @@ class SyslogSink:
         self.host, self.transport = host, transport
         self.port = port or {"udp": 514, "tcp": 601, "tls": 6514}[transport]
         self.include_paths, self.facility, self.timeout = include_paths, facility, timeout_seconds
+        self.key = destination_key("syslog", transport, host, self.port)
         self._context = None
         if transport == "tls":
             try:
@@ -208,6 +220,7 @@ class EmailSink:
         self.host, self.port, self.sender, self.recipients = host, port, sender, recipients
         self.security, self.username, self._password = security, username, password
         self.include_paths, self.timeout = include_paths, timeout_seconds
+        self.key = destination_key("email", host, port, sender, sorted(recipients))
 
     def __repr__(self) -> str:
         return f"EmailSink(security={self.security})"
@@ -300,7 +313,8 @@ def _for_sink(event: ClaimedEvent, sink) -> ClaimedEvent:
 def drain(store: Store, source_id: str, source: str, sinks: list,
           claim_ttl_ms: int) -> dict[str, int]:
     """Deliver this source's pending events. Returns counts of sent and failed;
-    failed events stay pending and are retried by the next run."""
+    failed events stay pending and are retried by the next run, sent only to the
+    destinations that have not accepted them yet."""
     sent = failed = 0
     while True:
         batch = store.claim_events(claim_ttl_ms, source_id=source_id)
@@ -313,7 +327,17 @@ def drain(store: Store, source_id: str, source: str, sinks: list,
                 if store.ack_event(event, "suppressed"):
                     progressed = True
                 continue
-            if all(sink.send(_for_sink(outgoing, sink), source) for sink in sinks):
+            done, lost = set(event.delivered), False
+            for sink in sinks:
+                if sink.key in done or not sink.send(_for_sink(outgoing, sink), source):
+                    continue
+                if not store.record_delivery(event, sink.key):
+                    lost = True  # the claim expired and was taken over
+                    break
+                done.add(sink.key)
+            if lost:
+                continue
+            if all(sink.key in done for sink in sinks):
                 if store.ack_event(event):
                     sent += 1
                     progressed = True

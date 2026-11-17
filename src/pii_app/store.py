@@ -17,6 +17,8 @@ Alert event (outbox, at-least-once):
 
     pending --claim(token, now)--> claimed --ack(token)--> sent
     claimed --release(token)--> pending (attempts + 1)
+    claimed --record_delivery(token, key)--> claimed (delivered_to + key; a retry
+        skips that destination)
     claimed, claimed_at older than claim_ttl --> claimable again (new token)
     claimed --ack(token, "suppressed")--> suppressed (nothing left to report)
 
@@ -126,6 +128,7 @@ alert_events = sa.Table(
     sa.Column("claimed_ms", sa.BigInteger, nullable=True),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("sent_ms", sa.BigInteger, nullable=True),
+    sa.Column("delivered_to", sa.JSON, nullable=True),  # destination keys that accepted it
     sa.Index("ix_alert_events_status", "status", "created_ms"),
 )
 
@@ -455,6 +458,7 @@ class ClaimedEvent:
     kind: str
     payload: dict
     attempts: int
+    delivered: tuple[str, ...] = ()  # destinations that already accepted it
 
 
 def _now_ms() -> int:
@@ -1250,7 +1254,7 @@ class Store:
                 ).rowcount
                 if updated == 1:
                     claimed.append(ClaimedEvent(row.id, token, row.kind, row.payload,
-                                                row.attempts))
+                                                row.attempts, tuple(row.delivered_to or ())))
         return claimed
 
     def ack_event(self, event: ClaimedEvent, status: str = "sent") -> bool:
@@ -1263,6 +1267,27 @@ class Store:
                 .where(alert_events.c.id == event.id)
                 .where(alert_events.c.claim_token == event.token)
                 .values(status=status, sent_ms=self.clock(), claim_token=None)
+            ).rowcount == 1
+
+    def record_delivery(self, event: ClaimedEvent, key: str) -> bool:
+        """Note that one destination accepted the event, so a retry skips it.
+        Returns False if the claim expired and was taken over."""
+        with self.engine.begin() as conn:
+            row = conn.execute(
+                sa.select(alert_events.c.delivered_to)
+                .where(alert_events.c.id == event.id)
+                .where(alert_events.c.claim_token == event.token)
+            ).first()
+            if row is None:
+                return False
+            delivered = list(row.delivered_to or [])
+            if key not in delivered:
+                delivered.append(key)
+            return conn.execute(
+                alert_events.update()
+                .where(alert_events.c.id == event.id)
+                .where(alert_events.c.claim_token == event.token)
+                .values(delivered_to=delivered)
             ).rowcount == 1
 
     def release_event(self, event: ClaimedEvent) -> bool:

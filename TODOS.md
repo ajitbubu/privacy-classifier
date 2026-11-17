@@ -212,9 +212,11 @@
   child never gets the master key). The writers refuse with `source_map_mismatch` when the
   text they read again differs. Files scanned before this change have no hashes and keep the
   older checks only; rescan them to get this one.
-- [ ] **One failing alert destination resends to the others (P3).** Delivery is all or
-  nothing per event, so a destination with bad credentials makes every working one receive
-  the alert again each run. Ack per destination, or cap attempts (alerts.drain).
+- [x] **One failing alert destination resends to the others (P3).** Done 2026-11-17: each
+  destination that accepts an event is recorded (alert_events.delivered_to, migration 0015;
+  keys are hashes, never URLs or addresses), a retry sends only to the rest, and the event is
+  acked once all have it. A destination added to the job later still gets pending events.
+  Attempts are not capped: a destination that never recovers keeps its events pending.
 - [x] **Two reviewers suppressing the same finding at once (P3).** Done 2026-11-17:
   store.suppress_finding inserts first and treats the key conflict as "already suppressed",
   returning the first reviewer's row (PostgreSQL; SQLite writers were already serialized).

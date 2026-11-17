@@ -237,8 +237,9 @@ def test_plaintext_email_only_to_localhost(tmp_path):
 
 
 class _Fake:
-    def __init__(self, ok, include_paths=False):
+    def __init__(self, ok, include_paths=False, key=None):
         self.ok, self.include_paths, self.seen = ok, include_paths, []
+        self.key = key or f"fake:{id(self)}"
 
     def send(self, event, source):
         self.seen.append(event.payload)
@@ -325,3 +326,86 @@ def test_partly_refused_email_is_logged_not_resent_and_fully_refused_stays_pendi
         assert not nobody.send(EVENT, "share")
     finally:
         server.shutdown()
+
+
+# --- per-destination delivery (TODOS: one failing destination resent to the others) -----
+
+
+def _pending_alert(tmp_path):
+    """A store holding one pending new_findings alert for job "share"."""
+    root = tmp_path / "share"
+    root.mkdir()
+    (root / "a.txt").write_text("contact asha@example.com")
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    port = closed.getsockname()[1]
+    closed.close()  # nothing listens here, so the run leaves its alert pending
+    job = Job.model_validate({"version": 1, "name": "share", "source": {"kind": "fs", "root": str(root)},
+                              "alerts": [{"kind": "syslog", "host": "127.0.0.1", "port": port,
+                                          "transport": "tcp"}]})
+    run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+            settings=Settings(provider="none", ocr=False), config=RunnerConfig(60, 120, 300))
+    return store, store.ensure_source("share", "fs")
+
+
+def test_a_failing_destination_does_not_make_the_others_receive_the_alert_again(tmp_path):
+    store, source_id = _pending_alert(tmp_path)
+    working, broken = _Fake(True, key="webhook:a"), _Fake(False, key="email:b")
+    assert drain(store, source_id, "share", [working, broken], 0) == {"sent": 0, "failed": 1}
+    assert len(working.seen) == 1 and len(broken.seen) == 1
+    assert store.event_counts() == {"pending": 1}
+
+    for _ in range(2):  # later runs: the broken one is retried, the working one is not
+        assert drain(store, source_id, "share", [working, broken], 0)["failed"] == 1
+    assert len(working.seen) == 1 and len(broken.seen) == 3
+
+    broken.ok = True
+    assert drain(store, source_id, "share", [working, broken], 0) == {"sent": 1, "failed": 0}
+    assert len(working.seen) == 1 and len(broken.seen) == 4
+    assert store.event_counts() == {"sent": 1}
+    store.close()
+
+
+def test_a_destination_added_later_still_gets_a_pending_alert(tmp_path):
+    store, source_id = _pending_alert(tmp_path)
+    first, broken = _Fake(True, key="webhook:a"), _Fake(False, key="email:b")
+    drain(store, source_id, "share", [first, broken], 0)
+    added = _Fake(True, key="syslog:c")
+    broken.ok = True
+    assert drain(store, source_id, "share", [first, broken, added], 0)["sent"] == 1
+    assert [len(s.seen) for s in (first, broken, added)] == [1, 2, 1]
+    store.close()
+
+
+def test_a_delivery_is_not_recorded_under_an_expired_claim(tmp_path):
+    store, _ = _pending_alert(tmp_path)
+    now = store.clock()
+    store.clock = lambda: now
+    [stale] = store.claim_events(1000)
+    store.clock = lambda: now + 2000
+    [current] = store.claim_events(1000)  # the claim expired and another drain took it
+    assert not store.record_delivery(stale, "webhook:a")
+    assert store.record_delivery(current, "webhook:a")
+    store.release_event(current)
+    [again] = store.claim_events(0)
+    assert again.delivered == ("webhook:a",)
+    store.close()
+
+
+def test_destination_keys_are_stable_hashes_without_urls_or_addresses():
+    from pii_app.alerts import WebhookSink
+
+    url = "https://hooks.example.com/T0/secret-token"
+    hook = WebhookSink(url)
+    assert hook.key == WebhookSink(url).key and "secret-token" not in hook.key
+    assert hook.key != WebhookSink(url + "x").key
+    mail = EmailSink("smtp.example.com", 587, "s@example.com", ["soc@example.com"])
+    assert "example" not in mail.key
+    assert mail.key == EmailSink("smtp.example.com", 587, "s@example.com", ["soc@example.com"]).key
+    assert mail.key != EmailSink("smtp.example.com", 587, "s@example.com", ["it@example.com"]).key
+    assert SyslogSink("h", transport="udp").key != SyslogSink("h", transport="tcp").key
