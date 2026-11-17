@@ -100,22 +100,25 @@ or SharePoint source), `model.enabled` (`false` is rules only) and
 `networkPolicy.egress`.
 
 ```bash
-kubectl create namespace privacy-classifier   # or let the chart create it (namespace.create)
+kubectl create namespace privacy-classifier
+kubectl label namespace privacy-classifier pod-security.kubernetes.io/enforce=restricted
 kubectl -n privacy-classifier create secret generic privacy-scan \
   --from-file=keyring.json --from-file=webhook.url \
   --from-literal=store-url='postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE'
-helm install privacy-scan helm/privacy-scan -f my-values.yaml
+helm install privacy-scan helm/privacy-scan -n privacy-classifier \
+  --set namespace.create=false -f my-values.yaml
 ```
 
 - The secret is never a chart value: create it first, as above.
 - The migrate Job is a Helm hook: it runs after install and before every upgrade, so the
-  schema is current before the next scheduled scan.
-- With `namespace.create: true` (the default) the chart owns the namespace; install with
-  `namespace.create=false` into a namespace you labelled
-  `pod-security.kubernetes.io/enforce=restricted` yourself.
-- CI runs `helm lint` and `deploy/helm-check.py`, which compares `helm template` with `k8s/`.
-  The chart has not been installed on a cluster yet: `deploy/k8s-check.sh` checks the plain
-  manifests.
+  schema is current before the next scheduled scan. An install or upgrade fails if it
+  fails. A succeeded migrate Job is deleted; a failed one is kept for its logs until the
+  next install or upgrade.
+- Install with `namespace.create=false`. The default (`true`) only makes `helm template`
+  render the same objects as `k8s/`: the namespace must exist before `helm install -n`,
+  and hold the secret before the migrate hook runs, so the chart cannot create it.
+- CI runs `helm lint` and `deploy/helm-check.py`, which compares `helm template` with `k8s/`,
+  and `deploy/helm-check.sh`, which installs the chart on a kind cluster (below).
 
 ## What has been checked, and what has not
 
@@ -133,6 +136,16 @@ Checked on 2026-11-15, on Docker Desktop (arm64):
   - the migrate Job and one scan started from the CronJob complete against PostgreSQL, as
     uid 10001 (rules only, invented data, through the `k8s-check/` test overlay);
   - the NetworkPolicy is enforced: the store is reachable and another pod's port is not.
+- `deploy/helm-check.sh`, on a throwaway kind cluster (checked 2026-11-17 with helm v4.3.2;
+  CI uses v3.16.4), installs the chart as above, with the source on a PersistentVolumeClaim:
+  - `helm install` completes, with its migrate hook, against PostgreSQL, with no pod
+    security warning;
+  - one scan started from the chart's CronJob finds the one invented value and does not
+    print it;
+  - `helm upgrade` (its pre-upgrade migrate hook, and a changed schedule) completes;
+  - `helm uninstall` leaves nothing of the chart behind, and keeps the namespace and secret.
+  Before that check, a succeeded migrate Job stayed after uninstall (Helm never removes
+  hooks); it is now deleted once it succeeds. Not checked: a failed migrate hook.
 
 One thing that check showed: with kind's network plugin, a new pod's traffic is not
 filtered for its first moments (a connection made within about a second of the pod starting

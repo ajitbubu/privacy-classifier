@@ -94,7 +94,8 @@ isolated child process).
     download redirect is followed without the token; needs internet (no air gap)
 - retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
   column:<name>), evaluated for every asset on every run with the run's date; results are
-  candidates for review, shown in the report
+  candidates for review, shown in the report; on a sampled table a rule keeps the entities
+  earlier samples found (as the tier) and "no old row" is not_verified
 - diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
 - lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
@@ -148,7 +149,8 @@ isolated child process).
 - Web: cd web && npm test | npm run build | npm run check:bundle | npm run e2e
 - Image: deploy/smoke.sh (builds it; checks non-root and a scan with no network)
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
-- Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s)
+- Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
+  deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... pytest tests/test_model_integration.py
 

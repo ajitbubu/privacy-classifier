@@ -1049,6 +1049,22 @@ class Store:
                           findings.c.id)
             ).all()
 
+    def sources_awaiting_rescan(self, entity: str, normalization_version: str) -> list[str]:
+        """Scheduled sources holding current findings of this entity fingerprinted
+        under another normalization version: a lookup cannot compare them until
+        the source's next run rescans them (the version is in scan_config_hash)."""
+        with self._read() as conn:
+            return list(conn.execute(
+                sa.select(sources.c.name).distinct()
+                .join(assets, assets.c.source_id == sources.c.id)
+                .join(findings, findings.c.asset_id == assets.c.id)
+                .where(sources.c.kind != "upload")
+                .where(findings.c.entity == entity)
+                .where(findings.c.normalization_version != normalization_version)
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                .order_by(sources.c.name)
+            ).scalars())
+
     # --- custom data types ---------------------------------------------------------
 
     MAX_CUSTOM_TYPES = 100

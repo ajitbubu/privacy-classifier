@@ -198,9 +198,12 @@
   (RECFM=V) or `bdw` (RECFM=VB). Each record must be exactly the copybook's length (short
   records are not padded); spanned records (VS/VBS), extended BDWs and malformed descriptors
   fail with `record_descriptor_invalid`. Not tested against a file from a real mainframe.
-- [ ] **Install the Helm chart on a cluster (P2).** CI lints it and checks it renders the
-  same objects as deploy/k8s; nobody has run `helm install` on a cluster yet
-  (deploy/k8s-check.sh covers the plain manifests).
+- [x] **Install the Helm chart on a cluster (P2).** Done 2026-11-17 on kind:
+  deploy/helm-check.sh (a CI job) installs it, runs one scan from its CronJob, upgrades and
+  uninstalls it. It found two things, fixed: a succeeded migrate hook Job stayed after
+  uninstall (now deleted on success), and the README offered `namespace.create: true` for
+  an install, which cannot work (the namespace and secret must exist first). Not checked:
+  a managed Kubernetes service, a failed migrate hook.
 
 ## From /review of PR #2, 2026-11-16 (deferred; the critical findings were fixed on the branch)
 
@@ -230,20 +233,28 @@
   with `extracted_text_limit`. Codecs: null, deflate, bzip2, xz. snappy, zstandard and lz4
   are refused with `avro_codec_not_supported` (no bounded decompressor in the standard library;
   the image has none of their libraries anyway).
-- [ ] **Sampled tables: retention sees only the latest sample (P3).** A finding a sample
-  missed stays (unverified) and keeps the table's tier, but `asset_entities` reads only the
-  latest read, so an entity-based retention rule can stop matching while the tier stays
-  Restricted. Decide one rule for both.
-- [ ] **Sign-in limits behind a proxy (P3).** Wrong keys are counted per client address, but
-  behind the Vite proxy or a TLS terminator every caller has the proxy's address, so the
-  10-a-minute limit acts for everyone, as before. Trusting X-Forwarded-For needs a
-  configured proxy address first.
-- [ ] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
+- [x] **Sampled tables: retention sees only the latest sample (P3).** Done 2026-11-17, one
+  rule for both: a sample proves no absence. On a partial read, a rule's `entities` also
+  match what earlier reads found (asset metadata `retention_entities`), as the tier keeps
+  them; a complete read resets them. A column-clock rule on a partial read with no old row
+  in the sample is `not_verified`, not `within` (old rows in a sample still mean `exceeds`).
+- [x] **Sign-in limits behind a proxy (P3).** Done 2026-11-17: the client address comes
+  from uvicorn's proxy-header handling, which trusts X-Forwarded-For only from
+  `--forwarded-allow-ips` (default 127.0.0.1) and takes the rightmost address a trusted proxy
+  did not add. Behind a TLS terminator, set it to that proxy (README "Sign-in"). The local
+  Vite proxy now drops the X-Forwarded-* values a browser sent and names the address that
+  connected: before, uvicorn trusted it as 127.0.0.1, so a caller could pick a new address
+  for every guess (the 100-a-minute ceiling still held).
+- [x] **Migration 0013 on a large PostgreSQL store (P3).** Its two indexes are built without
   CONCURRENTLY and block writes to `findings` while they build: run it in a quiet window.
-- [ ] **Smaller items (P3).** Lookup only matches the current normalization version (a
-  finding fingerprinted under an older version needs that version's rules, which are not
-  kept: keep versioned normalizers, or rescan after a bump; a decision, not built).
-  Done 2026-11-17: tests for the transitions the state-machines review listed (a scan left
+  Done 2026-11-17: docs/runbooks/migration-failure.md says what it locks, how to size
+  `findings` first, and how to suspend the CronJob around a Helm upgrade. The migration is
+  unchanged (it has shipped); its build time is not measured.
+- [x] **Smaller items (P3).** Done 2026-11-17: lookup and normalization versions. Decided:
+  rescan, not versioned normalizers. A version change already makes each job's next run
+  rescan (the version is in scan_config_hash); until then /v1/lookup names the sources whose
+  current findings of that type are under an older version (`awaiting_rescan`), so no match
+  there is not read as absent. Also done 2026-11-17: tests for the transitions the state-machines review listed (a scan left
   pausing by a dead worker ends paused and resumes; an alert whose findings were all
   suppressed is closed, not sent; delivery failure is tracked per destination; signing out
   of an expired session is refused and signing in again works). `scan_document_split` applies the finding limit to each segment in one

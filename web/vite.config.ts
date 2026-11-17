@@ -16,7 +16,7 @@ import react from "@vitejs/plugin-react";
 import type { Connect, Plugin, ProxyOptions } from "vite";
 import { defineConfig } from "vite";
 
-import { allowedHostsFor, apiPath, checkUiRequest } from "./src/proxyGuard";
+import { allowedHostsFor, apiPath, checkUiRequest, forwardFor } from "./src/proxyGuard";
 
 const PORT = Number(process.env.PII_UI_PORT ?? 5173);
 const API = process.env.PII_UI_API_TARGET ?? "http://127.0.0.1:8000";
@@ -69,7 +69,8 @@ function proxy(): Record<string, ProxyOptions> {
       changeOrigin: true,
       rewrite: (path) => path.replace(/^\/api(?=\/)/, ""),
       configure(server) {
-        server.on("proxyReq", (proxyReq) => {
+        server.on("proxyReq", (proxyReq, req) => {
+          forwardFor(proxyReq, req.socket.remoteAddress);
           proxyReq.removeHeader("x-api-key");
           if (key !== null) proxyReq.setHeader("X-API-Key", key);
         });

@@ -192,8 +192,13 @@ one person must agree. The API reads the file at startup.
 A browser session belongs to the key it was signed in with: replacing a person's
 key (and restarting the API) ends their sessions. Wrong keys at sign-in are
 limited to 10 a minute per client address and 100 a minute in all; past either,
-sign-in answers `429` until the minute has passed. Behind a proxy every caller has
-the proxy's address, so the first limit applies to everyone together. Behind a proxy that ends TLS,
+sign-in answers `429` until the minute has passed. The client address comes from
+uvicorn: it takes `X-Forwarded-For` only from the addresses in `--forwarded-allow-ips`
+(default `127.0.0.1`, the local UI proxy, which replaces any value the browser sent).
+Behind another proxy, start the API with `--forwarded-allow-ips <that proxy's address>`
+and have the proxy append the client's address (nginx: `$proxy_add_x_forwarded_for`);
+otherwise every caller has the proxy's address and the first limit applies to everyone
+together. Never set it to `*` when clients can reach the API directly. Behind a proxy that ends TLS,
 set `PII_SESSION_COOKIE_SECURE=1` so the session cookie is still marked Secure. A call outside
 the caller's role gets `403 role_required`. In the UI, actions outside a person's
 role are shown switched off, with a line saying which role they need.

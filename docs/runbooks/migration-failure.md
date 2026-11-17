@@ -23,6 +23,38 @@ Migrations only go forward. There is no downgrade.
 3. Run `privacy-scan migrate` with the new version of the code.
 4. Start the processes again.
 
+### Migration 0013 on a large PostgreSQL store
+0013 builds two indexes on `findings` (`ix_findings_digest`, `ix_findings_first_seen`)
+without `CONCURRENTLY`, and adds a column to `runs` and `sessions`, all in one
+transaction. Until it commits:
+- nothing can write to `findings` (reads still work);
+- nothing can read or write `runs` or `sessions`: a scan cannot record progress, and the
+  API cannot check a sign-in.
+
+The build time grows with the size of `findings`. It has not been measured. Before
+upgrading, see how large the table is:
+
+```sql
+SELECT pg_size_pretty(pg_total_relation_size('findings')), count(*) FROM findings;
+```
+
+Then follow the steps above, with everything stopped, at a time when no scan is due:
+- With `privacy-scan serve`, stop it.
+- On Kubernetes, the chart's migrate Job runs before the upgrade (a Helm hook), even while
+  a scheduled scan is running. Suspend the CronJob first, wait until no scan pod runs,
+  upgrade, then resume it:
+  ```bash
+  kubectl -n privacy-classifier patch cronjob privacy-scan -p '{"spec":{"suspend":true}}'
+  kubectl -n privacy-classifier get pods -l app.kubernetes.io/name=privacy-scan   # until none run
+  helm upgrade ...                                                               # runs migrate
+  kubectl -n privacy-classifier patch cronjob privacy-scan -p '{"spec":{"suspend":false}}'
+  ```
+  `helm upgrade` waits for the migrate Job; on a large store, give it a `--timeout` longer
+  than the 5-minute default.
+
+SQLite stores are not affected in the same way: SQLite locks the whole database during any
+migration, and everything is already stopped.
+
 ## `store_schema_version_mismatch`
 - Code newer than the schema (the usual case after an upgrade): run `privacy-scan migrate`.
 - Schema newer than the code (an old version started against an upgraded database): deploy

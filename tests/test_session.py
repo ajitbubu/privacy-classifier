@@ -274,3 +274,37 @@ def test_signing_out_of_an_expired_session_is_refused_and_sign_in_still_works(cl
         store.clock = real
     sign_in(client)
     assert client.get("/v1/session").status_code == 200
+
+
+# TODOS "Sign-in limits behind a proxy" (decided 2026-11-17): behind a TLS terminator
+# the API runs with uvicorn's --forwarded-allow-ips set to that proxy, and wrong keys
+# are counted per real client (the rightmost address the proxy did not add itself).
+def test_behind_a_trusted_proxy_wrong_keys_are_counted_per_forwarded_client(client, monkeypatch):
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    clock = [1000.0]
+    monkeypatch.setattr(api.time, "monotonic", lambda: clock[0])
+    proxied = TestClient(ProxyHeadersMiddleware(api.app, trusted_hosts="10.1.1.1"),
+                         client=("10.1.1.1", 50000))
+
+    def attempt(forwarded_for, key="x" * 40):
+        return proxied.post("/v1/session", json={"api_key": key},
+                            headers={**CSRF, "X-Forwarded-For": forwarded_for})
+
+    for n in range(api.SIGN_IN_FAILURES):  # a forged left entry changes nothing
+        attempt(f"192.0.2.{n}, 203.0.113.5")
+    assert attempt("203.0.113.5", KEY).status_code == 429
+    assert attempt("203.0.113.6", KEY).status_code == 200  # another client behind it
+
+
+def test_forwarded_addresses_from_an_untrusted_peer_are_ignored(client, monkeypatch):
+    from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
+
+    clock = [1000.0]
+    monkeypatch.setattr(api.time, "monotonic", lambda: clock[0])
+    direct = TestClient(ProxyHeadersMiddleware(api.app, trusted_hosts="10.1.1.1"),
+                        client=("198.51.100.9", 50000))
+    for n in range(api.SIGN_IN_FAILURES):  # a new made-up address for every guess
+        direct.post("/v1/session", json={"api_key": "x" * 40},
+                    headers={**CSRF, "X-Forwarded-For": f"192.0.2.{n}"})
+    assert direct.post("/v1/session", json={"api_key": KEY}, headers=CSRF).status_code == 429

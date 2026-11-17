@@ -19,8 +19,14 @@ A result is a candidate for review, never a deletion instruction:
   exceeds            the asset (file clock) or some rows read (column clock) are
                      older than keep_days
   within             not older
+  not_verified       a column clock on a partial read (a sampled table): no row
+                     read is older, but the rows not read were not checked
   clock_unavailable  the asset has no such clock (a column the table lacks, a file
                      clock on a table); reported, never treated as within
+
+On a partial read, a rule's `entities` match the entities earlier reads found as
+well (jobs.py carries them in retention_entities), as the asset's tier does: a
+sample that misses a value does not show it is gone.
 
 `doc_created` (a document's own creation date) is refused: extraction does not
 read document properties yet. Column counts come from the rows read, so on a
@@ -125,8 +131,10 @@ def column_counts(rules: list[Rule], header: list[str], rows: list[tuple], now_m
     return counts
 
 
-def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int) -> list[dict]:
-    """The rules that apply to one asset, each with its result."""
+def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int,
+             complete: bool = True) -> list[dict]:
+    """The rules that apply to one asset, each with its result. complete: every
+    row or byte that could hold a value was read (diff.complete_read)."""
     results = []
     for rule in rules:
         if rule.entities is not None and not entities & set(rule.entities):
@@ -145,7 +153,7 @@ def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int)
         if counts is None or counts["rows_dated"] == 0:
             results.append({**result, "status": "clock_unavailable"})
             continue
-        status = "exceeds" if counts["rows_over"] else "within"
+        status = "exceeds" if counts["rows_over"] else "within" if complete else "not_verified"
         results.append({**result, "status": status, **counts})
     return results
 

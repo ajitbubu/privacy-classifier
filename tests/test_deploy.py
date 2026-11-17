@@ -124,7 +124,7 @@ def test_the_job_files_are_valid_jobs():
     assert Job.model_validate(yaml.safe_load(configmap["data"]["job.yaml"])).name == "share"
 
 
-@pytest.mark.parametrize("script", ["smoke.sh", "k8s-check.sh"])
+@pytest.mark.parametrize("script", ["smoke.sh", "k8s-check.sh", "helm-check.sh"])
 def test_the_check_scripts_are_runnable_and_clean_up_after_themselves(script):
     path = DEPLOY / script
     assert os.access(path, os.X_OK)
@@ -134,7 +134,17 @@ def test_the_check_scripts_are_runnable_and_clean_up_after_themselves(script):
     assert "alex@example.com" in text  # invented data only
 
 
-def test_the_cluster_check_never_touches_the_callers_kubeconfig():
-    text = (DEPLOY / "k8s-check.sh").read_text()
+@pytest.mark.parametrize("script", ["k8s-check.sh", "helm-check.sh"])
+def test_the_cluster_checks_never_touch_the_callers_kubeconfig(script):
+    text = (DEPLOY / script).read_text()
     assert 'export KUBECONFIG="$work/kubeconfig"' in text
     assert "kind delete cluster" in text
+
+
+def test_the_migrate_hook_is_removed_once_it_succeeds():
+    """gap T19c: Helm never deletes hooks on uninstall; a succeeded migrate Job would stay."""
+    text = (DEPLOY / "helm" / "privacy-scan" / "templates" / "job-migrate.yaml").read_text()
+    [line] = [x for x in text.splitlines() if "helm.sh/hook-delete-policy:" in x]
+    policy = line.split(":", 1)[1].strip().split(",")
+    assert "hook-succeeded" in policy and "before-hook-creation" in policy
+    assert "hook-failed" not in policy  # a failed migrate is kept for its logs
