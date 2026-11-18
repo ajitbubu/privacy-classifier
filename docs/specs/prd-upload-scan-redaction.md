@@ -137,7 +137,7 @@ The results page leads with three numbers: how many sensitive values were detect
 | R3 | Breakdown by category (PI, PHI, PFI and others) and by data type, with detected and redacted side by side | Must | Built | Categories are rolled up in the UI |
 | R4 | Breakdown by file: file name, type, detected, redacted, status | Must | Partial | No file type column; adds coverage and awaiting |
 | R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Partial | Counts per file, type and style; no masked preview, location or time per value (results show no values, even masked) |
-| R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer and file reason codes; no "report only" or "dismissed" |
+| R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer, kept because the finding needs review (gap T33: such a finding starts as Keep) and file reason codes; no "report only" or "dismissed" |
 | R7 | Verification result per file: the redacted file was re-scanned and nothing remained, or what remained | Must | Partial | Verified, or a reason code such as residual_detection; never what remained |
 | R8 | Download: redacted files (single or as a ZIP) and a summary report in PDF and CSV | Must | Partial | No PDF report |
 | R9 | Clicking any count filters the findings list to exactly those items | Should | Not built | |

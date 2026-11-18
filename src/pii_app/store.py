@@ -43,7 +43,11 @@ from sqlalchemy import event
 
 from .extract import UPLOAD_MAX_BYTES
 from .keys import IDENTITY_COLUMNS
+from .resolve import REVIEW
 from .schema import StoredFinding
+
+# gap T33: provenance of a finding kept by default because it needs review.
+NEEDS_REVIEW = "default:needs_review"
 
 log = logging.getLogger(__name__)
 metadata = sa.MetaData()
@@ -367,7 +371,7 @@ approval_items = sa.Table(
     sa.Column("decision", sa.String(10), nullable=False),  # redact | keep
     sa.Column("style", sa.String(20), nullable=True),
     sa.Column("reason", sa.String(500), nullable=True),
-    # occurrence | rule:<ENTITY> | default
+    # occurrence | rule:<ENTITY> | default | default:needs_review
     sa.Column("provenance", sa.String(120), nullable=False),
     # The value's number within its data type, for numbered labels (PRD X6).
     sa.Column("label_number", sa.Integer, nullable=True),
@@ -1929,7 +1933,8 @@ class Store:
     def resolve_decisions(self, scan_id: str) -> list[dict]:
         """Effective decision for every current finding of a scan, with
         precedence: the finding's own decision, then its type rule, then the
-        default (redact). Provenance records which one applied."""
+        default (redact; keep for a finding that needs review). Provenance
+        records which one applied."""
         with self._read() as conn:
             return self._resolve(conn, scan_id)
 
@@ -1959,6 +1964,10 @@ class Store:
             elif row.entity in rules:
                 rule = rules[row.entity]
                 item = (rule.decision, rule.style, rule.reason, f"rule:{row.entity}")
+            elif row.validation == REVIEW:
+                # gap T33: a finding the model was unsure of is kept until a reviewer
+                # says otherwise; Preview and the results say so.
+                item = ("keep", None, None, NEEDS_REVIEW)
             else:
                 item = ("redact", None, None, "default")
             decision, style, reason, provenance = item
@@ -2207,23 +2216,25 @@ class Store:
         return {**dict(run._mapping), "files": files}
 
     def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple]:
-        """Current findings grouped by (file, entity, approved decision and
-        style), where the decision is the given approval's item for that finding
-        or None when the approval doesn't cover it:
-        (scan_file_id, entity, decision, style, count)."""
+        """Current findings grouped by (file, entity, approved decision, style
+        and whether it was kept only because it needs review), where the decision
+        is the given approval's item for that finding or None when the approval
+        doesn't cover it: (scan_file_id, entity, decision, style, for_review, count)."""
+        for_review = sa.case((approval_items.c.provenance == NEEDS_REVIEW, 1), else_=0)
         item = (approval_items.c.occurrence_id == occurrences.c.id) & (
             approval_items.c.approval_id == approval_id)
         with self._read() as conn:
             return [tuple(r) for r in conn.execute(
                 sa.select(occurrences.c.scan_file_id, occurrences.c.entity,
                           approval_items.c.decision, approval_items.c.style,
-                          sa.func.count())
+                          for_review, sa.func.count())
                 .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
                 .outerjoin(approval_items, item)
                 .where(scan_files.c.scan_id == scan_id)
                 .where(occurrences.c.run_id == scan_files.c.run_id)
                 .group_by(occurrences.c.scan_file_id, occurrences.c.entity,
-                          approval_items.c.decision, approval_items.c.style)).all()]
+                          approval_items.c.decision, approval_items.c.style,
+                          for_review)).all()]
 
     def latest_redaction(self, scan_id: str) -> dict | None:
         """The scan's latest completed run, its approval, and per-file results

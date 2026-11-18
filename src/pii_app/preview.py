@@ -50,7 +50,7 @@ from .redact import (
 )
 from .schema import ScanError
 from .storage import EncryptedStorage, ObjectAccess, StorageError
-from .store import Store
+from .store import NEEDS_REVIEW, Store
 
 log = logging.getLogger(__name__)
 
@@ -436,7 +436,9 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
         "page": page, "page_size": PAGE_SIZE, "total": len(resolved), "style": style,
         "hashes": hashes,
         "totals": {"redact": sum(r["decision"] == "redact" for r in resolved),
-                   "keep": sum(r["decision"] == "keep" for r in resolved)},
+                   "keep": sum(r["decision"] == "keep" for r in resolved),
+                   # gap T33: kept only because they need review; part of "keep".
+                   "keep_needs_review": sum(r["provenance"] == NEEDS_REVIEW for r in resolved)},
         "types": sorted(types.values(), key=lambda t: (-t["count"], t["entity"])),
         # What each redacted copy drops beyond the masks (ui eng D15, design 3B),
         # recorded at scan time; part of what the reviewer approves.

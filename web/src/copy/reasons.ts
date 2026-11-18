@@ -2,6 +2,9 @@
  *  reason says how to fix it). Unknown codes still show their code. */
 const REASONS: Record<string, { text: string; fix: string }> = {
   kept_by_reviewer: { text: "Kept by reviewer", fix: "Change the decision in Preview to redact it." },
+  // gap T33
+  kept_needs_review: { text: "Kept: needs review, and nobody chose Redact",
+                       fix: "Open Preview, choose Redact for the ones that are personal data, and approve again." },
   format_not_supported: { text: "Redaction for this file type isn't available yet",
                           fix: "Convert the file to TXT or CSV and scan it again." },
   file_not_fully_scanned: { text: "Part of the file wasn't scanned",

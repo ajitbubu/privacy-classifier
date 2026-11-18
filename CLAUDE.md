@@ -71,6 +71,8 @@ isolated child process).
   honours pause/stop, then runs queued redactions and the retention sweep
 - isolation.py: child process with time/memory limits for untrusted parsing
 - results.py: results totals (detected = redacted + not redacted + awaiting)
+  A finding that needs review starts as Keep (store._resolve, provenance
+  default:needs_review); Preview marks it and offers Redact; results say kept_needs_review
 - preview.py: masked previews, computed on request, never stored
 - redaction_service.py: approve (refused if anything changed since preview)
   and run redaction; each output is re-scanned and verified

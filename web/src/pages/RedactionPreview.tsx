@@ -136,6 +136,12 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                 {STYLE_NAMES[style]} as the default style, and remove the parts listed.</span>
             </label>
             <p className="muted" style={{ margin: 0 }}>{data.totals.redact} findings will be redacted, {data.totals.keep} kept.</p>
+            {data.totals.keep_needs_review > 0 && (
+              <p role="note" style={{ margin: 0 }}>
+                <strong>{data.totals.keep_needs_review} of the kept findings need review.</strong>{" "}
+                The detector was not sure they are personal data, so they stay in the copies unless you choose Redact for them above.
+              </p>
+            )}
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
               <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
                 <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Redact"}
@@ -161,6 +167,9 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
 }
 
 type TypeBody = { decision: "redact" | "keep"; style?: Style | null; reason?: string | null };
+
+// gap T33: provenance of a finding kept by default because it needs review (store.NEEDS_REVIEW).
+const NEEDS_REVIEW = "default:needs_review";
 
 function DecisionsTable({ data, readOnly, onSet, onClear }: {
   data: Preview; readOnly: boolean; onSet: (entity: string, body: TypeBody) => void; onClear: (entity: string) => void;
@@ -293,8 +302,14 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
                 ) : (
                   <>
                     <span className="muted" style={{ marginRight: 8 }}>
-                      {r.decision === "keep" ? "Kept (type rule)" : r.provenance === "default" ? "Redact (default)" : "Redact (type rule)"}
+                      {r.provenance === NEEDS_REVIEW ? "Kept (needs review)"
+                        : r.decision === "keep" ? "Kept (type rule)" : r.provenance === "default" ? "Redact (default)" : "Redact (type rule)"}
                     </span>
+                    {/* gap T33: a finding the model was unsure of is kept until someone chooses Redact */}
+                    {r.provenance === NEEDS_REVIEW && !readOnly && (
+                      <Button variant="outline" className="h44" aria-label={`Redact this ${r.type_name} in ${r.file_name}`}
+                              onClick={() => onSet(r, { decision: "redact" })}>Redact</Button>
+                    )}
                     {r.decision === "redact" && !readOnly && (
                       <Button variant="outline" className="h44" aria-label={`Keep this ${r.type_name} in ${r.file_name}`}
                               onClick={() => { setKeeping(r.occurrence_id); setReason(""); }}>Keep…</Button>

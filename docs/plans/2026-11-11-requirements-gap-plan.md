@@ -771,6 +771,12 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - The harness now also counts, per entity, the false positives that are only for review (`fp_review`), so accepted and for-review flags can be told apart.
   - Measured after the change, GLiNER2 alone. Benign corpus: 141 false positives (was 171), of which 51 are only for review (was 9), so 90 accepted (was 162); accounts 15 (was 45); dates 60, 45 of them only for review. Every document still has at least one flag. Model corpus: unchanged, every labelled value found (accounts 30 of 30 at the 0.50 cut-off); the ten appointment dates are now found for review, not accepted.
   - Files: model_labels.py, detect.py, tests/eval/evaluate.py, tests/test_model_labels.py, tests/test_gliner_shaping.py, tests/test_model_eval.py, tests/eval/model-results/
+- [x] **T33 (P1)** — redaction — A finding that needs review starts as Keep in Redaction Preview (added 2026-11-17, user decision; the plan's "human review queue", R-DET-7 step 3) (done 2026-11-17)
+  - Before: every finding with no decision defaulted to Redact, so "needs review" (T23, T25, T32) was only a label. Now a finding whose validation is `model_candidate_below_threshold_needs_review`, with no decision of its own and no type rule, resolves to Keep with provenance `default:needs_review`. A reviewer's decision on the finding, or a type rule ("redact every PERSON"), still wins.
+  - Shown, not silent: Redaction Preview marks each such row "Kept (needs review)" with a Redact button, and the approval text says how many findings are kept because they need review. Scan Results and the report give them the reason `kept_needs_review`, not `kept_by_reviewer`.
+  - Privacy effect, accepted by the user: a real value the model was unsure of (a name scored between 0.35 and 0.55, an ordinary date found only by the plain date label) now stays in the redacted copy unless a reviewer chooses Redact. RESTRICTED entities are not affected: the T25 policy accepts them, so they are never "needs review". Rule and dictionary findings are not affected.
+  - An approval made before this change keeps its own snapshot; a scan not yet approved resolves with the new default the next time Preview is opened.
+  - Files: store.py, results.py, preview.py, web/src (RedactionPreview, copy/reasons, api/types), tests
 - Not adopted: the plan's separate `pii-engine` repo, its Typer CLI and its `/v1/detect` and `/v1/redact` routes. This repo's CLI and API stay.
 _No new tasks from Section 10 (trajectory notes only)._
 
@@ -1186,6 +1192,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | GLiNER2 output shaping (addresses, dates) | T30 | complete 2026-11-17 |
 | Benign corpus (false positives) | T31 | complete 2026-11-17 |
 | Date label for review only; account cut-offs 0.50 | T32 | complete 2026-11-17 |
+| Needs review starts as Keep in Preview | T33 | complete 2026-11-17 |
 | Engine plan adoption | T23-T28 | T23, T24, T25 complete 2026-11-17 (T25 without a verifier model); T26-T28 open |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |

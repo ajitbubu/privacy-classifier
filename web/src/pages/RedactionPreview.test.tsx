@@ -17,7 +17,7 @@ const HASHES = { occurrences: "o", config: "c", style: "s1", sources: "x" };
 
 function preview(extra: Partial<Preview> = {}): Preview {
   return {
-    page: 1, page_size: 25, total: 2, style: "label", hashes: HASHES, totals: { redact: 2, keep: 0 },
+    page: 1, page_size: 25, total: 2, style: "label", hashes: HASHES, totals: { redact: 2, keep: 0, keep_needs_review: 0 },
     types: [{ entity: "EMAIL", type_name: "Email address", count: 1, redact: 1, keep: 0, rule: null },
             { entity: "PHONE", type_name: "Phone number", count: 1, redact: 1, keep: 0, rule: null }],
     removals: [{ file_id: "f1", name: "notes.txt", items: [] }],
@@ -104,6 +104,41 @@ describe("Redaction Preview", () => {
     const fetchMock = renderScreen({});
     await user.click(await screen.findByRole("tab", { name: "Black Out" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("style=blackout"))).toBe(true));
+  });
+});
+
+// gap T33
+describe("Findings that need review", () => {
+  const unsure = preview({ totals: { redact: 1, keep: 1, keep_needs_review: 1 } });
+  unsure.rows[1] = { ...unsure.rows[1], decision: "keep", reason: null, provenance: "default:needs_review",
+                     partly_redacted: false };
+
+  it("start as kept, say so, and can be redacted with one click", async () => {
+    const fetchMock = renderScreen({ "GET /v1/upload-scans/s1/preview": unsure,
+                                     "PUT /v1/upload-scans/s1/decisions/findings/o2": { decision: "redact" } });
+    const table = await screen.findByRole("table", { name: "Findings" });
+    expect(within(table).getByText("Kept (needs review)")).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toContain("1 of the kept findings need review.");
+    await userEvent.setup().click(
+      within(table).getByRole("button", { name: "Redact this Phone number in notes.txt" }));
+    await waitFor(() => expect(bodyOf(fetchMock, "PUT", "/decisions/findings/o2")).toEqual({ decision: "redact" }));
+  });
+
+  it("offer no Redact button to a viewer, who still sees they are kept", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/preview": unsure });
+    render(
+      <AsRole role="viewer">
+        <MemoryRouter><AnnouncerProvider><PreviewScreen scan={SCAN} /></AnnouncerProvider></MemoryRouter>
+      </AsRole>);
+    const table = await screen.findByRole("table", { name: "Findings" });
+    expect(within(table).getByText("Kept (needs review)")).toBeTruthy();
+    expect(within(table).queryByRole("button", { name: /Redact this/ })).toBeNull();
+  });
+
+  it("show no note when nothing needs review", async () => {
+    renderScreen({});
+    await screen.findByRole("table", { name: "Findings" });
+    expect(screen.queryByRole("note")).toBeNull();
   });
 });
 

@@ -99,7 +99,7 @@ export interface PreviewRow {
 }
 export interface Preview {
   page: number; page_size: number; total: number; style: Style;
-  hashes: Record<string, string>; totals: { redact: number; keep: number };
+  hashes: Record<string, string>; totals: { redact: number; keep: number; keep_needs_review: number };
   types: { entity: string; type_name: string; count: number; redact: number; keep: number;
            rule: { decision: "redact" | "keep"; style: Style | null; reason: string | null } | null }[];
   /** Per file: what its redacted copy drops beyond the masks (ui design 3B). */
