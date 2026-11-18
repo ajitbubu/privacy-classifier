@@ -93,6 +93,27 @@ def test_compose_runs_the_upload_product_over_https_locked_down():
     assert api_service["ports"] == ["${PII_HTTPS_PORT:-8443}:8443"]
     assert "PII_UI_ALLOW_HTTP" not in api_service["environment"]
     assert "network_mode" not in api_service
+    # serve S7: trusts forwarded headers only from the proxy the operator names.
+    assert command[command.index("--forwarded-allow-ips") + 1] == "${PII_FORWARDED_ALLOW_IPS:-127.0.0.1}"
+
+
+@pytest.mark.parametrize("name", ["nginx.conf", "Caddyfile"])
+def test_the_proxy_examples_keep_tls_and_the_host_on_both_sides(name):
+    """serve S7: the proxy ends the browser's TLS and forwards to the API's https port,
+    verifying its certificate; the Host header the API checks is the browser's. deploy/smoke.sh
+    runs both files in front of the stack."""
+    text = (DEPLOY / "proxy" / name).read_text()
+    assert "https://127.0.0.1:8443" in text and "http://127.0.0.1" not in text
+    if name == "nginx.conf":
+        assert "proxy_ssl_verify on;" in text and "proxy_ssl_trusted_certificate" in text
+        assert "proxy_set_header Host $http_host;" in text
+        assert "proxy_set_header X-Forwarded-Proto https;" in text
+        assert "$proxy_add_x_forwarded_for" in text
+    else:
+        assert "tls_trust_pool file" in text and "tls_insecure_skip_verify" not in text
+        assert "header_up Host" not in text  # Caddy keeps the browser's Host by default
+    smoke = (DEPLOY / "smoke.sh").read_text()
+    assert f"deploy/proxy/{name}" in smoke
 
 
 def test_compose_runs_the_scanner_locked_down_with_no_route_out():

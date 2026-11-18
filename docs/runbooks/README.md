@@ -1,10 +1,16 @@
-# Runbooks: scheduled scanning
+# Runbooks
 
-For operators of `privacy-scan run` / `privacy-scan serve`. Each runbook starts from what
-you see (an exit code, a status, an alert) and ends with how to confirm the fix.
+Each runbook starts from what you see (an exit code, a status, an error) and ends with how
+to confirm the fix.
 
-These were written from the code and its tests. They have not yet been exercised on a
-deployed stack: there is no container image or compose file (plan task T16).
+The upload product (the web UI and the API over https, deploy/compose.upload.yaml):
+[upload-server.md](upload-server.md), for a server that does not start, an error page in
+the browser, or sign-in that fails.
+
+## Scheduled scanning
+
+For operators of `privacy-scan run` / `privacy-scan serve`. These were written from the
+code and its tests, not from a deployed stack.
 
 | You see | Runbook |
 |---|---|

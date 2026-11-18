@@ -6,8 +6,9 @@
 #     docker compose -f compose.upload.yaml up -d
 #
 # People open https://scan.example.com:8443 and sign in with their own API key. TLS ends
-# in uvicorn here, with the certificate in secrets/tls.crt and secrets/tls.key; behind
-# your own TLS proxy, see README.md. See README.md for every secret.
+# in uvicorn here, with the certificate in secrets/tls.crt and secrets/tls.key. Behind
+# your own TLS proxy (proxy/nginx.conf, proxy/Caddyfile), the proxy forwards to this port.
+# See README.md for every secret.
 # The scheduled scanner is compose.yaml, a separate project with its own store.
 name: privacy-classifier-upload
 
@@ -47,7 +48,10 @@ services:
     entrypoint: [uvicorn]
     command: [pii_app.server:create_app, --factory, --host, 0.0.0.0, --port, "8443",
               --no-access-log, --ssl-certfile, /run/secrets/tls_cert,
-              --ssl-keyfile, /run/secrets/tls_key]
+              --ssl-keyfile, /run/secrets/tls_key,
+              # Behind your TLS proxy (proxy/): its address, as the API sees it, so
+              # X-Forwarded-For names each person for the sign-in limits. Never "*".
+              --forwarded-allow-ips, "${PII_FORWARDED_ALLOW_IPS:-127.0.0.1}"]
     secrets: [storage_key, hmac_keyring, api_keys, tls_cert, tls_key]
     networks: [web]
     ports: ["${PII_HTTPS_PORT:-8443}:8443"]

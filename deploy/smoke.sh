@@ -22,6 +22,7 @@ compose() { docker compose -p "$project" -f deploy/compose.upload.yaml "$@"; }
 # Files the container's user (uid 10001) came to own go back to us before removal.
 as_root() { docker run --rm --user 0 --network none -v "$work:/w" --entrypoint "$1" "$IMAGE" "${@:2}"; }
 cleanup() {
+  docker rm -f "$project-nginx" "$project-caddy" >/dev/null 2>&1 || true
   compose down -v --remove-orphans >/dev/null 2>&1 || true
   as_root chown -R "$(id -u):$(id -g)" /w >/dev/null 2>&1 || true
   rm -rf "$work"
@@ -111,5 +112,55 @@ https -b "$work/jar" "https://$host/api/v1/session" | grep -q '"actor": *"smoke"
 compose ps --status running --services | grep -qx worker || fail "the worker is not running"
 if compose logs --no-color 2>&1 | grep -q "$key"; then fail "the API key was logged"; fi
 
+
+# --- The proxy examples (deploy/proxy/), in front of that stack (serve S7) ---
+# Each runs its file as written, with only the upstream address (here the api service)
+# and the certificate paths' files supplied; each signs in through the proxy.
+net="${project}_web"
+mkdir -p "$up/proxy"
+cp "$up/tls.crt" "$up/proxy/scan.example.com.crt"
+cp "$up/tls.crt" "$up/proxy/privacy-classifier-api.crt"
+as_root cat /w/upload/tls.key > "$up/proxy/scan.example.com.key"
+chmod 0644 "$up/proxy/"*
+sed -e 's/scan\.example\.com;/scan.test;/; s/proxy_ssl_name scan\.example\.com;/proxy_ssl_name scan.test;/' \
+    -e 's|https://127\.0\.0\.1:8443|https://api:8443|' deploy/proxy/nginx.conf > "$up/proxy/nginx.conf"
+sed -e 's/^scan\.example\.com {/scan.test {/; s/tls_server_name scan\.example\.com/tls_server_name scan.test/' \
+    -e 's|https://127\.0\.0\.1:8443|https://api:8443|' deploy/proxy/Caddyfile > "$up/proxy/Caddyfile"
+grep -q 'api:8443' "$up/proxy/nginx.conf" && grep -q 'api:8443' "$up/proxy/Caddyfile" \
+  || fail "the proxy examples changed shape: update this check"
+
+through() {  # name, port: sign in through the proxy on that port, read the page and session
+  local name="$1" p="$2" h="scan.test:$2"
+  for _ in $(seq 30); do
+    curl -sS -o /dev/null --cacert "$up/tls.crt" --resolve "scan.test:$p:127.0.0.1" "https://$h/" \
+      2>/dev/null && break
+    sleep 1
+  done
+  local via=(--cacert "$up/tls.crt" --resolve "scan.test:$p:127.0.0.1")
+  curl -sS "${via[@]}" -o "$work/$name.html" "https://$h/" || fail "$name: no page"
+  grep -q 'id="root"' "$work/$name.html" || fail "$name: the UI page"
+  curl -sS "${via[@]}" -o /dev/null -c "$work/$name.jar" -H "Origin: https://$h" \
+    -H "X-PII-CSRF: 1" -H "Content-Type: application/json" \
+    -d "{\"api_key\": \"$key\"}" -w '%{http_code}' "https://$h/api/v1/session" \
+    | grep -qx 200 || fail "$name: sign-in through the proxy"
+  curl -sS "${via[@]}" -b "$work/$name.jar" "https://$h/api/v1/session" \
+    | grep -q '"actor": *"smoke"' || fail "$name: the session through the proxy"
+}
+nginx_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+caddy_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+# The API is told the names people use through each proxy, and trusts the proxies' network.
+subnet="$(docker network inspect "$net" -f '{{(index .IPAM.Config 0).Subnet}}')"
+export PII_UI_HOSTS="$host,scan.test:$nginx_port,scan.test:$caddy_port" PII_FORWARDED_ALLOW_IPS="$subnet"
+compose up -d api >/dev/null 2>&1
+docker run -d --rm --name "$project-nginx" --network "$net" -p "127.0.0.1:$nginx_port:443" \
+  -v "$up/proxy:/etc/nginx/tls:ro" -v "$up/proxy/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
+  nginx:1.27-alpine >/dev/null
+docker run -d --rm --name "$project-caddy" --network "$net" -p "127.0.0.1:$caddy_port:443" \
+  -v "$up/proxy:/etc/caddy/tls:ro" -v "$up/proxy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+  caddy:2.10-alpine >/dev/null
+through nginx "$nginx_port"
+through caddy "$caddy_port"
+
 echo "OK: non-root (uid $uid), scan with no network and a read-only root filesystem;"
-echo "OK: the UI and the API over https from compose.upload.yaml, signed in, worker running"
+echo "OK: the UI and the API over https from compose.upload.yaml, signed in, worker running;"
+echo "OK: signed in through deploy/proxy/nginx.conf and deploy/proxy/Caddyfile"

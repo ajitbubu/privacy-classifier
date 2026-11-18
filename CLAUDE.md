@@ -60,8 +60,9 @@ isolated child process).
   and the built UI (PII_UI_DIR) on one origin, Host must be in PII_UI_HOSTS, /api has the
   Vite proxy's browser checks (web/src/proxyGuard.cases.json runs against both); only https
   (HSTS; PII_UI_ALLOW_HTTP=1 for a local trial); CSP runs only the app's own scripts, no
-  framing (scripts/check-bundle.mjs refuses inline script); TLS ends at a proxy in front or
-  in uvicorn (docs/plans/2026-11-17-tls-ui-serving-plan.md, in progress)
+  framing (scripts/check-bundle.mjs refuses inline script); TLS ends at a proxy in front
+  (deploy/proxy/) or in uvicorn (docs/plans/2026-11-17-tls-ui-serving-plan.md;
+  docs/runbooks/upload-server.md)
 - worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
   honours pause/stop, then runs queued redactions and the retention sweep
 - isolation.py: child process with time/memory limits for untrusted parsing
@@ -150,6 +151,8 @@ isolated child process).
 - Inventory report: privacy-scan report --job job.yaml [--format html] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
   (runbooks in docs/runbooks/)
+- Production UI + API (https): docker compose -f deploy/compose.upload.yaml up -d, or
+  uvicorn pii_app.server:create_app --factory (README "The web UI on a server")
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,
   PII_API_KEYS_FILE; PII_UI_API_KEY is optional and skips the sign-in page)
@@ -202,8 +205,6 @@ isolated child process).
 6. Report changed files, test results, and remaining limitations.
 
 ## Production gaps
-- TLS in front of the API and a production way to serve the UI (in-app API keys,
-  browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
 - A release gate with the model loaded (the rules-only baseline in tests/eval runs in
   CI on every push; nothing measures the model, which CI does not have)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;

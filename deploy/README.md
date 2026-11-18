@@ -7,9 +7,8 @@ This folder deploys the scheduled scanner in two ways:
 - `k8s/`: Kubernetes, PostgreSQL store, a CronJob running `privacy-scan run`.
 
 The upload product (the web UI, the API and the upload worker) is `compose.upload.yaml`:
-see [The upload product](#the-upload-product-compose) below. It is being completed under
-[docs/plans/2026-11-17-tls-ui-serving-plan.md](../docs/plans/2026-11-17-tls-ui-serving-plan.md);
-the end-to-end run over https and the full guide are still to come (S6, S7).
+see [The upload product](#the-upload-product-compose) below
+([docs/plans/2026-11-17-tls-ui-serving-plan.md](../docs/plans/2026-11-17-tls-ui-serving-plan.md)).
 
 ## Build
 
@@ -94,6 +93,23 @@ PII_UI_HOSTS=scan.example.com:8443 PII_NER_PROVIDER=none \
 
 Plain http is refused. `PII_UI_API_KEY` (the Vite proxy's single-user mode) is refused.
 `deploy/smoke.sh` starts this file from the image it builds and signs in over https.
+When something fails: [docs/runbooks/upload-server.md](../docs/runbooks/upload-server.md).
+
+### Behind your own TLS proxy
+
+`proxy/nginx.conf` and `proxy/Caddyfile` end the browser's TLS with your certificate and
+forward to port 8443 over https, verifying the API's certificate (`secrets/tls.crt`, which
+may be self-signed for the same name). They keep the browser's Host header and set
+`X-Forwarded-For` and `X-Forwarded-Proto`. Then:
+
+- `PII_UI_HOSTS` is the name people open through the proxy (`scan.example.com` on 443);
+- `PII_FORWARDED_ALLOW_IPS` is the proxy's address as the API sees it, so the sign-in
+  limits count each person, not the proxy; never `*` while port 8443 is reachable by others;
+- publish port 8443 only to the proxy (for a proxy on the same server,
+  `PII_HTTPS_PORT=127.0.0.1:8443`).
+
+`deploy/smoke.sh` runs both files, as written apart from the upstream address and the
+name, in front of the stack, and signs in through each.
 
 ## Kubernetes
 
