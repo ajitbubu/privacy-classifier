@@ -744,6 +744,12 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
 - [ ] **T26 (P2)** — redaction — More actions (plan R-POL-2 to R-POL-4): hash and pseudonymize (HMAC per tenant secret), generalize, tokenize with a vault. Today: blackout, asterisks, label, partial. Tokenize stores original values, which this product has never done; needs its own security review first.
 - [ ] **T27 (P2)** — sources — Write a transformed copy of a PostgreSQL schema (plan R-POL-7). SQL sources are scan-only today.
 - [ ] **T28 (P2)** — training — Synthetic data generator, LoRA fine-tuning and eval gates (plan R-TRN-1 to R-TRN-3, R-EVL-2). T21 is the start of the evaluation side.
+- [x] **T29 (P1)** — detection — GLiNER2 PII is the only model; openai/privacy-filter is removed (added 2026-11-17, user decision: the engine spec §1 names one model) (done 2026-11-17)
+  - Removed: the `openai_privacy_filter` provider and its adapter (Viterbi decoding, calibration file), the combined provider `openai_privacy_filter+gliner2` with `PII_OPF_MODEL_PATH`, `PII_GLINER2_MODEL_PATH` and their manifest and revision variables, and the `opf` extra (its torch and transformers bounds move to the `gliner2` extra). `PII_NER_PROVIDER` is `gliner2` (default) or `none`.
+  - Effect on an install: one that sets `PII_NER_PROVIDER=openai_privacy_filter` or the combined value fails at start with "unknown PII_NER_PROVIDER", explicitly. Findings already stored keep their `openai_privacy_filter/local-viterbi` detector name; the next scheduled run rescans (the detector list changed) and reports those the new model does not find as `not_detected`.
+  - This supersedes the parts of T21 and T22 that keep openai/privacy-filter available. The two models were not compared: only GLiNER2 was run through the T21 harness (tests/eval/model-results/gliner2.json).
+  - The real-checkpoint integration tests (tests/test_model_integration.py, T1) now exercise the GLiNER2 adapter.
+  - Files: detect.py, providers.py, settings.py, pyproject.toml, uv.lock, deploy/, README, CLAUDE.md, tests
 - Not adopted: the plan's separate `pii-engine` repo, its Typer CLI and its `/v1/detect` and `/v1/redact` routes. This repo's CLI and API stay.
 _No new tasks from Section 10 (trajectory notes only)._
 
@@ -1155,6 +1161,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
 | Docs | T20 | complete 2026-11-14 |
 | Default model: GLiNER2 PII | T22 | complete 2026-11-17; not yet measured (T21) |
+| One model: GLiNER2 PII only | T29 | complete 2026-11-17 |
 | Engine plan adoption | T23-T28 | T23, T24, T25 complete 2026-11-17 (T25 without a verifier model); T26-T28 open |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |

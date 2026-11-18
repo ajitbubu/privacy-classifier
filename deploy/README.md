@@ -19,7 +19,7 @@ deploy/smoke.sh                                                           # buil
 ```
 
 `EXTRAS` lists extras from pyproject.toml. Versions come from `uv.lock`. The model is never
-in the image. Add `watch` (`EXTRAS="opf postgres watch"`) for jobs that set `watch: true`.
+in the image. Add `watch` (`EXTRAS="gliner2 postgres watch"`) for jobs that set `watch: true`.
 
 Size, measured on arm64: rules only 556 MB; model-backed 1.93 GB. On Linux the lock takes
 `torch` from the CPU-only index (`2.15.0+cpu`); with the default CUDA build the same image was

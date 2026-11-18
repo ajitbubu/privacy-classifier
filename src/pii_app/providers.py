@@ -4,12 +4,12 @@ Switch providers by changing environment variables (see README.md) —
 extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
-from .detect import CombinedDetector, Detector, GLiNER2Detector, OpenAIPrivacyDetector
+from .detect import Detector, GLiNER2Detector
 from .model_labels import load_labels
 from .model_manifest import verify
 from .ocr import PaddleOCREngine, TesseractOCR
 from .schema import ScanError
-from .settings import COMBINED, Settings
+from .settings import Settings
 
 
 def build_model_detector(settings: Settings) -> Detector | None:
@@ -23,27 +23,15 @@ def build_model_detector(settings: Settings) -> Detector | None:
         return None
 
     # A model directory that differs from its manifest is never loaded.
-    for directory, manifest in ((settings.model_path, settings.model_manifest),
-                                (settings.gliner2_model_path, settings.gliner2_model_manifest)):
-        if manifest:
-            verify(directory, manifest)
+    if settings.model_manifest:
+        verify(settings.model_path, settings.model_manifest)
 
-    if settings.provider == "openai_privacy_filter":
-        return OpenAIPrivacyDetector(settings.model_path, device=settings.device)
-
-    # gap T23: a configured label file replaces the built-in labels; invalid fails here.
-    labels = {}
-    if settings.gliner2_labels_path and "gliner2" in settings.provider:
-        labels = {"labels": load_labels(settings.gliner2_labels_path)}
-
+    # gap T29: GLiNER2 PII is the only model.
     if settings.provider == "gliner2":
+        # gap T23: a configured label file replaces the built-in labels; invalid fails here.
+        labels = {"labels": load_labels(settings.gliner2_labels_path)} \
+            if settings.gliner2_labels_path else {}
         return GLiNER2Detector(settings.model_path, **labels)
-
-    if settings.provider == COMBINED:
-        return CombinedDetector(
-            OpenAIPrivacyDetector(settings.model_path, device=settings.device),
-            GLiNER2Detector(settings.gliner2_model_path, **labels),
-        )
 
     raise ScanError("unknown_detector_provider")
 

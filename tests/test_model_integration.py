@@ -4,8 +4,8 @@ These tests are SKIPPED until the model is downloaded locally, because they
 must never trigger a network download from inside a scan. Run them after
 provisioning the model (see README.md).
 
-    PII_MODEL_PATH=/abs/path/models/openai-privacy-filter \
-    PII_NER_PROVIDER=openai_privacy_filter \
+    PII_MODEL_PATH=/abs/path/models/gliner2-pii \
+    PII_NER_PROVIDER=gliner2 \
     pytest tests/test_model_integration.py
 
 The goal: validate the adapter's span contract against the exact checkpoint
@@ -25,19 +25,19 @@ pytestmark = pytest.mark.skipif(
 
 
 def _pipeline():
-    from pii_app.detect import OpenAIPrivacyDetector
+    from pii_app.detect import GLiNER2Detector
     from pii_app.pipeline import Pipeline
 
-    return Pipeline(model_detector=OpenAIPrivacyDetector(os.environ["PII_MODEL_PATH"]))
+    return Pipeline(model_detector=GLiNER2Detector(os.environ["PII_MODEL_PATH"]))
 
 
 def _model_detector(pipeline):
     """Select the model detector by type, never by list position: rule and
     keyword detectors precede it in Pipeline.detectors."""
-    from pii_app.detect import OpenAIPrivacyDetector
+    from pii_app.detect import GLiNER2Detector
 
-    found = [d for d in pipeline.detectors if isinstance(d, OpenAIPrivacyDetector)]
-    assert len(found) == 1, "expected exactly one OpenAIPrivacyDetector in the pipeline"
+    found = [d for d in pipeline.detectors if isinstance(d, GLiNER2Detector)]
+    assert len(found) == 1, "expected exactly one GLiNER2Detector in the pipeline"
     return found[0]
 
 
@@ -86,7 +86,7 @@ def _model_email_values(text: str) -> list[str]:
     ]
 
 
-def test_model_viterbi_spans_cover_multiple_entity_types():
+def test_model_spans_cover_multiple_entity_types():
     from pii_app.schema import Anchor, Segment
 
     text = "Call Maria Garcia at 415-555-0199 on 2024-03-05 about invoice 88213."
@@ -111,16 +111,6 @@ def test_model_offsets_are_code_points_after_non_ascii_text():
     assert values == ["alex.smith@example.com", "alex.smith@example.com"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "Known model labeling error: the checkpoint tags the ' 👍' token right "
-        "after an email as E-private_email, so the span absorbs it. Offsets are "
-        "correct; the label is wrong. Constrained Viterbi decoding does not change "
-        "it (B-I-I-I-I-E is a valid path), so this is not a decoding defect. "
-        "Remove this marker if a future checkpoint passes."
-    ),
-)
 def test_model_span_excludes_emoji_directly_after_email():
     text = "Zoë 😀 日本語 — reach alex.smith@example.com 👍 or alex.smith@example.com."
 

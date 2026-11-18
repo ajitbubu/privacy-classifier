@@ -5,7 +5,6 @@
 #   docker build -t privacy-classifier .                          # model-backed (default)
 #   docker build --build-arg EXTRAS="postgres" -t ... .           # rules only, no torch
 #   docker build --build-arg EXTRAS="gliner2 postgres s3 sftp" ...  # + S3 and SFTP sources
-#   ... use "opf" in place of "gliner2" for openai/privacy-filter
 #   ... add "columnar msg" for Parquet, Avro and Outlook .msg files
 # SQL (SQLite, PostgreSQL) and SharePoint sources need no extra.
 #

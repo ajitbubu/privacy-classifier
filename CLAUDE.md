@@ -26,7 +26,7 @@ isolated child process).
   `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
   COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON are refused
 - ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
-- detect.py: RuleDetector + model adapters (GLiNER2Detector default, OpenAIPrivacyDetector alternative)
+- detect.py: RuleDetector + model adapters (GLiNER2Detector, the only model)
 - model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
 - resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
@@ -144,7 +144,7 @@ isolated child process).
   `ui design 3B`; tests/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: opf, paddle, postgres, watch, s3, sftp, columnar, msg)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: paddle, postgres, watch, s3, sftp, columnar, msg)
 - Tests (no model): pytest
 - Lint: ruff check .
 - Store schema: privacy-scan migrate
@@ -164,12 +164,14 @@ isolated child process).
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
-- Model accuracy (same env; gliner2 too): python tests/eval/evaluate.py --provider [--write]
+- Model accuracy (same env): python tests/eval/evaluate.py --provider [--write]
   (--write records tests/eval/model-results/<provider>.json)
 
 ## Model policy
-- Default provider: GLiNER2 PII, fastino/gliner2-privacy-filter-PII-multi (Apache 2.0, self-hosted).
-- Alternative: openai/privacy-filter via PII_NER_PROVIDER=openai_privacy_filter (no OpenAI API).
+- One model: GLiNER2 PII, fastino/gliner2-privacy-filter-PII-multi (Apache 2.0, self-hosted),
+  per docs/specs/pii-engine-spec.md §1. PII_NER_PROVIDER is gliner2 (default) or none.
+- openai/privacy-filter was removed (gap T29); do not add it or another model back without
+  a spec change.
 - Model selection happens ONLY in providers.py/settings.py via env vars.
 - Model assets load local_files_only=True; scanning must never download.
 - PII_MODEL_MANIFEST (optional): the model directory must match it exactly, or loading fails.
@@ -187,8 +189,8 @@ isolated child process).
 - Never silently fall back to rules-only mode when a model is configured.
 - Zero findings must never imply PUBLIC, compliant, anonymous, or safe to share.
 - Keep detection, legal mapping, and internal classification separate.
-- Do not map OPF's broad categories to finer subtypes (private_date != date of
-  birth; account_number != SSN/bank account) without added evidence.
+- Do not map the model's broad labels to finer subtypes (a sensitive_date is not a date
+  of birth; an account_number is not an SSN or bank account) without added evidence.
 - Do not label generic identifiers as GDPR Article 9 data.
 - Do not claim HIPAA applicability from health-related text alone.
 - Do not silently truncate files, extracted text, or model inputs.

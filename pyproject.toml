@@ -29,18 +29,17 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# OpenAI Privacy Filter (alternative provider)
-opf = [
-  "transformers>=5.22,<6",
-  "torch>=2.2,<3"
-]
 # PaddleOCR (optional OCR engine: PII_OCR_ENGINE=paddle)
 paddle = [
   "paddlepaddle>=3.3,<4",
   "paddleocr>=3.7,<4"
 ]
-# GLiNER2 (default model provider)
-gliner2 = ["gliner2==2.1.0"]
+# GLiNER2 PII, the model provider
+gliner2 = [
+  "gliner2==2.1.0",
+  "transformers>=5.22,<6",
+  "torch>=2.2,<3"
+]
 dev = [
   "pytest>=8,<10",
   "httpx>=0.28,<1",

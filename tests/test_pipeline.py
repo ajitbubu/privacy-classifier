@@ -1,21 +1,9 @@
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
-from pii_app.detect import (
-    _FORBIDDEN,
-    VITERBI_BIAS_KEYS,
-    OpenAIPrivacyDetector,
-    RuleDetector,
-    _context_limit,
-    _decode_opf_spans,
-    _load_viterbi_biases,
-    _opf_entity_from_tag,
-    _viterbi_decode,
-    _viterbi_tables,
-)
+from pii_app.detect import RuleDetector
 from pii_app.pipeline import Pipeline
 from pii_app.policy import classify
 from pii_app.schema import Anchor, Document, ScanError, Segment
@@ -139,13 +127,23 @@ def test_default_provider_is_gliner2(monkeypatch):
     from pii_app.settings import load_settings
 
     assert load_settings().provider == "gliner2"
-    assert settings_module.PROVIDERS == {
-        "openai_privacy_filter", "gliner2", "openai_privacy_filter+gliner2", "none"
-    }
+    assert settings_module.PROVIDERS == {"gliner2", "none"}
+
+
+# gap T29: GLiNER2 PII is the only model
+@pytest.mark.parametrize("removed", ["openai_privacy_filter", "openai_privacy_filter+gliner2"])
+def test_removed_providers_fail_at_start(monkeypatch, removed):
+    monkeypatch.setenv("PII_NER_PROVIDER", removed)
+    monkeypatch.setenv("PII_MODEL_PATH", "/tmp/some-model-dir")
+
+    from pii_app.settings import load_settings
+
+    with pytest.raises(ValueError, match="unknown PII_NER_PROVIDER"):
+        load_settings()
 
 
 def test_model_provider_requires_model_path(monkeypatch):
-    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter")
+    monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.delenv("PII_MODEL_PATH", raising=False)
 
     with pytest.raises(ValueError, match="PII_MODEL_PATH"):
@@ -174,9 +172,9 @@ def test_none_provider_is_explicit_rules_only(monkeypatch):
 
 def test_model_directory_must_exist():
     with pytest.raises(ScanError, match="local_model_directory_missing"):
-        from pii_app.detect import OpenAIPrivacyDetector
+        from pii_app.detect import GLiNER2Detector
 
-        OpenAIPrivacyDetector("/nonexistent/model/path")
+        GLiNER2Detector("/nonexistent/model/path")
 
 
 class FakeModelDetector:
@@ -207,7 +205,7 @@ def test_api_reports_configured_model_revision(monkeypatch, tmp_path):
 
     key = "k" * 32
     monkeypatch.setenv("PII_API_KEY", key)
-    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter")
+    monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.setenv("PII_MODEL_PATH", str(tmp_path))
     monkeypatch.setenv("PII_MODEL_REVISION", "7ffa9a04")
     monkeypatch.setattr(api, "build_model_detector", lambda settings: FakeModelDetector())
@@ -263,7 +261,7 @@ def test_cli_scan_time_value_error_is_not_echoed(monkeypatch, capsys, tmp_path):
         def detect(self, segment):
             raise ValueError(f"bad span near {marker}")
 
-    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter")
+    monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.setenv("PII_MODEL_PATH", str(tmp_path))
     monkeypatch.setattr(cli, "build_model_detector", lambda settings: ExplodingDetector())
     path = tmp_path / "example.txt"
@@ -286,220 +284,6 @@ def test_cli_scan_error_reports_code(monkeypatch, capsys, tmp_path):
 
     assert code == 2
     assert output == "Scan failed: unsupported_file_type\n"
-
-
-# ---------------------------------------------------------------------------
-# OPF label mapping (native categories are broad; never invent subtypes)
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "tag,expected",
-    [
-        ("B-private_person", "PERSON"),
-        ("I-private_person", "PERSON"),
-        ("B-private_email", "EMAIL"),
-        ("B-account_number", "ACCOUNT_IDENTIFIER"),
-        ("B-secret", "SECRET"),
-        ("E-private_email", "EMAIL"),
-        ("S-private_phone", "PHONE"),
-        ("O", None),
-    ],
-)
-def test_opf_tag_mapping(tag, expected):
-    assert _opf_entity_from_tag(tag) == expected
-
-
-def test_opf_private_date_is_not_date_of_birth():
-    # Broad native categories must NOT be mapped to finer subtypes.
-    assert _opf_entity_from_tag("B-private_date") == "PRIVATE_DATE"
-    assert _opf_entity_from_tag("B-private_date") != "DATE_OF_BIRTH"
-
-
-def test_opf_bioes_decoding_keeps_end_token_and_trims_bpe_space():
-    # Offsets/tags as emitted by the real checkpoint: byte-level BPE offsets
-    # include the leading space, and the final token carries an E- tag.
-    text = "Reach out to alex.smith@example.com or alex.smith@example.com."
-    offsets = [(0, 5), (5, 9), (9, 12), (12, 17), (17, 19), (19, 23), (23, 31),
-               (31, 35), (35, 38), (38, 43), (43, 45), (45, 49), (49, 57),
-               (57, 61), (61, 62)]
-    email = ["B-private_email", "I-private_email", "I-private_email",
-             "I-private_email", "E-private_email"]
-    tags = ["O", "O", "O", *email, "O", *email, "O"]
-
-    spans = _decode_opf_spans(offsets, tags, text)
-
-    assert [(e, s, t) for e, s, t in spans] == [("EMAIL", 13, 35), ("EMAIL", 39, 61)]
-    for _, start, end in spans:
-        assert text[start:end] == "alex.smith@example.com"
-
-
-def test_opf_bioes_single_and_adjacent_entities_stay_separate():
-    text = "Ann Bob 555"
-    offsets = [(0, 0), (0, 3), (3, 7), (7, 11), (11, 11)]
-    tags = ["O", "S-private_person", "S-private_person", "S-private_phone", "O"]
-
-    spans = _decode_opf_spans(offsets, tags, text)
-
-    assert spans == [("PERSON", 0, 3), ("PERSON", 4, 7), ("PHONE", 8, 11)]
-
-
-# ---------------------------------------------------------------------------
-# OPF model input must never be silently truncated
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    "tokenizer_limit,position_limit,expected",
-    [
-        (512, 131072, 512),
-        (int(1e30), 2048, 2048),  # transformers' "unset" sentinel is ignored
-        (None, 4096, 4096),
-        (1024, None, 1024),
-    ],
-)
-def test_opf_context_limit_uses_smallest_known_limit(
-    tokenizer_limit, position_limit, expected
-):
-    tokenizer = SimpleNamespace(model_max_length=tokenizer_limit)
-    config = SimpleNamespace(max_position_embeddings=position_limit)
-    assert _context_limit(tokenizer, config) == expected
-
-
-def test_opf_context_limit_unknown_fails_explicitly():
-    tokenizer = SimpleNamespace(model_max_length=int(1e30))
-    config = SimpleNamespace()
-    with pytest.raises(ScanError) as error:
-        _context_limit(tokenizer, config)
-    assert error.value.code == "model_context_length_unknown"
-
-
-def test_opf_window_over_context_limit_fails_instead_of_truncating():
-    calls = []
-
-    def fake_tokenizer(text, **kwargs):
-        calls.append(kwargs)
-        n = len(text)  # one token per character: far over the limit below
-        return {"input_ids": [[0] * n], "offset_mapping": [[(i, i + 1) for i in range(n)]]}
-
-    detector = OpenAIPrivacyDetector.__new__(OpenAIPrivacyDetector)
-    detector.tokenizer = fake_tokenizer
-    detector.max_tokens = 8
-    segment = Segment(
-        id="s1", text="a long synthetic sentence", method="test", anchor=Anchor(path="t")
-    )
-
-    with pytest.raises(ScanError) as error:
-        detector.detect(segment)
-
-    assert error.value.code == "model_input_exceeds_context"
-    assert calls and all(call.get("truncation") is False for call in calls)
-
-
-# ---------------------------------------------------------------------------
-# OPF constrained Viterbi decoding: degenerate cases fail, never fall back
-# ---------------------------------------------------------------------------
-
-BIASES = {key: float(index + 1) for index, key in enumerate(VITERBI_BIAS_KEYS)}
-
-
-def _write_calibration(tmp_path, biases):
-    path = tmp_path / "viterbi_calibration.json"
-    path.write_text(json.dumps({"operating_points": {"default": {"biases": biases}}}))
-    return path
-
-
-def test_opf_detector_name_records_viterbi_decoding():
-    # Findings and model_reference carry this name; it must reveal the decoder.
-    assert OpenAIPrivacyDetector.name == "openai_privacy_filter/local-viterbi"
-
-
-def test_viterbi_calibration_loads_default_operating_point(tmp_path):
-    assert _load_viterbi_biases(_write_calibration(tmp_path, BIASES)) == BIASES
-
-
-def test_viterbi_calibration_missing_fails_explicitly(tmp_path):
-    with pytest.raises(ScanError) as error:
-        _load_viterbi_biases(tmp_path / "viterbi_calibration.json")
-    assert error.value.code == "viterbi_calibration_missing"
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        "not json",
-        json.dumps({"operating_points": {}}),
-        json.dumps({"operating_points": {"default": {"biases": {}}}}),
-        json.dumps({"operating_points": {"default": {"biases": {**BIASES, "extra": 0}}}}),
-        json.dumps({"operating_points": {"default": {"biases": {
-            **BIASES, VITERBI_BIAS_KEYS[0]: True}}}}),
-        json.dumps({"operating_points": {"default": {"biases": {
-            **BIASES, VITERBI_BIAS_KEYS[0]: "1.0"}}}}),
-        json.dumps({"operating_points": {"default": {"biases": {
-            **BIASES, VITERBI_BIAS_KEYS[0]: float("inf")}}}}),
-    ],
-)
-def test_viterbi_calibration_invalid_fails_explicitly(tmp_path, content):
-    path = tmp_path / "viterbi_calibration.json"
-    path.write_text(content)
-    with pytest.raises(ScanError) as error:
-        _load_viterbi_biases(path)
-    assert error.value.code == "viterbi_calibration_invalid"
-
-
-def test_viterbi_tables_enforce_bioes_and_apply_biases():
-    labels = ["O", "B-x", "I-x", "E-x", "S-x", "B-y", "I-y"]
-    o, bx, ix, ex, sx, by, iy = range(len(labels))
-    start, end, trans = _viterbi_tables(labels, BIASES)
-    b = BIASES
-
-    assert [start[i] == 0.0 for i in range(7)] == [True, True, False, False, True, True, False]
-    assert [end[i] == 0.0 for i in range(7)] == [True, False, False, True, True, False, False]
-
-    assert trans[o][o] == b["transition_bias_background_stay"]
-    assert trans[o][bx] == b["transition_bias_background_to_start"]
-    assert trans[o][sx] == b["transition_bias_background_to_start"]
-    assert trans[bx][ix] == b["transition_bias_inside_to_continue"]
-    assert trans[ix][ex] == b["transition_bias_inside_to_end"]
-    assert trans[ex][o] == b["transition_bias_end_to_background"]
-    assert trans[sx][by] == b["transition_bias_end_to_start"]
-
-    for prev, nxt in [(o, ix), (o, ex), (bx, o), (bx, iy), (ix, by), (ex, ix), (sx, ix)]:
-        assert trans[prev][nxt] == _FORBIDDEN, (labels[prev], labels[nxt])
-
-
-@pytest.mark.parametrize("labels", [["B-x", "E-x"], ["O", "X-x"], ["O", "B_x"]])
-def test_viterbi_tables_reject_unexpected_label_space(labels):
-    with pytest.raises(ScanError) as error:
-        _viterbi_tables(labels, BIASES)
-    assert error.value.code == "model_label_space_unexpected"
-
-
-def _zero_bias_tables(labels):
-    torch = pytest.importorskip("torch")
-    biases = {key: 0.0 for key in VITERBI_BIAS_KEYS}
-    return torch, [torch.tensor(t) for t in _viterbi_tables(labels, biases)]
-
-
-def test_viterbi_decode_replaces_invalid_argmax_path():
-    labels = ["O", "B-x", "I-x", "E-x"]
-    torch, tables = _zero_bias_tables(labels)
-    logprobs = torch.full((3, 4), -20.0)
-    logprobs[0, 0], logprobs[0, 1] = -0.1, -3.0  # O best, B-x possible
-    logprobs[1, 2], logprobs[1, 0] = -0.1, -1.0  # I-x best: invalid after O
-    logprobs[2, 0], logprobs[2, 3] = -0.1, -2.0  # O best, E-x possible
-
-    assert logprobs.argmax(dim=-1).tolist() == [0, 2, 0]  # O, I-x, O: not valid BIOES
-    # O,O,O scores -1.2; B,I,E scores -5.1.
-    assert _viterbi_decode(logprobs, *tables) == [0, 0, 0]
-
-
-def test_viterbi_decode_no_valid_path_fails_explicitly():
-    torch, tables = _zero_bias_tables(["O", "B-x", "E-x"])
-    logprobs = torch.full((2, 3), float("nan"))
-    with pytest.raises(ScanError) as error:
-        _viterbi_decode(logprobs, *tables)
-    assert error.value.code == "viterbi_no_valid_path"
 
 
 # ---------------------------------------------------------------------------

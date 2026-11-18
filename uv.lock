@@ -1393,14 +1393,12 @@ dev = [
 ]
 gliner2 = [
     { name = "gliner2" },
-]
-msg = [
-    { name = "olefile" },
-]
-opf = [
     { name = "torch", version = "2.15.0", source = { registry = "https://pypi.org/simple" }, marker = "sys_platform != 'linux'" },
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "transformers" },
+]
+msg = [
+    { name = "olefile" },
 ]
 paddle = [
     { name = "paddleocr" },
@@ -1449,13 +1447,13 @@ requires-dist = [
     { name = "regex", specifier = ">=2024.4" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
     { name = "sqlalchemy", specifier = ">=2.0.30,<3" },
-    { name = "torch", marker = "sys_platform == 'linux' and extra == 'opf'", specifier = ">=2.2,<3", index = "https://download.pytorch.org/whl/cpu" },
-    { name = "torch", marker = "sys_platform != 'linux' and extra == 'opf'", specifier = ">=2.2,<3" },
-    { name = "transformers", marker = "extra == 'opf'", specifier = ">=5.22,<6" },
+    { name = "torch", marker = "sys_platform == 'linux' and extra == 'gliner2'", specifier = ">=2.2,<3", index = "https://download.pytorch.org/whl/cpu" },
+    { name = "torch", marker = "sys_platform != 'linux' and extra == 'gliner2'", specifier = ">=2.2,<3" },
+    { name = "transformers", marker = "extra == 'gliner2'", specifier = ">=5.22,<6" },
     { name = "uvicorn", specifier = ">=0.30,<1" },
     { name = "watchdog", marker = "extra == 'watch'", specifier = ">=4,<7" },
 ]
-provides-extras = ["opf", "paddle", "gliner2", "dev", "postgres", "watch", "s3", "sftp", "columnar", "msg"]
+provides-extras = ["paddle", "gliner2", "dev", "postgres", "watch", "s3", "sftp", "columnar", "msg"]
 
 [[package]]
 name = "propcache"

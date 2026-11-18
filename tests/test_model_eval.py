@@ -27,7 +27,7 @@ GOLD = json.loads((EVAL / "model_gold.json").read_text())
 
 
 class FakeModel:
-    """Finds gold values in the synthetic text: names exactly, dates of birth under OPF's
+    """Finds gold values in the synthetic text: names exactly, dates of birth under the
     broad PRIVATE_DATE, addresses without their last token, and one organisation as a
     PERSON (a false positive). Nothing else."""
 

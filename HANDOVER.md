@@ -48,16 +48,16 @@ and remaining limitations. Propose the next small implementation task.
 Download the checkpoint (one-time provisioning, separate from scanning):
 
 ```bash
-python -m pip install -e ".[opf]"
-huggingface-cli download openai/privacy-filter \
-  --local-dir models/openai-privacy-filter
+python -m pip install -e ".[gliner2]"
+huggingface-cli download fastino/gliner2-privacy-filter-PII-multi \
+  --local-dir models/gliner2-pii
 ```
 
 Then run the real-checkpoint integration tests:
 
 ```
-PII_NER_PROVIDER=openai_privacy_filter \
-PII_MODEL_PATH=/absolute/path/to/privacy-classifier/models/openai-privacy-filter \
+PII_NER_PROVIDER=gliner2 \
+PII_MODEL_PATH=/absolute/path/to/privacy-classifier/models/gliner2-pii \
 pytest tests/test_model_integration.py
 ```
 
@@ -70,7 +70,7 @@ checkpoint — never to guess or reconstruct spans.
 | Order | Task | Required output |
 |---|---|---|
 | 1 | Validate starter | install + tests + lint + lockfile pass |
-| 2 | Verify OpenAI Privacy Filter integration | real-checkpoint span contract test, pinned revision recorded |
+| 2 | Verify the GLiNER2 PII integration | real-checkpoint span contract test, pinned revision recorded |
 | 3 | Isolate parsing | separate worker process/container, CPU/memory limits, timeout, no network |
 | 4 | Improve extraction | OCR coordinates, embedded-image handling, Docling/PaddleOCR comparison |
 | 5 | Add evaluation corpus | gold annotations, entity/format/language metrics, regression gates |
@@ -86,18 +86,7 @@ checkpoint — never to guess or reconstruct spans.
   control — configure filesystem permissions for anything genuinely sensitive.
 - Never paste secrets, API keys, or customer data into prompts.
 
-## 7. Switching to GLiNER2 later
+## 7. The model
 
-No code change — configuration only:
+GLiNER2 PII is the only model (docs/specs/pii-engine-spec.md §1); section 4 sets it up.
 
-```bash
-python -m pip install -e ".[gliner2]"
-huggingface-cli download fastino/gliner2-privacy-filter-PII-multi \
-  --local-dir models/gliner2-pii
-
-export PII_NER_PROVIDER=gliner2
-export PII_MODEL_PATH="$PWD/models/gliner2-pii"
-# restart the API / rerun the CLI
-```
-
-Re-run the evaluation suite before treating results as equivalent.

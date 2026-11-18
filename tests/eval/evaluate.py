@@ -4,7 +4,7 @@
     .venv/bin/python tests/eval/evaluate.py --write    # record new rules baseline
 
     # gap T21: the configured model on the model corpus (names, addresses, dates, accounts)
-    PII_NER_PROVIDER=openai_privacy_filter PII_MODEL_PATH=... \\
+    PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... \\
         .venv/bin/python tests/eval/evaluate.py --provider [--write]
 
 Matching is by (document, entity, normalized value), so spacing variants and
@@ -29,8 +29,8 @@ HERE = Path(__file__).parent
 BASELINE = HERE / "baseline.json"
 MODEL_RESULTS = HERE / "model-results"
 
-# The models name the same thing differently: OPF says PRIVATE_DATE and ACCOUNT_IDENTIFIER
-# where GLiNER2 may say DATE_OF_BIRTH or BANK_ACCOUNT. Compare them as one class.
+# One thing has several labels: a date of birth may come back as DATE_OF_BIRTH or as the
+# broader PRIVATE_DATE, an account as BANK_ACCOUNT or ACCOUNT_IDENTIFIER. Compare by class.
 CLASSES = {
     "DATE_OF_BIRTH": "DATE", "PRIVATE_DATE": "DATE",
     "ACCOUNT_IDENTIFIER": "ACCOUNT", "BANK_ACCOUNT": "ACCOUNT",
