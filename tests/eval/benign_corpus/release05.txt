@@ -1,0 +1,4 @@
+Release notes for version 7.20.9
+Shipped on Thursday. Build 20248936 replaces build 20251139.
+Fixes issue #2815 and updates the Kelvin scale support.
+Next release is planned for Tuesday of week 52.

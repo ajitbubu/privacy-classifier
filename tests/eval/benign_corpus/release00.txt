@@ -1,0 +1,4 @@
+Release notes for version 4.10.4
+Shipped on Monday. Build 20240693 replaces build 20247477.
+Fixes issue #7247 and updates a Newton meter support.
+Next release is planned for Thursday of week 46.

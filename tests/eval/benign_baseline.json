@@ -1,0 +1,8 @@
+{
+ "detection_mode": "rules_only",
+ "documents_flagged": 7,
+ "false_positives": {
+  "PAYMENT_CARD": 1,
+  "US_SSN": 6
+ }
+}

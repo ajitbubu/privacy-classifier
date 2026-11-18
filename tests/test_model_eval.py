@@ -107,3 +107,57 @@ def test_rules_only_is_refused_not_recorded_as_a_model(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match="no model to evaluate"):
         evaluate.main()
     assert not (tmp_path / "model-results").exists()
+
+
+# --- Benign corpus (gap T31): documents with no personal data ----------------------------
+
+BENIGN_GOLD = json.loads((EVAL / "benign_gold.json").read_text())
+
+
+# gap T31
+def test_benign_corpus_matches_its_builder_and_expects_nothing():
+    docs = _load("build_corpus").benign_docs()
+    assert {name for name, _ in docs} == set(BENIGN_GOLD) and len(docs) == 30
+    assert all(items == [] for items in BENIGN_GOLD.values())
+    for name, body in docs:
+        assert (EVAL / "benign_corpus" / name).read_text(encoding="utf-8") == body
+        assert "@" not in body  # an email address is the entity itself, not a look-alike
+
+
+# gap T31
+def test_rules_gain_no_false_positives_on_benign_documents():
+    baseline = json.loads((EVAL / "benign_baseline.json").read_text())
+    result = evaluate.evaluate(**evaluate.BENIGN)
+    assert result["detection_mode"] == baseline["detection_mode"] == "rules_only"
+    found = {entity: m["fp"] for entity, m in result["metrics"].items()}
+    worse = {entity: (count, baseline["false_positives"].get(entity, 0))
+             for entity, count in found.items()
+             if count > baseline["false_positives"].get(entity, 0)}
+    assert worse == {}
+    assert result["documents_flagged"] <= baseline["documents_flagged"]
+    # Everything reported on this corpus is a false positive: nothing can be a hit.
+    assert all(m["tp"] == 0 and m["fn"] == 0 for m in result["metrics"].values())
+
+
+class WeekdayModel:
+    """Calls every "Monday" a date: one false positive in each document that has one."""
+
+    name = "weekday-model/1"
+
+    def detect(self, segment: Segment) -> list[Detection]:
+        return [Detection(segment_id=segment.id, start=m.start(), end=m.end(),
+                          entity="PRIVATE_DATE", detector=self.name, validation="model_candidate")
+                for m in re.finditer("Monday", segment.text)]
+
+
+# gap T31
+def test_documents_with_a_false_positive_are_counted():
+    pipeline = Pipeline(model_detector=WeekdayModel(), model_revision="test")
+    result = evaluate.evaluate(pipeline, detectors={WeekdayModel.name},
+                               classes=evaluate.CLASSES, **evaluate.BENIGN)
+    with_monday = sum("Monday" in (EVAL / "benign_corpus" / name).read_text()
+                      for name in BENIGN_GOLD)
+    assert 0 < with_monday < len(BENIGN_GOLD)
+    assert result["documents_flagged"] == with_monday
+    assert result["flag_rate"] == round(with_monday / len(BENIGN_GOLD), 4)
+    assert result["metrics"]["DATE"]["fp"] == with_monday  # counted once per document

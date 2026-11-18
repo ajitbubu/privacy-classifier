@@ -1,0 +1,4 @@
+Release notes for version 7.5.13
+Shipped on Monday. Build 20247612 replaces build 20257915.
+Fixes issue #1876 and updates a Newton meter support.
+Next release is planned for Monday of week 14.

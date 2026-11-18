@@ -132,7 +132,8 @@ isolated child process).
 - web/: React 19 + Vite UI (pages: Upload, Configure, ScanProgress,
   ScanResults, RedactionStyle, RedactionPreview); vitest + Playwright e2e
 - tests/eval/, tests/golden/: evaluation corpus/baseline and extraction fixtures;
-  tests/eval/model_corpus/: names, addresses, dates, accounts, for comparing the models;
+  tests/eval/model_corpus/: names, addresses, dates, accounts, to measure the model;
+  tests/eval/benign_corpus/: no personal data, to measure false positives;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
 - Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
@@ -166,7 +167,7 @@ isolated child process).
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
-- Model accuracy (same env): python tests/eval/evaluate.py --provider [--write]
+- Model accuracy (same env): python tests/eval/evaluate.py --provider [--benign] [--write]
   (--write records tests/eval/model-results/<provider>.json)
 
 ## Model policy
@@ -214,9 +215,9 @@ isolated child process).
 ## Production gaps
 - TLS in front of the API and a production way to serve the UI (in-app API keys,
   browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
-- A release gate with the model loaded (the rules-only baseline in tests/eval runs in
-  CI on every push; the model harness exists (evaluate.py --provider) but no model
-  result has been recorded, and CI has no model)
+- A release gate with the model loaded (the rules-only baselines in tests/eval run in CI on
+  every push; GLiNER2 results are recorded by hand in tests/eval/model-results/, CI has no
+  model, and on the benign corpus the stock model flags every document: docs/plans, gap T31)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph);

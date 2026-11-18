@@ -172,6 +172,18 @@ def main():
     print(f"{len(model_gold)} model documents, "
           f"{sum(len(v) for v in model_gold.values())} gold values")
 
+    # gap T31: documents with no personal data; whatever is reported there is wrong.
+    benign_corpus = HERE / "benign_corpus"
+    benign_corpus.mkdir(exist_ok=True)
+    for old in benign_corpus.iterdir():
+        old.unlink()
+    benign = benign_docs()
+    for name, body in benign:
+        (benign_corpus / name).write_text(body, encoding="utf-8")
+    (HERE / "benign_gold.json").write_text(
+        json.dumps({name: [] for name, _ in benign}, indent=1, sort_keys=True) + "\n")
+    print(f"{len(benign)} benign documents")
+
 
 # --- Model corpus (gap T21) ------------------------------------------------------------
 # What the rules cannot find and the models are for: names, free-form addresses, dates and
@@ -251,6 +263,95 @@ def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str
         docs.append((f"chat{index:02d}.txt", body, [
             ("PERSON", name), ("DATE_OF_BIRTH", dob), ("ADDRESS", home), ("PHONE", phone_),
             ("ACCOUNT_IDENTIFIER", acct)]))
+    return docs
+
+
+
+# --- Benign corpus (gap T31) -----------------------------------------------------------
+# No person appears in these documents. They hold what detectors mistake for personal
+# data. No email address, phone number, IP address or credential is included: those are
+# the entities themselves, not look-alikes.
+
+WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
+ORGANISATIONS = ["Northwind Savings", "Lincoln Park Zoo", "Victoria Station", "Mercedes",
+                 "Johnson Controls", "Wellington College", "Morgan Stanley", "St Thomas Hospital"]
+PLACES = ["Washington State", "Lake Victoria", "the Hudson River", "Mount Cook",
+          "the Bay of Bengal", "Queensland"]
+PRODUCTS = ["the Ada compiler", "the Tesla coil", "a Newton meter", "the Pascal language",
+            "a Rubik cube", "the Kelvin scale"]
+
+
+def benign_docs(seed: int = 20261118) -> list[tuple[str, str]]:
+    """(file name, text) for the benign corpus; deterministic for a seed."""
+    r = random.Random(seed)
+
+    def day() -> str:
+        year, month, dom = r.randint(2024, 2026), r.randint(1, 12), r.randint(1, 28)
+        return r.choice([f"{dom} {MONTHS[month - 1]} {year}", f"{year}-{month:02d}-{dom:02d}",
+                         f"{MONTHS[month - 1]} {dom}, {year}"])
+
+    def version() -> str:
+        return f"{r.randint(1, 9)}.{r.randint(0, 20)}.{r.randint(0, 40)}"
+
+    def hexes(n: int) -> str:
+        return "".join(r.choice("0123456789abcdef") for _ in range(n))
+
+    def uuid() -> str:
+        return f"{hexes(8)}-{hexes(4)}-4{hexes(3)}-a{hexes(3)}-{hexes(12)}"
+
+    def not_a_card() -> str:
+        while True:
+            value = "".join(str(r.randint(0, 9)) for _ in range(16))
+            if not luhn(value):
+                return " ".join(value[i:i + 4] for i in range(0, 16, 4))
+
+    def isbn() -> str:
+        stem = "978" + "".join(str(r.randint(0, 9)) for _ in range(9))
+        check = (10 - sum(int(c) * (3 if i % 2 else 1) for i, c in enumerate(stem)) % 10) % 10
+        return f"{stem[:3]}-{stem[3]}-{stem[4:7]}-{stem[7:12]}-{check}"
+
+    docs = []
+    for index in range(6):
+        docs.append((f"release{index:02d}.txt", (
+            f"Release notes for version {version()}\n"
+            f"Shipped on {r.choice(WEEKDAYS)}. Build {r.randint(20240101, 20261231)} replaces "
+            f"build {r.randint(20240101, 20261231)}.\n"
+            f"Fixes issue #{r.randint(1000, 9999)} and updates {r.choice(PRODUCTS)} support.\n"
+            f"Next release is planned for {r.choice(WEEKDAYS)} of week {r.randint(1, 52)}.\n")))
+    for index in range(6):
+        docs.append((f"invoice{index:02d}.txt", (
+            f"Invoice INV-{r.randint(2024, 2026)}-{r.randint(1, 9999):04d} dated {day()}, "
+            f"due {day()}.\n"
+            f"Order {r.randint(100, 899)}-{r.randint(10, 99)}-{r.randint(1000, 9999)} for "
+            f"{r.choice(ORGANISATIONS)}.\n"
+            f"Part AB-{r.randint(10000, 99999)}, quantity {r.randint(1, 500)}, "
+            f"total {r.randint(100, 9999)}.00 USD.\n"
+            f"Batch reference {not_a_card()}.\n")))
+    for index in range(6):
+        lines = [f"{r.randint(2024, 2026)}-{r.randint(1, 12):02d}-{r.randint(1, 28):02d}T"
+                 f"{r.randint(0, 23):02d}:{r.randint(0, 59):02d}:{r.randint(0, 59):02d}Z INFO "
+                 f"request_id={uuid()} status={r.choice([200, 204, 404, 500])} "
+                 f"duration={r.randint(1, 900)}ms" for _ in range(4)]
+        docs.append((f"log{index:02d}.txt",
+                     "\n".join(lines) + f"\ncommit {hexes(40)} deployed\n"))
+    for index in range(4):
+        docs.append((f"listing{index:02d}.txt", (
+            f"{r.choice(ORGANISATIONS)}\n"
+            f"{r.randint(2, 240)} {r.choice(STREETS)}, Leeds LS{r.randint(1, 9)} "
+            f"{r.randint(1, 9)}AP\n"
+            f"Open {WEEKDAYS[0]} to {WEEKDAYS[4]}, {r.randint(7, 10)} to {r.randint(16, 20)}.\n"
+            f"Closed on public holidays.\n")))
+    for index in range(4):
+        docs.append((f"settings{index:02d}.txt", (
+            f"MAX_RETRIES={r.randint(1, 9)}\nTIMEOUT_MS={r.randint(500, 9000)}\n"
+            f"REGION=eu-west-{r.randint(1, 3)}\nFEATURE_NEW_UI={r.choice(['true', 'false'])}\n"
+            f"CACHE_VERSION={version()}\nBUILD_ID={uuid()}\n")))
+    for index in range(4):
+        docs.append((f"prose{index:02d}.txt", (
+            f"The survey of {r.choice(PLACES)} covered {r.randint(1000, 9000)} sites in "
+            f"{r.randint(1990, 2024)}. {r.choice(ORGANISATIONS)} funded it, and the results "
+            f"appear in a handbook (ISBN {isbn()}). The field team used {r.choice(PRODUCTS)} "
+            f"and met every {r.choice(WEEKDAYS)} near {r.choice(PLACES)}.\n")))
     return docs
 
 
