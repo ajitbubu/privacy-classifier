@@ -40,6 +40,9 @@ isolated child process).
   any rule change
 - train/datagen.py: synthetic training data for the model (`privacy-scan datagen`): JSONL
   with exact spans and hard negatives; shares nothing with tests/eval and never writes there
+- train/finetune.py: LoRA fine-tuning with gliner2's own trainer (`privacy-scan train --config`):
+  writes an adapter and artifact.json; refuses evaluation data; scan with it via
+  PII_MODEL_ADAPTER_PATH (the detector name carries the adapter's hash)
 - identifiers.py: country ID rules (format + checksum + nearby label; India
   labels in English and Hindi)
 - sensitive.py: special/sensitive-category keyword detector (review-only)
@@ -151,7 +154,7 @@ isolated child process).
   `ui design 3B`; tests/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: paddle, postgres, watch, s3, sftp, columnar, msg)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg)
 - Tests (no model): pytest
 - Lint: ruff check .
 - Store schema: privacy-scan migrate
@@ -172,7 +175,9 @@ isolated child process).
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
-  (data/synthetic/ is git-ignored; fine-tuning itself is not built yet)
+  (data/synthetic/ and artifacts/ are git-ignored)
+- Fine-tune (needs the `train` extra and a local model): privacy-scan train --config train.yaml
+  (format in src/pii_app/train/finetune.py); then PII_MODEL_ADAPTER_PATH=<output_dir>/final
 - Model accuracy (same env): python tests/eval/evaluate.py --provider [--benign] [--write]
 - Gates (tests/eval/gates.yaml; exits 1 when one fails): python tests/eval/evaluate.py --gates
   (rules) | --provider --gates (rules + model, same env)

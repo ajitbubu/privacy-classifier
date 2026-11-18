@@ -29,9 +29,12 @@ def build_model_detector(settings: Settings) -> Detector | None:
     # gap T29: GLiNER2 PII is the only model.
     if settings.provider == "gliner2":
         # gap T23: a configured label file replaces the built-in labels; invalid fails here.
-        labels = {"labels": load_labels(settings.gliner2_labels_path)} \
-            if settings.gliner2_labels_path else {}
-        return GLiNER2Detector(settings.model_path, **labels)
+        options = {}
+        if settings.gliner2_labels_path:
+            options["labels"] = load_labels(settings.gliner2_labels_path)
+        if settings.model_adapter_path:  # gap T28c
+            options["adapter_path"] = settings.model_adapter_path
+        return GLiNER2Detector(settings.model_path, **options)
 
     raise ScanError("unknown_detector_provider")
 

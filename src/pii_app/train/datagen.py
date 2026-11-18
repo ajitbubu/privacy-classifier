@@ -54,6 +54,18 @@ class Doc:
         self.spans.append({"start": self.length, "end": self.length + len(value), "label": label})
         return self.t(value)
 
+    def address(self, pieces: list[tuple[str | None, str]]) -> "Doc":
+        """A whole address and, inside it, each labelled part. The stock model reports
+        the parts; a model trained on the whole address alone stops doing so."""
+        start = self.length
+        for label, text in pieces:
+            if label is None:
+                self.t(text)
+            else:
+                self.s(label, text)
+        self.spans.append({"start": start, "end": self.length, "label": "address"})
+        return self
+
     @property
     def text(self) -> str:
         return "".join(self.parts)
@@ -83,12 +95,16 @@ class Values:
             f"+91 {self.r.choice('6789')}{self.r.randint(1000, 9999)} {self.r.randint(10000, 99999)}",
         ])
 
-    def address(self) -> str:
-        number, street = self.r.randint(1, 320), self.r.choice(STREETS)
+    def address(self) -> list[tuple[str | None, str]]:
+        """(label or None for a separator, text) pieces of one address."""
+        street = ("street_address", f"{self.r.randint(1, 320)} {self.r.choice(STREETS)}")
         return self.r.choice([
-            f"{number} {street}, Nagpur 4400{self.r.randint(10, 99)}",
-            f"{number} {street}, Portland, OR 972{self.r.randint(10, 99)}",
-            f"{number} {street}, Bristol BS{self.r.randint(1, 9)} {self.r.randint(1, 9)}DJ",
+            [street, (None, ", "), ("city", "Nagpur"), (None, " "),
+             ("postal_code", f"4400{self.r.randint(10, 99)}")],
+            [street, (None, ", "), ("city", "Portland"), (None, ", "),
+             ("state_or_region", "OR"), (None, " "), ("postal_code", f"972{self.r.randint(10, 99)}")],
+            [street, (None, ", "), ("city", "Bristol"), (None, " "),
+             ("postal_code", f"BS{self.r.randint(1, 9)} {self.r.randint(1, 9)}DJ")],
         ])
 
     def day(self, first_year: int, last_year: int) -> str:
@@ -146,9 +162,9 @@ def _email(v: Values) -> tuple[str, Doc]:
     sender, recipient = v.person(), v.person()
     return "email", (
         Doc().t("From: ").s("person", sender).t(" <").s("email", v.email(sender)).t(">\nTo: ")
-        .s("person", recipient).t("\nSubject: Updated contact details\n\nHello ")
-        .t(recipient.split()[0]).t(",\n\nPlease use my new number, ").s("phone_number", v.phone())
-        .t(", from next week. My postal address is now ").s("address", v.address())
+        .s("person", recipient).t("\nSubject: Updated contact details\n\nHello,\n\n")
+        .t("Please use my new number, ").s("phone_number", v.phone())
+        .t(", from next week. My postal address is now ").address(v.address())
         .t(".\n\nBest regards,\n").s("person", sender).t("\n"))
 
 
@@ -166,7 +182,7 @@ def _invoice(v: Values) -> tuple[str, Doc]:
     customer = v.person()
     return "file", (
         Doc().t(f"Invoice {v.digits(6)}\nBill to: ").s("person", customer).t("\n")
-        .s("address", v.address()).t("\nPaid with card ").s("card_number", v.card())
+        .address(v.address()).t("\nPaid with card ").s("card_number", v.card())
         .t(f".\nItems: {v.r.randint(1, 9)} x standard service plan.\n")
         .t("Refunds go to account ").s("account_number", v.account()).t(".\n"))
 
@@ -177,7 +193,7 @@ def _contract(v: Values) -> tuple[str, Doc]:
         Doc().t("This agreement is made between ").t(v.r.choice(ORGANISATIONS))
         .t(' ("the Landlord") and ').s("person", tenant).t(", born ")
         .s("date_of_birth", v.day(1950, 2004)).t(", holder of passport ")
-        .s("passport_number", v.passport()).t(", residing at ").s("address", v.address())
+        .s("passport_number", v.passport()).t(", residing at ").address(v.address())
         .t(' ("the Tenant"). The tenancy begins on ').s("date", v.day(2025, 2026))
         .t(" and runs for twelve months.\n"))
 
@@ -208,7 +224,7 @@ def _chat(v: Values) -> tuple[str, Doc]:
         Doc().t("agent: Thanks for waiting. Who am I speaking with?\ncustomer: This is ")
         .s("person", customer).t(".\nagent: And your date of birth, for security?\ncustomer: ")
         .s("date_of_birth", v.day(1950, 2004)).t("\nagent: Where should we send the letter?\n")
-        .t("customer: To ").s("address", v.address()).t(", please.\nagent: Done. We will call ")
+        .t("customer: To ").address(v.address()).t(", please.\nagent: Done. We will call ")
         .s("phone_number", v.phone()).t(" on ").s("date", v.day(2025, 2026))
         .t(" to confirm.\n"))
 

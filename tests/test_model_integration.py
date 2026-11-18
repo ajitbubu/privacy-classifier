@@ -190,3 +190,27 @@ def test_model_does_not_call_an_appointment_date_a_date_of_birth():
               if d.entity == "DATE_OF_BIRTH"]
 
     assert births == ["1964-04-07"]
+
+
+# gap T28c: two LoRA steps on the real checkpoint, then a scan with the adapter.
+def test_model_fine_tunes_and_scans_with_the_adapter(tmp_path):
+    pytest.importorskip("peft")
+    from pii_app.detect import GLiNER2Detector
+    from pii_app.schema import Anchor, Segment
+    from pii_app.train import datagen, finetune
+
+    data = tmp_path / "train.jsonl"
+    datagen.write(data, 8, 0.25, seed=4)
+    summary = finetune.finetune(finetune.TrainConfig(
+        version=1, model_path=os.environ["PII_MODEL_PATH"], data=[str(data)],
+        output_dir=str(tmp_path / "artifact"), max_steps=2))
+    assert summary["steps"] == 2 and (tmp_path / "artifact" / "artifact.json").is_file()
+
+    stock = GLiNER2Detector(os.environ["PII_MODEL_PATH"])
+    tuned = GLiNER2Detector(os.environ["PII_MODEL_PATH"], adapter_path=summary["adapter"])
+    assert tuned.name.startswith(stock.name + "+adapter@")  # results name the adapter
+
+    text = "Contact alex.smith@example.com for details."
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
+    emails = [text[d.start:d.end] for d in tuned.detect(segment) if d.entity == "EMAIL"]
+    assert emails == ["alex.smith@example.com"]

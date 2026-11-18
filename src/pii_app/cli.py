@@ -11,7 +11,7 @@ from .providers import build_extra_detectors, build_model_detector, build_ocr_en
 from .schema import ScanError
 from .settings import load_settings
 
-COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen"}
+COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train"}
 
 
 def main():
@@ -111,6 +111,10 @@ def ops_main(argv: list[str]) -> None:
     datagen.add_argument("--hard-negative-ratio", type=float, default=0.25)
     datagen.add_argument("--seed", type=int, default=1)
     datagen.add_argument("--out", type=Path, required=True)
+    # gap T28c
+    train = sub.add_parser(
+        "train", help="fine-tune the local model with LoRA (needs the train extra)")
+    train.add_argument("--config", type=Path, required=True)
     args = parser.parse_args(argv)
 
     store_url = os.getenv("PII_STORE_URL", "")
@@ -123,6 +127,12 @@ def ops_main(argv: list[str]) -> None:
 
             print(json.dumps(generator.write(args.out, args.n, args.hard_negative_ratio,
                                              args.seed)))
+            return
+
+        if args.command == "train":
+            from .train import finetune
+
+            print(json.dumps(finetune.finetune(finetune.load_config(args.config))))
             return
 
         if args.command == "migrate":

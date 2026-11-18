@@ -10,6 +10,7 @@ All detectors return spans with EXACT Python character offsets relative to the
 segment text. Never reconstruct spans with ``text.find()``.
 """
 
+import hashlib
 import ipaddress
 import re
 from datetime import date
@@ -635,7 +636,8 @@ class GLiNER2Detector:
     name = "gliner2/2.1.0"
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
-    def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None):
+    def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
+                 adapter_path: str | None = None):
         if labels is not None:
             self.labels = labels
         # A different label configuration gives different findings: it is part of the name.
@@ -643,6 +645,14 @@ class GLiNER2Detector:
         directory = Path(model_path).resolve()
         if not directory.is_dir():
             raise ScanError("local_model_directory_missing")
+        # gap T28c: a LoRA adapter trained with `privacy-scan train`. Its weights are part
+        # of the name too: results say which adapter made them.
+        adapter = Path(adapter_path).resolve() if adapter_path else None
+        if adapter is not None:
+            weights = adapter / "adapter_model.safetensors"
+            if not weights.is_file():
+                raise ScanError("local_adapter_directory_missing")
+            self.name += f"+adapter@{hashlib.sha256(weights.read_bytes()).hexdigest()[:12]}"
 
         try:
             from gliner2 import AutoExtractor
@@ -651,6 +661,8 @@ class GLiNER2Detector:
                 str(directory),
                 local_files_only=True,
             )
+            if adapter is not None:
+                self.model.load_adapter(str(adapter))
             self.model.eval()
         except Exception as exc:
             raise ScanError("local_model_load_failed") from exc

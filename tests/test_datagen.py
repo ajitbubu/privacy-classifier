@@ -12,6 +12,7 @@ from pii_app.detect import _GLINER_ALL
 from pii_app.train import datagen
 
 EVAL = Path(__file__).parent / "eval"
+ADDRESS_PARTS = {"street_address", "city", "state_or_region", "postal_code"}
 DOCS = list(datagen.generate(400, 0.25, seed=3))
 
 
@@ -31,12 +32,21 @@ def test_every_span_is_exactly_the_value_it_labels():
     labels = set()
     for document in DOCS:
         text, last_end = document["text"], 0
-        for span in sorted(document["spans"], key=lambda s: s["start"]):
+        whole = [(s["start"], s["end"]) for s in document["spans"] if s["label"] == "address"]
+        for span in sorted(document["spans"], key=lambda s: (s["start"], -s["end"])):
             value = text[span["start"]:span["end"]]
-            assert last_end <= span["start"] < span["end"] <= len(text)  # in order, no overlap
+            assert 0 <= span["start"] < span["end"] <= len(text)
             assert value == value.strip() and "\n" not in value
-            last_end = span["end"]
             labels.add(span["label"])
+            if span["label"] in ADDRESS_PARTS:  # a part lies inside one whole address
+                assert any(start <= span["start"] and span["end"] <= end for start, end in whole)
+            else:  # everything else is in order and does not overlap
+                assert last_end <= span["start"]
+                last_end = span["end"]
+        for start, end in whole:
+            parts = [text[s["start"]:s["end"]] for s in document["spans"]
+                     if s["label"] in ADDRESS_PARTS and start <= s["start"] and s["end"] <= end]
+            assert len(parts) >= 3 and text[start:end].startswith(parts[0])
         for person in _values(document, "person"):
             first, last = person.split()
             assert first in datagen.FIRST and last in datagen.LAST
@@ -47,8 +57,9 @@ def test_every_span_is_exactly_the_value_it_labels():
         for address in _values(document, "address"):
             assert any(street in address for street in datagen.STREETS)
     assert labels <= set(_GLINER_ALL)  # the model's own label names
-    assert labels >= {"person", "email", "phone_number", "address", "date_of_birth", "date",
-                      "account_number", "card_number", "passport_number", "username"}
+    assert labels == {"person", "email", "phone_number", "address", "date_of_birth", "date",
+                      "account_number", "card_number", "passport_number", "username",
+                      *ADDRESS_PARTS}
 
 
 # gap T28a

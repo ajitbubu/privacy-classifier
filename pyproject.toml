@@ -40,6 +40,13 @@ gliner2 = [
   "transformers>=5.22,<6",
   "torch>=2.2,<3"
 ]
+# Fine-tuning the model (gap T28c): gliner2's own trainer with LoRA, which needs peft.
+# Never needed to scan.
+train = [
+  "gliner2[train]==2.1.0",
+  "transformers>=5.22,<6",
+  "torch>=2.2,<3"
+]
 dev = [
   "pytest>=8,<10",
   "httpx>=0.28,<1",
