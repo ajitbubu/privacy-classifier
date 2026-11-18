@@ -237,6 +237,7 @@ def test_strict_keeps_only_checksum_or_label_evidence():
     for code in ("format_candidate", "international_format_candidate", "ipv4_format_valid",
                  "structure_plausible_not_issuance_verified", "not_validated",
                  "model_candidate", "model_candidate_label_outside_training_set",
+                 "model_candidate_below_threshold_needs_review",  # gap T23
                  "luhn_failed_review_possible_ocr", "dictionary_format_only",
                  "validation_failed_review_possible_placeholder_or_ocr"):
         assert not has_evidence(code), code

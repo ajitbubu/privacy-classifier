@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Protocol
 
 from .identifiers import ID_RULES, label_before, us_dl_states
+from .model_labels import ModelLabel, default_labels, labels_hash
 from .schema import Detection, ScanError, Segment
 
 
@@ -917,10 +918,19 @@ GLINER_SENSITIVE_LABELS = {
 _GLINER_ALL = {**GLINER_LABELS, **GLINER_SENSITIVE_LABELS}
 
 
+# gap T23: labels, entities and score cut-offs are configuration (model_labels.py).
+DEFAULT_GLINER_LABELS = default_labels(GLINER_LABELS, GLINER_SENSITIVE_LABELS)
+
+
 class GLiNER2Detector:
     name = "gliner2/2.1.0"
+    labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
-    def __init__(self, model_path: str):
+    def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None):
+        if labels is not None:
+            self.labels = labels
+        # A different label configuration gives different findings: it is part of the name.
+        self.name = f"{type(self).name}+labels@{labels_hash(self.labels)[:12]}"
         directory = Path(model_path).resolve()
         if not directory.is_dir():
             raise ScanError("local_model_directory_missing")
@@ -941,6 +951,15 @@ class GLiNER2Detector:
 
         results: list[Detection] = []
         words = list(re.finditer(r"\S+", segment.text))
+        config = {item.label: item for item in self.labels}
+        # The model is asked for everything down to the lowest review cut-off; each
+        # label's own cut-offs are applied below. Descriptions go with the label.
+        floor = min(item.review_threshold for item in self.labels)
+        if any(item.description for item in self.labels):
+            asked = {item.label: {"description": item.description} if item.description else {}
+                     for item in self.labels}
+        else:
+            asked = list(config)
 
         # Overlapping windows avoid silently truncating long documents.
         for index in range(0, len(words), 240):
@@ -951,8 +970,8 @@ class GLiNER2Detector:
             with torch.inference_mode():
                 output = self.model.extract_entities(
                     text,
-                    list(_GLINER_ALL),
-                    threshold=0.5,
+                    asked,
+                    threshold=floor,
                     include_confidence=True,
                     include_spans=True,
                 )
@@ -962,7 +981,7 @@ class GLiNER2Detector:
                 raise ScanError("model_output_contract_changed")
 
             for label, values in entities.items():
-                if label not in _GLINER_ALL or not isinstance(values, list):
+                if label not in config or not isinstance(values, list):
                     raise ScanError("model_output_contract_changed")
 
                 for item in values:
@@ -981,20 +1000,26 @@ class GLiNER2Detector:
                     ):
                         raise ScanError("model_span_contract_changed")
 
+                    chosen = config[label]
+                    if confidence < chosen.review_threshold:
+                        continue
+                    if confidence < chosen.threshold:
+                        validation = "model_candidate_below_threshold_needs_review"
+                    elif chosen.trained:
+                        validation = "model_candidate"
+                    else:
+                        validation = "model_candidate_label_outside_training_set"
+
                     results.append(
                         Detection(
                             segment_id=segment.id,
                             start=base + start,
                             end=base + end,
-                            entity=_GLINER_ALL[label],
+                            entity=chosen.entity,
                             detector=self.name,
                             score=float(confidence),
                             score_kind="model_score_not_calibrated_probability",
-                            validation=(
-                                "model_candidate"
-                                if label in GLINER_LABELS
-                                else "model_candidate_label_outside_training_set"
-                            ),
+                            validation=validation,
                         )
                     )
 

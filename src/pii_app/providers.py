@@ -5,6 +5,7 @@ extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
 from .detect import CombinedDetector, Detector, GLiNER2Detector, OpenAIPrivacyDetector
+from .model_labels import load_labels
 from .model_manifest import verify
 from .ocr import PaddleOCREngine, TesseractOCR
 from .schema import ScanError
@@ -30,13 +31,18 @@ def build_model_detector(settings: Settings) -> Detector | None:
     if settings.provider == "openai_privacy_filter":
         return OpenAIPrivacyDetector(settings.model_path, device=settings.device)
 
+    # gap T23: a configured label file replaces the built-in labels; invalid fails here.
+    labels = {}
+    if settings.gliner2_labels_path and "gliner2" in settings.provider:
+        labels = {"labels": load_labels(settings.gliner2_labels_path)}
+
     if settings.provider == "gliner2":
-        return GLiNER2Detector(settings.model_path)
+        return GLiNER2Detector(settings.model_path, **labels)
 
     if settings.provider == COMBINED:
         return CombinedDetector(
             OpenAIPrivacyDetector(settings.model_path, device=settings.device),
-            GLiNER2Detector(settings.gliner2_model_path),
+            GLiNER2Detector(settings.gliner2_model_path, **labels),
         )
 
     raise ScanError("unknown_detector_provider")

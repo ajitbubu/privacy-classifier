@@ -717,6 +717,21 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Effect on an existing install: one that never set `PII_NER_PROVIDER` and points `PII_MODEL_PATH` at an OPF checkpoint now fails at start (`local_model_load_failed`), explicitly; set `PII_NER_PROVIDER=openai_privacy_filter` to keep it.
   - Files: settings.py, the Kubernetes manifest and Helm values, the Dockerfile's default extras, README, CLAUDE.md
   - Verify: tests/test_pipeline.py::test_default_provider_is_gliner2; deploy/helm-check.py
+- **Engine plan adoption (added 2026-11-17, user decision).** The user's v1 engine plan (SPEC "PII Detection & Redaction Engine", 2026-11-17) is adopted into this repo piece by piece, one bounded change each, in this order. Its requirement IDs are quoted in each task.
+- [x] **T23 (P1)** — detection — GLiNER2 labels and thresholds from configuration, with a review band (plan R-DET-4, R-DET-6) (done 2026-11-17)
+  - `PII_GLINER2_LABELS_PATH` (optional YAML): per label its entity, `threshold`, `review_threshold`, an optional `description` (passed to the model; the gliner2 2.1.0 package accepts `{label: {"description": ...}}`, read from its source) and `trained`. Unset: the built-in 42 + 17 labels.
+  - A score at or above `threshold` is reported as before. One from `review_threshold` up to `threshold` is reported with validation `model_candidate_below_threshold_needs_review`. Below `review_threshold` it is dropped.
+  - Built-in thresholds (the plan's starting points, not calibrated): labels whose entity is RESTRICTED in policy.py 0.40 / review 0.25; other trained labels 0.55 / review 0.35. The 17 labels outside the model's training set keep 0.50 with no review band: their scores are unmeasured, and a lower cut-off there would mostly add noise.
+  - Effect: nothing reported before is dropped (the old cut-off was 0.50 for every label; a trained label scoring 0.50-0.55 is now marked for review). More low-score findings are reported, marked for review. Strict mode still drops every model finding.
+  - The detector name carries a hash of the label configuration, so changing it forces rescans.
+  - No descriptions are set by default: the model was trained on bare label names and the effect of descriptions is unmeasured.
+  - Files: model_labels.py, detect.py, settings.py, providers.py, tests/test_model_labels.py
+- [ ] **T24 (P1)** — detection — Merge step (plan R-DET-5): on overlap a checksum-validated rule finding beats a model finding; otherwise the longer span wins; ties go to the higher score. Today both are stored. Needs a decision on what the losing finding becomes (dropped, or kept as superseded), because findings have identity across runs (diff.py) and suppressions hang on them.
+- [ ] **T25 (P2)** — detection — Local resolution of review-band findings (plan R-DET-7, R-DET-9, R-DET-11): context keywords, then a small in-process verifier model, then a per-risk-tier policy; each finding records what resolved it. The verifier needs training data that does not exist yet (plan R-TRN-4).
+- [ ] **T26 (P2)** — redaction — More actions (plan R-POL-2 to R-POL-4): hash and pseudonymize (HMAC per tenant secret), generalize, tokenize with a vault. Today: blackout, asterisks, label, partial. Tokenize stores original values, which this product has never done; needs its own security review first.
+- [ ] **T27 (P2)** — sources — Write a transformed copy of a PostgreSQL schema (plan R-POL-7). SQL sources are scan-only today.
+- [ ] **T28 (P2)** — training — Synthetic data generator, LoRA fine-tuning and eval gates (plan R-TRN-1 to R-TRN-3, R-EVL-2). T21 is the start of the evaluation side.
+- Not adopted: the plan's separate `pii-engine` repo, its Typer CLI and its `/v1/detect` and `/v1/redact` routes. This repo's CLI and API stay.
 _No new tasks from Section 10 (trajectory notes only)._
 
 ## Reality check
@@ -1127,6 +1142,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
 | Docs | T20 | complete 2026-11-14 |
 | Default model: GLiNER2 PII | T22 | complete 2026-11-17; not yet measured (T21) |
+| Engine plan adoption | T23-T28 | T23 complete 2026-11-17; T24-T28 open |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |
 

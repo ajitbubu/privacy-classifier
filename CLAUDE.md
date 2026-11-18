@@ -27,6 +27,8 @@ isolated child process).
   COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON are refused
 - ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
 - detect.py: RuleDetector + model adapters (GLiNER2Detector default, OpenAIPrivacyDetector alternative)
+- model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
+  cut-offs per label; a score in the review band is reported for review, not dropped
 - identifiers.py: country ID rules (format + checksum + nearby label; India
   labels in English and Hindi)
 - sensitive.py: special/sensitive-category keyword detector (review-only)

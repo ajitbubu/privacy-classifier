@@ -17,6 +17,8 @@ class Settings:
     # the directory is not checked.
     model_manifest: str | None = None
     gliner2_model_manifest: str | None = None
+    # gap T23: GLiNER2 label configuration (model_labels.py). Unset: the built-in labels.
+    gliner2_labels_path: str | None = None
     device: str = "cpu"
     ocr: bool = True
     force_pdf_ocr: bool = False
@@ -108,6 +110,7 @@ def load_settings() -> Settings:
         gliner2_model_path=gliner2_model_path,
         model_manifest=model_manifest,
         gliner2_model_manifest=gliner2_model_manifest,
+        gliner2_labels_path=os.getenv("PII_GLINER2_LABELS_PATH") or None,
         device=os.getenv("PII_DEVICE", "cpu"),
         ocr=os.getenv("PII_OCR", "on") == "on",
         force_pdf_ocr=os.getenv("PII_FORCE_PDF_OCR", "off") == "on",
