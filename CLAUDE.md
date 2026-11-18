@@ -84,9 +84,9 @@ isolated child process).
 - redaction_service.py: approve (refused if anything changed since preview)
   and run redaction; each output is re-scanned and verified
 - redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles
-  with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly), and three
-  the web pages do not offer yet: hash and pseudonymize (HMAC with the key in
-  PII_PSEUDONYM_KEY_FILE, refused without it; pseudonymous, not anonymous) and generalize
+  with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly), plus
+  generalize, and hash and pseudonymize (HMAC with the key in PII_PSEUDONYM_KEY_FILE;
+  /v1/limits lists them only when it is set; pseudonymous, not anonymous)
 - redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
   the saved pixels (Tesseract only); the text read again must match the keyed hash the
   scan recorded (scan_files.segment_digests), or the file is refused

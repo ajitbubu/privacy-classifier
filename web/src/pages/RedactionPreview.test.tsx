@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -49,6 +49,18 @@ const bodyOf = (fetchMock: ReturnType<typeof mockFetch>, method: string, path: s
   JSON.parse(fetchMock.mock.calls.find(([u, i]) => String(u).endsWith(path) && i?.method === method)![1]!.body as string);
 
 describe("Redaction Preview", () => {
+  // gap T26b
+  it("offers Hash and Pseudonymize as styles only when the server has their key", async () => {
+    renderScreen({ "GET /v1/limits": { styles: ["blackout", "asterisks", "label", "partial", "generalize"] } });
+    expect(await screen.findByText("Generalize")).toBeTruthy();
+    expect(screen.queryByText("Hash")).toBeNull();
+    cleanup();
+    renderScreen({ "GET /v1/limits": { styles: ["blackout", "label", "pseudonymize", "hash"] } });
+    expect(await screen.findByText("Hash")).toBeTruthy();
+    expect(screen.getByText("Pseudonymize")).toBeTruthy();
+    expect(screen.queryByText("Generalize")).toBeNull();
+  });
+
   it("shows masked before and exact after, and marks a partly redacted keep", async () => {
     renderScreen({});
     const table = await screen.findByRole("table", { name: "Findings" });

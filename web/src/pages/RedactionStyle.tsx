@@ -1,5 +1,6 @@
 /**
- * Redaction Style (RedactionStyle.dc.html) with ui design 1A and 7B: four styles
+ * Redaction Style (RedactionStyle.dc.html) with ui design 1A and 7B: the styles
+ * the server can write (gap T26b adds Generalize, Pseudonymize and Hash)
  * with examples from the catalog, a per-type override table, and "Start
  * Detection" — redaction itself happens later, after Preview and approval.
  *
@@ -22,9 +23,7 @@ import { errorCopy } from "../copy/errors";
 import { Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { clearSetup, loadSetup, saveSetup, scanConfig, type Setup } from "../setup";
-import { cleanLabelText, exampleTypes, sample, STYLE_HOW, STYLE_NAMES } from "../styleSamples";
-
-const STYLES: Style[] = ["blackout", "asterisks", "label", "partial"];
+import { availableStyles, cleanLabelText, exampleTypes, sample, STYLE_HOW, STYLE_NAMES } from "../styleSamples";
 
 // PRD X1, X8: default style and live example
 export function RedactionStyle() {
@@ -33,6 +32,8 @@ export function RedactionStyle() {
   const announce = useAnnounce();
   const catalog = usePoll(api.catalog, null);
   const scan = usePoll(() => api.getScan(id), null, [id]);
+  // gap T26b: hash and pseudonymize only where the server has their key.
+  const limits = usePoll(api.limits, null);
   const [setup, setSetup] = useState<Setup | null>(null);
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -70,12 +71,14 @@ export function RedactionStyle() {
   }
 
   return <StyleForm catalog={catalog.data} setup={setup} starting={starting} problem={problem}
+                    styles={availableStyles(limits.data)}
                     onChange={setSetup} onBack={() => navigate(`/scans/${id}/configure`)}
                     onStart={() => void start(catalog.data!, setup)} />;
 }
 
-export function StyleForm({ catalog, setup, starting, problem, onChange, onBack, onStart }: {
-  catalog: Catalog; setup: Setup; starting: boolean; problem: string | null;
+export function StyleForm({ catalog, setup, starting, problem, onChange, onBack, onStart,
+                           styles = availableStyles(null) }: {
+  catalog: Catalog; setup: Setup; starting: boolean; problem: string | null; styles?: Style[];
   onChange: (next: Setup) => void; onBack: () => void; onStart: () => void;
 }) {
   const examples = exampleTypes(catalog.data_types, setup.selected);
@@ -93,7 +96,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
   const ownLabels = selectedTypes.filter((t) => options.label_text[t.id]).length;
   const sentence = (style: Style) => examples.map((t) => sample(style, t, options)).join(", ");
   const overrideOptions = [{ value: "default", label: "Use default" },
-                           ...STYLES.map((s) => ({ value: s, label: STYLE_NAMES[s] }))];
+                           ...styles.map((s) => ({ value: s, label: STYLE_NAMES[s] }))];
   // PRD X2: per-type override
   const setOverride = (entity: string, value: string) => {
     const overrides = { ...setup.overrides };
@@ -129,7 +132,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
           <p className="muted section-lede">Used for every data type unless you change it below.</p>
         </div>
         <div role="radiogroup" aria-labelledby="style-title" className="style-cards">
-          {STYLES.map((s) => (
+          {styles.map((s) => (
             <label key={s} className="scard">
               <input type="radio" name="style" className="sr-only" value={s}
                      checked={setup.style === s} onChange={() => onChange({ ...setup, style: s })} />
@@ -211,7 +214,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
               {setup.style === "partial" && " · marks a character that stays visible."}</p>
           </div>
           <dl className="compare">
-            {STYLES.map((s) => (
+            {styles.map((s) => (
               <div key={s} className={s === setup.style ? "compare-row compare-row--on" : "compare-row"}>
                 <dt>{STYLE_NAMES[s]}{s === setup.style && <span className="sr-only"> (selected)</span>}</dt>
                 <dd className="ex">{sentence(s)}</dd>

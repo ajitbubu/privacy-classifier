@@ -5,6 +5,8 @@
 #   PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING
 #   PII_API_KEYS_FILE   per-person keys, so approvals name a person
 # Optional: PII_UI_PORT (5173), PII_API_PORT (8000), PII_UI_MODE=dev|preview
+#   PII_PSEUDONYM_KEY_FILE  the Hash and Pseudonymize styles (docs/runbooks/key-rotation.md);
+#                       without it they are not offered
 #   PII_UI_API_KEY      skip the sign-in page: the proxy adds this person's key
 #                       for everyone who can reach the UI port. Only for one
 #                       person's own machine; only the proxy process reads it.

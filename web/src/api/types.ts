@@ -4,7 +4,8 @@
 export type ScanState =
   | "draft" | "queued" | "running" | "pausing" | "paused" | "completed" | "stopped" | "failed";
 export type Coverage = "scanned" | "partial" | "failed" | "not_scanned";
-export type Style = "blackout" | "asterisks" | "label" | "partial";
+// gap T26b: hash, pseudonymize and generalize (backend: redact.STYLES).
+export type Style = "blackout" | "asterisks" | "label" | "partial" | "generalize" | "pseudonymize" | "hash";
 
 export interface CoverageReason { code: string; locus: string | null; detail: string | null }
 
@@ -84,6 +85,8 @@ export interface Limits {
   max_redact_bytes: number;
   /** ...except these, redacted at any accepted size. */
   large_redactable_extensions: string[];
+  /** gap T26b: styles this server can write (hash and pseudonymize need its key). */
+  styles?: Style[];
 }
 
 export interface Health {

@@ -28,6 +28,9 @@ const TABLE: Record<string, ErrorCopy> = {
   scan_not_draft: { title: "This scan has already started.",
                     fix: "Start a new scan to add more files." },
   scan_has_no_files: { title: "Add at least one file first.", fix: "Upload a file, then continue." },
+  // gap T26b
+  pseudonym_key_not_configured: { title: "Hash and Pseudonymize aren't set up on this server.",
+                                  fix: "Choose another style, or set PII_PSEUDONYM_KEY_FILE and restart the API and the worker." },
   scan_busy: { title: "This scan is busy.", fix: "Pause or stop the scan first." },
   occurrence_not_current: { title: "This finding is from an earlier scan.",
                             fix: "Reload the preview, then decide again." },

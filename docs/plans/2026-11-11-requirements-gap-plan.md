@@ -751,7 +751,13 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
     - Images and PDFs still get black boxes, and say so (PRD X9), as for every style but black out.
     - Departures from the plan: no policy file maps labels to actions (R-POL-1, R-POL-5); these are styles of the existing per-scan and per-type choice. "Per tenant secret" is one key per installation: the product has no tenants. `redact` and `mask` are the existing styles, `allow` is the Keep decision; `fpe` is not added.
     - Files: redact.py, keys.py, settings.py, redaction_service.py, preview.py, api.py, worker.py, tests/test_redaction_actions.py, tests/test_redact.py (every writer test now runs with the three styles)
-  - [ ] T26b The web pages: the three styles on Redaction Style (the example for hash and pseudonymize can only be illustrative, the browser has no key), Preview and Results; `PII_PSEUDONYM_KEY_FILE` in the compose file, the Kubernetes manifests and the Helm chart (scripts/start-local passes the environment through); whether a client can ask which styles are available.
+  - [x] T26b (done 2026-11-18) The web pages and the setting.
+    - GET /v1/limits lists `styles`: what this server can write (hash and pseudonymize only with the key). Redaction Style and Preview offer those; an older server without the field gets every style that needs no key.
+    - Redaction Style shows each style's example. Hash and pseudonymize examples are fixed illustrative codes (the browser has no key and never a value), and the page says so; generalize shows a typical coarser value per type (a year, an age range) or the label. Preview shows the real output.
+    - Copy: `pseudonym_key_not_configured` (refused at start, preview, decision or approval) and the file reason `pseudonym_key_missing`; the image and PDF fallback now names every text style.
+    - Deploy: the compose file, Kubernetes manifests and Helm chart run the scheduled scanner only, which never redacts, so they get no setting. scripts/start-local passes the environment through and names the setting; docs/runbooks/key-rotation.md says how to create the key and why it has no rotation.
+    - Results pages need no change: they show the style name from STYLE_NAMES.
+    - Files: api.py, web/src (api/types.ts, styleSamples.ts, pages/RedactionStyle.tsx, pages/RedactionPreview.tsx, copy/errors.ts, copy/reasons.ts and their tests), tests/test_redaction_actions.py, docs/runbooks/key-rotation.md, scripts/start-local
   - [ ] T26c Tokenize with a vault (plan R-POL-4). Needs its own security review first: it stores original values.
 - [ ] **T27 (P2)** — sources — Write a transformed copy of a PostgreSQL schema (plan R-POL-7). SQL sources are scan-only today.
 - [ ] **T28 (P2)** — training — Synthetic data generator, LoRA fine-tuning and eval gates (plan R-TRN-1 to R-TRN-5, R-EVL-2). T21 and T31 are the evaluation side. In parts:
@@ -1242,7 +1248,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | Labels no corpus measured | T34 | complete 2026-11-17 |
 | What the gates count (keyword mentions, gold boundaries) | T36 | complete 2026-11-18 |
 | Merge step across entities (one case) | T37 | complete 2026-11-18 |
-| Hash, pseudonymize, generalize styles | T26a | complete 2026-11-18 (engine and API); T26b (web), T26c (tokenize) open |
+| Hash, pseudonymize, generalize styles | T26a, T26b | complete 2026-11-18; T26c (tokenize) open |
 | Output re-scan refuses masks read as values | T38 | complete 2026-11-18 |
 | Every masked position re-scanned | T39 | complete 2026-11-18 |
 | Date label for review only; account cut-offs 0.50 | T32 | complete 2026-11-17 |

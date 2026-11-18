@@ -287,7 +287,7 @@ def get_catalog(request: Request):
 
 # PRD U5: limits shown before upload
 @app.get("/v1/limits", dependencies=[Depends(authenticate)])
-def get_limits():
+def get_limits(request: Request):
     """Per-file limits and per-type capability, so the UI states only what the
     backend does: a type in accepted_extensions is scanned; one also in
     redactable_extensions gets a redacted copy."""
@@ -307,7 +307,16 @@ def get_limits():
         "max_image_pixels": MAX_PIXELS,
         "accepted_extensions": sorted(ALLOWED),
         "redactable_extensions": redactable_extensions(),
+        # gap T26b: the redaction styles this server can write; hash and pseudonymize
+        # only with PII_PSEUDONYM_KEY_FILE.
+        "styles": [style for style in STYLES
+                   if style not in KEYED_STYLES or _pseudonym_key_configured(request)],
     }
+
+
+def _pseudonym_key_configured(request: Request) -> bool:
+    up = getattr(request.app.state, "uploads", None)
+    return bool(up is not None and up.redactions.pseudonym_key)
 
 
 def run_scan(data: bytes, filename: str):

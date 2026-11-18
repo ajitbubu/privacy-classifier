@@ -255,6 +255,8 @@ def _scanned(client, style="label"):
 # gap T26a
 def test_the_api_previews_the_keyed_styles_when_a_key_is_configured(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path, pseudonym_key=True) as client:
+        # gap T26b: the server says which styles it can write.
+        assert client.get("/v1/limits", headers=NAMED).json()["styles"] == list(STYLES)
         scan_id = _scanned(client, style="hash")
         for style, expected in (("hash", _mac(EMAIL)[:16]),
                                 ("pseudonymize", f"[EMAIL ADDRESS {_mac(EMAIL)[:12].upper()}]")):
@@ -275,6 +277,9 @@ def test_the_api_previews_the_keyed_styles_when_a_key_is_configured(monkeypatch,
 # gap T26a: no key, no keyed style, at every place a style is accepted.
 def test_the_api_refuses_the_keyed_styles_without_a_key(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path, pseudonym_key=False) as client:
+        # gap T26b
+        assert client.get("/v1/limits", headers=NAMED).json()["styles"] == [
+            style for style in STYLES if style not in KEYED_STYLES]
         draft = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=NAMED).json()["id"]
         assert upload(client, draft, "notes.txt", f"Email: {EMAIL}\n".encode()).status_code == 201
         refused = client.post(f"/v1/upload-scans/{draft}/start",
