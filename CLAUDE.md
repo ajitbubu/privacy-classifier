@@ -114,6 +114,9 @@ isolated child process).
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
+- transform.py: `privacy-scan transform --job`: a SQL job's tables copied to a separate
+  target connection with found values transformed (the CSV writer and re-scan); never
+  over an existing table, never into a schema the source reads
 - retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
   column:<name>), evaluated for every asset on every run with the run's date; results are
   candidates for review, shown in the report; on a sampled table a rule keeps the entities
@@ -167,6 +170,7 @@ isolated child process).
 - Scheduled jobs: privacy-scan run --job job.yaml | privacy-scan serve --job a.yaml --job b.yaml
 - Inventory report: privacy-scan report --job job.yaml [--format html] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
+- Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
   (runbooks in docs/runbooks/)
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,

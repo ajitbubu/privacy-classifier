@@ -203,6 +203,18 @@ class EmailAlert(_Strict):
         return self
 
 
+class TransformConfig(_Strict):
+    """A transformed copy of a SQL source's tables (gap T27a; transform.py). The target's
+    URL holds a password and write rights, so it lives in its own secret file."""
+
+    target_url_secret: str
+    target_schema: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+    style: str = "label"
+    styles: dict[str, str] = Field(default_factory=dict)  # data type -> style
+    style_options: dict = Field(default_factory=dict)
+    data_types: list[str] | None = None  # None: every type detection finds
+
+
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
@@ -218,11 +230,14 @@ class Job(_Strict):
     watch: bool = False
     schedule_hint: str | None = None
     retention_rules_ref: str | None = None
+    transform: TransformConfig | None = None  # gap T27a
 
     @model_validator(mode="after")
     def _watch_needs_folder(self):
         if self.watch and self.source.kind != "fs":
             raise ValueError("watch is only for folder sources")
+        if self.transform is not None and self.source.kind != "sql":
+            raise ValueError("transform is only for SQL sources")
         return self
 
 

@@ -11,7 +11,8 @@ from .providers import build_extra_detectors, build_model_detector, build_ocr_en
 from .schema import ScanError
 from .settings import load_settings
 
-COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train"}
+COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
+            "transform"}
 
 
 def main():
@@ -115,6 +116,10 @@ def ops_main(argv: list[str]) -> None:
     train = sub.add_parser(
         "train", help="fine-tune the local model with LoRA (needs the train extra)")
     train.add_argument("--config", type=Path, required=True)
+    # gap T27a
+    transform = sub.add_parser(
+        "transform", help="write a transformed copy of a SQL source's tables to its target")
+    transform.add_argument("--job", required=True)
     args = parser.parse_args(argv)
 
     store_url = os.getenv("PII_STORE_URL", "")
@@ -134,6 +139,16 @@ def ops_main(argv: list[str]) -> None:
 
             print(json.dumps(finetune.finetune(finetune.load_config(args.config))))
             return
+
+        if args.command == "transform":
+            from .transform import TransformError, transform_job
+
+            try:
+                summary = transform_job(jobs.load_job(args.job), _pipeline(), load_settings())
+            except TransformError as exc:
+                parser.exit(2, f"Transform error: {exc.code}\n")
+            print(json.dumps(summary, sort_keys=True))
+            sys.exit(1 if summary["tables_refused"] else 0)
 
         if args.command == "migrate":
             migrate(store_url)
@@ -289,18 +304,23 @@ def _discover(args) -> int:
     return jobs.EXIT_OK
 
 
+def _pipeline() -> Pipeline:
+    settings = load_settings()
+    return Pipeline(
+        model_detector=build_model_detector(settings),
+        model_revision=settings.model_revision,
+        extra_detectors=build_extra_detectors(settings),
+        ocr_engine=build_ocr_engine(settings),
+    )
+
+
 def _job_runner(store):
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
     from . import jobs
     from .keys import load_keyring
 
     settings = load_settings()
-    pipeline = Pipeline(
-        model_detector=build_model_detector(settings),
-        model_revision=settings.model_revision,
-        extra_detectors=build_extra_detectors(settings),
-        ocr_engine=build_ocr_engine(settings),
-    )
+    pipeline = _pipeline()
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
     config = jobs.RunnerConfig.from_env()
     return lambda job, only=None: jobs.run_job(

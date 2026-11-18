@@ -1,0 +1,246 @@
+"""A transformed copy of a SQL source's tables (gap T27a; engine plan R-POL-6, R-POL-7,
+acceptance D5). The source is read only and never changes; the copy is a new table on a
+second connection; a table that exists is never overwritten. Synthetic data only.
+
+Runs on SQLite always; on PostgreSQL too when PII_TEST_POSTGRES_URL is set (the source in
+the public schema, the copy in another schema of the same database).
+"""
+
+import datetime
+import hashlib
+import json
+import os
+import sys
+import uuid
+
+import pytest
+import sqlalchemy as sa
+
+from pii_app.jobs import Job, JobConfigError, load_job
+from pii_app.pipeline import Pipeline
+from pii_app.settings import Settings
+from pii_app.transform import TransformError, transform_job
+
+EMAIL = "asha.rao@example.org"
+KEY = bytes(range(32))
+
+
+def _source_rows():
+    return [
+        {"id": 1, "name": "Ticket 1", "email": EMAIL, "joined": datetime.date(2020, 1, 2),
+         "note": f"Call back, or write to {EMAIL}", "photo": b"\x89PNG"},
+        {"id": 2, "name": "Ticket 2", "email": "sam.lee@example.net", "joined": None,
+         "note": "nothing here", "photo": None},
+        {"id": 3, "name": "Ticket 3", "email": None, "joined": datetime.date(2021, 5, 6),
+         "note": "", "photo": b"\x00"},
+    ]
+
+
+def _make_source(url: str, tables=("tickets", "contacts")):
+    engine = sa.create_engine(url)
+    meta = sa.MetaData()
+    made = []
+    for name in tables:
+        made.append(sa.Table(name, meta, sa.Column("id", sa.Integer, primary_key=True),
+                             sa.Column("name", sa.String(50)), sa.Column("email", sa.String(100)),
+                             sa.Column("joined", sa.Date), sa.Column("note", sa.Text),
+                             sa.Column("photo", sa.LargeBinary)))
+    meta.drop_all(engine)
+    meta.create_all(engine)
+    with engine.begin() as conn:
+        for table in made:
+            conn.execute(table.insert(), _source_rows())
+        if engine.dialect.name == "sqlite":
+            conn.execute(sa.text("CREATE VIEW recent AS SELECT id, email FROM tickets"))
+        else:
+            conn.execute(sa.text("CREATE OR REPLACE VIEW recent AS SELECT id, email FROM tickets"))
+    engine.dispose()
+
+
+def _snapshot(url: str) -> str:
+    """Every row of every source table, hashed: the proof the source is unchanged."""
+    engine = sa.create_engine(url)
+    digest = hashlib.sha256()
+    with engine.connect() as conn:
+        for name in ("contacts", "tickets"):
+            for row in conn.execute(sa.text(f'SELECT * FROM "{name}" ORDER BY id')):
+                digest.update(repr(tuple(row)).encode())
+    engine.dispose()
+    return digest.hexdigest()
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def env(request, tmp_path):
+    schema = None
+    if request.param == "sqlite":
+        source, target = f"sqlite:///{tmp_path / 'source.db'}", f"sqlite:///{tmp_path / 'copy.db'}"
+    else:
+        base = os.getenv("PII_TEST_POSTGRES_URL")
+        if not base:
+            pytest.skip("PII_TEST_POSTGRES_URL not set")
+        source = target = base
+        schema = f"copy_{uuid.uuid4().hex[:8]}"
+    _make_source(source)
+    (tmp_path / "source.url").write_text(source)
+    (tmp_path / "target.url").write_text(target)
+    yield {"tmp": tmp_path, "source": source, "target": target, "schema": schema}
+    engine = sa.create_engine(source)
+    with engine.begin() as conn:
+        conn.execute(sa.text('DROP VIEW IF EXISTS "recent"'))
+        for name in ("tickets", "contacts"):
+            conn.execute(sa.text(f'DROP TABLE IF EXISTS "{name}"'))
+        if schema:
+            conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+    engine.dispose()
+
+
+def _job(env, **transform) -> Job:
+    return Job.model_validate({
+        "version": 1, "name": "copyjob",
+        "source": {"kind": "sql", "url_secret": str(env["tmp"] / "source.url"),
+                   # the CI database is shared with other tests' tables
+                   "include": ["tickets", "contacts", "recent"]},
+        "transform": {"target_url_secret": str(env["tmp"] / "target.url"),
+                      "target_schema": env["schema"], **transform}})
+
+
+def _settings(env, key: bool = False) -> Settings:
+    path = None
+    if key:
+        path = env["tmp"] / "pseudonym.key"
+        path.write_bytes(KEY)
+        path.chmod(0o600)
+    return Settings(provider="none", ocr=False, pseudonym_key_file=str(path) if path else None)
+
+
+def _copy(env, name: str) -> list[dict]:
+    engine = sa.create_engine(env["target"])
+    table = sa.Table(name, sa.MetaData(), schema=env["schema"], autoload_with=engine)
+    with engine.connect() as conn:
+        rows = [dict(row._mapping) for row in conn.execute(sa.select(table).order_by(table.c.id))]
+    engine.dispose()
+    return rows
+
+
+# gap T27a
+def test_every_table_is_copied_with_found_values_transformed(env):
+    before = _snapshot(env["source"])
+    summary = transform_job(_job(env), Pipeline(), _settings(env))
+    assert _snapshot(env["source"]) == before  # the source is unchanged
+    assert summary["tables_written"] == 2 and summary["tables_refused"] == {}
+    assert summary["views_skipped"] == 1 and summary["rows_written"] == 6
+    assert summary["entities"]["EMAIL"] == 6 and summary["binary_columns_emptied"] == 2
+    rows = _copy(env, "tickets")
+    assert [r["id"] for r in rows] == [1, 2, 3]  # not transformed: copied as they are
+    assert rows[0]["email"] == "[EMAIL ADDRESS]" and rows[1]["email"] == "[EMAIL ADDRESS]"
+    assert rows[0]["note"] == "Call back, or write to [EMAIL ADDRESS]"  # inside the cell
+    assert rows[2]["email"] is None and rows[1]["joined"] is None  # NULL stays NULL
+    assert str(rows[0]["joined"]).startswith("2020-01-02")
+    assert all(r["photo"] is None for r in rows)  # binary: never scanned, never copied
+    assert EMAIL not in json.dumps(rows, default=str) and EMAIL not in json.dumps(summary)
+
+
+# gap T27a (acceptance D5): the same value gets the same pseudonym in every table.
+def test_pseudonyms_join_across_tables(env):
+    summary = transform_job(_job(env, styles={"EMAIL": "pseudonymize"}), Pipeline(),
+                            _settings(env, key=True))
+    assert summary["tables_written"] == 2
+    tickets, contacts = _copy(env, "tickets"), _copy(env, "contacts")
+    assert tickets[0]["email"].startswith("[EMAIL ADDRESS ") and tickets[0]["email"] == contacts[0]["email"]
+    assert tickets[0]["email"] != tickets[1]["email"]
+    assert tickets[0]["note"].endswith(tickets[0]["email"])  # the same value in a sentence
+
+
+# gap T27a: a copy is never written over a table that is there.
+def test_a_target_table_that_exists_is_refused(env):
+    transform_job(_job(env), Pipeline(), _settings(env))
+    first = _copy(env, "tickets")
+    again = transform_job(_job(env, style="blackout"), Pipeline(), _settings(env))
+    assert again["tables_written"] == 0 and again["tables_refused"] == {"target_table_exists": 2}
+    assert _copy(env, "tickets") == first
+
+
+# gap T27a: a number column whose values are replaced by text becomes text in the copy.
+def test_a_transformed_cell_in_a_typed_column_makes_the_column_text(env):
+    engine = sa.create_engine(env["source"])
+    meta = sa.MetaData()
+    cards = sa.Table("contacts", meta, sa.Column("id", sa.Integer, primary_key=True),
+                     sa.Column("card", sa.BigInteger), sa.Column("visits", sa.Integer))
+    with engine.begin() as conn:
+        conn.execute(sa.text('DROP TABLE "contacts"'))
+    meta.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(cards.insert(), [{"id": 1, "card": 4111111111111111, "visits": 7},
+                                      {"id": 2, "card": None, "visits": 9}])
+    engine.dispose()
+    summary = transform_job(_job(env, style="partial"), Pipeline(), _settings(env))
+    assert summary["tables_written"] == 2 and summary["columns_as_text"] == 1
+    assert summary["entities"]["PAYMENT_CARD"] == 1
+    rows = _copy(env, "contacts")
+    assert rows[0]["card"] == "************1111" and rows[1]["card"] is None
+    assert rows[0]["visits"] == 7 and isinstance(rows[0]["visits"], int)  # untouched: typed
+    target = sa.create_engine(env["target"])
+    types = {c["name"]: c["type"] for c in sa.inspect(target).get_columns("contacts", schema=env["schema"])}
+    target.dispose()
+    assert isinstance(types["card"], sa.Text) and isinstance(types["visits"], sa.Integer)
+
+
+# gap T27a
+def test_refusals_before_anything_is_written(env, tmp_path):
+    with pytest.raises(TransformError, match="pseudonym_key_not_configured"):
+        transform_job(_job(env, style="hash"), Pipeline(), _settings(env))
+    for bad, code in (({"style": "rot13"}, "unknown_style"),
+                      ({"styles": {"NOT_A_TYPE": "label"}}, "unknown_data_type")):
+        with pytest.raises(TransformError, match=code):
+            transform_job(_job(env, **bad), Pipeline(), _settings(env))
+    (env["tmp"] / "missing.url").unlink(missing_ok=True)
+    with pytest.raises(TransformError, match="target_url_secret_unreadable"):
+        transform_job(_job(env, target_url_secret=str(env["tmp"] / "missing.url")), Pipeline(),
+                      _settings(env))
+    engine = sa.create_engine(env["target"])
+    names = sa.inspect(engine).get_table_names(schema=env["schema"]) if (
+        env["schema"] is None or sa.inspect(engine).has_schema(env["schema"])) else []
+    engine.dispose()
+    assert names == []
+
+
+# gap T27a: the copy may never land where the source is read.
+def test_the_source_schema_is_never_the_target(env):
+    (env["tmp"] / "same.url").write_text(env["source"])
+    j = _job(env, target_url_secret=str(env["tmp"] / "same.url"), target_schema=None)
+    before = _snapshot(env["source"])
+    with pytest.raises(TransformError, match="target_is_the_source"):
+        transform_job(j, Pipeline(), _settings(env))
+    assert _snapshot(env["source"]) == before
+
+
+# gap T27a
+def test_the_job_file_section(tmp_path):
+    base = {"version": 1, "name": "j", "source": {"kind": "sql", "url_secret": "s"},
+            "transform": {"target_url_secret": "t"}}
+    assert Job.model_validate(base).transform.style == "label"
+    for bad in ({**base, "source": {"kind": "fs", "root": "/data"}},
+                {**base, "transform": {"target_url_secret": "t", "target_schema": "x; drop"}},
+                {**base, "transform": {"target_url_secret": "t", "secret": 1}}):
+        path = tmp_path / "job.yaml"
+        path.write_text(json.dumps(bad))
+        with pytest.raises(JobConfigError):
+            load_job(str(path))
+
+
+# gap T27a
+def test_the_command_prints_counts_only(env, monkeypatch, capsys):
+    from pii_app import cli
+
+    path = env["tmp"] / "job.yaml"
+    path.write_text(json.dumps(_job(env).model_dump()))
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_OCR", "off")
+    monkeypatch.delenv("PII_PSEUDONYM_KEY_FILE", raising=False)
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "transform", "--job", str(path)])
+    with pytest.raises(SystemExit) as done:
+        cli.main()
+    assert done.value.code == 0
+    printed = capsys.readouterr().out
+    assert json.loads(printed)["tables_written"] == 2
+    assert EMAIL not in printed and "tickets" not in printed and "url" not in printed
