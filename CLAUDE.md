@@ -174,6 +174,8 @@ isolated child process).
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
   (data/synthetic/ is git-ignored; fine-tuning itself is not built yet)
 - Model accuracy (same env): python tests/eval/evaluate.py --provider [--benign] [--write]
+- Gates (tests/eval/gates.yaml; exits 1 when one fails): python tests/eval/evaluate.py --gates
+  (rules) | --provider --gates (rules + model, same env)
   (--write records tests/eval/model-results/<provider>.json)
 
 ## Model policy

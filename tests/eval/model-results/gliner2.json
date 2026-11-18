@@ -2,13 +2,20 @@
  "chars": 8637,
  "detection_mode": "rules_plus_model",
  "documents": 30,
- "documents_flagged": 30,
- "flag_rate": 1.0,
+ "documents_flagged": 8,
+ "documents_flagged_accepted": 8,
+ "family_f1": {
+  "chat": 0.9804,
+  "intake": 0.9722,
+  "letter": 0.9836
+ },
+ "flag_rate": 0.2667,
  "metrics": {
   "ACCOUNT": {
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
+   "overlap_found": 30,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -19,6 +26,7 @@
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
+   "overlap_found": 30,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -29,6 +37,7 @@
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
+   "overlap_found": 40,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -39,46 +48,18 @@
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
+   "overlap_found": 20,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
   },
-  "FIRST_NAME": {
-   "fn": 0,
-   "fp": 39,
-   "fp_review": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "LAST_NAME": {
-   "fn": 0,
-   "fp": 38,
-   "fp_review": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "LOCATION": {
-   "fn": 0,
-   "fp": 41,
-   "fp_review": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
   "PERSON": {
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
+   "overlap_found": 40,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -89,6 +70,7 @@
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
+   "overlap_found": 20,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -97,8 +79,9 @@
   },
   "POSTAL_CODE": {
    "fn": 0,
-   "fp": 30,
+   "fp": 8,
    "fp_review": 0,
+   "overlap_found": 0,
    "overlap_precision": 0.0,
    "overlap_recall": 0.0,
    "precision": 0.0,
@@ -109,5 +92,5 @@
  "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
  "provider": "gliner2",
  "recorded": "2026-11-17",
- "seconds": 3.484
+ "seconds": 3.588
 }

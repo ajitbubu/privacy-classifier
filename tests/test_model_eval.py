@@ -171,3 +171,101 @@ def test_documents_with_a_false_positive_are_counted():
                                detectors={WeekdayModel.name}, classes=evaluate.CLASSES,
                                **evaluate.BENIGN)
     assert result["metrics"]["DATE"]["fp"] == result["metrics"]["DATE"]["fp_review"] == with_monday
+
+
+# --- Gates (gap T28b) ----------------------------------------------------------------------
+
+def _metric(tp=0, fp=0, fn=0, overlap_found=None):
+    return {"tp": tp, "fp": fp, "fn": fn,
+            "overlap_found": tp if overlap_found is None else overlap_found}
+
+
+GATE_LIMITS = {"recall_high_risk_min": 0.95, "precision_all_min": 0.85,
+               "benign_doc_flag_rate_max": 0.10, "per_source_f1_max_gap": 0.05}
+
+
+# gap T28b
+def test_each_gate_passes_or_fails_on_its_own_number():
+    good = {"metrics": {"ACCOUNT": _metric(tp=19, fn=1, overlap_found=20),  # high risk
+                        "PERSON": _metric(tp=40, fp=5)},
+            "family_f1": {"chat": 0.97, "letter": 0.93}}
+    passed = {name: (value, ok) for name, value, _, ok in
+              evaluate.check_gates(good, {"flag_rate": 0.10}, GATE_LIMITS)}
+    assert passed == {"recall_high_risk_min": (1.0, True),         # counts boundary differences
+                      "precision_all_min": (round(59 / 64, 4), True),  # exact, every entity
+                      "benign_doc_flag_rate_max": (0.10, True),
+                      "per_source_f1_max_gap": (0.04, True)}
+
+    bad = {"metrics": {"ACCOUNT": _metric(tp=18, fn=2), "PERSON": _metric(tp=10, fp=10)},
+           "family_f1": {"chat": 0.97, "letter": 0.80}}
+    failed = {name: ok for name, _, _, ok in
+              evaluate.check_gates(bad, {"flag_rate": 0.11}, GATE_LIMITS)}
+    assert failed == dict.fromkeys(GATE_LIMITS, False)
+
+    # No high-risk value in the gold, nothing reported: not measured is not a pass.
+    empty = {"metrics": {"PERSON": _metric(fn=3)}, "family_f1": {}}
+    unknown = {name: (value, ok) for name, value, _, ok in
+               evaluate.check_gates(empty, {"flag_rate": 0.0}, GATE_LIMITS)}
+    assert unknown["recall_high_risk_min"] == (None, False)
+    assert unknown["precision_all_min"] == (None, False)
+    assert unknown["per_source_f1_max_gap"] == (None, False)
+
+
+class PartsModel:
+    """Finds every labelled name, its first name again as a part, and one stray first name."""
+
+    name = "parts-model/1"
+
+    def detect(self, segment: Segment) -> list[Detection]:
+        found = []
+        for items in GOLD.values():
+            for entity, value in items:
+                if entity == "PERSON":
+                    for match in re.finditer(re.escape(value), segment.text):
+                        first = match.start() + len(value.split()[0])
+                        found += [
+                            Detection(segment_id=segment.id, start=match.start(), end=match.end(),
+                                      entity="PERSON", detector=self.name),
+                            Detection(segment_id=segment.id, start=match.start(), end=first,
+                                      entity="FIRST_NAME", detector=self.name)]
+        found += [Detection(segment_id=segment.id, start=m.start(), end=m.end(),
+                            entity="FIRST_NAME", detector=self.name)
+                  for m in re.finditer("Northwind", segment.text)]
+        return found
+
+
+# gap T28b
+def test_a_part_of_a_labelled_value_is_not_a_false_positive():
+    pipeline = Pipeline(model_detector=PartsModel(), model_revision="test")
+    result = evaluate.evaluate(pipeline, detectors={PartsModel.name}, classes=evaluate.CLASSES,
+                               parts=evaluate.PARTS, **evaluate.MODEL)
+    letters = sum(name.startswith("letter") for name in GOLD)
+    assert result["metrics"]["PERSON"]["fp"] == 0 and result["metrics"]["PERSON"]["recall"] == 1.0
+    assert result["metrics"]["FIRST_NAME"] == {**result["metrics"]["FIRST_NAME"],
+                                               "tp": 0, "fp": letters}  # only the stray ones
+    assert set(result["family_f1"]) == {"chat", "intake", "letter"}
+
+    # Without the parts map every first name counts against the model, as before.
+    plain = evaluate.evaluate(pipeline, detectors={PartsModel.name}, classes=evaluate.CLASSES,
+                              **evaluate.MODEL)
+    assert plain["metrics"]["FIRST_NAME"]["fp"] > letters
+
+
+# gap T28b
+def test_the_gates_command_fails_when_a_gate_fails(monkeypatch, capsys):
+    # The rules alone flag the benign order numbers: the flag-rate gate fails.
+    monkeypatch.setattr("sys.argv", ["evaluate.py", "--gates"])
+    with pytest.raises(SystemExit) as stopped:
+        evaluate.main()
+    printed = capsys.readouterr().out
+    assert stopped.value.code == 1
+    assert "FAIL  benign_doc_flag_rate_max" in printed and "limit 0.10" in printed
+    assert "PASS  recall_high_risk_min" in printed
+
+    # The limits come from the file.
+    import yaml
+    assert yaml.safe_load(evaluate.GATES.read_text()) == GATE_LIMITS
+    monkeypatch.setattr(evaluate, "run_gates", lambda pipeline: True)
+    with pytest.raises(SystemExit) as stopped:
+        evaluate.main()
+    assert stopped.value.code == 0

@@ -9,6 +9,10 @@
 
     # gap T31: documents with no personal data; everything reported is a false positive
     .venv/bin/python tests/eval/evaluate.py --benign [--write]              # the rules
+
+    # gap T28b: the gates in gates.yaml, whole pipeline; exits 1 when one fails
+    .venv/bin/python tests/eval/evaluate.py --gates                         # the rules
+    ... PII_NER_PROVIDER=gliner2 ... evaluate.py --provider --gates         # rules + model
     ... PII_NER_PROVIDER=gliner2 ... evaluate.py --provider --benign [--write]  # the model
 
 Matching is by (document, entity, normalized value), so spacing variants and
@@ -19,6 +23,7 @@ a gold value (a boundary difference). --write records model-results/<provider>.j
 """
 
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -41,6 +46,12 @@ CLASSES = {
     "DATE_OF_BIRTH": "DATE", "PRIVATE_DATE": "DATE",
     "ACCOUNT_IDENTIFIER": "ACCOUNT", "BANK_ACCOUNT": "ACCOUNT",
 }
+# gap T28b: the corpus labels a whole name and a whole address. A part of one, found
+# inside the labelled value, is neither a hit nor a false positive.
+PARTS = {"FIRST_NAME": "PERSON", "MIDDLE_NAME": "PERSON", "LAST_NAME": "PERSON",
+         "LOCATION": "ADDRESS", "POSTAL_CODE": "ADDRESS"}
+GATES = HERE / "gates.yaml"
+MODEL = {"corpus": "model_corpus", "gold_file": "model_gold.json"}
 
 
 def _ratio(numerator: int, denominator: int) -> float:
@@ -54,11 +65,15 @@ def evaluate(
     gold_file: str = "gold.json",
     detectors: set[str] | None = None,
     classes: dict[str, str] | None = None,
+    parts: dict[str, str] | None = None,
 ) -> dict:
     """detectors: score only findings from these detector names (None: all).
-    classes: entity -> class used for matching (None: the entity itself)."""
+    classes: entity -> class used for matching (None: the entity itself).
+    parts: entity -> the entity it is a part of (see PARTS)."""
     pipeline = pipeline or Pipeline()
-    classes = classes or {}
+    classes, parts = classes or {}, parts or {}
+    family_counts: dict[str, Counter] = {}
+    flagged_accepted = 0
     gold = json.loads((HERE / gold_file).read_text())
     tp, fp, fn, fp_review = Counter(), Counter(), Counter(), Counter()
     near_pred, near_gold = Counter(), Counter()  # predictions / gold values that overlap
@@ -79,6 +94,15 @@ def evaluate(
                     accepted.add(key)
         expected = {(classes.get(entity, entity), normalize(entity, value))
                     for entity, value in items}
+        predicted = {key for key in predicted
+                     if not (key not in expected and key[0] in parts
+                             and any(e == parts[key[0]]
+                                     and key[1].replace(" ", "") in g.replace(" ", "")
+                                     for e, g in expected))}
+        family = family_counts.setdefault(re.sub(r"\d*\.\w+$", "", name), Counter())
+        family.update(tp=len(predicted & expected), fp=len(predicted - expected),
+                      fn=len(expected - predicted))
+        flagged_accepted += bool((predicted - expected) & accepted)
         for entity, _ in predicted & expected:
             tp[entity] += 1
         for key in predicted - expected:
@@ -101,6 +125,7 @@ def evaluate(
         metrics[entity] = {
             "tp": tp[entity], "fp": fp[entity], "fn": fn[entity],
             "fp_review": fp_review[entity],
+            "overlap_found": near_gold[entity],
             "precision": _ratio(tp[entity], tp[entity] + fp[entity]),
             "recall": _ratio(tp[entity], tp[entity] + fn[entity]),
             "overlap_precision": _ratio(near_pred[entity], tp[entity] + fp[entity]),
@@ -112,6 +137,10 @@ def evaluate(
         # gap T31: documents with at least one false positive.
         "documents_flagged": flagged,
         "flag_rate": _ratio(flagged, len(gold)),
+        "documents_flagged_accepted": flagged_accepted,
+        # gap T28b: F1 per document family (file name without its number).
+        "family_f1": {name: _ratio(2 * c["tp"], 2 * c["tp"] + c["fp"] + c["fn"])
+                      for name, c in sorted(family_counts.items())},
         "chars": chars,
         "seconds": round(elapsed, 3),
         "detection_mode": "rules_plus_model" if pipeline.model_reference else "rules_only",
@@ -137,17 +166,73 @@ def evaluate_configured_model(benign: bool = False) -> tuple[str, dict]:
     # The model alone: beside the rules, the merge step (gap T24) would drop the model's
     # finding wherever a rule finding wins, and the model would be scored for that.
     pipeline.detectors = [detector]
-    which = BENIGN if benign else {"corpus": "model_corpus", "gold_file": "model_gold.json"}
-    result = evaluate(pipeline, detectors=names, classes=CLASSES, **which)
+    result = evaluate(pipeline, detectors=names, classes=CLASSES, parts=PARTS,
+                      **(BENIGN if benign else MODEL))
     return settings.provider, result
 
 
+def check_gates(found: dict, benign: dict, gates: dict) -> list[tuple[str, float | None, float, bool]]:
+    """gap T28b: (gate, measured value, limit, passed) for each gate. `found` is the
+    result on the model corpus, `benign` on the benign corpus, both from the whole
+    pipeline. A value that cannot be measured fails."""
+    from pii_app.policy import RESTRICTED
+
+    high_risk = {CLASSES.get(entity, entity) for entity in RESTRICTED}
+    metrics = found["metrics"]
+    gold = sum(m["tp"] + m["fn"] for entity, m in metrics.items() if entity in high_risk)
+    recall = _ratio(sum(m["overlap_found"] for entity, m in metrics.items()
+                        if entity in high_risk), gold) if gold else None
+    reported = sum(m["tp"] + m["fp"] for m in metrics.values())
+    precision = _ratio(sum(m["tp"] for m in metrics.values()), reported) if reported else None
+    scores = list(found["family_f1"].values())
+    gap = round(max(scores) - min(scores), 4) if scores else None
+    checks = [
+        ("recall_high_risk_min", recall, gates["recall_high_risk_min"], "min"),
+        ("precision_all_min", precision, gates["precision_all_min"], "min"),
+        ("benign_doc_flag_rate_max", benign["flag_rate"], gates["benign_doc_flag_rate_max"], "max"),
+        ("per_source_f1_max_gap", gap, gates["per_source_f1_max_gap"], "max"),
+    ]
+    return [(name, value, limit,
+             value is not None and (value >= limit if kind == "min" else value <= limit))
+            for name, value, limit, kind in checks]
+
+
+def run_gates(pipeline: Pipeline) -> bool:
+    """Print each gate for this pipeline; True when all pass."""
+    import yaml
+
+    gates = yaml.safe_load(GATES.read_text())
+    found = evaluate(pipeline, classes=CLASSES, parts=PARTS, **MODEL)
+    benign = evaluate(pipeline, classes=CLASSES, parts=PARTS, **BENIGN)
+    results = check_gates(found, benign, gates)
+    print(f"gates for {pipeline.model_reference or 'rules only'} "
+          f"(model corpus {found['documents']} docs, benign corpus {benign['documents']} docs)")
+    for name, value, limit, passed in results:
+        shown = "not measured" if value is None else f"{value:.2f}"
+        print(f"  {'PASS' if passed else 'FAIL'}  {name:26} {shown:>12}   limit {limit:.2f}")
+    print(f"  benign documents with an accepted finding: {benign['documents_flagged_accepted']} "
+          f"of {benign['documents']}; with any finding: {benign['documents_flagged']}")
+    return all(passed for *_, passed in results)
+
+
 def main():
+    if "--gates" in sys.argv:
+        pipeline = Pipeline()
+        if "--provider" in sys.argv:
+            from pii_app.providers import build_model_detector
+            from pii_app.settings import load_settings
+
+            settings = load_settings()
+            detector = build_model_detector(settings)
+            if detector is None:
+                raise SystemExit("PII_NER_PROVIDER=none: leave out --provider to gate the rules")
+            pipeline = Pipeline(model_detector=detector, model_revision=settings.model_revision)
+        raise SystemExit(0 if run_gates(pipeline) else 1)
     benign = "--benign" in sys.argv
     if "--provider" in sys.argv:
         provider, result = evaluate_configured_model(benign)
     else:
-        provider, result = None, evaluate(**(BENIGN if benign else {}))
+        provider, result = None, evaluate(parts=PARTS, **(BENIGN if benign else {}))
     print(f"{'entity':16} {'prec':>6} {'recall':>6} {'~prec':>6} {'~recall':>7} "
           f"{'tp':>4} {'fp':>4} {'fn':>4} {'fp for review':>14}")
     for entity, m in result["metrics"].items():
