@@ -18,6 +18,9 @@ private-data/
 *.sqlite*
 CLAUDE.local.md
 
+# Generated training data (privacy-scan datagen)
+data/synthetic/
+
 # Deployment secrets and the operator's own job file
 deploy/secrets/
 deploy/jobs/job.yaml

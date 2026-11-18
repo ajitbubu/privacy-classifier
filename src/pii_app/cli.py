@@ -11,7 +11,7 @@ from .providers import build_extra_detectors, build_model_detector, build_ocr_en
 from .schema import ScanError
 from .settings import load_settings
 
-COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model"}
+COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen"}
 
 
 def main():
@@ -104,12 +104,26 @@ def ops_main(argv: list[str]) -> None:
         "verify", help="compare a model directory with its manifest")
     check.add_argument("--path", required=True)
     check.add_argument("--manifest", required=True)
+    # gap T28a
+    datagen = sub.add_parser(
+        "datagen", help="write synthetic training data (JSONL); loads no model, reads no source")
+    datagen.add_argument("--n", type=int, required=True, help="number of documents")
+    datagen.add_argument("--hard-negative-ratio", type=float, default=0.25)
+    datagen.add_argument("--seed", type=int, default=1)
+    datagen.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
 
     store_url = os.getenv("PII_STORE_URL", "")
     try:
         if args.command == "model":
             sys.exit(_model(args))
+
+        if args.command == "datagen":
+            from .train import datagen as generator
+
+            print(json.dumps(generator.write(args.out, args.n, args.hard_negative_ratio,
+                                             args.seed)))
+            return
 
         if args.command == "migrate":
             migrate(store_url)

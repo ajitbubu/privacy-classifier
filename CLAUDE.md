@@ -38,6 +38,8 @@ isolated child process).
 - merge.py: merge step: where a model finding overlaps another of the same entity, one is
   kept (evidence, then the longer span, then a rule over the model); bump MERGE_VERSION on
   any rule change
+- train/datagen.py: synthetic training data for the model (`privacy-scan datagen`): JSONL
+  with exact spans and hard negatives; shares nothing with tests/eval and never writes there
 - identifiers.py: country ID rules (format + checksum + nearby label; India
   labels in English and Hindi)
 - sensitive.py: special/sensitive-category keyword detector (review-only)
@@ -169,6 +171,8 @@ isolated child process).
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
+- Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
+  (data/synthetic/ is git-ignored; fine-tuning itself is not built yet)
 - Model accuracy (same env): python tests/eval/evaluate.py --provider [--benign] [--write]
   (--write records tests/eval/model-results/<provider>.json)
 

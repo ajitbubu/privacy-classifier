@@ -1,0 +1,120 @@
+"""Synthetic training data (gap T28a): exact span offsets, the asked share of hard
+negatives, the same output for the same seed, GLiNER2 label names only, and nothing shared
+with the evaluation corpora in tests/eval."""
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+from pii_app.detect import _GLINER_ALL
+from pii_app.train import datagen
+
+EVAL = Path(__file__).parent / "eval"
+DOCS = list(datagen.generate(400, 0.25, seed=3))
+
+
+def _eval_builder():
+    spec = importlib.util.spec_from_file_location("pii_eval_build", EVAL / "build_corpus.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _values(document: dict, label: str) -> list[str]:
+    return [document["text"][s["start"]:s["end"]] for s in document["spans"] if s["label"] == label]
+
+
+# gap T28a
+def test_every_span_is_exactly_the_value_it_labels():
+    labels = set()
+    for document in DOCS:
+        text, last_end = document["text"], 0
+        for span in sorted(document["spans"], key=lambda s: s["start"]):
+            value = text[span["start"]:span["end"]]
+            assert last_end <= span["start"] < span["end"] <= len(text)  # in order, no overlap
+            assert value == value.strip() and "\n" not in value
+            last_end = span["end"]
+            labels.add(span["label"])
+        for person in _values(document, "person"):
+            first, last = person.split()
+            assert first in datagen.FIRST and last in datagen.LAST
+        for email in _values(document, "email"):
+            assert email.count("@") == 1 and email.split("@")[1] in ("example.org", "example.net")
+        for card in _values(document, "card_number"):
+            assert datagen._luhn(card.replace(" ", ""))
+        for address in _values(document, "address"):
+            assert any(street in address for street in datagen.STREETS)
+    assert labels <= set(_GLINER_ALL)  # the model's own label names
+    assert labels >= {"person", "email", "phone_number", "address", "date_of_birth", "date",
+                      "account_number", "card_number", "passport_number", "username"}
+
+
+# gap T28a
+def test_the_asked_share_are_hard_negatives_with_no_span():
+    negatives = [d for d in DOCS if d["meta"]["hard_negative"]]
+    assert len(DOCS) == 400 and len(negatives) == 100
+    assert all(d["spans"] == [] and "@" not in d["text"] for d in negatives)
+    assert all(d["spans"] for d in DOCS if not d["meta"]["hard_negative"])
+    families = {d["meta"]["family"] for d in DOCS}
+    assert families == {f.__name__.lstrip("_")
+                        for f in datagen.PERSON_FAMILIES + datagen.NEGATIVE_FAMILIES}
+    assert all(d["meta"]["synthetic"] is True and d["meta"]["lang"] == "en" for d in DOCS)
+    assert [d["doc_id"] for d in DOCS[:2]] == ["s-000001", "s-000002"]
+    # The look-alikes the stock model got wrong are there, unlabelled.
+    text = "\n".join(d["text"] for d in negatives)
+    assert "status=500" in text and "FEATURE_SEARCH=" in text and "ISBN 978-" in text
+    assert len(list(datagen.generate(10, 0))) == 10
+    assert all(d["meta"]["hard_negative"] for d in datagen.generate(4, 1))
+
+
+# gap T28a
+def test_the_same_seed_gives_the_same_documents():
+    assert list(datagen.generate(50, 0.25, seed=3)) == list(datagen.generate(50, 0.25, seed=3))
+    assert list(datagen.generate(50, 0.25, seed=3)) != list(datagen.generate(50, 0.25, seed=4))
+    for bad in ((0, 0.25), (5, -0.1), (5, 1.5)):
+        with pytest.raises(ValueError):
+            list(datagen.generate(*bad))
+
+
+# gap T28a: training data and evaluation data stay apart (plan R-TRN-3)
+def test_nothing_is_shared_with_the_evaluation_corpora():
+    builder = _eval_builder()
+    assert not set(datagen.FIRST) & (set(builder.FIRST) | set(builder.MODEL_FIRST))
+    assert not set(datagen.LAST) & (set(builder.LAST) | set(builder.MODEL_LAST))
+    assert not set(datagen.STREETS) & set(builder.STREETS)
+    assert not set(datagen.ORGANISATIONS) & set(builder.ORGANISATIONS)
+    evaluation = {path.read_text(encoding="utf-8")
+                  for folder in ("corpus", "model_corpus", "benign_corpus")
+                  for path in (EVAL / folder).iterdir()}
+    assert not evaluation & {d["text"] for d in DOCS}
+
+
+# gap T28a
+def test_training_data_is_never_written_under_an_evaluation_directory(tmp_path):
+    for gold in (EVAL / "train.jsonl", EVAL / "model_corpus" / "x.jsonl",
+                 Path(__file__).parent / "golden" / "x.jsonl"):
+        assert datagen.in_gold_directory(gold)
+        with pytest.raises(ValueError, match="evaluation directory"):
+            datagen.write(gold, 3)
+        assert not gold.exists()
+    assert not datagen.in_gold_directory(tmp_path / "train.jsonl")
+
+
+# gap T28a
+def test_the_command_writes_jsonl_and_prints_counts_only(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from pii_app.cli import main
+
+    out = tmp_path / "synthetic" / "train.jsonl"
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "datagen", "--n", "40", "--seed", "3",
+                                      "--out", str(out)])
+    main()
+    printed = capsys.readouterr().out
+    lines = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert lines == list(datagen.generate(40, 0.25, seed=3))
+    assert json.loads(printed) == {"documents": 40, "hard_negatives": 10,
+                                   "spans": sum(len(d["spans"]) for d in lines)}
+    assert not any(name in printed for name in datagen.FIRST)  # no document text
