@@ -211,6 +211,8 @@ class ScanWorker:
         # The scan's own custom data types, from the definitions it copied at start.
         extra = custom_detector(config)
         pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
+        # gap T37: the merge step must know which types keep_selected will keep.
+        pipeline = pipeline.with_selection(selected_entities(config))
 
         def on_batch(raw_documents: list[dict]) -> None:
             nonlocal batches

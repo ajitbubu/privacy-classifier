@@ -1,4 +1,4 @@
-"""Merge step (gap T24): one finding where a model finding and another finding of the
+"""Merge step (gap T24, T37): one finding where a model finding and another finding of the
 same entity overlap. The loser is dropped.
 
 Order of preference for an overlapping pair:
@@ -7,16 +7,21 @@ Order of preference for an overlapping pair:
 3. at equal length a rule finding beats a model finding; between two model findings
    the higher score.
 
-Only findings of the same entity are merged (a scan keeps the selected data types after
-detection, so a finding must never be dropped for one of another type), and two rule
-findings are never merged. Bump MERGE_VERSION on any change to these rules.
+Two rule findings are never merged. Across entities one case only (gap T37): a model
+finding on exactly the span of a rule or dictionary finding with evidence is dropped when
+it adds nothing to it. That means: the scan keeps the rule finding's data type (a scan
+keeps only the selected types, after detection), every policy trait of the model's
+entity is one the rule finding's entity has, and the model's entity is not RESTRICTED
+where the other is not. Any other finding of another entity is left alone.
+Bump MERGE_VERSION on any change to these rules.
 """
 
 import re
 
+from .policy import ENTITY_TRAITS, RESTRICTED
 from .schema import Detection
 
-MERGE_VERSION = 1
+MERGE_VERSION = 2
 
 # Strict (ui eng D9, design 7A): "only flags findings confirmed by a checksum or a
 # nearby label". Detectors name their evidence in the validation code; format-
@@ -34,9 +39,18 @@ def has_evidence(validation: str) -> bool:
             and _EVIDENCE.search(validation) is not None)
 
 
-def merge(detections: list[Detection]) -> list[Detection]:
+def adds_nothing(entity: str, kept: str) -> bool:
+    """gap T37: a finding of `entity` beside one of `kept` on the same value carries no
+    policy trait and no tier the kept one lacks."""
+    return (entity in ENTITY_TRAITS and kept in ENTITY_TRAITS
+            and ENTITY_TRAITS[entity] <= ENTITY_TRAITS[kept]
+            and (entity not in RESTRICTED or kept in RESTRICTED))
+
+
+def merge(detections: list[Detection], selected: set[str] | None = None) -> list[Detection]:
     """One segment's detections with the losers of each overlap removed, in the order
-    given. Without a model finding nothing is merged."""
+    given. Without a model finding nothing is merged. selected: the data types the scan
+    keeps (None: all of them)."""
     if not any(is_model(item.validation) for item in detections):
         return detections
 
@@ -57,4 +71,13 @@ def merge(detections: list[Detection]) -> list[Detection]:
             continue
         winners.append(item)
         keep.append(index)
-    return [detections[index] for index in sorted(keep)]
+    merged = [detections[index] for index in sorted(keep)]
+    # gap T37: a rule finding with evidence, kept by this scan, on exactly the same span.
+    certain: dict[tuple[int, int], list[str]] = {}
+    for item in merged:
+        if has_evidence(item.validation) and (selected is None or item.entity in selected):
+            certain.setdefault((item.start, item.end), []).append(item.entity)
+    return [item for item in merged
+            if not (is_model(item.validation)
+                    and any(kept != item.entity and adds_nothing(item.entity, kept)
+                            for kept in certain.get((item.start, item.end), ())))]

@@ -54,6 +54,8 @@ class Pipeline:
     ):
         # gap T25: a local model for review-band findings; None skips that step.
         self.verifier = verifier
+        # gap T37: the data types this scan keeps, for the merge step (None: all).
+        self.selected: set[str] | None = None
         # Configured OCR engine (providers.build_ocr_engine); None = Tesseract
         # with the scan's ocr_lang.
         self.ocr_engine = ocr_engine
@@ -74,6 +76,12 @@ class Pipeline:
         scoped = copy.copy(self)
         scoped.detectors = [RuleDetector(broad=True) if isinstance(d, RuleDetector) else d
                             for d in self.detectors]
+        return scoped
+
+    def with_selection(self, selected: set[str] | None) -> "Pipeline":
+        """This pipeline for one scan that keeps only these data types (gap T37)."""
+        scoped = copy.copy(self)
+        scoped.selected = selected
         return scoped
 
     def with_detectors(self, extra: list[Detector]) -> "Pipeline":
@@ -159,7 +167,7 @@ class Pipeline:
                     detections.append(detection)
 
             # gap T24: where a model finding overlaps another of the same entity, one is kept.
-            for detection in merge(detections):
+            for detection in merge(detections, self.selected):
                 label, mappings = classify(detection.entity)
                 fingerprint = None
                 if fingerprinter is not None:

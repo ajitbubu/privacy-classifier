@@ -9,7 +9,7 @@
 > |---|---|---|
 > | GLiNER2-PII as the model (§1) | T22 | Built |
 > | R-DET-4, R-DET-6: labels and thresholds from configuration | T23 | Built |
-> | R-DET-5: merge step | T24 | Built, same entity only |
+> | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
 > | R-DET-7, R-DET-9, R-DET-11: local resolution | T25 | Built; no verifier model |
 > | R-POL-2 to R-POL-4: more actions | T26 | Open |
 > | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Open |

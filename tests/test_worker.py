@@ -226,6 +226,41 @@ def test_configure_choices_decide_what_is_kept(env):
     assert _entities(store, scanned({"pack": "GDPR", "data_types": ["EMAIL"]})) == ["EMAIL"]
 
 
+# gap T37: the merge step drops a model finding for a rule finding only when the scan
+# keeps the rule finding's data type.
+def test_a_selected_type_only_the_model_found_is_kept(env):
+    from pii_app.schema import Detection
+
+    store, storage = env
+    text = "Driving licence: DL-2112-650649\n"
+
+    class LicenceModel:
+        name = "fake-model/1"
+
+        def detect(self, segment):
+            start = segment.text.find("DL-")  # the fake's own input, not a model's output
+            return [] if start < 0 else [Detection(
+                segment_id=segment.id, start=start, end=start + 14, entity="LICENSE_NUMBER",
+                detector=self.name, score=0.9, validation="model_candidate")]
+
+    def scanned(data_types):
+        scan_id = store.create_draft_scan("Q3", "alex", retention_days=7)
+        with storage.writer(scan_id) as writer:
+            writer.write(text.encode())
+        stored = writer.result
+        store.add_scan_file(scan_id, UploadedFile("a.txt", ".txt", stored.size_bytes,
+                                                  stored.sha256, stored.storage_key))
+        store.queue_scan(scan_id, {"pack": "EVERYTHING", "data_types": data_types}, "cfg")
+        worker = make_worker(store, storage)
+        worker.pipeline = Pipeline(model_detector=LicenceModel(), model_revision="test")
+        worker.run_once()
+        return scan_id
+
+    assert _entities(store, scanned(["LICENSE_NUMBER"])) == ["LICENSE_NUMBER"]
+    assert _entities(store, scanned(["LICENSE_NUMBER", "DRIVERS_LICENSE"])) == ["DRIVERS_LICENSE"]
+    assert _entities(store, scanned(None)) == ["DRIVERS_LICENSE"]
+
+
 def test_strict_keeps_only_checksum_or_label_evidence():
     from pii_app.worker import has_evidence
 

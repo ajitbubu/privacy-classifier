@@ -36,8 +36,9 @@ isolated child process).
   (RESTRICTED accepted, the rest stay for review); the outcome is the validation code;
   bump RESOLUTION_VERSION on any rule change
 - merge.py: merge step: where a model finding overlaps another of the same entity, one is
-  kept (evidence, then the longer span, then a rule over the model); bump MERGE_VERSION on
-  any rule change
+  kept (evidence, then the longer span, then a rule over the model); a model finding of
+  another entity goes only on the exact span of a rule finding with evidence that the scan
+  keeps, and only if it adds no policy trait or tier; bump MERGE_VERSION on any rule change
 - train/datagen.py: synthetic training data for the model (`privacy-scan datagen`): JSONL
   with exact spans and hard negatives; shares nothing with tests/eval and never writes there
 - train/finetune.py: LoRA fine-tuning with gliner2's own trainer (`privacy-scan train --config`):

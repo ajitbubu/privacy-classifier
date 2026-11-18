@@ -1,6 +1,7 @@
 """Merge step (gap T24): where a model finding overlaps another finding of the same
 entity, one is kept and the other dropped. Evidence beats the model, then the longer
-span, then a rule over the model, then the higher score. Other findings are untouched."""
+span, then a rule over the model, then the higher score. Across entities (gap T37) only a
+model finding that adds nothing to a rule finding with evidence on the same span goes."""
 
 from pii_app import jobs
 from pii_app.merge import merge
@@ -102,6 +103,63 @@ def test_a_scan_stores_one_finding_per_overlap():
     text = "mobile: 9876543210 ok"
     found = scan(text, (0, 18, "PHONE"))
     assert found == [("PHONE", "9876543210", "rules/0.3.0")]
+
+
+# gap T37
+def test_a_model_finding_that_adds_nothing_to_a_certain_rule_finding_is_dropped():
+    licence = rule(17, 31, entity="DRIVERS_LICENSE", validation="label_and_us_state_format")
+    assert merge([licence, model(17, 31, entity="LICENSE_NUMBER")]) == [licence]
+    assert merge([model(17, 31, entity="LICENSE_NUMBER"), licence]) == [licence]
+    expiry = rule(5, 10, entity="CARD_EXPIRY", validation="format_and_label_only")
+    assert merge([expiry, model(5, 10, entity="PRIVATE_DATE")]) == [expiry]
+
+
+# gap T37: every other finding of another entity stays.
+def test_a_model_finding_of_another_entity_is_kept_when_it_could_matter():
+    licence = rule(17, 31, entity="DRIVERS_LICENSE", validation="label_and_us_state_format")
+    # The scan does not keep the rule finding's type: the model's is the only one left.
+    both = [licence, model(17, 31, entity="LICENSE_NUMBER")]
+    assert merge(both, selected={"LICENSE_NUMBER"}) == both
+    assert merge(both, selected={"LICENSE_NUMBER", "DRIVERS_LICENSE"}) == [licence]
+    # Not exactly the same span.
+    for other in (model(13, 31, entity="LICENSE_NUMBER"), model(17, 30, entity="LICENSE_NUMBER")):
+        assert merge([licence, other]) == [licence, other]
+    # A rule finding without evidence decides nothing.
+    bare = rule(17, 31, entity="DRIVERS_LICENSE", validation="format_candidate")
+    assert merge([bare, model(17, 31, entity="LICENSE_NUMBER")]) == [
+        bare, model(17, 31, entity="LICENSE_NUMBER")]
+    # A higher tier, or a policy trait the rule finding's entity lacks, is never dropped.
+    name = rule(0, 4, entity="LAST_NAME", validation="label_and_capitalized_token")
+    for entity in ("RACIAL_ETHNIC_ORIGIN", "SECRET"):
+        assert merge([name, model(0, 4, entity=entity)]) == [name, model(0, 4, entity=entity)]
+    gender = rule(0, 4, entity="GENDER", validation="label_and_value_requires_linkage_review")
+    assert merge([gender, model(0, 4, entity="GENDER_IDENTITY")]) == [
+        gender, model(0, 4, entity="GENDER_IDENTITY")]
+    # A custom data type has no policy traits to compare: nothing is dropped for it.
+    custom = rule(17, 31, entity="CUSTOM_STAFF_ID", validation="dictionary_label_match")
+    assert merge([custom, model(17, 31, entity="LICENSE_NUMBER")]) == [
+        custom, model(17, 31, entity="LICENSE_NUMBER")]
+    # Two model findings of different entities on one span both stay.
+    pair = [model(0, 4, entity="PERSON"), model(0, 4, entity="ALIAS")]
+    assert merge(pair) == pair
+
+
+# gap T37
+def test_a_scan_passes_its_selection_to_the_merge_step():
+    text = "Driving licence: DL-2112-650649 ok"
+    start = text.index("DL-")
+    document = Document(filename="t.txt", extension=".txt", segments=[
+        Segment(id="s1", text=text, method="test", anchor=Anchor(path="test"))])
+    pipeline = Pipeline(model_detector=FakeModel((start, start + 14, "LICENSE_NUMBER")),
+                        model_revision="test")
+
+    def entities(scoped):
+        return sorted(f.entity for f in scoped.scan_document(document))
+
+    assert entities(pipeline) == ["DRIVERS_LICENSE"]
+    assert entities(pipeline.with_selection({"LICENSE_NUMBER"})) == [
+        "DRIVERS_LICENSE", "LICENSE_NUMBER"]  # the worker then keeps the selected one
+    assert pipeline.selected is None  # the shared pipeline is not changed
 
 
 # gap T24
