@@ -213,6 +213,8 @@ class TransformConfig(_Strict):
     styles: dict[str, str] = Field(default_factory=dict)  # data type -> style
     style_options: dict = Field(default_factory=dict)
     data_types: list[str] | None = None  # None: every type detection finds
+    # gap T27b: write the copy after each completed scheduled run (run and serve).
+    after_each_run: bool = False
 
 
 class Job(_Strict):
@@ -525,6 +527,8 @@ def run_job(
             summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
         if only is None:
             status = "partial" if failures else "completed"
+            if status == "completed" and job.transform is not None and job.transform.after_each_run:
+                summary["transform"] = _transform_after_run(job, pipeline, settings)
         else:
             status = "changes_partial" if failures else "changes"
             summary["changed_paths"] = len(only)
@@ -560,11 +564,28 @@ def run_job(
             connector.close()
 
 
+def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> dict:
+    """gap T27b: the transformed copy, after a completed run, still under the run's lease.
+    Its outcome is part of the run's summary; a failed copy does not change what the scan
+    found, so the run's status stays, and the exit code says partial."""
+    from .transform import TransformError, transform_job
+
+    try:
+        result = transform_job(job, pipeline, settings)
+    except TransformError as exc:
+        return {"ok": False, "error": exc.code}
+    except Exception as exc:  # never the message or a traceback: they can hold values
+        log.error("transform failed", extra={"error_type": type(exc).__name__})
+        return {"ok": False, "error": "transform_failed"}
+    return {"ok": not result["tables_refused"], **result}
+
+
 def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary) -> RunOutcome:
     delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
     pending = store.pending_event_count(source_id) if sinks else 0
     summary = {**summary, "alerts": {**delivery, "pending": pending}}
-    if status in ("partial", "failed", "changes_partial"):
+    if status in ("partial", "failed", "changes_partial") or not summary.get(
+            "transform", {}).get("ok", True):
         code = EXIT_PARTIAL
     elif pending:
         code = EXIT_ALERTS_PENDING

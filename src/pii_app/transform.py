@@ -13,7 +13,10 @@ text, scanned by the scan pipeline, redacted by the CSV writer (which checks eac
 position) and scanned again (redact.rescan). A table that fails any step is not written.
 
 Rules:
-- A target table that exists is never overwritten or added to: that table is refused.
+- A target table that exists is never overwritten or added to, unless this job wrote it
+  (gap T27b): the target's REGISTRY table names each copy and the job that wrote it. Such a
+  table is dropped and written again in one transaction, so a reader sees the old copy or
+  the new one, never neither. Any other existing table is refused.
 - Source and target must not be the same schema of the same database.
 - Views are not copied. Binary columns cannot be scanned: they are created in the copy and
   left empty (NULL), and the summary counts them.
@@ -27,6 +30,7 @@ Rules:
 
 import csv
 import io
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -43,6 +47,8 @@ from .schema import ScanError
 from .store import canonical_position
 
 INSERT_BATCH = 500
+# gap T27b: which tables of the target each job wrote, so a later run may replace them.
+REGISTRY = "privacy_scan_copies"
 _FILENAME = "table.csv"
 
 
@@ -182,24 +188,46 @@ def transform_table(table: sa.Table, rows: list[tuple], pipeline: Pipeline, conf
     return all_names, copy, counts
 
 
+def _registry(schema: str | None) -> sa.Table:
+    return sa.Table(REGISTRY, sa.MetaData(),
+                    sa.Column("table_name", sa.String(255), primary_key=True),
+                    sa.Column("job", sa.String(100), nullable=False),
+                    sa.Column("written_ms", sa.BigInteger, nullable=False), schema=schema)
+
+
 def _write(target: sa.Engine, schema: str | None, name: str, table: sa.Table,
-           names: list[str], rows: list[tuple], counts: dict) -> None:
+           names: list[str], rows: list[tuple], counts: dict, job_name: str) -> str:
+    """Write one copy; returns "written" or "replaced"."""
+    if name == REGISTRY:
+        raise TransformError("target_table_exists")
     columns = []
     for index, (column, new_name) in enumerate(zip(table.columns, names)):
         kind = sa.Text() if index in counts["columns_as_text"] else column.type
         columns.append(sa.Column(new_name, kind, nullable=True))
+    registry = _registry(schema)
     try:
         with target.begin() as conn:
+            registry.create(conn, checkfirst=True)
+            outcome = "written"
             if sa.inspect(conn).has_table(name, schema=schema):
-                raise TransformError("target_table_exists")
+                owner = conn.execute(sa.select(registry.c.job)
+                                     .where(registry.c.table_name == name)).scalar()
+                if owner != job_name:  # someone else's table, or another job's copy
+                    raise TransformError("target_table_exists")
+                sa.Table(name, sa.MetaData(), schema=schema).drop(conn)
+                outcome = "replaced"
             copy = sa.Table(name, sa.MetaData(), *columns, schema=schema)
             copy.create(conn)
+            conn.execute(registry.delete().where(registry.c.table_name == name))
+            conn.execute(registry.insert().values(table_name=name, job=job_name,
+                                                  written_ms=int(time.time() * 1000)))
             keys = [column.name for column in columns]
             for start in range(0, len(rows), INSERT_BATCH):
                 conn.execute(copy.insert(), [dict(zip(keys, row))
                                              for row in rows[start:start + INSERT_BATCH]])
     except sa.exc.SQLAlchemyError:
         raise TransformError("target_write_failed") from None
+    return outcome
 
 
 def transform_job(job, pipeline: Pipeline, settings) -> dict:
@@ -237,7 +265,8 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                 refs = list(connector.list_assets())
             except (SourceError, sa.exc.SQLAlchemyError):
                 raise TransformError("sql_catalog_unreadable") from None
-            summary = {"tables_written": 0, "tables_refused": Counter(), "views_skipped": 0,
+            summary = {"tables_written": 0, "tables_replaced": 0, "tables_refused": Counter(),
+                       "views_skipped": 0,
                        "rows_written": 0, "cells_transformed": 0, "entities": Counter(),
                        "columns_as_text": 0, "binary_columns_emptied": 0}
             for ref in refs:
@@ -250,7 +279,7 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                     table = connector._table(ref)
                     rows = _rows(engine, table)
                     names, copy, counts = transform_table(table, rows, pipeline, config, key or b"")
-                    _write(target, schema, name, table, names, copy, counts)
+                    outcome = _write(target, schema, name, table, names, copy, counts, job.name)
                 except TransformError as exc:
                     summary["tables_refused"][exc.code] += 1
                     continue
@@ -261,6 +290,7 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                     summary["tables_refused"]["sql_read_failed"] += 1
                     continue
                 summary["tables_written"] += 1
+                summary["tables_replaced"] += outcome == "replaced"
                 summary["rows_written"] += len(copy)
                 summary["cells_transformed"] += counts["cells_transformed"]
                 summary["entities"].update(counts["entities"])

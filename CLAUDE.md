@@ -115,8 +115,9 @@ isolated child process).
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
 - transform.py: `privacy-scan transform --job`: a SQL job's tables copied to a separate
-  target connection with found values transformed (the CSV writer and re-scan); never
-  over an existing table, never into a schema the source reads
+  target connection with found values transformed (the CSV writer and re-scan); replaces
+  only tables the same job wrote (target registry table), never into a schema the source
+  reads; `transform.after_each_run` runs it after each completed scheduled run
 - retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
   column:<name>), evaluated for every asset on every run with the run's date; results are
   candidates for review, shown in the report; on a sampled table a rule keeps the entities

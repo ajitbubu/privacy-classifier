@@ -151,13 +151,34 @@ def test_pseudonyms_join_across_tables(env):
     assert tickets[0]["note"].endswith(tickets[0]["email"])  # the same value in a sentence
 
 
-# gap T27a: a copy is never written over a table that is there.
-def test_a_target_table_that_exists_is_refused(env):
-    transform_job(_job(env), Pipeline(), _settings(env))
-    first = _copy(env, "tickets")
+# gap T27a, T27b: a copy is never written over a table this job did not write.
+def test_only_this_jobs_own_copies_are_replaced(env):
+    first = transform_job(_job(env), Pipeline(), _settings(env))
+    assert first["tables_written"] == 2 and first["tables_replaced"] == 0
+    # The same job again: its own tables are replaced, in one transaction each.
     again = transform_job(_job(env, style="blackout"), Pipeline(), _settings(env))
-    assert again["tables_written"] == 0 and again["tables_refused"] == {"target_table_exists": 2}
-    assert _copy(env, "tickets") == first
+    assert again["tables_written"] == 2 and again["tables_replaced"] == 2
+    assert _copy(env, "tickets")[0]["email"] == "█" * len(EMAIL)
+    # Another job writing to the same place: refused, and the copies stay as they are.
+    other = _job(env, style="label").model_copy(update={"name": "otherjob"})
+    refused = transform_job(other, Pipeline(), _settings(env))
+    assert refused["tables_written"] == 0 and refused["tables_refused"] == {"target_table_exists": 2}
+    assert _copy(env, "tickets")[0]["email"] == "█" * len(EMAIL)
+
+
+# gap T27b: a table nobody registered is never touched, even by the job of the same name.
+def test_a_table_someone_else_made_is_refused(env):
+    engine = sa.create_engine(env["target"])
+    with engine.begin() as conn:
+        if env["schema"]:
+            conn.execute(sa.text(f'CREATE SCHEMA "{env["schema"]}"'))
+        theirs = sa.Table("tickets", sa.MetaData(), sa.Column("id", sa.Integer), schema=env["schema"])
+        theirs.create(conn)
+        conn.execute(theirs.insert().values(id=42))
+    engine.dispose()
+    summary = transform_job(_job(env), Pipeline(), _settings(env))
+    assert summary["tables_written"] == 1 and summary["tables_refused"] == {"target_table_exists": 1}
+    assert _copy(env, "tickets") == [{"id": 42}]
 
 
 # gap T27a: a number column whose values are replaced by text becomes text in the copy.
@@ -244,3 +265,49 @@ def test_the_command_prints_counts_only(env, monkeypatch, capsys):
     printed = capsys.readouterr().out
     assert json.loads(printed)["tables_written"] == 2
     assert EMAIL not in printed and "tickets" not in printed and "url" not in printed
+
+
+def _run(env, job: Job, settings: Settings):
+    from pii_app import store as store_mod
+    from pii_app.jobs import RunnerConfig, run_job
+    from pii_app.keys import load_keyring
+    from pii_app.store import Store
+
+    ring = env["tmp"] / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": "ab" * 32}}))
+    url = f"sqlite:///{env['tmp'] / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        return run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                       settings=settings,
+                       config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                           claim_ttl_seconds=300))
+    finally:
+        store.close()
+
+
+# gap T27b: the copy after each completed scheduled run, replacing its own tables.
+def test_a_scheduled_run_writes_the_copy_after_it_completes(env):
+    scheduled = _job(env, after_each_run=True)
+    first = _run(env, scheduled, _settings(env))
+    assert (first.status, first.exit_code) == ("completed", 0)
+    assert first.summary["transform"]["ok"] is True
+    assert first.summary["transform"]["tables_written"] == 2
+    second = _run(env, scheduled, _settings(env))
+    assert second.summary["transform"]["tables_replaced"] == 2
+    assert _copy(env, "tickets")[0]["email"] == "[EMAIL ADDRESS]"
+    assert EMAIL not in json.dumps(second.summary)
+
+    # Without the option, a run writes no copy.
+    plain = _run(env, _job(env), _settings(env))
+    assert "transform" not in plain.summary
+
+
+# gap T27b: a failed copy is in the run's summary and exit code; the scan's status stays.
+def test_a_failed_copy_does_not_change_what_the_scan_found(env):
+    broken = _job(env, after_each_run=True, style="hash")  # no pseudonym key
+    outcome = _run(env, broken, _settings(env))
+    assert outcome.status == "completed"
+    assert outcome.summary["transform"] == {"ok": False, "error": "pseudonym_key_not_configured"}
+    assert outcome.exit_code != 0
