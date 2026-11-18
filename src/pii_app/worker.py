@@ -27,7 +27,6 @@ Logs carry ids and fixed codes only, never names, paths or values.
 import logging
 import multiprocessing
 import os
-import re
 import sys
 import threading
 import time
@@ -41,6 +40,7 @@ from .extract import MAX_BYTES, extract_stream
 from .isolation import run_isolated, set_memory_limit
 from .jobs import safe_code, scan_config_hash, tier_for
 from .keys import KeyRing, load_keyring
+from .merge import has_evidence  # Strict mode's test of evidence; the merge step shares it
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
 from .policy import POLICY_VERSION
@@ -272,18 +272,6 @@ class ScanWorker:
             coverage="partial" if skipped else "scanned", coverage_reasons=skipped,
             removals=payload.get("removals"), segment_digests=digests)
         return ChildResult("ok", removals=payload.get("removals"))
-
-
-# Strict (ui eng D9, design 7A): "only flags findings confirmed by a checksum or a
-# nearby label". Detectors name their evidence in the validation code; format-
-# only matches (format_candidate, ipv4_format_valid, structure_plausible_...)
-# and model-only results are not evidence.
-_EVIDENCE = re.compile(r"checksum_pass|luhn_pass|(?:^|_)label(?:_|$)|column_header")
-
-
-def has_evidence(validation: str) -> bool:
-    return (not validation.startswith("model_") and "failed" not in validation
-            and _EVIDENCE.search(validation) is not None)
 
 
 # PRD C3: a type switched off is not kept

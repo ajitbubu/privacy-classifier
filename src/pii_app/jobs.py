@@ -35,6 +35,7 @@ from .connectors.fs import FsConnector
 from .diff import complete_read
 from .extract import extract_documents
 from .keys import KeyRing
+from .merge import MERGE_VERSION
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
 from .policy import POLICY_VERSION
@@ -352,6 +353,9 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     if settings.ocr_engine != "tesseract":
         config["ocr_engine"] = [settings.ocr_engine, settings.ocr_det_model,
                                 settings.ocr_rec_model]
+    # gap T24: the merge step only acts on model findings, so rules-only hashes stay valid.
+    if pipeline.model_reference:
+        config["merge_version"] = MERGE_VERSION
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 

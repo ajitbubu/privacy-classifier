@@ -4,6 +4,7 @@ from uuid import uuid4
 
 from .detect import Detector, RuleDetector
 from .extract import extract
+from .merge import merge
 from .policy import POLICY_VERSION, classify, document_notes
 from .schema import (
     Document,
@@ -124,6 +125,7 @@ class Pipeline:
 
         for segment in document.segments:
             in_segment = 0
+            detections = []
             for detector in self.detectors:
                 for detection in detector.detect(segment):
                     if (
@@ -150,32 +152,35 @@ class Pipeline:
                     if key in seen:
                         continue
                     seen.add(key)
+                    detections.append(detection)
 
-                    label, mappings = classify(detection.entity)
-                    fingerprint = None
-                    if fingerprinter is not None:
-                        fingerprint = fingerprinter(
-                            detection.entity,
-                            segment.text[detection.start:detection.end],
-                        )
-
-                    findings.append(
-                        StoredFinding(
-                            **detection.model_dump(),
-                            id=str(uuid4()),
-                            anchor=segment.anchor,
-                            internal_label=label,
-                            mappings=mappings,
-                            structural_path=structural_path(
-                                segment, detection.start, detection.end
-                            ),
-                            fingerprint=fingerprint,
-                        )
+            # gap T24: where a model finding overlaps another of the same entity, one is kept.
+            for detection in merge(detections):
+                label, mappings = classify(detection.entity)
+                fingerprint = None
+                if fingerprinter is not None:
+                    fingerprint = fingerprinter(
+                        detection.entity,
+                        segment.text[detection.start:detection.end],
                     )
 
-                    in_segment += 1
-                    if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
-                        raise ScanError("finding_limit_exceeded")
+                findings.append(
+                    StoredFinding(
+                        **detection.model_dump(),
+                        id=str(uuid4()),
+                        anchor=segment.anchor,
+                        internal_label=label,
+                        mappings=mappings,
+                        structural_path=structural_path(
+                            segment, detection.start, detection.end
+                        ),
+                        fingerprint=fingerprint,
+                    )
+                )
+
+                in_segment += 1
+                if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
+                    raise ScanError("finding_limit_exceeded")
 
         return findings
 

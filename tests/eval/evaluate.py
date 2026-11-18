@@ -120,6 +120,9 @@ def evaluate_configured_model() -> tuple[str, dict]:
     # The combined provider's findings keep each model's own name.
     names = {d.name for d in getattr(detector, "detectors", (detector,))}
     pipeline = Pipeline(model_detector=detector, model_revision=settings.model_revision)
+    # The model alone: beside the rules, the merge step (gap T24) would drop the model's
+    # finding wherever a rule finding wins, and the model would be scored for that.
+    pipeline.detectors = [detector]
     result = evaluate(pipeline, corpus="model_corpus", gold_file="model_gold.json",
                       detectors=names, classes=CLASSES)
     return settings.provider, result

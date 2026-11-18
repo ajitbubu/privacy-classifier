@@ -29,6 +29,9 @@ isolated child process).
 - detect.py: RuleDetector + model adapters (GLiNER2Detector default, OpenAIPrivacyDetector alternative)
 - model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
+- merge.py: merge step: where a model finding overlaps another of the same entity, one is
+  kept (evidence, then the longer span, then a rule over the model); bump MERGE_VERSION on
+  any rule change
 - identifiers.py: country ID rules (format + checksum + nearby label; India
   labels in English and Hindi)
 - sensitive.py: special/sensitive-category keyword detector (review-only)

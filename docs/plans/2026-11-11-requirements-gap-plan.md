@@ -726,7 +726,12 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - The detector name carries a hash of the label configuration, so changing it forces rescans.
   - No descriptions are set by default: the model was trained on bare label names and the effect of descriptions is unmeasured.
   - Files: model_labels.py, detect.py, settings.py, providers.py, tests/test_model_labels.py
-- [ ] **T24 (P1)** — detection — Merge step (plan R-DET-5): on overlap a checksum-validated rule finding beats a model finding; otherwise the longer span wins; ties go to the higher score. Today both are stored. Needs a decision on what the losing finding becomes (dropped, or kept as superseded), because findings have identity across runs (diff.py) and suppressions hang on them.
+- [x] **T24 (P1)** — detection — Merge step (plan R-DET-5) (done 2026-11-17; user decision: the losing finding is dropped at scan time)
+  - When two findings in one segment have the same entity, overlap, and at least one is a model finding, one is kept: (1) a rule or dictionary finding with evidence (a checksum or a nearby label, the same test Strict mode uses) beats a model finding; (2) otherwise the longer span wins; (3) at equal length a rule finding beats a model finding, and between two model findings the higher score wins.
+  - Departures from the plan, with reasons. Same entity only: the plan merges any overlap, but here a scan keeps only the data types the user selected, after detection, so a selected EMAIL swallowed by a longer ADDRESS the user did not select would be lost and not redacted; and a RESTRICTED finding could be replaced by a CONFIDENTIAL one. "Evidence" in place of "checksum-validated": a labelled rule finding survives Strict mode and a model finding does not, so letting the model win would lose it there. Two rule findings are never merged.
+  - Known cost: under rule (2) a longer model span replaces an exact rule span that has no evidence (a bare email or IP address). If the model's boundary is loose, the stored fingerprint is of the looser value and a data-subject lookup for the exact value misses it. Not measured; the T21 harness reports boundary differences as overlap.
+  - Across runs (diff.py) a finding that now loses is reported `not_detected`. With a model configured the scan configuration hash includes the merge version, so every source is rescanned once.
+  - Files: merge.py, pipeline.py, jobs.py (config hash), worker.py (has_evidence moved to merge.py), tests/test_merge.py
 - [ ] **T25 (P2)** — detection — Local resolution of review-band findings (plan R-DET-7, R-DET-9, R-DET-11): context keywords, then a small in-process verifier model, then a per-risk-tier policy; each finding records what resolved it. The verifier needs training data that does not exist yet (plan R-TRN-4).
 - [ ] **T26 (P2)** — redaction — More actions (plan R-POL-2 to R-POL-4): hash and pseudonymize (HMAC per tenant secret), generalize, tokenize with a vault. Today: blackout, asterisks, label, partial. Tokenize stores original values, which this product has never done; needs its own security review first.
 - [ ] **T27 (P2)** — sources — Write a transformed copy of a PostgreSQL schema (plan R-POL-7). SQL sources are scan-only today.
@@ -1142,7 +1147,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
 | Docs | T20 | complete 2026-11-14 |
 | Default model: GLiNER2 PII | T22 | complete 2026-11-17; not yet measured (T21) |
-| Engine plan adoption | T23-T28 | T23 complete 2026-11-17; T24-T28 open |
+| Engine plan adoption | T23-T28 | T23, T24 complete 2026-11-17; T25-T28 open |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |
 
