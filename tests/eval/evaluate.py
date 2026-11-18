@@ -54,6 +54,11 @@ GATES = HERE / "gates.yaml"
 MODEL = {"corpus": "model_corpus", "gold_file": "model_gold.json"}
 
 
+def _squash(value: str) -> str:
+    """For "is this part inside that value": the entities normalize case and spaces differently."""
+    return value.replace(" ", "").casefold()
+
+
 def _ratio(numerator: int, denominator: int) -> float:
     return round(numerator / denominator, 4) if denominator else 0.0
 
@@ -97,7 +102,7 @@ def evaluate(
         predicted = {key for key in predicted
                      if not (key not in expected and key[0] in parts
                              and any(e == parts[key[0]]
-                                     and key[1].replace(" ", "") in g.replace(" ", "")
+                                     and _squash(key[1]) in _squash(g)
                                      for e, g in expected))}
         family = family_counts.setdefault(re.sub(r"\d*\.\w+$", "", name), Counter())
         family.update(tp=len(predicted & expected), fp=len(predicted - expected),

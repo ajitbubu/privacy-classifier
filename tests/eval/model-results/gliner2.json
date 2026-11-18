@@ -2,14 +2,14 @@
  "chars": 8637,
  "detection_mode": "rules_plus_model",
  "documents": 30,
- "documents_flagged": 8,
- "documents_flagged_accepted": 8,
+ "documents_flagged": 0,
+ "documents_flagged_accepted": 0,
  "family_f1": {
-  "chat": 0.9804,
-  "intake": 0.9722,
-  "letter": 0.9836
+  "chat": 1.0,
+  "intake": 1.0,
+  "letter": 1.0
  },
- "flag_rate": 0.2667,
+ "flag_rate": 0.0,
  "metrics": {
   "ACCOUNT": {
    "fn": 0,
@@ -76,21 +76,10 @@
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
-  },
-  "POSTAL_CODE": {
-   "fn": 0,
-   "fp": 8,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
   }
  },
  "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
  "provider": "gliner2",
  "recorded": "2026-11-17",
- "seconds": 3.588
+ "seconds": 3.371
 }
