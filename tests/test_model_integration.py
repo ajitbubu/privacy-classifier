@@ -144,3 +144,49 @@ def test_model_detection_fails_explicitly_on_bad_output():
             pipeline.scan(b"hello world", "example.txt", ocr=False)
     finally:
         detector.detect = original
+
+
+# gap T30: observed on fastino/gliner2-privacy-filter-PII-multi
+def test_model_address_parts_become_one_finding():
+    from pii_app.schema import Anchor, Segment
+
+    text = "Please deliver to 238 Hill Crescent, Springfield, IL 62752 by Friday."
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
+    addresses = [text[d.start:d.end] for d in _model_detector(_pipeline()).detect(segment)
+                 if d.entity == "ADDRESS"]
+
+    assert addresses == ["238 Hill Crescent, Springfield, IL 62752"]
+
+
+# gap T30
+def test_model_finds_an_ordinary_date_and_keeps_a_date_of_birth_narrow():
+    from pii_app.schema import Anchor, Segment
+
+    text = "Name: Maria Garcia\nDate of birth: 1964-04-07\nNext appointment: 6 August 2026"
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
+    dates = {(d.entity, text[d.start:d.end])
+             for d in _model_detector(_pipeline()).detect(segment) if "DATE" in d.entity}
+
+    assert ("PRIVATE_DATE", "6 August 2026") in dates
+    assert ("DATE_OF_BIRTH", "1964-04-07") in dates
+    assert ("PRIVATE_DATE", "1964-04-07") not in dates
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Known model labeling error: right after a date-of-birth line the checkpoint also "
+        "labels the appointment date as date_of_birth (0.80). The span is found either "
+        "way; the extra date-of-birth finding is wrong. Remove this marker if a future "
+        "checkpoint passes."
+    ),
+)
+def test_model_does_not_call_an_appointment_date_a_date_of_birth():
+    from pii_app.schema import Anchor, Segment
+
+    text = "Name: Maria Garcia\nDate of birth: 1964-04-07\nNext appointment: 6 August 2026"
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
+    births = [text[d.start:d.end] for d in _model_detector(_pipeline()).detect(segment)
+              if d.entity == "DATE_OF_BIRTH"]
+
+    assert births == ["1964-04-07"]

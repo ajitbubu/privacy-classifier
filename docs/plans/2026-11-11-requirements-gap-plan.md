@@ -750,6 +750,13 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - This supersedes the parts of T21 and T22 that keep openai/privacy-filter available. The two models were not compared: only GLiNER2 was run through the T21 harness (tests/eval/model-results/gliner2.json).
   - The real-checkpoint integration tests (tests/test_model_integration.py, T1) now exercise the GLiNER2 adapter.
   - Files: detect.py, providers.py, settings.py, pyproject.toml, uv.lock, deploy/, README, CLAUDE.md, tests
+- [x] **T30 (P1)** — detection — GLiNER2 output shaping: whole addresses and ordinary dates (added 2026-11-17, from the first T21 run: addresses 8 of 30 exact, dates 31 of 40) (done 2026-11-17: addresses 30 of 30, dates 40 of 40 on the same documents)
+  - Addresses. Observed on the checkpoint: street, city, region and postcode come back as separate spans at high scores, and the whole-address label scores low (0.09-0.64). Now an ADDRESS span followed by LOCATION or POSTAL_CODE spans, each separated by at most three characters of commas and white space (line breaks included), is reported as one ADDRESS finding over the whole run; the ADDRESS findings inside it are replaced. Its score is the lowest of its parts, and it is for review if any part is. The LOCATION and POSTAL_CODE findings stay (they are data types a scan can select).
+  - Dates. Observed: for a date that is not a date of birth (an appointment date) the model card's four dated labels score 0.16-0.38, below the review cut-off, while a plain `date` label scores the same spans 0.78-0.93. `date` is added as a label outside the training set (cut-off 0.50, validation `model_candidate_label_outside_training_set`), mapped to the broad PRIVATE_DATE. Where it lands on the same span as a DATE_OF_BIRTH finding that scores at least as high, only the date of birth is kept; where the model is less sure of the date of birth, both are kept (the narrower finding is never dropped).
+  - One finding per span and entity. Several labels of one entity often score the same span; the pipeline kept whichever came first, which could be the one for review. The adapter now keeps an accepted one before one for review, then the higher score.
+  - Tried and removed: combining the scores of the dated labels on one span (2 more dates of 9), and a lower review cut-off for them (3 more).
+  - Limits: both rules were written after looking at this checkpoint's output on the 30 synthetic documents of T21 and are measured on the same documents, so the new numbers are not independent evidence. The plain `date` label is broad: on a hand check it also reported "Monday" as a date (0.92), and did not report a version number, a build number, a bare year or "Q3". Separately, a known error of the checkpoint itself, kept as an expected-failure test: right after a date-of-birth line it labels an appointment date as a date of birth too (0.80). The corpus has no such look-alikes, so the rate of these is not measured. A scan can leave the data type out.
+  - Files: detect.py, tests/test_gliner_shaping.py, tests/test_model_integration.py, tests/eval/model-results/gliner2.json
 - Not adopted: the plan's separate `pii-engine` repo, its Typer CLI and its `/v1/detect` and `/v1/redact` routes. This repo's CLI and API stay.
 _No new tasks from Section 10 (trajectory notes only)._
 
@@ -1162,6 +1169,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | Docs | T20 | complete 2026-11-14 |
 | Default model: GLiNER2 PII | T22 | complete 2026-11-17; not yet measured (T21) |
 | One model: GLiNER2 PII only | T29 | complete 2026-11-17 |
+| GLiNER2 output shaping (addresses, dates) | T30 | complete 2026-11-17 |
 | Engine plan adoption | T23-T28 | T23, T24, T25 complete 2026-11-17 (T25 without a verifier model); T26-T28 open |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |

@@ -13,22 +13,22 @@
    "tp": 30
   },
   "ADDRESS": {
-   "fn": 22,
-   "fp": 22,
-   "overlap_precision": 1.0,
-   "overlap_recall": 1.0,
-   "precision": 0.2667,
-   "recall": 0.2667,
-   "tp": 8
-  },
-  "DATE": {
-   "fn": 9,
+   "fn": 0,
    "fp": 0,
    "overlap_precision": 1.0,
-   "overlap_recall": 0.775,
+   "overlap_recall": 1.0,
    "precision": 1.0,
-   "recall": 0.775,
-   "tp": 31
+   "recall": 1.0,
+   "tp": 30
+  },
+  "DATE": {
+   "fn": 0,
+   "fp": 0,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 40
   },
   "EMAIL": {
    "fn": 0,
@@ -94,8 +94,8 @@
    "tp": 0
   }
  },
- "model_reference": "gliner2/2.1.0+labels@c5d7d60d50f4@unpinned",
+ "model_reference": "gliner2/2.1.0+labels@9ece99508994@unpinned",
  "provider": "gliner2",
  "recorded": "2026-11-17",
- "seconds": 3.448
+ "seconds": 3.288
 }

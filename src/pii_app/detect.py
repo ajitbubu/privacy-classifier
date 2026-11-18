@@ -580,6 +580,10 @@ GLINER_SENSITIVE_LABELS = {
     "age": "AGE",
     "veteran_status": "VETERAN_STATUS",
     "alias": "ALIAS",
+    # gap T30: the four dated labels above score an ordinary date low on this checkpoint
+    # (an appointment date: 0.16-0.38); the plain label scores it 0.78-0.93. Broad on
+    # purpose: a date, not a date of birth.
+    "date": "PRIVATE_DATE",
 }
 
 _GLINER_ALL = {**GLINER_LABELS, **GLINER_SENSITIVE_LABELS}
@@ -587,6 +591,44 @@ _GLINER_ALL = {**GLINER_LABELS, **GLINER_SENSITIVE_LABELS}
 
 # gap T23: labels, entities and score cut-offs are configuration (model_labels.py).
 DEFAULT_GLINER_LABELS = default_labels(GLINER_LABELS, GLINER_SENSITIVE_LABELS)
+
+
+# gap T30: the checkpoint reports the parts of an address separately; they are put back
+# together here.
+_ADDRESS_PARTS = {"LOCATION", "POSTAL_CODE"}
+_PART_GAP = re.compile(r"[,\s]{1,3}")
+
+
+def _compose_addresses(results: list[Detection], text: str) -> list[Detection]:
+    """One ADDRESS finding for a street followed by its city, region and postcode."""
+    parts: dict[int, Detection] = {}
+    for item in results:
+        if item.entity in _ADDRESS_PARTS and (
+                item.start not in parts or item.end > parts[item.start].end):
+            parts[item.start] = item
+    composed: list[Detection] = []
+    for street in sorted((d for d in results if d.entity == "ADDRESS"),
+                         key=lambda d: (d.start, -d.end)):
+        if any(c.start <= street.start and street.end <= c.end for c in composed):
+            continue
+        used, end = [street], street.end
+        while True:
+            following = next((parts[at] for at in range(end + 1, end + 4)
+                              if at in parts and _PART_GAP.fullmatch(text, end, at)), None)
+            if following is None:
+                break
+            used.append(following)
+            end = following.end
+        if len(used) > 1:
+            settled = all(d.validation in ("model_candidate", BY_CONTEXT) for d in used)
+            composed.append(street.model_copy(update={
+                "end": end, "score": min(d.score for d in used),
+                "validation": "model_candidate" if settled else REVIEW}))
+    if not composed:
+        return results
+    return [d for d in results
+            if not (d.entity == "ADDRESS"
+                    and any(c.start <= d.start and d.end <= c.end for c in composed))] + composed
 
 
 class GLiNER2Detector:
@@ -696,4 +738,21 @@ class GLiNER2Detector:
                         )
                     )
 
-        return results
+        # gap T30: several labels of one entity often score the same span. One finding is
+        # kept: an accepted one before one for review, then the higher score.
+        best: dict[tuple[int, int, str], Detection] = {}
+        for item in results:
+            key = (item.start, item.end, item.entity)
+            rank = (item.validation != REVIEW, item.score)
+            if key not in best or rank > (best[key].validation != REVIEW, best[key].score):
+                best[key] = item
+        results = list(best.values())
+        # The plain date label also fires on a date of birth. Where the date-of-birth
+        # finding on the same span scores at least as high, it alone is kept; where the
+        # model is less sure of it, both are (the narrower one is never dropped).
+        births = {(item.start, item.end): item.score for item in results
+                  if item.entity == "DATE_OF_BIRTH"}
+        results = [item for item in results
+                   if not (item.entity == "PRIVATE_DATE"
+                           and births.get((item.start, item.end), -1.0) >= item.score)]
+        return _compose_addresses(results, segment.text)

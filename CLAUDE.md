@@ -26,7 +26,9 @@ isolated child process).
   `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
   COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON are refused
 - ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
-- detect.py: RuleDetector + model adapters (GLiNER2Detector, the only model)
+- detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
+  joins a street and the city/region/postcode after it into one ADDRESS, asks for a plain
+  `date` label, and keeps one finding per span and entity
 - model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
 - resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
