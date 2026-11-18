@@ -212,8 +212,8 @@ EVAL_MEDICATIONS = ["metformin", "salbutamol", "lisinopril", "ibuprofen", "levet
 EVAL_UNIONS = ["Dockworkers Union", "Teachers Federation", "Rail Staff Association"]
 EVAL_PARTIES = ["the Green Party", "the Labour Party", "the Liberal Party"]
 EVAL_STATUSES = ["asylum seeker", "permanent resident", "student visa holder"]
-EVAL_OFFENCES = ["a 2014 conviction for theft", "a 2019 conviction for fraud",
-                 "a 2011 conviction for assault"]
+EVAL_OFFENCES = ["2014 conviction for theft", "2019 conviction for fraud",
+                 "2011 conviction for assault"]
 EVAL_ALIASES = ["Sparrow", "Duke", "Lucky", "Red"]
 
 
@@ -307,11 +307,11 @@ def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str
         first, last = r.choice(MODEL_FIRST), r.choice(MODEL_LAST)
         nationality, country = r.choice(EVAL_NATIONALITIES), r.choice(EVAL_COUNTRIES)
         national, passport = f"NID-{digits_of(9)}", f"{r.choice('KLMNP')}{digits_of(7)}"
-        licence, tax = f"DL-{digits_of(4)}-{digits_of(6)}", f"TIN {digits_of(2)}-{digits_of(7)}"
+        licence, tax = f"DL-{digits_of(4)}-{digits_of(6)}", f"{digits_of(2)}-{digits_of(7)}"
         body = (f"Identity verification record {index}\nFirst name: {first}\nLast name: {last}\n"
                 f"Nationality: {nationality}\nCountry of residence: {country}\n"
                 f"National ID number: {national}\nPassport number: {passport}\n"
-                f"Driving licence: {licence}\nTax ID: {tax}\n")
+                f"Driving licence: {licence}\nTax ID: TIN {tax}\n")
         docs.append((f"identity{index:02d}.txt", body, [
             ("FIRST_NAME", first), ("LAST_NAME", last), ("NATIONAL_ORIGIN", nationality),
             ("LOCATION", country), ("GOVERNMENT_ID", national), ("PASSPORT", passport),
@@ -356,7 +356,7 @@ def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str
         status, offence = r.choice(EVAL_STATUSES), r.choice(EVAL_OFFENCES)
         alias = f"{r.choice(EVAL_ALIASES)} {r.choice(MODEL_LAST)}"
         body = (f"Case file {index}\nPolitical affiliation: {party}. Sexual orientation: "
-                f"{orientation}.\nImmigration status: {status}.\nCriminal record: {offence}.\n"
+                f"{orientation}.\nImmigration status: {status}.\nCriminal record: a {offence}.\n"
                 f"Known alias: {alias}.\n")
         docs.append((f"case{index:02d}.txt", body, [
             ("POLITICAL_OPINION", party), ("SEX_LIFE_OR_ORIENTATION", orientation),

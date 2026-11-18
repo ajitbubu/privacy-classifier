@@ -3,13 +3,13 @@
  "detection_mode": "rules_plus_model",
  "documents": 55,
  "documents_flagged": 17,
- "documents_flagged_accepted": 16,
+ "documents_flagged_accepted": 12,
  "family_f1": {
   "access": 1.0,
-  "case": 0.7407,
+  "case": 0.8889,
   "chat": 1.0,
   "health": 0.9756,
-  "identity": 0.8989,
+  "identity": 0.7865,
   "intake": 1.0,
   "letter": 1.0,
   "payment": 0.8571
@@ -94,15 +94,15 @@
    "tp": 5
   },
   "CRIMINAL_RECORD": {
-   "fn": 5,
-   "fp": 4,
+   "fn": 1,
+   "fp": 0,
    "fp_review": 0,
    "overlap_found": 4,
    "overlap_precision": 1.0,
    "overlap_recall": 0.8,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
+   "precision": 1.0,
+   "recall": 0.8,
+   "tp": 4
   },
   "DATE": {
    "fn": 0,
@@ -369,15 +369,15 @@
    "tp": 5
   },
   "TAX_ID": {
-   "fn": 0,
-   "fp": 0,
+   "fn": 5,
+   "fp": 5,
    "fp_review": 0,
    "overlap_found": 5,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
-   "precision": 1.0,
-   "recall": 1.0,
-   "tp": 5
+   "precision": 0.0,
+   "recall": 0.0,
+   "tp": 0
   },
   "TRADE_UNION_MEMBERSHIP": {
    "fn": 0,
@@ -415,6 +415,6 @@
  },
  "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
  "provider": "gliner2",
- "recorded": "2026-11-17",
- "seconds": 9.985
+ "recorded": "2026-11-18",
+ "seconds": 5.819
 }

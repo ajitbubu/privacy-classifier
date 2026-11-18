@@ -50,6 +50,10 @@ CLASSES = {
 # inside the labelled value, is neither a hit nor a false positive.
 PARTS = {"FIRST_NAME": "PERSON", "MIDDLE_NAME": "PERSON", "LAST_NAME": "PERSON",
          "LOCATION": "ADDRESS", "POSTAL_CODE": "ADDRESS"}
+# gap T36: the keyword detector reports that a category is mentioned ("Religion",
+# "Diagnosed"), for review. In a document whose gold has a value of that category, the
+# mention is neither a hit nor a false positive. Entity -> other entities of its category.
+MENTIONS = {"HEALTH_DATA": ("MEDICAL_CONDITION", "MEDICATION")}
 GATES = HERE / "gates.yaml"
 MODEL = {"corpus": "model_corpus", "gold_file": "model_gold.json"}
 
@@ -71,10 +75,13 @@ def evaluate(
     detectors: set[str] | None = None,
     classes: dict[str, str] | None = None,
     parts: dict[str, str] | None = None,
+    mentions: dict[str, tuple[str, ...]] | None = None,
 ) -> dict:
     """detectors: score only findings from these detector names (None: all).
     classes: entity -> class used for matching (None: the entity itself).
-    parts: entity -> the entity it is a part of (see PARTS)."""
+    parts: entity -> the entity it is a part of (see PARTS).
+    mentions: set (see MENTIONS) to leave keyword-only findings of a category the gold has
+    out of the count; None counts them as any other finding."""
     pipeline = pipeline or Pipeline()
     classes, parts = classes or {}, parts or {}
     family_counts: dict[str, Counter] = {}
@@ -89,7 +96,7 @@ def evaluate(
         document = extract(data, name, ocr=False)
         chars += sum(len(segment.text) for segment in document.segments)
         texts = {segment.id: segment.text for segment in document.segments}
-        predicted, accepted = set(), set()
+        predicted, accepted, values = set(), set(), set()
         for item in pipeline.scan_document(document):
             if detectors is None or item.detector in detectors:
                 key = (classes.get(item.entity, item.entity),
@@ -97,6 +104,8 @@ def evaluate(
                 predicted.add(key)
                 if "needs_review" not in item.validation:
                     accepted.add(key)
+                if not item.validation.startswith("keyword_only"):
+                    values.add(key)
         expected = {(classes.get(entity, entity), normalize(entity, value))
                     for entity, value in items}
         predicted = {key for key in predicted
@@ -104,6 +113,11 @@ def evaluate(
                              and any(e == parts[key[0]]
                                      and _squash(key[1]) in _squash(g)
                                      for e, g in expected))}
+        if mentions is not None:
+            categories = {entity for entity, _ in expected}
+            predicted = {key for key in predicted
+                         if key in expected or key in values
+                         or not categories & {key[0], *mentions.get(key[0], ())}}
         family = family_counts.setdefault(re.sub(r"\d*\.\w+$", "", name), Counter())
         family.update(tp=len(predicted & expected), fp=len(predicted - expected),
                       fn=len(expected - predicted))
@@ -207,8 +221,8 @@ def run_gates(pipeline: Pipeline) -> bool:
     import yaml
 
     gates = yaml.safe_load(GATES.read_text())
-    found = evaluate(pipeline, classes=CLASSES, parts=PARTS, **MODEL)
-    benign = evaluate(pipeline, classes=CLASSES, parts=PARTS, **BENIGN)
+    found = evaluate(pipeline, classes=CLASSES, parts=PARTS, mentions=MENTIONS, **MODEL)
+    benign = evaluate(pipeline, classes=CLASSES, parts=PARTS, mentions=MENTIONS, **BENIGN)
     results = check_gates(found, benign, gates)
     print(f"gates for {pipeline.model_reference or 'rules only'} "
           f"(model corpus {found['documents']} docs, benign corpus {benign['documents']} docs)")

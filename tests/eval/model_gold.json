@@ -100,7 +100,7 @@
   ],
   [
    "CRIMINAL_RECORD",
-   "a 2011 conviction for assault"
+   "2011 conviction for assault"
   ],
   [
    "POLITICAL_OPINION",
@@ -122,7 +122,7 @@
   ],
   [
    "CRIMINAL_RECORD",
-   "a 2014 conviction for theft"
+   "2014 conviction for theft"
   ],
   [
    "POLITICAL_OPINION",
@@ -144,7 +144,7 @@
   ],
   [
    "CRIMINAL_RECORD",
-   "a 2019 conviction for fraud"
+   "2019 conviction for fraud"
   ],
   [
    "POLITICAL_OPINION",
@@ -166,7 +166,7 @@
   ],
   [
    "CRIMINAL_RECORD",
-   "a 2019 conviction for fraud"
+   "2019 conviction for fraud"
   ],
   [
    "POLITICAL_OPINION",
@@ -188,7 +188,7 @@
   ],
   [
    "CRIMINAL_RECORD",
-   "a 2019 conviction for fraud"
+   "2019 conviction for fraud"
   ],
   [
    "POLITICAL_OPINION",
@@ -620,7 +620,7 @@
   ],
   [
    "TAX_ID",
-   "TIN 96-2784143"
+   "96-2784143"
   ]
  ],
  "identity01.txt": [
@@ -654,7 +654,7 @@
   ],
   [
    "TAX_ID",
-   "TIN 10-2445759"
+   "10-2445759"
   ]
  ],
  "identity02.txt": [
@@ -688,7 +688,7 @@
   ],
   [
    "TAX_ID",
-   "TIN 25-5602834"
+   "25-5602834"
   ]
  ],
  "identity03.txt": [
@@ -722,7 +722,7 @@
   ],
   [
    "TAX_ID",
-   "TIN 48-9000169"
+   "48-9000169"
   ]
  ],
  "identity04.txt": [
@@ -756,7 +756,7 @@
   ],
   [
    "TAX_ID",
-   "TIN 78-1456079"
+   "78-1456079"
   ]
  ],
  "intake00.txt": [

@@ -43,8 +43,9 @@ MEDICATIONS = ["amoxicillin", "omeprazole", "sertraline", "atorvastatin", "napro
 UNIONS = ["Nurses Guild", "Postal Workers Union", "Miners Federation"]
 PARTIES = ["the Centre Party", "the Social Democrats", "the Conservative Party"]
 STATUSES = ["refugee", "work permit holder", "naturalised citizen"]
-OFFENCES = ["a 2016 caution for trespass", "a 2020 conviction for burglary",
-            "a 2012 fine for vandalism"]
+# Without the article: the value is "2016 caution for trespass" (gap T36).
+OFFENCES = ["2016 caution for trespass", "2020 conviction for burglary",
+            "2012 fine for vandalism"]
 ALIASES = ["Ghost", "Ace", "Tiny", "Blue"]
 
 # Directories that hold evaluation (gold) data: never written to, never trained on.
@@ -308,7 +309,7 @@ def _case(v: Values) -> tuple[str, Doc]:
         Doc().t("Background check notes\nVotes for ").s("political_affiliation", v.r.choice(PARTIES))
         .t(". Describes self as ").s("sexual_orientation", v.r.choice(["lesbian", "straight", "queer"]))
         .t(".\nResidence basis: ").s("citizenship_or_immigration_status", v.r.choice(STATUSES))
-        .t(".\nPolice record shows ").s("criminal_record", v.r.choice(OFFENCES))
+        .t(".\nPolice record shows a ").s("criminal_record", v.r.choice(OFFENCES))
         .t(".\nAlso goes by ").s("alias", f"{v.r.choice(ALIASES)} {v.r.choice(LAST)}").t(".\n"))
 
 

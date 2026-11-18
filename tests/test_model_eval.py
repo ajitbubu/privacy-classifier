@@ -277,6 +277,57 @@ def test_a_part_of_a_labelled_value_is_not_a_false_positive():
     assert plain["metrics"]["FIRST_NAME"]["fp"] > letters
 
 
+# gap T36
+def test_a_keyword_mention_of_a_labelled_category_is_not_a_false_positive():
+    rules = Pipeline()
+    options = {"classes": evaluate.CLASSES, "parts": evaluate.PARTS}
+    plain = evaluate.evaluate(rules, **options, **evaluate.MODEL)["metrics"]
+    gated = evaluate.evaluate(rules, **options, mentions=evaluate.MENTIONS, **evaluate.MODEL)["metrics"]
+    # "Religion" and "Diagnosed" beside a labelled religion and condition: no longer counted.
+    assert plain["RELIGIOUS_BELIEF"]["fp"] == 5 and plain["HEALTH_DATA"]["fp"] == 10
+    assert gated["RELIGIOUS_BELIEF"]["fp"] == 0 and "HEALTH_DATA" not in gated
+    # A keyword-only finding that is exactly the labelled value stays a hit; a miss stays a miss.
+    assert gated["RELIGIOUS_BELIEF"]["tp"] == plain["RELIGIOUS_BELIEF"]["tp"] == 5
+    assert gated["MEDICAL_CONDITION"]["tp"] == plain["MEDICAL_CONDITION"]["tp"] > 0
+    assert gated["POLITICAL_OPINION"]["fn"] == plain["POLITICAL_OPINION"]["fn"] == 5
+    # Entities the keyword detector does not report are scored the same.
+    for entity in ("PERSON", "TAX_ID", "PAYMENT_CARD", "EMAIL"):
+        assert gated[entity] == plain[entity]
+
+
+# gap T36: on documents with no person, a keyword mention is still a false positive.
+def test_keyword_mentions_still_count_on_benign_documents():
+    class Keyword:
+        name = "keyword/1"
+
+        def detect(self, segment: Segment) -> list[Detection]:
+            return [Detection(segment_id=segment.id, start=m.start(), end=m.end(),
+                              entity="HEALTH_DATA", detector=self.name,
+                              validation="keyword_only_requires_linkage_review")
+                    for m in re.finditer("Monday", segment.text)]
+
+    pipeline = Pipeline(model_detector=Keyword(), model_revision="test")
+    results = [evaluate.evaluate(pipeline, detectors={Keyword.name}, mentions=mentions,
+                                 **evaluate.BENIGN) for mentions in (None, evaluate.MENTIONS)]
+    assert results[0]["metrics"]["HEALTH_DATA"]["fp"] == results[1]["metrics"]["HEALTH_DATA"]["fp"] > 0
+    assert results[0]["documents_flagged"] == results[1]["documents_flagged"] > 0
+
+
+# gap T36
+def test_gold_values_stop_at_the_value_not_its_label_or_article():
+    taxes = offences = 0
+    for name, items in GOLD.items():
+        text = (EVAL / "model_corpus" / name).read_text(encoding="utf-8")
+        for entity, value in items:
+            if entity == "TAX_ID":
+                taxes += 1
+                assert re.fullmatch(r"\d{2}-\d{7}", value) and f"Tax ID: TIN {value}\n" in text
+            if entity == "CRIMINAL_RECORD":
+                offences += 1
+                assert value[0].isdigit() and f"Criminal record: a {value}." in text
+    assert taxes == offences == 5
+
+
 # gap T28b
 def test_the_gates_command_fails_when_a_gate_fails(monkeypatch, capsys):
     # The rules alone flag the benign order numbers: the flag-rate gate fails.
