@@ -39,7 +39,7 @@ from .dictionary import custom_detector
 from .extract import MAX_BYTES, extract_stream
 from .isolation import run_isolated, set_memory_limit
 from .jobs import safe_code, scan_config_hash, tier_for
-from .keys import KeyRing, load_keyring
+from .keys import KeyRing, load_keyring, load_pseudonym_key
 from .merge import has_evidence  # Strict mode's test of evidence; the merge step shares it
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
@@ -308,8 +308,9 @@ def main() -> int:
         ocr_engine=None,
     )
     worker = ScanWorker(store, storage, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")),
-                        settings, redactions=RedactionService(store, storage, pipeline,
-                                                              settings=settings))
+                        settings, redactions=RedactionService(
+                            store, storage, pipeline, settings=settings,
+                            pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file)))
     stop = threading.Event()
     try:
         worker.serve(stop)

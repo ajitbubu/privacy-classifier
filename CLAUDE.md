@@ -61,7 +61,8 @@ isolated child process).
 - normalize.py: per-entity value normalization before fingerprinting
   (bump NORMALIZATION_VERSION on any rule change)
 - keys.py: HMAC key ring (fingerprints, finding identity) and named API keys, each
-  with an optional role (viewer < reviewer < admin; api.py holds the one route table)
+  with an optional role (viewer < reviewer < admin; api.py holds the one route table);
+  the pseudonym key (its own file, never the key ring)
 - schema.py: public contracts
 
 ### Upload scan + redaction
@@ -83,7 +84,9 @@ isolated child process).
 - redaction_service.py: approve (refused if anything changed since preview)
   and run redaction; each output is re-scanned and verified
 - redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles
-  with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly)
+  with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly), and three
+  the web pages do not offer yet: hash and pseudonymize (HMAC with the key in
+  PII_PSEUDONYM_KEY_FILE, refused without it; pseudonymous, not anonymous) and generalize
 - redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
   the saved pixels (Tesseract only); the text read again must match the keyed hash the
   scan recorded (scan_files.segment_digests), or the file is refused
@@ -167,7 +170,8 @@ isolated child process).
   (runbooks in docs/runbooks/)
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,
-  PII_API_KEYS_FILE; PII_UI_API_KEY is optional and skips the sign-in page)
+  PII_API_KEYS_FILE; PII_UI_API_KEY is optional and skips the sign-in page;
+  PII_PSEUDONYM_KEY_FILE is optional: without it the hash and pseudonymize styles are refused)
 - Web: cd web && npm test | npm run build | npm run check:bundle | npm run e2e
 - Image: deploy/smoke.sh (builds it; checks non-root and a scan with no network)
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)

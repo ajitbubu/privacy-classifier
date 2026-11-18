@@ -174,8 +174,11 @@ class RedactionService:
     def __init__(self, store: Store, storage: EncryptedStorage, pipeline: Pipeline,
                  stale_after_ms: int = STALE_AFTER_MS, settings: Settings | None = None,
                  child_target=_redact_child, poll_seconds: float = 0.2,
-                 large_child_target=_redact_large_child, verify_child_target=_verify_child):
+                 large_child_target=_redact_large_child, verify_child_target=_verify_child,
+                 pseudonym_key: bytes | None = None):
         self.store, self.storage, self.pipeline = store, storage, pipeline
+        # gap T26a: for the hash and pseudonymize styles; None refuses them.
+        self.pseudonym_key = pseudonym_key
         self.stale_after_ms = stale_after_ms
         settings = settings or Settings()
         self.timeout_s, self.memory_mb = settings.file_timeout_seconds, settings.file_memory_mb
@@ -247,7 +250,7 @@ class RedactionService:
         if hashlib.sha256(data).hexdigest() != file["content_sha256"]:
             return "failed", "source_changed", None
         try:
-            spans = merge_spans(file["items"])
+            spans = merge_spans(file["items"], self.pseudonym_key or b"")
         except RedactionError as exc:
             return "not_redacted", exc.code, None
         expected = None
@@ -303,7 +306,7 @@ class RedactionService:
         if digest.hexdigest() != file["content_sha256"]:
             return "failed", "source_changed", None
         try:
-            spans = merge_spans(file["items"])
+            spans = merge_spans(file["items"], self.pseudonym_key or b"")
         except RedactionError as exc:
             return "not_redacted", exc.code, None
 

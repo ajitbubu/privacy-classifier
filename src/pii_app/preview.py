@@ -372,7 +372,7 @@ def _sources(storage: EncryptedStorage, scan: dict, files: dict, rows: list,
 
 
 def _rows(rows: list, sources: dict, files: dict, partly: set, style: str,
-          options: StyleOptions) -> list[dict]:
+          options: StyleOptions, key: bytes = b"") -> list[dict]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
@@ -389,7 +389,7 @@ def _rows(rows: list, sources: dict, files: dict, partly: set, style: str,
             else:
                 masked = preview_mask(value, r["entity"])
                 if effective is not None:
-                    after = mask(value, r["entity"], effective, options, r["label_number"])
+                    after = mask(value, r["entity"], effective, options, r["label_number"], key)
                 del value
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
@@ -404,7 +404,8 @@ def _rows(rows: list, sources: dict, files: dict, partly: set, style: str,
 
 
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
-                  style: str, limits: PreviewLimits | None = None) -> dict:
+                  style: str, limits: PreviewLimits | None = None,
+                  pseudonym_key: bytes | None = None) -> dict:
     if style not in STYLES:
         raise ValueError("unknown_style")
     hashes, resolved = store.preview_state(scan_id, style)
@@ -416,7 +417,8 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     with ExitStack() as stack:
         sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
         out_rows = _rows(rows, sources, files, partly, style,
-                         style_options(scan["config"].get("style_options")))
+                         style_options(scan["config"].get("style_options")),
+                         pseudonym_key or b"")
 
     types: dict[str, dict] = {}
     for r in resolved:

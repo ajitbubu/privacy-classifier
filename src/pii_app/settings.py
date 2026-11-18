@@ -33,6 +33,8 @@ class Settings:
     # originals and redacted outputs are kept before deletion.
     data_dir: str | None = None
     storage_key_file: str | None = None
+    # gap T26a: key of the hash and pseudonymize redaction styles; unset: they are refused.
+    pseudonym_key_file: str | None = None
     retention_days: int = 7
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
@@ -108,6 +110,7 @@ def load_settings() -> Settings:
         dictionary_path=os.getenv("PII_DICTIONARY_PATH") or None,
         data_dir=os.getenv("PII_DATA_DIR") or None,
         storage_key_file=os.getenv("PII_STORAGE_KEY_FILE") or None,
+        pseudonym_key_file=os.getenv("PII_PSEUDONYM_KEY_FILE") or None,
         retention_days=int(retention),
         **limits,
     )
