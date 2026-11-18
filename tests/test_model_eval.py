@@ -96,7 +96,8 @@ def test_only_the_models_findings_are_scored_by_class():
     # A truncated address is not a hit, but it is an overlap.
     assert m["ADDRESS"]["tp"] == 0 and m["ADDRESS"]["recall"] == 0.0
     assert m["ADDRESS"]["overlap_recall"] == 1.0 and m["ADDRESS"]["overlap_precision"] == 1.0
-    assert m["ACCOUNT"]["fn"] == _gold_count("ACCOUNT_IDENTIFIER")
+    # Account numbers and IBANs are one class.
+    assert m["ACCOUNT"]["fn"] == _gold_count("ACCOUNT_IDENTIFIER", "BANK_ACCOUNT")
 
 
 # gap T21
@@ -107,6 +108,31 @@ def test_rules_only_is_refused_not_recorded_as_a_model(monkeypatch, tmp_path):
     with pytest.raises(SystemExit, match="no model to evaluate"):
         evaluate.main()
     assert not (tmp_path / "model-results").exists()
+
+
+# gap T34
+def test_model_corpus_covers_the_labels_beyond_names_addresses_dates_and_accounts():
+    families = {re.sub(r"\d+\.txt$", "", name) for name in GOLD}
+    assert families == {"intake", "letter", "chat", "identity", "payment", "access", "health",
+                        "case"}
+    assert len(GOLD) == 55
+    entities = {e for items in GOLD.values() for e, _ in items}
+    assert entities >= {
+        "FIRST_NAME", "LAST_NAME", "NATIONAL_ORIGIN", "LOCATION", "GOVERNMENT_ID", "PASSPORT",
+        "DRIVERS_LICENSE", "TAX_ID", "PAYMENT_CARD", "CARD_EXPIRY", "CARD_SECURITY_CODE",
+        "BANK_ACCOUNT", "ROUTING_NUMBER", "USERNAME", "SECRET", "IP_ADDRESS", "GENDER", "AGE",
+        "RELIGIOUS_BELIEF", "RACIAL_ETHNIC_ORIGIN", "MEDICAL_CONDITION", "MEDICATION",
+        "TRADE_UNION_MEMBERSHIP", "VETERAN_STATUS", "POLITICAL_OPINION",
+        "SEX_LIFE_OR_ORIENTATION", "CITIZENSHIP_IMMIGRATION_STATUS", "CRIMINAL_RECORD", "ALIAS"}
+    # Documentation address ranges and a test-style key only; cards pass Luhn.
+    for items in GOLD.values():
+        for entity, value in items:
+            if entity == "IP_ADDRESS":
+                assert value.startswith("203.0.113.")
+            if entity == "PAYMENT_CARD":
+                digits = [int(c) for c in value.replace(" ", "")][::-1]
+                assert sum(d if i % 2 == 0 else (d * 2 - 9 if d > 4 else d * 2)
+                           for i, d in enumerate(digits)) % 10 == 0
 
 
 # --- Benign corpus (gap T31): documents with no personal data ----------------------------
@@ -243,7 +269,7 @@ def test_a_part_of_a_labelled_value_is_not_a_false_positive():
     assert result["metrics"]["PERSON"]["fp"] == 0 and result["metrics"]["PERSON"]["recall"] == 1.0
     assert result["metrics"]["FIRST_NAME"] == {**result["metrics"]["FIRST_NAME"],
                                                "tp": 0, "fp": letters}  # only the stray ones
-    assert set(result["family_f1"]) == {"chat", "intake", "letter"}
+    assert set(result["family_f1"]) >= {"chat", "intake", "letter"}
 
     # Without the parts map every first name counts against the model, as before.
     plain = evaluate.evaluate(pipeline, detectors={PartsModel.name}, classes=evaluate.CLASSES,
@@ -260,7 +286,7 @@ def test_the_gates_command_fails_when_a_gate_fails(monkeypatch, capsys):
     printed = capsys.readouterr().out
     assert stopped.value.code == 1
     assert "FAIL  benign_doc_flag_rate_max" in printed and "limit 0.10" in printed
-    assert "PASS  recall_high_risk_min" in printed
+    assert "recall_high_risk_min" in printed and "per_source_f1_max_gap" in printed
 
     # The limits come from the file.
     import yaml

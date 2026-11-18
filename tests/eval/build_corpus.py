@@ -201,6 +201,22 @@ STREETS = ["Lake View Road", "Elm Street", "Station Road", "Park Avenue", "Churc
            "Mill Street", "Hill Crescent", "Orchard Way"]
 
 
+# gap T34: word lists for the labels beyond names, addresses, dates and accounts.
+EVAL_NATIONALITIES = ["Kenyan", "Norwegian", "Peruvian", "Vietnamese", "Jordanian"]
+EVAL_COUNTRIES = ["Kenya", "Norway", "Peru", "Vietnam", "Jordan"]
+EVAL_WORDS = ["harbor", "maple", "copper", "lantern", "violet", "summit"]
+EVAL_RELIGIONS = ["Buddhist", "Catholic", "Sikh", "Jewish", "Hindu"]
+EVAL_ETHNICITIES = ["Maori", "Tamil", "Yoruba", "Basque", "Quechua"]
+EVAL_CONDITIONS = ["asthma", "type 2 diabetes", "epilepsy", "hypertension", "arthritis"]
+EVAL_MEDICATIONS = ["metformin", "salbutamol", "lisinopril", "ibuprofen", "levetiracetam"]
+EVAL_UNIONS = ["Dockworkers Union", "Teachers Federation", "Rail Staff Association"]
+EVAL_PARTIES = ["the Green Party", "the Labour Party", "the Liberal Party"]
+EVAL_STATUSES = ["asylum seeker", "permanent resident", "student visa holder"]
+EVAL_OFFENCES = ["a 2014 conviction for theft", "a 2019 conviction for fraud",
+                 "a 2011 conviction for assault"]
+EVAL_ALIASES = ["Sparrow", "Duke", "Lucky", "Red"]
+
+
 def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str]]]]:
     """(file name, text, gold items) for the model corpus; deterministic for a seed."""
     r = random.Random(seed)
@@ -263,6 +279,89 @@ def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str
         docs.append((f"chat{index:02d}.txt", body, [
             ("PERSON", name), ("DATE_OF_BIRTH", dob), ("ADDRESS", home), ("PHONE", phone_),
             ("ACCOUNT_IDENTIFIER", acct)]))
+    # gap T34: the labels the first 30 documents do not cover. Appended after them, so
+    # those documents stay exactly as they were.
+    def digits_of(count: int) -> str:
+        return str(r.randint(1, 9)) + "".join(str(r.randint(0, 9)) for _ in range(count - 1))
+
+    def card_number() -> str:
+        while True:
+            value = "5" + "".join(str(r.randint(0, 9)) for _ in range(15))
+            if luhn(value):
+                return " ".join(value[i:i + 4] for i in range(0, 16, 4))
+
+    def iban() -> str:
+        bban = "".join(r.choice("ABCDEFGHJKLMNPRSTUVWXYZ") for _ in range(4)) + digits_of(14)
+        numeric = "".join(str(int(c, 36)) for c in bban + "GB00")
+        value = f"GB{98 - int(numeric) % 97:02d}{bban}"
+        return " ".join(value[i:i + 4] for i in range(0, len(value), 4))
+
+    def routing() -> str:
+        while True:
+            value = digits_of(9)
+            d = [int(c) for c in value]
+            if (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + d[2] + d[5] + d[8]) % 10 == 0:
+                return value
+
+    for index in range(5):
+        first, last = r.choice(MODEL_FIRST), r.choice(MODEL_LAST)
+        nationality, country = r.choice(EVAL_NATIONALITIES), r.choice(EVAL_COUNTRIES)
+        national, passport = f"NID-{digits_of(9)}", f"{r.choice('KLMNP')}{digits_of(7)}"
+        licence, tax = f"DL-{digits_of(4)}-{digits_of(6)}", f"TIN {digits_of(2)}-{digits_of(7)}"
+        body = (f"Identity verification record {index}\nFirst name: {first}\nLast name: {last}\n"
+                f"Nationality: {nationality}\nCountry of residence: {country}\n"
+                f"National ID number: {national}\nPassport number: {passport}\n"
+                f"Driving licence: {licence}\nTax ID: {tax}\n")
+        docs.append((f"identity{index:02d}.txt", body, [
+            ("FIRST_NAME", first), ("LAST_NAME", last), ("NATIONAL_ORIGIN", nationality),
+            ("LOCATION", country), ("GOVERNMENT_ID", national), ("PASSPORT", passport),
+            ("DRIVERS_LICENSE", licence), ("TAX_ID", tax)]))
+    for index in range(5):
+        card, expiry, code = card_number(), f"{r.randint(1, 12):02d}/{r.randint(27, 31)}", digits_of(3)
+        account, aba = iban(), routing()
+        body = (f"Payment instruction {index}\nCard number {card}, expires {expiry}, "
+                f"security code {code}.\nRefunds go to IBAN {account}; the domestic routing "
+                f"number is {aba}.\n")
+        docs.append((f"payment{index:02d}.txt", body, [
+            ("PAYMENT_CARD", card), ("CARD_EXPIRY", expiry), ("CARD_SECURITY_CODE", code),
+            ("BANK_ACCOUNT", account), ("ROUTING_NUMBER", aba)]))
+    for index in range(5):
+        name = person().lower().split()
+        user = f"{name[0]}_{name[1]}{r.randint(1, 99)}"
+        password = f"{r.choice(EVAL_WORDS)}-{r.choice(EVAL_WORDS)}-{r.randint(100, 999)}!"
+        key = "sk_test_" + "".join(r.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(24))
+        address_ = f"203.0.113.{r.randint(1, 254)}"
+        body = (f"Access request {index}\nUsername: {user}\nTemporary password: {password}\n"
+                f"API key: {key}\nLast sign-in from {address_}\n")
+        docs.append((f"access{index:02d}.txt", body, [
+            ("USERNAME", user), ("SECRET", password), ("SECRET", key),
+            ("IP_ADDRESS", address_)]))
+    for index in range(5):
+        gender, age = r.choice(["female", "male", "non-binary"]), str(r.randint(19, 78))
+        religion, ethnicity = r.choice(EVAL_RELIGIONS), r.choice(EVAL_ETHNICITIES)
+        condition, medication = r.choice(EVAL_CONDITIONS), r.choice(EVAL_MEDICATIONS)
+        union = r.choice(EVAL_UNIONS)
+        veteran = r.choice(["army veteran", "navy veteran"])
+        body = (f"Occupational health note {index}\nGender: {gender}. Age: {age}. "
+                f"Religion: {religion}. Ethnicity: {ethnicity}.\nDiagnosed with {condition}; "
+                f"prescribed {medication}.\nUnion membership: {union}. "
+                f"Service history: {veteran}.\n")
+        docs.append((f"health{index:02d}.txt", body, [
+            ("GENDER", gender), ("AGE", age), ("RELIGIOUS_BELIEF", religion),
+            ("RACIAL_ETHNIC_ORIGIN", ethnicity), ("MEDICAL_CONDITION", condition),
+            ("MEDICATION", medication), ("TRADE_UNION_MEMBERSHIP", union),
+            ("VETERAN_STATUS", veteran)]))
+    for index in range(5):
+        party, orientation = r.choice(EVAL_PARTIES), r.choice(["gay", "bisexual", "heterosexual"])
+        status, offence = r.choice(EVAL_STATUSES), r.choice(EVAL_OFFENCES)
+        alias = f"{r.choice(EVAL_ALIASES)} {r.choice(MODEL_LAST)}"
+        body = (f"Case file {index}\nPolitical affiliation: {party}. Sexual orientation: "
+                f"{orientation}.\nImmigration status: {status}.\nCriminal record: {offence}.\n"
+                f"Known alias: {alias}.\n")
+        docs.append((f"case{index:02d}.txt", body, [
+            ("POLITICAL_OPINION", party), ("SEX_LIFE_OR_ORIENTATION", orientation),
+            ("CITIZENSHIP_IMMIGRATION_STATUS", status), ("CRIMINAL_RECORD", offence),
+            ("ALIAS", alias)]))
     return docs
 
 

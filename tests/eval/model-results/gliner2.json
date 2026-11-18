@@ -1,26 +1,31 @@
 {
- "chars": 8637,
+ "chars": 13466,
  "detection_mode": "rules_plus_model",
- "documents": 30,
- "documents_flagged": 0,
- "documents_flagged_accepted": 0,
+ "documents": 55,
+ "documents_flagged": 17,
+ "documents_flagged_accepted": 16,
  "family_f1": {
+  "access": 1.0,
+  "case": 0.7407,
   "chat": 1.0,
+  "health": 0.9756,
+  "identity": 0.8989,
   "intake": 1.0,
-  "letter": 1.0
+  "letter": 1.0,
+  "payment": 0.8571
  },
- "flag_rate": 0.0,
+ "flag_rate": 0.3091,
  "metrics": {
   "ACCOUNT": {
-   "fn": 0,
-   "fp": 0,
+   "fn": 1,
+   "fp": 1,
    "fp_review": 0,
-   "overlap_found": 30,
+   "overlap_found": 35,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
-   "precision": 1.0,
-   "recall": 1.0,
-   "tp": 30
+   "precision": 0.9714,
+   "recall": 0.9714,
+   "tp": 34
   },
   "ADDRESS": {
    "fn": 0,
@@ -33,16 +38,93 @@
    "recall": 1.0,
    "tp": 30
   },
-  "DATE": {
+  "AGE": {
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
-   "overlap_found": 40,
+   "overlap_found": 5,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
+   "tp": 5
+  },
+  "ALIAS": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "CARD_EXPIRY": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "CARD_SECURITY_CODE": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "CITIZENSHIP_IMMIGRATION_STATUS": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "CRIMINAL_RECORD": {
+   "fn": 5,
+   "fp": 4,
+   "fp_review": 0,
+   "overlap_found": 4,
+   "overlap_precision": 1.0,
+   "overlap_recall": 0.8,
+   "precision": 0.0,
+   "recall": 0.0,
+   "tp": 0
+  },
+  "DATE": {
+   "fn": 0,
+   "fp": 10,
+   "fp_review": 5,
+   "overlap_found": 40,
+   "overlap_precision": 0.8,
+   "overlap_recall": 1.0,
+   "precision": 0.8,
+   "recall": 1.0,
    "tp": 40
+  },
+  "DRIVERS_LICENSE": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
   },
   "EMAIL": {
    "fn": 0,
@@ -54,6 +136,149 @@
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
+  },
+  "FIRST_NAME": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "GENDER": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "GENDER_IDENTITY": {
+   "fn": 0,
+   "fp": 2,
+   "fp_review": 0,
+   "overlap_found": 0,
+   "overlap_precision": 0.0,
+   "overlap_recall": 0.0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "tp": 0
+  },
+  "GOVERNMENT_ID": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "IP_ADDRESS": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "LAST_NAME": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "LICENSE_NUMBER": {
+   "fn": 0,
+   "fp": 5,
+   "fp_review": 0,
+   "overlap_found": 0,
+   "overlap_precision": 0.0,
+   "overlap_recall": 0.0,
+   "precision": 0.0,
+   "recall": 0.0,
+   "tp": 0
+  },
+  "LOCATION": {
+   "fn": 0,
+   "fp": 1,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 0.8333,
+   "overlap_recall": 1.0,
+   "precision": 0.8333,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "MEDICAL_CONDITION": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "MEDICATION": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "NATIONAL_ORIGIN": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "PASSPORT": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "PAYMENT_CARD": {
+   "fn": 0,
+   "fp": 1,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 0.8333,
+   "overlap_recall": 1.0,
+   "precision": 0.8333,
+   "recall": 1.0,
+   "tp": 5
   },
   "PERSON": {
    "fn": 0,
@@ -76,10 +301,120 @@
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
+  },
+  "POLITICAL_OPINION": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "RACIAL_ETHNIC_ORIGIN": {
+   "fn": 0,
+   "fp": 3,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 0.625,
+   "overlap_recall": 1.0,
+   "precision": 0.625,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "RELIGIOUS_BELIEF": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "ROUTING_NUMBER": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "SECRET": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 10,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 10
+  },
+  "SEX_LIFE_OR_ORIENTATION": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "TAX_ID": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "TRADE_UNION_MEMBERSHIP": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "USERNAME": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "VETERAN_STATUS": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
   }
  },
  "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
  "provider": "gliner2",
  "recorded": "2026-11-17",
- "seconds": 3.371
+ "seconds": 9.985
 }

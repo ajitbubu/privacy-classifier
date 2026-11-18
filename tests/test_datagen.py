@@ -13,6 +13,14 @@ from pii_app.train import datagen
 
 EVAL = Path(__file__).parent / "eval"
 ADDRESS_PARTS = {"street_address", "city", "state_or_region", "postal_code"}
+# gap T34: the labels no corpus measured before.
+MORE_LABELS = {
+    "first_name", "last_name", "nationality", "country", "national_id_number",
+    "drivers_license_number", "tax_id", "card_expiry", "card_cvv", "iban", "routing_number",
+    "password", "api_key", "ip_address", "age", "gender", "ethnicity", "religion",
+    "medical_condition", "medication", "trade_union_membership", "veteran_status",
+    "political_affiliation", "sexual_orientation", "citizenship_or_immigration_status",
+    "criminal_record", "alias"}
 DOCS = list(datagen.generate(400, 0.25, seed=3))
 
 
@@ -59,7 +67,7 @@ def test_every_span_is_exactly_the_value_it_labels():
     assert labels <= set(_GLINER_ALL)  # the model's own label names
     assert labels == {"person", "email", "phone_number", "address", "date_of_birth", "date",
                       "account_number", "card_number", "passport_number", "username",
-                      *ADDRESS_PARTS}
+                      *ADDRESS_PARTS, *MORE_LABELS}
 
 
 # gap T28a
@@ -76,6 +84,7 @@ def test_the_asked_share_are_hard_negatives_with_no_span():
     # The look-alikes the stock model got wrong are there, unlabelled.
     text = "\n".join(d["text"] for d in negatives)
     assert "status=500" in text and "FEATURE_SEARCH=" in text and "ISBN 978-" in text
+    assert "Passwords must have at least" in text  # gap T34: talk of secrets, none present
     assert len(list(datagen.generate(10, 0))) == 10
     assert all(d["meta"]["hard_negative"] for d in datagen.generate(4, 1))
 
@@ -96,6 +105,14 @@ def test_nothing_is_shared_with_the_evaluation_corpora():
     assert not set(datagen.LAST) & (set(builder.LAST) | set(builder.MODEL_LAST))
     assert not set(datagen.STREETS) & set(builder.STREETS)
     assert not set(datagen.ORGANISATIONS) & set(builder.ORGANISATIONS)
+    # gap T34: the same for the values of the other labels.
+    for ours, theirs in (("NATIONALITIES", "EVAL_NATIONALITIES"), ("COUNTRIES", "EVAL_COUNTRIES"),
+                         ("WORDS", "EVAL_WORDS"), ("RELIGIONS", "EVAL_RELIGIONS"),
+                         ("ETHNICITIES", "EVAL_ETHNICITIES"), ("CONDITIONS", "EVAL_CONDITIONS"),
+                         ("MEDICATIONS", "EVAL_MEDICATIONS"), ("UNIONS", "EVAL_UNIONS"),
+                         ("PARTIES", "EVAL_PARTIES"), ("STATUSES", "EVAL_STATUSES"),
+                         ("OFFENCES", "EVAL_OFFENCES"), ("ALIASES", "EVAL_ALIASES")):
+        assert not set(getattr(datagen, ours)) & set(getattr(builder, theirs)), ours
     evaluation = {path.read_text(encoding="utf-8")
                   for folder in ("corpus", "model_corpus", "benign_corpus")
                   for path in (EVAL / folder).iterdir()}

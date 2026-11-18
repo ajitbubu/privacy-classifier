@@ -1,0 +1,3 @@
+Payment instruction 3
+Card number 5987 1918 9742 5768, expires 09/27, security code 399.
+Refunds go to IBAN GB05 PAJT 3119 3621 1641 19; the domestic routing number is 575921627.

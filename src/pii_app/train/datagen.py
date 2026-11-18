@@ -32,6 +32,20 @@ ORGANISATIONS = ["Barclay Logistics", "Hamilton Foods", "Lloyd Marine", "Carnegi
 MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August",
           "September", "October", "November", "December"]
 WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+# gap T34: values for the labels beyond names, addresses, dates and accounts.
+NATIONALITIES = ["Ghanaian", "Finnish", "Chilean", "Thai", "Moroccan", "Polish"]
+COUNTRIES = ["Ghana", "Finland", "Chile", "Thailand", "Morocco", "Poland"]
+WORDS = ["anchor", "willow", "silver", "comet", "amber", "ridge", "falcon", "meadow"]
+RELIGIONS = ["Muslim", "Methodist", "Jain", "Orthodox Christian", "Baha'i"]
+ETHNICITIES = ["Zulu", "Punjabi", "Sami", "Hmong", "Catalan"]
+CONDITIONS = ["migraine", "eczema", "coeliac disease", "glaucoma", "sciatica"]
+MEDICATIONS = ["amoxicillin", "omeprazole", "sertraline", "atorvastatin", "naproxen"]
+UNIONS = ["Nurses Guild", "Postal Workers Union", "Miners Federation"]
+PARTIES = ["the Centre Party", "the Social Democrats", "the Conservative Party"]
+STATUSES = ["refugee", "work permit holder", "naturalised citizen"]
+OFFENCES = ["a 2016 caution for trespass", "a 2020 conviction for burglary",
+            "a 2012 fine for vandalism"]
+ALIASES = ["Ghost", "Ace", "Tiny", "Blue"]
 
 # Directories that hold evaluation (gold) data: never written to, never trained on.
 GOLD_DIRECTORIES = (("tests", "eval"), ("tests", "golden"))
@@ -129,6 +143,24 @@ class Values:
             value = "4" + "".join(str(self.r.randint(0, 9)) for _ in range(15))
             if _luhn(value) == valid:
                 return " ".join(value[i:i + 4] for i in range(0, 16, 4))
+
+    def iban(self) -> str:
+        bban = "".join(self.r.choice("ABCDEFGHJKLMNPRSTUVWXYZ") for _ in range(4)) + self.digits(14)
+        numeric = "".join(str(int(char, 36)) for char in bban + "GB00")
+        value = f"GB{98 - int(numeric) % 97:02d}{bban}"
+        return " ".join(value[i:i + 4] for i in range(0, len(value), 4))
+
+    def routing(self) -> str:
+        """Nine digits that pass the ABA checksum."""
+        while True:
+            value = self.digits(9)
+            d = [int(char) for char in value]
+            if (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + d[2] + d[5] + d[8]) % 10 == 0:
+                return value
+
+    def secret(self, length: int) -> str:
+        return "".join(self.r.choice("abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+                       for _ in range(length))
 
     def hexes(self, count: int) -> str:
         return "".join(self.r.choice("0123456789abcdef") for _ in range(count))
@@ -229,6 +261,57 @@ def _chat(v: Values) -> tuple[str, Doc]:
         .t(" to confirm.\n"))
 
 
+def _identity(v: Values) -> tuple[str, Doc]:
+    first, last = v.r.choice(FIRST), v.r.choice(LAST)
+    return "file", (
+        Doc().t("Applicant details\nGiven name: ").s("first_name", first).t("\nFamily name: ")
+        .s("last_name", last).t("\nCitizenship: ").s("nationality", v.r.choice(NATIONALITIES))
+        .t("\nLives in: ").s("country", v.r.choice(COUNTRIES)).t("\nNational identity no. ")
+        .s("national_id_number", f"ID{v.digits(10)}").t("\nDriver's licence no. ")
+        .s("drivers_license_number", f"{v.r.choice('ABCDEFGH')}{v.digits(3)}-{v.digits(4)}-{v.digits(4)}")
+        .t("\nTaxpayer number: ").s("tax_id", f"{v.digits(3)}-{v.digits(2)}-{v.digits(4)}T")
+        .t("\n"))
+
+
+def _payment(v: Values) -> tuple[str, Doc]:
+    return "file", (
+        Doc().t("Standing order set up. Card ").s("card_number", v.card()).t(" (valid to ")
+        .s("card_expiry", f"{v.r.randint(1, 12):02d}/{v.r.randint(2027, 2031)}").t(", CVV ")
+        .s("card_cvv", v.digits(3)).t(") is charged monthly.\nPayouts are sent to ")
+        .s("iban", v.iban()).t(", routing ").s("routing_number", v.routing()).t(".\n"))
+
+
+def _access(v: Values) -> tuple[str, Doc]:
+    person = v.person()
+    return "file", (
+        Doc().t("New starter account\nuser id: ").s("username", v.username(person))
+        .t("\ninitial password: ")
+        .s("password", f"{v.r.choice(WORDS)}{v.r.randint(10, 99)}{v.r.choice(WORDS).title()}#")
+        .t("\nservice token: ").s("api_key", f"tok_{v.secret(28)}").t("\nallowed from ")
+        .s("ip_address", f"198.51.100.{v.r.randint(1, 254)}").t(" only\n"))
+
+
+def _health(v: Values) -> tuple[str, Doc]:
+    return "file", (
+        Doc().t("Clinic summary. The patient is a ").s("age", str(v.r.randint(18, 85)))
+        .t("-year-old ").s("gender", v.r.choice(["woman", "man", "non-binary person"]))
+        .t(" of ").s("ethnicity", v.r.choice(ETHNICITIES)).t(" background, ")
+        .s("religion", v.r.choice(RELIGIONS)).t(" by faith.\nHistory of ")
+        .s("medical_condition", v.r.choice(CONDITIONS)).t("; currently taking ")
+        .s("medication", v.r.choice(MEDICATIONS)).t(".\nBelongs to the ")
+        .s("trade_union_membership", v.r.choice(UNIONS)).t(". Served as an ")
+        .s("veteran_status", v.r.choice(["air force veteran", "army reservist"])).t(".\n"))
+
+
+def _case(v: Values) -> tuple[str, Doc]:
+    return "file", (
+        Doc().t("Background check notes\nVotes for ").s("political_affiliation", v.r.choice(PARTIES))
+        .t(". Describes self as ").s("sexual_orientation", v.r.choice(["lesbian", "straight", "queer"]))
+        .t(".\nResidence basis: ").s("citizenship_or_immigration_status", v.r.choice(STATUSES))
+        .t(".\nPolice record shows ").s("criminal_record", v.r.choice(OFFENCES))
+        .t(".\nAlso goes by ").s("alias", f"{v.r.choice(ALIASES)} {v.r.choice(LAST)}").t(".\n"))
+
+
 # --- Hard negatives: no person, no span -----------------------------------------------------
 
 def _http_log(v: Values) -> tuple[str, Doc]:
@@ -279,10 +362,21 @@ def _organisations(v: Values) -> tuple[str, Doc]:
         f"{v.r.choice(WEEKDAYS)}.\n")
 
 
+def _policy(v: Values) -> tuple[str, Doc]:
+    """Talks about passwords, keys, cards and tax without containing one."""
+    return "file", Doc().t(
+        f"Passwords must have at least {v.r.randint(10, 16)} characters and are changed every "
+        f"{v.r.choice([60, 90, 180])} days. API keys rotate each quarter. Card payments are "
+        f"accepted; tax is charged at {v.r.randint(5, 25)}%. Devices must be rated IP"
+        f"{v.r.choice([54, 65, 67])}. A passport or driving licence is checked at the desk, "
+        f"and no medical or union details are kept.\n")
+
+
 PERSON_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
-    _email, _ticket, _invoice, _contract, _csv, _log, _chat)
+    _email, _ticket, _invoice, _contract, _csv, _log, _chat,
+    _identity, _payment, _access, _health, _case)
 NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
-    _http_log, _orders, _release, _settings, _catalogue, _organisations)
+    _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy)
 
 
 def generate(count: int, hard_negative_ratio: float = 0.25, seed: int = 1) -> Iterator[dict]:
