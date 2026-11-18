@@ -1,7 +1,7 @@
 # Plan: TLS and a production way to serve the UI
 
-Status: approved 2026-11-17 (decisions below). S1-S4 built 2026-11-17, S5 2026-11-18;
-the e2e run over https (S6) and the docs (S7) are next.
+Status: approved 2026-11-17 (decisions below). S1-S4 built 2026-11-17, S5-S6 2026-11-18;
+the docs (S7) are next.
 Closes the CLAUDE.md production gap "TLS in front of the API and a production way to serve
 the UI".
 
@@ -69,7 +69,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 | S3 | TLS: uvicorn certificate options, http refused by default, Secure cookie, HSTS (done 2026-11-17: `https_required`; X-Forwarded-Proto believed only from `--forwarded-allow-ips`; HSTS one year, not includeSubDomains; `PII_UI_ALLOW_HTTP=1` for a trial on one machine) | pytest over a self-signed cert |
 | S4 | Security headers and CSP; bundle check that the build has no inline script (done 2026-11-17: on every response, API answers and refusals too; `script-src 'self'`; `style-src` also allows inline, because the design system (web/src/ds/bundle.js) adds its `<style>` elements at runtime and a headless Chromium run showed them blocked without it; `X-Frame-Options: DENY` beside `frame-ancestors 'none'`; `no-store` on `/api`, `/v1` and `/health` replaces whatever the API set; the bundle check also refuses `on...=` handlers and `javascript:` URLs) | pytest; `npm run check:bundle` |
 | S5 | Dockerfile Node build stage; compose `api` + `worker`; deploy/smoke.sh signs in over https (done 2026-11-18: the build stage also runs the bundle check; the UI is at /opt/pii-ui, no Node at runtime; the upload product is its own file, deploy/compose.upload.yaml, not services in compose.yaml: that file requires the scanner's share (`PII_SOURCE_DIR`), and the two products need not share a store; `migrate` and `worker` have no network; smoke.sh checks the page, CSP, HSTS, a Secure session cookie, sign-in refused without our Origin, and the worker running) | CI image job |
-| S6 | Playwright e2e against the production entry point over https (sign in, upload, redact) | CI e2e job |
+| S6 | Playwright e2e against the production entry point over https (sign in, upload, redact) (done 2026-11-18: web/e2e/production.spec.ts; e2e/stack.mjs builds the UI into its temp folder and starts pii_app.server with a throwaway certificate on the same store; checks the headers, a Secure cookie, the exact redacted copy, a reload of an app route, no CSP violation in the whole flow, and the server's own refusals: foreign Origin, `/apiv1`, X-API-Key on `/api`, a write without the session's CSRF value) | CI e2e job |
 | S7 | README, runbook, CLAUDE.md; remove the production gap | review |
 
 Effort: about a day of Claude Code work, plus review. S1-S4 are independent of D1.
