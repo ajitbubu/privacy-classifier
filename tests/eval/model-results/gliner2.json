@@ -2,10 +2,13 @@
  "chars": 8637,
  "detection_mode": "rules_plus_model",
  "documents": 30,
+ "documents_flagged": 30,
+ "flag_rate": 1.0,
  "metrics": {
   "ACCOUNT": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -15,6 +18,7 @@
   "ADDRESS": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -24,6 +28,7 @@
   "DATE": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -33,6 +38,7 @@
   "EMAIL": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -42,6 +48,7 @@
   "FIRST_NAME": {
    "fn": 0,
    "fp": 39,
+   "fp_review": 0,
    "overlap_precision": 0.0,
    "overlap_recall": 0.0,
    "precision": 0.0,
@@ -51,6 +58,7 @@
   "LAST_NAME": {
    "fn": 0,
    "fp": 38,
+   "fp_review": 0,
    "overlap_precision": 0.0,
    "overlap_recall": 0.0,
    "precision": 0.0,
@@ -60,6 +68,7 @@
   "LOCATION": {
    "fn": 0,
    "fp": 41,
+   "fp_review": 0,
    "overlap_precision": 0.0,
    "overlap_recall": 0.0,
    "precision": 0.0,
@@ -69,6 +78,7 @@
   "PERSON": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -78,6 +88,7 @@
   "PHONE": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
    "precision": 1.0,
@@ -87,6 +98,7 @@
   "POSTAL_CODE": {
    "fn": 0,
    "fp": 30,
+   "fp_review": 0,
    "overlap_precision": 0.0,
    "overlap_recall": 0.0,
    "precision": 0.0,
@@ -94,8 +106,8 @@
    "tp": 0
   }
  },
- "model_reference": "gliner2/2.1.0+labels@9ece99508994@unpinned",
+ "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
  "provider": "gliner2",
  "recorded": "2026-11-17",
- "seconds": 3.288
+ "seconds": 3.484
 }

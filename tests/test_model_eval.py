@@ -143,10 +143,11 @@ class WeekdayModel:
     """Calls every "Monday" a date: one false positive in each document that has one."""
 
     name = "weekday-model/1"
+    validation = "model_candidate"
 
     def detect(self, segment: Segment) -> list[Detection]:
         return [Detection(segment_id=segment.id, start=m.start(), end=m.end(),
-                          entity="PRIVATE_DATE", detector=self.name, validation="model_candidate")
+                          entity="PRIVATE_DATE", detector=self.name, validation=self.validation)
                 for m in re.finditer("Monday", segment.text)]
 
 
@@ -161,3 +162,12 @@ def test_documents_with_a_false_positive_are_counted():
     assert result["documents_flagged"] == with_monday
     assert result["flag_rate"] == round(with_monday / len(BENIGN_GOLD), 4)
     assert result["metrics"]["DATE"]["fp"] == with_monday  # counted once per document
+    assert result["metrics"]["DATE"]["fp_review"] == 0      # accepted, not for review
+
+    # gap T32: the same false positives, reported only for review, are counted as such.
+    unsure = WeekdayModel()
+    unsure.validation = "model_candidate_below_threshold_needs_review"
+    result = evaluate.evaluate(Pipeline(model_detector=unsure, model_revision="test"),
+                               detectors={WeekdayModel.name}, classes=evaluate.CLASSES,
+                               **evaluate.BENIGN)
+    assert result["metrics"]["DATE"]["fp"] == result["metrics"]["DATE"]["fp_review"] == with_monday

@@ -765,6 +765,12 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - What this says: the plan's cut-offs (T23), its "accept when in doubt" policy (T25) and the plain date label (T30) each raise recall on the model corpus and together about double the false positives here. The plan's gate (flag rate at most 0.10) is far from met by the stock model; the plan expects fine-tuning (T28) to close it.
   - A judgement in the corpus: a date on an invoice, a business address and a public organisation's name are counted as false positives because no person is involved, although each is what its detector is built to find. The numbers measure "flags on documents without personal data", not detector error alone.
   - Files: tests/eval/build_corpus.py, tests/eval/evaluate.py, tests/test_model_eval.py
+- [x] **T32 (P1)** — detection — Fewer false positives from the T31 results: the plain date label is for review only, account cut-offs back to 0.50 (added 2026-11-17, user decision) (done 2026-11-17)
+  - The plain `date` label (T30) now only ever reports "for review" (`review_only` in the label configuration): it never accepts a finding on its own, and context keywords do not promote it. A date the trained labels accept is still accepted. Repetition in the document can still accept it (T25 step 2).
+  - ACCOUNT_IDENTIFIER and BANK_ACCOUNT labels go from the plan's high-risk cut-offs (0.40 / review 0.25) back to 0.50 with no review band, a departure from the plan's §5 defaults: on the benign corpus 29 of 42 account false positives were order, part and batch numbers scoring under 0.50. With no review band the T25 policy has nothing of theirs to accept.
+  - The harness now also counts, per entity, the false positives that are only for review (`fp_review`), so accepted and for-review flags can be told apart.
+  - Measured after the change, GLiNER2 alone. Benign corpus: 141 false positives (was 171), of which 51 are only for review (was 9), so 90 accepted (was 162); accounts 15 (was 45); dates 60, 45 of them only for review. Every document still has at least one flag. Model corpus: unchanged, every labelled value found (accounts 30 of 30 at the 0.50 cut-off); the ten appointment dates are now found for review, not accepted.
+  - Files: model_labels.py, detect.py, tests/eval/evaluate.py, tests/test_model_labels.py, tests/test_gliner_shaping.py, tests/test_model_eval.py, tests/eval/model-results/
 - Not adopted: the plan's separate `pii-engine` repo, its Typer CLI and its `/v1/detect` and `/v1/redact` routes. This repo's CLI and API stay.
 _No new tasks from Section 10 (trajectory notes only)._
 
@@ -1179,6 +1185,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | One model: GLiNER2 PII only | T29 | complete 2026-11-17 |
 | GLiNER2 output shaping (addresses, dates) | T30 | complete 2026-11-17 |
 | Benign corpus (false positives) | T31 | complete 2026-11-17 |
+| Date label for review only; account cut-offs 0.50 | T32 | complete 2026-11-17 |
 | Engine plan adoption | T23-T28 | T23, T24, T25 complete 2026-11-17 (T25 without a verifier model); T26-T28 open |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |

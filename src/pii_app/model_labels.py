@@ -11,6 +11,7 @@ entity each becomes, and the score cut-offs per label.
         context_positive: [passport]  # optional; words near the span that raise a
         context_negative: [order]     #   review-band score, or lower it (resolve.py)
         trained: true                 # false: outside the model's training labels
+        review_only: false            # true: never accepted on its own score
 
 Set PII_GLINER2_LABELS_PATH to use a file; unset, the built-in labels apply. An
 invalid file fails at start. Scores are not calibrated probabilities: the built-in
@@ -32,6 +33,12 @@ from .schema import ScanError
 # Built-in cut-offs (threshold, review_threshold).
 HIGH_RISK = (0.40, 0.25)   # the entity is RESTRICTED in policy.py
 OTHER = (0.55, 0.35)
+# gap T32: order, part and batch numbers score 0.25-0.50 as accounts; no review band.
+ACCOUNTS = (0.50, 0.50)
+ACCOUNT_ENTITIES = {"ACCOUNT_IDENTIFIER", "BANK_ACCOUNT"}
+# gap T32: labels whose findings are only ever for review. The plain date label is broad:
+# it also finds invoice dates, timestamps and weekdays.
+REVIEW_ONLY_LABELS = {"date"}
 # Labels outside the training set: scores unmeasured, so no review band below 0.50.
 UNTRAINED = (0.50, 0.50)
 
@@ -71,6 +78,7 @@ class ModelLabel(BaseModel):
     review_threshold: float = Field(ge=0, le=1)
     description: str | None = Field(default=None, min_length=1, max_length=300)
     trained: bool = True
+    review_only: bool = False
     # gap T25: context keywords for a score in the review band.
     context_positive: tuple[Keyword, ...] = Field(default=(), max_length=30)
     context_negative: tuple[Keyword, ...] = Field(default=(), max_length=30)
@@ -101,10 +109,12 @@ class LabelFile(BaseModel):
 def default_labels(trained: dict[str, str], untrained: dict[str, str]) -> tuple[ModelLabel, ...]:
     """The built-in configuration for the given label -> entity maps."""
     def build(label: str, entity: str, is_trained: bool) -> ModelLabel:
-        cut = UNTRAINED if not is_trained else HIGH_RISK if entity in RESTRICTED else OTHER
+        cut = (UNTRAINED if not is_trained else ACCOUNTS if entity in ACCOUNT_ENTITIES
+               else HIGH_RISK if entity in RESTRICTED else OTHER)
         positive, negative = CONTEXT_KEYWORDS.get(entity, ((), ())) if is_trained else ((), ())
         return ModelLabel(label=label, entity=entity, threshold=cut[0],
                           review_threshold=cut[1], trained=is_trained,
+                          review_only=label in REVIEW_ONLY_LABELS,
                           context_positive=positive, context_negative=negative)
 
     return (*(build(label, entity, True) for label, entity in trained.items()),

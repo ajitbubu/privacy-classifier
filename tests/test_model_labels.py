@@ -11,6 +11,8 @@ from pii_app.detect import (
     GLiNER2Detector,
 )
 from pii_app.model_labels import (
+    ACCOUNT_ENTITIES,
+    ACCOUNTS,
     HIGH_RISK,
     OTHER,
     UNTRAINED,
@@ -69,9 +71,14 @@ def test_built_in_cut_offs_follow_risk_and_training():
         if not item.trained:
             assert item.label in GLINER_SENSITIVE_LABELS and cut == UNTRAINED
         else:
-            assert cut == (HIGH_RISK if item.entity in RESTRICTED else OTHER)
+            assert cut == (ACCOUNTS if item.entity in ACCOUNT_ENTITIES  # gap T32
+                           else HIGH_RISK if item.entity in RESTRICTED else OTHER)
         assert item.description is None  # the model was trained on bare labels
     assert (by_label["passport_number"].threshold, by_label["person"].threshold) == (0.40, 0.55)
+    # gap T32: accounts have no review band; only the plain date label is review-only.
+    account = by_label["account_number"]
+    assert (account.threshold, account.review_threshold) == (0.50, 0.50)
+    assert {item.label for item in DEFAULT_GLINER_LABELS if item.review_only} == {"date"}
     # Nothing the old fixed cut-off (0.50) reported is dropped.
     assert all(item.review_threshold <= 0.50 for item in DEFAULT_GLINER_LABELS)
 

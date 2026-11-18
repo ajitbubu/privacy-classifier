@@ -60,7 +60,7 @@ def evaluate(
     pipeline = pipeline or Pipeline()
     classes = classes or {}
     gold = json.loads((HERE / gold_file).read_text())
-    tp, fp, fn = Counter(), Counter(), Counter()
+    tp, fp, fn, fp_review = Counter(), Counter(), Counter(), Counter()
     near_pred, near_gold = Counter(), Counter()  # predictions / gold values that overlap
     chars, flagged, started = 0, 0, time.perf_counter()
 
@@ -69,18 +69,21 @@ def evaluate(
         document = extract(data, name, ocr=False)
         chars += sum(len(segment.text) for segment in document.segments)
         texts = {segment.id: segment.text for segment in document.segments}
-        predicted = {
-            (classes.get(item.entity, item.entity),
-             normalize(item.entity, texts[item.segment_id][item.start:item.end]))
-            for item in pipeline.scan_document(document)
-            if detectors is None or item.detector in detectors
-        }
+        predicted, accepted = set(), set()
+        for item in pipeline.scan_document(document):
+            if detectors is None or item.detector in detectors:
+                key = (classes.get(item.entity, item.entity),
+                       normalize(item.entity, texts[item.segment_id][item.start:item.end]))
+                predicted.add(key)
+                if "needs_review" not in item.validation:
+                    accepted.add(key)
         expected = {(classes.get(entity, entity), normalize(entity, value))
                     for entity, value in items}
         for entity, _ in predicted & expected:
             tp[entity] += 1
-        for entity, _ in predicted - expected:
-            fp[entity] += 1
+        for key in predicted - expected:
+            fp[key[0]] += 1
+            fp_review[key[0]] += key not in accepted  # gap T32: only ever for review
         flagged += bool(predicted - expected)
         for entity, _ in expected - predicted:
             fn[entity] += 1
@@ -97,6 +100,7 @@ def evaluate(
     for entity in entities:
         metrics[entity] = {
             "tp": tp[entity], "fp": fp[entity], "fn": fn[entity],
+            "fp_review": fp_review[entity],
             "precision": _ratio(tp[entity], tp[entity] + fp[entity]),
             "recall": _ratio(tp[entity], tp[entity] + fn[entity]),
             "overlap_precision": _ratio(near_pred[entity], tp[entity] + fp[entity]),
@@ -145,11 +149,11 @@ def main():
     else:
         provider, result = None, evaluate(**(BENIGN if benign else {}))
     print(f"{'entity':16} {'prec':>6} {'recall':>6} {'~prec':>6} {'~recall':>7} "
-          f"{'tp':>4} {'fp':>4} {'fn':>4}")
+          f"{'tp':>4} {'fp':>4} {'fn':>4} {'fp for review':>14}")
     for entity, m in result["metrics"].items():
         print(f"{entity:16} {m['precision']:6.2f} {m['recall']:6.2f} "
               f"{m['overlap_precision']:6.2f} {m['overlap_recall']:7.2f} "
-              f"{m['tp']:4} {m['fp']:4} {m['fn']:4}")
+              f"{m['tp']:4} {m['fp']:4} {m['fn']:4} {m['fp_review']:14}")
     rate = result["chars"] / result["seconds"] if result["seconds"] else 0
     print(f"{result['documents']} docs, {result['chars']} chars, {result['seconds']}s "
           f"({rate:,.0f} chars/s, {result['model_reference'] or result['detection_mode']})")

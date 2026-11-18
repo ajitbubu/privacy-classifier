@@ -10,8 +10,6 @@ from pii_app.schema import Anchor, Segment
 
 pytest.importorskip("torch")
 
-OUTSIDE = "model_candidate_label_outside_training_set"
-
 
 class FakeGliner:
     def __init__(self, *hits):
@@ -81,33 +79,34 @@ def test_parts_that_do_not_follow_directly_are_not_joined():
 
 
 # gap T30
-def test_the_plain_date_label_is_broad_and_outside_the_training_set():
+def test_the_plain_date_label_is_broad_and_only_ever_for_review():
     by_label = {item.label: item for item in DEFAULT_GLINER_LABELS}
-    assert (by_label["date"].entity, by_label["date"].trained) == ("PRIVATE_DATE", False)
+    date = by_label["date"]
+    assert (date.entity, date.trained, date.review_only) == ("PRIVATE_DATE", False, True)
 
     text = "Born 1964-04-07. Next appointment: 6 August 2026."
     found = detect(text, ("date_of_birth", "1964-04-07", 1.0), ("date", "1964-04-07", 0.6),
                    ("date", "6 August 2026", 0.82), ("transaction_date", "6 August 2026", 0.18))
     assert found == [
         ("DATE_OF_BIRTH", "1964-04-07", 1.0, "model_candidate"),  # the narrower finding stays
-        ("PRIVATE_DATE", "6 August 2026", 0.82, OUTSIDE),
+        ("PRIVATE_DATE", "6 August 2026", 0.82, REVIEW),  # gap T32: never accepted alone
     ]
     # Less sure of the date of birth than of the date: both are kept, neither is dropped.
     found = detect("on 6 August 2026", ("date_of_birth", "6 August 2026", 0.8),
                    ("date", "6 August 2026", 0.86))
     assert found == [("DATE_OF_BIRTH", "6 August 2026", 0.8, "model_candidate"),
-                     ("PRIVATE_DATE", "6 August 2026", 0.86, OUTSIDE)]
+                     ("PRIVATE_DATE", "6 August 2026", 0.86, REVIEW)]
 
 
 # gap T30
 def test_one_finding_is_kept_per_span_and_entity():
     text = "Invoice dated 2025-06-16, due 30 June 2025."
     found = detect(text,
-                   ("sensitive_date", "2025-06-16", 0.36), ("date", "2025-06-16", 0.89),
+                   ("sensitive_date", "2025-06-16", 0.60), ("date", "2025-06-16", 0.89),
                    ("expiration_date", "30 June 2025", 0.94),
                    ("transaction_date", "30 June 2025", 0.96), ("date", "30 June 2025", 0.75))
     assert found == [
-        ("PRIVATE_DATE", "2025-06-16", 0.89, OUTSIDE),             # accepted before for review
+        ("PRIVATE_DATE", "2025-06-16", 0.60, "model_candidate"),    # accepted before for review
         ("PRIVATE_DATE", "30 June 2025", 0.96, "model_candidate"),  # then the higher score
     ]
     # For review only: the higher score.

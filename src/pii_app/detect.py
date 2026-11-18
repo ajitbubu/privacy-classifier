@@ -582,7 +582,7 @@ GLINER_SENSITIVE_LABELS = {
     "alias": "ALIAS",
     # gap T30: the four dated labels above score an ordinary date low on this checkpoint
     # (an appointment date: 0.16-0.38); the plain label scores it 0.78-0.93. Broad on
-    # purpose: a date, not a date of birth.
+    # purpose: a date, not a date of birth. For review only (gap T32).
     "date": "PRIVATE_DATE",
 }
 
@@ -712,7 +712,9 @@ class GLiNER2Detector:
                     chosen = config[label]
                     if confidence < chosen.review_threshold:
                         continue
-                    if confidence < chosen.threshold:
+                    if chosen.review_only:
+                        validation = REVIEW  # gap T32: never accepted on its own score
+                    elif confidence < chosen.threshold:
                         # gap T25: words near the span raise or lower a review-band score.
                         adjusted = confidence + context_adjustment(
                             segment.text, base + start, base + end,
