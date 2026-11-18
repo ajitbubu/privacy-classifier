@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Build the image and check it the way the plan asks (T16): it runs as a non-root user,
-# and a scan works with the network disabled and a read-only root filesystem.
-# Invented data only. Usage: deploy/smoke.sh [image tag]
+# and a scan works with the network disabled and a read-only root filesystem. Then the
+# upload product (serve S5): compose.upload.yaml from this image, signed in over https.
+# Invented data only. Needs docker compose, openssl and curl.
+# Usage: deploy/smoke.sh [image tag]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 IMAGE="${1:-privacy-classifier:smoke}"
@@ -15,7 +17,16 @@ docker run --rm --network none --entrypoint python "$IMAGE" -c "import pii_app.a
   || { echo "FAIL: the API or worker does not import" >&2; exit 1; }
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+project="pii-smoke-$$"
+compose() { docker compose -p "$project" -f deploy/compose.upload.yaml "$@"; }
+# Files the container's user (uid 10001) came to own go back to us before removal.
+as_root() { docker run --rm --user 0 --network none -v "$work:/w" --entrypoint "$1" "$IMAGE" "${@:2}"; }
+cleanup() {
+  compose down -v --remove-orphans >/dev/null 2>&1 || true
+  as_root chown -R "$(id -u):$(id -g)" /w >/dev/null 2>&1 || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
 mkdir -p "$work/source" "$work/state" "$work/secrets" "$work/jobs"
 chmod 0755 "$work"         # mktemp makes it 0700; the container's user is uid 10001
 chmod 0777 "$work/state"   # written by that user
@@ -49,4 +60,56 @@ grep -q 'EMAIL' "$work/report.csv" || { echo "FAIL: report" >&2; exit 1; }
 if grep -q 'alex@example.com' "$work/report.csv" "$work/run.json"; then
   echo "FAIL: a detected value left the scanner" >&2; exit 1
 fi
-echo "OK: non-root (uid $uid), scan with no network and a read-only root filesystem"
+
+# --- The upload product over https (serve S5) ---
+up="$work/upload"
+mkdir -p "$up"
+port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+host="scan.test:$port"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1 \
+  -subj /CN=scan.test -addext subjectAltName=DNS:scan.test \
+  -keyout "$up/tls.key" -out "$up/tls.crt" 2>/dev/null
+key="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
+python3 - "$key" > "$up/api-keys.json" <<'PY'
+import hashlib, json, sys
+print(json.dumps({hashlib.sha256(sys.argv[1].encode()).hexdigest(): "smoke"}))
+PY
+python3 -c 'import secrets; print(secrets.token_hex(32))' > "$up/storage.key"
+cp "$work/secrets/keyring.json" "$up/keyring.json"
+# As on a server: the secrets belong to the container's user, the storage key to it alone.
+chmod 0755 "$up"
+as_root chown 10001:10001 /w/upload/storage.key /w/upload/tls.key /w/upload/api-keys.json \
+  /w/upload/keyring.json
+as_root chmod 0600 /w/upload/storage.key /w/upload/tls.key
+
+export PII_IMAGE="$IMAGE" PII_SECRETS_DIR="$up" PII_NER_PROVIDER=none PII_OCR=off \
+  PII_UI_HOSTS="$host" PII_HTTPS_PORT="$port"
+compose up -d api worker
+https() { curl -sS --cacert "$up/tls.crt" --resolve "scan.test:$port:127.0.0.1" "$@"; }
+for _ in $(seq 60); do
+  https -o /dev/null "https://$host/" 2>/dev/null && break
+  sleep 1
+done
+fail() { echo "FAIL: $1" >&2; compose logs --no-color --tail 40 >&2; exit 1; }
+
+https -D "$work/page.h" -o "$work/page.html" "https://$host/" || fail "the UI is not served over https"
+grep -q 'id="root"' "$work/page.html" || fail "the UI page"
+grep -qi "^content-security-policy: default-src 'self'; script-src 'self';" "$work/page.h" \
+  || fail "no CSP on the page"
+grep -qi '^strict-transport-security: max-age=31536000' "$work/page.h" || fail "no HSTS"
+
+origin=(-H "Origin: https://$host" -H "X-PII-CSRF: 1" -H "Content-Type: application/json")
+status="$(https -o /dev/null -w '%{http_code}' -H "Content-Type: application/json" \
+  -H "X-PII-CSRF: 1" -d "{\"api_key\": \"$key\"}" "https://$host/api/v1/session")"
+[ "$status" = "403" ] || fail "a sign-in without our Origin got $status"
+https -D "$work/signin.h" -o /dev/null -c "$work/jar" "${origin[@]}" \
+  -d "{\"api_key\": \"$key\"}" "https://$host/api/v1/session"
+grep -q '^HTTP/[0-9.]* 200' "$work/signin.h" || fail "sign-in"
+grep -qi '^set-cookie:.*; *secure' "$work/signin.h" || fail "the session cookie is not Secure"
+https -b "$work/jar" "https://$host/api/v1/session" | grep -q '"actor": *"smoke"' \
+  || fail "the session does not name the person"
+compose ps --status running --services | grep -qx worker || fail "the worker is not running"
+if compose logs --no-color 2>&1 | grep -q "$key"; then fail "the API key was logged"; fi
+
+echo "OK: non-root (uid $uid), scan with no network and a read-only root filesystem;"
+echo "OK: the UI and the API over https from compose.upload.yaml, signed in, worker running"

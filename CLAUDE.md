@@ -129,9 +129,10 @@ isolated child process).
 - tests/eval/, tests/golden/: evaluation corpus/baseline and extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
-- Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
+- Dockerfile, deploy/: one image (CLI, API, worker, the built UI); compose (SQLite), Kubernetes
   manifests (Postgres, egress allowlist) and a Helm chart (deploy/helm) for the scheduled
-  scanner; deploy/smoke.sh
+  scanner; compose.upload.yaml for the upload product (UI + API over https, worker);
+  deploy/smoke.sh (both)
 - docs/specs/: the PRD (upload, scan control, redaction styles; each requirement has a
   build status) and README.md, the citation rules; docs/plans/: the requirements-gap plan
   (scheduled scanning) and the upload/UI eng + design review; docs/designs/: design docs.

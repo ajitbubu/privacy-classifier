@@ -6,9 +6,10 @@ This folder deploys the scheduled scanner in two ways:
 - `compose.yaml`: one server, SQLite store, `privacy-scan serve` running continuously.
 - `k8s/`: Kubernetes, PostgreSQL store, a CronJob running `privacy-scan run`.
 
-The web UI is not deployed by either. People now sign in to it as themselves (a session
-cookie), but it is still served only by the Vite dev/preview proxy on 127.0.0.1; a production
-way to serve it, behind TLS, has not been built.
+The upload product (the web UI, the API and the upload worker) is `compose.upload.yaml`:
+see [The upload product](#the-upload-product-compose) below. It is being completed under
+[docs/plans/2026-11-17-tls-ui-serving-plan.md](../docs/plans/2026-11-17-tls-ui-serving-plan.md);
+the end-to-end run over https and the full guide are still to come (S6, S7).
 
 ## Build
 
@@ -69,6 +70,30 @@ The scanner's network is internal: it has no route out. To deliver alerts, attac
 webhook receiver (or a forwarding proxy) to the `privacy-classifier_sinks` network and use
 its service name in `secrets/webhook.url`. If the job has no `alerts`, the file must still
 exist; it is not read.
+
+## The upload product (compose)
+
+One project, `privacy-classifier-upload`, separate from the scanner's: `migrate`, then `api`
+(the UI and the API over HTTPS on port 8443, `pii_app.server`) and `worker`. Only `api` has a
+network; `migrate` and `worker` have none.
+
+| What | Where |
+|---|---|
+| The names people open, with the port unless 443 | `PII_UI_HOSTS`, e.g. `scan.example.com:8443` |
+| Storage key (64 hex characters; readable by uid 10001 only) | `secrets/storage.key` |
+| Fingerprint key ring | `secrets/keyring.json` |
+| People's API keys (`{sha256 of the key: name}`) | `secrets/api-keys.json` |
+| TLS certificate and key | `secrets/tls.crt`, `secrets/tls.key` |
+
+```bash
+cd deploy
+chown 10001 secrets/* && chmod 0400 secrets/storage.key secrets/tls.key
+PII_UI_HOSTS=scan.example.com:8443 PII_NER_PROVIDER=none \
+  docker compose -f compose.upload.yaml up -d
+```
+
+Plain http is refused. `PII_UI_API_KEY` (the Vite proxy's single-user mode) is refused.
+`deploy/smoke.sh` starts this file from the image it builds and signs in over https.
 
 ## Kubernetes
 

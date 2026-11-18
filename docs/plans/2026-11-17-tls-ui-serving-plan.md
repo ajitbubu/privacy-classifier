@@ -1,7 +1,7 @@
 # Plan: TLS and a production way to serve the UI
 
-Status: approved 2026-11-17 (decisions below). S1-S4 built 2026-11-17; the image,
-compose and e2e run over https (S5, S6) are next.
+Status: approved 2026-11-17 (decisions below). S1-S4 built 2026-11-17, S5 2026-11-18;
+the e2e run over https (S6) and the docs (S7) are next.
 Closes the CLAUDE.md production gap "TLS in front of the API and a production way to serve
 the UI".
 
@@ -54,8 +54,9 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 5. **`PII_UI_API_KEY` stays a Vite-only, single-user mode (D3).** The production entry
    point refuses to start if it is set.
 6. **Image and compose.** A Node build stage writes `web/dist` into the image (no Node at
-   runtime). compose.yaml gains `api` (the entry point above) and `worker` services next to
-   the scanner, sharing the store and data volume; certificates come in as secrets.
+   runtime). A compose file runs `api` (the entry point above) and `worker`; certificates
+   come in as secrets. (Built as deploy/compose.upload.yaml, its own project, rather than
+   services in compose.yaml next to the scanner: see S5.)
 7. **Vite stays for development** with its proxy unchanged. The guard rules live in one
    table both implementations are tested against, so they cannot drift.
 
@@ -67,7 +68,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 | S2 | Python guard, from a shared case table also used by proxyGuard.test.ts (done 2026-11-17: web/src/proxyGuard.cases.json, 20 requests and 9 paths; X-API-Key dropped on `/api`) | the same cases pass in pytest and vitest |
 | S3 | TLS: uvicorn certificate options, http refused by default, Secure cookie, HSTS (done 2026-11-17: `https_required`; X-Forwarded-Proto believed only from `--forwarded-allow-ips`; HSTS one year, not includeSubDomains; `PII_UI_ALLOW_HTTP=1` for a trial on one machine) | pytest over a self-signed cert |
 | S4 | Security headers and CSP; bundle check that the build has no inline script (done 2026-11-17: on every response, API answers and refusals too; `script-src 'self'`; `style-src` also allows inline, because the design system (web/src/ds/bundle.js) adds its `<style>` elements at runtime and a headless Chromium run showed them blocked without it; `X-Frame-Options: DENY` beside `frame-ancestors 'none'`; `no-store` on `/api`, `/v1` and `/health` replaces whatever the API set; the bundle check also refuses `on...=` handlers and `javascript:` URLs) | pytest; `npm run check:bundle` |
-| S5 | Dockerfile Node build stage; compose `api` + `worker`; deploy/smoke.sh signs in over https | CI image job |
+| S5 | Dockerfile Node build stage; compose `api` + `worker`; deploy/smoke.sh signs in over https (done 2026-11-18: the build stage also runs the bundle check; the UI is at /opt/pii-ui, no Node at runtime; the upload product is its own file, deploy/compose.upload.yaml, not services in compose.yaml: that file requires the scanner's share (`PII_SOURCE_DIR`), and the two products need not share a store; `migrate` and `worker` have no network; smoke.sh checks the page, CSP, HSTS, a Secure session cookie, sign-in refused without our Origin, and the worker running) | CI image job |
 | S6 | Playwright e2e against the production entry point over https (sign in, upload, redact) | CI e2e job |
 | S7 | README, runbook, CLAUDE.md; remove the production gap | review |
 
