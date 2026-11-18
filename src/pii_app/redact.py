@@ -20,7 +20,9 @@ Verification (ui eng D15), both must pass or no output is produced:
   1. positional: the output is parsed the same way and every span's new position
      holds exactly its masked form;
   2. re-scan (rescan()): detection over the output finds nothing that overlaps a
-     masked position. Label tokens like [EMAIL ADDRESS] are not values.
+     masked position. Label tokens like [EMAIL ADDRESS] are not values: a finding
+     wholly inside a masked position whose stored text has the style's shape
+     (MASK_SHAPES) is about the mask (gap T38).
 
 TXT and CSV are fully covered by extraction, so nothing is stripped and the
 removal inventory is empty. Errors carry fixed codes only, never values.
@@ -72,10 +74,21 @@ KEYED_STYLES = ("hash", "pseudonymize")
 HASH_HEX = 16  # 64 bits of the MAC
 PSEUDONYM_HEX = 12  # 48 bits, beside the label
 _MAC_CONTEXT = b"pii-app/redaction-pseudonym/v1\x00"
-# Styles whose output detectors read as a value: partial and generalize keep a part by
-# design, and a hash or a pseudonym code after "Passport number:" looks like one. Their
-# rule is the positional check (only the masked form remains); they are not re-scanned.
-POSITIONAL_ONLY = ("partial", "generalize", "hash", "pseudonymize")
+# Styles that keep a part of the value by design: their rule is the positional check
+# (only the masked form remains); they are not re-scanned.
+POSITIONAL_ONLY = ("partial", "generalize")
+# gap T38: what each re-scanned style writes, as the re-scan checks it in the stored copy.
+# Detectors read masks as values ("[PASSWORD OR SECRET]" after "Password:", a run of
+# asterisks as a date); a finding inside a masked position whose text has this shape is
+# about the mask. Any other text there is a value that remains.
+_LABEL_SHAPE = r"(?:\[[^\[\]<>{}\n]{1,80}\]|<[^\[\]<>{}\n]{1,80}>|\{\{[^\[\]<>{}\n]{1,80}\}\})"
+MASK_SHAPES = {
+    "blackout": re.compile("█+"),
+    "asterisks": re.compile(r"\*+|X+|#+"),
+    "label": re.compile(_LABEL_SHAPE),
+    "hash": re.compile(r"[0-9a-f]{%d}" % HASH_HEX),
+    "pseudonymize": re.compile(_LABEL_SHAPE),
+}
 PARTIAL_KEEP = 4  # trailing letters/digits a partial mask keeps
 PARTIAL_MIN = 8  # values with fewer letters/digits are masked completely
 BOM = "﻿"
@@ -1772,7 +1785,7 @@ def rescan(redacted: Redacted, documents: Iterable[Document],
     they are values the reviewer chose to keep. Partial masks keep a few
     characters by design; their rule is the positional check (only the masked
     form remains), so they are not re-tested here (ui eng D15 style rules).
-    The same holds for the other POSITIONAL_ONLY styles (gap T26a).
+    The same holds for generalize (gap T26a).
 
     A finding is left over when it equals, sits inside, or partly overlaps a
     masked position. A finding that strictly contains masked positions, with
@@ -1788,9 +1801,11 @@ class Masked:
 
     def __init__(self, placed: Iterable[tuple[str, int, int, str]]):
         by_locus: dict[str, list[tuple[int, int]]] = {}
+        self._styles: dict[tuple[str, int, int], set[str]] = {}
         for locus, start, end, style in placed:
             if style not in POSITIONAL_ONLY:
                 by_locus.setdefault(locus, []).append((start, end))
+                self._styles.setdefault((locus, start, end), set()).add(style)
         self._loci = {}
         for locus, ranges in by_locus.items():
             ranges.sort()
@@ -1813,13 +1828,47 @@ class Masked:
             index += 1
         return False
 
+    def _holding(self, locus: str, start: int, end: int) -> list[tuple[int, int, set[str]]]:
+        """Masked positions that hold all of start..end (equal included)."""
+        entry = self._loci.get(locus)
+        if entry is None:
+            return []
+        ranges = entry[0]
+        index = bisect.bisect_right(ranges, (start, float("inf")))  # ranges starting <= start
+        return [(a, b, self._styles[(locus, a, b)]) for a, b in ranges[:index]
+                if a <= start and end <= b]
+
     def check(self, documents: Iterable[Document], detect: Callable[[Document], list]) -> None:
         for document in documents:
+            texts: dict[str, list[tuple[int, str]]] | None = None
             for finding in detect(document):
                 locus, start, end = canonical_position(finding.anchor.path, finding.start,
                                                        finding.end)
-                if self.hit(_canonical_text_locus(locus), start, end):
+                locus = _canonical_text_locus(locus)
+                if not self.hit(locus, start, end):
+                    continue
+                # gap T38: wholly inside one masked position that holds a mask's shape in
+                # the stored copy: the detector read the mask. The text comes from this
+                # extraction, never from the writer.
+                if texts is None:
+                    texts = {}
+                    for segment in document.segments:
+                        seg_locus, base, _end = canonical_position(segment.anchor.path, 0,
+                                                                   len(segment.text))
+                        texts.setdefault(_canonical_text_locus(seg_locus), []).append(
+                            (base, segment.text))
+                if not any(_mask_shaped(texts.get(locus, ()), a, b, styles)
+                           for a, b, styles in self._holding(locus, start, end)):
                     raise RedactionError("residual_detection")
+
+
+def _mask_shaped(segments, start: int, end: int, styles: set[str]) -> bool:
+    for base, text in segments:
+        if base <= start and end <= base + len(text):
+            held = text[start - base:end - base]
+            return any(MASK_SHAPES[style].fullmatch(held) for style in styles
+                       if style in MASK_SHAPES)
+    return False  # not inside one segment: not shown to be a mask
 
 
 def _left_over(start: int, end: int, m_start: int, m_end: int) -> bool:
