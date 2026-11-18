@@ -137,7 +137,8 @@ isolated child process).
   manifests (Postgres, egress allowlist) and a Helm chart (deploy/helm) for the scheduled
   scanner; deploy/smoke.sh
 - docs/specs/: the PRD (upload, scan control, redaction styles; each requirement has a
-  build status) and README.md, the citation rules; docs/plans/: the requirements-gap plan
+  build status), pii-engine-spec.md (the v1 engine plan, adopted through gap T21-T28) and
+  README.md, the citation rules; docs/plans/: the requirements-gap plan
   (scheduled scanning) and the upload/UI eng + design review; docs/designs/: design docs.
   Code cites them with a prefix: `PRD X3`, `gap T10` / `gap eng D7`, `ui eng D15` /
   `ui design 3B`; tests/test_spec_traceability.py fails on an unknown or unprefixed ID
