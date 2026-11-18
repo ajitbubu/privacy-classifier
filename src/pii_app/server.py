@@ -7,7 +7,9 @@ TLS ends at a reverse proxy in front (serve D1), which sets X-Forwarded-Proto: u
 believes it only from --forwarded-allow-ips. Or uvicorn ends it itself (--ssl-certfile,
 --ssl-keyfile). A request that did not arrive over https is refused (https_required),
 so a session cookie is always marked Secure, and every response carries HSTS (serve S3).
-PII_UI_ALLOW_HTTP=1 accepts plain http, for a trial on one machine only. Paths:
+PII_UI_ALLOW_HTTP=1 accepts plain http, for a trial on one machine only. Every response
+also carries the headers of SECURITY_HEADERS (serve S4): the page runs only the app's
+own scripts, and no other site may frame it. API responses are never cached. Paths:
   /api/...         the API with "/api" removed: what the browser calls, as through the
                    Vite proxy in development
   /v1/..., /health the API as it is, for API-key clients (CLI, scripts)
@@ -37,6 +39,20 @@ class ServerConfigError(ValueError):
 API_PREFIX = "/api"
 # A year; not includeSubDomains: other hosts of the customer's domain are not ours to set.
 HSTS = (b"strict-transport-security", b"max-age=31536000")
+# serve S4. Scripts only from our own files: the build has no inline script
+# (scripts/check-bundle.mjs). Styles also inline: the design system (web/src/ds/bundle.js)
+# adds its <style> elements at runtime; a style cannot run code. No framing (clickjacking),
+# no <base> or plugins, forms post only to us, fetch only to us.
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+       "img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; "
+       "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+SECURITY_HEADERS = [
+    (b"content-security-policy", CSP.encode()),
+    (b"x-frame-options", b"DENY"),  # frame-ancestors, for browsers without CSP 2
+    (b"x-content-type-options", b"nosniff"),
+    (b"referrer-policy", b"no-referrer"),
+]
+NO_STORE = (b"cache-control", b"no-store")
 SAFE_METHODS = frozenset({"GET", "HEAD"})
 CSRF_HEADER = "x-pii-csrf"
 
@@ -124,8 +140,7 @@ class Server:
         if scope["type"] != "http":
             return await send({"type": "websocket.close", "code": 1008})
         scheme = scope.get("scheme", "http")
-        if scheme == "https":
-            send = _adding(send, [HSTS])
+        send = _setting(send, [*SECURITY_HEADERS, *([HSTS] if scheme == "https" else [])])
         headers = _headers(scope)
         if headers.get("host") not in self.hosts:
             return await _refuse(scope, receive, send, 403, "host_not_allowed")
@@ -142,11 +157,11 @@ class Server:
                 scope, path=path[len(API_PREFIX):],
                 raw_path=raw[len(API_PREFIX):] if raw.startswith(b"/api/") else raw,
                 headers=[(n, v) for n, v in scope["headers"] if n.lower() != b"x-api-key"])
-            return await self.api(inner, receive, send)
+            return await self.api(inner, receive, _setting(send, [NO_STORE]))
         if kind == "refuse":  # "/api", "/apiv1": never the API, never a page
             return await _refuse(scope, receive, send, 404, "not_found")
         if path == "/health" or path.startswith("/v1/"):
-            return await self.api(scope, receive, send)
+            return await self.api(scope, receive, _setting(send, [NO_STORE]))
         return await self.static(scope, receive, send)
 
     async def static(self, scope, receive, send):
@@ -158,9 +173,7 @@ class Server:
         # Vite names every built asset by its content hash; index.html names the assets.
         cache = ("public, max-age=31536000, immutable"
                  if found.parent == self.root / "assets" else "no-cache")
-        await FileResponse(found, headers={"Cache-Control": cache,
-                                           "X-Content-Type-Options": "nosniff"})(
-            scope, receive, send)
+        await FileResponse(found, headers={"Cache-Control": cache})(scope, receive, send)
 
     def file(self, path: str) -> Path | None:
         """The UI file for a path, index.html for one of the app's pages, or None.
@@ -183,11 +196,15 @@ class Server:
         return None
 
 
-def _adding(send, extra: list[tuple[bytes, bytes]]):
-    """send, with these headers added to the response's start."""
+def _setting(send, fixed: list[tuple[bytes, bytes]]):
+    """send, with these headers set on the response's start, replacing any of the same
+    name the inner app set: one value each, ours."""
+    names = {name for name, _ in fixed}
+
     async def wrapped(message):
         if message["type"] == "http.response.start":
-            message = {**message, "headers": [*message.get("headers", ()), *extra]}
+            kept = [(n, v) for n, v in message.get("headers", ()) if n.lower() not in names]
+            message = {**message, "headers": [*kept, *fixed]}
         await send(message)
     return wrapped
 

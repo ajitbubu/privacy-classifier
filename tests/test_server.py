@@ -1,15 +1,20 @@
-"""The production entry point (serve S1, D2, D3): the API and the built UI on one origin.
+"""The production entry point (serve S1-S4, D2, D3): the API and the built UI on one origin.
 Invented values only."""
 
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 from test_session import CSRF, KEY, make_client
 
 import pii_app.api as api
 from pii_app.server import (
+    CSP,
     Server,
     ServerConfigError,
     api_path,
@@ -252,6 +257,59 @@ def test_plain_http_only_when_asked_for(monkeypatch, tmp_path, dist):
     assert create_app().allow_http is False
     monkeypatch.setenv("PII_UI_ALLOW_HTTP", "1")
     assert create_app().allow_http is True
+
+
+def test_every_response_runs_only_our_scripts_and_cannot_be_framed(ui):
+    """serve S4: a strict CSP, no framing, nosniff and no Referer on pages, assets, API
+    answers and refusals alike; each header once, with our value."""
+    for path, host in (("/", None), ("/scans/abc", None), ("/assets/app-1a2b.js", None),
+                       ("/api/health", None), ("/health", None), ("/nope.js", None),
+                       ("/", "attacker.example")):
+        response = ui.get(path, headers={"Host": host} if host else {})
+        csp = response.headers.get_list("content-security-policy")
+        assert csp == [CSP], path
+        assert "script-src 'self';" in CSP and "frame-ancestors 'none'" in CSP
+        assert "unsafe-eval" not in CSP and "script-src 'self' 'unsafe-inline'" not in CSP
+        assert response.headers.get_list("x-frame-options") == ["DENY"], path
+        assert response.headers.get_list("x-content-type-options") == ["nosniff"], path
+        assert response.headers.get_list("referrer-policy") == ["no-referrer"], path
+
+
+def test_api_answers_are_never_cached(ui, dist):
+    """serve S4: no-store on /api and /v1, even if the API set something else."""
+    async def cacheable(scope, receive, send):
+        await JSONResponse({"ok": True}, headers={"Cache-Control": "public, max-age=600"})(
+            scope, receive, send)
+    client = TestClient(Server(cacheable, dist.resolve(), HOSTS), base_url=HTTPS)
+    for path in ("/api/v1/catalog", "/v1/catalog", "/health"):
+        assert client.get(path).headers.get_list("cache-control") == ["no-store"], path
+    assert ui.get("/api/health").headers.get_list("cache-control") == ["no-store"]
+    assert client.get("/").headers["cache-control"] == "no-cache"
+
+
+CHECK_BUNDLE = Path(__file__).resolve().parents[1] / "scripts" / "check-bundle.mjs"
+BUNDLE_KEY = "invented-bundle-check-key-0123456789abcdef"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
+@pytest.mark.parametrize(("page", "passes"), [
+    ('<script type="module" crossorigin src="/assets/i.js"></script>', True),
+    ('<script type="module">import "/assets/i.js"</script>', False),
+    ('<script src="/assets/i.js">alert(1)</script>', False),
+    ("<SCRIPT>alert(1)</SCRIPT>", False),
+    ('<img src="/favicon.svg" onerror="alert(1)">', False),
+    ('<a href="javascript:alert(1)">x</a>', False),
+])
+def test_the_bundle_check_refuses_inline_script(tmp_path, page, passes):
+    """serve S4: npm run check:bundle fails a build the CSP would break."""
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "index.html").write_text(f"<!doctype html><head>{page}</head><div id=root></div>")
+    (tmp_path / "assets" / "i.js").write_text("console.log(1)")
+    result = subprocess.run(["node", str(CHECK_BUNDLE), str(tmp_path)], capture_output=True,
+                            text=True, env={**os.environ, "PII_UI_API_KEY": BUNDLE_KEY})
+    assert (result.returncode == 0) == passes, result.stderr
+    if not passes:
+        assert "inline script" in result.stderr
 
 
 def _self_signed(directory: Path) -> tuple[Path, Path]:

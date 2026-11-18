@@ -1,7 +1,7 @@
 # Plan: TLS and a production way to serve the UI
 
-Status: approved 2026-11-17 (decisions below). S1-S3 built 2026-11-17. Not for
-deployment before S4 (security headers and CSP).
+Status: approved 2026-11-17 (decisions below). S1-S4 built 2026-11-17; the image,
+compose and e2e run over https (S5, S6) are next.
 Closes the CLAUDE.md production gap "TLS in front of the API and a production way to serve
 the UI".
 
@@ -66,7 +66,7 @@ API, a Kubernetes chart for the upload product (follows once this works in compo
 | S1 | `pii_app.server` entry point: mounts, SPA fallback, `PII_UI_DIR`, `PII_UI_HOSTS` (done 2026-11-17: tests/test_server.py; also refuses `PII_UI_API_KEY` (D3), hidden files and symbolic links; `/docs` and `/openapi.json` are not served) | pytest with a built-dist fixture |
 | S2 | Python guard, from a shared case table also used by proxyGuard.test.ts (done 2026-11-17: web/src/proxyGuard.cases.json, 20 requests and 9 paths; X-API-Key dropped on `/api`) | the same cases pass in pytest and vitest |
 | S3 | TLS: uvicorn certificate options, http refused by default, Secure cookie, HSTS (done 2026-11-17: `https_required`; X-Forwarded-Proto believed only from `--forwarded-allow-ips`; HSTS one year, not includeSubDomains; `PII_UI_ALLOW_HTTP=1` for a trial on one machine) | pytest over a self-signed cert |
-| S4 | Security headers and CSP; bundle check that the build has no inline script | pytest; `npm run check:bundle` |
+| S4 | Security headers and CSP; bundle check that the build has no inline script (done 2026-11-17: on every response, API answers and refusals too; `script-src 'self'`; `style-src` also allows inline, because the design system (web/src/ds/bundle.js) adds its `<style>` elements at runtime and a headless Chromium run showed them blocked without it; `X-Frame-Options: DENY` beside `frame-ancestors 'none'`; `no-store` on `/api`, `/v1` and `/health` replaces whatever the API set; the bundle check also refuses `on...=` handlers and `javascript:` URLs) | pytest; `npm run check:bundle` |
 | S5 | Dockerfile Node build stage; compose `api` + `worker`; deploy/smoke.sh signs in over https | CI image job |
 | S6 | Playwright e2e against the production entry point over https (sign in, upload, redact) | CI e2e job |
 | S7 | README, runbook, CLAUDE.md; remove the production gap | review |
