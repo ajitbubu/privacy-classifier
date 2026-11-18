@@ -209,7 +209,7 @@ role are shown switched off, with a line saying which role they need.
 |---|---|
 | `PII_NER_PROVIDER` | `gliner2` (default), `openai_privacy_filter`, `openai_privacy_filter+gliner2`, `none` |
 | `PII_MODEL_PATH` | Absolute path to the local model directory (required for a single model) |
-| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`); format in `src/pii_app/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.55 / 0.35 for the rest; not calibrated) |
+| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.55 / 0.35 for the rest; not calibrated) |
 | `PII_OPF_MODEL_PATH`, `PII_GLINER2_MODEL_PATH` | Model directories for the combined provider (both required) |
 | `PII_OPF_MODEL_REVISION`, `PII_GLINER2_MODEL_REVISION` | Pinned revisions for the combined provider; recorded as `<opf>+<gliner2>@<rev>+<rev>` |
 | `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). Not verified against the files on disk. |

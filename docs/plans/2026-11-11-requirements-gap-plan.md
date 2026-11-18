@@ -732,7 +732,15 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Known cost: under rule (2) a longer model span replaces an exact rule span that has no evidence (a bare email or IP address). If the model's boundary is loose, the stored fingerprint is of the looser value and a data-subject lookup for the exact value misses it. Not measured; the T21 harness reports boundary differences as overlap.
   - Across runs (diff.py) a finding that now loses is reported `not_detected`. With a model configured the scan configuration hash includes the merge version, so every source is rescanned once.
   - Files: merge.py, pipeline.py, jobs.py (config hash), worker.py (has_evidence moved to merge.py), tests/test_merge.py
-- [ ] **T25 (P2)** — detection — Local resolution of review-band findings (plan R-DET-7, R-DET-9, R-DET-11): context keywords, then a small in-process verifier model, then a per-risk-tier policy; each finding records what resolved it. The verifier needs training data that does not exist yet (plan R-TRN-4).
+- [x] **T25 (P2)** — detection — Local resolution of review-band findings (plan R-DET-7, R-DET-9, R-DET-11) (done 2026-11-17: context, the verifier slot and the policy; no verifier model exists)
+  - Applies only to GLiNER2 findings in the review band (T23). Nothing leaves the process. In order:
+    1. Context keywords (in the detector, where the label's cut-offs are): a positive keyword within 10 words (at most 200 characters) either side adds 0.15 to the score, a negative one subtracts 0.20. At or above `threshold` the finding is accepted; below `review_threshold` it is dropped; otherwise it stays for the next step. Keywords are per label (`context_positive`, `context_negative` in the label file); the built-in lists are short, English, and not measured.
+    2. Repetition (per document): the same normalized value of the same entity, already accepted elsewhere in the document, accepts it.
+    3. Verifier (a slot): `Pipeline(verifier=...)`, a local model scoring the span in context; 0.70 or more accepts, 0.30 or less drops. None is built or configured: it needs training data that does not exist (T28), so this step is skipped (plan R-DET-9).
+    4. Uncertainty policy: a RESTRICTED entity is accepted (redact when in doubt); anything else stays for review. The plan's open question 5 (confirm with product and legal) stands.
+  - What resolved a finding is recorded in its validation code, not a new column: `model_candidate_accepted_by_context`, `..._by_verifier`, `..._by_policy`; unresolved stays `model_candidate_below_threshold_needs_review`. The stored score stays the model's own.
+  - Limits: the product has no review queue. Every finding, accepted or for review, is in Redaction Preview and is redacted unless a reviewer keeps it, so today the codes are information for the reviewer and the report; Strict mode still drops all model findings. Step 1 can drop a real value that sits near a negative keyword.
+  - Files: resolve.py, model_labels.py (keywords), detect.py, pipeline.py, jobs.py (config hash), tests/test_resolve.py
 - [ ] **T26 (P2)** — redaction — More actions (plan R-POL-2 to R-POL-4): hash and pseudonymize (HMAC per tenant secret), generalize, tokenize with a vault. Today: blackout, asterisks, label, partial. Tokenize stores original values, which this product has never done; needs its own security review first.
 - [ ] **T27 (P2)** — sources — Write a transformed copy of a PostgreSQL schema (plan R-POL-7). SQL sources are scan-only today.
 - [ ] **T28 (P2)** — training — Synthetic data generator, LoRA fine-tuning and eval gates (plan R-TRN-1 to R-TRN-3, R-EVL-2). T21 is the start of the evaluation side.
@@ -1147,7 +1155,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | P2 queue | T18, T19 (a-d) | complete 2026-11-16 |
 | Docs | T20 | complete 2026-11-14 |
 | Default model: GLiNER2 PII | T22 | complete 2026-11-17; not yet measured (T21) |
-| Engine plan adoption | T23-T28 | T23, T24 complete 2026-11-17; T25-T28 open |
+| Engine plan adoption | T23-T28 | T23, T24, T25 complete 2026-11-17 (T25 without a verifier model); T26-T28 open |
 | Model evaluation | T21 | harness complete 2026-11-17; no model run recorded yet |
 | Continuous discovery | C1, C2, C3, C4 | complete 2026-11-16; S3 and SQL parts of C2/C3 not done |
 

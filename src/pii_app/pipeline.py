@@ -6,6 +6,7 @@ from .detect import Detector, RuleDetector
 from .extract import extract
 from .merge import merge
 from .policy import POLICY_VERSION, classify, document_notes
+from .resolve import Verifier, resolve_document
 from .schema import (
     Document,
     Finding,
@@ -49,7 +50,10 @@ class Pipeline:
         model_revision: str | None = None,
         extra_detectors: list[Detector] | tuple = (),
         ocr_engine=None,
+        verifier: Verifier | None = None,
     ):
+        # gap T25: a local model for review-band findings; None skips that step.
+        self.verifier = verifier
         # Configured OCR engine (providers.build_ocr_engine); None = Tesseract
         # with the scan's ocr_lang.
         self.ocr_engine = ocr_engine
@@ -182,7 +186,8 @@ class Pipeline:
                 if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
                     raise ScanError("finding_limit_exceeded")
 
-        return findings
+        # gap T25: settle the model findings still in the review band.
+        return resolve_document(findings, document.segments, self.verifier)
 
     def scan_document_split(
         self,

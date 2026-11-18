@@ -29,6 +29,10 @@ isolated child process).
 - detect.py: RuleDetector + model adapters (GLiNER2Detector default, OpenAIPrivacyDetector alternative)
 - model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
+- resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
+  repetition in the document, a verifier slot (no verifier model exists), then a policy
+  (RESTRICTED accepted, the rest stay for review); the outcome is the validation code;
+  bump RESOLUTION_VERSION on any rule change
 - merge.py: merge step: where a model finding overlaps another of the same entity, one is
   kept (evidence, then the longer span, then a rule over the model); bump MERGE_VERSION on
   any rule change

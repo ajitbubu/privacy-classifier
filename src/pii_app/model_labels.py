@@ -8,6 +8,8 @@ entity each becomes, and the score cut-offs per label.
         threshold: 0.40               # at or above: reported
         review_threshold: 0.25        # from here up to threshold: reported for review
         description: "..."            # optional; passed to the model with the label
+        context_positive: [passport]  # optional; words near the span that raise a
+        context_negative: [order]     #   review-band score, or lower it (resolve.py)
         trained: true                 # false: outside the model's training labels
 
 Set PII_GLINER2_LABELS_PATH to use a file; unset, the built-in labels apply. An
@@ -18,7 +20,7 @@ cut-offs are starting points, not measured ones.
 import hashlib
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -34,6 +36,32 @@ OTHER = (0.55, 0.35)
 UNTRAINED = (0.50, 0.50)
 
 
+# Built-in context keywords by entity (gap T25): short, English, not measured.
+_NOT_AN_ID = ("order", "invoice", "ticket", "sku", "tracking", "reference")
+CONTEXT_KEYWORDS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "PERSON": (("name", "mr", "mrs", "ms", "dr", "dear", "signed"), ()),
+    "DATE_OF_BIRTH": (("birth", "dob", "born"), ()),
+    "EMAIL": (("email", "e-mail", "mail"), ()),
+    "PHONE": (("phone", "mobile", "tel", "telephone", "call", "cell"), _NOT_AN_ID),
+    "ADDRESS": (("address", "street", "road", "residence", "ship to", "deliver to"), ()),
+    "GOVERNMENT_ID": (("national id", "id number", "identity", "identification"), _NOT_AN_ID),
+    "PASSPORT": (("passport",), _NOT_AN_ID),
+    "DRIVERS_LICENSE": (("driving", "driver", "licence", "license"), _NOT_AN_ID),
+    "TAX_ID": (("tax", "tin", "vat"), _NOT_AN_ID),
+    "BANK_ACCOUNT": (("bank", "account", "iban", "a/c"), _NOT_AN_ID),
+    "ACCOUNT_IDENTIFIER": (("account", "acct", "a/c", "customer number"), _NOT_AN_ID),
+    "ROUTING_NUMBER": (("routing", "sort code", "ifsc", "aba"), _NOT_AN_ID),
+    "PAYMENT_CARD": (("card", "visa", "mastercard", "amex", "credit", "debit"), _NOT_AN_ID),
+    "CARD_SECURITY_CODE": (("cvv", "cvc", "security code"), ()),
+    "CARD_EXPIRY": (("expiry", "expires", "valid thru"), ()),
+    "SECRET": (("password", "passwd", "secret", "token", "api key", "credential"), ()),
+    "USERNAME": (("username", "user name", "login", "user id"), ()),
+    "IP_ADDRESS": (("ip", "host", "address"), ("version", "release")),
+}
+
+Keyword = Annotated[str, Field(min_length=1, max_length=40)]
+
+
 class ModelLabel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -43,6 +71,9 @@ class ModelLabel(BaseModel):
     review_threshold: float = Field(ge=0, le=1)
     description: str | None = Field(default=None, min_length=1, max_length=300)
     trained: bool = True
+    # gap T25: context keywords for a score in the review band.
+    context_positive: tuple[Keyword, ...] = Field(default=(), max_length=30)
+    context_negative: tuple[Keyword, ...] = Field(default=(), max_length=30)
 
     @model_validator(mode="after")
     def _consistent(self):
@@ -71,8 +102,10 @@ def default_labels(trained: dict[str, str], untrained: dict[str, str]) -> tuple[
     """The built-in configuration for the given label -> entity maps."""
     def build(label: str, entity: str, is_trained: bool) -> ModelLabel:
         cut = UNTRAINED if not is_trained else HIGH_RISK if entity in RESTRICTED else OTHER
+        positive, negative = CONTEXT_KEYWORDS.get(entity, ((), ())) if is_trained else ((), ())
         return ModelLabel(label=label, entity=entity, threshold=cut[0],
-                          review_threshold=cut[1], trained=is_trained)
+                          review_threshold=cut[1], trained=is_trained,
+                          context_positive=positive, context_negative=negative)
 
     return (*(build(label, entity, True) for label, entity in trained.items()),
             *(build(label, entity, False) for label, entity in untrained.items()))

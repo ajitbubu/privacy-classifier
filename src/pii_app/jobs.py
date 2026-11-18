@@ -39,6 +39,7 @@ from .merge import MERGE_VERSION
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
 from .policy import POLICY_VERSION
+from .resolve import RESOLUTION_VERSION
 from .schema import ScanError
 from .settings import Settings
 from .store import AssetRecord, LeaseLost, Store
@@ -356,6 +357,9 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     # gap T24: the merge step only acts on model findings, so rules-only hashes stay valid.
     if pipeline.model_reference:
         config["merge_version"] = MERGE_VERSION
+        config["resolution_version"] = RESOLUTION_VERSION  # gap T25
+        if pipeline.verifier is not None:
+            config["verifier"] = pipeline.verifier.name
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 

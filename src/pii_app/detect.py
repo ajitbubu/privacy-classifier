@@ -20,6 +20,7 @@ from typing import Protocol
 
 from .identifiers import ID_RULES, label_before, us_dl_states
 from .model_labels import ModelLabel, default_labels, labels_hash
+from .resolve import BY_CONTEXT, REVIEW, context_adjustment
 from .schema import Detection, ScanError, Segment
 
 
@@ -1004,7 +1005,13 @@ class GLiNER2Detector:
                     if confidence < chosen.review_threshold:
                         continue
                     if confidence < chosen.threshold:
-                        validation = "model_candidate_below_threshold_needs_review"
+                        # gap T25: words near the span raise or lower a review-band score.
+                        adjusted = confidence + context_adjustment(
+                            segment.text, base + start, base + end,
+                            chosen.context_positive, chosen.context_negative)
+                        if adjusted < chosen.review_threshold:
+                            continue
+                        validation = BY_CONTEXT if adjusted >= chosen.threshold else REVIEW
                     elif chosen.trained:
                         validation = "model_candidate"
                     else:
