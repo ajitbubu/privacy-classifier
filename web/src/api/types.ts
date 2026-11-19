@@ -1,4 +1,4 @@
-// Shapes returned by the API (src/pii_app/api.py). Values are never present:
+// Shapes returned by the API (src/pii_app/api/routes.py). Values are never present:
 // names are already masked and findings carry masked strings only.
 
 export type ScanState =

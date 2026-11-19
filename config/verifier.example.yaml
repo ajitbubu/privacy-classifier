@@ -1,0 +1,14 @@
+# The local verifier (gap T28d):
+#   privacy-scan train-verifier --config config/verifier.example.yaml
+# Format: src/pii_app/train/verifier.py. Needs a local microsoft/deberta-v3-small. Scan with
+# the result: PII_VERIFIER_PATH=<output_dir>/final
+version: 1
+base_model_path: models/deberta-v3-small
+data: [data/synthetic/train.jsonl]   # from `privacy-scan datagen`
+reviews: []                          # files from `privacy-scan export-reviews`
+output_dir: artifacts/verifier-1     # must not exist, or be empty
+epochs: 1
+max_steps: -1
+batch_size: 16
+learning_rate: 0.00003
+seed: 1

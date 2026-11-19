@@ -14,17 +14,24 @@ or safe-to-share guarantee. Raw detected values are never included in results.
 ```
 src/pii_app/
   schema.py      data contracts (segments, detections, findings, results)
-  extract.py     TXT / PDF / DOCX / CSV / XLSX / image extraction + OCR fallback
-  ocr.py         OCR engines: Tesseract (default), PaddleOCR (optional)
-  detect.py      rule detector + the GLiNER2 PII adapter
-  identifiers.py country ID rules (format + checksum + nearby label)
-  sensitive.py   special/sensitive-category keyword detector
   settings.py    environment-based configuration
   providers.py   provider factory (the single model-selection point)
-  policy.py      entity -> candidate multi-jurisdiction mappings + internal labels
   pipeline.py    orchestration, span validation, provenance
-  api.py         authenticated local REST API (FastAPI)
-  cli.py         command-line scanner
+  cli.py         command-line scanner and `privacy-scan` commands
+  worker.py      upload scan worker (`python -m pii_app.worker`)
+  extract/       TXT / PDF / DOCX / CSV / XLSX / JSON / EML / image extraction, OCR,
+                 mainframe records, the isolated parsing child
+  detectors/     rules, country IDs, special categories, dictionary, GLiNER2 adapter,
+                 model labels and manifest, merge step
+  resolution/    review-band resolution and the local verifier
+  policy/        entity -> candidate mappings and internal labels, catalog, retention rules
+  audit/         normalization, fingerprints and API keys, data-subject lookup
+  transform/     redaction styles and writers, preview, results, transformed SQL copies
+  api/           authenticated REST API (FastAPI; `pii_app.api:app`)
+  store/         store, encrypted storage, migrations, upload retention
+  jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
+  connectors/    folder, SQL, S3, SFTP, SharePoint
+  train/         training data, LoRA fine-tuning, verifier training, review export
 tests/
   test_pipeline.py            unit/regression tests (no model needed)
   test_coverage.py            ID, keyword, GLiNER2-label and policy tests

@@ -4,8 +4,8 @@ import os
 import sys
 from pathlib import Path
 
-from .dictionary import DictionaryError
-from .extract import MAX_BYTES
+from .detectors.dictionary import DictionaryError
+from .extract.core import MAX_BYTES
 from .pipeline import Pipeline
 from .providers import (
     build_extra_detectors,
@@ -69,10 +69,10 @@ def main():
 
 def ops_main(argv: list[str]) -> None:
     """Scheduled-scan commands. Errors print fixed codes and field names only."""
-    from . import jobs
-    from .alerts import AlertConfigError
-    from .keys import KeyConfigError
-    from .store import Store, StoreError, migrate
+    from .audit.keys import KeyConfigError
+    from .jobs import jobs
+    from .jobs.alerts import AlertConfigError
+    from .store.store import Store, StoreError, migrate
 
     parser = argparse.ArgumentParser(prog="privacy-scan")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -169,7 +169,7 @@ def ops_main(argv: list[str]) -> None:
             sys.exit(_export_reviews(args, store_url, parser))
 
         if args.command == "transform":
-            from .transform import TransformError, transform_job
+            from .transform.sql_copy import TransformError, transform_job
 
             try:
                 summary = transform_job(jobs.load_job(args.job), _pipeline(), load_settings())
@@ -206,7 +206,7 @@ def ops_main(argv: list[str]) -> None:
                 return
 
             if args.command == "report":
-                from .report import write_csv, write_html
+                from .jobs.report import write_csv, write_html
 
                 source_id = store.ensure_source(job.name, job.source.kind)
 
@@ -246,7 +246,7 @@ def ops_main(argv: list[str]) -> None:
 
 def _model(args) -> int:
     """Write or check a model checksum manifest. Prints model file names only."""
-    from . import model_manifest
+    from .detectors import model_manifest
 
     if args.action == "manifest":
         if Path(args.path).resolve() in args.out.resolve().parents:
@@ -270,9 +270,9 @@ def _test_source(job) -> int:
     """`sources test`: list the source, read its first asset, and read the alert
     secrets. Scans nothing, stores nothing, sends nothing; prints counts and
     fixed codes only, never a path. Returns the exit code."""
-    from . import jobs
-    from .alerts import build_sink
     from .connectors.base import AssetReadError, SourceError
+    from .jobs import jobs
+    from .jobs.alerts import build_sink
 
     for alert in job.alerts:
         build_sink(alert)  # AlertConfigError -> exit 2
@@ -303,10 +303,10 @@ def _test_source(job) -> int:
 def _discover(args) -> int:
     """`sources discover`: prints counts, masked folder names and generated file
     names; never a path."""
-    from . import jobs
+    from .audit.keys import load_keyring
     from .connectors.base import SourceError
-    from .discover import discover, write_jobs
-    from .keys import load_keyring
+    from .jobs import jobs
+    from .jobs.discover import discover, write_jobs
 
     known = [jobs.load_job(path) for path in args.job]
     template = jobs.load_job(args.template) if args.template else None
@@ -334,9 +334,9 @@ def _discover(args) -> int:
 
 def _export_reviews(args, store_url: str, parser) -> int:
     """gap T28d2: counts only; the file holds the values."""
-    from . import jobs
-    from .keys import load_keyring
-    from .store import Store
+    from .audit.keys import load_keyring
+    from .jobs import jobs
+    from .store.store import Store
     from .train.export_reviews import ExportError, export_reviews
 
     if not args.uploads and not args.job:
@@ -345,8 +345,8 @@ def _export_reviews(args, store_url: str, parser) -> int:
     selected = [jobs.load_job(path) for path in args.job]
     storage = limits = None
     if args.uploads:
-        from .preview import PreviewLimits
-        from .storage import EncryptedStorage, load_key
+        from .store.storage import EncryptedStorage, load_key
+        from .transform.preview import PreviewLimits
 
         if not settings.data_dir:
             parser.exit(2, "--uploads needs PII_DATA_DIR and PII_STORAGE_KEY_FILE.\n")
@@ -378,8 +378,8 @@ def _pipeline() -> Pipeline:
 
 def _job_runner(store):
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
-    from . import jobs
-    from .keys import load_keyring
+    from .audit.keys import load_keyring
+    from .jobs import jobs
 
     settings = load_settings()
     pipeline = _pipeline()
@@ -429,10 +429,10 @@ def _serve(job_paths: list[str], store_url: str) -> None:
     import signal
     import threading
 
-    from . import jobs
-    from .alerts import build_sink
-    from .scheduler import Scheduler, check_jobs
-    from .store import Store
+    from .jobs import jobs
+    from .jobs.alerts import build_sink
+    from .jobs.scheduler import Scheduler, check_jobs
+    from .store.store import Store
 
     loaded = [jobs.load_job(path) for path in job_paths]
     check_jobs(loaded)  # before loading the model or keys
@@ -441,7 +441,7 @@ def _serve(job_paths: list[str], store_url: str) -> None:
             build_sink(alert)
     # Before the model loads: a job that asks for a watch this install cannot do
     # fails here (JobConfigError), not at its first change.
-    from .watch import ChangeWatcher
+    from .jobs.watch import ChangeWatcher
 
     watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded if job.watch}
     store = Store(store_url)

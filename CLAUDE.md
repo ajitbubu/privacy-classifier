@@ -16,31 +16,36 @@ PII_UI_API_KEY makes the proxy add one person's key instead, single-user only)
 -> store.py + storage.py <- worker.py (one scan at a time; parsing in an
 isolated child process).
 
+### Package layout (gap T35)
+src/pii_app/ keeps cli.py, worker.py, pipeline.py, schema.py, settings.py and providers.py at the
+top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transform/, api/ (routes.py;
+`pii_app.api:app`), store/, jobs/, connectors/ and train/ (engine spec §3.1).
+
 ### Detection core (src/pii_app/)
-- extract.py: bytes -> canonical document segments (TXT/LOG/CSV/PDF/DOCX/XLSX/
+- extract/core.py: bytes -> canonical document segments (TXT/LOG/CSV/PDF/DOCX/XLSX/
   images + OCR); streaming extraction in batches for large files
-- structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
+- extract/structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
   path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro
   (`columnar`: fastavro; blocks are measured before decoding) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)
-- mainframe.py: EBCDIC records decoded with a COBOL copybook (a folder job's
+- extract/mainframe.py: EBCDIC records decoded with a COBOL copybook (a folder job's
   `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
   COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON are refused
-- ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
-- detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
+- extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
+- detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
   joins a street and the city/region/postcode after it into one ADDRESS, asks for a plain
   `date` label, and keeps one finding per span and entity
-- model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
+- detectors/model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
-- resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
+- resolution/resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
   repetition in the document, a verifier slot (no verifier model exists), then a policy
   (RESTRICTED accepted, the rest stay for review); the outcome is the validation code;
   bump RESOLUTION_VERSION on any rule change
-- merge.py: merge step: where a model finding overlaps another of the same entity, one is
+- detectors/merge.py: merge step: where a model finding overlaps another of the same entity, one is
   kept (evidence, then the longer span, then a rule over the model); a model finding of
   another entity goes only on the exact span of a rule finding with evidence that the scan
   keeps, and only if it adds no policy trait or tier; bump MERGE_VERSION on any rule change
 - train/datagen.py: synthetic training data for the model (`privacy-scan datagen`): JSONL
-  with exact spans and hard negatives; shares nothing with tests/eval and never writes there
+  with exact spans and hard negatives; shares nothing with data/gold or data/benign and never writes there
 - verifier.py, train/verifier.py: the local verifier for review-band model findings
   (`privacy-scan train-verifier`, a deberta-v3-small classifier; scan with PII_VERIFIER_PATH,
   local files only, needs a model); train/export_reviews.py: `privacy-scan export-reviews`,
@@ -49,64 +54,64 @@ isolated child process).
 - train/finetune.py: LoRA fine-tuning with gliner2's own trainer (`privacy-scan train --config`):
   writes an adapter and artifact.json; refuses evaluation data; scan with it via
   PII_MODEL_ADAPTER_PATH (the detector name carries the adapter's hash)
-- identifiers.py: country ID rules (format + checksum + nearby label; India
+- detectors/identifiers.py: country ID rules (format + checksum + nearby label; India
   labels in English and Hindi)
-- sensitive.py: special/sensitive-category keyword detector (review-only)
-- dictionary.py: user-defined YAML dictionary (PII_DICTIONARY_PATH), and the custom
+- detectors/sensitive.py: special/sensitive-category keyword detector (review-only)
+- detectors/dictionary.py: user-defined YAML dictionary (PII_DICTIONARY_PATH), and the custom
   data types people add in the UI (/v1/custom-types; a scan copies the definitions
   it uses into its configuration)
 - settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, ...)
 - providers.py: provider factory — the single model- and OCR-selection point
-- model_manifest.py: SHA-256 manifest of a model directory; with PII_MODEL_MANIFEST
+- detectors/model_manifest.py: SHA-256 manifest of a model directory; with PII_MODEL_MANIFEST
   set, a directory that differs is never loaded (`privacy-scan model manifest|verify`)
 - pipeline.py: orchestration; scan_document() is the single detection loop
   for uploads and scheduled runs (span validation, dedup, classify, fingerprint)
-- policy.py: entity -> traits -> candidate mappings and internal labels
-- catalog.py: UI data-type catalog and regulation packs derived from policy
-- normalize.py: per-entity value normalization before fingerprinting
+- policy/policy.py: entity -> traits -> candidate mappings and internal labels
+- policy/catalog.py: UI data-type catalog and regulation packs derived from policy
+- audit/normalize.py: per-entity value normalization before fingerprinting
   (bump NORMALIZATION_VERSION on any rule change)
-- keys.py: HMAC key ring (fingerprints, finding identity) and named API keys, each
+- audit/keys.py: HMAC key ring (fingerprints, finding identity) and named API keys, each
   with an optional role (viewer < reviewer < admin; api.py holds the one route table);
   the pseudonym key (its own file, never the key ring)
 - schema.py: public contracts
 
 ### Upload scan + redaction
-- api.py: authenticated REST interface (/v1/upload-scans/*, /v1/catalog,
+- api/routes.py: authenticated REST interface (/v1/upload-scans/*, /v1/catalog,
   /v1/limits, /v1/health); per-file and per-upload size limits
   Callers are an X-API-Key header or a browser session (/v1/session: HttpOnly
   cookie plus a per-session CSRF value on every write).
   Saved policies (/v1/policies): named starting points for Configure Detection.
-- storage.py: encrypted at-rest storage (AES-GCM-HKDF streaming AEAD);
+- store/storage.py: encrypted at-rest storage (AES-GCM-HKDF streaming AEAD);
   plaintext never touches disk
   Parser children get an ObjectAccess (one object's subkey), never the master key.
 - worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
   honours pause/stop, then runs queued redactions and the retention sweep
-- isolation.py: child process with time/memory limits for untrusted parsing
-- results.py: results totals (detected = redacted + not redacted + awaiting)
+- extract/isolation.py: child process with time/memory limits for untrusted parsing
+- transform/results.py: results totals (detected = redacted + not redacted + awaiting)
   A finding that needs review starts as Keep (store._resolve, provenance
   default:needs_review); Preview marks it and offers Redact; results say kept_needs_review
-- preview.py: masked previews, computed on request, never stored
-- redaction_service.py: approve (refused if anything changed since preview)
+- transform/preview.py: masked previews, computed on request, never stored
+- transform/redaction_service.py: approve (refused if anything changed since preview)
   and run redaction; each output is re-scanned and verified
-- redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles
+- transform/redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles
   with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly), plus
   generalize, and hash and pseudonymize (HMAC with the key in PII_PSEUDONYM_KEY_FILE;
   /v1/limits lists them only when it is set; pseudonymous, not anonymous)
-- redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
+- transform/redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
   the saved pixels (Tesseract only); the text read again must match the keyed hash the
   scan recorded (scan_files.segment_digests), or the file is refused
-- redact_pdf.py: PDF writer: every page becomes an image with black boxes; placed
+- transform/redact_pdf.py: PDF writer: every page becomes an image with black boxes; placed
   from PDFium character boxes that must match the scan's text (scanning unchanged)
-- retention.py: "Delete Scan Files Now" and the retention sweep (PII_RETENTION_DAYS)
+- store/retention.py: "Delete Scan Files Now" and the retention sweep (PII_RETENTION_DAYS)
 
 ### Scheduled source scanning
 - cli.py: `privacy-scan` (migrate | run --job | serve --job ... | report --job |
   runs --job | sources test --job | sources discover --parent)
-- jobs.py: job file schema and runner (lease, heartbeat, skip unchanged assets,
+- jobs/jobs.py: job file schema and runner (lease, heartbeat, skip unchanged assets,
   one fenced transaction per asset)
-- scheduler.py: runs many jobs in one process so the model loads once; for jobs
+- jobs/scheduler.py: runs many jobs in one process so the model loads once; for jobs
   with `watch: true`, also runs "changes" runs between full runs
-- watch.py: which files changed, from OS file events (optional `watch` extra)
+- jobs/watch.py: which files changed, from OS file events (optional `watch` extra)
 - connectors/: source connectors; locators are masked before storage
   - fs.py: local dir or SMB/NFS mount; no symlinks
   - sql.py: one asset per table; sampled (newest + random rows; on PostgreSQL a table over
@@ -119,41 +124,43 @@ isolated child process).
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
-- transform.py: `privacy-scan transform --job`: a SQL job's tables copied to a separate
+- transform/sql_copy.py: `privacy-scan transform --job`: a SQL job's tables copied to a separate
   target connection with found values transformed (the CSV writer and re-scan); replaces
   only tables the same job wrote (target registry table), never into a schema the source
   reads; `transform.after_each_run` runs it after each completed scheduled run
-- retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
+- policy/retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
   column:<name>), evaluated for every asset on every run with the run's date; results are
   candidates for review, shown in the report; on a sampled table a rule keeps the entities
   earlier samples found (as the tier) and "no old row" is not_verified
-- diff.py: finding status across runs (current | unverified | not_detected |
+- jobs/diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
-- lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
+- audit/lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
   matched by its fingerprint; the value is never stored, logged or returned; sources
   not yet rescanned after a normalization change are named (awaiting_rescan)
-- discover.py: folders of a parent that no job scans (`sources discover`); names
+- jobs/discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
-- alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424
+- jobs/alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424
   with a CEF body; UDP, TCP or TLS) or email (SMTP with STARTTLS/TLS); masked paths only
   to a destination with include_paths
-- report.py: inventory report (CSV or static HTML), always with coverage, finding
+- jobs/report.py: inventory report (CSV or static HTML), always with coverage, finding
   status and suppressions
   (also the upload scan's Download Report CSV, /v1/upload-scans/{id}/report)
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 
 ### Persistence
-- store.py: owns every write (SQLAlchemy Core; SQLite WAL or Postgres via
+- store/store.py: owns every write (SQLAlchemy Core; SQLite WAL or Postgres via
   PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
-- migrations/: Alembic schema versions
+- store/migrations/: Alembic schema versions
 
 ### Other
 - web/: React 19 + Vite UI (pages: Upload, Configure, ScanProgress,
   ScanResults, RedactionStyle, RedactionPreview); vitest + Playwright e2e
-- tests/eval/, tests/golden/: evaluation corpus/baseline and extraction fixtures;
-  tests/eval/model_corpus/: names, addresses, dates, accounts, to measure the model;
-  tests/eval/benign_corpus/: no personal data, to measure false positives;
+- data/gold/rules/: the rules corpus, gold and baseline; data/gold/model/: names, addresses,
+  dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
+  to measure false positives; config/: eval_gates.yaml and example label, training and verifier
+  files; src/pii_app/eval/: the evaluation tools (python -m pii_app.eval.evaluate);
+  tests/fixtures/: extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
 - Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
@@ -164,11 +171,12 @@ isolated child process).
   README.md, the citation rules; docs/plans/: the requirements-gap plan
   (scheduled scanning) and the upload/UI eng + design review; docs/designs/: design docs.
   Code cites them with a prefix: `PRD X3`, `gap T10` / `gap eng D7`, `ui eng D15` /
-  `ui design 3B`; tests/test_spec_traceability.py fails on an unknown or unprefixed ID
+  `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
 - Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg)
-- Tests (no model): pytest
+- Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
+  PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
 - Store schema: privacy-scan migrate
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
@@ -188,17 +196,17 @@ isolated child process).
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
-  PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
+  PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
   (data/synthetic/ and artifacts/ are git-ignored)
-- Fine-tune (needs the `train` extra and a local model): privacy-scan train --config train.yaml
+- Fine-tune (needs the `train` extra and a local model): privacy-scan train --config config/train.example.yaml
   (format in src/pii_app/train/finetune.py); then PII_MODEL_ADAPTER_PATH=<output_dir>/final
-- Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config verifier.yaml
+- Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config config/verifier.example.yaml
   (format in src/pii_app/train/verifier.py); then PII_VERIFIER_PATH=<output_dir>/final
-- Model accuracy (same env): python tests/eval/evaluate.py --provider [--benign] [--write]
-- Gates (tests/eval/gates.yaml; exits 1 when one fails): python tests/eval/evaluate.py --gates
+- Model accuracy (same env): python -m pii_app.eval.evaluate --provider [--benign] [--write]
+- Gates (config/eval_gates.yaml; exits 1 when one fails): python -m pii_app.eval.evaluate --gates
   (rules) | --provider --gates (rules + model, same env)
-  (--write records tests/eval/model-results/<provider>.json)
+  (--write records data/gold/model/results/<provider>.json)
 
 ## Model policy
 - One model: GLiNER2 PII, fastino/gliner2-privacy-filter-PII-multi (Apache 2.0, self-hosted),
@@ -245,8 +253,8 @@ isolated child process).
 ## Production gaps
 - TLS in front of the API and a production way to serve the UI (in-app API keys,
   browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
-- A release gate with the model loaded (the rules-only baselines in tests/eval run in CI on
-  every push; GLiNER2 results are recorded by hand in tests/eval/model-results/, CI has no
+- A release gate with the model loaded (the rules-only baselines in data/gold and data/benign run in CI on
+  every push; GLiNER2 results are recorded by hand in data/gold/model/results/, CI has no
   model, and on the benign corpus the stock model flags every document: docs/plans, gap T31)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)

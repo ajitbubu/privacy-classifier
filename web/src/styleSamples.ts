@@ -1,6 +1,6 @@
 /**
  * Style previews built from catalog masked examples (ui design 7B). They mirror
- * the backend writers (src/pii_app/redact.py `mask`) exactly, and never show a
+ * the backend writers (src/pii_app/transform/redact.py `mask`) exactly, and never show a
  * value: the input is already a masked example. For Partial Mask, a "·" marks
  * a character that stays visible in the real output.
  *

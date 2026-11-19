@@ -28,14 +28,14 @@ describe("style samples", () => {
     expect(sample("blackout", person)).toBe("█".repeat(12));
     expect(sample("asterisks", person)).toBe("*".repeat(12));
     expect(sample("label", phone)).toBe("[PHONE NUMBER]");
-    // Same result as redact.mask("+91 98765 43210", "PHONE", "partial") in tests/test_redact.py.
+    // Same result as redact.mask("+91 98765 43210", "PHONE", "partial") in tests/unit/test_redact.py.
     expect(sample("partial", phone)).toBe("+** ***** *3210");
     // Kept characters of a name are shown as "·", never invented.
     expect(sample("partial", person)).toBe("***** **····");
   });
 
   it("mirror the backend's style options", () => {
-    // Each line matches redact.mask(...) with the same options in tests/test_redact.py.
+    // Each line matches redact.mask(...) with the same options in tests/unit/test_redact.py.
     expect(sample("asterisks", person, { ...D, asterisk_char: "X" })).toBe("X".repeat(12));
     expect(sample("asterisks", person, { ...D, asterisk_char: "#", asterisk_fixed: true })).toBe("#####");
     expect(sample("label", phone, { ...D, label_brackets: "angle" })).toBe("<PHONE NUMBER>");
@@ -68,7 +68,7 @@ describe("style samples", () => {
   });
 
   it("shows a numbered label with number 1", () => {
-    // Matches redact.mask(..., "label", numbered options, 1) in tests/test_redact.py.
+    // Matches redact.mask(..., "label", numbered options, 1) in tests/unit/test_redact.py.
     expect(sample("label", phone, { ...D, label_numbered: true })).toBe("[PHONE NUMBER 1]");
     expect(sample("label", phone, { ...D, label_numbered: true, label_brackets: "curly",
                                     label_text: { PHONE: "TEL" } })).toBe("{{TEL 1}}");

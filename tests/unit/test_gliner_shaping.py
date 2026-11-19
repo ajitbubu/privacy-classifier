@@ -1,0 +1,115 @@
+"""GLiNER2 output shaping (gap T30): the parts of an address become one finding, a plain
+date label finds ordinary dates, and one finding is kept per span and entity. A fake model
+stands in; tests/integration/test_model_integration.py checks the same on the real checkpoint."""
+
+import pytest
+
+from pii_app.detectors.detect import DEFAULT_GLINER_LABELS, GLiNER2Detector
+from pii_app.resolution.resolve import REVIEW
+from pii_app.schema import Anchor, Segment
+
+pytest.importorskip("torch")
+
+
+class FakeGliner:
+    def __init__(self, *hits):
+        self.hits = hits  # (label, exact text, score)
+
+    def extract_entities(self, text, labels, threshold, **kwargs):
+        entities = {}
+        for label, word, score in self.hits:
+            if score >= threshold:
+                start = text.index(word)
+                entities.setdefault(label, []).append(
+                    {"start": start, "end": start + len(word), "text": word, "confidence": score})
+        return {"entities": entities}
+
+
+def detect(text, *hits):
+    detector = GLiNER2Detector.__new__(GLiNER2Detector)
+    detector.model = FakeGliner(*hits)
+    segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="test"))
+    return sorted((d.entity, text[d.start:d.end], d.score, d.validation)
+                  for d in detector.detect(segment))
+
+
+# gap T30
+def test_a_street_and_the_parts_after_it_become_one_address():
+    text = "Lives at 238 Hill Crescent, Springfield, IL 62752 now."
+    found = detect(text,
+                   ("street_address", "238 Hill Crescent", 1.0),
+                   ("address", "238 Hill Crescent, Springfield, IL 62752", 0.6),
+                   ("city", "Springfield", 0.9), ("state_or_region", "IL", 0.8),
+                   ("postal_code", "62752", 1.0))
+    assert found == [
+        ("ADDRESS", "238 Hill Crescent, Springfield, IL 62752", 0.8, "model_candidate"),
+        ("LOCATION", "IL", 0.8, "model_candidate"),
+        ("LOCATION", "Springfield", 0.9, "model_candidate"),
+        ("POSTAL_CODE", "62752", 1.0, "model_candidate"),
+    ]
+
+
+# gap T30
+def test_an_address_over_several_lines_is_one_finding():
+    text = "42 Lake View Road\nPune 411001\nIndia"
+    found = detect(text, ("street_address", "42 Lake View Road", 1.0), ("city", "Pune", 1.0),
+                   ("postal_code", "411001", 1.0), ("country", "India", 1.0))
+    assert ("ADDRESS", text, 1.0, "model_candidate") in found
+
+
+# gap T30
+def test_an_address_with_a_part_for_review_is_for_review():
+    text = "at 78 Park Avenue, Leeds LS1 1AP"
+    found = detect(text, ("street_address", "78 Park Avenue", 1.0), ("city", "Leeds", 0.4),
+                   ("postal_code", "LS1 1AP", 1.0))
+    assert ("ADDRESS", "78 Park Avenue, Leeds LS1 1AP", 0.4, REVIEW) in found
+
+
+# gap T30
+def test_parts_that_do_not_follow_directly_are_not_joined():
+    text = "78 Park Avenue is far from the city of Leeds. Postcode LS1 1AP."
+    found = detect(text, ("street_address", "78 Park Avenue", 1.0), ("city", "Leeds", 1.0),
+                   ("postal_code", "LS1 1AP", 1.0))
+    assert [item for item in found if item[0] == "ADDRESS"] == [
+        ("ADDRESS", "78 Park Avenue", 1.0, "model_candidate")]
+    # A city with no street before it is not an address.
+    assert detect("Leeds LS1 1AP", ("city", "Leeds", 1.0), ("postal_code", "LS1 1AP", 1.0)) == [
+        ("LOCATION", "Leeds", 1.0, "model_candidate"),
+        ("POSTAL_CODE", "LS1 1AP", 1.0, "model_candidate")]
+
+
+# gap T30
+def test_the_plain_date_label_is_broad_and_only_ever_for_review():
+    by_label = {item.label: item for item in DEFAULT_GLINER_LABELS}
+    date = by_label["date"]
+    assert (date.entity, date.trained, date.review_only) == ("PRIVATE_DATE", False, True)
+
+    text = "Born 1964-04-07. Next appointment: 6 August 2026."
+    found = detect(text, ("date_of_birth", "1964-04-07", 1.0), ("date", "1964-04-07", 0.6),
+                   ("date", "6 August 2026", 0.82), ("transaction_date", "6 August 2026", 0.18))
+    assert found == [
+        ("DATE_OF_BIRTH", "1964-04-07", 1.0, "model_candidate"),  # the narrower finding stays
+        ("PRIVATE_DATE", "6 August 2026", 0.82, REVIEW),  # gap T32: never accepted alone
+    ]
+    # Less sure of the date of birth than of the date: both are kept, neither is dropped.
+    found = detect("on 6 August 2026", ("date_of_birth", "6 August 2026", 0.8),
+                   ("date", "6 August 2026", 0.86))
+    assert found == [("DATE_OF_BIRTH", "6 August 2026", 0.8, "model_candidate"),
+                     ("PRIVATE_DATE", "6 August 2026", 0.86, REVIEW)]
+
+
+# gap T30
+def test_one_finding_is_kept_per_span_and_entity():
+    text = "Invoice dated 2025-06-16, due 30 June 2025."
+    found = detect(text,
+                   ("sensitive_date", "2025-06-16", 0.60), ("date", "2025-06-16", 0.89),
+                   ("expiration_date", "30 June 2025", 0.94),
+                   ("transaction_date", "30 June 2025", 0.96), ("date", "30 June 2025", 0.75))
+    assert found == [
+        ("PRIVATE_DATE", "2025-06-16", 0.60, "model_candidate"),    # accepted before for review
+        ("PRIVATE_DATE", "30 June 2025", 0.96, "model_candidate"),  # then the higher score
+    ]
+    # For review only: the higher score.
+    assert detect("on 2025-06-16", ("sensitive_date", "2025-06-16", 0.36),
+                  ("document_date", "2025-06-16", 0.40)) == [
+        ("PRIVATE_DATE", "2025-06-16", 0.40, REVIEW)]

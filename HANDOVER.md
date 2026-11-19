@@ -58,7 +58,7 @@ Then run the real-checkpoint integration tests:
 ```
 PII_NER_PROVIDER=gliner2 \
 PII_MODEL_PATH=/absolute/path/to/privacy-classifier/models/gliner2-pii \
-pytest tests/test_model_integration.py
+pytest tests/integration/test_model_integration.py
 ```
 
 If the adapter's assumptions about the checkpoint's output format do not hold,

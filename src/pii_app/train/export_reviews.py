@@ -27,8 +27,8 @@ from collections import Counter
 from contextlib import ExitStack
 from pathlib import Path
 
-from ..resolve import REVIEW
-from ..verifier import verifier_input
+from ..resolution.resolve import REVIEW
+from ..resolution.verifier import verifier_input
 from .datagen import in_gold_directory
 
 SCAN_LIMIT = 100_000  # upload scans looked at, newest first
@@ -53,7 +53,7 @@ def _open_new(path: Path):
 
 def upload_examples(store, storage, limits, counts: Counter):
     """Label-1 examples from per-finding Redact decisions on review-band findings."""
-    from ..preview import _locus, _Mapped, _sources
+    from ..transform.preview import _locus, _Mapped, _sources
 
     for scan in store.list_scans(SCAN_LIMIT):
         files = {f["id"]: f for f in store.list_scan_files(scan["id"])}
@@ -83,7 +83,7 @@ def upload_examples(store, storage, limits, counts: Counter):
 
 def source_examples(job, store, pipeline, keyring, settings, counts: Counter):
     """Label-0 examples from false-positive marks on review-band findings of one job."""
-    from ..jobs import asset_documents, build_connector, mask_locator
+    from ..jobs.jobs import asset_documents, build_connector, mask_locator
 
     source_id = store.source_id(job.name)
     wanted = store.suppressed_findings(source_id, REVIEW) if source_id else []

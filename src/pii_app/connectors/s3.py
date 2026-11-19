@@ -14,7 +14,7 @@ codes, never keys, URLs or credentials.
 import json
 from collections.abc import Iterator
 
-from ..extract import MAX_BYTES
+from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 
 _DENIED = {"AccessDenied", "403", "InvalidAccessKeyId", "SignatureDoesNotMatch",

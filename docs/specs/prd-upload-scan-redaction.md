@@ -2,7 +2,7 @@
 
 Nov 13, 2026 · Ajit Sahu. Converted from the Word original on 2026-11-17; this Markdown file is now
 the source of truth (the .docx is in git history). Code cites a requirement as `PRD <ID>`, for
-example `# PRD X3`; see [README.md](README.md). tests/test_spec_traceability.py checks that every
+example `# PRD X3`; see [README.md](README.md). tests/unit/test_spec_traceability.py checks that every
 requirement marked Built or Partial is cited by code and by a test, and that nothing cites a
 requirement marked Not built.
 

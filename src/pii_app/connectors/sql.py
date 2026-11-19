@@ -41,7 +41,7 @@ from pathlib import Path
 
 import sqlalchemy as sa
 
-from ..extract import MAX_CELLS, _batched, table_segments
+from ..extract.core import MAX_CELLS, _batched, table_segments
 from ..schema import Document, ScanError
 from .base import AssetReadError, AssetRef, SourceError
 
@@ -278,7 +278,7 @@ class SqlConnector:
         header = [self.mask(name) for name in raw_header]
         nulls = sum(1 for row in rows for value in row if value is None)
         if self.retention_rules:
-            from ..retention_policy import column_counts
+            from ..policy.retention_policy import column_counts
 
             extra["retention_rows"] = column_counts(self.retention_rules, raw_header, rows,
                                                     self.now_ms)
