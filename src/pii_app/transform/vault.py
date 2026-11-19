@@ -60,7 +60,7 @@ audit = sa.Table(
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("actor", sa.String(200), nullable=False),
-    sa.Column("action", sa.String(20), nullable=False),  # detokenize | erase
+    sa.Column("action", sa.String(20), nullable=False),  # detokenize | erase | rotate
     sa.Column("token", sa.String(40), nullable=True),
     sa.Column("entity", sa.String(100), nullable=True),
     sa.Column("reason", sa.String(500), nullable=False),
@@ -93,6 +93,7 @@ class Vault:
                  clock: Callable[[], float] = time.time):
         if retention_days < 1:
             raise VaultError("vault_retention_required")
+        self._key = bytes(key)  # gap T52d: to tell a rotation's new key from this one
         self._encrypt = AESGCM(_subkey(key, "enc"))
         self._index = _subkey(key, "index")
         self.key_id = hashlib.sha256(_subkey(key, "id")).hexdigest()[:16]
@@ -212,6 +213,51 @@ class Vault:
         except sa.exc.SQLAlchemyError:
             raise VaultError("vault_unavailable") from None
         return deleted
+
+    def rotate(self, new_key: bytes, actor: str, reason: str) -> tuple[int, str]:
+        """gap T52d: re-encrypt every row under a new key, in one transaction: each value is
+        decrypted with this vault's key, encrypted under the new one with a fresh nonce, and
+        indexed with the new index subkey. Tokens do not change, so redacted copies still
+        resolve. Refuses, changing nothing, when a row is under another key or does not
+        decrypt (vault_key_mismatch), or when the new key is this one. Audited. Run it with
+        the API and the worker stopped, then point PII_VAULT_KEY_FILE at the new key.
+        Returns (rows, the new key id)."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise VaultError("reason_required")
+        if hmac.compare_digest(_subkey(new_key, "id"), _subkey(self._key, "id")):
+            raise VaultError("vault_key_unchanged")
+        encrypt, index = AESGCM(_subkey(new_key, "enc")), _subkey(new_key, "index")
+        key_id = hashlib.sha256(_subkey(new_key, "id")).hexdigest()[:16]
+        try:
+            with self.engine.begin() as conn:
+                rows = conn.execute(sa.select(tokens)).all()
+                updates = []
+                for row in rows:
+                    data = f"{row.token}|{row.entity}".encode()
+                    if row.key_id != self.key_id:
+                        raise VaultError("vault_key_mismatch")
+                    try:
+                        value = self._encrypt.decrypt(row.nonce, row.ciphertext, data)
+                    except InvalidTag:
+                        raise VaultError("vault_key_mismatch") from None
+                    nonce = secrets.token_bytes(12)
+                    lookup = hmac.new(index, f"{row.entity}\x00{_identity(row.entity, value.decode('utf-8'))}"
+                                      .encode("utf-8"), hashlib.sha256).hexdigest()
+                    updates.append({"b_token": row.token, "nonce": nonce, "lookup": lookup,
+                                    "ciphertext": encrypt.encrypt(nonce, value, data),
+                                    "key_id": key_id})
+                    del value
+                if updates:
+                    conn.execute(tokens.update().where(tokens.c.token == sa.bindparam("b_token"))
+                                 .values(nonce=sa.bindparam("nonce"),
+                                         lookup=sa.bindparam("lookup"),
+                                         ciphertext=sa.bindparam("ciphertext"),
+                                         key_id=sa.bindparam("key_id")), updates)
+                self._record(conn, actor, "rotate", None, None, reason, f"rotated:{len(rows)}")
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+        return len(rows), key_id
 
     def sweep(self) -> int:
         """Delete rows past their expiry; returns how many."""

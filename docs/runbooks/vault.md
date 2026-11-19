@@ -64,5 +64,21 @@ Both are audited. "Delete Scan Files Now" deletes files, not tokens.
 - `privacy-scan vault sweep` deletes expired rows now (the worker also does it).
 - Back up the vault database and its key separately, and protect both as the personal data
   they are. Losing the key makes every token unresolvable.
-- There is no key rotation command yet: each row records its key id, but a new key cannot read
-  old rows. Changing the key means old tokens stop resolving.
+
+## Rotate the key
+
+1. Make a new key, readable by its owner only: `openssl rand -hex 32 > vault-new.key &&
+   chmod 600 vault-new.key`.
+2. Stop the API and the worker: a process still holding the old key would make rows the new
+   key cannot read.
+3. Back up the vault database.
+4. `privacy-scan vault rotate-key --new-key-file vault-new.key --reason "<why>"`, with
+   PII_VAULT_KEY_FILE still naming the current key. Every row is decrypted and encrypted again
+   under the new key in one transaction; tokens do not change, so every redacted copy still
+   resolves. It prints the row count and the new key id. It refuses, changing nothing, when
+   the current key does not read a row (`vault_key_mismatch`), when the new key is the same
+   (`vault_key_unchanged`), or when the new key file is readable by others.
+5. Point PII_VAULT_KEY_FILE at the new key and start the API and the worker.
+6. Destroy the old key once no backup that needs it is kept.
+
+The rotation is in the audit table (`rotate`). Not built: a second approver for detokenize.

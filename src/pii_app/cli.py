@@ -158,6 +158,11 @@ def ops_main(argv: list[str]) -> None:
     vault = sub.add_parser("vault", help="vault upkeep: sweep expired rows, erase a value")
     vault_sub = vault.add_subparsers(dest="action", required=True)
     vault_sub.add_parser("sweep", help="delete rows past PII_VAULT_RETENTION_DAYS")
+    # gap T52d: stop the API and the worker first; afterwards point PII_VAULT_KEY_FILE at it.
+    rotate = vault_sub.add_parser("rotate-key", help="re-encrypt every row under a new key")
+    rotate.add_argument("--new-key-file", required=True,
+                        help="32 raw bytes or 64 hex characters, readable by its owner only")
+    rotate.add_argument("--reason", required=True)
     erase = vault_sub.add_parser("erase", help="delete a value's row; the value is read from stdin")
     erase.add_argument("--entity", required=True)
     erase.add_argument("--reason", required=True)
@@ -431,6 +436,15 @@ def _vault_command(args, parser) -> int:
             print(vault.detokenize(args.token, actor, args.reason))
         elif args.action == "sweep":
             print(json.dumps({"deleted": vault.sweep()}))
+        elif args.action == "rotate-key":
+            from .audit.keys import KeyConfigError, load_vault_key
+
+            try:
+                new_key = load_vault_key(args.new_key_file)
+            except KeyConfigError as exc:
+                parser.exit(2, f"Vault error: {exc.code}\n")
+            rows, key_id = vault.rotate(new_key, actor, args.reason)
+            print(json.dumps({"rotated": rows, "key_id": key_id}))
         else:
             from .policy.catalog import is_data_type
 
