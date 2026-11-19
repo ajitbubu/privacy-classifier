@@ -776,7 +776,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - [x] T27b (done 2026-11-18, user decision: a job replaces its own tables) The scheduler option and re-runs.
     - `transform.after_each_run: true` writes the copy after each completed run of the job (`run` and `serve`), under the run's lease. The copy's counts are in the run's summary (`transform`). A failed copy (`ok: false` with a code, or refused tables) makes the exit code partial; the run's status stays, because the scan's findings are not affected. No alert is sent for it.
     - A target table is replaced only when the target's `privacy_scan_copies` table names this job as its writer; it is dropped and written again in the same transaction. A table nobody registered, or another job's copy, is refused and left as it is. This applies to the command too.
-    - Not done: copies of tables that left the source are not dropped; the registry keeps their rows.
+    - Copies of tables that left the source are dropped since 2026-11-19 (T52e).
     - Files: transform.py, jobs.py, tests/test_transform.py
 - [x] **T28 (P2)** — training — Synthetic data generator, LoRA fine-tuning and eval gates (plan R-TRN-1 to R-TRN-5, R-EVL-2). T21 and T31 are the evaluation side. In parts:
   - [x] T28a (done 2026-11-17) Synthetic training data (plan R-TRN-1): `privacy-scan datagen --n N --hard-negative-ratio 0.25 --seed S --out FILE` writes JSONL in the plan's format (§6.3: text, spans with exact offsets and a GLiNER2 label, meta). Seven document families with a person in them (email, support ticket, invoice, contract clause, CSV rows, log lines, chat) and hard negatives with no span at all (HTTP status codes, order numbers in the shape of a US SSN, 16-digit references that fail Luhn, hashes, UUIDs, ISBNs, versions, weekdays, true/false settings, organisations named after people): the look-alikes the stock model got wrong on the benign corpus (T31). No Faker: the repo's own small generators, so no new dependency. Kept apart from the evaluation corpora (plan R-TRN-3): its own templates, names, streets and organisations (a test holds the word lists disjoint from tests/eval), and it refuses to write under tests/eval or tests/golden. Limits: English only; a business address and an invoice date are left out of the negatives because whether they are personal data depends on context; the generator has not been used to train anything yet.
@@ -893,10 +893,10 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - [x] T51e Use a GPU when one is available (plan R-NFR-1). Done: PII_DEVICE was read but unused; now auto (default) | cpu | cuda, for the model and the verifier; cuda without a GPU fails (device_unavailable). Not run on a GPU here.
 - [ ] **T52 (P2)** — follow-ups recorded in finished tasks, gathered here so they show as open:
   - [ ] T52a The redaction re-scan compares the positions the writer reports with the approved ones (T39 "Not done").
-  - [ ] T52b An ISBN that passes Luhn is reported as a payment card (T31).
+  - [x] T52b An ISBN that passes Luhn is reported as a payment card (T31). Done 2026-11-19: detect.isbn13; a 13-digit number that is a valid ISBN-13 (978/979, its check digit) with "ISBN" just before it is not a card candidate. Rules on the benign corpus: 6 of 30 documents with a false positive (was 7); baseline rewritten.
   - [ ] T52c Model hygiene: pin and record the GLiNER2 revision; cover adapters and the verifier by PII_MODEL_MANIFEST; calibrate the cut-offs (T22, T28).
   - [ ] T52d Vault: a key-rotation command, and optionally a second approver for detokenize (T26c).
-  - [ ] T52e Copies of tables that left a SQL source are not dropped (T27b).
+  - [x] T52e Copies of tables that left a SQL source are not dropped (T27b). Done 2026-11-19: after a copy, this job's registered tables the source no longer lists are dropped with their registry rows (`tables_dropped`); another job's copies are never touched; a source that lists no table at all drops nothing.
 - Not adopted: the plan's separate `pii-engine` repo, its Typer CLI and its `/v1/detect` and `/v1/redact` routes. This repo's CLI and API stay.
 _No new tasks from Section 10 (trajectory notes only)._
 

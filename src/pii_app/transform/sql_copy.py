@@ -17,6 +17,8 @@ Rules:
   (gap T27b): the target's REGISTRY table names each copy and the job that wrote it. Such a
   table is dropped and written again in one transaction, so a reader sees the old copy or
   the new one, never neither. Any other existing table is refused.
+- A copy of a table the source no longer lists (deleted, renamed, no longer selected) is
+  dropped with its registry row after the run (gap T52e); only this job's copies.
 - Source and target must not be the same schema of the same database.
 - Views are not copied. Binary columns cannot be scanned: they are created in the copy and
   left empty (NULL), and the summary counts them.
@@ -256,6 +258,33 @@ def _write(target: sa.Engine, schema: str | None, name: str, table: sa.Table,
     return outcome
 
 
+def _drop_orphans(target: sa.Engine, schema: str | None, listed: set[str], job_name: str) -> int:
+    """gap T52e: drop this job's copies of tables the source no longer lists (deleted, renamed
+    or no longer selected), with their registry rows. Only tables the registry names as this
+    job's; a table listed but refused this run keeps its last copy. A source that lists no
+    table at all (a mistyped schema looks the same) drops nothing. Returns how many."""
+    if not listed:
+        return 0
+    registry = _registry(schema)
+    dropped = 0
+    try:
+        with target.connect() as conn:
+            if not sa.inspect(conn).has_table(REGISTRY, schema=schema):
+                return 0
+            owned = conn.execute(sa.select(registry.c.table_name)
+                                 .where(registry.c.job == job_name)).scalars().all()
+        for name in sorted(set(owned) - listed):
+            with target.begin() as conn:  # one table at a time: the rest stay as they are
+                if sa.inspect(conn).has_table(name, schema=schema):
+                    sa.Table(name, sa.MetaData(), schema=schema).drop(conn)
+                conn.execute(registry.delete().where(registry.c.table_name == name)
+                             .where(registry.c.job == job_name))
+            dropped += 1
+    except sa.exc.SQLAlchemyError:
+        raise TransformError("target_write_failed") from None
+    return dropped
+
+
 def transform_job(job, pipeline: Pipeline, settings) -> dict:
     """Copy every table of the job's SQL source; returns counts only."""
     config = job.transform
@@ -309,7 +338,7 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
             except (SourceError, sa.exc.SQLAlchemyError):
                 raise TransformError("sql_catalog_unreadable") from None
             summary = {"tables_written": 0, "tables_replaced": 0, "tables_refused": Counter(),
-                       "views_skipped": 0,
+                       "views_skipped": 0, "tables_dropped": 0,
                        "rows_written": 0, "cells_transformed": 0, "findings_allowed": 0,
                        "entities": Counter(),
                        "columns_as_text": 0, "binary_columns_emptied": 0}
@@ -342,6 +371,9 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                 summary["entities"].update(counts["entities"])
                 summary["columns_as_text"] += len(counts["columns_as_text"])
                 summary["binary_columns_emptied"] += len(counts["binary"])
+            listed = {ref.locator[len(s) + 1:] if (s := ref.metadata.get("schema")) else ref.locator
+                      for ref in refs}
+            summary["tables_dropped"] = _drop_orphans(target, schema, listed, job.name)
         finally:
             target.dispose()
     finally:

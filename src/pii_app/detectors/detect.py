@@ -32,6 +32,15 @@ class Detector(Protocol):
         ...
 
 
+def isbn13(value: str) -> bool:
+    """gap T52b: an ISBN-13 (EAN prefix 978 or 979, weights 1 and 3, sum divisible by 10).
+    Some also pass Luhn, so a labelled one would be read as a 13-digit card number."""
+    digits = [int(c) for c in value if c.isdigit()]
+    if len(digits) != 13 or digits[:3] not in ([9, 7, 8], [9, 7, 9]):
+        return False
+    return sum(d * (3 if i % 2 else 1) for i, d in enumerate(digits)) % 10 == 0
+
+
 def luhn(value: str) -> bool:
     digits = [int(char) for char in value if char in "0123456789"]
 
@@ -354,6 +363,9 @@ class RuleDetector:
         for match in re.finditer(
             r"(?<![0-9])(?:[0-9][ -]?){12,18}[0-9](?![0-9])", text
         ):
+            if isbn13(match.group()) and re.search(
+                    r"(?i)\bISBN(?:-13)?\s*:?\s*$", text[max(0, match.start() - 20):match.start()]):
+                continue  # gap T52b: a labelled ISBN-13 (978/979, its own check digit)
             if luhn(match.group()):
                 add(match, "PAYMENT_CARD", "luhn_pass_not_issuance_verified")
             elif re.search(

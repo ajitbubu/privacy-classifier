@@ -357,3 +357,46 @@ def test_a_policy_is_checked_before_the_copy(env):
     broken = _policy_file(env, "version: 1\nrules:\n  - action: shred\n")
     with pytest.raises(TransformError, match="policy_invalid"):
         transform_job(_job(env, policy=broken), Pipeline(), _settings(env))
+
+
+def _target_tables(env) -> tuple[set[str], dict[str, str]]:
+    """(tables in the target schema, registry: table -> job)."""
+    from pii_app.transform.sql_copy import REGISTRY
+
+    engine = sa.create_engine(env["target"])
+    try:
+        names = set(sa.inspect(engine).get_table_names(schema=env["schema"]))
+        registry = sa.Table(REGISTRY, sa.MetaData(), schema=env["schema"], autoload_with=engine)
+        with engine.connect() as conn:
+            owners = {row.table_name: row.job for row in conn.execute(sa.select(registry))}
+    finally:
+        engine.dispose()
+    return names, owners
+
+
+# gap T52e: a copy of a table the source no longer lists is dropped; only this job's copies,
+# and never when the source lists nothing at all.
+def test_copies_of_tables_that_left_the_source_are_dropped(env):
+    assert transform_job(_job(env), Pipeline(), _settings(env))["tables_dropped"] == 0
+    engine = sa.create_engine(env["target"])
+    with engine.begin() as conn:  # another job's copy, registered as its own
+        from pii_app.transform.sql_copy import _registry
+
+        legacy = sa.Table("legacy", sa.MetaData(), sa.Column("id", sa.Integer), schema=env["schema"])
+        legacy.create(conn)
+        conn.execute(_registry(env["schema"]).insert().values(table_name="legacy", job="otherjob",
+                                                              written_ms=1))
+    engine.dispose()
+
+    nothing = _job(env)
+    nothing.source.include = ["no_such_table"]  # lists nothing: a mistyped schema looks the same
+    assert transform_job(nothing, Pipeline(), _settings(env))["tables_dropped"] == 0
+    assert {"tickets", "contacts"} <= _target_tables(env)[0]
+
+    fewer = _job(env)
+    fewer.source.include = ["tickets", "recent"]  # contacts is no longer selected
+    summary = transform_job(fewer, Pipeline(), _settings(env))
+    assert summary["tables_dropped"] == 1 and summary["tables_written"] == 1
+    names, owners = _target_tables(env)
+    assert "contacts" not in names and "contacts" not in owners
+    assert {"tickets", "legacy"} <= names and owners["legacy"] == "otherjob"
