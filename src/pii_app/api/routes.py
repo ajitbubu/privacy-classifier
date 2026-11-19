@@ -426,7 +426,7 @@ def _build_uploads(settings, pipeline: Pipeline, store: Store | None,
     return Uploads(store, storage, keyring, RedactionService(
         store, storage, pipeline,
         pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file),
-        vault=build_vault(settings)))
+        vault=build_vault(settings), keyring=keyring))  # gap T52a
 
 
 def uploads(request: Request) -> Uploads:

@@ -320,11 +320,12 @@ def main() -> int:
         verifier=build_verifier(settings),  # gap T28d
         ocr_engine=None,
     )
-    worker = ScanWorker(store, storage, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")),
+    keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
+    worker = ScanWorker(store, storage, pipeline, keyring,
                         settings, redactions=RedactionService(
                             store, storage, pipeline, settings=settings,
                             pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file),
-                            vault=build_vault(settings)))  # gap T26c
+                            vault=build_vault(settings), keyring=keyring))  # gap T26c, T52a
     stop = threading.Event()
     try:
         worker.serve(stop)

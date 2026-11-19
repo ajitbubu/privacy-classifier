@@ -24,6 +24,7 @@ import multiprocessing
 import zipfile
 from collections.abc import Iterator
 
+from ..audit.keys import KeyRing
 from ..detectors.dictionary import custom_detector
 from ..extract.core import MAX_BYTES, extract_stream
 from ..extract.isolation import run_isolated, set_memory_limit
@@ -40,6 +41,7 @@ from .redact import (
     WRITERS,
     Masked,
     RedactionError,
+    approved_values,
     merge_spans,
     redact_csv_stream,
     redact_plain_stream,
@@ -177,8 +179,12 @@ class RedactionService:
                  stale_after_ms: int = STALE_AFTER_MS, settings: Settings | None = None,
                  child_target=_redact_child, poll_seconds: float = 0.2,
                  large_child_target=_redact_large_child, verify_child_target=_verify_child,
-                 pseudonym_key: bytes | None = None, vault: Vault | None = None):
+                 pseudonym_key: bytes | None = None, vault: Vault | None = None,
+                 keyring: KeyRing | None = None):
         self.store, self.storage, self.pipeline = store, storage, pipeline
+        # gap T52a: fingerprints of the re-scan's findings, to find an approved value the
+        # writer's child left where it reported no mask. None skips that check.
+        self.keyring = keyring
         # gap T26a: for the hash and pseudonymize styles; None refuses them.
         self.pseudonym_key = pseudonym_key
         # gap T26c: tokens for the tokenize style; None refuses it.
@@ -309,8 +315,9 @@ class RedactionService:
             out.write(redacted.data)
         key = out.result.storage_key
         del redacted.data
-        status, reason = self._verify_stored(scan_id, key, file["extension"], Masked(redacted.placed),
-                                             keep_claim)
+        status, reason = self._verify_stored(
+            scan_id, key, file["extension"],
+            Masked(redacted.placed, approved_values(file["items"])), keep_claim)
         if status != "verified":
             self.storage.delete(key)
             return status, reason, None
@@ -348,7 +355,8 @@ class RedactionService:
             # Progress and anything else the writer reports (its own view of the
             # output's text included) is not trusted for the re-scan.
             if "placed" in payload:
-                state["masked"] = Masked(tuple(entry) for entry in payload["placed"])
+                state["masked"] = Masked((tuple(entry) for entry in payload["placed"]),
+                                         approved_values(file["items"]))
 
         try:
             output = self.storage.new_access(scan_id)
@@ -393,10 +401,12 @@ class RedactionService:
         extra = custom_detector(self.store.get_scan(scan_id)["config"])
         pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
 
+        fingerprint = self.keyring.fingerprint if self.keyring is not None else None
+
         def on_batch(payload: dict) -> None:
             if "documents" in payload:
                 masked.check([Document(**d) for d in payload["documents"]],
-                             pipeline.scan_document_split)
+                             lambda document: pipeline.scan_document_split(document, fingerprint))
 
         try:
             status, payload = run_isolated(

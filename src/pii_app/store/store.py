@@ -2181,8 +2181,11 @@ class Store:
                           approval_items.c.label_number,
                           approval_items.c.occurrence_id, occurrences.c.scan_file_id,
                           occurrences.c.locus, occurrences.c.locus_start,
-                          occurrences.c.locus_end, occurrences.c.entity)
+                          occurrences.c.locus_end, occurrences.c.entity,
+                          # gap T52a: the value's keyed digest, for the parent's re-scan
+                          findings.c.key_id, findings.c.value_digest)
                 .join(occurrences, occurrences.c.id == approval_items.c.occurrence_id)
+                .join(findings, findings.c.id == occurrences.c.finding_id)
                 .where(approval_items.c.approval_id == run.approval_id)).all()
             options = conn.execute(sa.select(approvals.c.style_options)
                                    .where(approvals.c.id == run.approval_id)).scalar_one()

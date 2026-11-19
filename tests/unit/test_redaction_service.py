@@ -626,3 +626,56 @@ def test_the_stored_copy_is_re_extracted_before_it_is_verified(env, monkeypatch,
     assert (file["status"], file["reason_code"], file["output_key"]) == (
         "not_redacted", "residual_detection", None)
     assert _stored_keys(storage) == before  # the leaking copy was deleted
+
+
+def small_child_leaving_an_unreported_value(conn, data, extension, spans, memory_mb, *_expected):
+    """A buggy or compromised writer: masks nothing and reports no position, so the email
+    sits outside every reported mask, where a value the reviewer kept would be."""
+    from pii_app.transform.redact import Redacted
+
+    conn.send(("ok", {"redacted": Redacted(data=data, masked=len(spans), removals=[],
+                                           placed=[])}))
+
+
+def large_child_leaving_an_unreported_value(conn, source, extension, spans, memory_mb):
+    original, output = source
+    with original.open_reader() as reader, output.writer() as out:
+        out.write(reader.read())
+    conn.send(("batch", {"placed": []}))
+    conn.send(("ok", {"masked": len(spans)}))
+
+
+# gap T52a (from T39): an approved value the writer left where it reported no mask is
+# found by its keyed fingerprint; a value also kept elsewhere may stay.
+@pytest.mark.parametrize("large", [False, True])
+def test_an_approved_value_left_at_an_unreported_position_is_refused(env, monkeypatch, large):  # noqa: F811
+    from pii_app.audit.keys import KeyRing
+    from pii_app.transform import redaction_service
+
+    store, storage = env
+    scan_id = scanned(store, storage, [b"Contact alex.morgan@example.com today\n"])
+    before = _stored_keys(storage)
+    keyring = KeyRing("k1", {"k1": b"k" * 32})  # make_worker's: the scan's digests
+    if large:
+        monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+        child = {"large_child_target": large_child_leaving_an_unreported_value}
+    else:
+        child = {"child_target": small_child_leaving_an_unreported_value}
+    svc = RedactionService(store, storage, Pipeline(), poll_seconds=0.05, keyring=keyring,
+                           **child)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    file = svc.outputs(scan_id)["files"][0]
+    assert (file["status"], file["reason_code"], file["output_key"]) == (
+        "not_redacted", "approved_value_left", None)
+    assert _stored_keys(storage) == before
+
+
+def test_approved_values_leave_out_values_also_kept():
+    from pii_app.transform.redact import approved_values
+
+    items = [{"entity": "EMAIL", "decision": "redact", "key_id": "k1", "value_digest": "a"},
+             {"entity": "EMAIL", "decision": "redact", "key_id": "k1", "value_digest": "b"},
+             {"entity": "EMAIL", "decision": "keep", "key_id": "k1", "value_digest": "b"},
+             {"entity": "PHONE", "decision": "redact"}]  # no digest: nothing to compare
+    assert approved_values(items) == {("EMAIL", "k1", "a")}

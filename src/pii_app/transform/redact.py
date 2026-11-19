@@ -1851,7 +1851,13 @@ class Masked:
     """Masked positions of one output, looked up by locus in O(log n), so a
     re-scan of a large file in batches stays linear (Wave 3)."""
 
-    def __init__(self, placed: Iterable[tuple[str, int, int, str]]):
+    def __init__(self, placed: Iterable[tuple[str, int, int, str]],
+                 approved: set[tuple[str, str, str]] | None = None):
+        # gap T52a: (entity, key_id, digest) of values approved for redaction and never kept.
+        # A finding outside every reported mask whose fingerprint is one of them is a value
+        # the writer left at a position it did not report: refused (approved_value_left).
+        # Needs findings with fingerprints (detect with the key ring's fingerprinter).
+        self._approved = approved or set()
         by_locus: dict[str, list[tuple[int, int]]] = {}
         self._styles: dict[tuple[str, int, int], set[str]] = {}
         for locus, start, end, style in placed:
@@ -1897,6 +1903,12 @@ class Masked:
                                                        finding.end)
                 locus = _canonical_text_locus(locus)
                 if not self.hit(locus, start, end):
+                    fingerprint = getattr(finding, "fingerprint", None)
+                    if self._approved and fingerprint is not None and any(
+                            (finding.entity, key_id, digest) in self._approved
+                            for key_id, digest in ((fingerprint.key_id, fingerprint.digest),
+                                                   *fingerprint.retired.items())):
+                        raise RedactionError("approved_value_left")
                     continue
                 # gap T38: wholly inside one masked position that holds a mask's shape in
                 # the stored copy: the detector read the mask. The text comes from this
@@ -1911,6 +1923,19 @@ class Masked:
                 if not any(_mask_shaped(texts.get(locus, ()), a, b, styles)
                            for a, b, styles in self._holding(locus, start, end)):
                     raise RedactionError("residual_detection")
+
+
+def approved_values(items: Iterable[dict]) -> set[tuple[str, str, str]]:
+    """gap T52a: (entity, key_id, digest) of the values an approval redacts and nowhere keeps
+    (a value kept at one place and redacted at another may rightly stay in the copy)."""
+    def key(item: dict) -> tuple[str, str, str] | None:
+        if item.get("value_digest") and item.get("key_id"):
+            return (item["entity"], item["key_id"], item["value_digest"])
+        return None
+
+    redacted = {key(i) for i in items if i["decision"] == "redact"} - {None}
+    kept = {key(i) for i in items if i["decision"] != "redact"} - {None}
+    return {k for k in redacted - kept if k is not None}
 
 
 def _mask_shaped(segments, start: int, end: int, styles: set[str]) -> bool:
