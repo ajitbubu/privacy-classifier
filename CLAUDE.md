@@ -132,6 +132,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
+- transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
+  copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
+  target outside the source; never in place; counts only
 - transform/sql_copy.py: `privacy-scan transform --job`: a SQL job's tables copied to a separate
   target connection with found values transformed (the CSV writer and re-scan); replaces
   only tables the same job wrote (target registry table), never into a schema the source
@@ -193,6 +196,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Inventory report: privacy-scan report --job job.yaml [--format html] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
 - Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
+- Redacted copy of a folder: privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml]
   (runbooks in docs/runbooks/)
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,

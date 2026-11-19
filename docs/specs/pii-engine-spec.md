@@ -21,10 +21,10 @@
 > | R-DET-11: `resolved_by` | T51a | Partly: encoded in the validation code |
 > | R-POL-1, R-POL-5: YAML policy and default action | T44 | Built for the command-line paths (SQL copies; folder redaction with T45); uploads keep their style page |
 > | R-POL-2 to R-POL-4: more actions | T26, T43 | Built: hash, pseudonymize, generalize, tokenize with a vault; `fpe` as an interface that refuses (T43) |
-> | R-POL-6: redact to a target directory | T45 | Open: uploads and SQL copies only |
+> | R-POL-6: redact to a target directory | T45 | Built: `privacy-scan redact --source --target`, by the policy file; no `--in-place` (the source is never written) |
 > | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run |
 > | R-OUT-1, R-OUT-3: findings JSONL and summary | T48 | Partly: CSV and HTML reports |
-> | R-API-1: CLI commands | T45, T47 | Partly: `redact` and `eval` open |
+> | R-API-1: CLI commands | T45, T47 | Partly: `redact` built; `eval` open |
 > | R-EVL-1: evaluation against gold data | T21, T47 | Partly: value-level, JSON gold, per document family |
 > | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records label names only (T51b) |
 > | R-NFR-1: GPU when available | T51e | Open: `PII_DEVICE` defaults to CPU |

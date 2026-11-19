@@ -17,7 +17,8 @@ from .schema import ScanError
 from .settings import load_settings
 
 COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
-            "transform", "train-verifier", "export-reviews", "detokenize", "vault", "policy"}
+            "transform", "train-verifier", "export-reviews", "detokenize", "vault", "policy",
+            "redact"}
 
 
 def main():
@@ -151,6 +152,16 @@ def ops_main(argv: list[str]) -> None:
     erase = vault_sub.add_parser("erase", help="delete a value's row; the value is read from stdin")
     erase.add_argument("--entity", required=True)
     erase.add_argument("--reason", required=True)
+    # gap T45: redacted copies of a folder's files, never in place.
+    redact = sub.add_parser("redact", help="write redacted copies of a folder's files to a target")
+    redact.add_argument("--source", type=Path, required=True)
+    redact.add_argument("--target", type=Path, required=True,
+                        help="an empty or new directory outside the source")
+    redact.add_argument("--policy", type=Path,
+                        help="policy file (default: every finding gets the Label style)")
+    redact.add_argument("--jurisdiction")
+    redact.add_argument("--include", action="append", help="pattern; repeatable (default: all)")
+    redact.add_argument("--exclude", action="append", default=[], help="pattern; repeatable")
     # gap T27a
     transform = sub.add_parser(
         "transform", help="write a transformed copy of a SQL source's tables to its target")
@@ -202,6 +213,9 @@ def ops_main(argv: list[str]) -> None:
 
         if args.command == "export-reviews":
             sys.exit(_export_reviews(args, store_url, parser))
+
+        if args.command == "redact":
+            sys.exit(_redact_folder(args, parser))
 
         if args.command == "transform":
             from .transform.sql_copy import TransformError, transform_job
@@ -429,6 +443,28 @@ def _export_reviews(args, store_url: str, parser) -> int:
         store.close()
     print(json.dumps(summary, sort_keys=True))
     return 0
+
+
+def _redact_folder(args, parser) -> int:
+    """gap T45: counts only; exit 1 when a file was refused."""
+    import re
+
+    from .policy.engine import Policy, PolicyError, PolicyFile, load_policy
+    from .transform.folder import FolderRedactionError, redact_folder
+
+    if args.jurisdiction and not re.fullmatch(r"[A-Z][A-Z0-9_]{0,31}", args.jurisdiction):
+        parser.exit(2, "Redact error: jurisdiction_invalid\n")
+    try:
+        policy = load_policy(args.policy) if args.policy else Policy(PolicyFile(version=1))
+    except PolicyError as exc:
+        parser.exit(2, f"Policy error: {exc.code} {' '.join(exc.fields)}\n")
+    try:
+        summary = redact_folder(args.source, args.target, _pipeline(), load_settings(), policy,
+                                args.jurisdiction, args.include, args.exclude)
+    except FolderRedactionError as exc:
+        parser.exit(2, f"Redact error: {exc.code}\n")
+    print(json.dumps(summary, sort_keys=True))
+    return 1 if summary["files_refused"] else 0
 
 
 def _pipeline() -> Pipeline:
