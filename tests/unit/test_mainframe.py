@@ -128,9 +128,9 @@ def test_bad_packed_digits_are_counted_not_guessed():
 
 
 @pytest.mark.parametrize("line,code", [
-    ("    05  ALT REDEFINES CUST-ID PIC X(6).", "copybook_redefines_not_supported"),
-    ("    05  ITEMS OCCURS 1 TO 9 TIMES DEPENDING ON CUST-ID PIC X(2).",
-     "copybook_occurs_depending_not_supported"),
+    ("    05  ALT REDEFINES CUST-ID PIC X(7).", "copybook_redefines_invalid"),  # larger
+    ("    05  ITEMS OCCURS 1 TO 9 TIMES DEPENDING ON CUST-ID PIC X(2).",  # a text counter
+     "copybook_occurs_depending_invalid"),
     ("    05  AMT PIC S9(3) SIGN LEADING SEPARATE.", "copybook_sign_separate_not_supported"),
     ("    05  SCALED PIC 99PP.", "copybook_picture_not_supported"),
     ("    05  RATE COMP-2.", "copybook_float_not_supported"),
@@ -145,7 +145,7 @@ def test_bad_copybook_stops_the_job_before_it_runs(env):
     env["copybook"].write_text("01  REC.\n    05  X REDEFINES Y PIC X.\n")
     with pytest.raises(JobConfigError) as error:
         run(env)
-    assert error.value.code == "copybook_redefines_not_supported"
+    assert error.value.code == "copybook_redefines_invalid"
 
 
 def test_changed_copybook_forces_a_rescan(env):
@@ -313,3 +313,184 @@ def test_record_format_is_part_of_the_fingerprint_and_checked(env):
 
     with pytest.raises(ValidationError):  # refused in the job file too
         variable_job(env, "vbs")
+
+
+# --- several record types, variable tables, large files (TODOS: mainframe files beyond one
+# fixed layout) -----------------------------------------------------------------------------
+
+TXN = """\
+01  TXN-REC.
+    05  REC-TYPE           PIC X.
+    05  BODY               PIC X(30).
+    05  PAYMENT REDEFINES BODY.
+        10  AMOUNT         PIC S9(7)V99 COMP-3.
+        10  CARD-REF       PIC X(25).
+"""
+
+
+def _segments(layout, data):
+    return [segment.text for document in layout.documents(data) for segment in document.segments]
+
+
+def test_redefines_decodes_every_layout_that_fits_the_bytes():
+    import pii_app.extract.mainframe as mf
+
+    layout = mf.Layout(parse_copybook(TXN))
+    assert layout.record_length == 31
+    contact = text("C", 1) + text("asha@example.com", 30)
+    payment = text("P", 1) + packed(12345, 9) + text("REF-7781", 25)
+    first, second = _segments(layout, contact + payment)
+    assert "asha@example.com" in first and "AMOUNT" not in first  # text is not packed digits
+    assert "AMOUNT: 123.45" in second and "CARD-REF: REF-7781" in second
+    [document] = layout.documents(payment)
+    assert {span[2] for segment in document.segments for span in segment.field_spans} >= {
+        "PAYMENT/AMOUNT", "PAYMENT/CARD-REF", "BODY"}
+
+
+def test_a_record_no_layout_decodes_fails_the_file():
+    import pii_app.extract.mainframe as mf
+    from pii_app.schema import ScanError
+
+    layout = mf.Layout(parse_copybook(
+        "01  R.\n    05  N1 PIC 9(4).\n    05  N2 REDEFINES N1 PIC S9(7) COMP-3.\n"))
+    assert _segments(layout, zoned(1234, 4)) == ["N1: 1234"]  # zoned bytes are not packed
+    with pytest.raises(ScanError) as error:
+        layout.documents(b"\xff" * 4)
+    assert error.value.code == "copybook_fields_undecodable"
+
+
+def test_redefines_in_a_job(env):
+    env["copybook"].write_text(TXN)
+    (env["root"] / "CUSTMAST.dat").write_bytes(text("C", 1) + text("asha@example.com", 30))
+    assert run(env).status == "completed"
+    source_id = env["store"].ensure_source("mf", "fs")
+    assert ("EMAIL", "cobol/BODY") in {
+        (f.entity, f.structural_path) for f in env["store"].findings_for_source(source_id)}
+
+
+@pytest.mark.parametrize("text_, code", [
+    ("01  R.\n    05  A PIC X(4).\n    05  B PIC X.\n    05  C REDEFINES A PIC X(2).\n",
+     "copybook_redefines_invalid"),  # not after the item it redefines
+    ("01  R.\n    05  A PIC X(4).\n    05  C REDEFINES A PIC X(2) OCCURS 2.\n",
+     "copybook_redefines_invalid"),
+    ("01  R.\n    05  A PIC X(4) OCCURS 2.\n    05  C REDEFINES A PIC X(2).\n",
+     "copybook_redefines_invalid"),
+    ("01  R.\n    05  G.\n      10  A PIC X(4).\n    05  C REDEFINES A PIC X(2).\n",
+     "copybook_redefines_invalid"),  # another level
+    ("01  R REDEFINES S.\n    05  A PIC X.\n", "copybook_invalid"),
+])
+def test_redefines_refusals(text_, code):
+    with pytest.raises(CopybookError) as error:
+        parse_copybook(text_)
+    assert error.value.code == code
+
+
+EMAILS = """\
+01  CUST-REC.
+    05  CUST-ID            PIC 9(6).
+    05  EMAIL-COUNT        PIC 9(2).
+    05  EMAILS OCCURS 0 TO 3 TIMES DEPENDING ON EMAIL-COUNT.
+        10  EMAIL-ADDR     PIC X(30).
+"""
+
+
+def _emails(n: int, *addresses: str) -> bytes:
+    return zoned(7, 6)[:-1] + b"\xf7" + zoned(n, 2)[:-1] + bytes([0xF0 | n % 10]) + b"".join(
+        text(a, 30) for a in addresses)
+
+
+def test_occurs_depending_on_reads_as_many_as_the_counter_says(tmp_path):
+    import pii_app.extract.mainframe as mf
+
+    path = tmp_path / "e.cpy"
+    path.write_text(EMAILS)
+    layout = mf.load_layout(str(path), record_format="rdw")
+    assert layout.record_length == 98 and layout.variable
+    data = rdw(_emails(2, "asha@example.com", "ravi@example.com")) + rdw(_emails(0))
+    [document] = layout.documents(data)
+    first, second = document.segments
+    assert "ravi@example.com" in first.text and "EMAIL-ADDR" not in second.text
+    assert {span[2] for span in first.field_spans} >= {"EMAILS/*/EMAIL-ADDR"}
+    with pytest.raises(CopybookError) as error:  # a fixed file stores every occurrence
+        mf.load_layout(str(path))
+    assert error.value.code == "copybook_occurs_depending_needs_variable_records"
+
+
+@pytest.mark.parametrize("data, code", [
+    (rdw(_emails(4, *["a@example.com"] * 3)), "occurs_depending_out_of_range"),
+    (rdw(_emails(1, "a@example.com", "b@example.com")), "record_length_mismatch"),  # longer
+    (rdw(_emails(2, "a@example.com")), "record_length_mismatch"),  # shorter
+    (rdw(_emails(0)[:-2] + b"\x40\x40"), "copybook_fields_undecodable"),  # counter not a number
+])
+def test_records_that_disagree_with_their_counter_fail_the_file(data, code):
+    import pii_app.extract.mainframe as mf
+    from pii_app.schema import ScanError
+
+    layout = mf.Layout(parse_copybook(EMAILS), record_format="rdw")
+    with pytest.raises(ScanError) as error:
+        layout.documents(data)
+    assert error.value.code == code
+
+
+def test_a_table_inside_the_last_group_is_allowed():
+    root = parse_copybook("01  R.\n    05  A PIC X.\n    05  G.\n      10  N PIC 9.\n"
+                          "      10  T OCCURS 0 TO 2 TIMES DEPENDING ON N PIC X(3).\n")
+    assert root.children[1].children[1].depending_on == "N"
+
+
+@pytest.mark.parametrize("text_", [
+    "01  R.\n    05  N PIC 9.\n    05  T OCCURS 0 TO 2 DEPENDING ON N PIC X.\n    05  Z PIC X.\n",
+    "01  R.\n    05  T OCCURS 0 TO 2 DEPENDING ON N PIC X.\n",                    # no counter
+    "01  R.\n    05  N PIC 9V9.\n    05  T OCCURS 0 TO 2 DEPENDING ON N PIC X.\n",  # decimals
+    "01  R.\n    05  G OCCURS 2.\n      10  N PIC 9.\n    05  T OCCURS 0 TO 2 DEPENDING ON N PIC X.\n",
+    "01  R.\n    05  N PIC 9.\n    05  T OCCURS 0 TO 2 PIC X.\n",                  # TO, no counter
+    "01  R.\n    05  N PIC 9.\n    05  T OCCURS 2 DEPENDING ON N PIC X.\n",        # counter, no TO
+    "01  R.\n    05  N PIC 9.\n    05  T OCCURS 3 TO 2 DEPENDING ON N PIC X.\n",
+    "01  R.\n    05  N PIC 9.\n    05  G OCCURS 0 TO 2 DEPENDING ON N.\n"
+    "      10  M PIC 9.\n      10  T OCCURS 0 TO 2 DEPENDING ON M PIC X.\n",        # nested
+])
+def test_occurs_depending_refusals(text_):
+    with pytest.raises(CopybookError) as error:
+        parse_copybook(text_)
+    assert error.value.code == "copybook_occurs_depending_invalid"
+
+
+def test_a_file_over_the_read_limit_is_read_record_by_record(env, monkeypatch):
+    import pii_app.extract.core as extract_mod
+
+    monkeypatch.setattr(extract_mod, "MAX_BYTES", RECORD_LENGTH * 2 - 1)  # 3 records: too big
+    (env["root"] / "CUSTMAST.dat").write_bytes(
+        record(1, "asha@example.com", 1) + record(2, "ravi@example.com", 2)
+        + record(3, "meera@example.com", 3))
+    assert run(env).status == "completed"
+    source_id = env["store"].ensure_source("mf", "fs")
+    asset = env["store"].assets_for_source(source_id)[0]
+    assert asset.coverage == "full"
+    assert len(env["store"].findings_for_source(source_id)) >= 3
+
+    monkeypatch.setattr(extract_mod, "STREAM_MAX_BYTES", RECORD_LENGTH * 3 - 1)
+    (env["root"] / "CUSTMAST.dat").write_bytes(record(1, "a@example.com", 1) * 3 + b"")
+    import os
+    os.utime(env["root"] / "CUSTMAST.dat", (1, 1))  # changed: read again
+    run(env)
+    assert env["store"].assets_for_source(source_id)[0].coverage == "failed:file_size_limit"
+
+
+@pytest.mark.parametrize("record_format, data, code", [
+    ("fixed", record(1, "a@example.com", 1) * 3 + b"\x40", "record_length_mismatch"),
+    ("rdw", rdw(record(1, "a@example.com", 1)) * 3 + b"\x00\x05", "record_descriptor_invalid"),
+    ("bdw", rdw(rdw(record(1, "a@example.com", 1)) * 3)[:-1], "record_descriptor_invalid"),
+])
+def test_a_large_file_cut_short_still_fails(monkeypatch, record_format, data, code):
+    import io
+
+    import pii_app.extract.core as extract_mod
+    import pii_app.extract.mainframe as mf
+    from pii_app.schema import ScanError
+
+    monkeypatch.setattr(extract_mod, "MAX_BYTES", 10)
+    layout = mf.Layout(parse_copybook(COPYBOOK), record_format=record_format)
+    handle = io.BytesIO(data)
+    with pytest.raises(ScanError) as error:
+        list(layout.stream(handle))
+    assert error.value.code == code and handle.closed

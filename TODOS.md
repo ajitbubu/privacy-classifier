@@ -194,13 +194,19 @@
 
 ## From plan T19 (2026-11-16)
 
-- [ ] **Mainframe files beyond one fixed layout (P3).** Files with several record types
-  (REDEFINES, OCCURS DEPENDING ON) and files over the 10 MB read limit are refused today. DB2
-  for i needs IBM's driver (licence), not built.
-  Done 2026-11-17: variable-length records, with a copybook rule's `record_format: rdw`
-  (RECFM=V) or `bdw` (RECFM=VB). Each record must be exactly the copybook's length (short
-  records are not padded); spanned records (VS/VBS), extended BDWs and malformed descriptors
-  fail with `record_descriptor_invalid`. Not tested against a file from a real mainframe.
+- [x] **Mainframe files beyond one fixed layout (P3).** Done 2026-11-19, except DB2 for i
+  (below). Variable-length records (2026-11-17): a copybook rule's `record_format: rdw`
+  (RECFM=V) or `bdw` (RECFM=VB); each record must be exactly the copybook's length; spanned
+  records (VS/VBS), extended BDWs and malformed descriptors fail with `record_descriptor_invalid`.
+  Several record types (2026-11-19): REDEFINES is decoded in every layout of the bytes; a
+  layout that does not decode is left out for that record, and a record no layout decodes fails
+  the file. The copybook does not say which layout a record uses, so text views of packed
+  bytes are scanned too (no values, at worst noise). OCCURS m TO n DEPENDING ON: one table, the
+  record's last item, counted by an earlier whole-number field; rdw/bdw only (a fixed file
+  stores every occurrence, and the ones past the counter would go unscanned). Files over 10 MB
+  are read record by record (FsConnector.open, Layout.stream) up to the streamed limit (2 GB).
+  Not tested against a file from a real mainframe.
+- [ ] **DB2 for i (P3).** Needs IBM's driver, which carries a licence: a decision, not code.
 - [x] **Install the Helm chart on a cluster (P2).** Done 2026-11-17 on kind:
   deploy/helm-check.sh (a CI job) installs it, runs one scan from its CronJob, upgrades and
   uninstalls it. It found two things, fixed: a succeeded migrate hook Job stayed after

@@ -103,6 +103,7 @@ def source_examples(job, store, pipeline, keyring, settings, counts: Counter):
                 continue
             try:
                 documents, _coverage, _extra = asset_documents(connector, ref, settings, scanning)
+                documents = list(documents)  # a record file is read lazily; fail here, not later
             except Exception:  # never a message: it can hold values
                 counts["skipped_asset_unreadable"] += len(rows)
                 continue

@@ -698,10 +698,10 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - [x] T19c (done 2026-11-16: deploy/helm/privacy-scan; CI job `helm` runs helm 3.16.4 lint twice and deploy/helm-check.py, which found the chart equal to deploy/k8s (5 objects). Installed on kind 2026-11-17: deploy/helm-check.sh, a CI job) Helm chart for the scheduled scanner. Verify: `helm lint` passes and `helm template`
     with default values renders the same objects as deploy/k8s; values for image, schedule,
     secrets and egress.
-  - [x] T19d (done 2026-11-16: mainframe.py; `copybooks: [{include, copybook, encoding}]` on a folder source; a changed copybook forces a rescan. Not done: variable-length records (RDW), several record layouts in one file, DB2 for i) Mainframe fixed-width files with a COBOL copybook. Verify: PIC X, PIC 9, signed,
+  - [x] T19d (done 2026-11-16: mainframe.py; `copybooks: [{include, copybook, encoding}]` on a folder source; a changed copybook forces a rescan. Variable-length records (RDW, BDW) followed 2026-11-17; REDEFINES, OCCURS DEPENDING ON and files over 10 MB on 2026-11-19 (TODOS.md). Not done: DB2 for i) Mainframe fixed-width files with a COBOL copybook. Verify: PIC X, PIC 9, signed,
     COMP-3 and OCCURS fields decode from EBCDIC (cp037) into column paths; a record length that
-    does not match the copybook fails explicitly; an unsupported clause (REDEFINES, OCCURS
-    DEPENDING ON) is refused, never guessed.
+    does not match the copybook fails explicitly; an unsupported clause is refused, never
+    guessed.
 - [x] **T20 (P1, human: ~30min / CC: ~5min)** — docs — Update CLAUDE.md architecture list with new modules (done 2026-11-14: architecture, commands and production gaps rewritten)
   - Surfaced by: Stale diagram audit
   - Files: CLAUDE.md

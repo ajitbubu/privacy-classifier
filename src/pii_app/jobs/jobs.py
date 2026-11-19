@@ -664,8 +664,8 @@ def asset_documents(connector, ref: AssetRef, settings: Settings, pipeline: Pipe
     Shared with the review export (gap T28d2)."""
     if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
         return connector.scan(ref)
-    if "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
-        return connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref)), None, {}
+    if "copybook" in ref.metadata:  # mainframe records, read a record at a time (mainframe.py)
+        return connector.layouts[ref.metadata["copybook"]].stream(connector.open(ref)), None, {}
     data = connector.read(ref)
     documents = extract_documents(
         data, ref.filename, ocr=settings.ocr,

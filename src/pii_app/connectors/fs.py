@@ -121,6 +121,13 @@ class FsConnector:
         return refs
 
     def read(self, ref: AssetRef) -> bytes:
+        with self.open(ref) as handle:
+            # Read one byte past the limit so oversize files fail explicitly.
+            return handle.read(MAX_BYTES + 1)
+
+    def open(self, ref: AssetRef):
+        """The asset as a binary file object, for readers that take a file a piece at a time
+        (mainframe record files: extract/mainframe.py Layout.stream). Same checks as read."""
         root = self._resolved_root()
         path = root / ref.locator
         try:
@@ -129,9 +136,7 @@ class FsConnector:
             resolved = path.resolve(strict=True)
             if root not in resolved.parents:
                 raise AssetReadError("path_outside_root")
-            with open(resolved, "rb") as handle:
-                # Read one byte past the limit so oversize files fail explicitly.
-                return handle.read(MAX_BYTES + 1)
+            return open(resolved, "rb")
         except FileNotFoundError:
             raise AssetReadError("asset_vanished") from None
         except PermissionError:

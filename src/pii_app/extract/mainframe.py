@@ -5,8 +5,24 @@ counts (X(10)), USAGE DISPLAY (with an overpunched trailing sign), COMP-3
 (packed decimal) and COMP / COMP-4 / BINARY, OCCURS n TIMES on fields and
 groups, FILLER (skipped, not scanned), level 88 condition names (ignored).
 
-Refused, never guessed: REDEFINES, OCCURS ... DEPENDING ON, SIGN SEPARATE or
-LEADING, SYNC/SYNCHRONIZED, level 66 (RENAMES), PIC P scaling, COMP-1/COMP-2 floating point.
+REDEFINES (TODOS: mainframe files beyond one fixed layout): several layouts of the
+same bytes, as files with several record types use them. The copybook does not say
+which layout a record uses, so every layout is decoded: a layout whose fields do not
+decode (packed digits read as text are fine; text read as packed digits is not) is
+left out for that record, and a record where no layout decodes fails the file as
+before. A redefining item follows the item it redefines (or another redefinition of
+it) at the same level, is no larger than it, and neither has OCCURS.
+
+OCCURS m TO n TIMES DEPENDING ON counter: one such table per record, the last item
+of the record (nothing after it), with a counter that is a whole-number field before
+it, outside any OCCURS or REDEFINES. Only with variable records (rdw, bdw): a fixed
+file stores n occurrences whatever the counter says, and the ones past it would go
+unscanned. A counter outside m..n fails the file with occurs_depending_out_of_range;
+a record whose length is not what its counter makes it fails with
+record_length_mismatch.
+
+Refused, never guessed: SIGN SEPARATE or LEADING, SYNC/SYNCHRONIZED, level 66
+(RENAMES), PIC P scaling, COMP-1/COMP-2 floating point, several 01 records.
 
 Record formats (a job's copybook rule, `record_format`):
 - fixed: records back to back. A file whose length is not a whole number of
@@ -26,10 +42,12 @@ field span is the field's path with OCCURS indexes replaced by "*"
 (cobol/PHONES/*/PHONE-NO), so a finding's location never names a record or
 occurrence number. A field whose bytes cannot be decoded (a bad packed digit)
 fails the whole file with copybook_fields_undecodable: a wrong code page or
-layout looks the same, and a partly decoded file must not pass as scanned. A
-file over the extraction size limit fails with file_size_limit.
+layout looks the same, and a partly decoded file must not pass as scanned.
+Files are read record by record (Layout.stream), so a file may be as large as the
+streamed types' limit (STREAM_MAX_BYTES); a larger one fails with file_size_limit.
 """
 
+import io
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -57,8 +75,13 @@ class Item:
     name: str
     pic: str | None = None
     usage: str = "display"
-    occurs: int = 1
+    occurs: int = 1  # the most occurrences, for OCCURS m TO n
     children: list["Item"] = field(default_factory=list)
+    occurs_min: int = 1
+    depending_on: str | None = None  # the counter's name, upper case
+    redefines: str | None = None
+    views: list["Item"] = field(default_factory=list)  # the items that REDEFINE this one
+    counter: bool = False  # the field an OCCURS DEPENDING ON table is counted by
     # From the picture: kind "x" or "9", digits, decimals, signed, byte size
     kind: str = ""
     digits: int = 0
@@ -67,9 +90,7 @@ class Item:
     size: int = 0
 
 
-_REFUSED = (("REDEFINES", "copybook_redefines_not_supported"),
-            ("DEPENDING", "copybook_occurs_depending_not_supported"),
-            ("SEPARATE", "copybook_sign_separate_not_supported"),
+_REFUSED = (("SEPARATE", "copybook_sign_separate_not_supported"),
             ("LEADING", "copybook_sign_separate_not_supported"),
             ("COMP-1", "copybook_float_not_supported"),
             ("COMP-2", "copybook_float_not_supported"),
@@ -165,9 +186,24 @@ def parse_copybook(text: str) -> Item:
                 if not words[index + 1].isdigit():
                     raise CopybookError("copybook_invalid")
                 item.occurs = int(words[index + 1])
+                if index + 3 < len(words) and upper[index + 2] == "TO":
+                    if not words[index + 3].isdigit():
+                        raise CopybookError("copybook_invalid")
+                    item.occurs_min, item.occurs = item.occurs, int(words[index + 3])
+            elif word == "DEPENDING":
+                at = index + 2 if index + 1 < len(words) and upper[index + 1] == "ON" else index + 1
+                if at >= len(words):
+                    raise CopybookError("copybook_occurs_depending_invalid")
+                item.depending_on = upper[at]
+            elif word == "REDEFINES" and index + 1 < len(words):
+                item.redefines = upper[index + 1]
+        if (item.depending_on is not None) != ("TO" in upper):
+            raise CopybookError("copybook_occurs_depending_invalid")  # m TO n with a counter
         if level == 1:
             if root is not None:
                 raise CopybookError("copybook_one_record_only")
+            if item.redefines or item.depending_on:
+                raise CopybookError("copybook_invalid")
             root, stack = item, [item]
             continue
         if root is None or not 2 <= level <= 49:
@@ -176,11 +212,20 @@ def parse_copybook(text: str) -> Item:
             stack.pop()
         if not stack:
             raise CopybookError("copybook_invalid")
-        stack[-1].children.append(item)
+        siblings = stack[-1].children
+        if item.redefines:
+            # It must follow the item it redefines (or another redefinition of it).
+            if not siblings or siblings[-1].name.upper() != item.redefines \
+                    or siblings[-1].level != level:
+                raise CopybookError("copybook_redefines_invalid")
+            siblings[-1].views.append(item)
+        else:
+            siblings.append(item)
         stack.append(item)
     if root is None or not root.children:
         raise CopybookError("copybook_invalid")  # an 01 with no fields decodes to nothing
     _resolve(root)
+    _check_depending(root)
     if not 0 < record_length(root) <= MAX_RECORD_BYTES:
         raise CopybookError("copybook_record_length_invalid")
     return root
@@ -196,6 +241,53 @@ def _resolve(item: Item) -> None:
         _picture(item)
     else:
         raise CopybookError("copybook_invalid")
+    for view in item.views:
+        _resolve(view)
+        if item.occurs != 1 or view.occurs != 1 or _has_depending(view) or _has_depending(item) \
+                or record_length(view) > record_length(item):
+            raise CopybookError("copybook_redefines_invalid")
+
+
+def _has_depending(item: Item) -> bool:
+    return item.depending_on is not None or any(
+        _has_depending(child) for child in [*item.children, *item.views])
+
+
+def _check_depending(root: Item) -> None:
+    """At most one OCCURS DEPENDING ON table: the record's last item, outside any OCCURS,
+    counted by an earlier whole-number field outside any OCCURS or REDEFINES."""
+    if not _has_depending(root):
+        return
+    if _count_depending(root) != 1:
+        raise CopybookError("copybook_occurs_depending_invalid")
+    item = root
+    while not item.children[-1].depending_on:  # down the last items to the table
+        item = item.children[-1]
+        if not item.children or item.occurs != 1 or item.views:
+            raise CopybookError("copybook_occurs_depending_invalid")  # not the last item
+    table = item.children[-1]
+    counters: dict[str, list[Item]] = {}
+    _counters(root, counters)
+    found = counters.get(table.depending_on, [])
+    if len(found) != 1 or found[0].kind != "9" or found[0].decimals \
+            or not 0 <= table.occurs_min <= table.occurs or table.occurs < 1:
+        raise CopybookError("copybook_occurs_depending_invalid")
+    found[0].counter = True
+
+
+def _counters(item: Item, found: dict[str, list[Item]]) -> None:
+    if item.occurs != 1 or item.views or item.depending_on:
+        return
+    if item.children:
+        for child in item.children:
+            _counters(child, found)
+    elif item.name.upper() != "FILLER":
+        found.setdefault(item.name.upper(), []).append(item)
+
+
+def _count_depending(item: Item) -> int:
+    return (item.depending_on is not None) + sum(
+        _count_depending(child) for child in [*item.children, *item.views])
 
 
 def record_length(item: Item) -> int:
@@ -264,68 +356,156 @@ class Layout:
 
     @property
     def record_length(self) -> int:
+        """The record's length; with OCCURS DEPENDING ON, its longest."""
         return record_length(self.root)
 
-    def _walk(self, item: Item, record: bytes, offset: int, path: str, builder: _Builder,
-              counts: dict) -> int:
-        for _ in range(item.occurs):
-            here = f"{path}/{item.name}" if path else item.name
-            if item.occurs > 1:
-                here += "/*"
-            if item.children:
-                for child in item.children:
-                    offset = self._walk(child, record, offset, here, builder, counts)
-                continue
-            raw = record[offset:offset + item.size]
-            offset += item.size
-            if item.name.upper() == "FILLER":
-                continue
-            try:
-                value = decode_field(item, raw, self.encoding)
-            except _Undecodable:
+    @property
+    def variable(self) -> bool:
+        return _has_depending(self.root)
+
+    def _walk(self, item: Item, record: bytes, offset: int, path: str, out: list,
+              counts: dict, counters: dict) -> int:
+        if item.views:  # REDEFINES: every layout of these bytes that decodes is scanned
+            decoded = False
+            for view in (item, *item.views):
+                lines, local = [], {"undecodable": 0}
+                self._occurrence(view, record, offset, path, False, lines, local, counters)
+                if not local["undecodable"]:
+                    out.extend(lines)
+                    decoded = True
+            if not decoded:
                 counts["undecodable"] += 1
-                continue
-            if value:
-                builder.add(item.name, value, here, True)  # the pipeline adds "cobol/"
+            return offset + record_length(item)
+        occurs = item.occurs
+        if item.depending_on:
+            occurs = counters.get(item.depending_on)
+            if occurs is None:  # the counter did not decode: counted already
+                return len(record)
+            if not item.occurs_min <= occurs <= item.occurs:
+                from ..schema import ScanError
+
+                raise ScanError("occurs_depending_out_of_range")
+        repeated = item.occurs > 1 or item.depending_on is not None
+        for _ in range(occurs):
+            offset = self._occurrence(item, record, offset, path, repeated, out, counts, counters)
+        return offset
+
+    def _occurrence(self, item: Item, record: bytes, offset: int, path: str, repeated: bool,
+                    out: list, counts: dict, counters: dict) -> int:
+        here = f"{path}/{item.name}" if path else item.name
+        if repeated:
+            here += "/*"
+        if item.children:
+            for child in item.children:
+                offset = self._walk(child, record, offset, here, out, counts, counters)
+            return offset
+        if offset + item.size > len(record):
+            from ..schema import ScanError
+
+            raise ScanError("record_length_mismatch")  # shorter than its counter makes it
+        raw = record[offset:offset + item.size]
+        offset += item.size
+        if item.name.upper() == "FILLER":
+            return offset
+        try:
+            value = decode_field(item, raw, self.encoding)
+        except _Undecodable:
+            counts["undecodable"] += 1
+            return offset
+        if item.counter:
+            counters[item.name.upper()] = int(value)
+        if value:
+            out.append((item.name, value, here))
         return offset
 
     def documents(self, data: bytes):
+        """The documents of a file held in memory, up to the extraction size limit."""
         from ..schema import ScanError
         from .core import MAX_BYTES
 
         if len(data) > MAX_BYTES:  # the reader stops one byte past the limit
             raise ScanError("file_size_limit")
-        records = self._records(data)
-        counts = {"undecodable": 0}
-        specs = []
-        for number, record in enumerate(records):
-            builder = _Builder()
-            offset = 0  # the 01 item names the record; paths start below it
-            for child in self.root.children:
-                offset = self._walk(child, record, offset, "", builder, counts)
-            spec = builder.spec(f"cobol/record/{number + 1}", "cobol")
-            if spec:
-                specs.append(spec)
-        if counts["undecodable"]:
-            # Never a quiet gap: a wrong code page or layout looks exactly like this.
-            raise ScanError("copybook_fields_undecodable")
-        return list(_batched(specs, "cobol", []))
+        # Every record is cut out before any is decoded: a bad descriptor is reported as one.
+        return list(_batched(self._specs(self._records(data)), "cobol", []))
 
-    def _records(self, data: bytes) -> list[bytes]:
+    def stream(self, handle):
+        """The documents of a file read from a binary file object; closes the handle. Up to
+        MAX_BYTES this is documents() on the whole file (unchanged output); a larger file,
+        up to STREAM_MAX_BYTES, is read record by record in batches, so a bad descriptor
+        late in it may be reported after an undecodable field before it."""
+        from ..schema import ScanError
+        from .core import MAX_BYTES, STREAM_MAX_BYTES
+
+        with handle:
+            handle.seek(0, io.SEEK_END)
+            size = handle.tell()
+            handle.seek(0)
+            if size > STREAM_MAX_BYTES:
+                raise ScanError("file_size_limit")
+            if size <= MAX_BYTES:
+                yield from self.documents(handle.read())
+                return
+            yield from _batched(self._specs(self._iter_records(handle)), "cobol", [])
+
+    def _specs(self, records):
         from ..schema import ScanError
 
-        size = self.record_length
-        if self.record_format == "fixed":
-            if not data or len(data) % size:
+        for number, record in enumerate(records):
+            counts, counters, lines = {"undecodable": 0}, {}, []
+            offset = 0  # the 01 item names the record; paths start below it
+            for child in self.root.children:
+                offset = self._walk(child, record, offset, "", lines, counts, counters)
+            if counts["undecodable"]:
+                # Never a quiet gap: a wrong code page or layout looks exactly like this.
+                raise ScanError("copybook_fields_undecodable")
+            if offset != len(record):
                 raise ScanError("record_length_mismatch")
-            return [data[n:n + size] for n in range(0, len(data), size)]
-        if self.record_format == "rdw":
-            records = _described(data)
+            builder = _Builder()
+            for name, value, here in lines:
+                builder.add(name, value, here, True)  # the pipeline adds "cobol/"
+            spec = builder.spec(f"cobol/record/{number + 1}", "cobol")
+            if spec:
+                yield spec
+
+    def _records(self, data: bytes) -> list[bytes]:
+        return list(self._iter_records(io.BytesIO(data)))
+
+    def _iter_records(self, handle):
+        from ..schema import ScanError
+
+        size, any_record = self.record_length, False
+        if self.record_format == "fixed":
+            while chunk := handle.read(size):
+                if len(chunk) != size:
+                    raise ScanError("record_length_mismatch")
+                any_record = True
+                yield chunk
         else:
-            records = [record for block in _described(data) for record in _described(block)]
-        if not records or any(len(record) != size for record in records):
-            raise ScanError("record_length_mismatch")
-        return records
+            pieces = _read_described(handle)
+            if self.record_format == "bdw":
+                pieces = (record for block in pieces for record in _described(block))
+            for record in pieces:
+                # A variable layout (OCCURS DEPENDING ON) is checked against its counter.
+                if len(record) > size if self.variable else len(record) != size:
+                    raise ScanError("record_length_mismatch")
+                any_record = True
+                yield record
+        if not any_record:
+            raise ScanError("record_length_mismatch")  # an empty file is not a scanned file
+
+
+def _read_described(handle):
+    """The pieces of a file read from `handle`, each prefixed by a descriptor word."""
+    from ..schema import ScanError
+
+    while word := handle.read(4):
+        length = int.from_bytes(word[:2], "big") if len(word) == 4 else 0
+        if length < 4 or word[2:] != b"\0\0" or length & 0x8000:
+            raise ScanError("record_descriptor_invalid")
+        piece = handle.read(length - 4)
+        if len(piece) != length - 4:
+            raise ScanError("record_descriptor_invalid")  # runs past the end
+        yield piece
 
 
 def _described(data: bytes) -> list[bytes]:
@@ -359,6 +539,9 @@ def load_layout(copybook_path: str, encoding: str = "cp037",
     root = parse_copybook(text)
     if root.occurs != 1:
         raise CopybookError("copybook_invalid")
+    if record_format == "fixed" and _has_depending(root):
+        # A fixed file stores every occurrence; the ones past the counter would go unscanned.
+        raise CopybookError("copybook_occurs_depending_needs_variable_records")
     import hashlib
 
     # A fixed layout keeps the fingerprint it had before formats existed (no rescan).
