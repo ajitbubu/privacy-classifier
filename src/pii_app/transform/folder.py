@@ -26,24 +26,29 @@ Rules:
 import os
 from collections import Counter
 from pathlib import Path
+from typing import Any
 
 from ..audit.keys import load_pseudonym_key
 from ..connectors.base import AssetReadError, SourceError
 from ..connectors.fs import FsConnector
 from ..extract.core import extract_documents
 from ..pipeline import Pipeline
+from ..policy.engine import Policy
 from ..schema import ScanError
+from ..settings import Settings
 from ..store.store import canonical_position
 from .redact import (
     BOXED,
-    IMAGE_FORMATS,
     KEYED_STYLES,
     VAULT_STYLES,
     WRITERS,
     Masked,
     RedactionError,
+    Span,
     merge_spans,
 )
+from .redact_image import IMAGE_FORMATS
+from .vault import Vault
 
 ACTOR = "cli:redact"  # the vault audit's actor for tokens made here
 
@@ -76,7 +81,8 @@ def _check_target(source: Path, target: Path) -> Path:
     return resolved
 
 
-def _with_tokens(spans: list, data: bytes, extension: str, vault) -> list:
+def _with_tokens(spans: list[Span], data: bytes, extension: str,
+                 vault: Vault | None) -> list[Span]:
     """Each tokenize span's vault token, from the source text at its position (gap T26c)."""
     from .preview import _Mapped, source_texts
     from .vault import VaultError
@@ -92,7 +98,7 @@ def _with_tokens(spans: list, data: bytes, extension: str, vault) -> list:
         for span in spans:
             if span.style in VAULT_STYLES:
                 value = values.value(span.locus, span.start, span.end)
-                if value is None:
+                if value is None or vault is None:
                     raise RedactionError("vault_value_unavailable")
                 span = span._replace(token=vault.tokenize(span.entity, value, ACTOR))
             out.append(span)
@@ -108,14 +114,17 @@ def _write(path: Path, data: bytes) -> None:
         out.write(data)
 
 
-def redact_file(data: bytes, filename: str, pipeline: Pipeline, settings, policy,
-                jurisdiction: str | None, key: bytes, vault) -> tuple[bytes, Counter, int]:
+def redact_file(data: bytes, filename: str, pipeline: Pipeline, settings: Settings,
+                policy: Policy, jurisdiction: str | None, key: bytes,
+                vault: Vault | None) -> tuple[bytes, Counter[str], int]:
     """(redacted bytes, entities transformed, findings the policy allowed) for one file, or
     a ScanError / RedactionError code. The output has been re-scanned."""
     extension = Path(filename).suffix.lower()
     ocr = {"ocr": settings.ocr, "force_pdf_ocr": settings.force_pdf_ocr,
            "ocr_lang": settings.ocr_lang, "ocr_engine": pipeline.ocr_engine}
-    items, entities, allowed = [], Counter(), 0
+    items: list[dict[str, Any]] = []
+    entities: Counter[str] = Counter()
+    allowed = 0
     for document in extract_documents(data, filename, **ocr):
         for finding in pipeline.scan_document_split(document):
             action = policy.resolve(finding.entity, "file", jurisdiction)
@@ -142,9 +151,10 @@ def redact_file(data: bytes, filename: str, pipeline: Pipeline, settings, policy
     return redacted.data, entities, allowed
 
 
-def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings, policy,
-                  jurisdiction: str | None = None, include: list[str] | None = None,
-                  exclude: list[str] | None = None) -> dict:
+def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings: Settings,
+                  policy: Policy, jurisdiction: str | None = None,
+                  include: list[str] | None = None,
+                  exclude: list[str] | None = None) -> dict[str, Any]:
     """Write a redacted copy of every selected file; returns counts only."""
     reachable = policy.reachable("file", jurisdiction)
     key = load_pseudonym_key(settings.pseudonym_key_file)
@@ -159,13 +169,14 @@ def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings, poli
             raise FolderRedactionError("vault_not_configured")
     root = _check_target(source, target)
     connector = FsConnector(str(source), include=include, exclude=exclude)
-    summary = {"files_written": 0, "files_refused": Counter(), "files_without_writer": 0,
-               "files_boxed": 0, "findings_transformed": Counter(), "findings_allowed": 0}
+    counts: Counter[str] = Counter()  # files_written, files_without_writer, ...
+    refused: Counter[str] = Counter()
+    transformed: Counter[str] = Counter()
     try:
         for ref in connector.list_assets():
             extension = Path(ref.filename).suffix.lower()
             if extension not in WRITERS:
-                summary["files_without_writer"] += 1
+                counts["files_without_writer"] += 1
                 continue
             try:
                 data, entities, allowed = redact_file(connector.read(ref), ref.filename,
@@ -173,24 +184,24 @@ def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings, poli
                                                       key or b"", vault)
                 _write(root / ref.locator, data)
             except (ScanError, RedactionError, AssetReadError, FolderRedactionError) as exc:
-                summary["files_refused"][exc.code] += 1
+                refused[exc.code] += 1
                 continue
             except OSError:
-                summary["files_refused"]["target_write_failed"] += 1
+                refused["target_write_failed"] += 1
                 continue
             except Exception:  # never a message: it can hold values
-                summary["files_refused"]["redaction_failed"] += 1
+                refused["redaction_failed"] += 1
                 continue
-            summary["files_written"] += 1
-            summary["files_boxed"] += extension in BOXED and bool(entities)
-            summary["findings_transformed"].update(entities)
-            summary["findings_allowed"] += allowed
+            counts["files_written"] += 1
+            counts["files_boxed"] += extension in BOXED and bool(entities)
+            transformed.update(entities)
+            counts["findings_allowed"] += allowed
     except SourceError as exc:
         raise FolderRedactionError(exc.code) from None
     finally:
         if vault is not None:
             vault.close()
-    summary["files_skipped"] = dict(connector.stats)
-    summary["files_refused"] = dict(summary["files_refused"])
-    summary["findings_transformed"] = dict(summary["findings_transformed"])
-    return summary
+    return {**{name: counts[name] for name in ("files_written", "files_without_writer",
+                                                "files_boxed", "findings_allowed")},
+            "files_refused": dict(refused), "findings_transformed": dict(transformed),
+            "files_skipped": dict(connector.stats)}

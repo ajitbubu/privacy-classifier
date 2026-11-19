@@ -38,7 +38,7 @@ redaction (gap T45). Upload scans keep their Redaction Style page and saved poli
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -77,7 +77,7 @@ class Match(_Strict):
     jurisdiction: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,31}$")
 
     @model_validator(mode="after")
-    def _known(self):
+    def _known(self) -> "Match":
         if self.label is not None and not is_data_type(self.label):
             raise ValueError("unknown data type")
         if self.category is not None and self.category not in _categories():
@@ -92,13 +92,13 @@ class Match(_Strict):
 class Rule(_Strict):
     match: Match = Field(default_factory=Match)
     action: Literal[ACTIONS]  # type: ignore[valid-type]
-    params: dict = Field(default_factory=dict)
+    params: dict[str, Any] = Field(default_factory=dict)
 
 
 class PolicyFile(_Strict):
     version: Literal[1]
     default_action: Literal[ACTIONS] = "redact"  # type: ignore[valid-type]
-    default_params: dict = Field(default_factory=dict)
+    default_params: dict[str, Any] = Field(default_factory=dict)
     rules: list[Rule] = Field(default_factory=list, max_length=500)
 
 
@@ -113,10 +113,10 @@ class Action:
 
     action: str
     style: str | None
-    options: dict
+    options: dict[str, Any]
 
 
-def _action(action: str, params: dict, where: str) -> Action:
+def _action(action: str, params: dict[str, Any], where: str) -> Action:
     """The style and options for an action, or PolicyError naming `where`."""
     unknown = set(params) - _PARAMS.get(action, set())
     if unknown:
@@ -126,7 +126,7 @@ def _action(action: str, params: dict, where: str) -> Action:
     if action == "allow":
         return Action(action, None, {})
     if action == "redact":
-        options = {}
+        options: dict[str, Any] = {}
         if "brackets" in params:
             options["label_brackets"] = params["brackets"]
         if "case" in params:

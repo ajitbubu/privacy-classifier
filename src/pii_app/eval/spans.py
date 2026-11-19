@@ -32,6 +32,7 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from ..pipeline import Pipeline
 from ..policy.catalog import is_data_type
@@ -57,7 +58,7 @@ def _cls(entity: str) -> str:
 # --- the gold file --------------------------------------------------------------------------
 
 
-def build_span_gold() -> list[dict]:
+def build_span_gold() -> list[dict[str, Any]]:
     """The gold documents, from the corpora and their gold values (deterministic)."""
     documents = []
     for corpus in _CORPORA:
@@ -66,7 +67,7 @@ def build_span_gold() -> list[dict]:
             if not name.endswith(".txt"):
                 continue  # a CSV is a table, not one text: scanned as one it would differ
             text = (corpus / "corpus" / name).read_text(encoding="utf-8")
-            spans = set()
+            spans: set[tuple[int, int, str]] = set()
             for label, value in gold[name]:
                 hits = [(m.start(), m.end()) for m in
                         re.finditer(rf"(?<!\w){re.escape(value)}(?!\w)", text)]
@@ -89,7 +90,7 @@ def write_span_gold(path: Path = GOLD_SPANS) -> int:
     return len(documents)
 
 
-def load_gold(path: str | Path) -> list[dict]:
+def load_gold(path: str | Path) -> list[dict[str, Any]]:
     """The documents of a gold JSONL file, checked; GoldError names the line at fault."""
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
@@ -129,7 +130,7 @@ def load_gold(path: str | Path) -> list[dict]:
 # --- scoring ----------------------------------------------------------------------------------
 
 
-def _predicted(pipeline: Pipeline, document: dict) -> set[tuple[int, int, str]]:
+def _predicted(pipeline: Pipeline, document: dict[str, Any]) -> set[tuple[int, int, str]]:
     text = document["text"]
     scanned = Document(segments=[Segment(id="s1", text=text, method="gold",
                                          anchor=Anchor(path="text"))])
@@ -147,11 +148,11 @@ def _predicted(pipeline: Pipeline, document: dict) -> set[tuple[int, int, str]]:
     return out
 
 
-def _counts() -> dict:
+def _counts() -> dict[str, Any]:
     return {"gold": 0, "predicted": 0, "exact_tp": 0, "partial_pred": 0, "partial_gold": 0}
 
 
-def _add(counts: dict, gold: set, predicted: set) -> None:
+def _add(counts: dict[str, Any], gold: set[tuple[int, int, str]], predicted: set[tuple[int, int, str]]) -> None:
     counts["gold"] += len(gold)
     counts["predicted"] += len(predicted)
     counts["exact_tp"] += len(gold & predicted)
@@ -169,7 +170,7 @@ def _f1(precision: float, recall: float) -> float:
     return round(2 * precision * recall / (precision + recall), 4) if precision + recall else 0.0
 
 
-def _metrics(c: dict) -> dict:
+def _metrics(c: dict[str, Any]) -> dict[str, Any]:
     exact_p, exact_r = _ratio(c["exact_tp"], c["predicted"]), _ratio(c["exact_tp"], c["gold"])
     part_p, part_r = _ratio(c["partial_pred"], c["predicted"]), _ratio(c["partial_gold"], c["gold"])
     return {"gold_spans": c["gold"], "predicted_spans": c["predicted"],
@@ -180,10 +181,10 @@ def _metrics(c: dict) -> dict:
             "partial": {"precision": part_p, "recall": part_r, "f1": _f1(part_p, part_r)}}
 
 
-def score(pipeline: Pipeline, documents: list[dict]) -> dict:
+def score(pipeline: Pipeline, documents: list[dict[str, Any]]) -> dict[str, Any]:
     overall = _counts()
-    by_label: dict[str, dict] = defaultdict(_counts)
-    by_source: dict[str, dict] = defaultdict(_counts)
+    by_label: dict[str, dict[str, Any]] = defaultdict(_counts)
+    by_source: dict[str, dict[str, Any]] = defaultdict(_counts)
     for document in documents:
         gold = {(s["start"], s["end"], _cls(s["label"])) for s in document["spans"]}
         predicted = _predicted(pipeline, document)
@@ -200,8 +201,8 @@ def score(pipeline: Pipeline, documents: list[dict]) -> dict:
             "by_source_type": {k: _metrics(v) for k, v in sorted(by_source.items())}}
 
 
-def markdown(report: dict) -> str:
-    def rows(title: str, table: dict) -> list[str]:
+def markdown(report: dict[str, Any]) -> str:
+    def rows(title: str, table: dict[str, Any]) -> list[str]:
         out = [f"\n## {title}\n", "| | gold | predicted | exact P | exact R | exact F1 "
                "| partial P | partial R | partial F1 |", "|---|---|---|---|---|---|---|---|---|"]
         for name, m in table.items():

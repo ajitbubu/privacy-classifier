@@ -16,6 +16,8 @@ only settle review-band findings of the same type in the same column.
 """
 
 from collections import defaultdict
+from collections.abc import Callable
+from typing import Any
 
 from ..schema import StoredFinding
 
@@ -29,8 +31,8 @@ def column_of(item: StoredFinding) -> str | None:
     return column if head == "sql" and column else None
 
 
-def classify_columns(findings: list[StoredFinding], profile: dict[str, dict],
-                     settled) -> dict[str, list[str]]:
+def classify_columns(findings: list[StoredFinding], profile: dict[str, dict[str, Any]],
+                     settled: Callable[[str], bool]) -> dict[str, list[str]]:
     """Column -> data types, sorted. profile: column -> {"type", "non_null", "name_entities"};
     settled: whether a finding's validation code counts as settled."""
     rows: dict[tuple[str, str], set[str]] = defaultdict(set)  # (column, entity) -> segments
