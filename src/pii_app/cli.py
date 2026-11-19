@@ -18,7 +18,7 @@ from .settings import load_settings
 
 COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
             "transform", "train-verifier", "export-reviews", "detokenize", "vault", "policy",
-            "redact"}
+            "redact", "eval"}
 
 
 def main():
@@ -162,6 +162,11 @@ def ops_main(argv: list[str]) -> None:
     redact.add_argument("--jurisdiction")
     redact.add_argument("--include", action="append", help="pattern; repeatable (default: all)")
     redact.add_argument("--exclude", action="append", default=[], help="pattern; repeatable")
+    # gap T47: span-level scores against gold JSONL (engine plan §6.3).
+    evaluate = sub.add_parser("eval", help="span-level precision, recall and F1 against gold JSONL")
+    evaluate.add_argument("--gold", type=Path,
+                          help="gold JSONL (default: data/gold/spans/gold.jsonl in a checkout)")
+    evaluate.add_argument("--format", choices=("json", "markdown"), default="json")
     # gap T27a
     transform = sub.add_parser(
         "transform", help="write a transformed copy of a SQL source's tables to its target")
@@ -213,6 +218,18 @@ def ops_main(argv: list[str]) -> None:
 
         if args.command == "export-reviews":
             sys.exit(_export_reviews(args, store_url, parser))
+
+        if args.command == "eval":
+            from .eval.spans import GOLD_SPANS, GoldError, load_gold, markdown, score
+
+            try:
+                documents = load_gold(args.gold or GOLD_SPANS)
+            except GoldError as exc:
+                parser.exit(2, f"Gold error: {exc}\n")
+            report = score(_pipeline(), documents)
+            print(markdown(report) if args.format == "markdown"
+                  else json.dumps(report, indent=1, sort_keys=True))
+            return
 
         if args.command == "redact":
             sys.exit(_redact_folder(args, parser))

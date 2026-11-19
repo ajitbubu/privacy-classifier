@@ -24,8 +24,8 @@
 > | R-POL-6: redact to a target directory | T45 | Built: `privacy-scan redact --source --target`, by the policy file; no `--in-place` (the source is never written) |
 > | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run |
 > | R-OUT-1, R-OUT-3: findings JSONL and summary | T48 | Partly: CSV and HTML reports |
-> | R-API-1: CLI commands | T45, T47 | Partly: `redact` built; `eval` open |
-> | R-EVL-1: evaluation against gold data | T21, T47 | Partly: value-level, JSON gold, per document family |
+> | R-API-1: CLI commands | T45, T47 | Built: `privacy-scan redact` and `privacy-scan eval` (the plan's `pii scan` is `privacy-scan run --job` and the upload API) |
+> | R-EVL-1: evaluation against gold data | T21, T47 | Built: `privacy-scan eval`, span-level exact and partial P/R/F1 per label and source type, gold JSONL (§6.3) with this product's data type ids; data/gold/spans/gold.jsonl from the corpora. The gates stay value-level (evaluate.py) |
 > | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records label names only (T51b) |
 > | R-NFR-1: GPU when available | T51e | Open: `PII_DEVICE` defaults to CPU |
 > | R-NFR-2: no network at inference | T40 | Built: tests with sockets blocked, rules and the model |

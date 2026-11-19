@@ -220,6 +220,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Gates (config/eval_gates.yaml; exits 1 when one fails): python -m pii_app.eval.evaluate --gates
   (rules) | --provider --gates (rules + model, same env)
   (--write records data/gold/model/results/<provider>.json)
+- Span-level scores (gold JSONL, engine spec §6.3): privacy-scan eval [--gold FILE] [--format markdown]
+  (data/gold/spans/gold.jsonl; rebuild with python -m pii_app.eval.spans --build)
 
 ## Model policy
 - One model: GLiNER2 PII, fastino/gliner2-privacy-filter-PII-multi (Apache 2.0, self-hosted),
