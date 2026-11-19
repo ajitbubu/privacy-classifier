@@ -1,0 +1,364 @@
+"""The tokenize vault (gap T26c; engine plan R-POL-4; docs/designs/tokenize-vault.md): one
+random token per value, the value encrypted under the vault's own key, detokenize only with
+its own permission and always audited, expiry and erasure, and the writer child never given
+the vault or its key. Invented values only."""
+
+import hashlib
+import json
+import logging
+import sys
+
+import pytest
+import sqlalchemy as sa
+from fastapi.testclient import TestClient
+from test_redaction_service import approve, scanned
+from test_upload_api import KEY as API_KEY
+from test_upload_api import run_worker, upload
+from test_worker import env  # noqa: F401  (fixture)
+
+import pii_app.api.routes as api
+from pii_app.audit.keys import KeyConfigError, VaultKey, load_api_permissions, load_vault_key
+from pii_app.pipeline import Pipeline
+from pii_app.store import store as store_mod
+from pii_app.transform import vault as vault_mod
+from pii_app.transform.redact import (
+    MASK_SHAPES,
+    Redacted,
+    RedactionError,
+    Span,
+    mask,
+    redact_txt,
+)
+from pii_app.transform.redaction_service import RedactionService
+from pii_app.transform.vault import TOKEN_PREFIX, Vault, VaultError
+
+EMAIL = "asha.rao@example.org"
+VKEY = bytes(range(32))
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1_800_000_000.0
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def vault(tmp_path):
+    clock = Clock()
+    made = Vault(f"sqlite:///{tmp_path / 'vault.db'}", VKEY, 30, clock=clock)
+    made.clock = clock
+    yield made
+    made.close()
+
+
+# gap T26c
+def test_one_random_token_per_value_and_nothing_readable_in_the_database(vault, tmp_path):
+    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    assert token.startswith(TOKEN_PREFIX) and len(token) == len(TOKEN_PREFIX) + 26
+    assert vault.tokenize("EMAIL", "Asha.Rao@Example.ORG", "scan:2") == token  # normalized
+    assert vault.tokenize("EMAIL", "sam.lee@example.net", "scan:1") != token
+    assert vault.tokenize("PERSON", EMAIL, "scan:1") != token  # the data type is part of it
+    raw = (tmp_path / "vault.db").read_bytes()
+    assert b"asha" not in raw.lower() and b"rao" not in raw.lower()
+    # Another vault key: another lookup, so the same value gets a new token, and the
+    # first one cannot be read.
+    other = Vault(f"sqlite:///{tmp_path / 'vault.db'}", bytes(range(1, 33)), 30)
+    assert other.tokenize("EMAIL", EMAIL, "scan:3") != token
+    with pytest.raises(VaultError, match="token_unreadable"):
+        other.detokenize(token, "alex", "support case 12")
+    other.close()
+
+
+# gap T26c
+def test_detokenize_is_audited_before_it_answers_whatever_the_result(vault):
+    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    assert vault.detokenize(token, "alex", "support case 12") == EMAIL
+    for bad, code in (("tok_NOPE", "token_not_found"), ("not-a-token", "token_not_found")):
+        with pytest.raises(VaultError, match=code):
+            vault.detokenize(bad, "alex", "checking")
+    with pytest.raises(VaultError, match="reason_required"):
+        vault.detokenize(token, "alex", "  ")
+    with vault.engine.connect() as conn:
+        rows = conn.execute(sa.select(vault_mod.audit).order_by(vault_mod.audit.c.id)).all()
+    assert [(r.actor, r.action, r.result, r.reason) for r in rows] == [
+        ("alex", "detokenize", "ok", "support case 12"),
+        ("alex", "detokenize", "token_not_found", "checking"),
+        ("alex", "detokenize", "token_not_found", "checking")]
+    assert rows[0].token == token and rows[0].entity == "EMAIL"
+    assert EMAIL not in json.dumps([dict(r._mapping) for r in rows])  # no value in the audit
+
+
+# gap T26c
+def test_detokenize_is_rate_limited_per_caller(vault):
+    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    for _ in range(vault_mod.RATE_LIMIT):
+        vault.detokenize(token, "alex", "batch")
+    with pytest.raises(VaultError, match="rate_limited"):
+        vault.detokenize(token, "alex", "batch")
+    assert vault.detokenize(token, "sam", "another person") == EMAIL
+    vault.clock.now += vault_mod.RATE_WINDOW_S + 1
+    assert vault.detokenize(token, "alex", "later") == EMAIL
+
+
+# gap T26c
+def test_rows_expire_after_their_last_use_and_erasure_removes_a_value(vault):
+    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    vault.clock.now += 20 * 86_400
+    assert vault.tokenize("EMAIL", EMAIL, "scan:2") == token  # used again: renewed
+    vault.clock.now += 20 * 86_400
+    assert vault.sweep() == 0 and vault.detokenize(token, "alex", "still there") == EMAIL
+    vault.clock.now += 11 * 86_400
+    with pytest.raises(VaultError, match="token_not_found"):  # expired, not yet swept
+        vault.detokenize(token, "alex", "gone")
+    assert vault.sweep() == 1
+
+    kept = vault.tokenize("EMAIL", EMAIL, "scan:3")
+    assert vault.erase("EMAIL", "ASHA.RAO@example.org", "dpo", "erasure request 7") == 1
+    with pytest.raises(VaultError, match="token_not_found"):
+        vault.detokenize(kept, "alex", "after erasure")
+    assert vault.erase("EMAIL", EMAIL, "dpo", "again") == 0
+
+
+# gap T26c: nothing about a value or a token is logged, and the objects never print keys.
+def test_nothing_is_logged_or_printed(vault, caplog):
+    caplog.set_level(logging.DEBUG)
+    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    vault.detokenize(token, "alex", "case")
+    assert EMAIL not in caplog.text and token not in caplog.text
+    assert repr(vault) == "Vault(<hidden>)" and repr(VaultKey(VKEY)) == "VaultKey(<hidden>)"
+
+
+# gap T26c
+def test_settings_and_keys_are_all_or_nothing(tmp_path, monkeypatch):
+    from pii_app.settings import load_settings
+
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    for name in ("PII_VAULT_KEY_FILE", "PII_VAULT_URL", "PII_VAULT_RETENTION_DAYS"):
+        monkeypatch.delenv(name, raising=False)
+    assert load_settings().vault_url is None
+    monkeypatch.setenv("PII_VAULT_URL", "sqlite:///x.db")
+    with pytest.raises(ValueError, match="together"):
+        load_settings()
+    monkeypatch.setenv("PII_VAULT_KEY_FILE", "k")
+    monkeypatch.setenv("PII_VAULT_RETENTION_DAYS", "0")
+    with pytest.raises(ValueError, match="at least 1"):
+        load_settings()
+    monkeypatch.setenv("PII_VAULT_RETENTION_DAYS", "30")
+    assert load_settings().vault_retention_days == 30
+
+    key = tmp_path / "vault.key"
+    key.write_bytes(VKEY)
+    key.chmod(0o600)
+    assert load_vault_key(str(key)) == VKEY
+    key.chmod(0o644)
+    with pytest.raises(KeyConfigError, match="vault_key_insecure"):
+        load_vault_key(str(key))
+
+
+# gap T26c: the permission is per person, never implied by a role.
+def test_the_detokenize_permission_in_the_key_file(tmp_path):
+    path = tmp_path / "keys.json"
+
+    def entry(actor, role, **extra):
+        return {hashlib.sha256(f"{actor}-key".encode()).hexdigest(): {"actor": actor, "role": role, **extra}}
+
+    path.write_text(json.dumps({**entry("alex", "admin"),
+                                **entry("dpo", "viewer", permissions=["detokenize"])}))
+    assert load_api_permissions(str(path)) == {"dpo": frozenset({"detokenize"})}
+    for bad in ({**entry("dpo", "viewer", permissions=["everything"])},
+                {**entry("dpo", "viewer", permissions="detokenize")}):
+        path.write_text(json.dumps(bad))
+        with pytest.raises(KeyConfigError):
+            load_api_permissions(str(path))
+
+
+# gap T26c: the writer writes the token it is given; without one it refuses.
+def test_the_writer_writes_tokens_and_the_shape_check_holds():
+    data = f"Contact: {EMAIL}\n".encode()
+    start = data.decode().index(EMAIL)
+    span = Span("text", start, start + len(EMAIL), "EMAIL", "tokenize")
+    with pytest.raises(RedactionError, match="vault_token_missing"):
+        redact_txt(data, [span])
+    token = TOKEN_PREFIX + "A" * 26
+    out = redact_txt(data, [span._replace(token=token)])
+    assert out.data.decode() == f"Contact: [EMAIL ADDRESS {token}]\n"
+    assert MASK_SHAPES["tokenize"](f"[EMAIL ADDRESS {token}]")
+    assert not MASK_SHAPES["tokenize"](EMAIL)
+    assert mask(EMAIL, "EMAIL", "tokenize", token=token) == f"[EMAIL ADDRESS {token}]"
+    # A writer that claims a token where it left the value is still caught.
+    from test_redact import verify_rescan
+
+    fake = Redacted(data=data, masked=1, placed=[("text", start, start + len(EMAIL), "tokenize")])
+    with pytest.raises(RedactionError, match="residual_detection"):
+        verify_rescan(fake, "a.txt")
+
+
+# gap T26c: tokens are made in the parent; the child gets tokens, never the vault or its key.
+def test_a_redaction_run_tokenizes_through_the_vault(env, tmp_path, monkeypatch):  # noqa: F811
+    from pii_app.transform import redaction_service
+
+    sent = []
+    real = redaction_service.run_isolated
+
+    def recording(context, target, args, *rest, **options):
+        sent.append(args)  # what the writer child is given
+        return real(context, target, args, *rest, **options)
+
+    monkeypatch.setattr(redaction_service, "run_isolated", recording)
+    store, storage = env
+    scan_id = scanned(store, storage, [f"Write to {EMAIL} or {EMAIL.upper()}.\n".encode()])
+    vault = Vault(f"sqlite:///{tmp_path / 'vault.db'}", VKEY, 30)
+    service = RedactionService(store, storage, Pipeline(), vault=vault)
+    approve(service, store, scan_id, style="tokenize")
+    service.run_once()
+    [file] = service.outputs(scan_id)["files"]
+    assert (file["status"], file["reason_code"]) == ("verified", None)
+    body = b"".join(service.open_output(scan_id, file["scan_file_id"])[1]).decode()
+    tokens = set(__import__("re").findall(r"tok_[A-Z2-7]{26}", body))
+    assert len(tokens) == 1 and EMAIL not in body.lower()  # one value, one token
+    assert vault.detokenize(tokens.pop(), "alex", "check") == EMAIL
+    writer_args = sent[0]
+    spans = writer_args[2]
+    assert spans and all(s.token.startswith(TOKEN_PREFIX) for s in spans if s.style == "tokenize")
+    assert not any(isinstance(arg, (Vault, VaultKey)) for arg in writer_args)
+    assert VKEY not in repr(writer_args).encode() and "Vault" not in repr(writer_args)
+    vault.close()
+
+    # Without a vault the file is not redacted, and no other style is used instead.
+    scan_id = scanned(store, storage, [f"Write to {EMAIL}.\n".encode()])
+    service = RedactionService(store, storage, Pipeline())
+    approve(service, store, scan_id, style="tokenize")
+    service.run_once()
+    [file] = service.outputs(scan_id)["files"]
+    assert (file["status"], file["reason_code"]) == ("not_redacted", "vault_unavailable")
+
+
+NAMED = {"X-API-Key": API_KEY, "X-PII-CSRF": "1"}
+DPO_KEY = "d" * 40
+
+
+def _client(monkeypatch, tmp_path, vault: bool):
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    key_file = tmp_path / "storage.key"
+    key_file.write_bytes(bytes(range(32)))
+    key_file.chmod(0o600)
+    ring = tmp_path / "keyring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": "ab" * 32}}))
+    keys = tmp_path / "api-keys.json"
+    keys.write_text(json.dumps({
+        hashlib.sha256(API_KEY.encode()).hexdigest(): {"actor": "alex", "role": "admin"},
+        hashlib.sha256(DPO_KEY.encode()).hexdigest(): {"actor": "dpo", "role": "viewer",
+                                                        "permissions": ["detokenize"]}}))
+    variables = {"PII_NER_PROVIDER": "none", "PII_STORE_URL": url, "PII_DATA_DIR": str(tmp_path / "data"),
+           "PII_STORAGE_KEY_FILE": str(key_file), "PII_HMAC_KEYRING": str(ring),
+           "PII_API_KEYS_FILE": str(keys), "PII_OCR": "off"}
+    for name in ("PII_VAULT_KEY_FILE", "PII_VAULT_URL", "PII_VAULT_RETENTION_DAYS",
+                 "PII_PSEUDONYM_KEY_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    if vault:
+        vkey = tmp_path / "vault.key"
+        vkey.write_bytes(VKEY)
+        vkey.chmod(0o600)
+        variables.update(PII_VAULT_KEY_FILE=str(vkey), PII_VAULT_URL=f"sqlite:///{tmp_path / 'vault.db'}",
+                   PII_VAULT_RETENTION_DAYS="30")
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+    return TestClient(api.app)
+
+
+# gap T26c
+def test_the_api_offers_tokenize_and_detokenize_only_with_the_permission(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path, vault=True) as client:
+        assert "tokenize" in client.get("/v1/limits", headers=NAMED).json()["styles"]
+        scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=NAMED).json()["id"]
+        assert upload(client, scan_id, "n.txt", f"Email: {EMAIL}\n".encode()).status_code == 201
+        assert client.post(f"/v1/upload-scans/{scan_id}/start",
+                           json={"pack": "EVERYTHING", "style": "tokenize"},
+                           headers=NAMED).status_code == 200
+        run_worker()
+        preview = client.get(f"/v1/upload-scans/{scan_id}/preview", headers=NAMED).json()
+        assert preview["rows"][0]["after"] == "[EMAIL ADDRESS tok_…]"  # no token made yet
+        vault = api.app.state.uploads.redactions.vault
+        token = vault.tokenize("EMAIL", EMAIL, "test")
+
+        body = {"token": token, "reason": "support case 12"}
+        admin = client.post("/v1/detokenize", json=body, headers=NAMED)
+        assert (admin.status_code, admin.json()["detail"]) == (403, "permission_required")
+        dpo = {"X-API-Key": DPO_KEY, "X-PII-CSRF": "1"}
+        answer = client.post("/v1/detokenize", json=body, headers=dpo)
+        assert answer.status_code == 200 and answer.json()["value"] == EMAIL
+        assert client.post("/v1/detokenize", json={"token": token, "reason": ""},
+                           headers=dpo).status_code == 422
+        missing = client.post("/v1/detokenize", json={**body, "token": "tok_X"}, headers=dpo)
+        assert missing.status_code == 404
+        with vault.engine.connect() as conn:
+            results = [r.result for r in conn.execute(sa.select(vault_mod.audit))]
+        assert results == ["ok", "token_not_found"]
+
+        # Erasure is for admins; the dpo here is a viewer.
+        erase = {"entity": "EMAIL", "value": EMAIL, "reason": "erasure request 7"}
+        assert client.post("/v1/vault/erase", json=erase, headers=dpo).status_code == 403
+        assert client.post("/v1/vault/erase", json=erase, headers=NAMED).json()["erased"] == 1
+        assert client.post("/v1/detokenize", json=body, headers=dpo).status_code == 404
+
+
+# gap T26c
+def test_without_a_vault_tokenize_is_refused_everywhere(monkeypatch, tmp_path):
+    with _client(monkeypatch, tmp_path, vault=False) as client:
+        assert "tokenize" not in client.get("/v1/limits", headers=NAMED).json()["styles"]
+        scan_id = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=NAMED).json()["id"]
+        upload(client, scan_id, "n.txt", f"Email: {EMAIL}\n".encode())
+        refused = client.post(f"/v1/upload-scans/{scan_id}/start",
+                              json={"pack": "EVERYTHING", "style": "tokenize"}, headers=NAMED)
+        assert (refused.status_code, refused.json()["detail"]) == (409, "vault_not_configured")
+        dpo = {"X-API-Key": DPO_KEY, "X-PII-CSRF": "1"}
+        assert client.post("/v1/detokenize", json={"token": "tok_X", "reason": "r"},
+                           headers=dpo).status_code == 409
+
+
+# gap T26c (design decision 7): scheduled SQL copies do not tokenize.
+def test_sql_copies_refuse_tokenize():
+    from pii_app.jobs.jobs import TransformConfig
+    from pii_app.transform.sql_copy import TransformError, check_styles
+
+    for config in (TransformConfig(target_url_secret="t", style="tokenize"),
+                   TransformConfig(target_url_secret="t", styles={"EMAIL": "tokenize"})):
+        with pytest.raises(TransformError, match="tokenize_not_for_sql_copies"):
+            check_styles(config)
+
+
+# gap T26c
+def test_the_commands_detokenize_sweep_and_erase(tmp_path, monkeypatch, capsys):
+    from pii_app import cli
+
+    vkey = tmp_path / "vault.key"
+    vkey.write_bytes(VKEY)
+    vkey.chmod(0o600)
+    url = f"sqlite:///{tmp_path / 'vault.db'}"
+    for name, value in {"PII_NER_PROVIDER": "none", "PII_VAULT_KEY_FILE": str(vkey),
+                        "PII_VAULT_URL": url, "PII_VAULT_RETENTION_DAYS": "30"}.items():
+        monkeypatch.setenv(name, value)
+    vault = Vault(url, VKEY, 30)
+    token = vault.tokenize("EMAIL", EMAIL, "test")
+
+    def run(*argv, stdin=""):
+        monkeypatch.setattr(sys, "argv", ["privacy-scan", *argv])
+        monkeypatch.setattr(sys, "stdin", __import__("io").StringIO(stdin))
+        with pytest.raises(SystemExit) as done:
+            cli.main()
+        return done.value.code, capsys.readouterr()
+
+    code, out = run("detokenize", "--token", token, "--reason", "support case 12")
+    assert code == 0 and out.out.strip() == EMAIL
+    with vault.engine.connect() as conn:
+        assert conn.execute(sa.select(vault_mod.audit.c.actor)).scalar().startswith("cli:")
+    code, out = run("vault", "sweep")
+    assert code == 0 and json.loads(out.out) == {"deleted": 0}
+    code, out = run("vault", "erase", "--entity", "EMAIL", "--reason", "erasure 7", stdin=EMAIL + "\n")
+    assert code == 0 and json.loads(out.out) == {"erased": 1} and EMAIL not in out.out
+    code, out = run("detokenize", "--token", token, "--reason", "after")
+    assert code == 2 and "token_not_found" in out.err
+    vault.close()

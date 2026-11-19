@@ -36,6 +36,7 @@ from .redact import (
     BOXED,
     LARGE_WRITERS,
     STYLES,
+    VAULT_STYLES,
     WRITERS,
     Masked,
     RedactionError,
@@ -46,6 +47,7 @@ from .redact import (
     verify_plain_stream,
 )
 from .redact_image import IMAGE_FORMATS
+from .vault import Vault, VaultError
 
 log = logging.getLogger(__name__)
 
@@ -175,10 +177,12 @@ class RedactionService:
                  stale_after_ms: int = STALE_AFTER_MS, settings: Settings | None = None,
                  child_target=_redact_child, poll_seconds: float = 0.2,
                  large_child_target=_redact_large_child, verify_child_target=_verify_child,
-                 pseudonym_key: bytes | None = None):
+                 pseudonym_key: bytes | None = None, vault: Vault | None = None):
         self.store, self.storage, self.pipeline = store, storage, pipeline
         # gap T26a: for the hash and pseudonymize styles; None refuses them.
         self.pseudonym_key = pseudonym_key
+        # gap T26c: tokens for the tokenize style; None refuses it.
+        self.vault = vault
         self.stale_after_ms = stale_after_ms
         settings = settings or Settings()
         self.timeout_s, self.memory_mb = settings.file_timeout_seconds, settings.file_memory_mb
@@ -203,6 +207,32 @@ class RedactionService:
         return run_id
 
     # --- running ------------------------------------------------------------------
+
+    def _with_tokens(self, scan_id: str, file: dict, spans: list) -> list:
+        """gap T26c: give each tokenize span its vault token. The values are read here, in
+        the parent, through Preview's isolated child; the writer child gets tokens only,
+        never the vault or its key. Images and PDFs get black boxes: no token is made."""
+        wanted = [index for index, span in enumerate(spans) if span.style in VAULT_STYLES]
+        if not wanted or file["extension"] in BOXED:
+            return spans
+        if self.vault is None:
+            raise RedactionError("vault_unavailable")
+        from .preview import PreviewLimits, span_values
+
+        values = span_values(self.storage, file, [spans[index] for index in wanted],
+                             PreviewLimits(self.timeout_s, self.memory_mb))
+        spans = list(spans)
+        try:
+            for index, value in zip(wanted, values, strict=True):
+                if value is None:
+                    raise RedactionError("vault_value_unavailable")
+                token = self.vault.tokenize(spans[index].entity, value, f"scan:{scan_id}")
+                spans[index] = spans[index]._replace(token=token)
+        except VaultError:
+            raise RedactionError("vault_unavailable") from None
+        finally:
+            del values
+        return spans
 
     def run_once(self) -> bool:
         """Process one claimable run. Returns False when there was none."""
@@ -250,7 +280,8 @@ class RedactionService:
         if hashlib.sha256(data).hexdigest() != file["content_sha256"]:
             return "failed", "source_changed", None
         try:
-            spans = merge_spans(file["items"], self.pseudonym_key or b"")
+            spans = self._with_tokens(scan_id, file,
+                                      merge_spans(file["items"], self.pseudonym_key or b""))
         except RedactionError as exc:
             return "not_redacted", exc.code, None
         expected = None
@@ -306,7 +337,8 @@ class RedactionService:
         if digest.hexdigest() != file["content_sha256"]:
             return "failed", "source_changed", None
         try:
-            spans = merge_spans(file["items"], self.pseudonym_key or b"")
+            spans = self._with_tokens(scan_id, file,
+                                      merge_spans(file["items"], self.pseudonym_key or b""))
         except RedactionError as exc:
             return "not_redacted", exc.code, None
 

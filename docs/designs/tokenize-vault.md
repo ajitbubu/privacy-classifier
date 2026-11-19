@@ -1,7 +1,13 @@
 # Tokenize with a vault: design for security review
 
-Status: **proposed, not built.** Gap task T26c (engine plan R-POL-4). No vault code will be
-written until this design is approved. Written 2026-11-18.
+Status: **approved by the owner on 2026-11-18 ("build it as designed") and built** (gap T26c).
+Written 2026-11-18. Operating it: [docs/runbooks/vault.md](../runbooks/vault.md).
+
+Decisions as built, with the recommendations below: (1) built; (2) its own database,
+`PII_VAULT_URL`; (3) one token per value; (4) a `detokenize` permission per named key, no
+second approver; (5) a key file; (6) `PII_VAULT_RETENTION_DAYS` is required, and a row's
+expiry is renewed each time its value is tokenized again; (7) scheduled SQL copies refuse
+tokenize. Not built: the re-encryption command for a new key (rows record their key id).
 
 ## What is asked
 

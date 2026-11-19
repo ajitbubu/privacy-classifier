@@ -17,7 +17,7 @@ from .schema import ScanError
 from .settings import load_settings
 
 COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
-            "transform", "train-verifier", "export-reviews"}
+            "transform", "train-verifier", "export-reviews", "detokenize", "vault"}
 
 
 def main():
@@ -134,6 +134,16 @@ def ops_main(argv: list[str]) -> None:
                                 help="Redact decisions of upload scans (needs PII_DATA_DIR)")
     export_reviews.add_argument("--job", action="append", default=[],
                                 help="false-positive marks of this job's source; repeatable")
+    # gap T26c: the tokenize vault, for an operator on the host. Audited like the API.
+    detokenize = sub.add_parser("detokenize", help="the value behind one vault token (audited)")
+    detokenize.add_argument("--token", required=True)
+    detokenize.add_argument("--reason", required=True)
+    vault = sub.add_parser("vault", help="vault upkeep: sweep expired rows, erase a value")
+    vault_sub = vault.add_subparsers(dest="action", required=True)
+    vault_sub.add_parser("sweep", help="delete rows past PII_VAULT_RETENTION_DAYS")
+    erase = vault_sub.add_parser("erase", help="delete a value's row; the value is read from stdin")
+    erase.add_argument("--entity", required=True)
+    erase.add_argument("--reason", required=True)
     # gap T27a
     transform = sub.add_parser(
         "transform", help="write a transformed copy of a SQL source's tables to its target")
@@ -164,6 +174,9 @@ def ops_main(argv: list[str]) -> None:
             print(json.dumps(verifier_training.train_verifier(
                 verifier_training.load_config(args.config), _pipeline())))
             return
+
+        if args.command in ("detokenize", "vault"):
+            sys.exit(_vault_command(args, parser))
 
         if args.command == "export-reviews":
             sys.exit(_export_reviews(args, store_url, parser))
@@ -330,6 +343,37 @@ def _discover(args) -> int:
         result.update(created=created, already_there=existing)
     print(json.dumps(result, indent=2))
     return jobs.EXIT_OK
+
+
+def _vault_command(args, parser) -> int:
+    """gap T26c. The caller is the operating-system user ("cli:<name>"). A detokenized
+    value is printed once; nothing else prints a value or a token."""
+    import getpass
+
+    from .transform.vault import VaultError, build_vault
+
+    vault = build_vault(load_settings())
+    if vault is None:
+        parser.exit(2, "The vault is off: set PII_VAULT_KEY_FILE, PII_VAULT_URL and "
+                       "PII_VAULT_RETENTION_DAYS.\n")
+    actor = f"cli:{getpass.getuser()}"
+    try:
+        if args.command == "detokenize":
+            print(vault.detokenize(args.token, actor, args.reason))
+        elif args.action == "sweep":
+            print(json.dumps({"deleted": vault.sweep()}))
+        else:
+            from .policy.catalog import is_data_type
+
+            if not is_data_type(args.entity):
+                parser.exit(2, "Vault error: unknown_data_type\n")
+            value = sys.stdin.read().rstrip("\n")  # never an argument: shell history
+            print(json.dumps({"erased": vault.erase(args.entity, value, actor, args.reason)}))
+    except VaultError as exc:
+        parser.exit(2, f"Vault error: {exc.code}\n")
+    finally:
+        vault.close()
+    return 0
 
 
 def _export_reviews(args, store_url: str, parser) -> int:

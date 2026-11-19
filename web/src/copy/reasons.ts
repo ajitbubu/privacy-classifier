@@ -27,6 +27,11 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   image_styles_as_black_boxes: { text: "Values are covered with black boxes",
                                  fix: "Every style but Black Out writes text, which can't be written into an image or a PDF page." },
   // gap T26b
+  // gap T26c
+  vault_unavailable: { text: "Tokenize needs the vault, and it couldn't be used",
+                       fix: "Check PII_VAULT_URL and PII_VAULT_KEY_FILE for the worker, or choose another style, then approve again." },
+  vault_value_unavailable: { text: "A value to tokenize couldn't be read from the file",
+                             fix: "The file was left unchanged. Scan it again, or choose another style for this type." },
   pseudonym_key_missing: { text: "Hash and Pseudonymize need a key this server doesn't have",
                            fix: "Set PII_PSEUDONYM_KEY_FILE for the API and the worker, or choose another style, then approve again." },
   pdf_grouped_pictures_not_supported: { text: "This PDF has pictures inside grouped content that can't be taken out safely",

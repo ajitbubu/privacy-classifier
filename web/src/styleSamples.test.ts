@@ -17,9 +17,18 @@ describe("style samples", () => {
     expect(sample("generalize", { id: "AGE", label: "AGE", masked_example: "**" })).toBe("30-39");
   });
 
+  // gap T26c
+  it("show an example token for Tokenize, never a value", () => {
+    expect(sample("tokenize", phone)).toBe("[PHONE NUMBER tok_7Q2MXF4KD3]");
+    expect(sample("tokenize", phone, { ...D, label_brackets: "angle", label_case: "title" }))
+      .toBe("<Phone Number tok_7Q2MXF4KD3>");
+    expect(availableStyles({ styles: ["label", "tokenize"] } as never)).toEqual(["label", "tokenize"]);
+  });
+
   // gap T26b
   it("offer what the server can write, else every style without a key", () => {
-    expect(STYLES).toEqual(["blackout", "asterisks", "label", "partial", "generalize", "pseudonymize", "hash"]);
+    expect(STYLES).toEqual(["blackout", "asterisks", "label", "partial", "generalize", "pseudonymize",
+      "tokenize", "hash"]);  // gap T26c: tokenize
     expect(availableStyles(null)).toEqual(["blackout", "asterisks", "label", "partial", "generalize"]);
     expect(availableStyles({ styles: ["hash", "label"] } as never)).toEqual(["label", "hash"]);
   });

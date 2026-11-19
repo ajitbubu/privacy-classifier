@@ -29,6 +29,8 @@ const TABLE: Record<string, ErrorCopy> = {
                     fix: "Start a new scan to add more files." },
   scan_has_no_files: { title: "Add at least one file first.", fix: "Upload a file, then continue." },
   // gap T26b
+  vault_not_configured: { title: "Tokenize isn't set up on this server.",
+                          fix: "Choose another style, or set PII_VAULT_KEY_FILE, PII_VAULT_URL and PII_VAULT_RETENTION_DAYS and restart the API and the worker." },
   pseudonym_key_not_configured: { title: "Hash and Pseudonymize aren't set up on this server.",
                                   fix: "Choose another style, or set PII_PSEUDONYM_KEY_FILE and restart the API and the worker." },
   scan_busy: { title: "This scan is busy.", fix: "Pause or stop the scan first." },

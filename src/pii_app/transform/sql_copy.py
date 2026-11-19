@@ -44,7 +44,15 @@ from ..pipeline import Pipeline
 from ..policy.catalog import is_data_type
 from ..schema import ScanError
 from ..store.store import canonical_position
-from .redact import KEYED_STYLES, STYLES, RedactionError, merge_spans, redact_csv, rescan
+from .redact import (
+    KEYED_STYLES,
+    STYLES,
+    VAULT_STYLES,
+    RedactionError,
+    merge_spans,
+    redact_csv,
+    rescan,
+)
 
 INSERT_BATCH = 500
 # gap T27b: which tables of the target each job wrote, so a later run may replace them.
@@ -64,6 +72,9 @@ def check_styles(config) -> None:
     """The job's styles are known, and its data types too (gap T27a)."""
     if config.style not in STYLES or not set(config.styles.values()) <= set(STYLES):
         raise TransformError("unknown_style")
+    # gap T26c (design decision 7): scheduled copies would add vault rows on every run.
+    if config.style in VAULT_STYLES or set(config.styles.values()) & set(VAULT_STYLES):
+        raise TransformError("tokenize_not_for_sql_copies")
     if not all(is_data_type(entity) for entity in [*config.styles, *(config.data_types or [])]):
         raise TransformError("unknown_data_type")
 

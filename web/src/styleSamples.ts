@@ -27,9 +27,11 @@ const titleCase = (text: string) =>
     before + letter.toUpperCase());
 
 /** Every style, in the order pages offer them. */
-export const STYLES: Style[] = ["blackout", "asterisks", "label", "partial", "generalize", "pseudonymize", "hash"];
-/** Styles that need the server's pseudonym key (backend: redact.KEYED_STYLES). */
-export const KEYED_STYLES: Style[] = ["pseudonymize", "hash"];
+export const STYLES: Style[] = ["blackout", "asterisks", "label", "partial", "generalize", "pseudonymize",
+  "tokenize", "hash"];
+/** Styles that need something only the server has: the pseudonym key
+ *  (backend: redact.KEYED_STYLES) or the vault (redact.VAULT_STYLES, gap T26c). */
+export const KEYED_STYLES: Style[] = ["pseudonymize", "tokenize", "hash"];
 
 /** gap T26b: the styles to offer: what the server says it can write, else every style
  *  that needs no key. */
@@ -40,7 +42,7 @@ export function availableStyles(limits: Limits | null | undefined): Style[] {
 
 export const STYLE_NAMES: Record<Style, string> = {
   blackout: "Black Out", asterisks: "Asterisks", label: "Label", partial: "Partial Mask",
-  generalize: "Generalize", pseudonymize: "Pseudonymize", hash: "Hash",
+  generalize: "Generalize", pseudonymize: "Pseudonymize", tokenize: "Tokenize", hash: "Hash",
 };
 
 export const STYLE_HOW: Record<Style, { short: string; how: string }> = {
@@ -66,6 +68,12 @@ export const STYLE_HOW: Record<Style, { short: string; how: string }> = {
                        "[PERSON 7F3A9C21B04D]. The same value gets the same code in every file and scan, " +
                        "so records can still be joined. This is pseudonymous, not anonymous: anyone with " +
                        "the server's key can check a guessed value. The codes shown here are examples." },
+  tokenize: { short: "The label with a token that someone allowed can turn back into the value.",
+              how: "Each value becomes its label with a token, for example [PERSON tok_7Q2M…]. The " +
+                   "value is kept, encrypted, in the server's vault, and the same value gets the same " +
+                   "token. Only people given the detokenize permission can get a value back, one " +
+                   "recorded request at a time. Tokens expire after the vault's retention period. " +
+                   "The tokens shown here are examples." },
   hash: { short: "A 16-character code that is the same for the same value everywhere.",
           how: "Each value becomes a 16-character code made with the server's secret key. The same " +
                "value gets the same code in every file and scan. This is pseudonymous, not " +
@@ -73,6 +81,8 @@ export const STYLE_HOW: Record<Style, { short: string; how: string }> = {
                "examples." },
 };
 
+/** An illustrative vault token (gap T26c): the real one is random, made at redaction. */
+export const EXAMPLE_TOKEN = "tok_7Q2MXF4KD3";
 /** An illustrative code: the real one depends on the value and the server's key. */
 export const EXAMPLE_HASH = "5f1c9a20e7b3d846";
 /** Typical generalized values (backend: redact.GENERALIZED); other types get the label. */
@@ -108,6 +118,7 @@ export function sample(style: Style, type: Pick<DataType, "masked_example" | "la
   if (style === "label") return labelOf(type, options, options.label_numbered ? " 1" : "");
   if (style === "hash") return EXAMPLE_HASH;
   if (style === "pseudonymize") return labelOf(type, options, ` ${EXAMPLE_HASH.slice(0, 12).toUpperCase()}`);
+  if (style === "tokenize") return labelOf(type, options, ` ${EXAMPLE_TOKEN}`);
   if (style === "generalize") {
     return (type.id && GENERALIZED_EXAMPLE[type.id]) || labelOf(type, options, "");
   }

@@ -13,6 +13,7 @@ deployed stack: there is no container image or compose file (plan task T16).
 | Run status `failed` or `partial` (exit code 5) | [source-failure.md](source-failure.md) |
 | You need to rotate the fingerprint key, or see `Key error:` | [key-rotation.md](key-rotation.md) |
 | `Store error:` (exit code 3) | [migration-failure.md](migration-failure.md) |
+| Setting up tokenize, giving someone the detokenize permission, an erasure request, or `vault_*` codes | [vault.md](vault.md) |
 
 ## Exit codes of `privacy-scan run`
 

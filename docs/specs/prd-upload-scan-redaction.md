@@ -156,7 +156,7 @@ The user chooses how a redacted value looks. There is one default style for the 
 
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
-| X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | Also generalize, pseudonymize and hash (gap T26a, T26b); the last two only with the server's pseudonym key |
+| X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | Also generalize, pseudonymize and hash (gap T26a, T26b), the last two only with the server's pseudonym key; and tokenize, only with the vault (gap T26c) |
 | X2 | Per data type override, for example names as labels and card numbers as partial mask | Must | Built | Sent as per-type decisions with a style |
 | X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is always 5 |
 | X4 | Label text comes from the data type name and is editable: \[FIRST NAME\], \[LAST NAME\], \[AADHAAR\], \[MRN\] | Must | Built | |
