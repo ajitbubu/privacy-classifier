@@ -38,7 +38,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - detectors/model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
 - resolution/resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
-  repetition in the document, a verifier slot (no verifier model exists), then a policy
+  repetition in the document, the column prior (resolution/columns.py: a scheduled SQL table's
+  column classifier, Pipeline.scan_table), the verifier when configured, then a policy
   (RESTRICTED accepted, the rest stay for review); the outcome is the validation code;
   bump RESOLUTION_VERSION on any rule change
 - detectors/merge.py: merge step: where a model finding overlaps another of the same entity, one is

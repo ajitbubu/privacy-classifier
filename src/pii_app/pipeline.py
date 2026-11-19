@@ -131,6 +131,7 @@ class Pipeline:
         fingerprinter: Fingerprinter | None,
         *,
         per_segment: bool,
+        resolve: bool = True,
     ) -> list[StoredFinding]:
         findings: list[StoredFinding] = []
         seen: set[tuple] = set()
@@ -194,6 +195,8 @@ class Pipeline:
                 if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
                     raise ScanError("finding_limit_exceeded")
 
+        if not resolve:
+            return findings
         # gap T25: settle the model findings still in the review band.
         return resolve_document(findings, document.segments, self.verifier)
 
@@ -209,6 +212,28 @@ class Pipeline:
         runs over each segment once. Nothing is dropped: one segment over the
         limit still fails explicitly."""
         return self._detect(document, fingerprinter, per_segment=True)
+
+    def scan_table(
+        self,
+        documents: list[Document],
+        fingerprinter: Fingerprinter | None,
+        profile: dict[str, dict],
+    ) -> tuple[list[StoredFinding], dict[str, list[str]]]:
+        """scan_document_split for a database table's documents, with the column classifier
+        (gap T46): every document is detected first, the columns are labelled from what was
+        settled, and then the review band is resolved with those labels as a prior.
+        Returns (findings, column labels)."""
+        from .resolution.columns import classify_columns
+        from .resolution.resolve import _settled
+
+        detected = [(document, self._detect(document, fingerprinter, per_segment=True,
+                                            resolve=False)) for document in documents]
+        labels = classify_columns([item for _, found in detected for item in found], profile,
+                                  _settled)
+        findings: list[StoredFinding] = []
+        for document, found in detected:
+            findings.extend(resolve_document(found, document.segments, self.verifier, labels))
+        return findings, labels
 
     def _result(self, document: Document, findings: list[Finding]) -> ScanResult:
         notes = [

@@ -288,6 +288,12 @@ class SqlConnector:
             coverage = f"sampled:{len(rows)}/~{total}"
         else:
             coverage = whole if len(rows) >= total else f"sampled:{len(rows)}/{total}"
+        # gap T46: what the column classifier reads besides the findings; not stored.
+        extra["column_profile"] = {
+            masked: {"type": type(column.type).__name__.upper(),
+                     "non_null": sum(1 for row in rows if row[index] is not None),
+                     "name_entities": name_candidates(column.name)}
+            for index, (masked, column) in enumerate(zip(header, textual))}
         return documents, coverage, {**extra, "rows_total": total, "rows_total_estimated": estimated,
                                      "rows_read": len(rows), "null_cells": nulls}
 

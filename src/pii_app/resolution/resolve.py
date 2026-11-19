@@ -5,7 +5,9 @@ in this order:
 
 1. context keywords near the span (context_adjustment, applied in the detector);
 2. repetition: the same value of the same entity accepted elsewhere in the document;
-3. a verifier model, when one is given (none exists yet: the step is skipped);
+2b. the column prior (gap T46): in a database table, a column the column classifier labelled
+   with this entity (resolution/columns.py);
+3. a verifier model, when one is given;
 4. the uncertainty policy: a RESTRICTED entity is accepted, anything else stays for review.
 
 What settled a finding is its validation code. The stored score stays the model's own.
@@ -17,11 +19,13 @@ from typing import Protocol
 
 from ..audit.normalize import normalize
 from ..schema import ScanError, Segment, StoredFinding
+from .columns import column_of
 
-RESOLUTION_VERSION = 1
+RESOLUTION_VERSION = 2  # 2: the column prior (gap T46)
 
 REVIEW = "model_candidate_below_threshold_needs_review"
 BY_CONTEXT = "model_candidate_accepted_by_context"
+BY_COLUMN = "model_candidate_accepted_by_column"
 BY_VERIFIER = "model_candidate_accepted_by_verifier"
 BY_POLICY = "model_candidate_accepted_by_policy"
 
@@ -67,8 +71,10 @@ def _settled(validation: str) -> bool:
 
 
 def resolve_document(findings: list[StoredFinding], segments: list[Segment],
-                     verifier: Verifier | None = None) -> list[StoredFinding]:
-    """Steps 2-4 for one document's findings. A finding the verifier rejects is dropped."""
+                     verifier: Verifier | None = None,
+                     column_labels: dict[str, list[str]] | None = None) -> list[StoredFinding]:
+    """Steps 2-4 for one document's findings. A finding the verifier rejects is dropped.
+    column_labels: a table's column classifier output (gap T46), for step 2b."""
     if not any(item.validation == REVIEW for item in findings):
         return findings
     texts = {segment.id: segment.text for segment in segments}
@@ -85,6 +91,8 @@ def resolve_document(findings: list[StoredFinding], segments: list[Segment],
         outcome = REVIEW
         if value(item) in accepted:
             outcome = BY_CONTEXT
+        elif column_labels and item.entity in column_labels.get(column_of(item) or "", ()):
+            outcome = BY_COLUMN
         elif verifier is not None:
             score = verifier.score(texts[item.segment_id], item.start, item.end, item.entity)
             if not isinstance(score, (int, float)) or not 0 <= score <= 1:

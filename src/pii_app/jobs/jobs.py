@@ -724,9 +724,14 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
         if scanned is not None:
             coverage = scanned
+        profile = extra.pop("column_profile", None)
         metadata = {**ref.metadata, **extra}
-        for document in documents:
-            stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
+        if profile is not None:  # a table: the column classifier is a prior (gap T46)
+            stored, labels = pipeline.scan_table(documents, keyring.fingerprint, profile)
+            metadata["column_labels"] = labels
+        else:
+            for document in documents:
+                stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:
         code = safe_code(exc.code)
         store.record_asset(lease, AssetRecord(

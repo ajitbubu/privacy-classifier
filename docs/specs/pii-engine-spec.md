@@ -15,8 +15,8 @@
 > | R-DET-2: checksums | T41 | Built: Luhn, mod-97, SSN structure, ABA routing (with a label) |
 > | R-DET-4, R-DET-6: labels and thresholds from configuration | T23 | Built |
 > | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
-> | R-DET-7, R-DET-9: local resolution | T25, T28d1 | Built; the verifier is trained with `privacy-scan train-verifier`; no column priors (T46) |
-> | R-DET-8: column classifier | T46 | Open |
+> | R-DET-7, R-DET-9: local resolution | T25, T28d1, T46 | Built; the verifier is trained with `privacy-scan train-verifier`; column priors for scheduled SQL tables (T46) |
+> | R-DET-8: column classifier | T46 | Built for scheduled SQL tables: the rows the connector reads (`sample_rows`, default 1000, not 200), ratio 0.3, a fixed constant rather than configuration; not used by SQL copies |
 > | R-DET-10: external adjudicator | T49 | Open |
 > | R-DET-11: `resolved_by` | T51a | Partly: encoded in the validation code |
 > | R-POL-1, R-POL-5: YAML policy and default action | T44 | Built for the command-line paths (SQL copies; folder redaction with T45); uploads keep their style page |
