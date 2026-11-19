@@ -2,6 +2,9 @@
  *  reason says how to fix it). Unknown codes still show their code. */
 const REASONS: Record<string, { text: string; fix: string }> = {
   kept_by_reviewer: { text: "Kept by reviewer", fix: "Change the decision in Preview to redact it." },
+  // gap T33
+  kept_needs_review: { text: "Kept: needs review, and nobody chose Redact",
+                       fix: "Open Preview, choose Redact for the ones that are personal data, and approve again." },
   format_not_supported: { text: "Redaction for this file type isn't available yet",
                           fix: "Convert the file to TXT or CSV and scan it again." },
   file_not_fully_scanned: { text: "Part of the file wasn't scanned",
@@ -22,7 +25,10 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   key_mask_reads_as_field_name: { text: "A field name holds personal data, and its mask would read as an ordinary name",
                                   fix: "Scan again with * or # as the asterisk character, or use Label or Black Out for this type." },
   image_styles_as_black_boxes: { text: "Values are covered with black boxes",
-                                 fix: "Asterisks, labels and partial masks are text, so they can't be written into an image or a PDF page." },
+                                 fix: "Every style but Black Out writes text, which can't be written into an image or a PDF page." },
+  // gap T26b
+  pseudonym_key_missing: { text: "Hash and Pseudonymize need a key this server doesn't have",
+                           fix: "Set PII_PSEUDONYM_KEY_FILE for the API and the worker, or choose another style, then approve again." },
   pdf_grouped_pictures_not_supported: { text: "This PDF has pictures inside grouped content that can't be taken out safely",
                                         fix: "Pictures on a text page aren't scanned, so they can't go into the copy. Save the PDF without them, or print it to a new PDF, then scan again." },
   pdf_unreadable: { text: "The PDF couldn't be read for redaction", fix: "Open and re-save it, then scan again." },

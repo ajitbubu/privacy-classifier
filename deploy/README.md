@@ -19,7 +19,7 @@ deploy/smoke.sh                                                           # buil
 ```
 
 `EXTRAS` lists extras from pyproject.toml. Versions come from `uv.lock`. The model is never
-in the image. Add `watch` (`EXTRAS="opf postgres watch"`) for jobs that set `watch: true`.
+in the image. Add `watch` (`EXTRAS="gliner2 postgres watch"`) for jobs that set `watch: true`.
 
 Size, measured on arm64: rules only 556 MB; model-backed 1.93 GB. On Linux the lock takes
 `torch` from the CPU-only index (`2.15.0+cpu`); with the default CUDA build the same image was
@@ -58,8 +58,8 @@ addresses and contextual personal data are then not comprehensively detected.
 ```bash
 cd deploy
 cp jobs/job.example.yaml jobs/job.yaml         # then edit
-PII_SOURCE_DIR=/mnt/share PII_MODEL_DIR=/srv/models/privacy-filter \
-  PII_NER_PROVIDER=openai_privacy_filter docker compose up -d
+PII_SOURCE_DIR=/mnt/share PII_MODEL_DIR=/srv/models/gliner2-pii \
+  PII_NER_PROVIDER=gliner2 docker compose up -d
 docker compose logs scan                       # one JSON line per run
 docker compose exec scan privacy-scan runs --job /jobs/job.yaml
 docker compose exec scan privacy-scan report --job /jobs/job.yaml --format html > inventory.html

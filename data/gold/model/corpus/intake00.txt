@@ -1,0 +1,9 @@
+Patient intake form 0
+Name: Kavya Rao
+Date of birth: 1964-04-07
+Address: 78 Park Avenue, Leeds LS1 1AP
+Email: kavya.rao91@example.com
+Phone: 555-221-9345
+Account number: AC-48180622
+Next appointment: 6 August 2026
+Referred by the City General Hospital outpatient desk.

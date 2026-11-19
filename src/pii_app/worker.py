@@ -27,30 +27,37 @@ Logs carry ids and fixed codes only, never names, paths or values.
 import logging
 import multiprocessing
 import os
-import re
 import sys
 import threading
 import time
 import uuid
 from dataclasses import dataclass
 
-from . import retention
-from .catalog import selected_entities
-from .dictionary import custom_detector
-from .extract import MAX_BYTES, extract_stream
-from .isolation import run_isolated, set_memory_limit
-from .jobs import safe_code, scan_config_hash, tier_for
-from .keys import KeyRing, load_keyring
-from .normalize import NORMALIZATION_VERSION
+from .audit.keys import KeyRing, load_keyring, load_pseudonym_key
+from .audit.normalize import NORMALIZATION_VERSION
+from .detectors.dictionary import custom_detector
+from .detectors.merge import (
+    has_evidence,  # Strict mode's test of evidence; the merge step shares it
+)
+from .extract.core import MAX_BYTES, extract_stream
+from .extract.isolation import run_isolated, set_memory_limit
+from .jobs.jobs import safe_code, scan_config_hash, tier_for
 from .pipeline import Pipeline
-from .policy import POLICY_VERSION
-from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
-from .redact import BOXED, RedactionError, removal_inventory
-from .redaction_service import RedactionService
+from .policy.catalog import selected_entities
+from .policy.policy import POLICY_VERSION
+from .providers import (
+    build_extra_detectors,
+    build_model_detector,
+    build_ocr_engine,
+    build_verifier,
+)
 from .schema import Document, ScanError
 from .settings import Settings, load_settings
-from .storage import EncryptedStorage, ObjectAccess, StorageError, load_key, segment_digest
-from .store import AssetRecord, LeaseLost, Store
+from .store import retention
+from .store.storage import EncryptedStorage, ObjectAccess, StorageError, load_key, segment_digest
+from .store.store import AssetRecord, LeaseLost, Store
+from .transform.redact import BOXED, RedactionError, removal_inventory
+from .transform.redaction_service import RedactionService
 
 log = logging.getLogger(__name__)
 
@@ -211,6 +218,8 @@ class ScanWorker:
         # The scan's own custom data types, from the definitions it copied at start.
         extra = custom_detector(config)
         pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
+        # gap T37: the merge step must know which types keep_selected will keep.
+        pipeline = pipeline.with_selection(selected_entities(config))
 
         def on_batch(raw_documents: list[dict]) -> None:
             nonlocal batches
@@ -274,18 +283,6 @@ class ScanWorker:
         return ChildResult("ok", removals=payload.get("removals"))
 
 
-# Strict (ui eng D9, design 7A): "only flags findings confirmed by a checksum or a
-# nearby label". Detectors name their evidence in the validation code; format-
-# only matches (format_candidate, ipv4_format_valid, structure_plausible_...)
-# and model-only results are not evidence.
-_EVIDENCE = re.compile(r"checksum_pass|luhn_pass|(?:^|_)label(?:_|$)|column_header")
-
-
-def has_evidence(validation: str) -> bool:
-    return (not validation.startswith("model_") and "failed" not in validation
-            and _EVIDENCE.search(validation) is not None)
-
-
 # PRD C3: a type switched off is not kept
 def keep_selected(stored: list, config: dict) -> list:
     """Apply the scan's Configure Detection choices: only the selected data
@@ -315,11 +312,13 @@ def main() -> int:
         model_detector=build_model_detector(settings),
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
+        verifier=build_verifier(settings),  # gap T28d
         ocr_engine=None,
     )
     worker = ScanWorker(store, storage, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")),
-                        settings, redactions=RedactionService(store, storage, pipeline,
-                                                              settings=settings))
+                        settings, redactions=RedactionService(
+                            store, storage, pipeline, settings=settings,
+                            pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file)))
     stop = threading.Event()
     try:
         worker.serve(stop)

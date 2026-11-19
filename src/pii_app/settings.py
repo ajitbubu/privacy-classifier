@@ -1,22 +1,25 @@
 import os
 from dataclasses import dataclass
 
-COMBINED = "openai_privacy_filter+gliner2"
-PROVIDERS = {"openai_privacy_filter", "gliner2", COMBINED, "none"}
+# gap T29: GLiNER2 PII is the only model; "none" is rules-only, an explicit choice.
+PROVIDERS = {"gliner2", "none"}
 OCR_ENGINES = {"tesseract", "paddle"}
 
 
 @dataclass(frozen=True)
 class Settings:
-    provider: str = "openai_privacy_filter"
+    provider: str = "gliner2"  # gap T22: the default model
     model_path: str | None = None
     model_revision: str | None = None
-    # Used only by the combined provider (one directory per model).
-    gliner2_model_path: str | None = None
-    # Checksum manifests (model_manifest.py), one per model directory. Unset:
-    # the directory is not checked.
+    # Checksum manifest of the model directory (model_manifest.py). Unset: the
+    # directory is not checked.
     model_manifest: str | None = None
-    gliner2_model_manifest: str | None = None
+    # gap T23: GLiNER2 label configuration (model_labels.py). Unset: the built-in labels.
+    gliner2_labels_path: str | None = None
+    # gap T28c: a LoRA adapter directory from `privacy-scan train`. Unset: the stock model.
+    model_adapter_path: str | None = None
+    # gap T28d: the local verifier for review-band model findings; needs a model.
+    verifier_path: str | None = None
     device: str = "cpu"
     ocr: bool = True
     force_pdf_ocr: bool = False
@@ -32,6 +35,8 @@ class Settings:
     # originals and redacted outputs are kept before deletion.
     data_dir: str | None = None
     storage_key_file: str | None = None
+    # gap T26a: key of the hash and pseudonymize redaction styles; unset: they are refused.
+    pseudonym_key_file: str | None = None
     retention_days: int = 7
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
@@ -53,27 +58,17 @@ def _required(name: str, provider: str) -> str:
 
 
 def load_settings() -> Settings:
-    provider = os.getenv("PII_NER_PROVIDER", "openai_privacy_filter").strip().lower()
+    provider = os.getenv("PII_NER_PROVIDER", "gliner2").strip().lower()
 
     if provider not in PROVIDERS:
         raise ValueError(
             f"unknown PII_NER_PROVIDER {provider!r}; expected one of {sorted(PROVIDERS)}"
         )
 
-    model_path = gliner2_model_path = model_manifest = gliner2_model_manifest = None
+    model_path = model_manifest = None
     model_revision = os.getenv("PII_MODEL_REVISION") or None
 
-    if provider == COMBINED:
-        model_path = _required("PII_OPF_MODEL_PATH", provider)
-        gliner2_model_path = _required("PII_GLINER2_MODEL_PATH", provider)
-        model_manifest = os.getenv("PII_OPF_MODEL_MANIFEST") or None
-        gliner2_model_manifest = os.getenv("PII_GLINER2_MODEL_MANIFEST") or None
-        # One reference for both checkpoints; a missing pin stays visible.
-        model_revision = "+".join(
-            os.getenv(name) or "unpinned"
-            for name in ("PII_OPF_MODEL_REVISION", "PII_GLINER2_MODEL_REVISION")
-        )
-    elif provider != "none":
+    if provider != "none":
         model_path = _required("PII_MODEL_PATH", provider)
         model_manifest = os.getenv("PII_MODEL_MANIFEST") or None
 
@@ -105,9 +100,10 @@ def load_settings() -> Settings:
         provider=provider,
         model_path=model_path,
         model_revision=model_revision,
-        gliner2_model_path=gliner2_model_path,
         model_manifest=model_manifest,
-        gliner2_model_manifest=gliner2_model_manifest,
+        gliner2_labels_path=os.getenv("PII_GLINER2_LABELS_PATH") or None,
+        model_adapter_path=os.getenv("PII_MODEL_ADAPTER_PATH") or None,
+        verifier_path=os.getenv("PII_VERIFIER_PATH") or None,
         device=os.getenv("PII_DEVICE", "cpu"),
         ocr=os.getenv("PII_OCR", "on") == "on",
         force_pdf_ocr=os.getenv("PII_FORCE_PDF_OCR", "off") == "on",
@@ -117,6 +113,7 @@ def load_settings() -> Settings:
         dictionary_path=os.getenv("PII_DICTIONARY_PATH") or None,
         data_dir=os.getenv("PII_DATA_DIR") or None,
         storage_key_file=os.getenv("PII_STORAGE_KEY_FILE") or None,
+        pseudonym_key_file=os.getenv("PII_PSEUDONYM_KEY_FILE") or None,
         retention_days=int(retention),
         **limits,
     )

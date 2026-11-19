@@ -28,7 +28,7 @@ const env = {
   PII_DATA_DIR: join(dir, "data"), PII_STORAGE_KEY_FILE: storageKey,
   PII_HMAC_KEYRING: join(dir, "keyring.json"), PII_API_KEYS_FILE: join(dir, "api-keys.json"),
 };
-execFileSync(python, ["-c", "import sys; from pii_app.store import migrate; migrate(sys.argv[1])", url],
+execFileSync(python, ["-c", "import sys; from pii_app.store.store import migrate; migrate(sys.argv[1])", url],
              { env, cwd: root, stdio: "inherit" });
 
 // A certificate for 127.0.0.1, valid for a day; its key never leaves the temp folder.

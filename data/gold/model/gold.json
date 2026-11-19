@@ -1,0 +1,1432 @@
+{
+ "access00.txt": [
+  [
+   "IP_ADDRESS",
+   "203.0.113.91"
+  ],
+  [
+   "SECRET",
+   "copper-copper-730!"
+  ],
+  [
+   "SECRET",
+   "sk_test_seqf9q3q9gukunarzdnuh6s2"
+  ],
+  [
+   "USERNAME",
+   "kavya_nair41"
+  ]
+ ],
+ "access01.txt": [
+  [
+   "IP_ADDRESS",
+   "203.0.113.104"
+  ],
+  [
+   "SECRET",
+   "maple-maple-262!"
+  ],
+  [
+   "SECRET",
+   "sk_test_xvhqzhq4mc8dyeas2v7fanmj"
+  ],
+  [
+   "USERNAME",
+   "arjun_nair89"
+  ]
+ ],
+ "access02.txt": [
+  [
+   "IP_ADDRESS",
+   "203.0.113.173"
+  ],
+  [
+   "SECRET",
+   "sk_test_twqhrwuxgy9rh3r42r9q57gx"
+  ],
+  [
+   "SECRET",
+   "violet-harbor-495!"
+  ],
+  [
+   "USERNAME",
+   "fatima_novak83"
+  ]
+ ],
+ "access03.txt": [
+  [
+   "IP_ADDRESS",
+   "203.0.113.51"
+  ],
+  [
+   "SECRET",
+   "copper-violet-589!"
+  ],
+  [
+   "SECRET",
+   "sk_test_7zns4u39sq6y4cfx4wtyukhw"
+  ],
+  [
+   "USERNAME",
+   "diego_moss73"
+  ]
+ ],
+ "access04.txt": [
+  [
+   "IP_ADDRESS",
+   "203.0.113.165"
+  ],
+  [
+   "SECRET",
+   "lantern-harbor-625!"
+  ],
+  [
+   "SECRET",
+   "sk_test_snwt5dg96c9vrkfjkx6da6dz"
+  ],
+  [
+   "USERNAME",
+   "asha_rao59"
+  ]
+ ],
+ "case00.txt": [
+  [
+   "ALIAS",
+   "Duke Haddad"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "student visa holder"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "2011 conviction for assault"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "the Green Party"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "gay"
+  ]
+ ],
+ "case01.txt": [
+  [
+   "ALIAS",
+   "Red Okafor"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "asylum seeker"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "2014 conviction for theft"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "the Green Party"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "gay"
+  ]
+ ],
+ "case02.txt": [
+  [
+   "ALIAS",
+   "Red Lee"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "student visa holder"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "2019 conviction for fraud"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "the Labour Party"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "heterosexual"
+  ]
+ ],
+ "case03.txt": [
+  [
+   "ALIAS",
+   "Red Novak"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "student visa holder"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "2019 conviction for fraud"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "the Liberal Party"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "bisexual"
+  ]
+ ],
+ "case04.txt": [
+  [
+   "ALIAS",
+   "Sparrow Tanaka"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "student visa holder"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "2019 conviction for fraud"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "the Labour Party"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "bisexual"
+  ]
+ ],
+ "chat00.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-98969946"
+  ],
+  [
+   "ADDRESS",
+   "134 Hill Crescent, Pune 411019"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "22 June 1991"
+  ],
+  [
+   "PERSON",
+   "Kavya Khan"
+  ],
+  [
+   "PHONE",
+   "555-895-9817"
+  ]
+ ],
+ "chat01.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "889100298911"
+  ],
+  [
+   "ADDRESS",
+   "238 Hill Crescent, Springfield, IL 62752"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1 June 1978"
+  ],
+  [
+   "PERSON",
+   "Ravi Das"
+  ],
+  [
+   "PHONE",
+   "555-885-7697"
+  ]
+ ],
+ "chat02.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-70949335"
+  ],
+  [
+   "ADDRESS",
+   "43 Lake View Road, Springfield, IL 62757"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1952-12-19"
+  ],
+  [
+   "PERSON",
+   "Lena Lindqvist"
+  ],
+  [
+   "PHONE",
+   "555-630-8113"
+  ]
+ ],
+ "chat03.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-60213048"
+  ],
+  [
+   "ADDRESS",
+   "161 Lake View Road, Springfield, IL 62782"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "2001-04-18"
+  ],
+  [
+   "PERSON",
+   "Priya Tanaka"
+  ],
+  [
+   "PHONE",
+   "555-872-2590"
+  ]
+ ],
+ "chat04.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-45629249"
+  ],
+  [
+   "ADDRESS",
+   "9 Park Avenue, Leeds LS1 4AP"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1959-04-07"
+  ],
+  [
+   "PERSON",
+   "Yuki Moreno"
+  ],
+  [
+   "PHONE",
+   "555-682-9745"
+  ]
+ ],
+ "chat05.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "227822179580"
+  ],
+  [
+   "ADDRESS",
+   "105 Mill Street, Springfield, IL 62745"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "October 15, 2005"
+  ],
+  [
+   "PERSON",
+   "Chen Rao"
+  ],
+  [
+   "PHONE",
+   "555-356-3109"
+  ]
+ ],
+ "chat06.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-28573992"
+  ],
+  [
+   "ADDRESS",
+   "25 Elm Street, Pune 411059"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "May 28, 1984"
+  ],
+  [
+   "PERSON",
+   "Tom Park"
+  ],
+  [
+   "PHONE",
+   "555-964-4585"
+  ]
+ ],
+ "chat07.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "504270475387"
+  ],
+  [
+   "ADDRESS",
+   "240 Orchard Way, Springfield, IL 62737"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1990-04-25"
+  ],
+  [
+   "PERSON",
+   "Priya Bell"
+  ],
+  [
+   "PHONE",
+   "555-186-8016"
+  ]
+ ],
+ "chat08.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-27781486"
+  ],
+  [
+   "ADDRESS",
+   "122 Lake View Road, Leeds LS6 2AP"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "3 September 1983"
+  ],
+  [
+   "PERSON",
+   "Ravi Bell"
+  ],
+  [
+   "PHONE",
+   "555-825-8501"
+  ]
+ ],
+ "chat09.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-90633170"
+  ],
+  [
+   "ADDRESS",
+   "65 Orchard Way, Springfield, IL 62713"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1990-04-23"
+  ],
+  [
+   "PERSON",
+   "Chen Moreno"
+  ],
+  [
+   "PHONE",
+   "555-210-7250"
+  ]
+ ],
+ "health00.txt": [
+  [
+   "AGE",
+   "32"
+  ],
+  [
+   "GENDER",
+   "male"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "arthritis"
+  ],
+  [
+   "MEDICATION",
+   "levetiracetam"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "Tamil"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "Jewish"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "Rail Staff Association"
+  ],
+  [
+   "VETERAN_STATUS",
+   "army veteran"
+  ]
+ ],
+ "health01.txt": [
+  [
+   "AGE",
+   "26"
+  ],
+  [
+   "GENDER",
+   "female"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "epilepsy"
+  ],
+  [
+   "MEDICATION",
+   "salbutamol"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "Yoruba"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "Catholic"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "Dockworkers Union"
+  ],
+  [
+   "VETERAN_STATUS",
+   "navy veteran"
+  ]
+ ],
+ "health02.txt": [
+  [
+   "AGE",
+   "33"
+  ],
+  [
+   "GENDER",
+   "female"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "epilepsy"
+  ],
+  [
+   "MEDICATION",
+   "lisinopril"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "Quechua"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "Jewish"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "Rail Staff Association"
+  ],
+  [
+   "VETERAN_STATUS",
+   "army veteran"
+  ]
+ ],
+ "health03.txt": [
+  [
+   "AGE",
+   "77"
+  ],
+  [
+   "GENDER",
+   "female"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "asthma"
+  ],
+  [
+   "MEDICATION",
+   "salbutamol"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "Basque"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "Buddhist"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "Dockworkers Union"
+  ],
+  [
+   "VETERAN_STATUS",
+   "navy veteran"
+  ]
+ ],
+ "health04.txt": [
+  [
+   "AGE",
+   "28"
+  ],
+  [
+   "GENDER",
+   "female"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "type 2 diabetes"
+  ],
+  [
+   "MEDICATION",
+   "levetiracetam"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "Yoruba"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "Buddhist"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "Dockworkers Union"
+  ],
+  [
+   "VETERAN_STATUS",
+   "navy veteran"
+  ]
+ ],
+ "identity00.txt": [
+  [
+   "DRIVERS_LICENSE",
+   "DL-2112-650649"
+  ],
+  [
+   "FIRST_NAME",
+   "Sam"
+  ],
+  [
+   "GOVERNMENT_ID",
+   "NID-964066019"
+  ],
+  [
+   "LAST_NAME",
+   "Iyer"
+  ],
+  [
+   "LOCATION",
+   "Kenya"
+  ],
+  [
+   "NATIONAL_ORIGIN",
+   "Kenyan"
+  ],
+  [
+   "PASSPORT",
+   "L7088743"
+  ],
+  [
+   "TAX_ID",
+   "96-2784143"
+  ]
+ ],
+ "identity01.txt": [
+  [
+   "DRIVERS_LICENSE",
+   "DL-4944-497668"
+  ],
+  [
+   "FIRST_NAME",
+   "Omar"
+  ],
+  [
+   "GOVERNMENT_ID",
+   "NID-529454714"
+  ],
+  [
+   "LAST_NAME",
+   "Park"
+  ],
+  [
+   "LOCATION",
+   "Vietnam"
+  ],
+  [
+   "NATIONAL_ORIGIN",
+   "Vietnamese"
+  ],
+  [
+   "PASSPORT",
+   "P7209542"
+  ],
+  [
+   "TAX_ID",
+   "10-2445759"
+  ]
+ ],
+ "identity02.txt": [
+  [
+   "DRIVERS_LICENSE",
+   "DL-1014-901193"
+  ],
+  [
+   "FIRST_NAME",
+   "Ingrid"
+  ],
+  [
+   "GOVERNMENT_ID",
+   "NID-662336111"
+  ],
+  [
+   "LAST_NAME",
+   "Iyer"
+  ],
+  [
+   "LOCATION",
+   "Jordan"
+  ],
+  [
+   "NATIONAL_ORIGIN",
+   "Kenyan"
+  ],
+  [
+   "PASSPORT",
+   "N1757123"
+  ],
+  [
+   "TAX_ID",
+   "25-5602834"
+  ]
+ ],
+ "identity03.txt": [
+  [
+   "DRIVERS_LICENSE",
+   "DL-5704-308319"
+  ],
+  [
+   "FIRST_NAME",
+   "Lena"
+  ],
+  [
+   "GOVERNMENT_ID",
+   "NID-529205429"
+  ],
+  [
+   "LAST_NAME",
+   "Okafor"
+  ],
+  [
+   "LOCATION",
+   "Norway"
+  ],
+  [
+   "NATIONAL_ORIGIN",
+   "Vietnamese"
+  ],
+  [
+   "PASSPORT",
+   "N4938594"
+  ],
+  [
+   "TAX_ID",
+   "48-9000169"
+  ]
+ ],
+ "identity04.txt": [
+  [
+   "DRIVERS_LICENSE",
+   "DL-2003-356123"
+  ],
+  [
+   "FIRST_NAME",
+   "Kavya"
+  ],
+  [
+   "GOVERNMENT_ID",
+   "NID-281595411"
+  ],
+  [
+   "LAST_NAME",
+   "Bell"
+  ],
+  [
+   "LOCATION",
+   "Vietnam"
+  ],
+  [
+   "NATIONAL_ORIGIN",
+   "Norwegian"
+  ],
+  [
+   "PASSPORT",
+   "M7422495"
+  ],
+  [
+   "TAX_ID",
+   "78-1456079"
+  ]
+ ],
+ "intake00.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-48180622"
+  ],
+  [
+   "ADDRESS",
+   "78 Park Avenue, Leeds LS1 1AP"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1964-04-07"
+  ],
+  [
+   "EMAIL",
+   "kavya.rao91@example.com"
+  ],
+  [
+   "PERSON",
+   "Kavya Rao"
+  ],
+  [
+   "PHONE",
+   "555-221-9345"
+  ],
+  [
+   "PRIVATE_DATE",
+   "6 August 2026"
+  ]
+ ],
+ "intake01.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "194821059558"
+  ],
+  [
+   "ADDRESS",
+   "44 Park Avenue, Leeds LS3 2AP"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "April 27, 1989"
+  ],
+  [
+   "EMAIL",
+   "tom.das65@example.com"
+  ],
+  [
+   "PERSON",
+   "Tom Das"
+  ],
+  [
+   "PHONE",
+   "555-279-2973"
+  ],
+  [
+   "PRIVATE_DATE",
+   "December 25, 2026"
+  ]
+ ],
+ "intake02.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "522997013761"
+  ],
+  [
+   "ADDRESS",
+   "211 Station Road, Springfield, IL 62791"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "February 3, 1971"
+  ],
+  [
+   "EMAIL",
+   "sam.bell51@example.com"
+  ],
+  [
+   "PERSON",
+   "Sam Bell"
+  ],
+  [
+   "PHONE",
+   "555-715-9394"
+  ],
+  [
+   "PRIVATE_DATE",
+   "2026-08-07"
+  ]
+ ],
+ "intake03.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "992075690578"
+  ],
+  [
+   "ADDRESS",
+   "92 Hill Crescent, Springfield, IL 62710"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1973-04-25"
+  ],
+  [
+   "EMAIL",
+   "asha.moreno75@example.com"
+  ],
+  [
+   "PERSON",
+   "Asha Moreno"
+  ],
+  [
+   "PHONE",
+   "555-224-9322"
+  ],
+  [
+   "PRIVATE_DATE",
+   "10 March 2026"
+  ]
+ ],
+ "intake04.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-90751928"
+  ],
+  [
+   "ADDRESS",
+   "74 Lake View Road, Springfield, IL 62757"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1962-06-16"
+  ],
+  [
+   "EMAIL",
+   "chen.iyer12@example.com"
+  ],
+  [
+   "PERSON",
+   "Chen Iyer"
+  ],
+  [
+   "PHONE",
+   "555-581-4109"
+  ],
+  [
+   "PRIVATE_DATE",
+   "28 April 2025"
+  ]
+ ],
+ "intake05.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "902436216632"
+  ],
+  [
+   "ADDRESS",
+   "140 Church Lane, Leeds LS6 7AP"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "2004-08-15"
+  ],
+  [
+   "EMAIL",
+   "yuki.okafor2@example.com"
+  ],
+  [
+   "PERSON",
+   "Yuki Okafor"
+  ],
+  [
+   "PHONE",
+   "555-125-3362"
+  ],
+  [
+   "PRIVATE_DATE",
+   "2026-08-27"
+  ]
+ ],
+ "intake06.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "850966185565"
+  ],
+  [
+   "ADDRESS",
+   "98 Orchard Way, Pune 411058"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1974-04-21"
+  ],
+  [
+   "EMAIL",
+   "asha.tanaka15@example.com"
+  ],
+  [
+   "PERSON",
+   "Asha Tanaka"
+  ],
+  [
+   "PHONE",
+   "555-145-6184"
+  ],
+  [
+   "PRIVATE_DATE",
+   "May 6, 2025"
+  ]
+ ],
+ "intake07.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-75664969"
+  ],
+  [
+   "ADDRESS",
+   "67 Hill Crescent, Pune 411063"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1 October 1971"
+  ],
+  [
+   "EMAIL",
+   "priya.moss68@example.com"
+  ],
+  [
+   "PERSON",
+   "Priya Moss"
+  ],
+  [
+   "PHONE",
+   "555-260-4280"
+  ],
+  [
+   "PRIVATE_DATE",
+   "May 2, 2026"
+  ]
+ ],
+ "intake08.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-79529381"
+  ],
+  [
+   "ADDRESS",
+   "71 Mill Street, Pune 411037"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1961-05-26"
+  ],
+  [
+   "EMAIL",
+   "fatima.khan8@example.com"
+  ],
+  [
+   "PERSON",
+   "Fatima Khan"
+  ],
+  [
+   "PHONE",
+   "555-145-3254"
+  ],
+  [
+   "PRIVATE_DATE",
+   "19 July 2025"
+  ]
+ ],
+ "intake09.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-71116292"
+  ],
+  [
+   "ADDRESS",
+   "69 Mill Street, Leeds LS5 5AP"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "1962-08-09"
+  ],
+  [
+   "EMAIL",
+   "ingrid.park96@example.com"
+  ],
+  [
+   "PERSON",
+   "Ingrid Park"
+  ],
+  [
+   "PHONE",
+   "555-599-6072"
+  ],
+  [
+   "PRIVATE_DATE",
+   "2025-06-16"
+  ]
+ ],
+ "letter00.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-88932225"
+  ],
+  [
+   "ADDRESS",
+   "98 Orchard Way, Pune 411050"
+  ],
+  [
+   "EMAIL",
+   "tom.haddad2@example.com"
+  ],
+  [
+   "PERSON",
+   "Chen Iyer"
+  ],
+  [
+   "PERSON",
+   "Tom Haddad"
+  ],
+  [
+   "PRIVATE_DATE",
+   "August 27, 2026"
+  ]
+ ],
+ "letter01.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "658309939045"
+  ],
+  [
+   "ADDRESS",
+   "180 Hill Crescent, Pune 411082"
+  ],
+  [
+   "EMAIL",
+   "lena.khan47@example.com"
+  ],
+  [
+   "PERSON",
+   "Lena Khan"
+  ],
+  [
+   "PERSON",
+   "Meera Park"
+  ],
+  [
+   "PRIVATE_DATE",
+   "September 11, 2026"
+  ]
+ ],
+ "letter02.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "327272499819"
+  ],
+  [
+   "ADDRESS",
+   "217 Lake View Road, Pune 411044"
+  ],
+  [
+   "EMAIL",
+   "yuki.park35@example.com"
+  ],
+  [
+   "PERSON",
+   "Priya Khan"
+  ],
+  [
+   "PERSON",
+   "Yuki Park"
+  ],
+  [
+   "PRIVATE_DATE",
+   "26 September 2025"
+  ]
+ ],
+ "letter03.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-20654485"
+  ],
+  [
+   "ADDRESS",
+   "154 Orchard Way, Pune 411072"
+  ],
+  [
+   "EMAIL",
+   "lena.haddad1@example.com"
+  ],
+  [
+   "PERSON",
+   "Lena Bell"
+  ],
+  [
+   "PERSON",
+   "Lena Haddad"
+  ],
+  [
+   "PRIVATE_DATE",
+   "August 25, 2025"
+  ]
+ ],
+ "letter04.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "929802136966"
+  ],
+  [
+   "ADDRESS",
+   "69 Church Lane, Leeds LS4 5AP"
+  ],
+  [
+   "EMAIL",
+   "chen.tanaka83@example.com"
+  ],
+  [
+   "PERSON",
+   "Chen Tanaka"
+  ],
+  [
+   "PERSON",
+   "Ravi Park"
+  ],
+  [
+   "PRIVATE_DATE",
+   "2025-08-13"
+  ]
+ ],
+ "letter05.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "AC-76306292"
+  ],
+  [
+   "ADDRESS",
+   "126 Orchard Way, Pune 411043"
+  ],
+  [
+   "EMAIL",
+   "omar.shah85@example.com"
+  ],
+  [
+   "PERSON",
+   "Omar Shah"
+  ],
+  [
+   "PERSON",
+   "Priya Shah"
+  ],
+  [
+   "PRIVATE_DATE",
+   "2025-08-22"
+  ]
+ ],
+ "letter06.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "213352628251"
+  ],
+  [
+   "ADDRESS",
+   "46 Mill Street, Springfield, IL 62767"
+  ],
+  [
+   "EMAIL",
+   "ravi.tanaka80@example.com"
+  ],
+  [
+   "PERSON",
+   "Ravi Tanaka"
+  ],
+  [
+   "PERSON",
+   "Yuki Khan"
+  ],
+  [
+   "PRIVATE_DATE",
+   "12 March 2025"
+  ]
+ ],
+ "letter07.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "274498068071"
+  ],
+  [
+   "ADDRESS",
+   "69 Hill Crescent, Pune 411021"
+  ],
+  [
+   "EMAIL",
+   "diego.bell84@example.com"
+  ],
+  [
+   "PERSON",
+   "Diego Bell"
+  ],
+  [
+   "PERSON",
+   "Lena Lindqvist"
+  ],
+  [
+   "PRIVATE_DATE",
+   "August 16, 2025"
+  ]
+ ],
+ "letter08.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "651176135960"
+  ],
+  [
+   "ADDRESS",
+   "236 Church Lane, Springfield, IL 62721"
+  ],
+  [
+   "EMAIL",
+   "kavya.iyer16@example.com"
+  ],
+  [
+   "PERSON",
+   "Kavya Iyer"
+  ],
+  [
+   "PERSON",
+   "Priya Nair"
+  ],
+  [
+   "PRIVATE_DATE",
+   "5 November 2025"
+  ]
+ ],
+ "letter09.txt": [
+  [
+   "ACCOUNT_IDENTIFIER",
+   "937038895011"
+  ],
+  [
+   "ADDRESS",
+   "112 Church Lane, Leeds LS2 1AP"
+  ],
+  [
+   "EMAIL",
+   "priya.shah94@example.com"
+  ],
+  [
+   "PERSON",
+   "Priya Shah"
+  ],
+  [
+   "PERSON",
+   "Sam Nair"
+  ],
+  [
+   "PRIVATE_DATE",
+   "October 11, 2026"
+  ]
+ ],
+ "payment00.txt": [
+  [
+   "BANK_ACCOUNT",
+   "GB36 UVBT 9006 7290 2129 31"
+  ],
+  [
+   "CARD_EXPIRY",
+   "06/29"
+  ],
+  [
+   "CARD_SECURITY_CODE",
+   "554"
+  ],
+  [
+   "PAYMENT_CARD",
+   "5567 9907 6350 1570"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "235246082"
+  ]
+ ],
+ "payment01.txt": [
+  [
+   "BANK_ACCOUNT",
+   "GB87 CVNR 7195 4722 2183 77"
+  ],
+  [
+   "CARD_EXPIRY",
+   "02/31"
+  ],
+  [
+   "CARD_SECURITY_CODE",
+   "344"
+  ],
+  [
+   "PAYMENT_CARD",
+   "5185 3401 8255 6718"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "107492391"
+  ]
+ ],
+ "payment02.txt": [
+  [
+   "BANK_ACCOUNT",
+   "GB62 FTDC 5838 1005 5153 84"
+  ],
+  [
+   "CARD_EXPIRY",
+   "04/30"
+  ],
+  [
+   "CARD_SECURITY_CODE",
+   "470"
+  ],
+  [
+   "PAYMENT_CARD",
+   "5723 9783 5817 7840"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "431321138"
+  ]
+ ],
+ "payment03.txt": [
+  [
+   "BANK_ACCOUNT",
+   "GB05 PAJT 3119 3621 1641 19"
+  ],
+  [
+   "CARD_EXPIRY",
+   "09/27"
+  ],
+  [
+   "CARD_SECURITY_CODE",
+   "399"
+  ],
+  [
+   "PAYMENT_CARD",
+   "5987 1918 9742 5768"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "575921627"
+  ]
+ ],
+ "payment04.txt": [
+  [
+   "BANK_ACCOUNT",
+   "GB26 WEWK 7570 7509 2020 56"
+  ],
+  [
+   "CARD_EXPIRY",
+   "08/28"
+  ],
+  [
+   "CARD_SECURITY_CODE",
+   "532"
+  ],
+  [
+   "PAYMENT_CARD",
+   "5487 7942 2181 4204"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "245660111"
+  ]
+ ]
+}

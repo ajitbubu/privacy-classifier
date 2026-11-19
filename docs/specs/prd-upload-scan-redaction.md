@@ -2,7 +2,7 @@
 
 Nov 13, 2026 · Ajit Sahu. Converted from the Word original on 2026-11-17; this Markdown file is now
 the source of truth (the .docx is in git history). Code cites a requirement as `PRD <ID>`, for
-example `# PRD X3`; see [README.md](README.md). tests/test_spec_traceability.py checks that every
+example `# PRD X3`; see [README.md](README.md). tests/unit/test_spec_traceability.py checks that every
 requirement marked Built or Partial is cited by code and by a test, and that nothing cites a
 requirement marked Not built.
 
@@ -137,7 +137,7 @@ The results page leads with three numbers: how many sensitive values were detect
 | R3 | Breakdown by category (PI, PHI, PFI and others) and by data type, with detected and redacted side by side | Must | Built | Categories are rolled up in the UI |
 | R4 | Breakdown by file: file name, type, detected, redacted, status | Must | Partial | No file type column; adds coverage and awaiting |
 | R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Partial | Counts per file, type and style; no masked preview, location or time per value (results show no values, even masked) |
-| R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer and file reason codes; no "report only" or "dismissed" |
+| R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer, kept because the finding needs review (gap T33: such a finding starts as Keep) and file reason codes; no "report only" or "dismissed" |
 | R7 | Verification result per file: the redacted file was re-scanned and nothing remained, or what remained | Must | Partial | Verified, or a reason code such as residual_detection; never what remained |
 | R8 | Download: redacted files (single or as a ZIP) and a summary report in PDF and CSV | Must | Partial | No PDF report |
 | R9 | Clicking any count filters the findings list to exactly those items | Should | Not built | |
@@ -156,7 +156,7 @@ The user chooses how a redacted value looks. There is one default style for the 
 
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
-| X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | |
+| X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | Also generalize, pseudonymize and hash (gap T26a, T26b); the last two only with the server's pseudonym key |
 | X2 | Per data type override, for example names as labels and card numbers as partial mask | Must | Built | Sent as per-type decisions with a style |
 | X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is always 5 |
 | X4 | Label text comes from the data type name and is editable: \[FIRST NAME\], \[LAST NAME\], \[AADHAAR\], \[MRN\] | Must | Built | |

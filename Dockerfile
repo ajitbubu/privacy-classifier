@@ -5,7 +5,7 @@
 #
 #   docker build -t privacy-classifier .                          # model-backed (default)
 #   docker build --build-arg EXTRAS="postgres" -t ... .           # rules only, no torch
-#   docker build --build-arg EXTRAS="opf postgres s3 sftp" ...  # + S3 and SFTP sources
+#   docker build --build-arg EXTRAS="gliner2 postgres s3 sftp" ...  # + S3 and SFTP sources
 #   ... add "columnar msg" for Parquet, Avro and Outlook .msg files
 # SQL (SQLite, PostgreSQL) and SharePoint sources need no extra.
 #
@@ -28,7 +28,7 @@ RUN npm run build \
  && PII_UI_API_KEY=image-build-has-no-ui-key-0123456789abcdef npm run check:bundle
 
 FROM ${PYTHON_IMAGE} AS build
-ARG EXTRAS="opf postgres"
+ARG EXTRAS="gliner2 postgres"
 ENV UV_LINK_MODE=copy UV_COMPILE_BYTECODE=1 UV_PROJECT_ENVIRONMENT=/opt/venv
 RUN pip install --no-cache-dir uv==0.11.7
 WORKDIR /src

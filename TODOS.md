@@ -26,7 +26,7 @@
 
 ## From /plan-eng-review 2026-11-14 (AI Data Discovery upload UI, ~/.gstack/projects/ajitbubu-privacy-classifier/main-eng-review-20261114-001300.md)
 
-- [x] **Streaming extraction for files over 10 MB (T-LARGE) — now scheduled as Wave 3 (T11, T12).** Done earlier (checkbox was stale; confirmed 2026-11-15): extract_stream handles TXT, LOG, JSONL, CSV, XLSX and PDF up to 2 GB, tests/test_streaming_extract.py.
+- [x] **Streaming extraction for files over 10 MB (T-LARGE) — now scheduled as Wave 3 (T11, T12).** Done earlier (checkbox was stale; confirmed 2026-11-15): extract_stream handles TXT, LOG, JSONL, CSV, XLSX and PDF up to 2 GB, tests/unit/test_streaming_extract.py.
   Moved from deferred by eng D2 (build streaming) and D18 (three waves). Wave 3 also raises the
   upload limits and adds the golden-equivalence contract (D11): files under the old limits must
   extract to identical segments, offsets, anchors and warnings.
@@ -172,7 +172,7 @@
 - [x] **Test gaps (P3).** Done: detector failure on the scan path; per-finding Keep/Redact × approve /
   stale / supersede; 401 on every `/v1` route (with a check that the list covers them all).
 - [x] **Timing-sensitive worker tests (P3).** Done: control after the first saved batch; first batch sent at once. `steady_batches_child` sleeps 0.6 s against a 1 s limit, and
-  the between-batch pause/stop tests can fire before any batch is saved (tests/test_worker.py).
+  the between-batch pause/stop tests can fire before any batch is saved (tests/unit/test_worker.py).
 - [x] **XLSX header cells holding a detected value are refused, not redacted.** Done 2026-11-15, and
   for CSV too (small and streamed), which had the same defect. Extraction prefixes each data cell
   with its header, so masking the header changes every row; the writers now expect the changed

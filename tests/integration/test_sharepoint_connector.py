@@ -1,0 +1,232 @@
+"""SharePoint connector (gap T11) against a local fake of the Graph and token
+endpoints. Synthetic data only."""
+
+import json
+import secrets
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import urlsplit
+
+import pytest
+
+from pii_app.audit.keys import load_keyring
+from pii_app.connectors.base import SourceError
+from pii_app.connectors.sharepoint import SharePointConnector
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job
+from pii_app.pipeline import Pipeline
+from pii_app.settings import Settings
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store
+
+SETTINGS = Settings(provider="none", ocr=False)
+CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)
+TOKEN = "tok-" + "x" * 20
+
+FILES = {
+    "f1": ("staff.csv", b"name,email\nAsha,asha@example.com\n"),
+    "f2": ("notes.txt", b"call 555-123-4567"),
+    "f3": ("tool.exe", b"MZ"),
+    "f4": ("secret.txt", b"ravi@example.com"),  # 403 on download
+}
+
+
+class Graph:
+    def __init__(self):
+        self.calls, self.throttle_once, self.auth_seen_on_download = [], True, []
+        self.bad_secret = False
+        self.tokens_issued, self.reject_next_get, self.foreign_next_link = 0, False, False
+        self.bad_json, self.no_modified = False, False
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _json(self, code, body, headers=None):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                for k, v in (headers or {}).items():
+                    self.send_header(k, v)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self):  # token endpoint
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                if outer.bad_secret or "client_secret=s3cret" not in body:
+                    return self._json(401, {"error": "invalid_client"})
+                outer.tokens_issued += 1
+                self._json(200, {"access_token": TOKEN, "expires_in": 3599})
+
+            def do_GET(self):
+                path = urlsplit(self.path).path
+                outer.calls.append(path)
+                if path.startswith("/download/"):
+                    outer.auth_seen_on_download.append(self.headers.get("Authorization"))
+                    data = FILES[path.rsplit("/", 1)[1]][1]
+                    self.send_response(200)
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
+                if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+                    return self._json(401, {})
+                if outer.reject_next_get:  # the token was revoked early
+                    outer.reject_next_get = False
+                    return self._json(401, {})
+                base = f"http://127.0.0.1:{outer.port}/v1.0"
+                if path == "/v1.0/sites/contoso.sharepoint.com:/sites/HR":
+                    return self._json(200, {"id": "site1"})
+                if path == "/v1.0/sites/site1/drives":
+                    return self._json(200, {"value": [{"name": "Documents", "id": "d1"}]})
+                if path == "/v1.0/drives/d1/root/children":
+                    if outer.throttle_once:
+                        outer.throttle_once = False
+                        return self._json(429, {}, {"Retry-After": "2"})
+                    if outer.bad_json:
+                        data = b"<html>not json</html>"
+                        self.send_response(200)
+                        self.send_header("Content-Length", str(len(data)))
+                        self.end_headers()
+                        return self.wfile.write(data)
+                    nxt = ("https://elsewhere.example/v1.0/page2" if outer.foreign_next_link
+                           else f"{base}/drives/d1/root/children/page2")
+                    return self._json(200, {
+                        "value": [{"id": "dirA", "name": "Payroll", "folder": {}}],
+                        "@odata.nextLink": nxt})
+                if path == "/v1.0/drives/d1/root/children/page2":
+                    item = {"id": "f2", "name": "notes.txt", "size": 17, "eTag": "e2",
+                            "lastModifiedDateTime": "2026-11-01T10:00:00Z", "file": {}}
+                    if outer.no_modified:
+                        del item["lastModifiedDateTime"]
+                    return self._json(200, {"value": [item]})
+                if path == "/v1.0/drives/d1/items/dirA/children":
+                    return self._json(200, {"value": [
+                        {"id": f, "name": FILES[f][0], "size": len(FILES[f][1]), "eTag": "e" + f,
+                         "lastModifiedDateTime": "2026-11-01T10:00:00Z", "file": {}}
+                        for f in ("f1", "f3", "f4")]})
+                if path.startswith("/v1.0/drives/d1/items/") and path.endswith("/content"):
+                    item = path.split("/")[-2]
+                    if item == "f4":
+                        return self._json(403, {})
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{outer.port}/download/{item}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return None
+                return self._json(404, {})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_port
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+
+
+@pytest.fixture
+def graph(tmp_path):
+    g = Graph()
+    secret = tmp_path / "client.secret"
+    secret.write_text("s3cret")
+    g.secret = str(secret)
+    yield g
+    g.close()
+
+
+def source(graph, **kw):
+    return {"tenant_id": "t1", "client_id": "c1", "client_secret_secret": graph.secret,
+            "site_hostname": "contoso.sharepoint.com", "site_path": "sites/HR",
+            "graph_url": f"http://127.0.0.1:{graph.port}/v1.0",
+            "authority": f"http://127.0.0.1:{graph.port}", **kw}
+
+
+def test_lists_through_folders_pages_and_throttling(graph):
+    waits = []
+    c = SharePointConnector(**source(graph), sleep=waits.append)
+    refs = list(c.list_assets())
+    assert sorted(r.locator for r in refs) == ["Payroll/secret.txt", "Payroll/staff.csv", "notes.txt"]
+    assert waits == [2.0] and c.stats["throttled_retries"] == 1
+    assert c.stats["skipped_unsupported"] == 1
+
+
+def test_download_redirect_never_carries_the_token(graph):
+    c = SharePointConnector(**source(graph), sleep=lambda s: None)
+    ref = next(r for r in c.list_assets() if r.locator == "Payroll/staff.csv")
+    assert b"asha@example.com" in c.read(ref)
+    assert graph.auth_seen_on_download == [None]
+
+
+def test_bad_secret_is_an_auth_failure(graph):
+    graph.bad_secret = True
+    with pytest.raises(SourceError) as error:
+        list(SharePointConnector(**source(graph), sleep=lambda s: None).list_assets())
+    assert error.value.code == "sharepoint_auth_failed"
+
+
+def test_wrong_library_name_fails_the_source(graph):
+    with pytest.raises(SourceError) as error:
+        list(SharePointConnector(**source(graph, drive="Nope"), sleep=lambda s: None).list_assets())
+    assert error.value.code == "sharepoint_drive_missing"
+
+
+def test_run_is_partial_on_a_denied_file_and_skips_by_etag(graph, tmp_path, monkeypatch):
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", lambda s: None)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    j = Job.model_validate({"version": 1, "name": "hr-site", "full_rescan_every": 1000,
+                            "source": {"kind": "sharepoint", **source(graph)}})
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+    first = run_job(j, **kwargs)
+    assert first.status == "partial" and first.summary["failures"] == {"permission_denied": 1}
+    second = run_job(j, **kwargs)
+    assert second.summary["assets"]["skipped_unchanged"] == 2
+    store.close()
+
+
+def test_plain_http_endpoints_are_refused_except_localhost(tmp_path):
+    path = tmp_path / "job.yaml"
+    path.write_text("version: 1\nname: s\nsource: {kind: sharepoint, tenant_id: t, client_id: c, "
+                    "client_secret_secret: x, site_hostname: h, graph_url: 'http://graph.example/v1.0'}\n")
+    with pytest.raises(JobConfigError):
+        load_job(str(path))
+
+
+# --- review fixes (2026-11-16 /review of PR #2) ------------------------------------------
+
+
+def no_wait(graph, **kw):
+    return SharePointConnector(**source(graph, **kw), sleep=lambda s: None)
+
+
+def test_next_link_to_another_host_is_refused(graph):
+    graph.foreign_next_link = True
+    with pytest.raises(SourceError) as error:
+        list(no_wait(graph).list_assets())
+    assert error.value.code == "sharepoint_list_failed"
+
+
+def test_a_rejected_token_is_replaced_once(graph):
+    c = no_wait(graph)
+    refs = list(c.list_assets())
+    graph.reject_next_get = True
+    ref = next(r for r in refs if r.locator == "Payroll/staff.csv")
+    assert b"asha@example.com" in c.read(ref)
+    assert graph.tokens_issued == 2
+
+
+def test_a_page_that_is_not_json_is_a_source_failure(graph):
+    graph.bad_json = True
+    with pytest.raises(SourceError) as error:
+        list(no_wait(graph).list_assets())
+    assert error.value.code == "sharepoint_list_failed"
+
+
+def test_unknown_modified_time_is_left_out(graph):
+    graph.no_modified = True
+    ref = next(r for r in no_wait(graph).list_assets() if r.locator == "notes.txt")
+    assert "modified_ms" not in ref.metadata

@@ -1,0 +1,639 @@
+# GLiNER2 labels: the built-in configuration, written out (gap T35b). Copy it, change it,
+# and point PII_GLINER2_LABELS_PATH at the copy; unset, the built-in labels apply.
+# Format: src/pii_app/detectors/model_labels.py. Cut-offs are starting points, not calibrated.
+version: 1
+labels:
+- label: person
+  entity: PERSON
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - name
+  - mr
+  - mrs
+  - ms
+  - dr
+  - dear
+  - signed
+- label: full_name
+  entity: PERSON
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - name
+  - mr
+  - mrs
+  - ms
+  - dr
+  - dear
+  - signed
+- label: first_name
+  entity: FIRST_NAME
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: middle_name
+  entity: MIDDLE_NAME
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: last_name
+  entity: LAST_NAME
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: date_of_birth
+  entity: DATE_OF_BIRTH
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - birth
+  - dob
+  - born
+- label: email
+  entity: EMAIL
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - email
+  - e-mail
+  - mail
+- label: phone_number
+  entity: PHONE
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - phone
+  - mobile
+  - tel
+  - telephone
+  - call
+  - cell
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: address
+  entity: ADDRESS
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - address
+  - street
+  - road
+  - residence
+  - ship to
+  - deliver to
+- label: street_address
+  entity: ADDRESS
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - address
+  - street
+  - road
+  - residence
+  - ship to
+  - deliver to
+- label: city
+  entity: LOCATION
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: state_or_region
+  entity: LOCATION
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: postal_code
+  entity: POSTAL_CODE
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: country
+  entity: LOCATION
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: government_id
+  entity: GOVERNMENT_ID
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - national id
+  - id number
+  - identity
+  - identification
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: national_id_number
+  entity: GOVERNMENT_ID
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - national id
+  - id number
+  - identity
+  - identification
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: passport_number
+  entity: PASSPORT
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - passport
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: drivers_license_number
+  entity: DRIVERS_LICENSE
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - driving
+  - driver
+  - licence
+  - license
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: license_number
+  entity: LICENSE_NUMBER
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: tax_id
+  entity: TAX_ID
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - tax
+  - tin
+  - vat
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: tax_number
+  entity: TAX_ID
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - tax
+  - tin
+  - vat
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: bank_account
+  entity: BANK_ACCOUNT
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: true
+  review_only: false
+  context_positive:
+  - bank
+  - account
+  - iban
+  - a/c
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: account_number
+  entity: ACCOUNT_IDENTIFIER
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: true
+  review_only: false
+  context_positive:
+  - account
+  - acct
+  - a/c
+  - customer number
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: routing_number
+  entity: ROUTING_NUMBER
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - routing
+  - sort code
+  - ifsc
+  - aba
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: iban
+  entity: BANK_ACCOUNT
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: true
+  review_only: false
+  context_positive:
+  - bank
+  - account
+  - iban
+  - a/c
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: payment_card
+  entity: PAYMENT_CARD
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - card
+  - visa
+  - mastercard
+  - amex
+  - credit
+  - debit
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: card_number
+  entity: PAYMENT_CARD
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - card
+  - visa
+  - mastercard
+  - amex
+  - credit
+  - debit
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: card_expiry
+  entity: CARD_EXPIRY
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - expiry
+  - expires
+  - valid thru
+- label: card_cvv
+  entity: CARD_SECURITY_CODE
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - cvv
+  - cvc
+  - security code
+- label: username
+  entity: USERNAME
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - username
+  - user name
+  - login
+  - user id
+- label: ip_address
+  entity: IP_ADDRESS
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+  context_positive:
+  - ip
+  - host
+  - address
+  context_negative:
+  - version
+  - release
+- label: account_id
+  entity: ACCOUNT_IDENTIFIER
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: true
+  review_only: false
+  context_positive:
+  - account
+  - acct
+  - a/c
+  - customer number
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: sensitive_account_id
+  entity: ACCOUNT_IDENTIFIER
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: true
+  review_only: false
+  context_positive:
+  - account
+  - acct
+  - a/c
+  - customer number
+  context_negative:
+  - order
+  - invoice
+  - ticket
+  - sku
+  - tracking
+  - reference
+- label: password
+  entity: SECRET
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - password
+  - passwd
+  - secret
+  - token
+  - api key
+  - credential
+- label: secret
+  entity: SECRET
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - password
+  - passwd
+  - secret
+  - token
+  - api key
+  - credential
+- label: api_key
+  entity: SECRET
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - password
+  - passwd
+  - secret
+  - token
+  - api key
+  - credential
+- label: access_token
+  entity: SECRET
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - password
+  - passwd
+  - secret
+  - token
+  - api key
+  - credential
+- label: recovery_code
+  entity: SECRET
+  threshold: 0.4
+  review_threshold: 0.25
+  trained: true
+  review_only: false
+  context_positive:
+  - password
+  - passwd
+  - secret
+  - token
+  - api key
+  - credential
+- label: sensitive_date
+  entity: PRIVATE_DATE
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: document_date
+  entity: PRIVATE_DATE
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: expiration_date
+  entity: PRIVATE_DATE
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: transaction_date
+  entity: PRIVATE_DATE
+  threshold: 0.55
+  review_threshold: 0.35
+  trained: true
+  review_only: false
+- label: medical_condition
+  entity: MEDICAL_CONDITION
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: medication
+  entity: MEDICATION
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: ethnicity
+  entity: RACIAL_ETHNIC_ORIGIN
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: religion
+  entity: RELIGIOUS_BELIEF
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: political_affiliation
+  entity: POLITICAL_OPINION
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: trade_union_membership
+  entity: TRADE_UNION_MEMBERSHIP
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: sexual_orientation
+  entity: SEX_LIFE_OR_ORIENTATION
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: biometric_data
+  entity: BIOMETRIC_DATA
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: genetic_data
+  entity: GENETIC_DATA
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: criminal_record
+  entity: CRIMINAL_RECORD
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: citizenship_or_immigration_status
+  entity: CITIZENSHIP_IMMIGRATION_STATUS
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: nationality
+  entity: NATIONAL_ORIGIN
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: gender
+  entity: GENDER
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: gender_identity
+  entity: GENDER_IDENTITY
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: age
+  entity: AGE
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: veteran_status
+  entity: VETERAN_STATUS
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: alias
+  entity: ALIAS
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: false
+- label: date
+  entity: PRIVATE_DATE
+  threshold: 0.5
+  review_threshold: 0.5
+  trained: false
+  review_only: true

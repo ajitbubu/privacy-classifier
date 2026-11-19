@@ -1,0 +1,4 @@
+Invoice INV-2025-8699 dated July 27, 2026, due 1 August 2026.
+Order 469-81-3786 for Morgan Stanley.
+Part AB-45319, quantity 131, total 3242.00 USD.
+Batch reference 6485 0173 9273 9383.

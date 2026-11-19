@@ -9,7 +9,7 @@ source:
 interval_minutes: 1440       # used by `privacy-scan serve` (compose); ignored by `run`
 full_rescan_every: 7
 # watch: true                # also read files as they change; needs an image built with
-                             # EXTRAS="opf postgres watch". Network shares often send no events.
+                             # EXTRAS="gliner2 postgres watch". Network shares often send no events.
 alerts:
   - kind: webhook
     url_secret: /run/secrets/webhook_url   # a file holding the URL; it may contain a token

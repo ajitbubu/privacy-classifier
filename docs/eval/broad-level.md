@@ -1,7 +1,7 @@
 # The "Broad" confidence level: definition and measurement
 
-Measured 2026-11-15 with `tests/eval/broad.py`, rules only (no model). Reproduce with
-`.venv/bin/python tests/eval/broad.py`; the random sample is seeded.
+Measured 2026-11-15 with `tests/eval/broad.py` (now `pii_app.eval.broad`), rules only (no model). Reproduce with
+`.venv/bin/python -m pii_app.eval.broad`; the random sample is seeded.
 
 ## Result
 
@@ -69,4 +69,4 @@ near them, and synthetic data cannot say.
 - `RuleDetector(broad=True)` in `src/pii_app/detect.py`, and
   `Pipeline.with_broad_rules()`. Nothing else constructs them: the scan configuration's
   `mode` accepts only `strict` and `balanced`.
-- `tests/test_broad_level.py` pins the definition and that the API refuses `broad`.
+- `tests/unit/test_broad_level.py` pins the definition and that the API refuses `broad`.

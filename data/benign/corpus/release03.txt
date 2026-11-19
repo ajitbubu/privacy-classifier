@@ -1,0 +1,4 @@
+Release notes for version 4.3.31
+Shipped on Thursday. Build 20247184 replaces build 20241780.
+Fixes issue #8616 and updates the Tesla coil support.
+Next release is planned for Friday of week 17.

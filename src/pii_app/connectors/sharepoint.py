@@ -28,7 +28,7 @@ import urllib.request
 from collections.abc import Callable, Iterator
 from datetime import datetime
 
-from ..extract import MAX_BYTES
+from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 
 MAX_ATTEMPTS = 5

@@ -87,8 +87,9 @@ export PII_IMAGE="$IMAGE" PII_SECRETS_DIR="$up" PII_NER_PROVIDER=none PII_OCR=of
   PII_UI_HOSTS="$host" PII_HTTPS_PORT="$port"
 compose up -d api worker
 https() { curl -sS --cacert "$up/tls.crt" --resolve "scan.test:$port:127.0.0.1" "$@"; }
+# -f: only a 200 is ready (the API starts after the port opens).
 for _ in $(seq 60); do
-  https -o /dev/null "https://$host/" 2>/dev/null && break
+  https -f -o /dev/null "https://$host/" 2>/dev/null && break
   sleep 1
 done
 fail() { echo "FAIL: $1" >&2; compose logs --no-color --tail 40 >&2; exit 1; }
@@ -131,8 +132,9 @@ grep -q 'api:8443' "$up/proxy/nginx.conf" && grep -q 'api:8443' "$up/proxy/Caddy
 
 through() {  # name, port: sign in through the proxy on that port, read the page and session
   local name="$1" p="$2" h="scan.test:$2"
-  for _ in $(seq 30); do
-    curl -sS -o /dev/null --cacert "$up/tls.crt" --resolve "scan.test:$p:127.0.0.1" "https://$h/" \
+  # -f: the proxy answers 502 while the API it forwards to is still starting.
+  for _ in $(seq 60); do
+    curl -fsS -o /dev/null --cacert "$up/tls.crt" --resolve "scan.test:$p:127.0.0.1" "https://$h/" \
       2>/dev/null && break
     sleep 1
   done

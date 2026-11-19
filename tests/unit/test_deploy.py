@@ -1,0 +1,221 @@
+"""Deployment files (Dockerfile, deploy/): the properties the plan asks of
+them (gap T16) hold in the files themselves. deploy/smoke.sh and
+deploy/k8s-check.sh run them for real, in CI; these checks need no Docker."""
+
+import os
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from pii_app.jobs.jobs import Job
+
+ROOT = Path(__file__).resolve().parents[2]
+DEPLOY = ROOT / "deploy"
+K8S = sorted((DEPLOY / "k8s").glob("*.yaml")) + sorted((DEPLOY / "k8s-check").glob("*.yaml"))
+
+
+def documents(path: Path) -> list[dict]:
+    return [doc for doc in yaml.safe_load_all(path.read_text()) if doc]
+
+
+def pod_specs():
+    """(file, kind, pod spec) of every workload in deploy/k8s and deploy/k8s-check."""
+    for path in K8S:
+        for doc in documents(path):
+            kind = doc.get("kind")
+            if kind in ("Job", "Deployment"):
+                yield path.name, kind, doc["spec"]["template"]["spec"]
+            elif kind == "CronJob":
+                yield path.name, kind, doc["spec"]["jobTemplate"]["spec"]["template"]["spec"]
+
+
+def test_the_image_runs_as_a_fixed_non_root_user_and_holds_no_model_or_secret():
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    assert re.search(r"^USER 10001:10001$", dockerfile, re.M)
+    assert "uv sync --frozen" in dockerfile  # exactly the locked versions
+    assert re.search(r"^ENTRYPOINT \[\"privacy-scan\"\]$", dockerfile, re.M)
+    copied = re.findall(r"^COPY (?!--from)(.+)$", dockerfile, re.M)
+    assert copied == [  # nothing else goes in: the Python project and the web UI's sources
+        "web/package.json web/package-lock.json ./",
+        "web/tsconfig.json web/vite.config.ts web/index.html ./",
+        "web/public ./public", "web/src ./src", "scripts/check-bundle.mjs /src/scripts/",
+        "pyproject.toml uv.lock ./", "src ./src"]
+    ignore = [line for line in (ROOT / ".dockerignore").read_text().splitlines()
+              if line and not line.startswith("#")]
+    assert ignore[0] == "*"  # everything is left out unless listed
+    assert [line for line in ignore if line.startswith("!")] == [
+        "!pyproject.toml", "!uv.lock", "!src", "!web/package.json", "!web/package-lock.json",
+        "!web/tsconfig.json", "!web/vite.config.ts", "!web/index.html", "!web/public",
+        "!web/src", "!scripts/check-bundle.mjs"]
+
+
+def test_the_image_holds_the_built_ui_and_no_node():
+    """serve S5: the UI is built in its own stage, checked for inline script, and only
+    its output is copied into the image; the runtime has no Node."""
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    stages = re.split(r"^FROM ", dockerfile, flags=re.M)[1:]
+    assert [stage.split()[0] for stage in stages] == ["${NODE_IMAGE}", "${PYTHON_IMAGE}",
+                                                       "${PYTHON_IMAGE}"]
+    web, runtime = stages[0], stages[-1]
+    assert "npm ci" in web and "npm run build" in web and "npm run check:bundle" in web
+    assert "COPY --from=web /src/web/dist /opt/pii-ui" in runtime
+    assert "PII_UI_DIR=/opt/pii-ui" in runtime
+    assert "node" not in runtime.lower().replace("node_image", "")
+
+
+def test_compose_runs_the_upload_product_over_https_locked_down():
+    """serve S5: the API serves the UI over TLS on the only published port; migrate and
+    the worker have no network; every required setting is required."""
+    compose = yaml.safe_load((DEPLOY / "compose.upload.yaml").read_text())
+    services = compose["services"]
+    assert set(services) == {"migrate", "api", "worker"}
+    for name, service in services.items():
+        assert service["user"] == "10001:10001" and service["read_only"] is True, name
+        assert service["cap_drop"] == ["ALL"], name
+        assert service["security_opt"] == ["no-new-privileges:true"], name
+        environment = service["environment"]
+        for setting in ("PII_NER_PROVIDER", "PII_UI_HOSTS"):
+            assert ":?" in environment[setting], (name, setting)
+        assert "PII_UI_API_KEY" not in environment  # serve D3
+        assert {"storage_key", "hmac_keyring", "api_keys"} <= set(service["secrets"])
+    for name in ("migrate", "worker"):
+        assert services[name]["network_mode"] == "none" and "ports" not in services[name]
+    api_service = services["api"]
+    assert api_service["entrypoint"] == ["uvicorn"]
+    command = api_service["command"]
+    assert command[:2] == ["pii_app.server:create_app", "--factory"]
+    assert command[command.index("--ssl-certfile") + 1] == "/run/secrets/tls_cert"
+    assert command[command.index("--ssl-keyfile") + 1] == "/run/secrets/tls_key"
+    assert "--no-access-log" in command
+    assert api_service["ports"] == ["${PII_HTTPS_PORT:-8443}:8443"]
+    assert "PII_UI_ALLOW_HTTP" not in api_service["environment"]
+    assert "network_mode" not in api_service
+    # serve S7: trusts forwarded headers only from the proxy the operator names.
+    assert command[command.index("--forwarded-allow-ips") + 1] == "${PII_FORWARDED_ALLOW_IPS:-127.0.0.1}"
+
+
+@pytest.mark.parametrize("name", ["nginx.conf", "Caddyfile"])
+def test_the_proxy_examples_keep_tls_and_the_host_on_both_sides(name):
+    """serve S7: the proxy ends the browser's TLS and forwards to the API's https port,
+    verifying its certificate; the Host header the API checks is the browser's. deploy/smoke.sh
+    runs both files in front of the stack."""
+    text = (DEPLOY / "proxy" / name).read_text()
+    assert "https://127.0.0.1:8443" in text and "http://127.0.0.1" not in text
+    if name == "nginx.conf":
+        assert "proxy_ssl_verify on;" in text and "proxy_ssl_trusted_certificate" in text
+        assert "proxy_set_header Host $http_host;" in text
+        assert "proxy_set_header X-Forwarded-Proto https;" in text
+        assert "$proxy_add_x_forwarded_for" in text
+    else:
+        assert "tls_trust_pool file" in text and "tls_insecure_skip_verify" not in text
+        assert "header_up Host" not in text  # Caddy keeps the browser's Host by default
+    smoke = (DEPLOY / "smoke.sh").read_text()
+    assert f"deploy/proxy/{name}" in smoke
+
+
+def test_compose_runs_the_scanner_locked_down_with_no_route_out():
+    compose = yaml.safe_load((DEPLOY / "compose.yaml").read_text())
+    assert compose["networks"]["sinks"] == {"internal": True}
+    for name in ("migrate", "scan"):
+        service = compose["services"][name]
+        assert service["user"] == "10001:10001" and service["read_only"] is True
+        assert service["cap_drop"] == ["ALL"]
+        assert service["security_opt"] == ["no-new-privileges:true"]
+        assert service["networks"] == ["sinks"]
+        assert "ports" not in service
+    environment = compose["services"]["scan"]["environment"]
+    assert ":?" in environment["PII_NER_PROVIDER"]  # rules-only is never a silent default
+    source = next(v for v in compose["services"]["scan"]["volumes"] if ":/source" in v)
+    assert source.endswith(":ro")
+
+
+def test_every_kubernetes_workload_meets_the_restricted_pod_rules():
+    specs = list(pod_specs())
+    assert {kind for _file, kind, _spec in specs} == {"Job", "CronJob", "Deployment"}
+    for file, kind, spec in specs:
+        context = spec["securityContext"]
+        assert context["runAsNonRoot"] is True, (file, kind)
+        assert context["seccompProfile"] == {"type": "RuntimeDefault"}, (file, kind)
+        assert spec["automountServiceAccountToken"] is False, (file, kind)
+        for container in spec["containers"]:
+            security = container["securityContext"]
+            assert security["allowPrivilegeEscalation"] is False, (file, container["name"])
+            assert security["capabilities"] == {"drop": ["ALL"]}, (file, container["name"])
+
+
+def test_the_scanner_pods_have_a_read_only_root_and_never_retry():
+    for file, kind, spec in pod_specs():
+        if kind == "Deployment":
+            continue  # the check's disposable PostgreSQL
+        assert spec["restartPolicy"] == "Never", file
+        assert all(c["securityContext"]["readOnlyRootFilesystem"] is True
+                   for c in spec["containers"]), file
+    cronjob = next(doc for doc in documents(DEPLOY / "k8s" / "cronjob-scan.yaml"))
+    assert cronjob["spec"]["concurrencyPolicy"] == "Forbid"
+    assert cronjob["spec"]["jobTemplate"]["spec"]["backoffLimit"] == 0
+    mounts = {m["name"]: m for m in
+              cronjob["spec"]["jobTemplate"]["spec"]["template"]["spec"]["containers"][0]["volumeMounts"]}
+    assert mounts["source"]["readOnly"] is True and mounts["secrets"]["readOnly"] is True
+
+
+def test_the_network_policy_allows_only_dns_the_store_and_the_sink():
+    [policy] = documents(DEPLOY / "k8s" / "networkpolicy.yaml")
+    assert policy["spec"]["policyTypes"] == ["Ingress", "Egress"]
+    assert "ingress" not in policy["spec"]  # none allowed
+    ports = [[(p["protocol"], p["port"]) for p in rule["ports"]] for rule in policy["spec"]["egress"]]
+    assert ports == [[("UDP", 53), ("TCP", 53)], [("TCP", 5432)], [("TCP", 443)]]
+    selector = policy["spec"]["podSelector"]["matchLabels"]
+    labelled = [doc for path in sorted((DEPLOY / "k8s").glob("*.yaml")) for doc in documents(path)
+                if doc.get("kind") in ("Job", "CronJob")]
+    for doc in labelled:
+        template = doc["spec"].get("jobTemplate", doc)["spec"]["template"]
+        assert selector.items() <= template["metadata"]["labels"].items(), doc["metadata"]["name"]
+
+
+def test_the_namespace_enforces_restricted_pod_security():
+    [namespace] = documents(DEPLOY / "k8s" / "namespace.yaml")
+    assert namespace["metadata"]["labels"]["pod-security.kubernetes.io/enforce"] == "restricted"
+
+
+def test_the_kustomizations_list_every_manifest():
+    base = yaml.safe_load((DEPLOY / "k8s" / "kustomization.yaml").read_text())
+    present = {p.name for p in (DEPLOY / "k8s").glob("*.yaml")} - {"kustomization.yaml"}
+    assert set(base["resources"]) == present
+    overlay = yaml.safe_load((DEPLOY / "k8s-check" / "kustomization.yaml").read_text())
+    assert overlay["resources"] == ["../k8s", "postgres.yaml"]
+
+
+def test_the_job_files_are_valid_jobs():
+    example = yaml.safe_load((DEPLOY / "jobs" / "job.example.yaml").read_text())
+    assert Job.model_validate(example).source.root == "/source"
+    [configmap] = documents(DEPLOY / "k8s" / "configmap-job.yaml")
+    assert Job.model_validate(yaml.safe_load(configmap["data"]["job.yaml"])).name == "share"
+
+
+@pytest.mark.parametrize("script", ["smoke.sh", "k8s-check.sh", "helm-check.sh"])
+def test_the_check_scripts_are_runnable_and_clean_up_after_themselves(script):
+    path = DEPLOY / script
+    assert os.access(path, os.X_OK)
+    assert subprocess.run(["bash", "-n", str(path)], capture_output=True).returncode == 0
+    text = path.read_text()
+    assert "set -euo pipefail" in text and "trap " in text and "mktemp -d" in text
+    assert "alex@example.com" in text  # invented data only
+
+
+@pytest.mark.parametrize("script", ["k8s-check.sh", "helm-check.sh"])
+def test_the_cluster_checks_never_touch_the_callers_kubeconfig(script):
+    text = (DEPLOY / script).read_text()
+    assert 'export KUBECONFIG="$work/kubeconfig"' in text
+    assert "kind delete cluster" in text
+
+
+def test_the_migrate_hook_is_removed_once_it_succeeds():
+    """gap T19c: Helm never deletes hooks on uninstall; a succeeded migrate Job would stay."""
+    text = (DEPLOY / "helm" / "privacy-scan" / "templates" / "job-migrate.yaml").read_text()
+    [line] = [x for x in text.splitlines() if "helm.sh/hook-delete-policy:" in x]
+    policy = line.split(":", 1)[1].strip().split(",")
+    assert "hook-succeeded" in policy and "before-hook-creation" in policy
+    assert "hook-failed" not in policy  # a failed migrate is kept for its logs

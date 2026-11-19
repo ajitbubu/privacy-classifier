@@ -1,10 +1,14 @@
 /**
  * Style previews built from catalog masked examples (ui design 7B). They mirror
- * the backend writers (src/pii_app/redact.py `mask`) exactly, and never show a
+ * the backend writers (src/pii_app/transform/redact.py `mask`) exactly, and never show a
  * value: the input is already a masked example. For Partial Mask, a "·" marks
  * a character that stays visible in the real output.
+ *
+ * gap T26b: Hash and Pseudonymize depend on the value and a key the browser never has,
+ * so their examples are illustrative codes (EXAMPLE_HASH), not what the file will hold;
+ * Preview shows the real output. Generalize shows a typical coarser value per type.
  */
-import type { DataType, Style, StyleOptions } from "./api/types";
+import type { DataType, Limits, Style, StyleOptions } from "./api/types";
 
 /** The backend's defaults (redact.DEFAULT_OPTIONS). */
 export const DEFAULT_STYLE_OPTIONS: StyleOptions = {
@@ -22,8 +26,21 @@ const titleCase = (text: string) =>
   text.toLowerCase().replace(/(^|[^\p{L}])(\p{L})/gu, (_m, before: string, letter: string) =>
     before + letter.toUpperCase());
 
+/** Every style, in the order pages offer them. */
+export const STYLES: Style[] = ["blackout", "asterisks", "label", "partial", "generalize", "pseudonymize", "hash"];
+/** Styles that need the server's pseudonym key (backend: redact.KEYED_STYLES). */
+export const KEYED_STYLES: Style[] = ["pseudonymize", "hash"];
+
+/** gap T26b: the styles to offer: what the server says it can write, else every style
+ *  that needs no key. */
+export function availableStyles(limits: Limits | null | undefined): Style[] {
+  const allowed = limits?.styles;
+  return STYLES.filter((s) => (allowed ? allowed.includes(s) : !KEYED_STYLES.includes(s)));
+}
+
 export const STYLE_NAMES: Record<Style, string> = {
   blackout: "Black Out", asterisks: "Asterisks", label: "Label", partial: "Partial Mask",
+  generalize: "Generalize", pseudonymize: "Pseudonymize", hash: "Hash",
 };
 
 export const STYLE_HOW: Record<Style, { short: string; how: string }> = {
@@ -40,6 +57,28 @@ export const STYLE_HOW: Record<Style, { short: string; how: string }> = {
              how: "A value keeps a few letters and digits (4 at the end by default) when at least " +
                   "as many are masked; shorter values are fully masked. Spaces, dots, dashes and @ " +
                   "stay so the shape is recognisable." },
+  generalize: { short: "Keeps a coarser value: the year, an age range, an area.",
+                how: "Dates keep only the year, ages become a ten-year range, postal codes keep their " +
+                     "first three characters and IP addresses their network. Other data types get " +
+                     "their label. Preview shows what each value becomes." },
+  pseudonymize: { short: "The label with a code that is the same for the same value everywhere.",
+                  how: "Each value becomes its label with a 12-character code, for example " +
+                       "[PERSON 7F3A9C21B04D]. The same value gets the same code in every file and scan, " +
+                       "so records can still be joined. This is pseudonymous, not anonymous: anyone with " +
+                       "the server's key can check a guessed value. The codes shown here are examples." },
+  hash: { short: "A 16-character code that is the same for the same value everywhere.",
+          how: "Each value becomes a 16-character code made with the server's secret key. The same " +
+               "value gets the same code in every file and scan. This is pseudonymous, not " +
+               "anonymous: anyone with the key can check a guessed value. The codes shown here are " +
+               "examples." },
+};
+
+/** An illustrative code: the real one depends on the value and the server's key. */
+export const EXAMPLE_HASH = "5f1c9a20e7b3d846";
+/** Typical generalized values (backend: redact.GENERALIZED); other types get the label. */
+const GENERALIZED_EXAMPLE: Record<string, string> = {
+  DATE_OF_BIRTH: "1985", PRIVATE_DATE: "2019", AGE: "30-39", POSTAL_CODE: "560***",
+  IP_ADDRESS: "192.168.1.0",
 };
 
 /** The backend's partial rule, applied to a masked example: "·" = kept. Characters
@@ -65,15 +104,22 @@ export function sample(style: Style, type: Pick<DataType, "masked_example" | "la
   if (style === "asterisks") {
     return options.asterisk_char.repeat(options.asterisk_fixed ? FIXED_LENGTH : [...example].length);
   }
-  if (style === "label") {
-    const [open, close] = BRACKETS[options.label_brackets];
-    const own = type.id === undefined ? undefined : options.label_text[type.id];
-    // An example can only show one value, so a numbered label shows number 1.
-    const suffix = options.label_numbered ? " 1" : "";
-    if (own) return `${open}${own}${suffix}${close}`;  // written as typed
-    return `${open}${options.label_case === "title" ? titleCase(type.label) : type.label}${suffix}${close}`;
+  // An example can only show one value, so a numbered label shows number 1.
+  if (style === "label") return labelOf(type, options, options.label_numbered ? " 1" : "");
+  if (style === "hash") return EXAMPLE_HASH;
+  if (style === "pseudonymize") return labelOf(type, options, ` ${EXAMPLE_HASH.slice(0, 12).toUpperCase()}`);
+  if (style === "generalize") {
+    return (type.id && GENERALIZED_EXAMPLE[type.id]) || labelOf(type, options, "");
   }
   return partialShape(example, options);
+}
+
+function labelOf(type: Pick<DataType, "label"> & { id?: string }, options: StyleOptions,
+                 suffix: string): string {
+  const [open, close] = BRACKETS[options.label_brackets];
+  const own = type.id === undefined ? undefined : options.label_text[type.id];
+  if (own) return `${open}${own}${suffix}${close}`;  // written as typed
+  return `${open}${options.label_case === "title" ? titleCase(type.label) : type.label}${suffix}${close}`;
 }
 
 /** The options that differ from the defaults, in words (Configuration Used). */

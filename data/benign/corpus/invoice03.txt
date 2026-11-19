@@ -1,0 +1,4 @@
+Invoice INV-2024-6480 dated 2026-09-14, due April 22, 2026.
+Order 600-71-5681 for Mercedes.
+Part AB-30706, quantity 151, total 2975.00 USD.
+Batch reference 6895 9951 5526 1621.

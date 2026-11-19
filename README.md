@@ -2,10 +2,8 @@
 
 Local-first document PII discovery and candidate regulatory classification.
 
-- Default model backend: **OpenAI Privacy Filter** (`openai/privacy-filter`, Apache 2.0, self-hosted — no OpenAI API key, no paid service)
-- Alternative backend: **GLiNER2 PII** (`fastino/gliner2-privacy-filter-PII-multi`, Apache 2.0)
+- Model: **GLiNER2 PII** (`fastino/gliner2-privacy-filter-PII-multi`, Apache 2.0, self-hosted: no API key, no paid service, nothing sent out)
 - Switchable by environment variables — extraction, OCR, policy rules, API, and CLI do not change
-- Both models together: `PII_NER_PROVIDER=openai_privacy_filter+gliner2`
 - Deterministic rule recognizers and a sensitive-category keyword detector stay active alongside any model
 
 This is a discovery aid, not a compliance certification, anonymization service,
@@ -16,17 +14,24 @@ or safe-to-share guarantee. Raw detected values are never included in results.
 ```
 src/pii_app/
   schema.py      data contracts (segments, detections, findings, results)
-  extract.py     TXT / PDF / DOCX / CSV / XLSX / image extraction + OCR fallback
-  ocr.py         OCR engines: Tesseract (default), PaddleOCR (optional)
-  detect.py      rule detector + OpenAI Privacy Filter + GLiNER2 adapters
-  identifiers.py country ID rules (format + checksum + nearby label)
-  sensitive.py   special/sensitive-category keyword detector
   settings.py    environment-based configuration
   providers.py   provider factory (the single model-selection point)
-  policy.py      entity -> candidate multi-jurisdiction mappings + internal labels
   pipeline.py    orchestration, span validation, provenance
-  api.py         authenticated local REST API (FastAPI)
-  cli.py         command-line scanner
+  cli.py         command-line scanner and `privacy-scan` commands
+  worker.py      upload scan worker (`python -m pii_app.worker`)
+  extract/       TXT / PDF / DOCX / CSV / XLSX / JSON / EML / image extraction, OCR,
+                 mainframe records, the isolated parsing child
+  detectors/     rules, country IDs, special categories, dictionary, GLiNER2 adapter,
+                 model labels and manifest, merge step
+  resolution/    review-band resolution and the local verifier
+  policy/        entity -> candidate mappings and internal labels, catalog, retention rules
+  audit/         normalization, fingerprints and API keys, data-subject lookup
+  transform/     redaction styles and writers, preview, results, transformed SQL copies
+  api/           authenticated REST API (FastAPI; `pii_app.api:app`)
+  store/         store, encrypted storage, migrations, upload retention
+  jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
+  connectors/    folder, SQL, S3, SFTP, SharePoint
+  train/         training data, LoRA fine-tuning, verifier training, review export
 tests/
   test_pipeline.py            unit/regression tests (no model needed)
   test_coverage.py            ID, keyword, GLiNER2-label and policy tests
@@ -43,7 +48,7 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"          # rules-only mode (no model)
-python -m pip install -e ".[dev,opf]"      # + OpenAI Privacy Filter (default)
+python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 PII (default)
 python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 (alternative)
 
 pytest
@@ -54,7 +59,7 @@ Reproducible install from the committed lockfile (`uv.lock`, exact versions + ha
 
 ```bash
 uv sync --locked --extra dev                 # rules-only mode (no model)
-uv sync --locked --extra dev --extra opf     # + OpenAI Privacy Filter
+uv sync --locked --extra dev --extra gliner2 # + GLiNER2 PII
 uv lock                                      # after changing pyproject.toml dependencies
 ```
 
@@ -95,21 +100,11 @@ Download the checkpoint into `models/` (git-ignored). Pin an exact revision —
 do not track a moving `main` branch.
 
 ```bash
-# OpenAI Privacy Filter (default)
-huggingface-cli download openai/privacy-filter \
-  --local-dir models/openai-privacy-filter
-
-# GLiNER2 (alternative)
 huggingface-cli download fastino/gliner2-privacy-filter-PII-multi \
   --local-dir models/gliner2-pii
 ```
 
 Record the revision hash you downloaded in `models/MODELS.md` (create it).
-
-The OPF adapter needs `config.json`, `model.safetensors`, the tokenizer files and
-`viterbi_calibration.json` from the top level of the repo; it fails to load
-without the calibration file. `onnx/` and `original/` are not used and can be
-skipped (`--exclude "onnx/*" "original/*"`).
 
 ### Checksum manifest (recommended)
 
@@ -118,16 +113,15 @@ keep that file somewhere the model's own storage cannot change (a config
 repository, a read-only mount):
 
 ```bash
-privacy-scan model manifest --path models/openai-privacy-filter --out /etc/pii/opf-manifest.json
-export PII_MODEL_MANIFEST=/etc/pii/opf-manifest.json
+privacy-scan model manifest --path models/gliner2-pii --out /etc/pii/model-manifest.json
+export PII_MODEL_MANIFEST=/etc/pii/model-manifest.json
 ```
 
 With `PII_MODEL_MANIFEST` set, the API, the worker and the CLI check the directory
 before loading the model. A changed, missing or added file stops startup with
 `model_files_differ_from_manifest`; nothing is loaded and nothing falls back to
 rules. `privacy-scan model verify --path DIR --manifest FILE` lists which files
-differ (exit code 1). Unset, the directory is not checked. For the combined
-provider use `PII_OPF_MODEL_MANIFEST` and `PII_GLINER2_MODEL_MANIFEST`. The check
+differ (exit code 1). Unset, the directory is not checked. The check
 reads the whole directory on each start (a few seconds for a multi-gigabyte model).
 
 ## Run
@@ -139,8 +133,8 @@ reads the whole directory on each start (a few seconds for a multi-gigabyte mode
 PII_NER_PROVIDER=none privacy-scan example.txt --no-ocr
 
 # With the default model (offline, local assets only)
-export PII_NER_PROVIDER=openai_privacy_filter
-export PII_MODEL_PATH="$PWD/models/openai-privacy-filter"
+export PII_NER_PROVIDER=gliner2
+export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 privacy-scan example.txt --no-ocr
@@ -150,8 +144,8 @@ privacy-scan example.txt --no-ocr
 
 ```bash
 export PII_API_KEY="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
-export PII_NER_PROVIDER=openai_privacy_filter
-export PII_MODEL_PATH="$PWD/models/openai-privacy-filter"
+export PII_NER_PROVIDER=gliner2
+export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 
 uvicorn pii_app.api:app --host 127.0.0.1 --port 8000 --no-access-log
 ```
@@ -240,14 +234,14 @@ with the API's own settings (`PII_STORE_URL`, `PII_DATA_DIR`, `PII_STORAGE_KEY_F
 
 `scripts/start-local` (Vite on 127.0.0.1) stays the way to develop the UI.
 
-## Switching model providers
+## Model settings
 
 | Variable | Values |
 |---|---|
-| `PII_NER_PROVIDER` | `openai_privacy_filter` (default), `gliner2`, `openai_privacy_filter+gliner2`, `none` |
-| `PII_MODEL_PATH` | Absolute path to the local model directory (required for a single model) |
-| `PII_OPF_MODEL_PATH`, `PII_GLINER2_MODEL_PATH` | Model directories for the combined provider (both required) |
-| `PII_OPF_MODEL_REVISION`, `PII_GLINER2_MODEL_REVISION` | Pinned revisions for the combined provider; recorded as `<opf>+<gliner2>@<rev>+<rev>` |
+| `PII_NER_PROVIDER` | `gliner2` (default) or `none` (rules only, an explicit choice) |
+| `PII_MODEL_PATH` | Absolute path to the local model directory (required unless the provider is `none`) |
+| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.55 / 0.35 for the rest; not calibrated) |
+| `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Not covered by `PII_MODEL_MANIFEST` |
 | `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). Not verified against the files on disk. |
 | `PII_DEVICE` | `cpu` (default) or `cuda` |
 | `PII_OCR` | `on` (default) / `off` |

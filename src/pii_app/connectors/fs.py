@@ -10,7 +10,7 @@ import os
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
-from ..extract import ALLOWED, MAX_BYTES
+from ..extract.core import ALLOWED, MAX_BYTES
 from .base import AssetReadError, AssetRef, SourceError
 
 

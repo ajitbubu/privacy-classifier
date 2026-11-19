@@ -8,7 +8,7 @@ synthetic scans: <id>.png|jpg|tif|pdf + <id>.txt ground truth + optional
 <id>.pii.txt with one expected value per line). Never put real customer
 documents here.
 
-PDFs are rendered with pypdfium2 at scale=2, the same as src/pii_app/extract.py.
+PDFs are rendered with pypdfium2 at scale=2, the same as src/pii_app/extract/core.py.
 Metrics: CER (character error rate, lower is better) and PII recall (share of
 expected values found verbatim, ignoring whitespace and case).
 """

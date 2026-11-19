@@ -2,9 +2,12 @@ import copy
 from collections.abc import Callable
 from uuid import uuid4
 
-from .detect import Detector, RuleDetector
-from .extract import extract
-from .policy import POLICY_VERSION, classify, document_notes
+from .detectors.detect import Detector, RuleDetector
+from .detectors.merge import merge
+from .detectors.sensitive import SensitiveTermDetector
+from .extract.core import extract
+from .policy.policy import POLICY_VERSION, classify, document_notes
+from .resolution.resolve import Verifier, resolve_document
 from .schema import (
     Document,
     Finding,
@@ -14,7 +17,6 @@ from .schema import (
     Segment,
     StoredFinding,
 )
-from .sensitive import SensitiveTermDetector
 
 # (entity, raw value) -> Fingerprint. The raw value never leaves scan_document.
 Fingerprinter = Callable[[str, str], Fingerprint]
@@ -48,7 +50,12 @@ class Pipeline:
         model_revision: str | None = None,
         extra_detectors: list[Detector] | tuple = (),
         ocr_engine=None,
+        verifier: Verifier | None = None,
     ):
+        # gap T25: a local model for review-band findings; None skips that step.
+        self.verifier = verifier
+        # gap T37: the data types this scan keeps, for the merge step (None: all).
+        self.selected: set[str] | None = None
         # Configured OCR engine (providers.build_ocr_engine); None = Tesseract
         # with the scan's ocr_lang.
         self.ocr_engine = ocr_engine
@@ -69,6 +76,12 @@ class Pipeline:
         scoped = copy.copy(self)
         scoped.detectors = [RuleDetector(broad=True) if isinstance(d, RuleDetector) else d
                             for d in self.detectors]
+        return scoped
+
+    def with_selection(self, selected: set[str] | None) -> "Pipeline":
+        """This pipeline for one scan that keeps only these data types (gap T37)."""
+        scoped = copy.copy(self)
+        scoped.selected = selected
         return scoped
 
     def with_detectors(self, extra: list[Detector]) -> "Pipeline":
@@ -124,6 +137,7 @@ class Pipeline:
 
         for segment in document.segments:
             in_segment = 0
+            detections = []
             for detector in self.detectors:
                 for detection in detector.detect(segment):
                     if (
@@ -150,34 +164,38 @@ class Pipeline:
                     if key in seen:
                         continue
                     seen.add(key)
+                    detections.append(detection)
 
-                    label, mappings = classify(detection.entity)
-                    fingerprint = None
-                    if fingerprinter is not None:
-                        fingerprint = fingerprinter(
-                            detection.entity,
-                            segment.text[detection.start:detection.end],
-                        )
-
-                    findings.append(
-                        StoredFinding(
-                            **detection.model_dump(),
-                            id=str(uuid4()),
-                            anchor=segment.anchor,
-                            internal_label=label,
-                            mappings=mappings,
-                            structural_path=structural_path(
-                                segment, detection.start, detection.end
-                            ),
-                            fingerprint=fingerprint,
-                        )
+            # gap T24: where a model finding overlaps another of the same entity, one is kept.
+            for detection in merge(detections, self.selected):
+                label, mappings = classify(detection.entity)
+                fingerprint = None
+                if fingerprinter is not None:
+                    fingerprint = fingerprinter(
+                        detection.entity,
+                        segment.text[detection.start:detection.end],
                     )
 
-                    in_segment += 1
-                    if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
-                        raise ScanError("finding_limit_exceeded")
+                findings.append(
+                    StoredFinding(
+                        **detection.model_dump(),
+                        id=str(uuid4()),
+                        anchor=segment.anchor,
+                        internal_label=label,
+                        mappings=mappings,
+                        structural_path=structural_path(
+                            segment, detection.start, detection.end
+                        ),
+                        fingerprint=fingerprint,
+                    )
+                )
 
-        return findings
+                in_segment += 1
+                if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
+                    raise ScanError("finding_limit_exceeded")
+
+        # gap T25: settle the model findings still in the review band.
+        return resolve_document(findings, document.segments, self.verifier)
 
     def scan_document_split(
         self,

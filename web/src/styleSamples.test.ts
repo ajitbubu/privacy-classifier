@@ -1,23 +1,41 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanLabelText, DEFAULT_STYLE_OPTIONS as D, exampleTypes, sample } from "./styleSamples";
+import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS as D, exampleTypes, sample, STYLES } from "./styleSamples";
 import { CATALOG } from "./test/catalog";
 
 const [person, phone] = CATALOG.data_types;
 
 describe("style samples", () => {
+  // gap T26b
+  it("show the three newer styles without a value", () => {
+    expect(sample("hash", phone)).toBe("5f1c9a20e7b3d846");
+    expect(sample("pseudonymize", phone)).toBe("[PHONE NUMBER 5F1C9A20E7B3]");
+    expect(sample("pseudonymize", phone, { ...D, label_brackets: "angle", label_case: "title", label_numbered: true }))
+      .toBe("<Phone Number 5F1C9A20E7B3>");  // a code, never a number
+    expect(sample("generalize", phone)).toBe("[PHONE NUMBER]");  // no coarser form: the label
+    expect(sample("generalize", { id: "DATE_OF_BIRTH", label: "DATE OF BIRTH", masked_example: "**/**/****" })).toBe("1985");
+    expect(sample("generalize", { id: "AGE", label: "AGE", masked_example: "**" })).toBe("30-39");
+  });
+
+  // gap T26b
+  it("offer what the server can write, else every style without a key", () => {
+    expect(STYLES).toEqual(["blackout", "asterisks", "label", "partial", "generalize", "pseudonymize", "hash"]);
+    expect(availableStyles(null)).toEqual(["blackout", "asterisks", "label", "partial", "generalize"]);
+    expect(availableStyles({ styles: ["hash", "label"] } as never)).toEqual(["label", "hash"]);
+  });
+
   it("mirror the backend writers without showing a value", () => {
     expect(sample("blackout", person)).toBe("█".repeat(12));
     expect(sample("asterisks", person)).toBe("*".repeat(12));
     expect(sample("label", phone)).toBe("[PHONE NUMBER]");
-    // Same result as redact.mask("+91 98765 43210", "PHONE", "partial") in tests/test_redact.py.
+    // Same result as redact.mask("+91 98765 43210", "PHONE", "partial") in tests/unit/test_redact.py.
     expect(sample("partial", phone)).toBe("+** ***** *3210");
     // Kept characters of a name are shown as "·", never invented.
     expect(sample("partial", person)).toBe("***** **····");
   });
 
   it("mirror the backend's style options", () => {
-    // Each line matches redact.mask(...) with the same options in tests/test_redact.py.
+    // Each line matches redact.mask(...) with the same options in tests/unit/test_redact.py.
     expect(sample("asterisks", person, { ...D, asterisk_char: "X" })).toBe("X".repeat(12));
     expect(sample("asterisks", person, { ...D, asterisk_char: "#", asterisk_fixed: true })).toBe("#####");
     expect(sample("label", phone, { ...D, label_brackets: "angle" })).toBe("<PHONE NUMBER>");
@@ -50,7 +68,7 @@ describe("style samples", () => {
   });
 
   it("shows a numbered label with number 1", () => {
-    // Matches redact.mask(..., "label", numbered options, 1) in tests/test_redact.py.
+    // Matches redact.mask(..., "label", numbered options, 1) in tests/unit/test_redact.py.
     expect(sample("label", phone, { ...D, label_numbered: true })).toBe("[PHONE NUMBER 1]");
     expect(sample("label", phone, { ...D, label_numbered: true, label_brackets: "curly",
                                     label_text: { PHONE: "TEL" } })).toBe("{{TEL 1}}");

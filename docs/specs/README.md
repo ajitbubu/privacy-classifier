@@ -13,6 +13,11 @@ or decision behind it, and a check can tell when the two drift apart.
 | `serve` | [../plans/2026-11-17-tls-ui-serving-plan.md](../plans/2026-11-17-tls-ui-serving-plan.md) | TLS and serving the UI in production: decisions D1-D4, tasks S1-S7 | `serve S1`, `serve D2` |
 | `ui` | [../plans/2026-11-14-upload-ui-eng-review.md](../plans/2026-11-14-upload-ui-eng-review.md) | Upload scan, redaction and web UI: decisions D1-D27 (cited as `eng D<n>`), tasks T1-T13, ET1-ET6, DT1-DT10, outside-voice O1-O9, design decisions 1A-7C | `ui eng D15`, `ui design 3B`, `ui ET3` |
 
+[pii-engine-spec.md](pii-engine-spec.md) is the v1 engine plan (GLiNER2-PII, merge, local resolution,
+more redaction actions, training). It has no prefix of its own: it is adopted through gap tasks
+T21-T28, so code cites the gap task (`gap T24`) and the gap task quotes the requirement there
+(`plan R-DET-5`). The table at the top of that file shows what is built.
+
 The Overview screen hand-off spec that commits 19ebb73 and f7d4232 follow is not in the repo yet.
 
 ## Rules
@@ -30,7 +35,7 @@ The Overview screen hand-off spec that commits 19ebb73 and f7d4232 follow is not
 
 ## The check
 
-`tests/test_spec_traceability.py` runs with `pytest`, so CI enforces it on every push. It reads
+`tests/unit/test_spec_traceability.py` runs with `pytest`, so CI enforces it on every push. It reads
 `src/`, `tests/`, `web/src/`, `web/e2e/` and `deploy/` and fails when:
 
 - a citation names an ID its document does not contain;

@@ -22,9 +22,7 @@ import { errorCopy } from "../copy/errors";
 import { Button, Checkbox, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
 import { usePoll } from "../hooks/usePoll";
-import { STYLE_NAMES } from "../styleSamples";
-
-const STYLES: Style[] = ["blackout", "asterisks", "label", "partial"];
+import { availableStyles, STYLE_NAMES } from "../styleSamples";
 export const CHANGED: Record<string, string> = {
   occurrences: "Findings were re-scanned",
   config: "Detection settings were changed",
@@ -52,6 +50,9 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const [page, setPage] = useState(1);
   const [style, setStyle] = useState<Style>(scan.config.style ?? "label");
   const preview = usePoll(() => api.preview(scan.id, page, style), null, [scan.id, page, style]);
+  // gap T26b: hash and pseudonymize only where the server has their key.
+  const limits = usePoll(api.limits, null);
+  const styles = availableStyles(limits.data);
   const readOnly = !useCan()("reviewer");
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -113,7 +114,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
       <div className="style-bar">
         <span id="style-label" className="field-label">Default style</span>
         <TabsList variant="line" className="tabs44" aria-labelledby="style-label">
-          {STYLES.map((s) => (
+          {styles.map((s) => (
             <TabsTrigger key={s} active={style === s}
                          onSelect={() => { setStyle(s); setChecked(false); }}>{STYLE_NAMES[s]}</TabsTrigger>
           ))}
@@ -122,7 +123,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
 
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
-          <DecisionsTable data={data} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
+          <DecisionsTable data={data} styles={styles} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
                           onClear={(entity) => act(() => api.clearTypeDecision(scan.id, entity))} />
           <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly}
                          onSet={(row, body) => act(() => api.setFindingDecision(scan.id, row.occurrence_id, body))} />
@@ -136,6 +137,12 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                 {STYLE_NAMES[style]} as the default style, and remove the parts listed.</span>
             </label>
             <p className="muted" style={{ margin: 0 }}>{data.totals.redact} findings will be redacted, {data.totals.keep} kept.</p>
+            {data.totals.keep_needs_review > 0 && (
+              <p role="note" style={{ margin: 0 }}>
+                <strong>{data.totals.keep_needs_review} of the kept findings need review.</strong>{" "}
+                The detector was not sure they are personal data, so they stay in the copies unless you choose Redact for them above.
+              </p>
+            )}
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
               <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
                 <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Redact"}
@@ -162,13 +169,16 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
 
 type TypeBody = { decision: "redact" | "keep"; style?: Style | null; reason?: string | null };
 
-function DecisionsTable({ data, readOnly, onSet, onClear }: {
-  data: Preview; readOnly: boolean; onSet: (entity: string, body: TypeBody) => void; onClear: (entity: string) => void;
+// gap T33: provenance of a finding kept by default because it needs review (store.NEEDS_REVIEW).
+const NEEDS_REVIEW = "default:needs_review";
+
+function DecisionsTable({ data, styles, readOnly, onSet, onClear }: {
+  data: Preview; styles: Style[]; readOnly: boolean; onSet: (entity: string, body: TypeBody) => void; onClear: (entity: string) => void;
 }) {
   const [keeping, setKeeping] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const options = [{ value: "default", label: "Redact (default style)" }, { value: "keep", label: "Keep" },
-                   ...STYLES.map((s) => ({ value: `style:${s}`, label: `Redact as ${STYLE_NAMES[s]}` }))];
+                   ...styles.map((s) => ({ value: `style:${s}`, label: `Redact as ${STYLE_NAMES[s]}` }))];
   const valueOf = (t: Preview["types"][number]) =>
     !t.rule ? "default" : t.rule.decision === "keep" ? "keep" : t.rule.style ? `style:${t.rule.style}` : "default";
   function pick(entity: string, value: string) {
@@ -293,8 +303,14 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
                 ) : (
                   <>
                     <span className="muted" style={{ marginRight: 8 }}>
-                      {r.decision === "keep" ? "Kept (type rule)" : r.provenance === "default" ? "Redact (default)" : "Redact (type rule)"}
+                      {r.provenance === NEEDS_REVIEW ? "Kept (needs review)"
+                        : r.decision === "keep" ? "Kept (type rule)" : r.provenance === "default" ? "Redact (default)" : "Redact (type rule)"}
                     </span>
+                    {/* gap T33: a finding the model was unsure of is kept until someone chooses Redact */}
+                    {r.provenance === NEEDS_REVIEW && !readOnly && (
+                      <Button variant="outline" className="h44" aria-label={`Redact this ${r.type_name} in ${r.file_name}`}
+                              onClick={() => onSet(r, { decision: "redact" })}>Redact</Button>
+                    )}
                     {r.decision === "redact" && !readOnly && (
                       <Button variant="outline" className="h44" aria-label={`Keep this ${r.type_name} in ${r.file_name}`}
                               onClick={() => { setKeeping(r.occurrence_id); setReason(""); }}>Keep…</Button>

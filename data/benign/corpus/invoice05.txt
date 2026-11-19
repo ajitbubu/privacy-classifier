@@ -1,0 +1,4 @@
+Invoice INV-2024-9219 dated 24 July 2026, due 2026-04-05.
+Order 618-84-6657 for St Thomas Hospital.
+Part AB-98227, quantity 460, total 1256.00 USD.
+Batch reference 2195 1207 4403 4117.

@@ -1,0 +1,160 @@
+"""LoRA fine-tuning of the local GLiNER2 checkpoint (gap T28c).
+
+    privacy-scan train --config train.yaml
+
+    version: 1
+    model_path: models/gliner2-pii          # local directory; nothing is downloaded
+    data: [data/synthetic/train.jsonl]      # from `privacy-scan datagen`
+    output_dir: artifacts/gliner2-lora-1    # must not exist, or be empty
+    epochs: 1
+    max_steps: -1                           # above 0: stop after this many steps
+    batch_size: 2
+    learning_rate: 0.0005
+    lora_r: 8
+    lora_alpha: 16.0
+    lora_dropout: 0.0
+    seed: 1
+
+Writes the adapter to <output_dir>/final and <output_dir>/artifact.json (configuration,
+labels, a SHA-256 per training file, the result). Scan with it by setting
+PII_MODEL_ADAPTER_PATH to <output_dir>/final. Needs the `train` extra (peft).
+
+Evaluation data is never trained on: a data file or output directory under data/gold,
+data/benign or tests/fixtures is refused. Only counts and file names are printed or recorded, never text.
+"""
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from .datagen import in_gold_directory
+
+ADAPTER_DIRECTORY = "final"  # where the gliner2 trainer puts the last adapter
+
+
+class TrainConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1]
+    model_path: str = Field(min_length=1)
+    data: list[str] = Field(min_length=1)
+    output_dir: str = Field(min_length=1)
+    epochs: int = Field(default=1, ge=1)
+    max_steps: int = Field(default=-1, ge=-1)
+    batch_size: int = Field(default=2, ge=1)
+    learning_rate: float = Field(default=5e-4, gt=0)
+    lora_r: int = Field(default=8, ge=1)
+    lora_alpha: float = Field(default=16.0, gt=0)
+    lora_dropout: float = Field(default=0.0, ge=0, lt=1)
+    seed: int = 1
+
+
+def load_config(path: Path) -> TrainConfig:
+    """An invalid file names its fields only."""
+    try:
+        raw = yaml.safe_load(path.read_bytes())
+    except OSError:
+        raise ValueError("training config file is unreadable") from None
+    except yaml.YAMLError:
+        raise ValueError("training config is not YAML") from None
+    try:
+        return TrainConfig.model_validate(raw)
+    except ValidationError as exc:
+        fields = sorted({".".join(str(part) for part in error["loc"]) for error in exc.errors()})
+        raise ValueError(f"training config is invalid: {', '.join(fields) or 'document'}") from None
+
+
+def load_examples(paths: list[Path]) -> tuple[list[dict], list[str], list[dict]]:
+    """(examples, labels, manifest) from datagen JSONL files. An example is
+    {"text", "entities": {label: [values]}} with every label of the data set present: a
+    label with no value in a document is a negative there. Errors name the file and line
+    number only."""
+    documents, manifest = [], []
+    for path in paths:
+        if in_gold_directory(path):
+            raise ValueError("training never reads a file under an evaluation directory")
+        try:
+            content = path.read_bytes()
+        except OSError:
+            raise ValueError(f"training data file is unreadable: {path.name}") from None
+        count = negatives = 0
+        for number, line in enumerate(content.decode("utf-8").splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                document = json.loads(line)
+                text, spans = document["text"], document["spans"]
+                found = [(span["label"], text[span["start"]:span["end"]]) for span in spans
+                         if 0 <= span["start"] < span["end"] <= len(text)]
+            except (ValueError, KeyError, TypeError):
+                raise ValueError(f"training data is invalid: {path.name} line {number}") from None
+            if len(found) != len(spans) or any(not value.strip() for _, value in found):
+                raise ValueError(f"training data is invalid: {path.name} line {number}")
+            documents.append((text, found))
+            count += 1
+            negatives += not found
+        manifest.append({"file": path.name, "sha256": hashlib.sha256(content).hexdigest(),
+                         "documents": count, "without_spans": negatives})
+    if not documents:
+        raise ValueError("training data has no documents")
+    labels = sorted({label for _, found in documents for label, _ in found})
+    if not labels:
+        raise ValueError("training data has no labelled value")
+    examples = []
+    for text, found in documents:
+        entities: dict[str, list[str]] = {label: [] for label in labels}
+        for label, value in found:
+            if value not in entities[label]:
+                entities[label].append(value)
+        examples.append({"text": text, "entities": entities})
+    return examples, labels, manifest
+
+
+def _train(config: TrainConfig, examples: list[dict], output_dir: Path) -> dict:
+    """Run the gliner2 trainer; returns its result. Tests replace this."""
+    try:
+        from gliner2 import GLiNER2
+        from gliner2.training import GLiNER2Trainer, InputExample, TrainingConfig
+    except ImportError:
+        raise ValueError('fine-tuning needs the "train" extra: pip install -e ".[train]"') from None
+
+    model = GLiNER2.from_pretrained(str(Path(config.model_path).resolve()), local_files_only=True)
+    trainer = GLiNER2Trainer(model=model, config=TrainingConfig(
+        output_dir=str(output_dir), num_epochs=config.epochs, max_steps=config.max_steps,
+        batch_size=config.batch_size, task_lr=config.learning_rate, seed=config.seed,
+        use_lora=True, lora_r=config.lora_r, lora_alpha=config.lora_alpha,
+        lora_dropout=config.lora_dropout, save_adapter_only=True,
+        eval_strategy="no", report_to_wandb=False, num_workers=0, pin_memory=False))
+    return trainer.train(train_data=[InputExample(text=e["text"], entities=e["entities"])
+                                     for e in examples])
+
+
+def finetune(config: TrainConfig) -> dict:
+    """Fine-tune and write the artifact; returns counts and the adapter's location."""
+    model_dir, output_dir = Path(config.model_path), Path(config.output_dir)
+    if not model_dir.is_dir():
+        raise ValueError("model_path is not a local directory")
+    if in_gold_directory(output_dir):
+        raise ValueError("an artifact is never written under an evaluation directory")
+    if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
+        raise ValueError("output_dir exists and is not empty")
+    examples, labels, manifest = load_examples([Path(item) for item in config.data])
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    result = _train(config, examples, output_dir)
+    adapter = output_dir / ADAPTER_DIRECTORY
+    if not adapter.is_dir():
+        raise ValueError("the trainer wrote no adapter")
+    summary = {"steps": result.get("total_steps"), "epochs": result.get("total_epochs"),
+               "seconds": round(float(result.get("total_time_seconds") or 0.0), 1)}
+    (output_dir / "artifact.json").write_text(json.dumps({
+        "version": 1, "base_model": model_dir.name, "adapter": ADAPTER_DIRECTORY,
+        "config": config.model_dump(exclude={"model_path", "data", "output_dir"}),
+        "labels": labels, "data": manifest, "result": summary,
+    }, indent=1, sort_keys=True) + "\n", encoding="utf-8")
+    return {"documents": len(examples), "labels": len(labels), **summary,
+            "adapter": str(adapter)}

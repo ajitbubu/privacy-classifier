@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import cases from "./proxyGuard.cases.json";
 import { allowedHostsFor, apiPath, checkUiRequest, forwardFor } from "./proxyGuard";
 
-// serve S2: the same cases run against pii_app/server.py (tests/test_server.py), so the
+// serve S2: the same cases run against pii_app/server.py (tests/integration/test_server.py), so the
 // Vite proxy and the production server cannot drift apart.
 interface Cases {
   hosts: string[];
