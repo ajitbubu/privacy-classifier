@@ -79,7 +79,7 @@ class Detection(BaseModel):
         return resolved_by(self.validation)
 
     @model_validator(mode="after")
-    def check_span(self):
+    def check_span(self) -> "Detection":
         if self.end <= self.start:
             raise ValueError("invalid_span")
         return self

@@ -449,3 +449,16 @@ def test_the_rotate_command(tmp_path, monkeypatch, capsys):
         assert rotated.detokenize(token, "alex", "check") == EMAIL
     finally:
         rotated.close()
+
+
+# gap T50b: typing build_vault surfaced a Settings with a URL but no key or retention.
+def test_a_vault_url_without_its_key_or_retention_is_refused(tmp_path):
+    from pii_app.settings import Settings
+    from pii_app.transform.vault import build_vault
+
+    url = f"sqlite:///{tmp_path / 'vault.db'}"
+    for settings in (Settings(vault_url=url, vault_retention_days=30),
+                     Settings(vault_url=url, vault_key_file=str(tmp_path / "k"))):
+        with pytest.raises(VaultError, match="vault_settings_incomplete"):
+            build_vault(settings)
+    assert build_vault(Settings()) is None

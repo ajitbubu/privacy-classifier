@@ -9,7 +9,7 @@ runs without being recoverable from the store.
 
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import Any, Protocol
 
 from ..detectors.detect import RuleDetector
 from ..schema import Anchor, Fingerprint, Segment
@@ -36,7 +36,7 @@ class AssetRef:
     locator: str  # raw, relative to the source; mask before storing
     filename: str  # basename used for type detection
     digest: str  # cheap change token (size + mtime, or remote etag)
-    metadata: dict = field(default_factory=dict)
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 class Connector(Protocol):
@@ -84,7 +84,7 @@ class Selection:
         return any(fnmatch.fnmatch(relative, p) or PurePosixPath(relative).match(p)
                    for p in patterns)
 
-    def wanted(self, relative: str, stats: dict) -> bool:
+    def wanted(self, relative: str, stats: dict[str, int]) -> bool:
         from pathlib import PurePosixPath
 
         from ..extract.core import ALLOWED

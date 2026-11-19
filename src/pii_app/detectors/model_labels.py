@@ -84,7 +84,7 @@ class ModelLabel(BaseModel):
     context_negative: tuple[Keyword, ...] = Field(default=(), max_length=30)
 
     @model_validator(mode="after")
-    def _consistent(self):
+    def _consistent(self) -> "ModelLabel":
         if self.review_threshold > self.threshold:
             raise ValueError("review_threshold above threshold")
         # A finding of an entity with no policy or normalization rule fails later, mid-scan.
@@ -100,7 +100,7 @@ class LabelFile(BaseModel):
     labels: list[ModelLabel] = Field(min_length=1, max_length=200)
 
     @model_validator(mode="after")
-    def _unique(self):
+    def _unique(self) -> "LabelFile":
         if len({item.label for item in self.labels}) != len(self.labels):
             raise ValueError("duplicate label")
         return self

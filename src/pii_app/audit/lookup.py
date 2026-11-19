@@ -16,12 +16,14 @@ scan_config_hash); until then, sources_awaiting_rescan names the sources whose
 findings of this type cannot be compared, so "no match" is not read as "absent".
 """
 
+from typing import Any
+
 from ..jobs.diff import finding_status
 from ..store.store import Store
 from .keys import KeyRing
 
 
-def lookup(store: Store, keyring: KeyRing, entity: str, value: str) -> list[dict]:
+def lookup(store: Store, keyring: KeyRing, entity: str, value: str) -> list[dict[str, Any]]:
     fingerprint = keyring.fingerprint(entity, value)  # ScanError: no rule for the entity
     digests = {fingerprint.key_id: fingerprint.digest, **fingerprint.retired}
     rows = store.findings_by_digest(entity, fingerprint.normalization_version, digests)

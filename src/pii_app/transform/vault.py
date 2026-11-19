@@ -27,6 +27,7 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 from cryptography.exceptions import InvalidTag
@@ -36,6 +37,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from ..audit.normalize import normalize
 from ..schema import ScanError
+
+if TYPE_CHECKING:
+    from ..settings import Settings
 
 DAY_MS = 86_400_000
 RATE_LIMIT = 30  # detokenize calls per caller
@@ -99,7 +103,7 @@ class Vault:
         self.key_id = hashlib.sha256(_subkey(key, "id")).hexdigest()[:16]
         self.retention_ms = retention_days * DAY_MS
         self._clock = clock
-        self._calls: dict[str, deque] = {}
+        self._calls: dict[str, deque[float]] = {}
         try:
             self.engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
             metadata.create_all(self.engine)
@@ -149,7 +153,7 @@ class Vault:
         except sa.exc.SQLAlchemyError:
             raise VaultError("vault_unavailable") from None
 
-    def _record(self, conn, actor: str, action: str, token: str | None, entity: str | None,
+    def _record(self, conn: sa.Connection, actor: str, action: str, token: str | None, entity: str | None,
                 reason: str, result: str) -> None:
         conn.execute(audit.insert().values(created_ms=self._now_ms(), actor=actor[:200],
                                            action=action, token=token, entity=entity,
@@ -269,11 +273,14 @@ class Vault:
             raise VaultError("vault_unavailable") from None
 
 
-def build_vault(settings) -> Vault | None:
+def build_vault(settings: "Settings") -> Vault | None:
     """The vault the settings describe, or None when it is off (gap T26c)."""
     if not settings.vault_url:
         return None
     from ..audit.keys import load_vault_key
 
+    # load_settings sets all three or none; a Settings built by hand might not.
+    if settings.vault_key_file is None or settings.vault_retention_days is None:
+        raise VaultError("vault_settings_incomplete")
     return Vault(settings.vault_url, load_vault_key(settings.vault_key_file),
                  settings.vault_retention_days)

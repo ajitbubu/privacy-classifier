@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from typing import Any
 
 # gap T29: GLiNER2 PII is the only model; "none" is rules-only, an explicit choice.
 PROVIDERS = {"gliner2", "none"}
@@ -125,7 +126,7 @@ def load_settings() -> Settings:
     if days is not None and (not days.isdigit() or int(days) < 1):
         raise ValueError("PII_VAULT_RETENTION_DAYS must be a whole number of days, at least 1")
 
-    limits = {}
+    limits: dict[str, Any] = {}
     for env, field, default in (("PII_FILE_TIMEOUT_SECONDS", "file_timeout_seconds", "300"),
                                 ("PII_FILE_MEMORY_MB", "file_memory_mb", "2048")):
         raw = os.getenv(env, default).strip()

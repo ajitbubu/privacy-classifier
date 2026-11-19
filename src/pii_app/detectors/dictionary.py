@@ -18,7 +18,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import regex
 import yaml
@@ -113,7 +113,7 @@ class DictionaryDetector:
                 raise DictionaryError("dictionary_pattern_invalid", [f"entries.{index}"]) from None
             self.entries.append((entry, pattern, label))
 
-    def _labelled(self, label, text: str, start: int, window: int) -> bool:
+    def _labelled(self, label: Any, text: str, start: int, window: int) -> bool:
         before = text[max(0, start - window):start]
         matches = list(label.finditer(before, timeout=MATCH_TIMEOUT_SECONDS))
         return bool(matches) and not re.search(r"\d", before[matches[-1].end():])
@@ -146,7 +146,7 @@ class DictionaryDetector:
         return results
 
 
-def custom_detector(config: dict) -> DictionaryDetector | None:
+def custom_detector(config: dict[str, Any]) -> DictionaryDetector | None:
     """The detector for the custom data types a scan chose (its configuration's
     "custom_types": the definitions copied in when it started), or None."""
     entries = config.get("custom_types") or []

@@ -22,6 +22,7 @@ after the alert left is not recalled.
 
 from collections import Counter
 from dataclasses import replace
+from typing import Any
 
 from ..store.store import ClaimedEvent, Store
 
@@ -34,7 +35,7 @@ def complete_read(coverage: str) -> bool:
     return coverage in ("full", "partial:binary_columns_skipped")
 
 
-def finding_status(finding, asset, unlisted: set[str]) -> str:
+def finding_status(finding: Any, asset: Any, unlisted: set[str]) -> str:
     if asset.id in unlisted:
         return "asset_not_listed"
     if not complete_read(asset.coverage):
@@ -53,7 +54,9 @@ def compose_alert(store: Store, event: ClaimedEvent) -> ClaimedEvent | None:
     rows = store.new_findings(event.payload["run_id"])
     if not rows:
         return None
-    by_entity, by_tier, assets = Counter(), Counter(), {}
+    by_entity: Counter[str] = Counter()
+    by_tier: Counter[str] = Counter()
+    assets: dict[Any, Any] = {}
     for row in rows:
         by_entity[row.entity] += row.count
         by_tier[row.internal_label] += row.count

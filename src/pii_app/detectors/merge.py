@@ -54,7 +54,7 @@ def merge(detections: list[Detection], selected: set[str] | None = None) -> list
     if not any(is_model(item.validation) for item in detections):
         return detections
 
-    def rank(index: int):
+    def rank(index: int) -> tuple[bool, int, bool, float, int]:
         item = detections[index]
         model = is_model(item.validation)
         return (not has_evidence(item.validation), -(item.end - item.start), model,

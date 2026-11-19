@@ -252,7 +252,10 @@ def load_api_permissions(path: str) -> dict[str, frozenset[str]]:
     belongs to the person: two keys of one actor must list the same ones."""
     data = _read_json(path, "api_keys_file_unavailable")
     _api_key_entries(path)  # validates the whole file first
+    if not isinstance(data, dict):  # _api_key_entries refused anything else already
+        raise KeyConfigError("api_keys_file_invalid")
     seen: dict[str, frozenset[str]] = {}
+    permissions: frozenset[str]
     for value in data.values():
         if not isinstance(value, dict):
             actor, permissions = value, frozenset()
