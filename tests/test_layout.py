@@ -64,8 +64,8 @@ def test_the_example_configurations_load():
     from pii_app.train import finetune
     from pii_app.train import verifier as verifier_training
 
-    labels = load_labels(str(ROOT / "config" / "labels.example.yaml"))
+    labels = load_labels(str(ROOT / "config/labels.example.yaml"))
     assert labels == DEFAULT_GLINER_LABELS  # the built-in configuration, written out
     assert labels_hash(labels) == labels_hash(DEFAULT_GLINER_LABELS)
-    assert finetune.load_config(ROOT / "config" / "train.example.yaml").lora_r == 8
-    assert verifier_training.load_config(ROOT / "config" / "verifier.example.yaml").reviews == []
+    assert finetune.load_config(ROOT / "config/train.example.yaml").lora_r == 8
+    assert verifier_training.load_config(ROOT / "config/verifier.example.yaml").reviews == []
