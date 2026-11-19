@@ -7,12 +7,17 @@ from pathlib import Path
 from .dictionary import DictionaryError
 from .extract import MAX_BYTES
 from .pipeline import Pipeline
-from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
+from .providers import (
+    build_extra_detectors,
+    build_model_detector,
+    build_ocr_engine,
+    build_verifier,
+)
 from .schema import ScanError
 from .settings import load_settings
 
 COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
-            "transform"}
+            "transform", "train-verifier"}
 
 
 def main():
@@ -40,6 +45,7 @@ def main():
             model_detector=build_model_detector(settings),
             model_revision=settings.model_revision,
             extra_detectors=build_extra_detectors(settings),
+            verifier=build_verifier(settings),  # gap T28d
             ocr_engine=build_ocr_engine(settings),
         )
 
@@ -116,6 +122,10 @@ def ops_main(argv: list[str]) -> None:
     train = sub.add_parser(
         "train", help="fine-tune the local model with LoRA (needs the train extra)")
     train.add_argument("--config", type=Path, required=True)
+    # gap T28d
+    train_verifier = sub.add_parser(
+        "train-verifier", help="train the local verifier (needs the train extra)")
+    train_verifier.add_argument("--config", type=Path, required=True)
     # gap T27a
     transform = sub.add_parser(
         "transform", help="write a transformed copy of a SQL source's tables to its target")
@@ -138,6 +148,13 @@ def ops_main(argv: list[str]) -> None:
             from .train import finetune
 
             print(json.dumps(finetune.finetune(finetune.load_config(args.config))))
+            return
+
+        if args.command == "train-verifier":
+            from .train import verifier as verifier_training
+
+            print(json.dumps(verifier_training.train_verifier(
+                verifier_training.load_config(args.config), _pipeline())))
             return
 
         if args.command == "transform":
@@ -310,6 +327,7 @@ def _pipeline() -> Pipeline:
         model_detector=build_model_detector(settings),
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
+        verifier=build_verifier(settings),  # gap T28d
         ocr_engine=build_ocr_engine(settings),
     )
 

@@ -44,7 +44,12 @@ from .merge import has_evidence  # Strict mode's test of evidence; the merge ste
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
 from .policy import POLICY_VERSION
-from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
+from .providers import (
+    build_extra_detectors,
+    build_model_detector,
+    build_ocr_engine,
+    build_verifier,
+)
 from .redact import BOXED, RedactionError, removal_inventory
 from .redaction_service import RedactionService
 from .schema import Document, ScanError
@@ -305,6 +310,7 @@ def main() -> int:
         model_detector=build_model_detector(settings),
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
+        verifier=build_verifier(settings),  # gap T28d
         ocr_engine=None,
     )
     worker = ScanWorker(store, storage, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")),

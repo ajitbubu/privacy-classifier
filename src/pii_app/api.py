@@ -48,7 +48,12 @@ from .keys import (
 from .lookup import lookup, sources_awaiting_rescan
 from .pipeline import Pipeline
 from .preview import PreviewLimits, build_preview
-from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
+from .providers import (
+    build_extra_detectors,
+    build_model_detector,
+    build_ocr_engine,
+    build_verifier,
+)
 from .redact import (
     KEYED_STYLES,
     LABEL_TEXT,
@@ -219,6 +224,7 @@ async def lifespan(app: FastAPI):
         model_detector=build_model_detector(settings),
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
+        verifier=build_verifier(settings),  # gap T28d
         ocr_engine=build_ocr_engine(settings),
     )
     app.state.settings = settings

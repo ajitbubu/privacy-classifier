@@ -39,6 +39,19 @@ def build_model_detector(settings: Settings) -> Detector | None:
     raise ScanError("unknown_detector_provider")
 
 
+def build_verifier(settings: Settings):
+    """gap T28d: the local verifier from PII_VERIFIER_PATH, or None. It settles only the
+    model's review-band findings, so it needs a model; set without one, it is refused
+    rather than ignored. A directory that does not load fails here."""
+    if not settings.verifier_path:
+        return None
+    if not settings.model_enabled:
+        raise ScanError("verifier_needs_a_model")
+    from .verifier import LocalVerifier
+
+    return LocalVerifier(settings.verifier_path)
+
+
 def build_ocr_engine(settings: Settings):
     """Return the configured OCR engine, or None when OCR is off. A missing or
     unloadable PaddleOCR model fails here; it never falls back to Tesseract."""

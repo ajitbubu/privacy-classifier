@@ -41,6 +41,9 @@ isolated child process).
   keeps, and only if it adds no policy trait or tier; bump MERGE_VERSION on any rule change
 - train/datagen.py: synthetic training data for the model (`privacy-scan datagen`): JSONL
   with exact spans and hard negatives; shares nothing with tests/eval and never writes there
+- verifier.py, train/verifier.py: the local verifier for review-band model findings
+  (`privacy-scan train-verifier`, a deberta-v3-small classifier; scan with PII_VERIFIER_PATH,
+  local files only, needs a model)
 - train/finetune.py: LoRA fine-tuning with gliner2's own trainer (`privacy-scan train --config`):
   writes an adapter and artifact.json; refuses evaluation data; scan with it via
   PII_MODEL_ADAPTER_PATH (the detector name carries the adapter's hash)
@@ -188,6 +191,8 @@ isolated child process).
   (data/synthetic/ and artifacts/ are git-ignored)
 - Fine-tune (needs the `train` extra and a local model): privacy-scan train --config train.yaml
   (format in src/pii_app/train/finetune.py); then PII_MODEL_ADAPTER_PATH=<output_dir>/final
+- Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config verifier.yaml
+  (format in src/pii_app/train/verifier.py); then PII_VERIFIER_PATH=<output_dir>/final
 - Model accuracy (same env): python tests/eval/evaluate.py --provider [--benign] [--write]
 - Gates (tests/eval/gates.yaml; exits 1 when one fails): python tests/eval/evaluate.py --gates
   (rules) | --provider --gates (rules + model, same env)

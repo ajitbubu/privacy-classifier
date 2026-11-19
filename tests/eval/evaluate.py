@@ -181,7 +181,11 @@ def evaluate_configured_model(benign: bool = False) -> tuple[str, dict]:
                          "PII_NER_PROVIDER and PII_MODEL_PATH")
     # The combined provider's findings keep each model's own name.
     names = {d.name for d in getattr(detector, "detectors", (detector,))}
-    pipeline = Pipeline(model_detector=detector, model_revision=settings.model_revision)
+    from pii_app.providers import build_verifier
+
+    # gap T28d: with PII_VERIFIER_PATH set, review-band findings go through the verifier.
+    pipeline = Pipeline(model_detector=detector, model_revision=settings.model_revision,
+                        verifier=build_verifier(settings))
     # The model alone: beside the rules, the merge step (gap T24) would drop the model's
     # finding wherever a rule finding wins, and the model would be scored for that.
     pipeline.detectors = [detector]
@@ -245,7 +249,11 @@ def main():
             detector = build_model_detector(settings)
             if detector is None:
                 raise SystemExit("PII_NER_PROVIDER=none: leave out --provider to gate the rules")
-            pipeline = Pipeline(model_detector=detector, model_revision=settings.model_revision)
+            from pii_app.providers import build_verifier
+
+            # gap T28d: with PII_VERIFIER_PATH set, the gates include the verifier.
+            pipeline = Pipeline(model_detector=detector, model_revision=settings.model_revision,
+                                verifier=build_verifier(settings))
         raise SystemExit(0 if run_gates(pipeline) else 1)
     benign = "--benign" in sys.argv
     if "--provider" in sys.argv:
