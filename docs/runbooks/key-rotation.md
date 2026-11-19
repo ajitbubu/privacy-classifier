@@ -1,5 +1,8 @@
 # Rotating the fingerprint key
 
+(The pseudonym key of the Hash and Pseudonymize redaction styles is a separate file; see the
+last section.)
+
 Detected values are never stored. Each finding stores a keyed hash (HMAC) of its value, so
 the same value can be recognised on the next run. The key ring holds those keys.
 
@@ -56,3 +59,19 @@ The scanner refuses to start rather than run without a key.
 
 ## Confirm
 The first run after rotation shows `"new_findings": 0` for files that did not change.
+
+## The pseudonym key (Hash and Pseudonymize styles)
+The file named by `PII_PSEUDONYM_KEY_FILE` (gap T26a): 32 bytes, raw or as 64 hex characters,
+readable by its owner only (`chmod 600`). Set it for both the API (Preview) and the worker
+(redaction). Without it the two styles are not offered and are refused; a configured file that
+is missing, readable by others or not 32 bytes stops the process at start
+(`pseudonym_key_unreadable`, `pseudonym_key_insecure`, `pseudonym_key_invalid`).
+
+Create one: `python -c "import secrets; print(secrets.token_hex(32))" > pseudonym.key && chmod 600 pseudonym.key`.
+
+It is not the fingerprint key ring and must not be a copy of one of its keys: a redacted copy
+must not be matchable against stored fingerprints.
+
+There is no rotation. The same value gets the same code only under the same key; a new key
+gives every value a new code, so copies redacted before and after cannot be joined. Anyone who
+has the key can test whether a guessed value gives a code, so keep it as secret as the data.

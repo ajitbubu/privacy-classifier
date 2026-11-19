@@ -1,0 +1,5 @@
+Access request 3
+Username: diego_moss73
+Temporary password: copper-violet-589!
+API key: sk_test_7zns4u39sq6y4cfx4wtyukhw
+Last sign-in from 203.0.113.51

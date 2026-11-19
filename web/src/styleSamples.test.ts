@@ -1,11 +1,29 @@
 import { describe, expect, it } from "vitest";
 
-import { cleanLabelText, DEFAULT_STYLE_OPTIONS as D, exampleTypes, sample } from "./styleSamples";
+import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS as D, exampleTypes, sample, STYLES } from "./styleSamples";
 import { CATALOG } from "./test/catalog";
 
 const [person, phone] = CATALOG.data_types;
 
 describe("style samples", () => {
+  // gap T26b
+  it("show the three newer styles without a value", () => {
+    expect(sample("hash", phone)).toBe("5f1c9a20e7b3d846");
+    expect(sample("pseudonymize", phone)).toBe("[PHONE NUMBER 5F1C9A20E7B3]");
+    expect(sample("pseudonymize", phone, { ...D, label_brackets: "angle", label_case: "title", label_numbered: true }))
+      .toBe("<Phone Number 5F1C9A20E7B3>");  // a code, never a number
+    expect(sample("generalize", phone)).toBe("[PHONE NUMBER]");  // no coarser form: the label
+    expect(sample("generalize", { id: "DATE_OF_BIRTH", label: "DATE OF BIRTH", masked_example: "**/**/****" })).toBe("1985");
+    expect(sample("generalize", { id: "AGE", label: "AGE", masked_example: "**" })).toBe("30-39");
+  });
+
+  // gap T26b
+  it("offer what the server can write, else every style without a key", () => {
+    expect(STYLES).toEqual(["blackout", "asterisks", "label", "partial", "generalize", "pseudonymize", "hash"]);
+    expect(availableStyles(null)).toEqual(["blackout", "asterisks", "label", "partial", "generalize"]);
+    expect(availableStyles({ styles: ["hash", "label"] } as never)).toEqual(["label", "hash"]);
+  });
+
   it("mirror the backend writers without showing a value", () => {
     expect(sample("blackout", person)).toBe("█".repeat(12));
     expect(sample("asterisks", person)).toBe("*".repeat(12));

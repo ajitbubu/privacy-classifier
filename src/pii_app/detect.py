@@ -3,22 +3,23 @@
 Two kinds of detectors:
 
 - ``RuleDetector``: deterministic regex + validators. Always active.
-- Model adapters (``OpenAIPrivacyDetector``, ``GLiNER2Detector``): optional,
-  loaded from a local model directory chosen via ``PII_NER_PROVIDER``.
+- The model adapter (``GLiNER2Detector``): optional, loaded from a local model
+  directory (``PII_NER_PROVIDER``, ``PII_MODEL_PATH``).
 
 All detectors return spans with EXACT Python character offsets relative to the
 segment text. Never reconstruct spans with ``text.find()``.
 """
 
+import hashlib
 import ipaddress
-import json
-import math
 import re
 from datetime import date
 from pathlib import Path
 from typing import Protocol
 
 from .identifiers import ID_RULES, label_before, us_dl_states
+from .model_labels import ModelLabel, default_labels, labels_hash
+from .resolve import BY_CONTEXT, REVIEW, context_adjustment
 from .schema import Detection, ScanError, Segment
 
 
@@ -506,339 +507,7 @@ class RuleDetector:
 
 
 # ---------------------------------------------------------------------------
-# OpenAI Privacy Filter (openai/privacy-filter) — DEFAULT model provider.
-# Apache 2.0, self-hosted. No OpenAI API key or paid service is required.
-# Model card: https://huggingface.co/openai/privacy-filter
-# ---------------------------------------------------------------------------
-
-# Native OPF categories -> application entities. The native categories are
-# BROAD by design; do NOT invent finer subtypes (e.g. treat a private_date as
-# a date of birth, or an account_number as an SSN) without added evidence.
-OPF_LABELS = {
-    "private_person": "PERSON",
-    "private_address": "ADDRESS",
-    "private_email": "EMAIL",
-    "private_phone": "PHONE",
-    "private_url": "PRIVATE_URL",
-    "private_date": "PRIVATE_DATE",
-    "account_number": "ACCOUNT_IDENTIFIER",
-    "secret": "SECRET",
-}
-
-
-def _opf_entity_from_tag(tag: str) -> str | None:
-    """Map a BIOES tag like 'B-private_person' to an application entity."""
-    label = tag[2:] if len(tag) > 2 and tag[1] == "-" and tag[0] in "BIES" else tag
-    label = label.lower()
-    for native, entity in OPF_LABELS.items():
-        if label == native or label.startswith(native):
-            return entity
-    return None
-
-
-def _decode_opf_spans(
-    offsets: list[tuple[int, int]], tags: list[str], text: str
-) -> list[tuple[str, int, int]]:
-    """Decode per-token BIOES tags into (entity, start, end) character spans.
-
-    B/S start a new span, E/S close it, I continues it. Offsets come from the
-    tokenizer; byte-level BPE offsets can include a leading space, so each span
-    is trimmed of surrounding whitespace by index (never by searching text).
-    """
-    spans: list[tuple[str, int, int]] = []
-    current: list | None = None  # [entity, start, end]
-
-    def flush():
-        nonlocal current
-        if current is not None:
-            entity, start, end = current
-            while start < end and text[start].isspace():
-                start += 1
-            while end > start and text[end - 1].isspace():
-                end -= 1
-            if start < end:
-                spans.append((entity, start, end))
-        current = None
-
-    for (token_start, token_end), tag in zip(offsets, tags):
-        if token_start == token_end:
-            continue  # special token
-
-        entity = _opf_entity_from_tag(tag)
-        if entity is None:
-            flush()
-            continue
-
-        prefix = tag[0] if len(tag) > 2 and tag[1] == "-" else ""
-        if current is None or prefix in ("B", "S") or current[0] != entity:
-            flush()
-            current = [entity, token_start, token_end]
-        else:
-            current[2] = token_end
-
-        if prefix in ("E", "S"):
-            flush()
-
-    flush()
-    return spans
-
-
-# transformers uses a huge sentinel (int(1e30)) when model_max_length is unset.
-_UNSET_MAX_LENGTH = 1_000_000_000
-
-
-def _context_limit(tokenizer, config) -> int:
-    """Return the max token count the model accepts; fail if it is unknown."""
-    limits = []
-    tokenizer_limit = getattr(tokenizer, "model_max_length", None)
-    if isinstance(tokenizer_limit, int) and 0 < tokenizer_limit < _UNSET_MAX_LENGTH:
-        limits.append(tokenizer_limit)
-    position_limit = getattr(config, "max_position_embeddings", None)
-    if isinstance(position_limit, int) and position_limit > 0:
-        limits.append(position_limit)
-    if not limits:
-        raise ScanError("model_context_length_unknown")
-    return min(limits)
-
-
-# Constrained BIOES Viterbi decoding, following the rules of the official runtime
-# (openai/privacy-filter, opf/_core/decoding.py, Apache-2.0). Unlike that runtime,
-# every degenerate case raises instead of falling back to argmax or zero biases.
-VITERBI_CALIBRATION_FILE = "viterbi_calibration.json"
-VITERBI_BIAS_KEYS = (
-    "transition_bias_background_stay",
-    "transition_bias_background_to_start",
-    "transition_bias_inside_to_continue",
-    "transition_bias_inside_to_end",
-    "transition_bias_end_to_background",
-    "transition_bias_end_to_start",
-)
-_FORBIDDEN = -1e9
-
-
-def _load_viterbi_biases(path: Path) -> dict[str, float]:
-    """Read the default operating point's transition biases; fail if absent or malformed."""
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except FileNotFoundError:
-        raise ScanError("viterbi_calibration_missing") from None
-    except (OSError, ValueError):
-        raise ScanError("viterbi_calibration_invalid") from None
-
-    try:
-        biases = payload["operating_points"]["default"]["biases"]
-    except (KeyError, TypeError):
-        raise ScanError("viterbi_calibration_invalid") from None
-    if not isinstance(biases, dict) or set(biases) != set(VITERBI_BIAS_KEYS):
-        raise ScanError("viterbi_calibration_invalid")
-
-    resolved = {}
-    for key in VITERBI_BIAS_KEYS:
-        value = biases[key]
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            raise ScanError("viterbi_calibration_invalid")
-        if not math.isfinite(value):
-            raise ScanError("viterbi_calibration_invalid")
-        resolved[key] = float(value)
-    return resolved
-
-
-def _parse_bioes(label: str) -> tuple[str, str | None]:
-    """Split 'B-private_email' into ('B', 'private_email'); 'O' into ('O', None)."""
-    if label == "O":
-        return "O", None
-    if len(label) > 2 and label[0] in "BIES" and label[1] == "-":
-        return label[0], label[2:]
-    raise ScanError("model_label_space_unexpected")
-
-
-def _viterbi_tables(
-    labels: list[str], biases: dict[str, float]
-) -> tuple[list[float], list[float], list[list[float]]]:
-    """Build start, end and transition scores; forbidden moves get _FORBIDDEN."""
-    parsed = [_parse_bioes(label) for label in labels]
-    if ("O", None) not in parsed:
-        raise ScanError("model_label_space_unexpected")
-
-    start = [0.0 if tag in "OBS" else _FORBIDDEN for tag, _ in parsed]
-    end = [0.0 if tag in "OES" else _FORBIDDEN for tag, _ in parsed]
-    transitions = [[_FORBIDDEN] * len(parsed) for _ in parsed]
-
-    for i, (prev_tag, prev_span) in enumerate(parsed):
-        for j, (next_tag, next_span) in enumerate(parsed):
-            if prev_tag in "OES":
-                if next_tag == "O":
-                    key = (
-                        "transition_bias_background_stay"
-                        if prev_tag == "O"
-                        else "transition_bias_end_to_background"
-                    )
-                elif next_tag in "BS":
-                    key = (
-                        "transition_bias_background_to_start"
-                        if prev_tag == "O"
-                        else "transition_bias_end_to_start"
-                    )
-                else:
-                    continue
-            elif next_tag in "IE" and next_span == prev_span:  # prev is B or I
-                key = (
-                    "transition_bias_inside_to_continue"
-                    if next_tag == "I"
-                    else "transition_bias_inside_to_end"
-                )
-            else:
-                continue
-            transitions[i][j] = biases[key]
-
-    return start, end, transitions
-
-
-def _viterbi_decode(token_logprobs, start, end, transitions) -> list[int]:
-    """Best valid label path for a [seq_len, num_labels] log-prob tensor."""
-    scores = token_logprobs[0] + start
-    backpointers = []
-    for position in range(1, token_logprobs.shape[0]):
-        best, best_prev = (scores.unsqueeze(1) + transitions).max(dim=0)
-        scores = best + token_logprobs[position]
-        backpointers.append(best_prev)
-    scores = scores + end
-
-    best_score = scores.max()
-    if not bool(best_score.isfinite()) or float(best_score) <= _FORBIDDEN / 2:
-        raise ScanError("viterbi_no_valid_path")
-
-    path = [int(scores.argmax())]
-    for best_prev in reversed(backpointers):
-        path.append(int(best_prev[path[-1]]))
-    return path[::-1]
-
-
-class OpenAIPrivacyDetector:
-    """Adapter for a locally downloaded openai/privacy-filter checkpoint.
-
-    Loads the checkpoint from a local directory only (no network at scan
-    time). Per-token log-probabilities are decoded with constrained BIOES
-    Viterbi using the checkpoint's own viterbi_calibration.json, then mapped
-    to character spans through tokenizer offset mappings.
-
-    IMPORTANT: validate this adapter against the exact checkpoint revision
-    you download (see tests/test_model_integration.py) — never guess spans.
-    """
-
-    # Decoding method is part of the name so results show how spans were decoded.
-    name = "openai_privacy_filter/local-viterbi"
-
-    def __init__(self, model_path: str, device: str = "cpu"):
-        directory = Path(model_path).resolve()
-        if not directory.is_dir():
-            raise ScanError("local_model_directory_missing")
-
-        try:
-            from transformers import (
-                AutoConfig,
-                AutoModelForTokenClassification,
-                AutoTokenizer,
-            )
-
-            self.tokenizer = AutoTokenizer.from_pretrained(
-                str(directory), local_files_only=True
-            )
-            self.model = AutoModelForTokenClassification.from_pretrained(
-                str(directory), local_files_only=True
-            )
-            self.config = AutoConfig.from_pretrained(
-                str(directory), local_files_only=True
-            )
-            self.device = device
-            self.model.to(device)
-            self.model.eval()
-
-            id2label = dict(self.config.id2label or {})
-            if not id2label:
-                raise ScanError("model_missing_label_mapping")
-            if set(id2label) != set(range(len(id2label))):
-                raise ScanError("model_label_space_unexpected")
-            self.max_tokens = _context_limit(self.tokenizer, self.config)
-
-            import torch
-
-            self.labels = [str(id2label[index]) for index in range(len(id2label))]
-            biases = _load_viterbi_biases(directory / VITERBI_CALIBRATION_FILE)
-            self.viterbi = tuple(
-                torch.tensor(table, dtype=torch.float32)
-                for table in _viterbi_tables(self.labels, biases)
-            )
-        except ScanError:
-            raise
-        except Exception as exc:
-            raise ScanError("local_model_load_failed") from exc
-
-    def detect(self, segment: Segment) -> list[Detection]:
-        text = segment.text
-        results: list[Detection] = []
-
-        # Chunk on whitespace so every token boundary is a real word boundary.
-        words = list(re.finditer(r"\S+", text))
-        if not words:
-            return results
-
-        max_words = 200
-
-        for base in range(0, len(words), max_words):
-            window = words[base:base + max_words]
-            window_start = window[0].start()
-            window_text = text[window_start:window[-1].end()]
-
-            # Never truncate: tokens past the limit would get no prediction.
-            encoded = self.tokenizer(
-                window_text,
-                return_offsets_mapping=True,
-                return_tensors="pt",
-                truncation=False,
-            )
-            if len(encoded["input_ids"][0]) > self.max_tokens:
-                raise ScanError("model_input_exceeds_context")
-
-            import torch
-
-            offsets = encoded.pop("offset_mapping")[0].tolist()
-            encoded = {k: v.to(self.device) for k, v in encoded.items()}
-
-            with torch.inference_mode():
-                logits = self.model(**encoded).logits[0]
-
-            if logits.ndim != 2 or logits.shape[-1] != len(self.labels):
-                raise ScanError("model_output_contract_changed")
-            logprobs = torch.log_softmax(logits.float().cpu(), dim=-1)
-            predictions = _viterbi_decode(logprobs, *self.viterbi)
-            tags = [self.labels[p] for p in predictions]
-
-            for entity, start, end in _decode_opf_spans(offsets, tags, window_text):
-                results.append(
-                    Detection(
-                        segment_id=segment.id,
-                        start=window_start + start,
-                        end=window_start + end,
-                        entity=entity,
-                        detector=self.name,
-                        validation="model_candidate",
-                    )
-                )
-
-        # Validate every span against the source text before returning.
-        for detection in results:
-            if (
-                not 0 <= detection.start < detection.end <= len(text)
-                or not text[detection.start:detection.end].strip()
-            ):
-                raise ScanError("model_span_contract_changed")
-
-        return results
-
-
-# ---------------------------------------------------------------------------
-# GLiNER2 (fastino/gliner2-privacy-filter-PII-multi) — ALTERNATIVE provider.
+# GLiNER2 (fastino/gliner2-privacy-filter-PII-multi) — the model provider (gap T22, T29).
 # Apache 2.0, self-hosted.
 # ---------------------------------------------------------------------------
 
@@ -912,18 +581,78 @@ GLINER_SENSITIVE_LABELS = {
     "age": "AGE",
     "veteran_status": "VETERAN_STATUS",
     "alias": "ALIAS",
+    # gap T30: the four dated labels above score an ordinary date low on this checkpoint
+    # (an appointment date: 0.16-0.38); the plain label scores it 0.78-0.93. Broad on
+    # purpose: a date, not a date of birth. For review only (gap T32).
+    "date": "PRIVATE_DATE",
 }
 
 _GLINER_ALL = {**GLINER_LABELS, **GLINER_SENSITIVE_LABELS}
 
 
+# gap T23: labels, entities and score cut-offs are configuration (model_labels.py).
+DEFAULT_GLINER_LABELS = default_labels(GLINER_LABELS, GLINER_SENSITIVE_LABELS)
+
+
+# gap T30: the checkpoint reports the parts of an address separately; they are put back
+# together here.
+_ADDRESS_PARTS = {"LOCATION", "POSTAL_CODE"}
+_PART_GAP = re.compile(r"[,\s]{1,3}")
+
+
+def _compose_addresses(results: list[Detection], text: str) -> list[Detection]:
+    """One ADDRESS finding for a street followed by its city, region and postcode."""
+    parts: dict[int, Detection] = {}
+    for item in results:
+        if item.entity in _ADDRESS_PARTS and (
+                item.start not in parts or item.end > parts[item.start].end):
+            parts[item.start] = item
+    composed: list[Detection] = []
+    for street in sorted((d for d in results if d.entity == "ADDRESS"),
+                         key=lambda d: (d.start, -d.end)):
+        if any(c.start <= street.start and street.end <= c.end for c in composed):
+            continue
+        used, end = [street], street.end
+        while True:
+            following = next((parts[at] for at in range(end + 1, end + 4)
+                              if at in parts and _PART_GAP.fullmatch(text, end, at)), None)
+            if following is None:
+                break
+            used.append(following)
+            end = following.end
+        if len(used) > 1:
+            settled = all(d.validation in ("model_candidate", BY_CONTEXT) for d in used)
+            composed.append(street.model_copy(update={
+                "end": end, "score": min(d.score for d in used),
+                "validation": "model_candidate" if settled else REVIEW}))
+    if not composed:
+        return results
+    return [d for d in results
+            if not (d.entity == "ADDRESS"
+                    and any(c.start <= d.start and d.end <= c.end for c in composed))] + composed
+
+
 class GLiNER2Detector:
     name = "gliner2/2.1.0"
+    labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
-    def __init__(self, model_path: str):
+    def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
+                 adapter_path: str | None = None):
+        if labels is not None:
+            self.labels = labels
+        # A different label configuration gives different findings: it is part of the name.
+        self.name = f"{type(self).name}+labels@{labels_hash(self.labels)[:12]}"
         directory = Path(model_path).resolve()
         if not directory.is_dir():
             raise ScanError("local_model_directory_missing")
+        # gap T28c: a LoRA adapter trained with `privacy-scan train`. Its weights are part
+        # of the name too: results say which adapter made them.
+        adapter = Path(adapter_path).resolve() if adapter_path else None
+        if adapter is not None:
+            weights = adapter / "adapter_model.safetensors"
+            if not weights.is_file():
+                raise ScanError("local_adapter_directory_missing")
+            self.name += f"+adapter@{hashlib.sha256(weights.read_bytes()).hexdigest()[:12]}"
 
         try:
             from gliner2 import AutoExtractor
@@ -932,6 +661,8 @@ class GLiNER2Detector:
                 str(directory),
                 local_files_only=True,
             )
+            if adapter is not None:
+                self.model.load_adapter(str(adapter))
             self.model.eval()
         except Exception as exc:
             raise ScanError("local_model_load_failed") from exc
@@ -941,6 +672,15 @@ class GLiNER2Detector:
 
         results: list[Detection] = []
         words = list(re.finditer(r"\S+", segment.text))
+        config = {item.label: item for item in self.labels}
+        # The model is asked for everything down to the lowest review cut-off; each
+        # label's own cut-offs are applied below. Descriptions go with the label.
+        floor = min(item.review_threshold for item in self.labels)
+        if any(item.description for item in self.labels):
+            asked = {item.label: {"description": item.description} if item.description else {}
+                     for item in self.labels}
+        else:
+            asked = list(config)
 
         # Overlapping windows avoid silently truncating long documents.
         for index in range(0, len(words), 240):
@@ -951,8 +691,8 @@ class GLiNER2Detector:
             with torch.inference_mode():
                 output = self.model.extract_entities(
                     text,
-                    list(_GLINER_ALL),
-                    threshold=0.5,
+                    asked,
+                    threshold=floor,
                     include_confidence=True,
                     include_spans=True,
                 )
@@ -962,7 +702,7 @@ class GLiNER2Detector:
                 raise ScanError("model_output_contract_changed")
 
             for label, values in entities.items():
-                if label not in _GLINER_ALL or not isinstance(values, list):
+                if label not in config or not isinstance(values, list):
                     raise ScanError("model_output_contract_changed")
 
                 for item in values:
@@ -981,35 +721,52 @@ class GLiNER2Detector:
                     ):
                         raise ScanError("model_span_contract_changed")
 
+                    chosen = config[label]
+                    if confidence < chosen.review_threshold:
+                        continue
+                    if chosen.review_only:
+                        validation = REVIEW  # gap T32: never accepted on its own score
+                    elif confidence < chosen.threshold:
+                        # gap T25: words near the span raise or lower a review-band score.
+                        adjusted = confidence + context_adjustment(
+                            segment.text, base + start, base + end,
+                            chosen.context_positive, chosen.context_negative)
+                        if adjusted < chosen.review_threshold:
+                            continue
+                        validation = BY_CONTEXT if adjusted >= chosen.threshold else REVIEW
+                    elif chosen.trained:
+                        validation = "model_candidate"
+                    else:
+                        validation = "model_candidate_label_outside_training_set"
+
                     results.append(
                         Detection(
                             segment_id=segment.id,
                             start=base + start,
                             end=base + end,
-                            entity=_GLINER_ALL[label],
+                            entity=chosen.entity,
                             detector=self.name,
                             score=float(confidence),
                             score_kind="model_score_not_calibrated_probability",
-                            validation=(
-                                "model_candidate"
-                                if label in GLINER_LABELS
-                                else "model_candidate_label_outside_training_set"
-                            ),
+                            validation=validation,
                         )
                     )
 
-        return results
-
-
-class CombinedDetector:
-    """Runs several model detectors; each finding keeps its own detector name.
-
-    If any detector fails, the scan fails: no partial or silent fallback.
-    """
-
-    def __init__(self, *detectors: Detector):
-        self.detectors = detectors
-        self.name = "+".join(detector.name for detector in detectors)
-
-    def detect(self, segment: Segment) -> list[Detection]:
-        return [item for detector in self.detectors for item in detector.detect(segment)]
+        # gap T30: several labels of one entity often score the same span. One finding is
+        # kept: an accepted one before one for review, then the higher score.
+        best: dict[tuple[int, int, str], Detection] = {}
+        for item in results:
+            key = (item.start, item.end, item.entity)
+            rank = (item.validation != REVIEW, item.score)
+            if key not in best or rank > (best[key].validation != REVIEW, best[key].score):
+                best[key] = item
+        results = list(best.values())
+        # The plain date label also fires on a date of birth. Where the date-of-birth
+        # finding on the same span scores at least as high, it alone is kept; where the
+        # model is less sure of it, both are (the narrower one is never dropped).
+        births = {(item.start, item.end): item.score for item in results
+                  if item.entity == "DATE_OF_BIRTH"}
+        results = [item for item in results
+                   if not (item.entity == "PRIVATE_DATE"
+                           and births.get((item.start, item.end), -1.0) >= item.score)]
+        return _compose_addresses(results, segment.text)

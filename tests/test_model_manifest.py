@@ -84,9 +84,9 @@ def test_a_missing_or_empty_model_directory_fails(tmp_path, model):
 def test_a_model_that_differs_from_its_manifest_is_not_loaded(model, monkeypatch):
     directory, manifest = model
     loaded = []
-    monkeypatch.setattr(providers, "OpenAIPrivacyDetector",
-                        lambda path, device: loaded.append(path) or "detector")
-    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter")
+    monkeypatch.setattr(providers, "GLiNER2Detector",
+                        lambda path: loaded.append(path) or "detector")
+    monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.setenv("PII_MODEL_PATH", str(directory))
     monkeypatch.setenv("PII_MODEL_MANIFEST", str(manifest))
 
@@ -101,36 +101,12 @@ def test_a_model_that_differs_from_its_manifest_is_not_loaded(model, monkeypatch
 
 def test_without_a_manifest_the_directory_is_not_checked(model, monkeypatch):
     directory, _ = model
-    monkeypatch.setattr(providers, "OpenAIPrivacyDetector", lambda path, device: "detector")
-    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter")
+    monkeypatch.setattr(providers, "GLiNER2Detector", lambda path: "detector")
+    monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.setenv("PII_MODEL_PATH", str(directory))
     monkeypatch.delenv("PII_MODEL_MANIFEST", raising=False)
     (directory / "weights.bin").write_bytes(b"anything")
     assert providers.build_model_detector(load_settings()) == "detector"
-
-
-def test_the_combined_provider_checks_each_model_against_its_own_manifest(
-        model, tmp_path, monkeypatch):
-    directory, manifest = model
-    second = tmp_path / "gliner2"
-    second.mkdir()
-    (second / "model.bin").write_bytes(b"g")
-    second_manifest = tmp_path / "gliner2.json"
-    write_manifest(second, second_manifest)
-    monkeypatch.setattr(providers, "OpenAIPrivacyDetector", lambda path, device: "opf")
-    monkeypatch.setattr(providers, "GLiNER2Detector", lambda path: "gliner2")
-    monkeypatch.setattr(providers, "CombinedDetector", lambda a, b: (a, b))
-    for name, value in (("PII_NER_PROVIDER", "openai_privacy_filter+gliner2"),
-                        ("PII_OPF_MODEL_PATH", str(directory)),
-                        ("PII_GLINER2_MODEL_PATH", str(second)),
-                        ("PII_OPF_MODEL_MANIFEST", str(manifest)),
-                        ("PII_GLINER2_MODEL_MANIFEST", str(second_manifest))):
-        monkeypatch.setenv(name, value)
-
-    assert providers.build_model_detector(load_settings()) == ("opf", "gliner2")
-    (second / "model.bin").write_bytes(b"changed")
-    with pytest.raises(ScanError):
-        providers.build_model_detector(load_settings())
 
 
 # --- commands -----------------------------------------------------------------------

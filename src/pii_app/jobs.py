@@ -35,9 +35,11 @@ from .connectors.fs import FsConnector
 from .diff import complete_read
 from .extract import extract_documents
 from .keys import KeyRing
+from .merge import MERGE_VERSION
 from .normalize import NORMALIZATION_VERSION
 from .pipeline import Pipeline
 from .policy import POLICY_VERSION
+from .resolve import RESOLUTION_VERSION
 from .schema import ScanError
 from .settings import Settings
 from .store import AssetRecord, LeaseLost, Store
@@ -201,6 +203,20 @@ class EmailAlert(_Strict):
         return self
 
 
+class TransformConfig(_Strict):
+    """A transformed copy of a SQL source's tables (gap T27a; transform.py). The target's
+    URL holds a password and write rights, so it lives in its own secret file."""
+
+    target_url_secret: str
+    target_schema: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+    style: str = "label"
+    styles: dict[str, str] = Field(default_factory=dict)  # data type -> style
+    style_options: dict = Field(default_factory=dict)
+    data_types: list[str] | None = None  # None: every type detection finds
+    # gap T27b: write the copy after each completed scheduled run (run and serve).
+    after_each_run: bool = False
+
+
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
@@ -216,11 +232,14 @@ class Job(_Strict):
     watch: bool = False
     schedule_hint: str | None = None
     retention_rules_ref: str | None = None
+    transform: TransformConfig | None = None  # gap T27a
 
     @model_validator(mode="after")
     def _watch_needs_folder(self):
         if self.watch and self.source.kind != "fs":
             raise ValueError("watch is only for folder sources")
+        if self.transform is not None and self.source.kind != "sql":
+            raise ValueError("transform is only for SQL sources")
         return self
 
 
@@ -352,6 +371,12 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     if settings.ocr_engine != "tesseract":
         config["ocr_engine"] = [settings.ocr_engine, settings.ocr_det_model,
                                 settings.ocr_rec_model]
+    # gap T24: the merge step only acts on model findings, so rules-only hashes stay valid.
+    if pipeline.model_reference:
+        config["merge_version"] = MERGE_VERSION
+        config["resolution_version"] = RESOLUTION_VERSION  # gap T25
+        if pipeline.verifier is not None:
+            config["verifier"] = pipeline.verifier.name
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
@@ -502,6 +527,8 @@ def run_job(
             summary["schema_drift"] = {"tables_changed": len(drifted), "new_tables": len(new_tables)}
         if only is None:
             status = "partial" if failures else "completed"
+            if status == "completed" and job.transform is not None and job.transform.after_each_run:
+                summary["transform"] = _transform_after_run(job, pipeline, settings)
         else:
             status = "changes_partial" if failures else "changes"
             summary["changed_paths"] = len(only)
@@ -537,11 +564,28 @@ def run_job(
             connector.close()
 
 
+def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> dict:
+    """gap T27b: the transformed copy, after a completed run, still under the run's lease.
+    Its outcome is part of the run's summary; a failed copy does not change what the scan
+    found, so the run's status stays, and the exit code says partial."""
+    from .transform import TransformError, transform_job
+
+    try:
+        result = transform_job(job, pipeline, settings)
+    except TransformError as exc:
+        return {"ok": False, "error": exc.code}
+    except Exception as exc:  # never the message or a traceback: they can hold values
+        log.error("transform failed", extra={"error_type": type(exc).__name__})
+        return {"ok": False, "error": "transform_failed"}
+    return {"ok": not result["tables_refused"], **result}
+
+
 def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary) -> RunOutcome:
     delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
     pending = store.pending_event_count(source_id) if sinks else 0
     summary = {**summary, "alerts": {**delivery, "pending": pending}}
-    if status in ("partial", "failed", "changes_partial"):
+    if status in ("partial", "failed", "changes_partial") or not summary.get(
+            "transform", {}).get("ok", True):
         code = EXIT_PARTIAL
     elif pending:
         code = EXIT_ALERTS_PENDING
@@ -601,6 +645,20 @@ def _held_entities(store, previous) -> set[str]:
     return set(kept) if kept is not None else store.asset_entities(previous.id)
 
 
+def asset_documents(connector, ref: AssetRef, settings: Settings, pipeline: Pipeline):
+    """(documents, coverage or None, extra metadata) of one listed asset, as a run reads it.
+    Shared with the review export (gap T28d2)."""
+    if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
+        return connector.scan(ref)
+    if "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
+        return connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref)), None, {}
+    return extract_documents(
+        connector.read(ref), ref.filename, ocr=settings.ocr,
+        force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
+        ocr_engine=pipeline.ocr_engine,
+    ), None, {}
+
+
 def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
                 locator, config_hash, full_rescan, rules=None, now_ms: int = 0) -> dict:
     previous = store.asset_state(lease.source_id, locator)
@@ -626,17 +684,9 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
     coverage, metadata = "full", ref.metadata
     try:
         stored = []
-        if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
-            documents, coverage, extra = connector.scan(ref)
-            metadata = {**ref.metadata, **extra}
-        elif "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
-            documents = connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref))
-        else:
-            documents = extract_documents(
-                connector.read(ref), ref.filename, ocr=settings.ocr,
-                force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
-                ocr_engine=pipeline.ocr_engine,
-            )
+        documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
+        if scanned is not None:
+            coverage, metadata = scanned, {**ref.metadata, **extra}
         for document in documents:
             stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:

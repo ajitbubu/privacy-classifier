@@ -4,11 +4,12 @@ Switch providers by changing environment variables (see README.md) —
 extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
-from .detect import CombinedDetector, Detector, GLiNER2Detector, OpenAIPrivacyDetector
+from .detect import Detector, GLiNER2Detector
+from .model_labels import load_labels
 from .model_manifest import verify
 from .ocr import PaddleOCREngine, TesseractOCR
 from .schema import ScanError
-from .settings import COMBINED, Settings
+from .settings import Settings
 
 
 def build_model_detector(settings: Settings) -> Detector | None:
@@ -22,24 +23,33 @@ def build_model_detector(settings: Settings) -> Detector | None:
         return None
 
     # A model directory that differs from its manifest is never loaded.
-    for directory, manifest in ((settings.model_path, settings.model_manifest),
-                                (settings.gliner2_model_path, settings.gliner2_model_manifest)):
-        if manifest:
-            verify(directory, manifest)
+    if settings.model_manifest:
+        verify(settings.model_path, settings.model_manifest)
 
-    if settings.provider == "openai_privacy_filter":
-        return OpenAIPrivacyDetector(settings.model_path, device=settings.device)
-
+    # gap T29: GLiNER2 PII is the only model.
     if settings.provider == "gliner2":
-        return GLiNER2Detector(settings.model_path)
-
-    if settings.provider == COMBINED:
-        return CombinedDetector(
-            OpenAIPrivacyDetector(settings.model_path, device=settings.device),
-            GLiNER2Detector(settings.gliner2_model_path),
-        )
+        # gap T23: a configured label file replaces the built-in labels; invalid fails here.
+        options = {}
+        if settings.gliner2_labels_path:
+            options["labels"] = load_labels(settings.gliner2_labels_path)
+        if settings.model_adapter_path:  # gap T28c
+            options["adapter_path"] = settings.model_adapter_path
+        return GLiNER2Detector(settings.model_path, **options)
 
     raise ScanError("unknown_detector_provider")
+
+
+def build_verifier(settings: Settings):
+    """gap T28d: the local verifier from PII_VERIFIER_PATH, or None. It settles only the
+    model's review-band findings, so it needs a model; set without one, it is refused
+    rather than ignored. A directory that does not load fails here."""
+    if not settings.verifier_path:
+        return None
+    if not settings.model_enabled:
+        raise ScanError("verifier_needs_a_model")
+    from .verifier import LocalVerifier
+
+    return LocalVerifier(settings.verifier_path)
 
 
 def build_ocr_engine(settings: Settings):

@@ -29,18 +29,24 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# OpenAI Privacy Filter (default model provider)
-opf = [
-  "transformers>=5.22,<6",
-  "torch>=2.2,<3"
-]
 # PaddleOCR (optional OCR engine: PII_OCR_ENGINE=paddle)
 paddle = [
   "paddlepaddle>=3.3,<4",
   "paddleocr>=3.7,<4"
 ]
-# GLiNER2 (alternative provider)
-gliner2 = ["gliner2==2.1.0"]
+# GLiNER2 PII, the model provider
+gliner2 = [
+  "gliner2==2.1.0",
+  "transformers>=5.22,<6",
+  "torch>=2.2,<3"
+]
+# Fine-tuning the model (gap T28c): gliner2's own trainer with LoRA, which needs peft.
+# Never needed to scan.
+train = [
+  "gliner2[train]==2.1.0",
+  "transformers>=5.22,<6",
+  "torch>=2.2,<3"
+]
 dev = [
   "pytest>=8,<10",
   "httpx>=0.28,<1",

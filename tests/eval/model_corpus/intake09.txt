@@ -1,0 +1,9 @@
+Patient intake form 9
+Name: Ingrid Park
+Date of birth: 1962-08-09
+Address: 69 Mill Street, Leeds LS5 5AP
+Email: ingrid.park96@example.com
+Phone: 555-599-6072
+Account number: AC-71116292
+Next appointment: 2025-06-16
+Referred by the City General Hospital outpatient desk.

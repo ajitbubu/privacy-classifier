@@ -1,0 +1,9 @@
+Identity verification record 3
+First name: Lena
+Last name: Okafor
+Nationality: Vietnamese
+Country of residence: Norway
+National ID number: NID-529205429
+Passport number: N4938594
+Driving licence: DL-5704-308319
+Tax ID: TIN 48-9000169

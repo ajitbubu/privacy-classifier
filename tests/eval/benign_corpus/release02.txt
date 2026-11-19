@@ -1,0 +1,4 @@
+Release notes for version 5.11.6
+Shipped on Friday. Build 20257083 replaces build 20246930.
+Fixes issue #7393 and updates the Tesla coil support.
+Next release is planned for Tuesday of week 38.

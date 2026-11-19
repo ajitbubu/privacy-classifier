@@ -25,15 +25,41 @@ function renderPage() {
 }
 
 const DRAFT = { id: "s1", state: "draft", files_total: 2, config: {} };
+/** The example sentence of one style in "How Each Style Looks". */
+const example = (list: HTMLElement, style: string) =>
+  within(list).getByText(style, { selector: "dt" }).parentElement!.querySelector("dd")!.textContent;
+const LIMITS = { styles: ["blackout", "asterisks", "label", "partial", "generalize"] };
 
 describe("Redaction Style", () => {
+  // gap T26b
+  it("offers Hash and Pseudonymize only when the server has their key", async () => {
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": DRAFT, "GET /v1/limits": LIMITS });
+    renderPage();
+    const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
+    expect(example(list, "Generalize")).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
+    expect(within(list).queryByText("Hash", { selector: "dt" })).toBeNull();
+    expect(within(list).queryByText("Pseudonymize", { selector: "dt" })).toBeNull();
+    expect(screen.getAllByRole("radio")).toHaveLength(5);
+  });
+
+  // gap T26b
+  it("shows illustrative codes for Hash and Pseudonymize when the key is there", async () => {
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": DRAFT,
+                "GET /v1/limits": { styles: [...LIMITS.styles, "pseudonymize", "hash"] } });
+    renderPage();
+    const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
+    await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(7));
+    expect(example(list, "Hash")).toBe("5f1c9a20e7b3d846, 5f1c9a20e7b3d846, 5f1c9a20e7b3d846");
+    expect(example(list, "Pseudonymize")).toMatch(/^\[PERSON 5F1C9A20E7B3\], \[PHONE NUMBER 5F1C9A20E7B3\]/);
+  });
+
   // PRD X1
   it("previews every style from catalog examples", async () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": DRAFT });
     renderPage();
     const compare = await screen.findByRole("heading", { name: "How Each Style Looks" });
     const list = compare.closest("section")!;
-    expect(within(list).getByText("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]")).toBeTruthy();
+    expect(example(list, "Label")).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
     expect(within(list).getByText(/\+\*\* \*\*\*\*\* \*3210/)).toBeTruthy();
     expect(screen.getAllByRole("button", { name: /Start Detection/ })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /Start Scan/ })).toBeNull();
@@ -72,7 +98,7 @@ describe("Redaction Style", () => {
       "POST /v1/upload-scans/s1/start": { ...DRAFT, state: "queued" } });
     renderPage();
     const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
-    expect(within(list).getByText("{{Person}}, {{Phone Number}}, {{Email Address}}")).toBeTruthy();
+    expect(example(list, "Label")).toBe("{{Person}}, {{Phone Number}}, {{Email Address}}");
     expect(within(list).getByText("#####, #####, #####")).toBeTruthy();
     expect(within(list).getByText(/\+\*\* \*\*\*\*\* \*\*\*10/)).toBeTruthy();
     const options = screen.getByRole("heading", { name: "Style Options" }).closest("section")!;
@@ -99,7 +125,7 @@ describe("Redaction Style", () => {
     await user.click(await screen.findByText("Change per type"));
     await user.type(screen.getByRole("textbox", { name: "Label text for Phone number" }), "<TEL> ");
     const list = screen.getByRole("heading", { name: "How Each Style Looks" }).closest("section")!;
-    expect(within(list).getByText("[PERSON], [TEL ], [EMAIL ADDRESS]")).toBeTruthy();
+    expect(example(list, "Label")).toBe("[PERSON], [TEL ], [EMAIL ADDRESS]");
 
     await user.click(screen.getAllByRole("button", { name: /Start Detection/ })[0]);
     expect(await screen.findByText("Progress page")).toBeTruthy();
@@ -114,7 +140,7 @@ describe("Redaction Style", () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": DRAFT });
     renderPage();
     const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
-    expect(within(list).getByText("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]")).toBeTruthy();
+    expect(example(list, "Label")).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
   });
 
   it("refuses to restart a scan that already started", async () => {

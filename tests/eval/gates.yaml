@@ -1,0 +1,8 @@
+# Evaluation gates (gap T28b; engine plan §6.4). `evaluate.py --gates` exits non-zero
+# when one fails. Measured with the whole pipeline (rules, and the model with --provider)
+# on tests/eval/model_corpus and tests/eval/benign_corpus.
+recall_high_risk_min: 0.95        # RESTRICTED entities, counting boundary differences
+precision_all_min: 0.85           # every entity, exact values; a keyword-only mention of a
+                                  # category the document has a labelled value of is not counted
+benign_doc_flag_rate_max: 0.10    # documents with no person that get any finding
+per_source_f1_max_gap: 0.05       # best against worst document family

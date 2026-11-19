@@ -7,8 +7,9 @@ redacted + awaiting holds for the totals, each data type and each file:
   awaiting      no approval covers it yet (none made, made before a re-scan
                 found it, or its file is still being redacted)
   redacted      approved Redact, and its file's redacted copy was verified
-  not_redacted  approved Keep ("kept_by_reviewer"), or approved Redact in a
-                file that could not be redacted (the file's reason code)
+  not_redacted  approved Keep ("kept_by_reviewer", or "kept_needs_review" when
+                it was kept only because the finding needs review), or approved
+                Redact in a file that could not be redacted (the file's reason code)
 
 redaction_log ("What Was Redacted") lists the decided findings per file and
 data type: how many were redacted and in which style, and how many were not,
@@ -32,14 +33,16 @@ def summarize(store: Store, scan_id: str) -> dict:
     run = store.current_run(scan_id)
     groups = store.outcome_counts(scan_id, run["approval_id"] if run else None)
 
-    def outcome(scan_file_id: str, decision: str | None) -> tuple[str, str | None]:
+    def outcome(scan_file_id: str, decision: str | None,
+                for_review: int) -> tuple[str, str | None]:
         if run is None or decision is None:  # no approval covers it
             return "awaiting", None
         file = run["files"].get(scan_file_id)
         if file is None or file["status"] in PENDING:
             return "awaiting", None
         if decision == "keep":
-            return "not_redacted", "kept_by_reviewer"
+            # gap T33: kept because nobody confirmed it, not because a reviewer chose to.
+            return "not_redacted", "kept_needs_review" if for_review else "kept_by_reviewer"
         if file["status"] == "verified":
             return "redacted", None
         return "not_redacted", file["reason_code"] or file["status"]
@@ -49,8 +52,8 @@ def summarize(store: Store, scan_id: str) -> dict:
 
     totals, by_type, by_file, reasons = empty(), {}, {f["id"]: empty() for f in files}, Counter()
     log = Counter()
-    for scan_file_id, entity, decision, style, count in groups:
-        result, reason = outcome(scan_file_id, decision)
+    for scan_file_id, entity, decision, style, for_review, count in groups:
+        result, reason = outcome(scan_file_id, decision, for_review)
         if result != "awaiting":
             log[(scan_file_id, entity, result, style if result == "redacted" else None,
                  reason)] += count

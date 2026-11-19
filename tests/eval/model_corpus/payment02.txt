@@ -1,0 +1,3 @@
+Payment instruction 2
+Card number 5723 9783 5817 7840, expires 04/30, security code 470.
+Refunds go to IBAN GB62 FTDC 5838 1005 5153 84; the domestic routing number is 431321138.

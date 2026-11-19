@@ -75,7 +75,7 @@ def test_preview_returns_masks_never_values(client):
     assert rows["EMAIL"]["masked"] == "a***.m*****@e******.c**"
     assert rows["EMAIL"]["after"] == "[EMAIL ADDRESS]"
     assert rows["PHONE"]["masked"].endswith("3210")
-    assert body["totals"] == {"redact": body["total"], "keep": 0}
+    assert body["totals"] == {"redact": body["total"], "keep": 0, "keep_needs_review": 0}
     assert {t["entity"] for t in body["types"]} == set(rows)
     assert set(body["hashes"]) == {"occurrences", "config", "style", "sources"}
     assert [r["items"] for r in body["removals"]] == [[]]  # TXT: nothing else is removed

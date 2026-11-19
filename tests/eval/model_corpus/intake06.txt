@@ -1,0 +1,9 @@
+Patient intake form 6
+Name: Asha Tanaka
+Date of birth: 1974-04-21
+Address: 98 Orchard Way, Pune 411058
+Email: asha.tanaka15@example.com
+Phone: 555-145-6184
+Account number: 850966185565
+Next appointment: May 6, 2025
+Referred by the City General Hospital outpatient desk.

@@ -43,7 +43,7 @@ source:
 # explicit choice.
 model:
   enabled: true
-  provider: openai_privacy_filter
+  provider: gliner2
   claimName: privacy-scan-model
 
 resources:

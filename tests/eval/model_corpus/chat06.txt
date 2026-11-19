@@ -1,0 +1,6 @@
+[support chat 6]
+agent: hi, can I get your full name and date of birth?
+customer: sure, it's Tom Park, born May 28, 1984
+agent: thanks. and the address on file?
+customer: 25 Elm Street, Pune 411059
+agent: got it. I'll text 555-964-4585 when the transfer from account AC-28573992 clears.

@@ -12,6 +12,11 @@ or decision behind it, and a check can tell when the two drift apart.
 | `gap` | [../plans/2026-11-11-requirements-gap-plan.md](../plans/2026-11-11-requirements-gap-plan.md) | Scheduled source scanning: CEO decisions D1-D29, eng decisions `eng D1`-`eng D11`, tasks T1-T20, C1-C4, outside-voice O1-O10, amendments A1-A15, gate G0, RG1 | `gap T10`, `gap eng D7`, `gap O3` |
 | `ui` | [../plans/2026-11-14-upload-ui-eng-review.md](../plans/2026-11-14-upload-ui-eng-review.md) | Upload scan, redaction and web UI: decisions D1-D27 (cited as `eng D<n>`), tasks T1-T13, ET1-ET6, DT1-DT10, outside-voice O1-O9, design decisions 1A-7C | `ui eng D15`, `ui design 3B`, `ui ET3` |
 
+[pii-engine-spec.md](pii-engine-spec.md) is the v1 engine plan (GLiNER2-PII, merge, local resolution,
+more redaction actions, training). It has no prefix of its own: it is adopted through gap tasks
+T21-T28, so code cites the gap task (`gap T24`) and the gap task quotes the requirement there
+(`plan R-DET-5`). The table at the top of that file shows what is built.
+
 The Overview screen hand-off spec that commits 19ebb73 and f7d4232 follow is not in the repo yet.
 
 ## Rules

@@ -289,3 +289,74 @@ def test_decisions_carry_over_into_every_batch_of_a_rescan(env):  # noqa: F811
     after = store.resolve_decisions(scan_id)
     assert len(after) == 2
     assert [(r["decision"], r["provenance"]) for r in after] == [("keep", "occurrence")] * 2
+
+
+# --- gap T33: a finding that needs review starts as Keep ---------------------------------
+
+def _mark_for_review(store, scan_id, entity):
+    """Make the scan's findings of one entity look like review-band model findings."""
+    import sqlalchemy as sa
+
+    from pii_app.resolve import REVIEW
+    from pii_app.store import occurrences
+
+    ids = [r["occurrence_id"] for r in store.resolve_decisions(scan_id) if r["entity"] == entity]
+    with store.engine.begin() as conn:
+        conn.execute(sa.update(occurrences).where(occurrences.c.id.in_(ids))
+                     .values(validation=REVIEW))
+    return ids
+
+
+# gap T33
+def test_a_finding_that_needs_review_starts_as_keep(env):  # noqa: F811
+    store, storage = env
+    scan_id = _scanned(store, storage, [PHONE_AND_EMAIL, PHONE_AND_EMAIL])
+    phones = _mark_for_review(store, scan_id, "PHONE")
+
+    resolved = store.resolve_decisions(scan_id)
+    assert {(r["entity"], r["decision"], r["provenance"], r["reason"]) for r in resolved} == {
+        ("PHONE", "keep", "default:needs_review", None),
+        ("EMAIL", "redact", "default", None)}  # an accepted finding still starts as Redact
+
+    # The reviewer's own decision wins, then a type rule; undoing returns to the default.
+    store.set_occurrence_decision(phones[0], "redact", None, None, "alex")
+    by_id = {r["occurrence_id"]: r for r in store.resolve_decisions(scan_id)}
+    assert (by_id[phones[0]]["decision"], by_id[phones[0]]["provenance"]) == ("redact", "occurrence")
+    assert by_id[phones[1]]["provenance"] == "default:needs_review"
+
+    store.set_type_decision(scan_id, "PHONE", "redact", None, None, "alex")
+    by_id = {r["occurrence_id"]: r for r in store.resolve_decisions(scan_id)}
+    assert (by_id[phones[1]]["decision"], by_id[phones[1]]["provenance"]) == ("redact", "rule:PHONE")
+
+    store.clear_type_decision(scan_id, "PHONE", "alex")
+    store.set_occurrence_decision(phones[0], None, None, None, "alex")
+    assert {r["provenance"] for r in store.resolve_decisions(scan_id)
+            if r["entity"] == "PHONE"} == {"default:needs_review"}
+
+
+# gap T33
+def test_kept_for_review_stays_in_the_copy_and_is_reported_as_such(env):  # noqa: F811
+    from pii_app.pipeline import Pipeline
+    from pii_app.preview import build_preview
+    from pii_app.redaction_service import RedactionService
+    from pii_app.results import summarize
+
+    store, storage = env
+    scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])
+    _mark_for_review(store, scan_id, "PHONE")
+
+    preview = build_preview(store, storage, scan_id, 1, "label")
+    assert preview["totals"] == {"redact": 1, "keep": 1, "keep_needs_review": 1}
+    assert {(r["entity"], r["decision"], r["provenance"]) for r in preview["rows"]} == {
+        ("PHONE", "keep", "default:needs_review"), ("EMAIL", "redact", "default")}
+
+    svc = RedactionService(store, storage, Pipeline())
+    svc.approve(scan_id, "alex", "label", store.snapshot_hashes(scan_id, "label"), {})
+    svc.run_once()
+
+    summary = summarize(store, scan_id)
+    assert summary["totals"] == {"detected": 2, "redacted": 1, "not_redacted": 1, "awaiting": 0}
+    assert summary["not_redacted_reasons"] == [{"reason": "kept_needs_review", "count": 1}]
+    [file] = svc.outputs(scan_id)["files"]
+    body = b"".join(svc.open_output(scan_id, file["scan_file_id"])[1]).decode()
+    assert "98765 43210" in body and "alex.morgan@example.com" not in body

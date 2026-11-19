@@ -43,12 +43,25 @@ from .keys import (
     load_api_keys,
     load_api_roles,
     load_keyring,
+    load_pseudonym_key,
 )
 from .lookup import lookup, sources_awaiting_rescan
 from .pipeline import Pipeline
 from .preview import PreviewLimits, build_preview
-from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
-from .redact import LABEL_TEXT, LARGE_WRITERS, STYLES, RedactionError, redactable_extensions
+from .providers import (
+    build_extra_detectors,
+    build_model_detector,
+    build_ocr_engine,
+    build_verifier,
+)
+from .redact import (
+    KEYED_STYLES,
+    LABEL_TEXT,
+    LARGE_WRITERS,
+    STYLES,
+    RedactionError,
+    redactable_extensions,
+)
 from .redaction_service import MAX_REDACT_BYTES, RedactionService
 from .report import write_scan_report
 from .results import results
@@ -211,6 +224,7 @@ async def lifespan(app: FastAPI):
         model_detector=build_model_detector(settings),
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
+        verifier=build_verifier(settings),  # gap T28d
         ocr_engine=build_ocr_engine(settings),
     )
     app.state.settings = settings
@@ -279,7 +293,7 @@ def get_catalog(request: Request):
 
 # PRD U5: limits shown before upload
 @app.get("/v1/limits", dependencies=[Depends(authenticate)])
-def get_limits():
+def get_limits(request: Request):
     """Per-file limits and per-type capability, so the UI states only what the
     backend does: a type in accepted_extensions is scanned; one also in
     redactable_extensions gets a redacted copy."""
@@ -299,7 +313,16 @@ def get_limits():
         "max_image_pixels": MAX_PIXELS,
         "accepted_extensions": sorted(ALLOWED),
         "redactable_extensions": redactable_extensions(),
+        # gap T26b: the redaction styles this server can write; hash and pseudonymize
+        # only with PII_PSEUDONYM_KEY_FILE.
+        "styles": [style for style in STYLES
+                   if style not in KEYED_STYLES or _pseudonym_key_configured(request)],
     }
+
+
+def _pseudonym_key_configured(request: Request) -> bool:
+    up = getattr(request.app.state, "uploads", None)
+    return bool(up is not None and up.redactions.pseudonym_key)
 
 
 def run_scan(data: bytes, filename: str):
@@ -381,7 +404,9 @@ def _build_uploads(settings, pipeline: Pipeline, store: Store | None,
     if keyring is None:
         raise KeyConfigError("hmac_key_unavailable")
     storage = EncryptedStorage(settings.data_dir, load_key(settings.storage_key_file))
-    return Uploads(store, storage, keyring, RedactionService(store, storage, pipeline))
+    return Uploads(store, storage, keyring, RedactionService(
+        store, storage, pipeline,
+        pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file)))
 
 
 def uploads(request: Request) -> Uploads:
@@ -645,6 +670,7 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
 def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)):
     custom = {row["entity"]: row for row in up.store.list_custom_types()}
     _check_scan_config(body, set(custom))
+    _check_style(body.style, up)
     config = body.model_dump()
     # The definitions of the custom types this scan uses are copied into its
     # configuration: deleting or re-adding one later cannot change what this
@@ -783,8 +809,11 @@ def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
     approval. Masked strings are computed now and never stored."""
     scan = _scan(up, scan_id)
     settings = request.app.state.settings
-    return build_preview(up.store, up.storage, scan_id, page, _style(scan, style),
-                         PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+    chosen = _style(scan, style)
+    _check_style(chosen, up)
+    return build_preview(up.store, up.storage, scan_id, page, chosen,
+                         PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
+                         up.redactions.pseudonym_key)
 
 
 class TypeDecision(BaseModel):
@@ -799,9 +828,12 @@ class FindingDecision(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
-def _check_style(style: str | None) -> None:
+def _check_style(style: str | None, up: Uploads | None = None) -> None:
     if style is not None and style not in STYLES:
         raise HTTPException(422, "unknown_style")
+    # gap T26a: hash and pseudonymize need PII_PSEUDONYM_KEY_FILE.
+    if up is not None and style in KEYED_STYLES and not up.redactions.pseudonym_key:
+        raise HTTPException(409, "pseudonym_key_not_configured")
 
 
 @app.put("/v1/upload-scans/{scan_id}/decisions/types/{entity}")
@@ -810,7 +842,7 @@ def put_type_decision(scan_id: str, entity: str, body: TypeDecision,
     _scan(up, scan_id)
     if not is_data_type(entity):
         raise HTTPException(422, "unknown_data_type")
-    _check_style(body.style)
+    _check_style(body.style, up)
     try:
         up.store.set_type_decision(scan_id, entity, body.decision, body.style, body.reason,
                                    actor)
@@ -833,7 +865,7 @@ def put_finding_decision(scan_id: str, occurrence_id: str, body: FindingDecision
                          actor: str = Depends(named_actor), up: Uploads = Depends(uploads)):
     if up.store.occurrence_scan_id(occurrence_id) != scan_id:
         raise HTTPException(404, "occurrence_not_found")
-    _check_style(body.style)
+    _check_style(body.style, up)
     try:
         up.store.set_occurrence_decision(occurrence_id, body.decision, body.style,
                                          body.reason, actor)
@@ -855,7 +887,7 @@ def approve(scan_id: str, body: Approval, actor: str = Depends(named_actor),
     """Approve and Redact (ui eng D17): runs exactly the previewed snapshot, or
     409 approval_stale naming what changed ("Preview again")."""
     _scan(up, scan_id)
-    _check_style(body.style)
+    _check_style(body.style, up)
     removals = {f["id"]: f["removals"] or [] for f in up.store.list_scan_files(scan_id)}
     try:
         run_id = up.redactions.approve(scan_id, actor, body.style, body.hashes, removals)

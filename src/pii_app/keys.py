@@ -23,8 +23,10 @@ Secrets are never logged, printed or included in exception messages.
 import hashlib
 import hmac
 import json
+import os
 import re
 import secrets
+import stat
 from pathlib import Path
 
 from .normalize import NORMALIZATION_VERSION, normalize
@@ -52,6 +54,38 @@ class KeyConfigError(Exception):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
+
+
+class PseudonymKey(bytes):
+    """The key of the hash and pseudonymize redaction styles (gap T26a). Never printed."""
+
+    def __repr__(self) -> str:
+        return "PseudonymKey(<hidden>)"
+
+    __str__ = __repr__
+
+
+def load_pseudonym_key(path: str | None) -> PseudonymKey | None:
+    """gap T26a: the key in PII_PSEUDONYM_KEY_FILE, 32 raw bytes or 64 hex characters, in a
+    file only its owner can read. None when no file is configured: the two styles that
+    need it are then refused. A configured file that is missing or wrong refuses to start."""
+    if not path:
+        return None
+    try:
+        info = os.stat(path)
+        if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise KeyConfigError("pseudonym_key_insecure")
+        data = Path(path).read_bytes()
+    except OSError:
+        raise KeyConfigError("pseudonym_key_unreadable") from None
+    if len(data) != 32:
+        try:
+            data = bytes.fromhex(data.decode("ascii").strip())
+        except (UnicodeDecodeError, ValueError):
+            raise KeyConfigError("pseudonym_key_invalid") from None
+    if len(data) != 32:
+        raise KeyConfigError("pseudonym_key_invalid")
+    return PseudonymKey(data)
 
 
 def _read_json(path: str | None, missing_code: str) -> object:

@@ -1,0 +1,4 @@
+Release notes for version 3.12.24
+Shipped on Wednesday. Build 20241982 replaces build 20242169.
+Fixes issue #5845 and updates a Newton meter support.
+Next release is planned for Friday of week 44.

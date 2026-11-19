@@ -32,6 +32,7 @@ from pii_app.redact import (
 from pii_app.store import canonical_position
 
 EMAIL = "alex.morgan@example.com"
+KEY = bytes(range(32))  # gap T26a: a test key for the hash and pseudonymize styles
 PHONE = "+91 98765 43210"
 TXT = f"Contact: {EMAIL}\nPhone: {PHONE}\nThanks — café team\n".encode()
 CSV = (f"Name,Email,Phone\r\nAlex Morgan,{EMAIL},{PHONE}\r\n"
@@ -44,7 +45,7 @@ def spans_for(data: bytes, filename: str, style: str) -> list[Span]:
         for finding in Pipeline().scan_document(document):
             locus, start, end = canonical_position(finding.anchor.path, finding.start,
                                                    finding.end)
-            spans.append(Span(locus, start, end, finding.entity, style))
+            spans.append(Span(locus, start, end, finding.entity, style, key=KEY))
     return sorted(set(spans))
 
 
@@ -295,7 +296,7 @@ def merged(data: bytes, filename: str, style: str) -> list[Span]:
     items = [dict(locus=s.locus, locus_start=s.start, locus_end=s.end, entity=s.entity,
                   decision="redact", style=s.style, occurrence_id=str(i))
              for i, s in enumerate(spans_for(data, filename, style))]
-    return merge_spans(items)
+    return merge_spans(items, KEY)
 
 
 @pytest.mark.parametrize("style", STYLES)
@@ -669,7 +670,7 @@ def test_streamed_plain_redaction_equals_the_in_memory_writer(seed):
     while cursor < len(decoded) - 1 and len(spans) < 12:
         start = rng.randrange(cursor, len(decoded))
         end = rng.randrange(start + 1, min(len(decoded), start + 30) + 1)
-        spans.append(Span("text", start, end, "EMAIL", rng.choice(STYLES)))
+        spans.append(Span("text", start, end, "EMAIL", rng.choice(STYLES), key=KEY))
         cursor = end + rng.randrange(0, 20)
     expected = redact_txt(data, spans)
     out = io.BytesIO()
@@ -750,7 +751,7 @@ def test_streamed_csv_redaction_equals_the_in_memory_writer(seed):
                 value_start = labels[0] if labels else start
                 if end - value_start > 1 and rng.random() < 0.6 and segment.label_spans:
                     spans.append(Span(segment.anchor.path, value_start + 1, end, "EMAIL",
-                                      rng.choice(STYLES)))
+                                      rng.choice(STYLES), key=KEY))
     expected = redact_csv(data, spans)
     out = io.BytesIO()
     masked, placed = redact_csv_stream(Trickle(data, rng.randrange(1, 9)), spans, out.write)
@@ -861,7 +862,7 @@ def test_mask_style_options():
     every = StyleOptions("X", True, "angle", "title", 2, "start")
     assert mask("Alex", "EMAIL", "blackout", every) == "█" * 4
     for style in STYLES:
-        assert mask(PHONE, "PHONE", style, DEFAULT_OPTIONS) == mask(PHONE, "PHONE", style)
+        assert mask(PHONE, "PHONE", style, DEFAULT_OPTIONS, key=KEY) == mask(PHONE, "PHONE", style, key=KEY)
 
 
 @pytest.mark.parametrize("raw", [
@@ -956,7 +957,7 @@ def test_every_format_redacts_and_verifies_with_style_options(filename, data, st
                   options={**options._asdict(), "label_text": dict(options.label_text)})
              # (label_number: any number will do here; the store assigns one per value)
              for i, s in enumerate(spans_for(data, filename, style))]
-    spans = merge_spans(items)
+    spans = merge_spans(items, KEY)
     assert spans and all(span.options == options for span in spans)
     writer = WRITERS["." + filename.rsplit(".", 1)[1]]
     if filename == "a.json" and style == "asterisks" and options.asterisk_char == "X":
@@ -973,7 +974,7 @@ def test_every_format_redacts_and_verifies_with_style_options(filename, data, st
         out = redacted.data.decode()
         assert EMAIL not in out
         number = next(span.number for span in spans if span.entity == "EMAIL")
-        assert mask(EMAIL, "EMAIL", style, options, number) in out
+        assert mask(EMAIL, "EMAIL", style, options, number, KEY) in out
 
 
 # Regression: once PDFs and images got writers, the email writer (which keeps

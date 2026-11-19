@@ -10,8 +10,6 @@ from pii_app.detect import (
     GLINER_LABELS,
     GLINER_SENSITIVE_LABELS,
     LABELED_IDS,
-    OPF_LABELS,
-    CombinedDetector,
     GLiNER2Detector,
     RuleDetector,
 )
@@ -260,7 +258,7 @@ def test_sensitive_terms_skip_names_and_ordinary_words(text):
 
 
 # ---------------------------------------------------------------------------
-# GLiNER2 labels and combined provider
+# GLiNER2 labels
 # ---------------------------------------------------------------------------
 
 
@@ -313,48 +311,6 @@ class NamedDetector:
                           detector=self.name)]
 
 
-def test_combined_detector_keeps_each_detector_name():
-    combined = CombinedDetector(NamedDetector("a/1"), NamedDetector("b/2"))
-    assert combined.name == "a/1+b/2"
-    assert [d.detector for d in combined.detect(seg("Anna"))] == ["a/1", "b/2"]
-
-
-def test_combined_detector_failure_fails_scan():
-    combined = CombinedDetector(NamedDetector("a/1"), NamedDetector("b/2", fail=True))
-    with pytest.raises(ScanError):
-        Pipeline(model_detector=combined).scan(b"Anna", "example.txt", ocr=False)
-
-
-def test_combined_provider_requires_both_paths(monkeypatch):
-    from pii_app.settings import load_settings
-
-    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter+gliner2")
-    monkeypatch.setenv("PII_OPF_MODEL_PATH", "/tmp/opf")
-    monkeypatch.delenv("PII_GLINER2_MODEL_PATH", raising=False)
-    with pytest.raises(ValueError, match="PII_GLINER2_MODEL_PATH"):
-        load_settings()
-
-
-def test_combined_provider_settings_and_factory(monkeypatch):
-    import pii_app.providers as providers
-    from pii_app.settings import load_settings
-
-    monkeypatch.setenv("PII_NER_PROVIDER", "openai_privacy_filter+gliner2")
-    monkeypatch.setenv("PII_OPF_MODEL_PATH", "/tmp/opf")
-    monkeypatch.setenv("PII_GLINER2_MODEL_PATH", "/tmp/gliner")
-    monkeypatch.setenv("PII_OPF_MODEL_REVISION", "abc123")
-    monkeypatch.delenv("PII_GLINER2_MODEL_REVISION", raising=False)
-    monkeypatch.setattr(providers, "OpenAIPrivacyDetector",
-                        lambda path, device: NamedDetector(f"opf:{path}"))
-    monkeypatch.setattr(providers, "GLiNER2Detector", lambda path: NamedDetector(f"gl:{path}"))
-
-    settings = load_settings()
-    detector = providers.build_model_detector(settings)
-
-    assert settings.model_revision == "abc123+unpinned"
-    assert detector.name == "opf:/tmp/opf+gl:/tmp/gliner"
-
-
 # ---------------------------------------------------------------------------
 # Policy
 # ---------------------------------------------------------------------------
@@ -365,7 +321,6 @@ def test_every_emittable_entity_has_a_policy_entry():
         {e for _, e, _ in LABELED_IDS}
         | {rule.entity for rule in ids.ID_RULES}
         | set(_GLINER_ALL.values())
-        | set(OPF_LABELS.values())
         | set(SENSITIVE_TERMS)
         | {"EMAIL", "PHONE", "US_SSN", "DATE_OF_BIRTH", "PAYMENT_CARD", "CARD_EXPIRY",
            "CARD_SECURITY_CODE", "IP_ADDRESS", "PRECISE_GEOLOCATION", "SECRET",
@@ -584,8 +539,6 @@ def test_gliner_medical_and_name_labels_map_to_specific_entities():
     assert GLINER_LABELS["first_name"] == "FIRST_NAME"
     assert GLINER_LABELS["middle_name"] == "MIDDLE_NAME"
     assert GLINER_LABELS["last_name"] == "LAST_NAME"
-    # OPF cannot split names; it must stay PERSON.
-    assert OPF_LABELS["private_person"] == "PERSON"
 
 
 @pytest.mark.parametrize(

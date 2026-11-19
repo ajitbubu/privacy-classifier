@@ -7,11 +7,17 @@ from pathlib import Path
 from .dictionary import DictionaryError
 from .extract import MAX_BYTES
 from .pipeline import Pipeline
-from .providers import build_extra_detectors, build_model_detector, build_ocr_engine
+from .providers import (
+    build_extra_detectors,
+    build_model_detector,
+    build_ocr_engine,
+    build_verifier,
+)
 from .schema import ScanError
 from .settings import load_settings
 
-COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model"}
+COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
+            "transform", "train-verifier", "export-reviews"}
 
 
 def main():
@@ -39,6 +45,7 @@ def main():
             model_detector=build_model_detector(settings),
             model_revision=settings.model_revision,
             extra_detectors=build_extra_detectors(settings),
+            verifier=build_verifier(settings),  # gap T28d
             ocr_engine=build_ocr_engine(settings),
         )
 
@@ -104,12 +111,72 @@ def ops_main(argv: list[str]) -> None:
         "verify", help="compare a model directory with its manifest")
     check.add_argument("--path", required=True)
     check.add_argument("--manifest", required=True)
+    # gap T28a
+    datagen = sub.add_parser(
+        "datagen", help="write synthetic training data (JSONL); loads no model, reads no source")
+    datagen.add_argument("--n", type=int, required=True, help="number of documents")
+    datagen.add_argument("--hard-negative-ratio", type=float, default=0.25)
+    datagen.add_argument("--seed", type=int, default=1)
+    datagen.add_argument("--out", type=Path, required=True)
+    # gap T28c
+    train = sub.add_parser(
+        "train", help="fine-tune the local model with LoRA (needs the train extra)")
+    train.add_argument("--config", type=Path, required=True)
+    # gap T28d
+    train_verifier = sub.add_parser(
+        "train-verifier", help="train the local verifier (needs the train extra)")
+    train_verifier.add_argument("--config", type=Path, required=True)
+    # gap T28d2
+    export_reviews = sub.add_parser(
+        "export-reviews", help="reviewer decisions as verifier examples (writes real values)")
+    export_reviews.add_argument("--out", type=Path, required=True)
+    export_reviews.add_argument("--uploads", action="store_true",
+                                help="Redact decisions of upload scans (needs PII_DATA_DIR)")
+    export_reviews.add_argument("--job", action="append", default=[],
+                                help="false-positive marks of this job's source; repeatable")
+    # gap T27a
+    transform = sub.add_parser(
+        "transform", help="write a transformed copy of a SQL source's tables to its target")
+    transform.add_argument("--job", required=True)
     args = parser.parse_args(argv)
 
     store_url = os.getenv("PII_STORE_URL", "")
     try:
         if args.command == "model":
             sys.exit(_model(args))
+
+        if args.command == "datagen":
+            from .train import datagen as generator
+
+            print(json.dumps(generator.write(args.out, args.n, args.hard_negative_ratio,
+                                             args.seed)))
+            return
+
+        if args.command == "train":
+            from .train import finetune
+
+            print(json.dumps(finetune.finetune(finetune.load_config(args.config))))
+            return
+
+        if args.command == "train-verifier":
+            from .train import verifier as verifier_training
+
+            print(json.dumps(verifier_training.train_verifier(
+                verifier_training.load_config(args.config), _pipeline())))
+            return
+
+        if args.command == "export-reviews":
+            sys.exit(_export_reviews(args, store_url, parser))
+
+        if args.command == "transform":
+            from .transform import TransformError, transform_job
+
+            try:
+                summary = transform_job(jobs.load_job(args.job), _pipeline(), load_settings())
+            except TransformError as exc:
+                parser.exit(2, f"Transform error: {exc.code}\n")
+            print(json.dumps(summary, sort_keys=True))
+            sys.exit(1 if summary["tables_refused"] else 0)
 
         if args.command == "migrate":
             migrate(store_url)
@@ -265,18 +332,57 @@ def _discover(args) -> int:
     return jobs.EXIT_OK
 
 
+def _export_reviews(args, store_url: str, parser) -> int:
+    """gap T28d2: counts only; the file holds the values."""
+    from . import jobs
+    from .keys import load_keyring
+    from .store import Store
+    from .train.export_reviews import ExportError, export_reviews
+
+    if not args.uploads and not args.job:
+        parser.exit(2, "Name --uploads, --job, or both.\n")
+    settings = load_settings()
+    selected = [jobs.load_job(path) for path in args.job]
+    storage = limits = None
+    if args.uploads:
+        from .preview import PreviewLimits
+        from .storage import EncryptedStorage, load_key
+
+        if not settings.data_dir:
+            parser.exit(2, "--uploads needs PII_DATA_DIR and PII_STORAGE_KEY_FILE.\n")
+        storage = EncryptedStorage(settings.data_dir, load_key(settings.storage_key_file))
+        limits = PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb)
+    store = Store(store_url)
+    try:
+        summary = export_reviews(args.out, store=store, pipeline=_pipeline(),
+                                 keyring=load_keyring(os.getenv("PII_HMAC_KEYRING")),
+                                 settings=settings, storage=storage, limits=limits, jobs=selected)
+    except ExportError as exc:
+        parser.exit(2, f"Export error: {exc.code}\n")
+    finally:
+        store.close()
+    print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
+def _pipeline() -> Pipeline:
+    settings = load_settings()
+    return Pipeline(
+        model_detector=build_model_detector(settings),
+        model_revision=settings.model_revision,
+        extra_detectors=build_extra_detectors(settings),
+        verifier=build_verifier(settings),  # gap T28d
+        ocr_engine=build_ocr_engine(settings),
+    )
+
+
 def _job_runner(store):
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
     from . import jobs
     from .keys import load_keyring
 
     settings = load_settings()
-    pipeline = Pipeline(
-        model_detector=build_model_detector(settings),
-        model_revision=settings.model_revision,
-        extra_detectors=build_extra_detectors(settings),
-        ocr_engine=build_ocr_engine(settings),
-    )
+    pipeline = _pipeline()
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
     config = jobs.RunnerConfig.from_env()
     return lambda job, only=None: jobs.run_job(
