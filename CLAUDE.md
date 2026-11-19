@@ -222,6 +222,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Gates (config/eval_gates.yaml; exits 1 when one fails): python -m pii_app.eval.evaluate --gates
   (rules) | --provider --gates (rules + model, same env)
   (--write records data/gold/model/results/<provider>.json)
+- Score calibration per data type (same env as the model; measured, never applied):
+  python -m pii_app.eval.calibrate [--write]  (docs/eval/calibration.json)
 - Span-level scores (gold JSONL, engine spec §6.3): privacy-scan eval [--gold FILE] [--format markdown]
   (data/gold/spans/gold.jsonl; rebuild with python -m pii_app.eval.spans --build)
 
