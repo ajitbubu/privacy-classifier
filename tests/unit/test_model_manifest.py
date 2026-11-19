@@ -170,3 +170,91 @@ def test_a_manifest_without_a_model_path_fails_with_a_code(model):
     with pytest.raises(ScanError) as error:
         verify(None, manifest)
     assert error.value.code == "model_manifest_without_model_path"
+
+
+# --- gap T52c: the revision, and adapters and the verifier pinned too ----------------------
+
+def _part(tmp_path, name: str):
+    directory = tmp_path / name
+    directory.mkdir()
+    (directory / "adapter_model.safetensors").write_bytes(b"\x07" * 64)
+    manifest = tmp_path / f"{name}.manifest.json"
+    write_manifest(directory, manifest)
+    return directory, manifest
+
+
+def _gliner2(monkeypatch, directory, manifest=None):
+    monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
+    monkeypatch.setenv("PII_MODEL_PATH", str(directory))
+    for name in ("PII_MODEL_MANIFEST", "PII_MODEL_REVISION", "PII_MODEL_ADAPTER_PATH",
+                 "PII_MODEL_ADAPTER_MANIFEST", "PII_VERIFIER_PATH", "PII_VERIFIER_MANIFEST"):
+        monkeypatch.delenv(name, raising=False)
+    if manifest:
+        monkeypatch.setenv("PII_MODEL_MANIFEST", str(manifest))
+
+
+def test_the_manifest_records_the_revision_and_scans_report_it(model, monkeypatch, tmp_path):
+    from pii_app.detectors.model_manifest import manifest_revision
+    from pii_app.pipeline import Pipeline
+
+    directory, _ = model
+    pinned = tmp_path / "pinned.json"
+    write_manifest(directory, pinned, revision="3f2c9a1")
+    assert manifest_revision(pinned) == "3f2c9a1" and load_manifest(pinned)
+    _gliner2(monkeypatch, directory, pinned)
+    settings = load_settings()
+    assert settings.model_revision == "3f2c9a1"
+    assert Pipeline(model_revision=settings.model_revision,
+                    model_detector=type("D", (), {"name": "gliner2/2.1.0",
+                                                  "detect": lambda self, s: []})()
+                    ).model_reference == "gliner2/2.1.0@3f2c9a1"
+    monkeypatch.setenv("PII_MODEL_REVISION", "3f2c9a1")
+    assert load_settings().model_revision == "3f2c9a1"
+    monkeypatch.setenv("PII_MODEL_REVISION", "other")
+    with pytest.raises(ValueError, match="differs"):
+        load_settings()
+    with pytest.raises(ScanError, match="model_revision_invalid"):
+        write_manifest(directory, tmp_path / "bad.json", revision="has space")
+
+
+def test_the_command_writes_a_revision(model, tmp_path, capsys):
+    directory, _ = model
+    out = tmp_path / "with-revision.json"
+    code, printed, _err = ops(capsys, "model", "manifest", "--path", str(directory),
+                              "--out", str(out), "--revision", "v1.2")
+    assert code in (0, None) and json.loads(out.read_text())["revision"] == "v1.2"
+
+
+def test_an_adapter_is_checked_against_its_manifest(model, monkeypatch, tmp_path):
+    directory, manifest = model
+    adapter, adapter_manifest = _part(tmp_path, "adapter")
+    monkeypatch.setattr(providers, "GLiNER2Detector", lambda path, device, **o: "detector")
+    _gliner2(monkeypatch, directory, manifest)
+    monkeypatch.setenv("PII_MODEL_ADAPTER_PATH", str(adapter))
+    with pytest.raises(ScanError, match="adapter_manifest_missing"):  # the base is pinned
+        providers.build_model_detector(load_settings())
+    monkeypatch.setenv("PII_MODEL_ADAPTER_MANIFEST", str(adapter_manifest))
+    assert providers.build_model_detector(load_settings()) == "detector"
+    (adapter / "adapter_model.safetensors").write_bytes(b"tampered")
+    with pytest.raises(ScanError, match="model_files_differ_from_manifest"):
+        providers.build_model_detector(load_settings())
+    _gliner2(monkeypatch, directory)  # no base manifest: an unpinned adapter is allowed
+    monkeypatch.setenv("PII_MODEL_ADAPTER_PATH", str(adapter))
+    assert providers.build_model_detector(load_settings()) == "detector"
+
+
+def test_a_verifier_is_checked_against_its_manifest(model, monkeypatch, tmp_path):
+    from pii_app.resolution import verifier as verifier_module
+
+    directory, manifest = model
+    part, part_manifest = _part(tmp_path, "verifier")
+    monkeypatch.setattr(verifier_module, "LocalVerifier", lambda path, device: "verifier")
+    _gliner2(monkeypatch, directory, manifest)
+    monkeypatch.setenv("PII_VERIFIER_PATH", str(part))
+    with pytest.raises(ScanError, match="verifier_manifest_missing"):
+        providers.build_verifier(load_settings())
+    monkeypatch.setenv("PII_VERIFIER_MANIFEST", str(part_manifest))
+    assert providers.build_verifier(load_settings()) == "verifier"
+    (part / "extra.bin").write_bytes(b"x")
+    with pytest.raises(ScanError, match="model_files_differ_from_manifest"):
+        providers.build_verifier(load_settings())

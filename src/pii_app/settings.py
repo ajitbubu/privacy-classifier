@@ -20,6 +20,10 @@ class Settings:
     model_adapter_path: str | None = None
     # gap T28d: the local verifier for review-band model findings; needs a model.
     verifier_path: str | None = None
+    # gap T52c: checksum manifests of the adapter and the verifier directories. With
+    # model_manifest set, an adapter or verifier in use must have its own.
+    model_adapter_manifest: str | None = None
+    verifier_manifest: str | None = None
     device: str = "auto"  # gap T51e: auto | cpu | cuda
     ocr: bool = True
     force_pdf_ocr: bool = False
@@ -87,6 +91,13 @@ def load_settings() -> Settings:
     if provider != "none":
         model_path = _required("PII_MODEL_PATH", provider)
         model_manifest = os.getenv("PII_MODEL_MANIFEST") or None
+    if model_manifest:  # gap T52c: the revision the manifest records is the scan's
+        from .detectors.model_manifest import manifest_revision
+
+        pinned = manifest_revision(model_manifest)
+        if model_revision and pinned and model_revision != pinned:
+            raise ValueError("PII_MODEL_REVISION differs from the revision in PII_MODEL_MANIFEST")
+        model_revision = model_revision or pinned
 
     ocr_engine = os.getenv("PII_OCR_ENGINE", "tesseract").strip().lower()
     if ocr_engine not in OCR_ENGINES:
@@ -130,6 +141,8 @@ def load_settings() -> Settings:
         gliner2_labels_path=os.getenv("PII_GLINER2_LABELS_PATH") or None,
         model_adapter_path=os.getenv("PII_MODEL_ADAPTER_PATH") or None,
         verifier_path=os.getenv("PII_VERIFIER_PATH") or None,
+        model_adapter_manifest=os.getenv("PII_MODEL_ADAPTER_MANIFEST") or None,
+        verifier_manifest=os.getenv("PII_VERIFIER_MANIFEST") or None,
         device=_device(),
         ocr=os.getenv("PII_OCR", "on") == "on",
         force_pdf_ocr=os.getenv("PII_FORCE_PDF_OCR", "off") == "on",

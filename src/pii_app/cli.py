@@ -115,6 +115,8 @@ def ops_main(argv: list[str]) -> None:
     manifest.add_argument("--path", required=True, help="the model directory")
     manifest.add_argument("--out", required=True, type=Path,
                           help="where to write it; keep it outside the model directory")
+    manifest.add_argument("--revision", help="the revision it was provisioned at (recorded; "
+                                             "scans report it as the model's revision)")
     check = model_actions.add_parser(
         "verify", help="compare a model directory with its manifest")
     check.add_argument("--path", required=True)
@@ -331,7 +333,8 @@ def _model(args) -> int:
         if Path(args.path).resolve() in args.out.resolve().parents:
             print("Keep the manifest outside the model directory.", file=sys.stderr)
             return 2
-        print(json.dumps({"files": model_manifest.write_manifest(args.path, args.out)}))
+        print(json.dumps({"files": model_manifest.write_manifest(args.path, args.out,
+                                                                 args.revision)}))
         return 0
     found = model_manifest.differences(args.path, args.manifest)
     print(json.dumps({"verified": not any(found.values()), **found}, indent=2))

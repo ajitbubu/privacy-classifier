@@ -26,6 +26,16 @@ def resolve_device(setting: str) -> str:
     return "cuda" if available else "cpu"
 
 
+def _verify_part(settings: Settings, directory: str, manifest: str | None, missing: str) -> None:
+    """gap T52c: an adapter or verifier directory is checked against its manifest. When the
+    base model is pinned (PII_MODEL_MANIFEST), one without a manifest is refused: what
+    shapes the findings is pinned as a whole or the pin means little."""
+    if manifest:
+        verify(directory, manifest)
+    elif settings.model_manifest:
+        raise ScanError(missing)
+
+
 def build_model_detector(settings: Settings) -> Detector | None:
     """Return the model detector for the configured provider, or None for
     explicit rules-only development mode.
@@ -39,6 +49,9 @@ def build_model_detector(settings: Settings) -> Detector | None:
     # A model directory that differs from its manifest is never loaded.
     if settings.model_manifest:
         verify(settings.model_path, settings.model_manifest)
+    if settings.model_adapter_path:  # gap T52c: nor an adapter that differs from its own
+        _verify_part(settings, settings.model_adapter_path, settings.model_adapter_manifest,
+                     "adapter_manifest_missing")
 
     # gap T29: GLiNER2 PII is the only model.
     if settings.provider == "gliner2":
@@ -64,6 +77,8 @@ def build_verifier(settings: Settings):
         raise ScanError("verifier_needs_a_model")
     from .resolution.verifier import LocalVerifier
 
+    _verify_part(settings, settings.verifier_path, settings.verifier_manifest,
+                 "verifier_manifest_missing")  # gap T52c
     return LocalVerifier(settings.verifier_path, device=resolve_device(settings.device))
 
 

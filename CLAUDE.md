@@ -233,6 +233,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Model selection happens ONLY in providers.py/settings.py via env vars.
 - Model assets load local_files_only=True; scanning must never download.
 - PII_MODEL_MANIFEST (optional): the model directory must match it exactly, or loading fails.
+  `privacy-scan model manifest --revision R` records the revision; scans report it. With it set,
+  an adapter or verifier in use needs PII_MODEL_ADAPTER_MANIFEST / PII_VERIFIER_MANIFEST (gap T52c).
 - Provisioning (download) and inference are separate operations.
 
 ## Non-negotiable rules
