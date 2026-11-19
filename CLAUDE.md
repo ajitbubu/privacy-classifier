@@ -43,7 +43,9 @@ isolated child process).
   with exact spans and hard negatives; shares nothing with tests/eval and never writes there
 - verifier.py, train/verifier.py: the local verifier for review-band model findings
   (`privacy-scan train-verifier`, a deberta-v3-small classifier; scan with PII_VERIFIER_PATH,
-  local files only, needs a model)
+  local files only, needs a model); train/export_reviews.py: `privacy-scan export-reviews`,
+  reviewer Redact (real) and false-positive marks (not) on unsure findings as verifier
+  examples, read from the source at export time (writes values: new file, 0600)
 - train/finetune.py: LoRA fine-tuning with gliner2's own trainer (`privacy-scan train --config`):
   writes an adapter and artifact.json; refuses evaluation data; scan with it via
   PII_MODEL_ADAPTER_PATH (the detector name carries the adapter's hash)

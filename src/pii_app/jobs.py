@@ -645,6 +645,20 @@ def _held_entities(store, previous) -> set[str]:
     return set(kept) if kept is not None else store.asset_entities(previous.id)
 
 
+def asset_documents(connector, ref: AssetRef, settings: Settings, pipeline: Pipeline):
+    """(documents, coverage or None, extra metadata) of one listed asset, as a run reads it.
+    Shared with the review export (gap T28d2)."""
+    if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
+        return connector.scan(ref)
+    if "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
+        return connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref)), None, {}
+    return extract_documents(
+        connector.read(ref), ref.filename, ocr=settings.ocr,
+        force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
+        ocr_engine=pipeline.ocr_engine,
+    ), None, {}
+
+
 def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
                 locator, config_hash, full_rescan, rules=None, now_ms: int = 0) -> dict:
     previous = store.asset_state(lease.source_id, locator)
@@ -670,17 +684,9 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
     coverage, metadata = "full", ref.metadata
     try:
         stored = []
-        if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
-            documents, coverage, extra = connector.scan(ref)
-            metadata = {**ref.metadata, **extra}
-        elif "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
-            documents = connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref))
-        else:
-            documents = extract_documents(
-                connector.read(ref), ref.filename, ocr=settings.ocr,
-                force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
-                ocr_engine=pipeline.ocr_engine,
-            )
+        documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
+        if scanned is not None:
+            coverage, metadata = scanned, {**ref.metadata, **extra}
         for document in documents:
             stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:

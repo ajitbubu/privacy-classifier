@@ -17,7 +17,7 @@ from .schema import ScanError
 from .settings import load_settings
 
 COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
-            "transform", "train-verifier"}
+            "transform", "train-verifier", "export-reviews"}
 
 
 def main():
@@ -126,6 +126,14 @@ def ops_main(argv: list[str]) -> None:
     train_verifier = sub.add_parser(
         "train-verifier", help="train the local verifier (needs the train extra)")
     train_verifier.add_argument("--config", type=Path, required=True)
+    # gap T28d2
+    export_reviews = sub.add_parser(
+        "export-reviews", help="reviewer decisions as verifier examples (writes real values)")
+    export_reviews.add_argument("--out", type=Path, required=True)
+    export_reviews.add_argument("--uploads", action="store_true",
+                                help="Redact decisions of upload scans (needs PII_DATA_DIR)")
+    export_reviews.add_argument("--job", action="append", default=[],
+                                help="false-positive marks of this job's source; repeatable")
     # gap T27a
     transform = sub.add_parser(
         "transform", help="write a transformed copy of a SQL source's tables to its target")
@@ -156,6 +164,9 @@ def ops_main(argv: list[str]) -> None:
             print(json.dumps(verifier_training.train_verifier(
                 verifier_training.load_config(args.config), _pipeline())))
             return
+
+        if args.command == "export-reviews":
+            sys.exit(_export_reviews(args, store_url, parser))
 
         if args.command == "transform":
             from .transform import TransformError, transform_job
@@ -319,6 +330,39 @@ def _discover(args) -> int:
         result.update(created=created, already_there=existing)
     print(json.dumps(result, indent=2))
     return jobs.EXIT_OK
+
+
+def _export_reviews(args, store_url: str, parser) -> int:
+    """gap T28d2: counts only; the file holds the values."""
+    from . import jobs
+    from .keys import load_keyring
+    from .store import Store
+    from .train.export_reviews import ExportError, export_reviews
+
+    if not args.uploads and not args.job:
+        parser.exit(2, "Name --uploads, --job, or both.\n")
+    settings = load_settings()
+    selected = [jobs.load_job(path) for path in args.job]
+    storage = limits = None
+    if args.uploads:
+        from .preview import PreviewLimits
+        from .storage import EncryptedStorage, load_key
+
+        if not settings.data_dir:
+            parser.exit(2, "--uploads needs PII_DATA_DIR and PII_STORAGE_KEY_FILE.\n")
+        storage = EncryptedStorage(settings.data_dir, load_key(settings.storage_key_file))
+        limits = PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb)
+    store = Store(store_url)
+    try:
+        summary = export_reviews(args.out, store=store, pipeline=_pipeline(),
+                                 keyring=load_keyring(os.getenv("PII_HMAC_KEYRING")),
+                                 settings=settings, storage=storage, limits=limits, jobs=selected)
+    except ExportError as exc:
+        parser.exit(2, f"Export error: {exc.code}\n")
+    finally:
+        store.close()
+    print(json.dumps(summary, sort_keys=True))
+    return 0
 
 
 def _pipeline() -> Pipeline:

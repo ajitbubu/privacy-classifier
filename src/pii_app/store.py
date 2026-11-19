@@ -967,6 +967,19 @@ class Store:
 
     # --- diff and suppressions ---------------------------------------------------
 
+    def suppressed_findings(self, source_id: str, validation: str) -> list[dict]:
+        """gap T28d2: findings of a source, with this validation, that a reviewer currently
+        marks as false positives. Identity only (no value is stored)."""
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(findings.c.id, assets.c.locator, findings.c.structural_path,
+                          findings.c.entity, findings.c.value_digest, findings.c.key_id)
+                .join(assets, assets.c.id == findings.c.asset_id)
+                .join(suppressions, suppressions.c.finding_id == findings.c.id)
+                .where(assets.c.source_id == source_id)
+                .where(findings.c.validation == validation)).all()
+        return [dict(r._mapping) for r in rows]
+
     def source_id(self, name: str) -> str | None:
         with self._read() as conn:
             return conn.execute(

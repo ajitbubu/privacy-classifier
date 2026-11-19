@@ -5,6 +5,7 @@
     version: 1
     base_model_path: models/deberta-v3-small   # local directory; nothing is downloaded
     data: [data/synthetic/train.jsonl]          # from `privacy-scan datagen`
+    reviews: [data/reviews/reviews.jsonl]       # optional, from `privacy-scan export-reviews`
     output_dir: artifacts/verifier-1            # must not exist, or be empty
     epochs: 1
     max_steps: -1                               # above 0: stop after this many steps
@@ -50,6 +51,7 @@ class VerifierConfig(BaseModel):
     version: Literal[1]
     base_model_path: str = Field(min_length=1)
     data: list[str] = Field(min_length=1)
+    reviews: list[str] = Field(default_factory=list)  # gap T28d2
     output_dir: str = Field(min_length=1)
     epochs: int = Field(default=1, ge=1)
     max_steps: int = Field(default=-1, ge=-1)
@@ -71,6 +73,37 @@ def load_config(path: Path) -> VerifierConfig:
     except ValidationError as exc:
         fields = sorted({".".join(str(part) for part in error["loc"]) for error in exc.errors()})
         raise ValueError(f"verifier config is invalid: {', '.join(fields) or 'document'}") from None
+
+
+def load_reviews(paths: list[Path]) -> tuple[list[dict], list[dict]]:
+    """gap T28d2: examples exported by `privacy-scan export-reviews`, already in the
+    verifier's input format. Errors name the file and line number only."""
+    examples, manifest = [], []
+    for path in paths:
+        if in_gold_directory(path):
+            raise ValueError("training never reads a file under an evaluation directory")
+        try:
+            content = path.read_bytes()
+        except OSError:
+            raise ValueError(f"review file is unreadable: {path.name}") from None
+        count = 0
+        for number, line in enumerate(content.decode("utf-8").splitlines(), start=1):
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+                example = {"text": item["text"], "label": item["label"], "entity": item["entity"]}
+                valid = (isinstance(example["text"], str) and "[SPAN]" in example["text"]
+                         and example["label"] in (0, 1) and isinstance(example["entity"], str))
+            except (ValueError, KeyError, TypeError):
+                valid = False
+            if not valid:
+                raise ValueError(f"review file is invalid: {path.name} line {number}")
+            examples.append(example)
+            count += 1
+        manifest.append({"file": path.name, "sha256": hashlib.sha256(content).hexdigest(),
+                         "examples": count})
+    return examples, manifest
 
 
 def build_examples(paths: list[Path], pipeline: Pipeline) -> tuple[list[dict], list[dict]]:
@@ -172,18 +205,21 @@ def train_verifier(config: VerifierConfig, pipeline: Pipeline) -> dict:
     if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
         raise ValueError("output_dir exists and is not empty")
     examples, manifest = build_examples([Path(item) for item in config.data], pipeline)
+    reviews, review_manifest = load_reviews([Path(item) for item in config.reviews])
+    examples += reviews
     output_dir.mkdir(parents=True, exist_ok=True)
     result = _train(config, examples, output_dir)
     if not (output_dir / ADAPTER_DIRECTORY).is_dir():
         raise ValueError("the trainer wrote no model")
     labels = Counter(e["label"] for e in examples)
     counts = {"examples": len(examples), "valid": labels[1], "not_valid": labels[0],
+              "from_reviews": len(reviews),
               "by_entity": dict(sorted(Counter(e["entity"] for e in examples).items()))}
     (output_dir / "artifact.json").write_text(json.dumps({
         "version": 1, "input_version": INPUT_VERSION, "base_model": base.name,
         "model": ADAPTER_DIRECTORY, "detectors": [d.name for d in pipeline.detectors],
-        "config": config.model_dump(exclude={"base_model_path", "data", "output_dir"}),
-        "data": manifest, "counts": counts, "result": result,
+        "config": config.model_dump(exclude={"base_model_path", "data", "reviews", "output_dir"}),
+        "data": manifest, "reviews": review_manifest, "counts": counts, "result": result,
     }, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return {**{k: v for k, v in counts.items() if k != "by_entity"}, **result,
             "model": str(output_dir / ADAPTER_DIRECTORY)}

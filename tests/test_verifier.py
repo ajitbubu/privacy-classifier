@@ -155,7 +155,7 @@ def test_the_command_prints_counts_only(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["privacy-scan", "train-verifier", "--config", str(path)])
     main()
     printed = json.loads(capsys.readouterr().out)
-    assert set(printed) == {"examples", "valid", "not_valid", "steps", "last_loss", "model"}
+    assert set(printed) == {"examples", "valid", "not_valid", "from_reviews", "steps", "last_loss", "model"}
 
 
 # gap T28d: a real run, a few steps on CPU, when a local base model is provided.
