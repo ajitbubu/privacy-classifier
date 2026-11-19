@@ -17,7 +17,7 @@ from .schema import ScanError
 from .settings import load_settings
 
 COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
-            "transform", "train-verifier", "export-reviews", "detokenize", "vault"}
+            "transform", "train-verifier", "export-reviews", "detokenize", "vault", "policy"}
 
 
 def main():
@@ -134,6 +134,13 @@ def ops_main(argv: list[str]) -> None:
                                 help="Redact decisions of upload scans (needs PII_DATA_DIR)")
     export_reviews.add_argument("--job", action="append", default=[],
                                 help="false-positive marks of this job's source; repeatable")
+    # gap T44: what a policy file gives each data type.
+    policy = sub.add_parser("policy", help="check a policy file and show each data type's action")
+    policy_sub = policy.add_subparsers(dest="action", required=True)
+    policy_check = policy_sub.add_parser("check")
+    policy_check.add_argument("--policy", type=Path, required=True)
+    policy_check.add_argument("--source-type", default="file")
+    policy_check.add_argument("--jurisdiction")
     # gap T26c: the tokenize vault, for an operator on the host. Audited like the API.
     detokenize = sub.add_parser("detokenize", help="the value behind one vault token (audited)")
     detokenize.add_argument("--token", required=True)
@@ -173,6 +180,21 @@ def ops_main(argv: list[str]) -> None:
 
             print(json.dumps(verifier_training.train_verifier(
                 verifier_training.load_config(args.config), _pipeline())))
+            return
+
+        if args.command == "policy":
+            from .policy.catalog import DATA_TYPES
+            from .policy.engine import PolicyError, load_policy
+
+            try:
+                checked = load_policy(args.policy)
+            except PolicyError as exc:
+                parser.exit(2, f"Policy error: {exc.code} {' '.join(exc.fields)}\n")
+            actions = {entity: checked.resolve(entity, args.source_type, args.jurisdiction).action
+                       for entity in sorted(DATA_TYPES)}
+            print(json.dumps({"rules": len(checked.document.rules),
+                              "default_action": checked.default.action, "actions": actions},
+                             indent=1))
             return
 
         if args.command in ("detokenize", "vault"):

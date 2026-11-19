@@ -215,6 +215,18 @@ class TransformConfig(_Strict):
     data_types: list[str] | None = None  # None: every type detection finds
     # gap T27b: write the copy after each completed scheduled run (run and serve).
     after_each_run: bool = False
+    # gap T44: a policy file decides each finding's action instead of style/styles.
+    policy: str | None = None
+    jurisdiction: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,31}$")
+
+    @model_validator(mode="after")
+    def _policy_or_styles(self):
+        chosen = {"style", "styles", "style_options"} & self.model_fields_set
+        if self.policy is not None and chosen:
+            raise ValueError("policy replaces style, styles and style_options")
+        if self.jurisdiction is not None and self.policy is None:
+            raise ValueError("jurisdiction only applies with a policy")
+        return self
 
 
 class Job(_Strict):

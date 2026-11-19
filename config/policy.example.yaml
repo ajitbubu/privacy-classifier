@@ -1,0 +1,23 @@
+# Which action each finding gets (gap T44; engine spec §6.1). First matching rule wins;
+# default_action covers the rest. Used by `privacy-scan transform` (job `transform: policy:`)
+# and folder redaction; upload scans use the Redaction Style page. Format and the meaning of
+# each action: src/pii_app/policy/engine.py. Check a file with:
+#   privacy-scan policy check --policy config/policy.example.yaml --source-type sql
+version: 1
+default_action: redact            # writes the data type label, e.g. [EMAIL ADDRESS]
+rules:
+  - match: { label: PAYMENT_CARD }
+    action: mask
+    params: { keep_last: 4 }      # Partial Mask: ************1111
+  - match: { label: EMAIL, source_type: sql }
+    action: pseudonymize          # needs PII_PSEUDONYM_KEY_FILE; joins keep working
+  - match: { label: US_SSN, source_type: file }
+    action: tokenize              # needs the vault; never for SQL copies
+  - match: { label: DATE_OF_BIRTH }
+    action: generalize
+    params: { granularity: year }
+  - match: { label: PERSON, jurisdiction: GDPR }
+    action: pseudonymize
+  - match: { category: cred }     # passwords, API keys and other secrets
+    action: redact
+    params: { brackets: angle }

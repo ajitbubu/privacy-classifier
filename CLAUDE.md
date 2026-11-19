@@ -68,6 +68,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   for uploads and scheduled runs (span validation, dedup, classify, fingerprint)
 - policy/policy.py: entity -> traits -> candidate mappings and internal labels
 - policy/catalog.py: UI data-type catalog and regulation packs derived from policy
+- policy/engine.py: the policy file (first-match rules: data type, category, risk tier,
+  source type, jurisdiction -> action; default_action) for SQL copies and folder redaction;
+  `privacy-scan policy check`; config/policy.example.yaml
 - audit/normalize.py: per-entity value normalization before fingerprinting
   (bump NORMALIZATION_VERSION on any rule change)
 - audit/keys.py: HMAC key ring (fingerprints, finding identity) and named API keys, each

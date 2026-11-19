@@ -19,7 +19,7 @@
 > | R-DET-8: column classifier | T46 | Open |
 > | R-DET-10: external adjudicator | T49 | Open |
 > | R-DET-11: `resolved_by` | T51a | Partly: encoded in the validation code |
-> | R-POL-1, R-POL-5: YAML policy and default action | T44 | Open: per-scan style and per-type overrides |
+> | R-POL-1, R-POL-5: YAML policy and default action | T44 | Built for the command-line paths (SQL copies; folder redaction with T45); uploads keep their style page |
 > | R-POL-2 to R-POL-4: more actions | T26, T43 | Built: hash, pseudonymize, generalize, tokenize with a vault; `fpe` as an interface that refuses (T43) |
 > | R-POL-6: redact to a target directory | T45 | Open: uploads and SQL copies only |
 > | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run |

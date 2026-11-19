@@ -135,8 +135,18 @@ def _parse(data: bytes) -> list[list[str]]:
     return list(csv.reader(io.StringIO(text, newline=""), csv_dialect(text)))
 
 
+def _plan(config, policy=None):
+    """entity -> (style, options) for each finding; style None keeps the value (gap T44)."""
+    if policy is not None:
+        def by_policy(entity: str):
+            action = policy.resolve(entity, "sql", config.jurisdiction)
+            return action.style, action.options
+        return by_policy
+    return lambda entity: (config.styles.get(entity, config.style), config.style_options)
+
+
 def transform_table(table: sa.Table, rows: list[tuple], pipeline: Pipeline, config,
-                    key: bytes) -> tuple[list[str], list[tuple], dict]:
+                    key: bytes, policy=None) -> tuple[list[str], list[tuple], dict]:
     """(column names, rows, counts) of the copy of one table, in memory. Refuses with a
     TransformError, or a RedactionError's code, before anything is written."""
     binary = {index for index, column in enumerate(table.columns)
@@ -154,16 +164,20 @@ def transform_table(table: sa.Table, rows: list[tuple], pipeline: Pipeline, conf
         raise TransformError("table_not_representable_as_csv") from None
 
     wanted = set(config.data_types) if config.data_types else None
-    items, entities = [], Counter()
+    plan = _plan(config, policy)
+    items, entities, allowed = [], Counter(), 0
     for document in extract_documents(data, _FILENAME, ocr=False):
         for finding in pipeline.scan_document(document):
             if wanted is not None and finding.entity not in wanted:
                 continue
+            style, options = plan(finding.entity)
+            if style is None:  # gap T44: the policy says allow
+                allowed += 1
+                continue
             locus, start, end = canonical_position(finding.anchor.path, finding.start, finding.end)
             items.append({"locus": locus, "locus_start": start, "locus_end": end,
                           "entity": finding.entity, "decision": "redact",
-                          "style": config.styles.get(finding.entity, config.style),
-                          "options": config.style_options})
+                          "style": style, "options": options})
             entities[finding.entity] += 1
     spans = merge_spans(items, key)
     redacted = redact_csv(data, spans)
@@ -194,6 +208,7 @@ def transform_table(table: sa.Table, rows: list[tuple], pipeline: Pipeline, conf
     as_text = {index for index in changed_columns
                if not isinstance(table.columns[index].type, sa.String)}
     counts = {"entities": entities, "columns_as_text": as_text, "binary": binary,
+              "allowed": allowed,
               "cells_transformed": sum(1 for a, b in zip(out[1:], text_rows[1:])
                                        for x, y in zip(a, b) if x != y)}
     return all_names, copy, counts
@@ -246,10 +261,27 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
     config = job.transform
     if job.source.kind != "sql" or config is None:
         raise TransformError("transform_needs_a_sql_source")
-    check_styles(config)
     key = load_pseudonym_key(settings.pseudonym_key_file)
-    if not key and (config.style in KEYED_STYLES or set(config.styles.values()) & set(KEYED_STYLES)):
-        raise TransformError("pseudonym_key_not_configured")
+    policy = None
+    if config.policy:  # gap T44
+        from ..policy.engine import PolicyError, load_policy
+
+        try:
+            policy = load_policy(config.policy)
+        except PolicyError as exc:
+            raise TransformError(exc.code) from None
+        if config.data_types and not all(is_data_type(e) for e in config.data_types):
+            raise TransformError("unknown_data_type")
+        actions = policy.reachable("sql", config.jurisdiction)
+        if "tokenize" in actions:  # gap T26c design decision 7
+            raise TransformError("tokenize_not_for_sql_copies")
+        if not key and actions & set(KEYED_STYLES):
+            raise TransformError("pseudonym_key_not_configured")
+    else:
+        check_styles(config)
+        if not key and (config.style in KEYED_STYLES
+                        or set(config.styles.values()) & set(KEYED_STYLES)):
+            raise TransformError("pseudonym_key_not_configured")
 
     source = job.source
     connector = SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
@@ -278,7 +310,8 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                 raise TransformError("sql_catalog_unreadable") from None
             summary = {"tables_written": 0, "tables_replaced": 0, "tables_refused": Counter(),
                        "views_skipped": 0,
-                       "rows_written": 0, "cells_transformed": 0, "entities": Counter(),
+                       "rows_written": 0, "cells_transformed": 0, "findings_allowed": 0,
+                       "entities": Counter(),
                        "columns_as_text": 0, "binary_columns_emptied": 0}
             for ref in refs:
                 ref_schema = ref.metadata.get("schema")
@@ -289,7 +322,8 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                 try:
                     table = connector._table(ref)
                     rows = _rows(engine, table)
-                    names, copy, counts = transform_table(table, rows, pipeline, config, key or b"")
+                    names, copy, counts = transform_table(table, rows, pipeline, config,
+                                                          key or b"", policy)
                     outcome = _write(target, schema, name, table, names, copy, counts, job.name)
                 except TransformError as exc:
                     summary["tables_refused"][exc.code] += 1
@@ -304,6 +338,7 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                 summary["tables_replaced"] += outcome == "replaced"
                 summary["rows_written"] += len(copy)
                 summary["cells_transformed"] += counts["cells_transformed"]
+                summary["findings_allowed"] += counts["allowed"]
                 summary["entities"].update(counts["entities"])
                 summary["columns_as_text"] += len(counts["columns_as_text"])
                 summary["binary_columns_emptied"] += len(counts["binary"])

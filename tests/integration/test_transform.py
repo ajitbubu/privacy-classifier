@@ -311,3 +311,49 @@ def test_a_failed_copy_does_not_change_what_the_scan_found(env):
     assert outcome.status == "completed"
     assert outcome.summary["transform"] == {"ok": False, "error": "pseudonym_key_not_configured"}
     assert outcome.exit_code != 0
+
+
+def _policy_file(env, text: str) -> str:
+    path = env["tmp"] / "policy.yaml"
+    path.write_text(text)
+    return str(path)
+
+
+# gap T44: a policy file decides each finding's action in a SQL copy.
+def test_a_policy_decides_each_findings_action(env):
+    policy = _policy_file(env, """version: 1
+default_action: redact
+rules:
+  - match: { label: EMAIL, jurisdiction: GDPR }
+    action: allow
+  - match: { label: EMAIL, source_type: postgres }
+    action: mask
+    params: { keep_last: 4 }
+""")
+    kept = transform_job(_job(env, policy=policy, jurisdiction="GDPR"), Pipeline(), _settings(env))
+    assert kept["tables_written"] == 2 and kept["findings_allowed"] == 6
+    assert _copy(env, "tickets")[0]["email"] == EMAIL  # allowed: copied as it is
+    masked = transform_job(_job(env, policy=policy), Pipeline(), _settings(env))
+    assert masked["tables_replaced"] == 2 and masked["findings_allowed"] == 0
+    first = _copy(env, "tickets")[0]
+    assert first["email"].endswith(".org") and "asha" not in first["email"] and "*" in first["email"]
+
+
+# gap T44: a policy replaces the style list, and is checked before anything is written.
+def test_a_policy_is_checked_before_the_copy(env):
+    with pytest.raises(Exception, match="policy replaces"):
+        _job(env, policy="p.yaml", style="label")
+    with pytest.raises(Exception, match="jurisdiction only applies"):
+        _job(env, jurisdiction="GDPR")
+    vault = _policy_file(env, "version: 1\nrules:\n  - match: { label: US_SSN }\n    action: tokenize\n")
+    with pytest.raises(TransformError, match="tokenize_not_for_sql_copies"):
+        transform_job(_job(env, policy=vault), Pipeline(), _settings(env))
+    files_only = _policy_file(env, "version: 1\nrules:\n  - match: { label: US_SSN, source_type: file }\n"
+                                   "    action: tokenize\n")
+    assert transform_job(_job(env, policy=files_only), Pipeline(), _settings(env))["tables_written"] == 2
+    keyed = _policy_file(env, "version: 1\ndefault_action: hash\n")
+    with pytest.raises(TransformError, match="pseudonym_key_not_configured"):
+        transform_job(_job(env, policy=keyed), Pipeline(), _settings(env))
+    broken = _policy_file(env, "version: 1\nrules:\n  - action: shred\n")
+    with pytest.raises(TransformError, match="policy_invalid"):
+        transform_job(_job(env, policy=broken), Pipeline(), _settings(env))
