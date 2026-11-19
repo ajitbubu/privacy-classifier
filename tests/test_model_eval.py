@@ -2,7 +2,7 @@
 scoring counts only the model's own findings, matches entities by class, and reports a
 boundary difference as overlap, not as a hit. A fake model stands in; no checkpoint."""
 
-import importlib.util
+import importlib
 import json
 import re
 from pathlib import Path
@@ -12,18 +12,15 @@ import pytest
 from pii_app.pipeline import Pipeline
 from pii_app.schema import Detection, Segment
 
-EVAL = Path(__file__).parent / "eval"
+DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
 
 
 def _load(name: str):
-    spec = importlib.util.spec_from_file_location(f"pii_eval_{name}", EVAL / f"{name}.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return importlib.import_module(f"pii_app.eval.{name}")
 
 
 evaluate = _load("evaluate")
-GOLD = json.loads((EVAL / "model_gold.json").read_text())
+GOLD = json.loads((DATA / "gold" / "model" / "gold.json").read_text())
 
 
 class FakeModel:
@@ -63,7 +60,7 @@ def test_model_corpus_matches_its_builder_and_gold():
     docs = _load("build_corpus").model_docs()
     assert {name for name, _, _ in docs} == set(GOLD)
     for name, body, items in docs:
-        assert (EVAL / "model_corpus" / name).read_text(encoding="utf-8") == body
+        assert (DATA / "gold" / "model" / "corpus" / name).read_text(encoding="utf-8") == body
         assert sorted(map(list, items)) == GOLD[name]
         assert all(value in body for _, value in items)
     entities = {e for items in GOLD.values() for e, _ in items}
@@ -75,7 +72,7 @@ def test_model_corpus_matches_its_builder_and_gold():
 # gap T21
 def test_only_the_models_findings_are_scored_by_class():
     pipeline = Pipeline(model_detector=FakeModel(), model_revision="test")
-    result = evaluate.evaluate(pipeline, corpus="model_corpus", gold_file="model_gold.json",
+    result = evaluate.evaluate(pipeline, **evaluate.MODEL,
                                detectors={FakeModel.name}, classes=evaluate.CLASSES)
     m = result["metrics"]
     assert result["model_reference"] == "fake-model/1@test"
@@ -137,7 +134,7 @@ def test_model_corpus_covers_the_labels_beyond_names_addresses_dates_and_account
 
 # --- Benign corpus (gap T31): documents with no personal data ----------------------------
 
-BENIGN_GOLD = json.loads((EVAL / "benign_gold.json").read_text())
+BENIGN_GOLD = json.loads((DATA / "benign" / "gold.json").read_text())
 
 
 # gap T31
@@ -146,13 +143,13 @@ def test_benign_corpus_matches_its_builder_and_expects_nothing():
     assert {name for name, _ in docs} == set(BENIGN_GOLD) and len(docs) == 30
     assert all(items == [] for items in BENIGN_GOLD.values())
     for name, body in docs:
-        assert (EVAL / "benign_corpus" / name).read_text(encoding="utf-8") == body
+        assert (DATA / "benign" / "corpus" / name).read_text(encoding="utf-8") == body
         assert "@" not in body  # an email address is the entity itself, not a look-alike
 
 
 # gap T31
 def test_rules_gain_no_false_positives_on_benign_documents():
-    baseline = json.loads((EVAL / "benign_baseline.json").read_text())
+    baseline = json.loads((DATA / "benign" / "baseline.json").read_text())
     result = evaluate.evaluate(**evaluate.BENIGN)
     assert result["detection_mode"] == baseline["detection_mode"] == "rules_only"
     found = {entity: m["fp"] for entity, m in result["metrics"].items()}
@@ -182,7 +179,7 @@ def test_documents_with_a_false_positive_are_counted():
     pipeline = Pipeline(model_detector=WeekdayModel(), model_revision="test")
     result = evaluate.evaluate(pipeline, detectors={WeekdayModel.name},
                                classes=evaluate.CLASSES, **evaluate.BENIGN)
-    with_monday = sum("Monday" in (EVAL / "benign_corpus" / name).read_text()
+    with_monday = sum("Monday" in (DATA / "benign" / "corpus" / name).read_text()
                       for name in BENIGN_GOLD)
     assert 0 < with_monday < len(BENIGN_GOLD)
     assert result["documents_flagged"] == with_monday
@@ -317,7 +314,7 @@ def test_keyword_mentions_still_count_on_benign_documents():
 def test_gold_values_stop_at_the_value_not_its_label_or_article():
     taxes = offences = 0
     for name, items in GOLD.items():
-        text = (EVAL / "model_corpus" / name).read_text(encoding="utf-8")
+        text = (DATA / "gold" / "model" / "corpus" / name).read_text(encoding="utf-8")
         for entity, value in items:
             if entity == "TAX_ID":
                 taxes += 1

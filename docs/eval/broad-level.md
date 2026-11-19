@@ -1,7 +1,7 @@
 # The "Broad" confidence level: definition and measurement
 
-Measured 2026-11-15 with `tests/eval/broad.py`, rules only (no model). Reproduce with
-`.venv/bin/python tests/eval/broad.py`; the random sample is seeded.
+Measured 2026-11-15 with `tests/eval/broad.py` (now `pii_app.eval.broad`), rules only (no model). Reproduce with
+`.venv/bin/python -m pii_app.eval.broad`; the random sample is seeded.
 
 ## Result
 

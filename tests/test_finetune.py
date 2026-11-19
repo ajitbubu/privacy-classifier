@@ -12,7 +12,7 @@ import pytest
 from pii_app.schema import ScanError
 from pii_app.train import datagen, finetune
 
-EVAL = Path(__file__).parent / "eval"
+DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
 
 
 def _config(tmp_path, **extra):
@@ -106,13 +106,13 @@ def test_data_without_documents_or_labels_is_refused(tmp_path):
 def test_evaluation_directories_are_refused(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(finetune, "_train", _fake_train(calls))
-    for gold in (EVAL / "model_gold.json", EVAL / "model_corpus" / "intake00.txt",
+    for gold in (DATA / "gold" / "model" / "gold.json", DATA / "gold" / "model" / "corpus" / "intake00.txt",
                  Path(__file__).parent / "golden" / "scan_baseline.json"):
         with pytest.raises(ValueError, match="never reads a file under an evaluation directory"):
             finetune.finetune(_config(tmp_path, data=[str(gold)]))
     with pytest.raises(ValueError, match="never written under an evaluation directory"):
-        finetune.finetune(_config(tmp_path, output_dir=str(EVAL / "artifact")))
-    assert calls == [] and not (EVAL / "artifact").exists()
+        finetune.finetune(_config(tmp_path, output_dir=str(DATA / "gold" / "artifact")))
+    assert calls == [] and not (DATA / "gold" / "artifact").exists()
 
 
 # gap T28c

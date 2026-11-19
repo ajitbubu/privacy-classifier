@@ -1,8 +1,7 @@
 """Synthetic training data (gap T28a): exact span offsets, the asked share of hard
 negatives, the same output for the same seed, GLiNER2 label names only, and nothing shared
-with the evaluation corpora in tests/eval."""
+with the evaluation corpora in data/gold and data/benign."""
 
-import importlib.util
 import json
 from pathlib import Path
 
@@ -11,7 +10,7 @@ import pytest
 from pii_app.detectors.detect import _GLINER_ALL
 from pii_app.train import datagen
 
-EVAL = Path(__file__).parent / "eval"
+DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
 ADDRESS_PARTS = {"street_address", "city", "state_or_region", "postal_code"}
 # gap T34: the labels no corpus measured before.
 MORE_LABELS = {
@@ -25,10 +24,9 @@ DOCS = list(datagen.generate(400, 0.25, seed=3))
 
 
 def _eval_builder():
-    spec = importlib.util.spec_from_file_location("pii_eval_build", EVAL / "build_corpus.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    from pii_app.eval import build_corpus
+
+    return build_corpus
 
 
 def _values(document: dict, label: str) -> list[str]:
@@ -114,14 +112,15 @@ def test_nothing_is_shared_with_the_evaluation_corpora():
                          ("OFFENCES", "EVAL_OFFENCES"), ("ALIASES", "EVAL_ALIASES")):
         assert not set(getattr(datagen, ours)) & set(getattr(builder, theirs)), ours
     evaluation = {path.read_text(encoding="utf-8")
-                  for folder in ("corpus", "model_corpus", "benign_corpus")
-                  for path in (EVAL / folder).iterdir()}
+                  for folder in (DATA / "gold" / "rules" / "corpus",
+                                 DATA / "gold" / "model" / "corpus", DATA / "benign" / "corpus")
+                  for path in folder.iterdir()}
     assert not evaluation & {d["text"] for d in DOCS}
 
 
 # gap T28a
 def test_training_data_is_never_written_under_an_evaluation_directory(tmp_path):
-    for gold in (EVAL / "train.jsonl", EVAL / "model_corpus" / "x.jsonl",
+    for gold in (DATA / "gold" / "train.jsonl", DATA / "benign" / "x.jsonl",
                  Path(__file__).parent / "golden" / "x.jsonl"):
         assert datagen.in_gold_directory(gold)
         with pytest.raises(ValueError, match="evaluation directory"):

@@ -1,6 +1,6 @@
 """Measure the Broad level against Balanced (TODOS.md: "Broad" confidence level).
 
-    .venv/bin/python tests/eval/broad.py
+    .venv/bin/python -m pii_app.eval.broad
 
 Broad also reports a number that passes an identifier's checksum when no label
 says what it is. Two measurements, rules only:
@@ -15,17 +15,14 @@ says what it is. Two measurements, rules only:
 Rules only. A model-backed measurement needs a provisioned checkpoint.
 """
 
-import importlib.util
 import json
 import random
 from collections import Counter
-from pathlib import Path
 
 from pii_app.detectors.detect import BROAD_ONLY, RuleDetector
 from pii_app.pipeline import Pipeline
 from pii_app.schema import Anchor, Segment
 
-HERE = Path(__file__).parent
 SAMPLES = 20_000
 
 
@@ -50,9 +47,7 @@ def chance(length: int, rng: random.Random) -> dict:
 
 
 def corpus() -> dict:
-    spec = importlib.util.spec_from_file_location("pii_eval", HERE / "evaluate.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from . import evaluate as module
     balanced = module.evaluate(Pipeline())["metrics"]
     broad = module.evaluate(Pipeline().with_broad_rules())["metrics"]
     rows = {}

@@ -20,7 +20,7 @@ from pii_app.schema import ScanError
 HERE = Path(__file__).parent
 GOLDEN = HERE / "golden" / "extract_baseline.json"
 FIXTURES = sorted([*(HERE / "golden" / "extract").iterdir(),
-                   *(HERE / "eval" / "corpus").iterdir()])
+                   *(HERE.parent / "data" / "gold" / "rules" / "corpus").iterdir()])
 
 
 def canonical(path: Path) -> object:
@@ -42,7 +42,7 @@ def canonical(path: Path) -> object:
 
 
 def _key(path: Path) -> str:
-    return str(path.relative_to(HERE))
+    return str(path.relative_to(HERE.parent))  # repository-relative (gap T35b)
 
 
 def test_golden_covers_every_fixture_type():

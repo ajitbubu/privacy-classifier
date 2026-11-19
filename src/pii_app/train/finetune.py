@@ -19,8 +19,8 @@ Writes the adapter to <output_dir>/final and <output_dir>/artifact.json (configu
 labels, a SHA-256 per training file, the result). Scan with it by setting
 PII_MODEL_ADAPTER_PATH to <output_dir>/final. Needs the `train` extra (peft).
 
-Evaluation data is never trained on: a data file or output directory under tests/eval or
-tests/golden is refused. Only counts and file names are printed or recorded, never text.
+Evaluation data is never trained on: a data file or output directory under data/gold,
+data/benign or tests/golden is refused. Only counts and file names are printed or recorded, never text.
 """
 
 import hashlib

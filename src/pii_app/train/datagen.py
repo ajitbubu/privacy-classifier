@@ -12,7 +12,7 @@ Offsets are Python character offsets into "text"; labels are GLiNER2 label names
 negative has no spans: it holds what the stock model mistakes for personal data (the
 benign corpus, gap T31). Every value is generated here; nothing is read from any source.
 
-Kept apart from the evaluation corpora in tests/eval: other templates and word lists, and
+Kept apart from the evaluation corpora in data/gold and data/benign: other templates and word lists, and
 the output is never written under a gold directory. English only.
 """
 
@@ -49,7 +49,7 @@ OFFENCES = ["2016 caution for trespass", "2020 conviction for burglary",
 ALIASES = ["Ghost", "Ace", "Tiny", "Blue"]
 
 # Directories that hold evaluation (gold) data: never written to, never trained on.
-GOLD_DIRECTORIES = (("tests", "eval"), ("tests", "golden"))
+GOLD_DIRECTORIES = (("data", "gold"), ("data", "benign"), ("tests", "golden"))  # gap T35b
 
 
 class Doc:

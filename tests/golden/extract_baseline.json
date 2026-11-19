@@ -1,5 +1,5 @@
 {
- "eval/corpus/doc00.txt": [
+ "data/gold/rules/corpus/doc00.txt": [
   {
    "segments": [
     {
@@ -21,7 +21,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc01.txt": [
+ "data/gold/rules/corpus/doc01.txt": [
   {
    "segments": [
     {
@@ -43,7 +43,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc02.txt": [
+ "data/gold/rules/corpus/doc02.txt": [
   {
    "segments": [
     {
@@ -65,7 +65,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc03.txt": [
+ "data/gold/rules/corpus/doc03.txt": [
   {
    "segments": [
     {
@@ -87,7 +87,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc04.txt": [
+ "data/gold/rules/corpus/doc04.txt": [
   {
    "segments": [
     {
@@ -109,7 +109,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc05.txt": [
+ "data/gold/rules/corpus/doc05.txt": [
   {
    "segments": [
     {
@@ -131,7 +131,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc06.txt": [
+ "data/gold/rules/corpus/doc06.txt": [
   {
    "segments": [
     {
@@ -153,7 +153,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc07.txt": [
+ "data/gold/rules/corpus/doc07.txt": [
   {
    "segments": [
     {
@@ -175,7 +175,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc08.txt": [
+ "data/gold/rules/corpus/doc08.txt": [
   {
    "segments": [
     {
@@ -197,7 +197,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc09.txt": [
+ "data/gold/rules/corpus/doc09.txt": [
   {
    "segments": [
     {
@@ -219,7 +219,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc10.txt": [
+ "data/gold/rules/corpus/doc10.txt": [
   {
    "segments": [
     {
@@ -241,7 +241,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc11.txt": [
+ "data/gold/rules/corpus/doc11.txt": [
   {
    "segments": [
     {
@@ -263,7 +263,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc12.txt": [
+ "data/gold/rules/corpus/doc12.txt": [
   {
    "segments": [
     {
@@ -285,7 +285,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc13.txt": [
+ "data/gold/rules/corpus/doc13.txt": [
   {
    "segments": [
     {
@@ -307,7 +307,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc14.txt": [
+ "data/gold/rules/corpus/doc14.txt": [
   {
    "segments": [
     {
@@ -329,7 +329,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc15.txt": [
+ "data/gold/rules/corpus/doc15.txt": [
   {
    "segments": [
     {
@@ -351,7 +351,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc16.txt": [
+ "data/gold/rules/corpus/doc16.txt": [
   {
    "segments": [
     {
@@ -373,7 +373,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc17.txt": [
+ "data/gold/rules/corpus/doc17.txt": [
   {
    "segments": [
     {
@@ -395,7 +395,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc18.txt": [
+ "data/gold/rules/corpus/doc18.txt": [
   {
    "segments": [
     {
@@ -417,7 +417,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/doc19.txt": [
+ "data/gold/rules/corpus/doc19.txt": [
   {
    "segments": [
     {
@@ -439,7 +439,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc00.txt": [
+ "data/gold/rules/corpus/kyc00.txt": [
   {
    "segments": [
     {
@@ -461,7 +461,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc01.txt": [
+ "data/gold/rules/corpus/kyc01.txt": [
   {
    "segments": [
     {
@@ -483,7 +483,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc02.txt": [
+ "data/gold/rules/corpus/kyc02.txt": [
   {
    "segments": [
     {
@@ -505,7 +505,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc03.txt": [
+ "data/gold/rules/corpus/kyc03.txt": [
   {
    "segments": [
     {
@@ -527,7 +527,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc04.txt": [
+ "data/gold/rules/corpus/kyc04.txt": [
   {
    "segments": [
     {
@@ -549,7 +549,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc05.txt": [
+ "data/gold/rules/corpus/kyc05.txt": [
   {
    "segments": [
     {
@@ -571,7 +571,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc06.txt": [
+ "data/gold/rules/corpus/kyc06.txt": [
   {
    "segments": [
     {
@@ -593,7 +593,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc07.txt": [
+ "data/gold/rules/corpus/kyc07.txt": [
   {
    "segments": [
     {
@@ -615,7 +615,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc08.txt": [
+ "data/gold/rules/corpus/kyc08.txt": [
   {
    "segments": [
     {
@@ -637,7 +637,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/kyc09.txt": [
+ "data/gold/rules/corpus/kyc09.txt": [
   {
    "segments": [
     {
@@ -659,7 +659,7 @@
    "warnings": []
   }
  ],
- "eval/corpus/table00.csv": [
+ "data/gold/rules/corpus/table00.csv": [
   {
    "segments": [
     {
@@ -914,7 +914,7 @@
    ]
   }
  ],
- "eval/corpus/table01.csv": [
+ "data/gold/rules/corpus/table01.csv": [
   {
    "segments": [
     {
@@ -1169,7 +1169,7 @@
    ]
   }
  ],
- "eval/corpus/table02.csv": [
+ "data/gold/rules/corpus/table02.csv": [
   {
    "segments": [
     {
@@ -1424,7 +1424,7 @@
    ]
   }
  ],
- "eval/corpus/table03.csv": [
+ "data/gold/rules/corpus/table03.csv": [
   {
    "segments": [
     {
@@ -1679,7 +1679,7 @@
    ]
   }
  ],
- "eval/corpus/table04.csv": [
+ "data/gold/rules/corpus/table04.csv": [
   {
    "segments": [
     {
@@ -1934,7 +1934,7 @@
    ]
   }
  ],
- "eval/corpus/table05.csv": [
+ "data/gold/rules/corpus/table05.csv": [
   {
    "segments": [
     {
@@ -2189,7 +2189,7 @@
    ]
   }
  ],
- "eval/corpus/table06.csv": [
+ "data/gold/rules/corpus/table06.csv": [
   {
    "segments": [
     {
@@ -2444,7 +2444,7 @@
    ]
   }
  ],
- "eval/corpus/table07.csv": [
+ "data/gold/rules/corpus/table07.csv": [
   {
    "segments": [
     {
@@ -2699,7 +2699,7 @@
    ]
   }
  ],
- "eval/corpus/table08.csv": [
+ "data/gold/rules/corpus/table08.csv": [
   {
    "segments": [
     {
@@ -2954,7 +2954,7 @@
    ]
   }
  ],
- "eval/corpus/table09.csv": [
+ "data/gold/rules/corpus/table09.csv": [
   {
    "segments": [
     {
@@ -3209,7 +3209,7 @@
    ]
   }
  ],
- "golden/extract/app.log": [
+ "tests/golden/extract/app.log": [
   {
    "segments": [
     {
@@ -3231,7 +3231,7 @@
    "warnings": []
   }
  ],
- "golden/extract/config.yaml": [
+ "tests/golden/extract/config.yaml": [
   {
    "segments": [
     {
@@ -3275,7 +3275,7 @@
    ]
   }
  ],
- "golden/extract/crm.json": [
+ "tests/golden/extract/crm.json": [
   {
    "segments": [
     {
@@ -3425,7 +3425,7 @@
    ]
   }
  ],
- "golden/extract/events.jsonl": [
+ "tests/golden/extract/events.jsonl": [
   {
    "segments": [
     {
@@ -4115,7 +4115,7 @@
    ]
   }
  ],
- "golden/extract/letter.docx": [
+ "tests/golden/extract/letter.docx": [
   {
    "segments": [
     {
@@ -4223,7 +4223,7 @@
    ]
   }
  ],
- "golden/extract/long.txt": [
+ "tests/golden/extract/long.txt": [
   {
    "segments": [
     {
@@ -4269,7 +4269,7 @@
    ]
   }
  ],
- "golden/extract/payroll.xlsx": [
+ "tests/golden/extract/payroll.xlsx": [
   {
    "segments": [
     {
@@ -4445,7 +4445,7 @@
    ]
   }
  ],
- "golden/extract/people.xml": [
+ "tests/golden/extract/people.xml": [
   {
    "segments": [
     {
@@ -4563,7 +4563,7 @@
    ]
   }
  ],
- "golden/extract/thread.eml": [
+ "tests/golden/extract/thread.eml": [
   {
    "segments": [
     {
@@ -4710,7 +4710,7 @@
    ]
   }
  ],
- "golden/extract/two-page.pdf": [
+ "tests/golden/extract/two-page.pdf": [
   {
    "segments": [
     {

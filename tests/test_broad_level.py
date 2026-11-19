@@ -1,8 +1,6 @@
 """The Broad level (docs/eval/broad-level.md): defined and measured, not offered.
 Synthetic values only."""
 
-import importlib.util
-from pathlib import Path
 
 import pytest
 from test_india_ids import valid_aadhaar
@@ -62,10 +60,8 @@ def test_the_api_does_not_accept_broad():
 
 def test_the_recorded_measurement_still_holds():
     """The figures in docs/eval/broad-level.md, section 2."""
-    spec = importlib.util.spec_from_file_location(
-        "pii_eval_broad", Path(__file__).parent / "eval" / "broad.py")
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from pii_app.eval import broad as module
+
     result = module.corpus()
     assert result["balanced"] == {"tp": 330, "fp": 0, "fn": 0}
     assert result["broad"] == {"tp": 330, "fp": 17, "fn": 0}

@@ -1,17 +1,17 @@
 """Score the detectors on a synthetic corpus: per-entity precision/recall.
 
-    .venv/bin/python tests/eval/evaluate.py            # rules, rules corpus: print metrics
-    .venv/bin/python tests/eval/evaluate.py --write    # record new rules baseline
+    .venv/bin/python -m pii_app.eval.evaluate            # rules, rules corpus: print metrics
+    .venv/bin/python -m pii_app.eval.evaluate --write    # record new rules baseline
 
     # gap T21: the configured model on the model corpus (names, addresses, dates, accounts)
     PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... \\
-        .venv/bin/python tests/eval/evaluate.py --provider [--write]
+        .venv/bin/python -m pii_app.eval.evaluate --provider [--write]
 
     # gap T31: documents with no personal data; everything reported is a false positive
-    .venv/bin/python tests/eval/evaluate.py --benign [--write]              # the rules
+    .venv/bin/python -m pii_app.eval.evaluate --benign [--write]              # the rules
 
-    # gap T28b: the gates in gates.yaml, whole pipeline; exits 1 when one fails
-    .venv/bin/python tests/eval/evaluate.py --gates                         # the rules
+    # gap T28b: the gates in config/eval_gates.yaml, whole pipeline; exits 1 when one fails
+    .venv/bin/python -m pii_app.eval.evaluate --gates                         # the rules
     ... PII_NER_PROVIDER=gliner2 ... evaluate.py --provider --gates         # rules + model
     ... PII_NER_PROVIDER=gliner2 ... evaluate.py --provider --benign [--write]  # the model
 
@@ -19,7 +19,11 @@ Matching is by (document, entity, normalized value), so spacing variants and
 duplicate detections count once. In --provider mode only the model's own findings
 are scored (the rules still run but are not counted), entities are compared in
 CLASSES, and an "overlap" figure also counts a value that contains or is contained in
-a gold value (a boundary difference). --write records model-results/<provider>.json.
+a gold value (a boundary difference). --write records data/gold/model/results/<provider>.json.
+
+Data (gap T35b): data/gold/rules (the rules corpus and its baseline), data/gold/model (the model
+corpus and recorded results), data/benign (no personal data, and its baseline); the gates are in
+config/eval_gates.yaml. A tool for the repository checkout: an installed package has no data/.
 """
 
 import json
@@ -34,11 +38,12 @@ from pii_app.audit.normalize import normalize
 from pii_app.extract.core import extract
 from pii_app.pipeline import Pipeline
 
-HERE = Path(__file__).parent
-BASELINE = HERE / "baseline.json"
-BENIGN_BASELINE = HERE / "benign_baseline.json"
-BENIGN = {"corpus": "benign_corpus", "gold_file": "benign_gold.json"}
-MODEL_RESULTS = HERE / "model-results"
+ROOT = Path(__file__).resolve().parents[3]  # the repository (src/pii_app/eval/ -> root)
+HERE = ROOT / "data"
+BASELINE = HERE / "gold" / "rules" / "baseline.json"
+BENIGN_BASELINE = HERE / "benign" / "baseline.json"
+BENIGN = {"corpus": "benign/corpus", "gold_file": "benign/gold.json"}
+MODEL_RESULTS = HERE / "gold" / "model" / "results"
 
 # One thing has several labels: a date of birth may come back as DATE_OF_BIRTH or as the
 # broader PRIVATE_DATE, an account as BANK_ACCOUNT or ACCOUNT_IDENTIFIER. Compare by class.
@@ -54,8 +59,8 @@ PARTS = {"FIRST_NAME": "PERSON", "MIDDLE_NAME": "PERSON", "LAST_NAME": "PERSON",
 # "Diagnosed"), for review. In a document whose gold has a value of that category, the
 # mention is neither a hit nor a false positive. Entity -> other entities of its category.
 MENTIONS = {"HEALTH_DATA": ("MEDICAL_CONDITION", "MEDICATION")}
-GATES = HERE / "gates.yaml"
-MODEL = {"corpus": "model_corpus", "gold_file": "model_gold.json"}
+GATES = ROOT / "config" / "eval_gates.yaml"
+MODEL = {"corpus": "gold/model/corpus", "gold_file": "gold/model/gold.json"}
 
 
 def _squash(value: str) -> str:
@@ -70,8 +75,8 @@ def _ratio(numerator: int, denominator: int) -> float:
 def evaluate(
     pipeline: Pipeline | None = None,
     *,
-    corpus: str = "corpus",
-    gold_file: str = "gold.json",
+    corpus: str = "gold/rules/corpus",
+    gold_file: str = "gold/rules/gold.json",
     detectors: set[str] | None = None,
     classes: dict[str, str] | None = None,
     parts: dict[str, str] | None = None,
@@ -293,7 +298,7 @@ def main():
         out.write_text(json.dumps({**result, "provider": provider,
                                    "recorded": date.today().isoformat()},
                                   indent=1, sort_keys=True) + "\n")
-        print(f"model results written to {out.relative_to(HERE)}")
+        print(f"model results written to {out.relative_to(ROOT)}")
 
 
 if __name__ == "__main__":

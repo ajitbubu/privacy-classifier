@@ -45,7 +45,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   another entity goes only on the exact span of a rule finding with evidence that the scan
   keeps, and only if it adds no policy trait or tier; bump MERGE_VERSION on any rule change
 - train/datagen.py: synthetic training data for the model (`privacy-scan datagen`): JSONL
-  with exact spans and hard negatives; shares nothing with tests/eval and never writes there
+  with exact spans and hard negatives; shares nothing with data/gold or data/benign and never writes there
 - verifier.py, train/verifier.py: the local verifier for review-band model findings
   (`privacy-scan train-verifier`, a deberta-v3-small classifier; scan with PII_VERIFIER_PATH,
   local files only, needs a model); train/export_reviews.py: `privacy-scan export-reviews`,
@@ -156,9 +156,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 ### Other
 - web/: React 19 + Vite UI (pages: Upload, Configure, ScanProgress,
   ScanResults, RedactionStyle, RedactionPreview); vitest + Playwright e2e
-- tests/eval/, tests/golden/: evaluation corpus/baseline and extraction fixtures;
-  tests/eval/model_corpus/: names, addresses, dates, accounts, to measure the model;
-  tests/eval/benign_corpus/: no personal data, to measure false positives;
+- data/gold/rules/: the rules corpus, gold and baseline; data/gold/model/: names, addresses,
+  dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
+  to measure false positives; config/: eval_gates.yaml and example label, training and verifier
+  files; src/pii_app/eval/: the evaluation tools (python -m pii_app.eval.evaluate);
+  tests/golden/: extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
 - Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
@@ -196,14 +198,14 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
   (data/synthetic/ and artifacts/ are git-ignored)
-- Fine-tune (needs the `train` extra and a local model): privacy-scan train --config train.yaml
+- Fine-tune (needs the `train` extra and a local model): privacy-scan train --config config/train.example.yaml
   (format in src/pii_app/train/finetune.py); then PII_MODEL_ADAPTER_PATH=<output_dir>/final
-- Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config verifier.yaml
+- Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config config/verifier.example.yaml
   (format in src/pii_app/train/verifier.py); then PII_VERIFIER_PATH=<output_dir>/final
-- Model accuracy (same env): python tests/eval/evaluate.py --provider [--benign] [--write]
-- Gates (tests/eval/gates.yaml; exits 1 when one fails): python tests/eval/evaluate.py --gates
+- Model accuracy (same env): python -m pii_app.eval.evaluate --provider [--benign] [--write]
+- Gates (config/eval_gates.yaml; exits 1 when one fails): python -m pii_app.eval.evaluate --gates
   (rules) | --provider --gates (rules + model, same env)
-  (--write records tests/eval/model-results/<provider>.json)
+  (--write records data/gold/model/results/<provider>.json)
 
 ## Model policy
 - One model: GLiNER2 PII, fastino/gliner2-privacy-filter-PII-multi (Apache 2.0, self-hosted),
@@ -250,8 +252,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 ## Production gaps
 - TLS in front of the API and a production way to serve the UI (in-app API keys,
   browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
-- A release gate with the model loaded (the rules-only baselines in tests/eval run in CI on
-  every push; GLiNER2 results are recorded by hand in tests/eval/model-results/, CI has no
+- A release gate with the model loaded (the rules-only baselines in data/gold and data/benign run in CI on
+  every push; GLiNER2 results are recorded by hand in data/gold/model/results/, CI has no
   model, and on the benign corpus the stock model flags every document: docs/plans, gap T31)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)

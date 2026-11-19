@@ -1,8 +1,9 @@
 """Build the synthetic evaluation corpus (deterministic; no real data).
 
-    .venv/bin/python tests/eval/build_corpus.py
+    .venv/bin/python -m pii_app.eval.build_corpus
 
-Writes tests/eval/corpus/*.txt|csv and tests/eval/gold.json. Gold lists the
+Writes data/gold/rules/corpus/*.txt|csv and data/gold/rules/gold.json, the model corpus to
+data/gold/model/ and the benign corpus to data/benign/ (gap T35b). Gold lists the
 personal data each document is meant to contain; negatives (look-alike numbers
 without labels or with bad checksums) are deliberately absent from gold.
 Values are generated, never copied from real records.
@@ -15,7 +16,9 @@ from pathlib import Path
 from pii_app.detectors.detect import luhn
 from pii_app.detectors.identifiers import _GSTIN_CHARS, aadhaar_valid
 
-HERE = Path(__file__).parent
+ROOT = Path(__file__).resolve().parents[3]  # the repository
+HERE = ROOT / "data"
+RULES, MODEL, BENIGN = HERE / "gold" / "rules", HERE / "gold" / "model", HERE / "benign"
 rng = random.Random(20261112)
 
 FIRST = ["Asha", "Ravi", "Meera", "Arjun", "Kavya", "Sam", "Lena", "Omar", "Priya", "Tom"]
@@ -139,7 +142,7 @@ def csv_doc(index: int):
 
 
 def main():
-    corpus = HERE / "corpus"
+    corpus = RULES / "corpus"
     corpus.mkdir(exist_ok=True)
     for old in corpus.iterdir():
         old.unlink()
@@ -156,11 +159,11 @@ def main():
         name, body, items = csv_doc(index)
         (corpus / name).write_text(body, encoding="utf-8")
         gold[name] = sorted(items)
-    (HERE / "gold.json").write_text(json.dumps(gold, indent=1, sort_keys=True) + "\n")
+    (RULES / "gold.json").write_text(json.dumps(gold, indent=1, sort_keys=True) + "\n")
     print(f"{len(gold)} documents, {sum(len(v) for v in gold.values())} gold values")
 
     # gap T21: the model corpus has its own seed, so the rules corpus above is unchanged.
-    model_corpus = HERE / "model_corpus"
+    model_corpus = MODEL / "corpus"
     model_corpus.mkdir(exist_ok=True)
     for old in model_corpus.iterdir():
         old.unlink()
@@ -168,19 +171,19 @@ def main():
     for name, body, items in model_docs():
         (model_corpus / name).write_text(body, encoding="utf-8")
         model_gold[name] = sorted(items)
-    (HERE / "model_gold.json").write_text(json.dumps(model_gold, indent=1, sort_keys=True) + "\n")
+    (MODEL / "gold.json").write_text(json.dumps(model_gold, indent=1, sort_keys=True) + "\n")
     print(f"{len(model_gold)} model documents, "
           f"{sum(len(v) for v in model_gold.values())} gold values")
 
     # gap T31: documents with no personal data; whatever is reported there is wrong.
-    benign_corpus = HERE / "benign_corpus"
+    benign_corpus = BENIGN / "corpus"
     benign_corpus.mkdir(exist_ok=True)
     for old in benign_corpus.iterdir():
         old.unlink()
     benign = benign_docs()
     for name, body in benign:
         (benign_corpus / name).write_text(body, encoding="utf-8")
-    (HERE / "benign_gold.json").write_text(
+    (BENIGN / "gold.json").write_text(
         json.dumps({name: [] for name, _ in benign}, indent=1, sort_keys=True) + "\n")
     print(f"{len(benign)} benign documents")
 

@@ -17,7 +17,7 @@ from pii_app.settings import Settings
 from pii_app.train import datagen
 from pii_app.train import verifier as training
 
-EVAL = Path(__file__).parent / "eval"
+DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
 
 
 # gap T28d
@@ -55,7 +55,7 @@ def test_examples_are_labelled_values_and_the_pipelines_look_alikes(tmp_path):
 # gap T28d: evaluation data is never trained on (plan R-TRN-3).
 def test_evaluation_data_and_bad_lines_are_refused(tmp_path):
     with pytest.raises(ValueError, match="evaluation directory"):
-        training.build_examples([EVAL / "model_gold.json"], Pipeline())
+        training.build_examples([DATA / "gold" / "model" / "gold.json"], Pipeline())
     bad = tmp_path / "bad.jsonl"
     bad.write_text('{"text": "x", "spans": [{"start": 0, "end": 1, "label": "nope"}]}\n')
     with pytest.raises(ValueError, match="bad.jsonl line 1"):
@@ -105,7 +105,7 @@ def test_training_writes_one_artifact_and_never_overwrites(tmp_path, monkeypatch
     with pytest.raises(ValueError, match="exists and is not empty"):
         training.train_verifier(config, Pipeline())
     with pytest.raises(ValueError, match="never written under an evaluation directory"):
-        training.train_verifier(_config(tmp_path, output_dir=str(EVAL / "verifier")), Pipeline())
+        training.train_verifier(_config(tmp_path, output_dir=str(DATA / "gold" / "verifier")), Pipeline())
     with pytest.raises(ValueError, match="not a local directory"):
         training.train_verifier(_config(tmp_path, base_model_path=str(tmp_path / "none"),
                                         output_dir=str(tmp_path / "other")), Pipeline())
