@@ -1,24 +1,39 @@
 > **In this repo (added 2026-11-17).** This is the engine plan as the owner wrote it, unchanged below
 > this note. It was written for a new, empty `pii-engine` repo. It is being adopted into this repo
 > piece by piece instead: each piece is a task in
-> [the gap plan](../plans/2026-11-11-requirements-gap-plan.md) (T21-T28), which records what was
+> [the gap plan](../plans/2026-11-11-requirements-gap-plan.md) (T21-T52), which records what was
 > built, where it departs from this text, and why. Code cites the gap task (`gap T24`); the gap task
 > quotes the requirement ID here (`plan R-DET-5`).
 >
-> | Here | Gap task | Status on 2026-11-17 |
+> | Here | Gap task | Status on 2026-11-18 |
 > |---|---|---|
 > | GLiNER2-PII as the model (§1) | T22 | Built |
+> | §3.1 layout: packages, config/, data/gold, data/benign, tests/unit and integration | T35 | Built, keeping the package name `pii_app` (departures in T35a) |
+> | R-ING-1: raw text as input | T51c | Open: files only |
+> | R-ING-2: `.md` files | T42 | Open |
+> | R-ING-5: maximum file size per job | T51d | Open: one global limit |
+> | R-DET-2: ABA routing checksum | T41 | Open: Luhn, mod-97 and SSN rules built |
 > | R-DET-4, R-DET-6: labels and thresholds from configuration | T23 | Built |
 > | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
-> | R-DET-7, R-DET-9, R-DET-11: local resolution | T25, T28d1 | Built; the verifier is trained with `privacy-scan train-verifier` |
-> | R-POL-2 to R-POL-4: more actions | T26 | Built: hash, pseudonymize, generalize (T26a, T26b), tokenize with a vault (T26c) |
-> | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run (T27a, T27b) |
-> | R-EVL-1: evaluation against gold data | T21 | Partly: a model comparison harness |
-> | R-EVL-2, R-TRN-1 to R-TRN-5: gates, data generation, training | T28 | Built (T28a-d) |
+> | R-DET-7, R-DET-9: local resolution | T25, T28d1 | Built; the verifier is trained with `privacy-scan train-verifier`; no column priors (T46) |
+> | R-DET-8: column classifier | T46 | Open |
+> | R-DET-10: external adjudicator | T49 | Open |
+> | R-DET-11: `resolved_by` | T51a | Partly: encoded in the validation code |
+> | R-POL-1, R-POL-5: YAML policy and default action | T44 | Open: per-scan style and per-type overrides |
+> | R-POL-2 to R-POL-4: more actions | T26, T43 | Built: hash, pseudonymize, generalize, tokenize with a vault; the `fpe` stub is open (T43) |
+> | R-POL-6: redact to a target directory | T45 | Open: uploads and SQL copies only |
+> | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run |
+> | R-OUT-1, R-OUT-3: findings JSONL and summary | T48 | Partly: CSV and HTML reports |
+> | R-API-1: CLI commands | T45, T47 | Partly: `redact` and `eval` open |
+> | R-EVL-1: evaluation against gold data | T21, T47 | Partly: value-level, JSON gold, per document family |
+> | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records label names only (T51b) |
+> | R-NFR-1: GPU when available | T51e | Open: `PII_DEVICE` defaults to CPU |
+> | R-NFR-2: no network at inference | T40 | Built in code (local files only); the socket-blocking test is open |
+> | R-NFR-4: mypy --strict and 85% coverage | T50 | Open |
 >
-> Not adopted: the separate repo and its layout (§3.1), the Typer CLI and the `/v1/detect` and
-> `/v1/redact` routes (§7), and the `CLAUDE.md` written for that repo. This repo's own CLI, API,
-> working rules and architecture stay.
+> Not adopted: the separate repo, the Typer CLI and the `/v1/detect`, `/v1/redact` and
+> `/v1/labels` routes (R-API-2, §7), and the `CLAUDE.md` written for that repo. This repo's own
+> CLI, API, working rules and architecture stay.
 
 # SPEC: PII Detection & Redaction Engine (v1)
 

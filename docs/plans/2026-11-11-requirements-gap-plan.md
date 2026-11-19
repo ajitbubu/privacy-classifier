@@ -866,6 +866,30 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
     - Imports were rewritten by a script that resolves each import to its module; git records the files as renames.
   - [x] T35b (done 2026-11-18) Evaluation data and configuration. data/gold/rules (the rules corpus, gold and baseline), data/gold/model (the model corpus, gold and recorded results), data/benign (corpus, gold, baseline); config/eval_gates.yaml, and config/labels.example.yaml (the built-in labels written out; a test checks they load as the built-in ones), train.example.yaml and verifier.example.yaml; the evaluation tools are the package pii_app.eval (`python -m pii_app.eval.evaluate`, `.build_corpus`, `.broad`), for the repository checkout. Training refuses data/gold and data/benign (and tests/golden). The extraction baseline is keyed by repository path; its recorded values are unchanged.
   - [x] T35c (done 2026-11-18) Tests into tests/unit (in-process, 51 files) and tests/integration (a real model, PostgreSQL, a local server or a spawned `privacy-scan serve`: 11 files); tests/golden is tests/fixtures. Tests import shared fixtures from each other, so pyproject's pytest `pythonpath` lists both folders. The extraction baseline's keys moved with the fixtures; its values are unchanged.
+- Spec gaps found on 2026-11-18 by checking every requirement of docs/specs/pii-engine-spec.md against the code (user request: "check the open issues or gap as per the spec"). Each was open with no task; they are tasks now.
+- [ ] **T40 (P1)** — tests — No network at inference (plan R-NFR-2, acceptance C4): a test runs the whole pipeline with sockets blocked and fails on any connection attempt.
+- [ ] **T41 (P1)** — detection — US ABA routing numbers in the rules with their checksum (plan R-DET-2). Today the only routing rule is the Indian IFSC format; US routing numbers are found by the model only.
+- [ ] **T42 (P2)** — extraction — Markdown (`.md`) files (plan R-ING-2), read as text.
+- [ ] **T43 (P2)** — redaction — The `fpe` action as an interface that refuses (plan R-POL-2: "exists as an interface that raises NotImplementedError").
+- [ ] **T44 (P1)** — policy — A YAML policy file: data type to action, optionally scoped by source type and jurisdiction, with a `default_action` (plan R-POL-1, R-POL-5). Today: a scan's style, per-type overrides, and saved UI policies.
+- [ ] **T45 (P1)** — redaction — `privacy-scan redact`: redact the files of a folder into a target directory, never in place (plan R-POL-6, R-API-1). Today redaction exists for uploads and SQL copies only; folder, S3 and SFTP sources are scan-only.
+- [ ] **T46 (P2)** — detection — The column classifier (plan R-DET-8): label a database column from its name, declared type and a sample of values (default 200; labelled at a hit ratio of 0.3 or more), and use it as a prior in resolution (R-DET-7 step 1).
+- [ ] **T47 (P2)** — evaluation — Span-level evaluation (plan R-EVL-1): exact and partial-overlap precision, recall and F1 per label and per source type, against gold in the §6.3 JSONL format; and `privacy-scan eval` as a command (R-API-1). Today: values per document, JSON gold, per document family, `python -m pii_app.eval.evaluate`.
+- [ ] **T48 (P2)** — reports — A findings report in JSONL with locator, label, detector, score, status, action taken and a salted hash of the value (plan R-OUT-1), and a summary by label, source, detector and action (R-OUT-3). Today: CSV and HTML without score, action or hash.
+- [ ] **T49 (P3)** — resolution — The external adjudicator interface (plan R-DET-10): off by default, only endpoints in an allowlist, behind the resolver interface. Needs an approval of its own (an outside call).
+- [ ] **T50 (P3)** — quality — `mypy --strict` on src/ and coverage of 85% or more (plan R-NFR-4). Neither is run today.
+- [ ] **T51 (P3)** — partial requirements, each small:
+  - [ ] T51a `resolved_by` as its own field on a finding, including `human` (plan R-DET-11); today it is encoded in the validation code.
+  - [ ] T51b The training artifact records the label configuration and thresholds, not just label names (plan R-TRN-2).
+  - [ ] T51c Raw text as input (plan R-ING-1), not only files.
+  - [ ] T51d A maximum file size per folder job (plan R-ING-5); today one global limit.
+  - [ ] T51e Use a GPU when one is available (plan R-NFR-1); today `PII_DEVICE` defaults to CPU.
+- [ ] **T52 (P2)** — follow-ups recorded in finished tasks, gathered here so they show as open:
+  - [ ] T52a The redaction re-scan compares the positions the writer reports with the approved ones (T39 "Not done").
+  - [ ] T52b An ISBN that passes Luhn is reported as a payment card (T31).
+  - [ ] T52c Model hygiene: pin and record the GLiNER2 revision; cover adapters and the verifier by PII_MODEL_MANIFEST; calibrate the cut-offs (T22, T28).
+  - [ ] T52d Vault: a key-rotation command, and optionally a second approver for detokenize (T26c).
+  - [ ] T52e Copies of tables that left a SQL source are not dropped (T27b).
 - Not adopted: the plan's separate `pii-engine` repo, its Typer CLI and its `/v1/detect` and `/v1/redact` routes. This repo's CLI and API stay.
 _No new tasks from Section 10 (trajectory notes only)._
 
@@ -1287,6 +1311,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | Output re-scan refuses masks read as values | T38 | complete 2026-11-18 |
 | Every masked position re-scanned | T39 | complete 2026-11-18 |
 | Folder layout after the engine spec §3.1 | T35 (a-c) | complete 2026-11-18 |
+| Spec gaps found 2026-11-18 (engine spec check) | T40-T52 | **open** |
 | Transformed copy of a SQL source | T27a, T27b | complete 2026-11-18 |
 | Date label for review only; account cut-offs 0.50 | T32 | complete 2026-11-17 |
 | Needs review starts as Keep in Preview | T33 | complete 2026-11-17 |
