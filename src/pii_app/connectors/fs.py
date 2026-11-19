@@ -18,8 +18,10 @@ class FsConnector:
     kind = "fs"
 
     def __init__(self, root: str, include: list[str] | None = None,
-                 exclude: list[str] | None = None, record_patterns: list[str] | None = None):
+                 exclude: list[str] | None = None, record_patterns: list[str] | None = None,
+                 max_file_bytes: int | None = None):
         self.root = Path(root)
+        self.max_file_bytes = max_file_bytes  # gap T51d: the job's own limit, if any
         # Patterns of fixed-width record files, each decoded with the copybook at the
         # same index of the job's `copybooks` (mainframe.py); listed whatever their type.
         self.record_patterns = record_patterns or []
@@ -136,6 +138,8 @@ class FsConnector:
             resolved = path.resolve(strict=True)
             if root not in resolved.parents:
                 raise AssetReadError("path_outside_root")
+            if self.max_file_bytes is not None and resolved.stat().st_size > self.max_file_bytes:
+                raise AssetReadError("file_size_limit")  # not read: the job's limit (gap T51d)
             return open(resolved, "rb")
         except FileNotFoundError:
             raise AssetReadError("asset_vanished") from None

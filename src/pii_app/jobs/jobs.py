@@ -87,6 +87,9 @@ class FsSource(_Strict):
     include: list[str] = Field(default_factory=lambda: ["**"])
     exclude: list[str] = Field(default_factory=list)
     copybooks: list[CopybookRule] = Field(default_factory=list)
+    # gap T51d (engine plan R-ING-5): a larger file is not read; it is recorded as failed
+    # with file_size_limit, as a file over the extraction limit is, so coverage shows it.
+    max_file_bytes: int | None = Field(default=None, ge=1)
 
 
 class SqlSource(_Strict):
@@ -357,7 +360,8 @@ def build_connector(job: Job, keyring: KeyRing | None = None):
             include=source.include, exclude=source.exclude, graph_url=source.graph_url,
             authority=source.authority)
     connector = FsConnector(source.root, source.include, source.exclude,
-                            record_patterns=[rule.include for rule in source.copybooks])
+                            record_patterns=[rule.include for rule in source.copybooks],
+                            max_file_bytes=source.max_file_bytes)
     if source.copybooks:
         from ..extract.mainframe import CopybookError, load_layout
 

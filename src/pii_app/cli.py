@@ -25,7 +25,9 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in COMMANDS:
         return ops_main(sys.argv[1:])
     parser = argparse.ArgumentParser()
-    parser.add_argument("file", type=Path)
+    # gap T51c (engine plan R-ING-1): "-" reads raw text from stdin. Never an argument:
+    # a value on the command line lands in shell history and the process list.
+    parser.add_argument("file", type=Path, help='a file, or "-" for text on stdin')
     parser.add_argument("--no-ocr", action="store_true")
     parser.add_argument("--force-pdf-ocr", action="store_true")
     args = parser.parse_args()
@@ -39,8 +41,12 @@ def main():
     # Never print exception text from here on: it can carry document content.
     try:
         # Read at most the limit plus one byte, including for growing files.
-        with args.file.open("rb") as handle:
-            data = handle.read(MAX_BYTES + 1)
+        if str(args.file) == "-":
+            data, name = sys.stdin.buffer.read(MAX_BYTES + 1), "stdin.txt"
+        else:
+            with args.file.open("rb") as handle:
+                data = handle.read(MAX_BYTES + 1)
+            name = args.file.name
 
         pipeline = Pipeline(
             model_detector=build_model_detector(settings),
@@ -52,7 +58,7 @@ def main():
 
         result = pipeline.scan(
             data,
-            args.file.name,
+            name,
             ocr=not args.no_ocr and settings.ocr,
             force_pdf_ocr=args.force_pdf_ocr,
             ocr_lang=settings.ocr_lang,

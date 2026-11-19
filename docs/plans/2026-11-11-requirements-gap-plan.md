@@ -885,12 +885,12 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
 - [ ] **T49 (P3)** — resolution — The external adjudicator interface (plan R-DET-10): off by default, only endpoints in an allowlist, behind the resolver interface. Needs an approval of its own (an outside call).
 - [x] **T50 (P3)** — quality — `mypy --strict` on src/ and coverage of 85% or more (plan R-NFR-4). Done 2026-11-19 as gates: pyproject [tool.mypy] strict over src/pii_app, CI step `mypy`, tests/unit/test_quality_gates.py (runs it); [tool.coverage] fail_under 85, CI `pytest --cov` (90.4% on 2026-11-19, migrations omitted). The modules added for T40-T48 are strict. On 2026-11-19 strict found 929 errors in 55 files, nearly all missing annotations; the 49 older modules still failing are listed as NOT YET STRICT (ignore_errors) and converted in T50b.
 - [ ] **T50b (P3)** — quality — Convert the 49 NOT YET STRICT modules (pyproject [tool.mypy]) to --strict, one by one, removing each from the list and lowering NOT_YET_STRICT_LIMIT in tests/unit/test_quality_gates.py. Largest: store/store.py, transform/redact.py, transform/redaction_service.py, transform/sql_copy.py, eval/evaluate.py.
-- [ ] **T51 (P3)** — partial requirements, each small:
-  - [ ] T51a `resolved_by` as its own field on a finding, including `human` (plan R-DET-11); today it is encoded in the validation code.
-  - [ ] T51b The training artifact records the label configuration and thresholds, not just label names (plan R-TRN-2).
-  - [ ] T51c Raw text as input (plan R-ING-1), not only files.
-  - [ ] T51d A maximum file size per folder job (plan R-ING-5); today one global limit.
-  - [ ] T51e Use a GPU when one is available (plan R-NFR-1); today `PII_DEVICE` defaults to CPU.
+- [x] **T51 (P3)** — partial requirements, each small (done 2026-11-19):
+  - [x] T51a `resolved_by` as its own field on a finding, including `human` (plan R-DET-11). Done: schema.resolved_by, a read-only field derived from the validation code on every detection (public scan output and API schema; tests/fixtures/scan_baseline.json updated); `human` in the findings report for a false-positive mark. Rules evidence is `rule`, a value the plan's list lacks.
+  - [x] T51b The training artifact records the label configuration and thresholds, not just label names (plan R-TRN-2). Done: artifact.json version 2, `label_config` (source, hash, every label with its thresholds and keywords); a train config's `labels_path`; data with a label the configuration lacks is refused.
+  - [x] T51c Raw text as input (plan R-ING-1), not only files. Done: `privacy-scan -` reads stdin; no text argument (shell history).
+  - [x] T51d A maximum file size per folder job (plan R-ING-5). Done: `source.max_file_bytes`; a larger file is not read and is recorded failed:file_size_limit.
+  - [x] T51e Use a GPU when one is available (plan R-NFR-1). Done: PII_DEVICE was read but unused; now auto (default) | cpu | cuda, for the model and the verifier; cuda without a GPU fails (device_unavailable). Not run on a GPU here.
 - [ ] **T52 (P2)** — follow-ups recorded in finished tasks, gathered here so they show as open:
   - [ ] T52a The redaction re-scan compares the positions the writer reports with the approved ones (T39 "Not done").
   - [ ] T52b An ISBN that passes Luhn is reported as a payment card (T31).
@@ -1318,7 +1318,7 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 | Output re-scan refuses masks read as values | T38 | complete 2026-11-18 |
 | Every masked position re-scanned | T39 | complete 2026-11-18 |
 | Folder layout after the engine spec §3.1 | T35 (a-c) | complete 2026-11-18 |
-| Spec gaps found 2026-11-18 (engine spec check) | T40-T52 | T40-T48 and T50 complete 2026-11-19; T49, T50b, T51, T52 **open** |
+| Spec gaps found 2026-11-18 (engine spec check) | T40-T52 | T40-T48, T50 and T51 complete 2026-11-19; T49, T50b, T52 **open** |
 | Transformed copy of a SQL source | T27a, T27b | complete 2026-11-18 |
 | Date label for review only; account cut-offs 0.50 | T32 | complete 2026-11-17 |
 | Needs review starts as Keep in Preview | T33 | complete 2026-11-17 |

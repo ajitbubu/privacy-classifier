@@ -637,7 +637,7 @@ class GLiNER2Detector:
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
-                 adapter_path: str | None = None):
+                 adapter_path: str | None = None, device: str = "cpu"):
         if labels is not None:
             self.labels = labels
         # A different label configuration gives different findings: it is part of the name.
@@ -663,6 +663,8 @@ class GLiNER2Detector:
             )
             if adapter is not None:
                 self.model.load_adapter(str(adapter))
+            if device != "cpu":  # gap T51e: a GPU when one is available (providers.py)
+                self.model.to(device)
             self.model.eval()
         except Exception as exc:
             raise ScanError("local_model_load_failed") from exc

@@ -9,16 +9,16 @@
 > |---|---|---|
 > | GLiNER2-PII as the model (§1) | T22 | Built |
 > | §3.1 layout: packages, config/, data/gold, data/benign, tests/unit and integration | T35 | Built, keeping the package name `pii_app` (departures in T35a) |
-> | R-ING-1: raw text as input | T51c | Open: files only |
+> | R-ING-1: raw text as input | T51c | Built: `privacy-scan -` reads text from stdin (never an argument: it would land in shell history) |
 > | R-ING-2: `.md` files | T42 | Built: read as text |
-> | R-ING-5: maximum file size per job | T51d | Open: one global limit |
+> | R-ING-5: maximum file size per job | T51d | Built: a folder job's `max_file_bytes`; a larger file is not read and is recorded as failed (file_size_limit) |
 > | R-DET-2: checksums | T41 | Built: Luhn, mod-97, SSN structure, ABA routing (with a label) |
 > | R-DET-4, R-DET-6: labels and thresholds from configuration | T23 | Built |
 > | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
 > | R-DET-7, R-DET-9: local resolution | T25, T28d1, T46 | Built; the verifier is trained with `privacy-scan train-verifier`; column priors for scheduled SQL tables (T46) |
 > | R-DET-8: column classifier | T46 | Built for scheduled SQL tables: the rows the connector reads (`sample_rows`, default 1000, not 200), ratio 0.3, a fixed constant rather than configuration; not used by SQL copies |
 > | R-DET-10: external adjudicator | T49 | Open |
-> | R-DET-11: `resolved_by` | T51a | Partly: encoded in the validation code |
+> | R-DET-11: `resolved_by` | T51a | Built: on every finding, from its validation code (threshold, context, verifier, policy; `rule` for rules evidence, not in the plan's list); `human` for a false-positive mark in the findings report; no adjudicator (T49) |
 > | R-POL-1, R-POL-5: YAML policy and default action | T44 | Built for the command-line paths (SQL copies; folder redaction with T45); uploads keep their style page |
 > | R-POL-2 to R-POL-4: more actions | T26, T43 | Built: hash, pseudonymize, generalize, tokenize with a vault; `fpe` as an interface that refuses (T43) |
 > | R-POL-6: redact to a target directory | T45 | Built: `privacy-scan redact --source --target`, by the policy file; no `--in-place` (the source is never written) |
@@ -26,8 +26,8 @@
 > | R-OUT-1, R-OUT-3: findings JSONL and summary | T48 | Built for scheduled sources: `privacy-scan report --format jsonl` (locator, label, detectors, score, validation, status, action, keyed HMAC-SHA256 of the value) and `--format summary`; upload scans keep their CSV report (PRD R8); `redact` and `transform` print counts |
 > | R-API-1: CLI commands | T45, T47 | Built: `privacy-scan redact` and `privacy-scan eval` (the plan's `pii scan` is `privacy-scan run --job` and the upload API) |
 > | R-EVL-1: evaluation against gold data | T21, T47 | Built: `privacy-scan eval`, span-level exact and partial P/R/F1 per label and source type, gold JSONL (§6.3) with this product's data type ids; data/gold/spans/gold.jsonl from the corpora. The gates stay value-level (evaluate.py) |
-> | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records label names only (T51b) |
-> | R-NFR-1: GPU when available | T51e | Open: `PII_DEVICE` defaults to CPU |
+> | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records the label configuration with thresholds and its hash (T51b) |
+> | R-NFR-1: GPU when available | T51e | Built: `PII_DEVICE` auto (default: CUDA when torch sees a GPU, else CPU), cpu or cuda (fails without a GPU); not measured on a GPU |
 > | R-NFR-2: no network at inference | T40 | Built: tests with sockets blocked, rules and the model |
 > | R-NFR-4: mypy --strict and 85% coverage | T50, T50b | Partly: `mypy` runs with --strict on src/ in CI and a test; 49 older modules are listed as not yet strict (T50b, the list may only shrink). Coverage 90%, gated at 85% |
 >

@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 
 class ScanError(Exception):
@@ -45,6 +45,23 @@ class Document(BaseModel):
     skipped: list[Skip] = Field(default_factory=list)
 
 
+def resolved_by(validation: str) -> str | None:
+    """What settled a finding (gap T51a; engine plan R-DET-11), from its validation code:
+    threshold (the model at or above its label's threshold), context (keywords, repetition,
+    or the column prior: resolve.py steps 1-2b), verifier, policy (the uncertainty policy),
+    rule (a rules or dictionary detector's evidence: not in the plan's list, which covers
+    model spans). None while a finding still needs review. "human" is recorded where a
+    person decides (a false-positive mark: jobs/report.py)."""
+    if "review" in validation or "failed" in validation:
+        return None
+    if validation == "model_candidate":
+        return "threshold"
+    if validation.startswith("model_candidate_accepted_by_"):
+        how = validation.rsplit("_", 1)[1]
+        return "context" if how in ("context", "column") else how
+    return "rule"
+
+
 class Detection(BaseModel):
     segment_id: str
     start: int = Field(ge=0)
@@ -54,6 +71,12 @@ class Detection(BaseModel):
     score: float | None = Field(default=None, ge=0, le=1)
     score_kind: str = "not_scored"
     validation: str = "not_validated"
+
+    # gap T51a (engine plan R-DET-11): what settled the span, read from its validation code.
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def resolved_by(self) -> str | None:
+        return resolved_by(self.validation)
 
     @model_validator(mode="after")
     def check_span(self):

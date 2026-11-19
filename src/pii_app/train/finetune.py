@@ -14,9 +14,12 @@
     lora_alpha: 16.0
     lora_dropout: 0.0
     seed: 1
+    labels_path: null                       # the label file to scan with (default: built in)
 
 Writes the adapter to <output_dir>/final and <output_dir>/artifact.json (configuration,
-labels, a SHA-256 per training file, the result). Scan with it by setting
+labels, a SHA-256 per training file, the result, and the label configuration: each label's
+entity, threshold, review threshold and context keywords, with its hash; gap T51b, engine
+plan R-TRN-2). Every label in the data must be in that configuration. Scan with it by setting
 PII_MODEL_ADAPTER_PATH to <output_dir>/final. Needs the `train` extra (peft).
 
 Evaluation data is never trained on: a data file or output directory under data/gold,
@@ -51,6 +54,8 @@ class TrainConfig(BaseModel):
     lora_alpha: float = Field(default=16.0, gt=0)
     lora_dropout: float = Field(default=0.0, ge=0, lt=1)
     seed: int = 1
+    # gap T51b: the label configuration (detectors/model_labels.py) recorded in the artifact
+    labels_path: str | None = None
 
 
 def load_config(path: Path) -> TrainConfig:
@@ -133,6 +138,20 @@ def _train(config: TrainConfig, examples: list[dict], output_dir: Path) -> dict:
                                      for e in examples])
 
 
+def _label_config(path: str | None) -> dict:
+    """gap T51b: the label configuration a scan with this adapter is meant to use."""
+    from ..detectors.detect import DEFAULT_GLINER_LABELS
+    from ..detectors.model_labels import labels_hash, load_labels
+    from ..schema import ScanError
+
+    try:
+        labels = load_labels(path) if path else DEFAULT_GLINER_LABELS
+    except ScanError as exc:
+        raise ValueError(exc.code) from None
+    return {"source": "file" if path else "built_in", "hash": labels_hash(labels),
+            "labels": [item.model_dump(mode="json") for item in labels]}
+
+
 def finetune(config: TrainConfig) -> dict:
     """Fine-tune and write the artifact; returns counts and the adapter's location."""
     model_dir, output_dir = Path(config.model_path), Path(config.output_dir)
@@ -143,6 +162,10 @@ def finetune(config: TrainConfig) -> dict:
     if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
         raise ValueError("output_dir exists and is not empty")
     examples, labels, manifest = load_examples([Path(item) for item in config.data])
+    label_config = _label_config(config.labels_path)
+    unknown = sorted(set(labels) - {item["label"] for item in label_config["labels"]})
+    if unknown:
+        raise ValueError("training labels not in the label configuration: " + ", ".join(unknown))
 
     output_dir.mkdir(parents=True, exist_ok=True)
     result = _train(config, examples, output_dir)
@@ -152,9 +175,9 @@ def finetune(config: TrainConfig) -> dict:
     summary = {"steps": result.get("total_steps"), "epochs": result.get("total_epochs"),
                "seconds": round(float(result.get("total_time_seconds") or 0.0), 1)}
     (output_dir / "artifact.json").write_text(json.dumps({
-        "version": 1, "base_model": model_dir.name, "adapter": ADAPTER_DIRECTORY,
-        "config": config.model_dump(exclude={"model_path", "data", "output_dir"}),
-        "labels": labels, "data": manifest, "result": summary,
+        "version": 2, "base_model": model_dir.name, "adapter": ADAPTER_DIRECTORY,
+        "config": config.model_dump(exclude={"model_path", "data", "output_dir", "labels_path"}),
+        "labels": labels, "data": manifest, "result": summary, "label_config": label_config,
     }, indent=1, sort_keys=True) + "\n", encoding="utf-8")
     return {"documents": len(examples), "labels": len(labels), **summary,
             "adapter": str(adapter)}

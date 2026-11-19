@@ -74,8 +74,10 @@ def test_one_line_per_finding_with_its_fields_and_no_value(env):
     assert email["score"] is None   # the rules give no score
     assert person["detectors"] == ["fake-model/1"] and person["action"] == "reported"
     assert person["status"] == "current" and person["locator"] == "a.txt"
+    assert (person["resolved_by"], email["resolved_by"]) == ("threshold", "rule")  # gap T51a
     assert set(person) == {"source", "locator", "coverage", "structural_path", "label",
-                           "internal_label", "detectors", "score", "validation", "status",
+                           "internal_label", "detectors", "score", "validation", "resolved_by",
+                           "status",
                            "action", "value_hash", "finding_id", "first_seen_run_id",
                            "last_seen_run_id"}
     expected = env["keyring"].fingerprint("EMAIL", "asha.rao@example.org")
@@ -91,7 +93,7 @@ def test_a_suppressed_finding_says_so(env):
     email = next(r for r in _records(env) if r["label"] == "EMAIL")
     env["store"].suppress_finding(email["finding_id"], "test data", "alex")
     email = next(r for r in _records(env) if r["label"] == "EMAIL")
-    assert email["action"] == "suppressed"
+    assert email["action"] == "suppressed" and email["resolved_by"] == "human"
 
 
 # gap T48 (R-OUT-3)

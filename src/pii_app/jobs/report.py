@@ -15,6 +15,7 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import TextIO
 
+from ..schema import resolved_by
 from ..store.store import CHANGES_STATUSES, Store
 from .diff import finding_status
 from .jobs import TIER_ORDER
@@ -95,6 +96,8 @@ def finding_records(store: Store, source: str, source_id: str):
             "structural_path": item.structural_path, "label": item.entity,
             "internal_label": item.internal_label, "detectors": list(item.detectors),
             "score": item.score, "validation": item.validation,
+            # gap T51a: a reviewer's false-positive mark is a person's decision
+            "resolved_by": "human" if item.suppressed_by else resolved_by(item.validation),
             "status": finding_status(item, asset, unlisted), "action": _action(item),
             "value_hash": {"algorithm": "hmac-sha256", "key_id": item.key_id,
                            "digest": item.value_digest,

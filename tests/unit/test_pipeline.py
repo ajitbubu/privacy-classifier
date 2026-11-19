@@ -400,6 +400,7 @@ def test_public_api_schema_has_no_fingerprint_fields():
     schemas = app.openapi()["components"]["schemas"]
     assert sorted(schemas["Finding"]["properties"]) == [
         "anchor", "detector", "end", "entity", "id", "internal_label", "mappings",
+        "resolved_by",  # gap T51a: derived from validation, read-only
         "review_status", "score", "score_kind", "segment_id", "start", "validation",
     ]
     assert sorted(schemas["ScanResult"]["properties"]) == [

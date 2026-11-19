@@ -132,6 +132,15 @@ def test_finetune_writes_one_artifact(tmp_path, monkeypatch):
     assert artifact["data"][0]["documents"] == 20 and len(artifact["data"][0]["sha256"]) == 64
     assert artifact["labels"] == sorted(calls[0][1][0]["entities"])
     assert artifact["result"] == {"steps": 10, "epochs": 1, "seconds": 3.2}
+    # gap T51b (plan R-TRN-2): the label configuration and thresholds travel with the adapter.
+    from pii_app.detectors.detect import DEFAULT_GLINER_LABELS
+    from pii_app.detectors.model_labels import labels_hash
+
+    config_record = artifact["label_config"]
+    assert artifact["version"] == 2 and config_record["source"] == "built_in"
+    assert config_record["hash"] == labels_hash(DEFAULT_GLINER_LABELS)
+    person = next(item for item in config_record["labels"] if item["label"] == "person")
+    assert {"entity", "threshold", "review_threshold", "context_positive"} <= set(person)
     text = (tmp_path / "train.jsonl").read_text(encoding="utf-8")
     assert not any(name in json.dumps(artifact) for name in datagen.FIRST if name in text)
 
@@ -176,7 +185,7 @@ def test_a_scan_is_pointed_at_an_adapter_by_setting(tmp_path, monkeypatch):
 
     seen = {}
     monkeypatch.setattr(providers, "GLiNER2Detector",
-                        lambda path, **options: seen.update(options) or "detector")
+                        lambda path, device, **options: seen.update(options) or "detector")
     monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.setenv("PII_MODEL_PATH", str(tmp_path))
     monkeypatch.delenv("PII_MODEL_MANIFEST", raising=False)
@@ -190,3 +199,19 @@ def test_a_scan_is_pointed_at_an_adapter_by_setting(tmp_path, monkeypatch):
     # A directory without adapter weights fails before any model is loaded.
     with pytest.raises(ScanError, match="local_adapter_directory_missing"):
         GLiNER2Detector(str(tmp_path), adapter_path=str(tmp_path / "final"))
+
+
+# gap T51b: a label file is recorded as given; data with a label it lacks is refused.
+def test_the_artifact_records_a_label_file(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(finetune, "_train", _fake_train(calls))
+    labels = tmp_path / "labels.yaml"
+    labels.write_text("version: 1\nlabels:\n  - {label: email, entity: EMAIL, threshold: 0.8, "
+                      "review_threshold: 0.5}\n")
+    with pytest.raises(ValueError, match="training labels not in the label configuration"):
+        finetune.finetune(_config(tmp_path, labels_path=str(labels)))
+    assert calls == []
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("version: 1\nlabels: []\n")
+    with pytest.raises(ValueError, match="model_labels_invalid"):
+        finetune.finetune(_config(tmp_path, labels_path=str(bad)))

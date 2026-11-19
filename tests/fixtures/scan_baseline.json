@@ -96,6 +96,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -195,6 +196,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -315,6 +317,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -414,6 +417,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -521,6 +525,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",

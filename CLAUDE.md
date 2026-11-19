@@ -62,7 +62,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - detectors/dictionary.py: user-defined YAML dictionary (PII_DICTIONARY_PATH), and the custom
   data types people add in the UI (/v1/custom-types; a scan copies the definitions
   it uses into its configuration)
-- settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, ...)
+- settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, PII_DEVICE auto|cpu|cuda, ...)
 - providers.py: provider factory — the single model- and OCR-selection point
 - detectors/model_manifest.py: SHA-256 manifest of a model directory; with PII_MODEL_MANIFEST
   set, a directory that differs is never loaded (`privacy-scan model manifest|verify`)

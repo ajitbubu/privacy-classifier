@@ -85,7 +85,7 @@ def test_a_model_that_differs_from_its_manifest_is_not_loaded(model, monkeypatch
     directory, manifest = model
     loaded = []
     monkeypatch.setattr(providers, "GLiNER2Detector",
-                        lambda path: loaded.append(path) or "detector")
+                        lambda path, device: loaded.append(path) or "detector")
     monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.setenv("PII_MODEL_PATH", str(directory))
     monkeypatch.setenv("PII_MODEL_MANIFEST", str(manifest))
@@ -101,7 +101,7 @@ def test_a_model_that_differs_from_its_manifest_is_not_loaded(model, monkeypatch
 
 def test_without_a_manifest_the_directory_is_not_checked(model, monkeypatch):
     directory, _ = model
-    monkeypatch.setattr(providers, "GLiNER2Detector", lambda path: "detector")
+    monkeypatch.setattr(providers, "GLiNER2Detector", lambda path, device: "detector")
     monkeypatch.setenv("PII_NER_PROVIDER", "gliner2")
     monkeypatch.setenv("PII_MODEL_PATH", str(directory))
     monkeypatch.delenv("PII_MODEL_MANIFEST", raising=False)

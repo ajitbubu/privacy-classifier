@@ -20,7 +20,7 @@ class Settings:
     model_adapter_path: str | None = None
     # gap T28d: the local verifier for review-band model findings; needs a model.
     verifier_path: str | None = None
-    device: str = "cpu"
+    device: str = "auto"  # gap T51e: auto | cpu | cuda
     ocr: bool = True
     force_pdf_ocr: bool = False
     ocr_lang: str = "eng"  # Tesseract only
@@ -59,6 +59,18 @@ def _required(name: str, provider: str) -> str:
             f"when PII_NER_PROVIDER={provider!r}"
         )
     return value
+
+
+DEVICES = ("auto", "cpu", "cuda")
+
+
+def _device() -> str:
+    """gap T51e (engine plan R-NFR-1): auto (default) uses a CUDA GPU when torch sees one,
+    else the CPU; cpu forces the CPU; cuda requires a GPU (providers.resolve_device)."""
+    device = os.getenv("PII_DEVICE", "auto").strip().lower()
+    if device not in DEVICES:
+        raise ValueError(f"unknown PII_DEVICE {device!r}; expected one of {list(DEVICES)}")
+    return device
 
 
 def load_settings() -> Settings:
@@ -118,7 +130,7 @@ def load_settings() -> Settings:
         gliner2_labels_path=os.getenv("PII_GLINER2_LABELS_PATH") or None,
         model_adapter_path=os.getenv("PII_MODEL_ADAPTER_PATH") or None,
         verifier_path=os.getenv("PII_VERIFIER_PATH") or None,
-        device=os.getenv("PII_DEVICE", "cpu"),
+        device=_device(),
         ocr=os.getenv("PII_OCR", "on") == "on",
         force_pdf_ocr=os.getenv("PII_FORCE_PDF_OCR", "off") == "on",
         ocr_lang=os.getenv("PII_OCR_LANG", "eng"),

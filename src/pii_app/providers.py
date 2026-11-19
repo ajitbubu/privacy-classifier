@@ -12,6 +12,20 @@ from .schema import ScanError
 from .settings import Settings
 
 
+def resolve_device(setting: str) -> str:
+    """gap T51e (engine plan R-NFR-1): the torch device for the model and the verifier.
+    auto: "cuda" when torch sees a CUDA GPU, else "cpu". cuda without one fails explicitly,
+    never falling back to the CPU unasked."""
+    if setting == "cpu":
+        return "cpu"
+    import torch
+
+    available = torch.cuda.is_available()
+    if setting == "cuda" and not available:
+        raise ScanError("device_unavailable")
+    return "cuda" if available else "cpu"
+
+
 def build_model_detector(settings: Settings) -> Detector | None:
     """Return the model detector for the configured provider, or None for
     explicit rules-only development mode.
@@ -34,7 +48,8 @@ def build_model_detector(settings: Settings) -> Detector | None:
             options["labels"] = load_labels(settings.gliner2_labels_path)
         if settings.model_adapter_path:  # gap T28c
             options["adapter_path"] = settings.model_adapter_path
-        return GLiNER2Detector(settings.model_path, **options)
+        return GLiNER2Detector(settings.model_path, device=resolve_device(settings.device),
+                               **options)
 
     raise ScanError("unknown_detector_provider")
 
@@ -49,7 +64,7 @@ def build_verifier(settings: Settings):
         raise ScanError("verifier_needs_a_model")
     from .resolution.verifier import LocalVerifier
 
-    return LocalVerifier(settings.verifier_path)
+    return LocalVerifier(settings.verifier_path, device=resolve_device(settings.device))
 
 
 def build_ocr_engine(settings: Settings):
