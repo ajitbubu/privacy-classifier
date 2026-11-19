@@ -11,9 +11,9 @@ import threading
 import pytest
 import sqlalchemy as sa
 
-from pii_app import store as store_mod
 from pii_app.schema import Anchor, Fingerprint, StoredFinding
-from pii_app.store import AssetRecord, LeaseLost, Store, StoreError
+from pii_app.store import store as store_mod
+from pii_app.store.store import AssetRecord, LeaseLost, Store, StoreError
 
 ENGINES = ["sqlite"]
 if os.getenv("PII_TEST_POSTGRES_URL"):

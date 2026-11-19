@@ -1,0 +1,304 @@
+"""A transformed copy of a database's tables (gap T27a; engine plan R-POL-6, R-POL-7).
+
+    privacy-scan transform --job job.yaml
+
+The job's SQL source is read in full, through its own read-only connection, and never
+written. Each table becomes a new table on a second connection, the job's
+`transform.target_url_secret`, in `transform.target_schema`: every value detection finds is
+replaced, inside its cell, by the job's style for its data type; every other cell is copied
+as it is.
+
+A table goes through the same steps as an uploaded CSV file: its rows are written as CSV
+text, scanned by the scan pipeline, redacted by the CSV writer (which checks each mask's
+position) and scanned again (redact.rescan). A table that fails any step is not written.
+
+Rules:
+- A target table that exists is never overwritten or added to, unless this job wrote it
+  (gap T27b): the target's REGISTRY table names each copy and the job that wrote it. Such a
+  table is dropped and written again in one transaction, so a reader sees the old copy or
+  the new one, never neither. Any other existing table is refused.
+- Source and target must not be the same schema of the same database.
+- Views are not copied. Binary columns cannot be scanned: they are created in the copy and
+  left empty (NULL), and the summary counts them.
+- A column with a transformed cell whose type is not text (a number, a date) becomes text
+  in the copy; the summary counts those columns.
+- Columns are created with their names and types only: no keys, indexes or constraints.
+- Column names that held personal data are the masked names (as in a redacted CSV header).
+- Each table is written in one transaction, so a failure leaves no half table.
+- Only counts and fixed codes are printed or raised, never values or names.
+"""
+
+import csv
+import io
+import time
+from collections import Counter
+from pathlib import Path
+
+import sqlalchemy as sa
+
+from ..audit.keys import load_pseudonym_key
+from ..connectors.base import AssetReadError, SourceError
+from ..connectors.sql import EXACT_COUNT_LIMIT, STATEMENT_TIMEOUT_MS, SqlConnector, _text
+from ..extract.core import MAX_CELLS, csv_dialect, extract_documents
+from ..pipeline import Pipeline
+from ..policy.catalog import is_data_type
+from ..schema import ScanError
+from ..store.store import canonical_position
+from .redact import KEYED_STYLES, STYLES, RedactionError, merge_spans, redact_csv, rescan
+
+INSERT_BATCH = 500
+# gap T27b: which tables of the target each job wrote, so a later run may replace them.
+REGISTRY = "privacy_scan_copies"
+_FILENAME = "table.csv"
+
+
+class TransformError(Exception):
+    """A fixed code; never a value, a name or a URL."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def check_styles(config) -> None:
+    """The job's styles are known, and its data types too (gap T27a)."""
+    if config.style not in STYLES or not set(config.styles.values()) <= set(STYLES):
+        raise TransformError("unknown_style")
+    if not all(is_data_type(entity) for entity in [*config.styles, *(config.data_types or [])]):
+        raise TransformError("unknown_data_type")
+
+
+def _target_engine(secret: str) -> sa.Engine:
+    try:
+        url = sa.engine.make_url(Path(secret).read_text(encoding="utf-8").strip())
+    except OSError:
+        raise TransformError("target_url_secret_unreadable") from None
+    except sa.exc.ArgumentError:
+        raise TransformError("target_url_invalid") from None
+    connect_args = {}
+    if url.get_backend_name() == "postgresql":
+        connect_args["options"] = f"-c statement_timeout={int(STATEMENT_TIMEOUT_MS)}"
+    try:
+        engine = sa.create_engine(url, poolclass=sa.pool.NullPool, connect_args=connect_args)
+        with engine.connect() as conn:
+            conn.execute(sa.text("SELECT 1"))
+    except (ImportError, sa.exc.NoSuchModuleError):
+        raise TransformError("target_driver_missing") from None
+    except sa.exc.SQLAlchemyError:
+        raise TransformError("target_connect_failed") from None  # message may hold the URL
+    return engine
+
+
+def _same_place(source: sa.Engine, target: sa.Engine, schemas: list[str] | None,
+                target_schema: str | None) -> bool:
+    """Would the copy land in a schema the source reads?"""
+    a, b = source.url, target.url
+    same_db = (a.get_backend_name() == b.get_backend_name() and a.host == b.host
+               and (a.port or None) == (b.port or None) and a.database == b.database)
+    if not same_db:
+        return False
+    default = sa.inspect(source).default_schema_name
+    read = set(schemas or [default])
+    return (target_schema or sa.inspect(target).default_schema_name) in read
+
+
+def _rows(engine: sa.Engine, table: sa.Table) -> list[tuple]:
+    try:
+        with engine.connect() as conn:
+            total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
+            if total > EXACT_COUNT_LIMIT or total * max(len(table.columns), 1) > MAX_CELLS:
+                raise TransformError("sql_table_too_large")  # the rows are held in memory
+            return [tuple(row) for row in conn.execute(sa.select(*table.columns))]
+    except sa.exc.SQLAlchemyError:
+        raise TransformError("sql_read_failed") from None
+
+
+def _csv(rows: list[list[str]]) -> bytes:
+    out = io.StringIO()
+    csv.writer(out, lineterminator="\r\n").writerows(rows)
+    return out.getvalue().encode("utf-8")
+
+
+def _parse(data: bytes) -> list[list[str]]:
+    text = data.decode("utf-8")
+    return list(csv.reader(io.StringIO(text, newline=""), csv_dialect(text)))
+
+
+def transform_table(table: sa.Table, rows: list[tuple], pipeline: Pipeline, config,
+                    key: bytes) -> tuple[list[str], list[tuple], dict]:
+    """(column names, rows, counts) of the copy of one table, in memory. Refuses with a
+    TransformError, or a RedactionError's code, before anything is written."""
+    binary = {index for index, column in enumerate(table.columns)
+              if isinstance(column.type, (sa.types._Binary, sa.PickleType))}
+    textual = [index for index in range(len(table.columns)) if index not in binary]
+    header = [table.columns[index].name for index in textual]
+    text_rows = [header] + [[_text(row[index]) for index in textual] for row in rows]
+    try:
+        data = _csv(text_rows)
+        # The writer and extraction read the CSV with the dialect they detect; it must
+        # read back as these exact cells, or positions would not mean the same cells.
+        if _parse(data) != text_rows:
+            raise TransformError("table_not_representable_as_csv")
+    except (csv.Error, UnicodeError):
+        raise TransformError("table_not_representable_as_csv") from None
+
+    wanted = set(config.data_types) if config.data_types else None
+    items, entities = [], Counter()
+    for document in extract_documents(data, _FILENAME, ocr=False):
+        for finding in pipeline.scan_document(document):
+            if wanted is not None and finding.entity not in wanted:
+                continue
+            locus, start, end = canonical_position(finding.anchor.path, finding.start, finding.end)
+            items.append({"locus": locus, "locus_start": start, "locus_end": end,
+                          "entity": finding.entity, "decision": "redact",
+                          "style": config.styles.get(finding.entity, config.style),
+                          "options": config.style_options})
+            entities[finding.entity] += 1
+    spans = merge_spans(items, key)
+    redacted = redact_csv(data, spans)
+    rescan(redacted, extract_documents(redacted.data, _FILENAME, ocr=False),
+           pipeline.scan_document)
+    out = _parse(redacted.data)
+    if len(out) != len(text_rows) or any(len(a) != len(b) for a, b in zip(out, text_rows)):
+        raise TransformError("table_shape_changed")
+
+    names = list(header)
+    for position, index in enumerate(textual):
+        names[position] = out[0][position]
+    if len(set(names)) != len(names):
+        raise TransformError("masked_column_names_collide")
+    changed_columns: set[int] = set()
+    copy = []
+    for row, before, after in zip(rows, text_rows[1:], out[1:]):
+        values = [None if index in binary else row[index] for index in range(len(table.columns))]
+        for position, index in enumerate(textual):
+            if after[position] != before[position]:
+                values[index] = after[position]
+                changed_columns.add(index)
+        copy.append(tuple(values))
+    all_names = []
+    textual_names = iter(names)
+    for index, column in enumerate(table.columns):
+        all_names.append(column.name if index in binary else next(textual_names))
+    as_text = {index for index in changed_columns
+               if not isinstance(table.columns[index].type, sa.String)}
+    counts = {"entities": entities, "columns_as_text": as_text, "binary": binary,
+              "cells_transformed": sum(1 for a, b in zip(out[1:], text_rows[1:])
+                                       for x, y in zip(a, b) if x != y)}
+    return all_names, copy, counts
+
+
+def _registry(schema: str | None) -> sa.Table:
+    return sa.Table(REGISTRY, sa.MetaData(),
+                    sa.Column("table_name", sa.String(255), primary_key=True),
+                    sa.Column("job", sa.String(100), nullable=False),
+                    sa.Column("written_ms", sa.BigInteger, nullable=False), schema=schema)
+
+
+def _write(target: sa.Engine, schema: str | None, name: str, table: sa.Table,
+           names: list[str], rows: list[tuple], counts: dict, job_name: str) -> str:
+    """Write one copy; returns "written" or "replaced"."""
+    if name == REGISTRY:
+        raise TransformError("target_table_exists")
+    columns = []
+    for index, (column, new_name) in enumerate(zip(table.columns, names)):
+        kind = sa.Text() if index in counts["columns_as_text"] else column.type
+        columns.append(sa.Column(new_name, kind, nullable=True))
+    registry = _registry(schema)
+    try:
+        with target.begin() as conn:
+            registry.create(conn, checkfirst=True)
+            outcome = "written"
+            if sa.inspect(conn).has_table(name, schema=schema):
+                owner = conn.execute(sa.select(registry.c.job)
+                                     .where(registry.c.table_name == name)).scalar()
+                if owner != job_name:  # someone else's table, or another job's copy
+                    raise TransformError("target_table_exists")
+                sa.Table(name, sa.MetaData(), schema=schema).drop(conn)
+                outcome = "replaced"
+            copy = sa.Table(name, sa.MetaData(), *columns, schema=schema)
+            copy.create(conn)
+            conn.execute(registry.delete().where(registry.c.table_name == name))
+            conn.execute(registry.insert().values(table_name=name, job=job_name,
+                                                  written_ms=int(time.time() * 1000)))
+            keys = [column.name for column in columns]
+            for start in range(0, len(rows), INSERT_BATCH):
+                conn.execute(copy.insert(), [dict(zip(keys, row))
+                                             for row in rows[start:start + INSERT_BATCH]])
+    except sa.exc.SQLAlchemyError:
+        raise TransformError("target_write_failed") from None
+    return outcome
+
+
+def transform_job(job, pipeline: Pipeline, settings) -> dict:
+    """Copy every table of the job's SQL source; returns counts only."""
+    config = job.transform
+    if job.source.kind != "sql" or config is None:
+        raise TransformError("transform_needs_a_sql_source")
+    check_styles(config)
+    key = load_pseudonym_key(settings.pseudonym_key_file)
+    if not key and (config.style in KEYED_STYLES or set(config.styles.values()) & set(KEYED_STYLES)):
+        raise TransformError("pseudonym_key_not_configured")
+
+    source = job.source
+    connector = SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
+                             exclude=source.exclude, mode="full")
+    try:
+        try:
+            engine = connector.engine()  # read-only (connectors/sql.py)
+        except SourceError as exc:
+            raise TransformError(exc.code) from None
+        target = _target_engine(config.target_url_secret)
+        try:
+            if _same_place(engine, target, source.schemas, config.target_schema):
+                raise TransformError("target_is_the_source")
+            if config.target_schema and target.dialect.name == "postgresql":
+                try:
+                    with target.begin() as conn:
+                        conn.execute(sa.schema.CreateSchema(config.target_schema, if_not_exists=True))
+                except sa.exc.SQLAlchemyError:
+                    raise TransformError("target_schema_not_created") from None
+            schema = config.target_schema if target.dialect.name == "postgresql" else None
+            try:
+                views = {(ref_schema, view) for ref_schema in (source.schemas or [None])
+                         for view in sa.inspect(engine).get_view_names(schema=ref_schema)}
+                refs = list(connector.list_assets())
+            except (SourceError, sa.exc.SQLAlchemyError):
+                raise TransformError("sql_catalog_unreadable") from None
+            summary = {"tables_written": 0, "tables_replaced": 0, "tables_refused": Counter(),
+                       "views_skipped": 0,
+                       "rows_written": 0, "cells_transformed": 0, "entities": Counter(),
+                       "columns_as_text": 0, "binary_columns_emptied": 0}
+            for ref in refs:
+                ref_schema = ref.metadata.get("schema")
+                name = ref.locator[len(ref_schema) + 1:] if ref_schema else ref.locator
+                if (ref_schema, name) in views:
+                    summary["views_skipped"] += 1
+                    continue
+                try:
+                    table = connector._table(ref)
+                    rows = _rows(engine, table)
+                    names, copy, counts = transform_table(table, rows, pipeline, config, key or b"")
+                    outcome = _write(target, schema, name, table, names, copy, counts, job.name)
+                except TransformError as exc:
+                    summary["tables_refused"][exc.code] += 1
+                    continue
+                except (RedactionError, ScanError, AssetReadError) as exc:
+                    summary["tables_refused"][exc.code] += 1
+                    continue
+                except Exception:  # never a message: it can hold values
+                    summary["tables_refused"]["sql_read_failed"] += 1
+                    continue
+                summary["tables_written"] += 1
+                summary["tables_replaced"] += outcome == "replaced"
+                summary["rows_written"] += len(copy)
+                summary["cells_transformed"] += counts["cells_transformed"]
+                summary["entities"].update(counts["entities"])
+                summary["columns_as_text"] += len(counts["columns_as_text"])
+                summary["binary_columns_emptied"] += len(counts["binary"])
+        finally:
+            target.dispose()
+    finally:
+        connector.close()
+    return {**summary, "tables_refused": dict(summary["tables_refused"]),
+            "entities": dict(sorted(summary["entities"].items()))}

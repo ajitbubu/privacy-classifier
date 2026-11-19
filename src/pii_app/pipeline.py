@@ -2,11 +2,12 @@ import copy
 from collections.abc import Callable
 from uuid import uuid4
 
-from .detect import Detector, RuleDetector
-from .extract import extract
-from .merge import merge
-from .policy import POLICY_VERSION, classify, document_notes
-from .resolve import Verifier, resolve_document
+from .detectors.detect import Detector, RuleDetector
+from .detectors.merge import merge
+from .detectors.sensitive import SensitiveTermDetector
+from .extract.core import extract
+from .policy.policy import POLICY_VERSION, classify, document_notes
+from .resolution.resolve import Verifier, resolve_document
 from .schema import (
     Document,
     Finding,
@@ -16,7 +17,6 @@ from .schema import (
     Segment,
     StoredFinding,
 )
-from .sensitive import SensitiveTermDetector
 
 # (entity, raw value) -> Fingerprint. The raw value never leaves scan_document.
 Fingerprinter = Callable[[str, str], Fingerprint]

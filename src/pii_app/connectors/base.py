@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from typing import Protocol
 
-from ..detect import RuleDetector
+from ..detectors.detect import RuleDetector
 from ..schema import Anchor, Fingerprint, Segment
 
 
@@ -87,7 +87,7 @@ class Selection:
     def wanted(self, relative: str, stats: dict) -> bool:
         from pathlib import PurePosixPath
 
-        from ..extract import ALLOWED
+        from ..extract.core import ALLOWED
 
         if not self._matches(relative, self.include) or self._matches(relative, self.exclude):
             return False

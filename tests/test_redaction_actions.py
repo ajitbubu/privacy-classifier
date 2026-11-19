@@ -15,12 +15,14 @@ from test_upload_api import KEY as API_KEY
 from test_upload_api import run_worker, upload
 from test_worker import env  # noqa: F401  (fixture)
 
-import pii_app.api as api
-from pii_app import store as store_mod
-from pii_app.extract import extract_documents
-from pii_app.keys import KeyConfigError, PseudonymKey, load_pseudonym_key
+import pii_app.api.routes as api
+from pii_app.audit.keys import KeyConfigError, PseudonymKey, load_pseudonym_key
+from pii_app.extract.core import extract_documents
 from pii_app.pipeline import Pipeline
-from pii_app.redact import (
+from pii_app.settings import load_settings
+from pii_app.store import store as store_mod
+from pii_app.store.store import canonical_position
+from pii_app.transform.redact import (
     DEFAULT_OPTIONS,
     GENERALIZED,
     KEYED_STYLES,
@@ -35,9 +37,7 @@ from pii_app.redact import (
     rescan,
     style_options,
 )
-from pii_app.redaction_service import RedactionService
-from pii_app.settings import load_settings
-from pii_app.store import canonical_position
+from pii_app.transform.redaction_service import RedactionService
 
 KEY = PseudonymKey(bytes(range(32)))
 OTHER_KEY = PseudonymKey(bytes(range(1, 33)))

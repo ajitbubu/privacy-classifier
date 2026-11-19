@@ -4,9 +4,9 @@ import os
 import pytest
 from PIL import Image
 
-from pii_app.extract import MAX_PIXELS, extract, ocr_image
-from pii_app.jobs import scan_config_hash
-from pii_app.ocr import TesseractOCR, order_lines
+from pii_app.extract.core import MAX_PIXELS, extract, ocr_image
+from pii_app.extract.ocr import TesseractOCR, order_lines
+from pii_app.jobs.jobs import scan_config_hash
 from pii_app.pipeline import Pipeline
 from pii_app.providers import build_ocr_engine
 from pii_app.schema import ScanError
@@ -135,8 +135,8 @@ def test_engine_change_forces_rescan_but_default_hash_is_unchanged():
     import hashlib
     import json
 
-    from pii_app.normalize import NORMALIZATION_VERSION
-    from pii_app.policy import POLICY_VERSION
+    from pii_app.audit.normalize import NORMALIZATION_VERSION
+    from pii_app.policy.policy import POLICY_VERSION
 
     pipeline = Pipeline()
     settings = Settings(provider="none")

@@ -4,8 +4,8 @@ synthetic or published test numbers."""
 
 import pytest
 
-from pii_app import identifiers as ids
-from pii_app.detect import (
+from pii_app.detectors import identifiers as ids
+from pii_app.detectors.detect import (
     _GLINER_ALL,
     GLINER_LABELS,
     GLINER_SENSITIVE_LABELS,
@@ -13,11 +13,11 @@ from pii_app.detect import (
     GLiNER2Detector,
     RuleDetector,
 )
-from pii_app.extract import extract
+from pii_app.detectors.sensitive import SENSITIVE_TERMS, SensitiveTermDetector
+from pii_app.extract.core import extract
 from pii_app.pipeline import Pipeline
-from pii_app.policy import ENTITY_TRAITS, FRAMEWORKS, classify, document_notes
+from pii_app.policy.policy import ENTITY_TRAITS, FRAMEWORKS, classify, document_notes
 from pii_app.schema import Anchor, Detection, ScanError, Segment
-from pii_app.sensitive import SENSITIVE_TERMS, SensitiveTermDetector
 
 
 def seg(text: str) -> Segment:
@@ -847,7 +847,7 @@ def test_subnet_mask_is_not_personal_data():
 
 from datetime import date  # noqa: E402
 
-from pii_app.detect import dob_ages  # noqa: E402
+from pii_app.detectors.detect import dob_ages  # noqa: E402
 
 TODAY = date(2026, 11, 10)
 

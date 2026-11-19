@@ -171,7 +171,7 @@ def test_the_command_prints_counts_only(tmp_path, monkeypatch, capsys):
 # gap T28c
 def test_a_scan_is_pointed_at_an_adapter_by_setting(tmp_path, monkeypatch):
     from pii_app import providers
-    from pii_app.detect import GLiNER2Detector
+    from pii_app.detectors.detect import GLiNER2Detector
     from pii_app.settings import load_settings
 
     seen = {}

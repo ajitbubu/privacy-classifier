@@ -30,8 +30,8 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
-from pii_app.extract import extract
-from pii_app.normalize import normalize
+from pii_app.audit.normalize import normalize
+from pii_app.extract.core import extract
 from pii_app.pipeline import Pipeline
 
 HERE = Path(__file__).parent
@@ -198,7 +198,7 @@ def check_gates(found: dict, benign: dict, gates: dict) -> list[tuple[str, float
     """gap T28b: (gate, measured value, limit, passed) for each gate. `found` is the
     result on the model corpus, `benign` on the benign corpus, both from the whole
     pipeline. A value that cannot be measured fails."""
-    from pii_app.policy import RESTRICTED
+    from pii_app.policy.policy import RESTRICTED
 
     high_risk = {CLASSES.get(entity, entity) for entity in RESTRICTED}
     metrics = found["metrics"]

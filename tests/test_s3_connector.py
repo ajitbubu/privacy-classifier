@@ -11,15 +11,15 @@ moto = pytest.importorskip("moto")
 import boto3  # noqa: E402
 from botocore.exceptions import ClientError  # noqa: E402
 
-from pii_app import store as store_mod  # noqa: E402
+from pii_app.audit.keys import load_keyring  # noqa: E402
 from pii_app.connectors.base import AssetReadError, SourceError  # noqa: E402
 from pii_app.connectors.s3 import S3Connector  # noqa: E402
-from pii_app.extract import MAX_BYTES  # noqa: E402
-from pii_app.jobs import Job, RunnerConfig, run_job  # noqa: E402
-from pii_app.keys import load_keyring  # noqa: E402
+from pii_app.extract.core import MAX_BYTES  # noqa: E402
+from pii_app.jobs.jobs import Job, RunnerConfig, run_job  # noqa: E402
 from pii_app.pipeline import Pipeline  # noqa: E402
 from pii_app.settings import Settings  # noqa: E402
-from pii_app.store import Store  # noqa: E402
+from pii_app.store import store as store_mod  # noqa: E402
+from pii_app.store.store import Store  # noqa: E402
 
 SETTINGS = Settings(provider="none", ocr=False)
 CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)

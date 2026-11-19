@@ -10,7 +10,7 @@ import secrets
 
 import pytest
 
-from pii_app.keys import (
+from pii_app.audit.keys import (
     IDENTITY_COLUMNS,
     KeyConfigError,
     api_key_actor,
@@ -146,7 +146,7 @@ def test_invalid_api_keys_file_fails_explicitly(tmp_path, content):
 def _client(monkeypatch, tmp_path, keys_file):
     from fastapi.testclient import TestClient
 
-    import pii_app.api as api
+    import pii_app.api.routes as api
 
     monkeypatch.setenv("PII_NER_PROVIDER", "none")
     monkeypatch.setenv("PII_API_KEY", "s" * 32)

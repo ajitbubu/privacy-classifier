@@ -5,13 +5,13 @@ import secrets
 
 import pytest
 
-from pii_app import store as store_mod
-from pii_app.jobs import Job, JobConfigError, RunnerConfig, build_connector, run_job
-from pii_app.keys import load_keyring
-from pii_app.mainframe import CopybookError, Item, decode_field, parse_copybook
+from pii_app.audit.keys import load_keyring
+from pii_app.extract.mainframe import CopybookError, Item, decode_field, parse_copybook
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, build_connector, run_job
 from pii_app.pipeline import Pipeline
 from pii_app.settings import Settings
-from pii_app.store import Store
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store
 
 COPYBOOK = """\
 000100 01  CUSTOMER-REC.
@@ -86,7 +86,7 @@ def test_layout_sizes_and_paths():
     root = parse_copybook(COPYBOOK)
     names = [c.name for c in root.children]
     assert names == ["CUST-ID", "CUST-NAME", "CUST-EMAIL", "BALANCE", "PHONES", "FILLER", "YEARS"]
-    from pii_app.mainframe import record_length
+    from pii_app.extract.mainframe import record_length
 
     assert record_length(root) == RECORD_LENGTH
 
@@ -119,7 +119,7 @@ def test_record_length_mismatch_fails_the_asset(env):
 
 def test_bad_packed_digits_are_counted_not_guessed():
     item = Item(level=5, name="AMT", pic="S9(3)", usage="comp-3")
-    from pii_app.mainframe import _picture, _Undecodable
+    from pii_app.extract.mainframe import _picture, _Undecodable
 
     _picture(item)
     assert decode_field(item, bytes([0x12, 0x3C]), "cp037") == "123"
@@ -161,8 +161,8 @@ def test_changed_copybook_forces_a_rescan(env):
 def test_oversize_file_fails_instead_of_being_cut_at_the_limit(env, monkeypatch):
     # A file over MAX_BYTES whose record length divides the read cap used to be
     # decoded truncated and stored as fully scanned.
-    import pii_app.extract as extract_mod
-    import pii_app.mainframe as mf
+    import pii_app.extract.core as extract_mod
+    import pii_app.extract.mainframe as mf
 
     monkeypatch.setattr(extract_mod, "MAX_BYTES", RECORD_LENGTH * 2 - 1)  # cap = 2 records
     layout = mf.load_layout(str(env["copybook"]))
@@ -174,7 +174,7 @@ def test_oversize_file_fails_instead_of_being_cut_at_the_limit(env, monkeypatch)
 
 
 def test_undecodable_field_fails_the_file(env):
-    from pii_app.mainframe import load_layout
+    from pii_app.extract.mainframe import load_layout
     from pii_app.schema import ScanError
 
     bad = bytearray(record(1, "a@example.com", 1))
@@ -200,7 +200,7 @@ def test_malformed_copybooks_are_refused(text, code):
 
 
 def test_load_layout_refusals(tmp_path):
-    from pii_app.mainframe import load_layout
+    from pii_app.extract.mainframe import load_layout
 
     with pytest.raises(CopybookError) as error:
         load_layout(str(tmp_path / "missing.cpy"))
@@ -242,7 +242,7 @@ def variable_job(env, record_format):
 
 @pytest.mark.parametrize("record_format", ["rdw", "bdw"])
 def test_variable_length_files_are_decoded_record_by_record(env, record_format):
-    import pii_app.mainframe as mf
+    import pii_app.extract.mainframe as mf
 
     records = rdw(record(1, "asha@example.com", -12345)) + rdw(record(2, "ravi@example.com", 500))
     data = records if record_format == "rdw" else rdw(records)  # one block holding both
@@ -260,7 +260,7 @@ def test_variable_length_files_are_decoded_record_by_record(env, record_format):
 
 
 def test_several_blocks_each_with_several_records():
-    import pii_app.mainframe as mf
+    import pii_app.extract.mainframe as mf
 
     layout = mf.Layout(parse_copybook(COPYBOOK), record_format="bdw")
     one = rdw(rdw(record(1, "a@example.com", 1)) + rdw(record(2, "b@example.com", 2)))
@@ -278,7 +278,7 @@ def test_several_blocks_each_with_several_records():
     (b"", "record_length_mismatch"),  # an empty file is not a scanned file
 ])
 def test_bad_variable_records_are_refused(data, code):
-    import pii_app.mainframe as mf
+    import pii_app.extract.mainframe as mf
     from pii_app.schema import ScanError
 
     layout = mf.Layout(parse_copybook(COPYBOOK), record_format="rdw")
@@ -288,7 +288,7 @@ def test_bad_variable_records_are_refused(data, code):
 
 
 def test_bad_blocks_are_refused():
-    import pii_app.mainframe as mf
+    import pii_app.extract.mainframe as mf
     from pii_app.schema import ScanError
 
     layout = mf.Layout(parse_copybook(COPYBOOK), record_format="bdw")
@@ -301,7 +301,7 @@ def test_bad_blocks_are_refused():
 
 
 def test_record_format_is_part_of_the_fingerprint_and_checked(env):
-    import pii_app.mainframe as mf
+    import pii_app.extract.mainframe as mf
 
     fixed = mf.load_layout(str(env["copybook"])).fingerprint
     assert fixed == mf.load_layout(str(env["copybook"]), record_format="fixed").fingerprint

@@ -10,9 +10,9 @@ from fastapi.testclient import TestClient
 from test_policies import POLICY
 from test_store import asset, finding, start
 
-import pii_app.api as api
-from pii_app import store as store_mod
-from pii_app.keys import KeyConfigError, load_api_keys, load_api_roles
+import pii_app.api.routes as api
+from pii_app.audit.keys import KeyConfigError, load_api_keys, load_api_roles
+from pii_app.store import store as store_mod
 
 KEYS = {"viewer": "v" * 40, "reviewer": "r" * 40, "admin": "a" * 40, None: "n" * 40}
 CSRF = {"X-PII-CSRF": "1"}

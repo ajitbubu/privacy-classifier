@@ -21,7 +21,7 @@ import random
 from collections import Counter
 from pathlib import Path
 
-from pii_app.detect import BROAD_ONLY, RuleDetector
+from pii_app.detectors.detect import BROAD_ONLY, RuleDetector
 from pii_app.pipeline import Pipeline
 from pii_app.schema import Anchor, Segment
 

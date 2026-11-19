@@ -12,8 +12,8 @@ import json
 import random
 from pathlib import Path
 
-from pii_app.detect import luhn
-from pii_app.identifiers import _GSTIN_CHARS, aadhaar_valid
+from pii_app.detectors.detect import luhn
+from pii_app.detectors.identifiers import _GSTIN_CHARS, aadhaar_valid
 
 HERE = Path(__file__).parent
 rng = random.Random(20261112)

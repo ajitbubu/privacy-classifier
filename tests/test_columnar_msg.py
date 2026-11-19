@@ -6,7 +6,7 @@ import struct
 
 import pytest
 
-from pii_app.extract import extract
+from pii_app.extract.core import extract
 from pii_app.pipeline import Pipeline
 from pii_app.schema import ScanError
 
@@ -227,7 +227,7 @@ def test_parquet_row_count_is_checked_from_the_footer_before_decoding():
 
 def test_avro_stops_at_its_budget(monkeypatch):
     fastavro = pytest.importorskip("fastavro")
-    import pii_app.structured as structured
+    import pii_app.extract.structured as structured
 
     monkeypatch.setattr(structured, "MAX_NODES", 5)
     schema = {"type": "record", "name": "R", "fields": [{"name": "v", "type": "string"}]}
@@ -253,7 +253,7 @@ def test_parquet_over_its_uncompressed_budget_is_refused_before_decoding(monkeyp
     pa = pytest.importorskip("pyarrow")
     import pyarrow.parquet as pq
 
-    import pii_app.structured as structured
+    import pii_app.extract.structured as structured
 
     monkeypatch.setattr(structured, "PARQUET_MAX_UNCOMPRESSED", 100)
     out = io.BytesIO()
@@ -281,7 +281,7 @@ def avro_file(codec: str, records, block_size: int = 16000) -> bytes:
 def test_avro_block_over_the_size_limit_is_refused_before_it_is_inflated(monkeypatch, codec):
     import fastavro
 
-    import pii_app.structured as structured
+    import pii_app.extract.structured as structured
 
     data = avro_file(codec, [{"v": "x" * 200_000}], block_size=10_000_000)  # one big block
     monkeypatch.setattr(structured, "AVRO_MAX_UNCOMPRESSED", 100_000)

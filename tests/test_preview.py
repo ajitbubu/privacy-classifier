@@ -11,9 +11,9 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from test_upload_api import KEY, run_worker, upload
 
-import pii_app.api as api
-from pii_app import store as store_mod
-from pii_app.preview import PAGE_SIZE, preview_mask
+import pii_app.api.routes as api
+from pii_app.store import store as store_mod
+from pii_app.transform.preview import PAGE_SIZE, preview_mask
 
 NAMED = {"X-API-Key": KEY, "X-PII-CSRF": "1"}
 EMAIL = "alex.morgan@example.com"
@@ -267,7 +267,7 @@ def test_word_previews_redacts_and_lists_removals(client):
 import io  # noqa: E402
 import random  # noqa: E402
 
-from pii_app import preview as preview_mod  # noqa: E402
+from pii_app.transform import preview as preview_mod  # noqa: E402
 
 
 def _all_rows(client, scan_id):
@@ -329,7 +329,7 @@ def test_text_index_reads_any_range_across_checkpoints(monkeypatch, seed):
 def test_csv_index_finds_every_row(monkeypatch, seed):
     import csv as csv_mod
 
-    from pii_app.extract import csv_dialect, table_segments
+    from pii_app.extract.core import csv_dialect, table_segments
 
     rng = random.Random(seed)
     rows = [[""]] * rng.randrange(0, 3) + [["Name", "Note"]] + [
@@ -351,7 +351,7 @@ def test_csv_index_finds_every_row(monkeypatch, seed):
 # Regression: Preview called partly_redacted once per file over the whole list.
 # Found by /review on 2026-11-14 (PR #1).
 def test_preview_computes_partly_redacted_once(client, monkeypatch):
-    from pii_app import preview as preview_mod
+    from pii_app.transform import preview as preview_mod
 
     scan_id = scanned(client, files=(("a.txt", TXT), ("b.txt", TXT), ("c.txt", TXT)))
     calls = []
@@ -373,7 +373,7 @@ def crashing_preview_child(conn, *_args):
 # the API down, and any parser exception was a 500 for the whole page. Parsing now
 # runs in an isolated child. Found by /review on 2026-11-14 (PR #1).
 def test_preview_parses_files_outside_the_api_process(client, monkeypatch):
-    from pii_app import preview as preview_mod
+    from pii_app.transform import preview as preview_mod
 
     scan_id = scanned(client)
 
@@ -387,7 +387,7 @@ def test_preview_parses_files_outside_the_api_process(client, monkeypatch):
 
 
 def test_a_preview_child_that_dies_marks_the_file_unavailable(client, monkeypatch):
-    from pii_app import preview as preview_mod
+    from pii_app.transform import preview as preview_mod
 
     scan_id = scanned(client)
     monkeypatch.setattr(preview_mod, "PREVIEW_CHILD", crashing_preview_child)

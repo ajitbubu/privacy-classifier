@@ -6,7 +6,7 @@ import json
 import pytest
 
 from pii_app import cli, providers
-from pii_app.model_manifest import differences, load_manifest, verify, write_manifest
+from pii_app.detectors.model_manifest import differences, load_manifest, verify, write_manifest
 from pii_app.schema import ScanError
 from pii_app.settings import load_settings
 

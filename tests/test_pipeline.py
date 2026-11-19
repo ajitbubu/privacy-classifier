@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from pii_app.detect import RuleDetector
+from pii_app.detectors.detect import RuleDetector
 from pii_app.pipeline import Pipeline
-from pii_app.policy import classify
+from pii_app.policy.policy import classify
 from pii_app.schema import Anchor, Document, ScanError, Segment
 
 
@@ -172,7 +172,7 @@ def test_none_provider_is_explicit_rules_only(monkeypatch):
 
 def test_model_directory_must_exist():
     with pytest.raises(ScanError, match="local_model_directory_missing"):
-        from pii_app.detect import GLiNER2Detector
+        from pii_app.detectors.detect import GLiNER2Detector
 
         GLiNER2Detector("/nonexistent/model/path")
 
@@ -201,7 +201,7 @@ def test_model_reference_records_revision(detector, revision, expected):
 def test_api_reports_configured_model_revision(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
 
-    import pii_app.api as api
+    import pii_app.api.routes as api
 
     key = "k" * 32
     monkeypatch.setenv("PII_API_KEY", key)
@@ -395,7 +395,7 @@ def test_scan_output_matches_golden_baseline():
 
 
 def test_public_api_schema_has_no_fingerprint_fields():
-    from pii_app.api import app
+    from pii_app.api.routes import app
 
     schemas = app.openapi()["components"]["schemas"]
     assert sorted(schemas["Finding"]["properties"]) == [

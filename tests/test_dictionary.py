@@ -4,11 +4,11 @@ import time
 
 import pytest
 
-from pii_app.dictionary import DictionaryError, load_dictionary
-from pii_app.extract import extract
-from pii_app.normalize import normalize
+from pii_app.audit.normalize import normalize
+from pii_app.detectors.dictionary import DictionaryError, load_dictionary
+from pii_app.extract.core import extract
 from pii_app.pipeline import Pipeline
-from pii_app.policy import classify
+from pii_app.policy.policy import classify
 from pii_app.schema import ScanError
 
 
@@ -89,7 +89,7 @@ def test_missing_dictionary_file_fails(tmp_path):
 def test_slow_pattern_times_out_instead_of_hanging(tmp_path, monkeypatch):
     # The regex engine defuses many classic catastrophic patterns, so force the
     # timeout path deterministically: a tiny budget over a long input.
-    import pii_app.dictionary as dictionary
+    import pii_app.detectors.dictionary as dictionary
 
     monkeypatch.setattr(dictionary, "MATCH_TIMEOUT_SECONDS", 1e-6)
     body = "version: 1\nname: a\nentries:\n  - {entity: CUSTOM_X, pattern: '(?:\\w+\\s?)*X'}\n"

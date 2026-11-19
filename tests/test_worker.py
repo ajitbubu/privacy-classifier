@@ -9,12 +9,12 @@ import time
 import pytest
 import sqlalchemy as sa
 
-from pii_app import store as store_mod
-from pii_app.keys import KeyRing
+from pii_app.audit.keys import KeyRing
 from pii_app.pipeline import Pipeline
 from pii_app.settings import Settings
-from pii_app.storage import EncryptedStorage
-from pii_app.store import Store, StoreError, UploadedFile
+from pii_app.store import store as store_mod
+from pii_app.store.storage import EncryptedStorage
+from pii_app.store.store import Store, StoreError, UploadedFile
 from pii_app.worker import ScanWorker
 
 EMAIL_TEXT = b"Contact alex.morgan@example.com for the invoice.\n"
@@ -299,7 +299,8 @@ def test_strict_scan_drops_format_only_findings(env):
 # batch) and then run the real child.
 
 def small_limits_child(conn, source, extension, settings, memory_mb):
-    from pii_app import extract, worker
+    from pii_app import worker
+    from pii_app.extract import core as extract
 
     extract.MAX_BYTES = worker.MAX_BYTES = 100_000
     extract.MAX_CHARS = 20_000

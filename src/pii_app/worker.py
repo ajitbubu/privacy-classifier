@@ -33,29 +33,31 @@ import time
 import uuid
 from dataclasses import dataclass
 
-from . import retention
-from .catalog import selected_entities
-from .dictionary import custom_detector
-from .extract import MAX_BYTES, extract_stream
-from .isolation import run_isolated, set_memory_limit
-from .jobs import safe_code, scan_config_hash, tier_for
-from .keys import KeyRing, load_keyring, load_pseudonym_key
-from .merge import has_evidence  # Strict mode's test of evidence; the merge step shares it
-from .normalize import NORMALIZATION_VERSION
+from .audit.keys import KeyRing, load_keyring, load_pseudonym_key
+from .audit.normalize import NORMALIZATION_VERSION
+from .detectors.dictionary import custom_detector
+from .detectors.merge import (
+    has_evidence,  # Strict mode's test of evidence; the merge step shares it
+)
+from .extract.core import MAX_BYTES, extract_stream
+from .extract.isolation import run_isolated, set_memory_limit
+from .jobs.jobs import safe_code, scan_config_hash, tier_for
 from .pipeline import Pipeline
-from .policy import POLICY_VERSION
+from .policy.catalog import selected_entities
+from .policy.policy import POLICY_VERSION
 from .providers import (
     build_extra_detectors,
     build_model_detector,
     build_ocr_engine,
     build_verifier,
 )
-from .redact import BOXED, RedactionError, removal_inventory
-from .redaction_service import RedactionService
 from .schema import Document, ScanError
 from .settings import Settings, load_settings
-from .storage import EncryptedStorage, ObjectAccess, StorageError, load_key, segment_digest
-from .store import AssetRecord, LeaseLost, Store
+from .store import retention
+from .store.storage import EncryptedStorage, ObjectAccess, StorageError, load_key, segment_digest
+from .store.store import AssetRecord, LeaseLost, Store
+from .transform.redact import BOXED, RedactionError, removal_inventory
+from .transform.redaction_service import RedactionService
 
 log = logging.getLogger(__name__)
 

@@ -36,10 +36,10 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ..detect import _GLINER_ALL
+from ..detectors.detect import _GLINER_ALL
 from ..pipeline import Pipeline
+from ..resolution.verifier import INPUT_VERSION, MAX_LENGTH, verifier_input
 from ..schema import Document, Segment
-from ..verifier import INPUT_VERSION, MAX_LENGTH, verifier_input
 from .datagen import in_gold_directory
 
 ADAPTER_DIRECTORY = "final"

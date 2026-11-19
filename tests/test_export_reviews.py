@@ -13,15 +13,15 @@ from pathlib import Path
 import pytest
 from test_worker import env, make_scan, make_worker  # noqa: F401  (fixture)
 
-from pii_app.jobs import Job, RunnerConfig, run_job
-from pii_app.keys import KeyRing
+from pii_app.audit.keys import KeyRing
+from pii_app.jobs.jobs import Job, RunnerConfig, run_job
 from pii_app.pipeline import Pipeline
-from pii_app.preview import PreviewLimits
-from pii_app.resolve import REVIEW
+from pii_app.resolution.resolve import REVIEW
 from pii_app.schema import Detection, Segment
 from pii_app.settings import Settings
 from pii_app.train.export_reviews import ExportError, export_reviews
 from pii_app.train.verifier import load_reviews
+from pii_app.transform.preview import PreviewLimits
 
 SETTINGS = Settings(provider="none", ocr=False)
 KEYRING = KeyRing("k1", {"k1": b"k" * 32})  # the worker's, in test_worker.make_worker
@@ -102,8 +102,8 @@ def _job(root: Path) -> Job:
 
 # gap T28d2: a false-positive mark on an unsure finding of a scheduled source is not a value.
 def test_a_false_positive_mark_on_a_source_finding_is_not_a_value(tmp_path):
-    from pii_app import store as store_mod
-    from pii_app.store import Store
+    from pii_app.store import store as store_mod
+    from pii_app.store.store import Store
 
     root = tmp_path / "share"
     root.mkdir()

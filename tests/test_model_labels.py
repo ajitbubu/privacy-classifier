@@ -4,13 +4,13 @@ dropped; nothing the old fixed 0.50 cut-off reported is lost. A fake model stand
 
 import pytest
 
-from pii_app.detect import (
+from pii_app.detectors.detect import (
     DEFAULT_GLINER_LABELS,
     GLINER_LABELS,
     GLINER_SENSITIVE_LABELS,
     GLiNER2Detector,
 )
-from pii_app.model_labels import (
+from pii_app.detectors.model_labels import (
     ACCOUNT_ENTITIES,
     ACCOUNTS,
     HIGH_RISK,
@@ -20,7 +20,7 @@ from pii_app.model_labels import (
     labels_hash,
     load_labels,
 )
-from pii_app.policy import RESTRICTED
+from pii_app.policy.policy import RESTRICTED
 from pii_app.schema import Anchor, ScanError, Segment
 
 pytest.importorskip("torch")

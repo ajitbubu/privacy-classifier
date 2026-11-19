@@ -9,15 +9,15 @@ import pytest
 from PIL import Image, ImageDraw, ImageFont
 from test_worker import env  # noqa: F401  (fixture)
 
-from pii_app import redact_image as module
-from pii_app.extract import extract
-from pii_app.keys import KeyRing
+from pii_app.audit.keys import KeyRing
+from pii_app.extract.core import extract
 from pii_app.pipeline import Pipeline
-from pii_app.redact import WRITERS, RedactionError, Span, removal_inventory
-from pii_app.redact_image import IMAGE_REMOVALS
-from pii_app.redaction_service import RedactionService
 from pii_app.settings import Settings
-from pii_app.store import UploadedFile, canonical_position
+from pii_app.store.store import UploadedFile, canonical_position
+from pii_app.transform import redact_image as module
+from pii_app.transform.redact import WRITERS, RedactionError, Span, removal_inventory
+from pii_app.transform.redact_image import IMAGE_REMOVALS
+from pii_app.transform.redaction_service import RedactionService
 from pii_app.worker import ScanWorker
 
 pytestmark = pytest.mark.skipif(shutil.which("tesseract") is None,
@@ -218,7 +218,7 @@ CHECK_KEY = b"c" * 32
 
 
 def digests_for(data: bytes, name: str, key: bytes = CHECK_KEY) -> dict[str, str]:
-    from pii_app.storage import segment_digest
+    from pii_app.store.storage import segment_digest
 
     return {s.anchor.path: segment_digest(key, s.anchor.path, s.text)
             for s in extract(data, name, ocr=True).segments}
@@ -232,7 +232,7 @@ def test_text_that_matches_the_scans_hash_is_redacted():
 
 
 def test_text_read_differently_from_the_scan_refuses_the_file():
-    from pii_app.storage import segment_digest
+    from pii_app.store.storage import segment_digest
 
     data = encoded(page())
     spans = spans_for(data, "a.png")

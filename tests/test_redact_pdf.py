@@ -12,15 +12,15 @@ from pypdf import PdfReader
 from test_redact_image import page as text_image
 from test_worker import env  # noqa: F401  (fixture)
 
-from pii_app import redact_pdf as module
-from pii_app.extract import extract
-from pii_app.keys import KeyRing
+from pii_app.audit.keys import KeyRing
+from pii_app.extract.core import extract
 from pii_app.pipeline import Pipeline
-from pii_app.redact import WRITERS, RedactionError, Span, removal_inventory
-from pii_app.redact_pdf import PDF_REMOVALS, SCALE
-from pii_app.redaction_service import RedactionService
 from pii_app.settings import Settings
-from pii_app.store import UploadedFile, canonical_position
+from pii_app.store.store import UploadedFile, canonical_position
+from pii_app.transform import redact_pdf as module
+from pii_app.transform.redact import WRITERS, RedactionError, Span, removal_inventory
+from pii_app.transform.redact_pdf import PDF_REMOVALS, SCALE
+from pii_app.transform.redaction_service import RedactionService
 from pii_app.worker import ScanWorker
 
 HAS_TESSERACT = shutil.which("tesseract") is not None
@@ -320,7 +320,7 @@ def test_a_visible_character_with_no_box_refuses_the_file(monkeypatch):
 # and redaction refuses a file whose text, read again, is not the scan's.
 def test_a_page_whose_text_differs_from_the_scans_is_not_redacted(env):  # noqa: F811
 
-    from pii_app.store import scan_files
+    from pii_app.store.store import scan_files
 
     store, storage = env
     scan_id = store.create_draft_scan("Q3 records", "alex", retention_days=7)

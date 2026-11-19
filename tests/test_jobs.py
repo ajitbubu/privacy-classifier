@@ -12,10 +12,10 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from pii_app import store as store_mod
+from pii_app.audit.keys import load_keyring
 from pii_app.connectors.base import mask_locator
 from pii_app.connectors.fs import FsConnector
-from pii_app.jobs import (
+from pii_app.jobs.jobs import (
     EXIT_ALERTS_PENDING,
     EXIT_OK,
     EXIT_PARTIAL,
@@ -26,11 +26,11 @@ from pii_app.jobs import (
     load_job,
     run_job,
 )
-from pii_app.keys import load_keyring
+from pii_app.jobs.report import write_csv, write_html
 from pii_app.pipeline import Pipeline
-from pii_app.report import write_csv, write_html
 from pii_app.settings import Settings
-from pii_app.store import Store
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store
 
 SETTINGS = Settings(provider="none", ocr=False)
 CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)

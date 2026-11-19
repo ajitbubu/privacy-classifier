@@ -10,14 +10,14 @@ import time
 import pytest
 import sqlalchemy as sa
 
-from pii_app import store as store_mod
-from pii_app.jobs import Job, JobConfigError, RunnerConfig, run_job
-from pii_app.keys import load_keyring
+from pii_app.audit.keys import load_keyring
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, run_job
+from pii_app.jobs.report import write_csv, write_html
 from pii_app.pipeline import Pipeline
-from pii_app.report import write_csv, write_html
-from pii_app.retention_policy import RetentionConfigError, load_rules
+from pii_app.policy.retention_policy import RetentionConfigError, load_rules
 from pii_app.settings import Settings
-from pii_app.store import Store
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store
 
 DAY_MS = 86_400_000
 SETTINGS = Settings(provider="none", ocr=False)
@@ -185,7 +185,7 @@ def test_removed_value_does_not_come_back_on_an_unchanged_run(env):
 
 
 def test_bad_rules_file_is_refused_when_the_job_is_loaded(tmp_path):
-    from pii_app.jobs import load_job
+    from pii_app.jobs.jobs import load_job
 
     rules = tmp_path / "rules.yaml"
     rules.write_text("version: 1\nrules: []\n")
@@ -202,7 +202,7 @@ def test_bad_rules_file_is_refused_when_the_job_is_loaded(tmp_path):
 
 
 def test_a_column_rule_on_a_sample_with_no_old_rows_is_not_verified():
-    from pii_app.retention_policy import Rule, evaluate
+    from pii_app.policy.retention_policy import Rule, evaluate
 
     rule = [Rule(name="rows-30d", keep_days=30, clock="column:created_at")]
     sample = {"retention_rows": {"rows-30d": {"rows_over": 0, "rows_dated": 5}}}

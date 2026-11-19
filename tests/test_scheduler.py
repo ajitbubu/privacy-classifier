@@ -11,13 +11,13 @@ import threading
 
 import pytest
 
-from pii_app import store as store_mod
-from pii_app.jobs import Job, JobConfigError, RunnerConfig, run_job
-from pii_app.keys import load_keyring
+from pii_app.audit.keys import load_keyring
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, run_job
+from pii_app.jobs.scheduler import MAX_WAIT_SECONDS, Scheduler
 from pii_app.pipeline import Pipeline
-from pii_app.scheduler import MAX_WAIT_SECONDS, Scheduler
 from pii_app.settings import Settings
-from pii_app.store import Store, StoreError
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store, StoreError
 
 MINUTE = 60_000
 

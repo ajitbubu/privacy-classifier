@@ -6,9 +6,9 @@ from test_decisions import PHONE_AND_EMAIL
 from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
 
 from pii_app.pipeline import Pipeline
-from pii_app.redaction_service import RedactionService
-from pii_app.results import results, summarize
-from pii_app.retention import delete_scan_files
+from pii_app.store.retention import delete_scan_files
+from pii_app.transform.redaction_service import RedactionService
+from pii_app.transform.results import results, summarize
 
 
 def scanned(store, storage, contents, extension=".txt"):

@@ -10,14 +10,14 @@ import time
 import pytest
 from test_scheduler import MINUTE, env, make_job  # noqa: F401  (fixture)
 
+from pii_app.audit.keys import load_keyring
 from pii_app.connectors.fs import FsConnector
-from pii_app.jobs import EXIT_OK, EXIT_PARTIAL, JobConfigError, RunnerConfig, run_job
-from pii_app.keys import load_keyring
+from pii_app.jobs.jobs import EXIT_OK, EXIT_PARTIAL, JobConfigError, RunnerConfig, run_job
+from pii_app.jobs.report import write_csv, write_html
+from pii_app.jobs.scheduler import Scheduler
+from pii_app.jobs.watch import ChangeWatcher
 from pii_app.pipeline import Pipeline
-from pii_app.report import write_csv, write_html
-from pii_app.scheduler import Scheduler
 from pii_app.settings import Settings
-from pii_app.watch import ChangeWatcher
 
 # The watcher itself needs the optional "watch" extra; changes runs do not.
 needs_watchdog = pytest.mark.skipif(importlib.util.find_spec("watchdog") is None,

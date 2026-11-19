@@ -9,8 +9,8 @@ import sqlalchemy as sa
 from test_preview import NAMED, client, preview  # noqa: F401  (fixture)
 from test_upload_api import KEY, run_worker, upload
 
-import pii_app.api as api
-from pii_app.catalog import label_for
+import pii_app.api.routes as api
+from pii_app.policy.catalog import label_for
 
 EMPLOYEE = {"name": "Employee code", "description": "Staff numbers from HR.",
             "pattern": r"EMP-\d{6}"}
@@ -153,7 +153,7 @@ def test_a_slow_pattern_fails_the_file_instead_of_hanging_the_scan(client, monke
     # The regex engine defuses many classic catastrophic patterns, so force the
     # time limit deterministically, as tests/test_dictionary.py does: a tiny
     # budget over a long input.
-    import pii_app.dictionary as dictionary
+    import pii_app.detectors.dictionary as dictionary
 
     monkeypatch.setattr(dictionary, "MATCH_TIMEOUT_SECONDS", 1e-6)
     add(client, {"name": "Slow", "pattern": r"(?:\w+\s?)*X"})

@@ -16,10 +16,10 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
-from pii_app.jobs import Job, JobConfigError, load_job
+from pii_app.jobs.jobs import Job, JobConfigError, load_job
 from pii_app.pipeline import Pipeline
 from pii_app.settings import Settings
-from pii_app.transform import TransformError, transform_job
+from pii_app.transform.sql_copy import TransformError, transform_job
 
 EMAIL = "asha.rao@example.org"
 KEY = bytes(range(32))
@@ -268,10 +268,10 @@ def test_the_command_prints_counts_only(env, monkeypatch, capsys):
 
 
 def _run(env, job: Job, settings: Settings):
-    from pii_app import store as store_mod
-    from pii_app.jobs import RunnerConfig, run_job
-    from pii_app.keys import load_keyring
-    from pii_app.store import Store
+    from pii_app.audit.keys import load_keyring
+    from pii_app.jobs.jobs import RunnerConfig, run_job
+    from pii_app.store import store as store_mod
+    from pii_app.store.store import Store
 
     ring = env["tmp"] / "ring.json"
     ring.write_text(json.dumps({"active": "k1", "keys": {"k1": "ab" * 32}}))

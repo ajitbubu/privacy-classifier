@@ -3,8 +3,8 @@ entity, one is kept and the other dropped. Evidence beats the model, then the lo
 span, then a rule over the model, then the higher score. Across entities (gap T37) only a
 model finding that adds nothing to a rule finding with evidence on the same span goes."""
 
-from pii_app import jobs
-from pii_app.merge import merge
+from pii_app.detectors.merge import merge
+from pii_app.jobs import jobs
 from pii_app.pipeline import Pipeline
 from pii_app.schema import Anchor, Detection, Document, Segment
 from pii_app.settings import Settings

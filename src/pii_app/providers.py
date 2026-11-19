@@ -4,10 +4,10 @@ Switch providers by changing environment variables (see README.md) —
 extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
-from .detect import Detector, GLiNER2Detector
-from .model_labels import load_labels
-from .model_manifest import verify
-from .ocr import PaddleOCREngine, TesseractOCR
+from .detectors.detect import Detector, GLiNER2Detector
+from .detectors.model_labels import load_labels
+from .detectors.model_manifest import verify
+from .extract.ocr import PaddleOCREngine, TesseractOCR
 from .schema import ScanError
 from .settings import Settings
 
@@ -47,7 +47,7 @@ def build_verifier(settings: Settings):
         return None
     if not settings.model_enabled:
         raise ScanError("verifier_needs_a_model")
-    from .verifier import LocalVerifier
+    from .resolution.verifier import LocalVerifier
 
     return LocalVerifier(settings.verifier_path)
 
@@ -70,6 +70,6 @@ def build_extra_detectors(settings: Settings) -> list[Detector]:
     """User dictionary, when configured. An invalid file fails explicitly."""
     if not settings.dictionary_path:
         return []
-    from .dictionary import load_dictionary
+    from .detectors.dictionary import load_dictionary
 
     return [load_dictionary(settings.dictionary_path)]

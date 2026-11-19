@@ -7,10 +7,10 @@ import sys
 import pytest
 import yaml
 
+from pii_app.audit.keys import load_keyring
 from pii_app.connectors.base import SourceError
-from pii_app.discover import discover, write_jobs
-from pii_app.jobs import EXIT_PARTIAL, Job, load_job
-from pii_app.keys import load_keyring
+from pii_app.jobs.discover import discover, write_jobs
+from pii_app.jobs.jobs import EXIT_PARTIAL, Job, load_job
 
 
 def job(root, name="share"):

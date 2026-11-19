@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from pii_app.extract import CHUNK_OVERLAP, MAX_CHARS, extract, extract_documents
+from pii_app.extract.core import CHUNK_OVERLAP, MAX_CHARS, extract, extract_documents
 from pii_app.pipeline import Pipeline
 from pii_app.schema import ScanError
 

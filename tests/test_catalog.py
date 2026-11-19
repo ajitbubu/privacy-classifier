@@ -1,6 +1,6 @@
-from pii_app import catalog
-from pii_app.extract import ALLOWED, MAX_BYTES
-from pii_app.policy import ENTITY_TRAITS
+from pii_app.extract.core import ALLOWED, MAX_BYTES
+from pii_app.policy import catalog
+from pii_app.policy.policy import ENTITY_TRAITS
 
 KEY = "k" * 32
 MASK_CHARS = set("*X•")
@@ -48,7 +48,7 @@ def test_build_catalog_packs_end_with_everything():
 def _client(monkeypatch):
     from fastapi.testclient import TestClient
 
-    import pii_app.api as api
+    import pii_app.api.routes as api
 
     monkeypatch.setenv("PII_NER_PROVIDER", "none")
     monkeypatch.setenv("PII_API_KEY", KEY)

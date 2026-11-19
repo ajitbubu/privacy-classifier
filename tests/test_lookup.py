@@ -8,9 +8,9 @@ import pytest
 from fastapi.testclient import TestClient
 from test_store import asset, start
 
-import pii_app.api as api
-from pii_app import store as store_mod
+import pii_app.api.routes as api
 from pii_app.schema import Anchor, StoredFinding
+from pii_app.store import store as store_mod
 
 KEY = "k" * 40
 AUTH = {"X-API-Key": KEY}
@@ -150,7 +150,7 @@ def test_findings_under_older_normalization_rules_are_named_until_rescanned(clie
 
 
 def test_a_normalization_change_makes_the_next_run_rescan():
-    from pii_app import jobs
+    from pii_app.jobs import jobs
     from pii_app.pipeline import Pipeline
     from pii_app.settings import Settings
 

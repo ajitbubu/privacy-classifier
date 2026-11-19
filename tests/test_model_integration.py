@@ -25,7 +25,7 @@ pytestmark = pytest.mark.skipif(
 
 
 def _pipeline():
-    from pii_app.detect import GLiNER2Detector
+    from pii_app.detectors.detect import GLiNER2Detector
     from pii_app.pipeline import Pipeline
 
     return Pipeline(model_detector=GLiNER2Detector(os.environ["PII_MODEL_PATH"]))
@@ -34,7 +34,7 @@ def _pipeline():
 def _model_detector(pipeline):
     """Select the model detector by type, never by list position: rule and
     keyword detectors precede it in Pipeline.detectors."""
-    from pii_app.detect import GLiNER2Detector
+    from pii_app.detectors.detect import GLiNER2Detector
 
     found = [d for d in pipeline.detectors if isinstance(d, GLiNER2Detector)]
     assert len(found) == 1, "expected exactly one GLiNER2Detector in the pipeline"
@@ -195,7 +195,7 @@ def test_model_does_not_call_an_appointment_date_a_date_of_birth():
 # gap T28c: two LoRA steps on the real checkpoint, then a scan with the adapter.
 def test_model_fine_tunes_and_scans_with_the_adapter(tmp_path):
     pytest.importorskip("peft")
-    from pii_app.detect import GLiNER2Detector
+    from pii_app.detectors.detect import GLiNER2Detector
     from pii_app.schema import Anchor, Segment
     from pii_app.train import datagen, finetune
 

@@ -10,8 +10,8 @@ import threading
 
 import pytest
 
-from pii_app import store as store_mod
-from pii_app.alerts import (
+from pii_app.audit.keys import load_keyring
+from pii_app.jobs.alerts import (
     AlertConfigError,
     EmailSink,
     SyslogSink,
@@ -21,11 +21,11 @@ from pii_app.alerts import (
     cef_value,
     drain,
 )
-from pii_app.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job
-from pii_app.keys import load_keyring
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job
 from pii_app.pipeline import Pipeline
 from pii_app.settings import Settings
-from pii_app.store import ClaimedEvent, Store
+from pii_app.store import store as store_mod
+from pii_app.store.store import ClaimedEvent, Store
 
 EVENT = ClaimedEvent(id="ev-1", token="t", kind="new_findings", attempts=0, payload={
     "run_id": "run-1", "new_findings": 3, "by_entity": {"EMAIL": 2, "IN_PAN": 1},
@@ -398,7 +398,7 @@ def test_a_delivery_is_not_recorded_under_an_expired_claim(tmp_path):
 
 
 def test_destination_keys_are_stable_hashes_without_urls_or_addresses():
-    from pii_app.alerts import WebhookSink
+    from pii_app.jobs.alerts import WebhookSink
 
     url = "https://hooks.example.com/T0/secret-token"
     hook = WebhookSink(url)

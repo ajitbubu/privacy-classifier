@@ -4,8 +4,8 @@ stands in; tests/test_model_integration.py checks the same on the real checkpoin
 
 import pytest
 
-from pii_app.detect import DEFAULT_GLINER_LABELS, GLiNER2Detector
-from pii_app.resolve import REVIEW
+from pii_app.detectors.detect import DEFAULT_GLINER_LABELS, GLiNER2Detector
+from pii_app.resolution.resolve import REVIEW
 from pii_app.schema import Anchor, Segment
 
 pytest.importorskip("torch")

@@ -5,10 +5,10 @@ Synthetic values only.
 
 import pytest
 
-from pii_app.extract import extract, table_segments
-from pii_app.normalize import NORMALIZATION_VERSION, RULES, normalize
+from pii_app.audit.normalize import NORMALIZATION_VERSION, RULES, normalize
+from pii_app.extract.core import extract, table_segments
 from pii_app.pipeline import Pipeline, structural_path
-from pii_app.policy import ENTITY_TRAITS
+from pii_app.policy.policy import ENTITY_TRAITS
 from pii_app.schema import Anchor, Fingerprint, ScanError, Segment
 
 

@@ -13,14 +13,14 @@ import pytest
 
 paramiko = pytest.importorskip("paramiko")
 
-from pii_app import store as store_mod  # noqa: E402
+from pii_app.audit.keys import load_keyring  # noqa: E402
 from pii_app.connectors.base import SourceError  # noqa: E402
 from pii_app.connectors.sftp import SftpConnector  # noqa: E402
-from pii_app.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job  # noqa: E402
-from pii_app.keys import load_keyring  # noqa: E402
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job  # noqa: E402
 from pii_app.pipeline import Pipeline  # noqa: E402
 from pii_app.settings import Settings  # noqa: E402
-from pii_app.store import Store  # noqa: E402
+from pii_app.store import store as store_mod  # noqa: E402
+from pii_app.store.store import Store  # noqa: E402
 
 SETTINGS = Settings(provider="none", ocr=False)
 CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)

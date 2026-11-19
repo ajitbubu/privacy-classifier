@@ -5,7 +5,7 @@ import pytest
 from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
 
 from pii_app.schema import Anchor, Fingerprint, StoredFinding
-from pii_app.store import AssetRecord, StoreError, canonical_position
+from pii_app.store.store import AssetRecord, StoreError, canonical_position
 
 PHONE_AND_EMAIL = b"Phone: +91 98765 43210, email alex.morgan@example.com\n"
 
@@ -163,7 +163,7 @@ def test_a_batch_writes_findings_in_bulk(env):  # noqa: F811
     import sqlalchemy as sa
     from sqlalchemy import event
 
-    from pii_app import store as store_mod
+    from pii_app.store import store as store_mod
 
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
@@ -208,8 +208,8 @@ def test_a_batch_writes_findings_in_bulk(env):  # noqa: F811
 def test_a_batch_rewrites_a_value_stored_under_a_retired_key(env):  # noqa: F811
     import sqlalchemy as sa
 
-    from pii_app import store as store_mod
     from pii_app.schema import Fingerprint
+    from pii_app.store import store as store_mod
 
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
@@ -236,7 +236,7 @@ def test_a_batch_rewrites_a_value_stored_under_a_retired_key(env):  # noqa: F811
 def _events(store, scan_id):
     import sqlalchemy as sa
 
-    from pii_app import store as store_mod
+    from pii_app.store import store as store_mod
 
     with store.engine.connect() as conn:
         return [(r.kind, r.entity, r.action, r.decision, r.reason, r.actor) for r in conn.execute(
@@ -245,7 +245,7 @@ def _events(store, scan_id):
 
 
 def test_every_decision_change_is_recorded_with_who(env):  # noqa: F811
-    from pii_app.retention import delete_scan_files
+    from pii_app.store.retention import delete_scan_files
 
     store, storage = env
     scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])
@@ -297,8 +297,8 @@ def _mark_for_review(store, scan_id, entity):
     """Make the scan's findings of one entity look like review-band model findings."""
     import sqlalchemy as sa
 
-    from pii_app.resolve import REVIEW
-    from pii_app.store import occurrences
+    from pii_app.resolution.resolve import REVIEW
+    from pii_app.store.store import occurrences
 
     ids = [r["occurrence_id"] for r in store.resolve_decisions(scan_id) if r["entity"] == entity]
     with store.engine.begin() as conn:
@@ -337,9 +337,9 @@ def test_a_finding_that_needs_review_starts_as_keep(env):  # noqa: F811
 # gap T33
 def test_kept_for_review_stays_in_the_copy_and_is_reported_as_such(env):  # noqa: F811
     from pii_app.pipeline import Pipeline
-    from pii_app.preview import build_preview
-    from pii_app.redaction_service import RedactionService
-    from pii_app.results import summarize
+    from pii_app.transform.preview import build_preview
+    from pii_app.transform.redaction_service import RedactionService
+    from pii_app.transform.results import summarize
 
     store, storage = env
     scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])

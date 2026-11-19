@@ -17,7 +17,7 @@ import socket
 import stat as stat_mod
 from collections.abc import Iterator
 
-from ..extract import MAX_BYTES
+from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 
 CHANNEL_TIMEOUT_SECONDS = 60  # a server that stops answering must not stall every job

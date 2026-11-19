@@ -5,12 +5,12 @@ import pytest
 import sqlalchemy as sa
 from test_worker import EMAIL_TEXT, make_scan, make_worker
 
-from pii_app import store as store_mod
 from pii_app.pipeline import Pipeline
-from pii_app.redaction_service import RedactionService
-from pii_app.retention import delete_scan_files, sweep
-from pii_app.storage import EncryptedStorage
-from pii_app.store import Store, StoreError
+from pii_app.store import store as store_mod
+from pii_app.store.retention import delete_scan_files, sweep
+from pii_app.store.storage import EncryptedStorage
+from pii_app.store.store import Store, StoreError
+from pii_app.transform.redaction_service import RedactionService
 
 DAY_MS = 86_400_000
 
@@ -233,7 +233,7 @@ def test_sweep_stops_a_running_expired_scan_first(env):
 # survives: every file becomes "File N" (with its type), in the rows and in the
 # saved Results snapshot.
 def test_deleting_files_replaces_their_names(env):
-    from pii_app.results import results
+    from pii_app.transform.results import results
 
     store, storage, _now = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])

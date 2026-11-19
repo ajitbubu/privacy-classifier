@@ -9,8 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 from test_store import asset, finding, start
 
-import pii_app.api as api
-from pii_app import store as store_mod
+import pii_app.api.routes as api
+from pii_app.store import store as store_mod
 
 KEY, OTHER = "k" * 40, "o" * 40
 CSRF = {"X-PII-CSRF": "1"}

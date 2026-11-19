@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from test_india_ids import valid_aadhaar
 
-from pii_app.detect import BROAD_ONLY, RuleDetector
+from pii_app.detectors.detect import BROAD_ONLY, RuleDetector
 from pii_app.pipeline import Pipeline
 from pii_app.schema import Anchor, Document, Segment
 from pii_app.worker import has_evidence
@@ -54,7 +54,7 @@ def test_the_api_does_not_accept_broad():
     """Not offered until its benefit is measured (docs/eval/broad-level.md)."""
     from pydantic import ValidationError
 
-    from pii_app.api import ScanConfig
+    from pii_app.api.routes import ScanConfig
 
     with pytest.raises(ValidationError):
         ScanConfig(pack="GDPR", mode="broad")

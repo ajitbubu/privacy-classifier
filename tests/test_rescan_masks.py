@@ -9,9 +9,10 @@ import re
 import pytest
 from test_redact import spans_for, verify_rescan
 
-from pii_app.extract import extract_documents
+from pii_app.extract.core import extract_documents
 from pii_app.pipeline import Pipeline
-from pii_app.redact import (
+from pii_app.schema import Detection, Segment
+from pii_app.transform.redact import (
     MASK_SHAPES,
     STYLES,
     Masked,
@@ -21,7 +22,6 @@ from pii_app.redact import (
     redact_txt,
     rescan,
 )
-from pii_app.schema import Detection, Segment
 
 EMAIL = "alex.morgan@example.com"
 SECRETS = (f"Contact: {EMAIL}\nPassword: harbor-Maple-42!\n"

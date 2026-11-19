@@ -6,10 +6,11 @@ import json
 
 import pytest
 
-from pii_app import extract
-from pii_app.extract import extract_documents
+from pii_app.extract import core as extract
+from pii_app.extract.core import extract_documents
 from pii_app.pipeline import Pipeline
-from pii_app.redact import (
+from pii_app.store.store import canonical_position
+from pii_app.transform.redact import (
     STYLES,
     WRITERS,
     Redacted,
@@ -29,7 +30,6 @@ from pii_app.redact import (
     removal_inventory,
     rescan,
 )
-from pii_app.store import canonical_position
 
 EMAIL = "alex.morgan@example.com"
 KEY = bytes(range(32))  # gap T26a: a test key for the hash and pseudonymize styles
@@ -336,7 +336,7 @@ def test_eml_removal_inventory_matches_the_writer():
 
 
 def test_rescan_treats_context_findings_as_context():
-    from pii_app.redact import _left_over
+    from pii_app.transform.redact import _left_over
 
     assert _left_over(5, 10, 5, 10)        # exactly the masked text
     assert _left_over(6, 8, 5, 10)         # inside it
@@ -625,7 +625,7 @@ def test_docx_unread_parts_are_dropped_and_listed():
 
 
 def test_replace_across_runs_keeps_the_text_around_the_mask():
-    from pii_app.redact import _replace_across_runs
+    from pii_app.transform.redact import _replace_across_runs
 
     texts = ["Email: alex.", "morgan", "@example.com today"]
     _replace_across_runs(texts, 7, 30, "[EMAIL]")
@@ -638,7 +638,7 @@ import csv  # noqa: E402
 import io  # noqa: E402
 import random  # noqa: E402
 
-from pii_app.redact import (  # noqa: E402
+from pii_app.transform.redact import (  # noqa: E402
     Masked,
     _left_over,
     redact_csv_stream,
@@ -837,7 +837,7 @@ def test_csv_stream_header_cell_holding_a_value_matches_the_in_memory_writer():
 
 # --- style options (PRD X3, X5, X7) --------------------------------------------------
 
-from pii_app.redact import DEFAULT_OPTIONS, StyleOptions, style_options  # noqa: E402
+from pii_app.transform.redact import DEFAULT_OPTIONS, StyleOptions, style_options  # noqa: E402
 
 
 def test_mask_style_options():

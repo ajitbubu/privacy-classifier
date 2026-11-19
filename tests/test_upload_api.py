@@ -14,9 +14,9 @@ import pytest
 from fastapi.testclient import TestClient
 from test_worker import make_worker
 
-import pii_app.api as api
-from pii_app import store as store_mod
-from pii_app.extract import MAX_BYTES, STREAM_MAX_BYTES
+import pii_app.api.routes as api
+from pii_app.extract.core import MAX_BYTES, STREAM_MAX_BYTES
+from pii_app.store import store as store_mod
 
 KEY = "k" * 40
 AUTH = {"X-API-Key": KEY, "X-PII-CSRF": "1"}
@@ -369,7 +369,7 @@ def test_a_missing_redacted_copy_fails_before_the_download_starts(client):
 def test_upload_does_its_blocking_work_off_the_event_loop(client, monkeypatch):
     import asyncio
 
-    from pii_app import storage as storage_mod
+    from pii_app.store import storage as storage_mod
 
     on_loop = []
 
@@ -460,7 +460,7 @@ def test_the_route_list_covers_every_v1_route():
     "bell\x07.txt",
 ])
 def test_names_with_invisible_characters_are_refused(client, name):
-    from pii_app.extract import validate_filename
+    from pii_app.extract.core import validate_filename
     from pii_app.schema import ScanError
 
     with pytest.raises(ScanError) as caught:
@@ -472,7 +472,7 @@ def test_names_with_invisible_characters_are_refused(client, name):
 
 
 def test_ordinary_unicode_names_are_still_accepted():
-    from pii_app.extract import validate_filename
+    from pii_app.extract.core import validate_filename
 
     for name in ("résumé.txt", "रिपोर्ट.csv", "报告 2026 (final).xlsx", "Q3 – notes.txt"):
         assert validate_filename(name)

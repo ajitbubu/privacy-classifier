@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pii_app.detect import _GLINER_ALL
+from pii_app.detectors.detect import _GLINER_ALL
 from pii_app.train import datagen
 
 EVAL = Path(__file__).parent / "eval"

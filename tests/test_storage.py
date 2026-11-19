@@ -8,7 +8,7 @@ import uuid
 import pytest
 
 from pii_app.settings import load_settings
-from pii_app.storage import (
+from pii_app.store.storage import (
     CHUNK_BYTES,
     HEADER_BYTES,
     TAG_BYTES,

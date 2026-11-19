@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from pii_app.jobs import Job
+from pii_app.jobs.jobs import Job
 
 ROOT = Path(__file__).resolve().parents[1]
 DEPLOY = ROOT / "deploy"

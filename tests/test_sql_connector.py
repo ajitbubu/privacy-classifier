@@ -12,14 +12,14 @@ import uuid
 import pytest
 import sqlalchemy as sa
 
-from pii_app import store as store_mod
+from pii_app.audit.keys import load_keyring
 from pii_app.connectors.sql import SqlConnector, name_candidates
-from pii_app.diff import finding_status
-from pii_app.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job
-from pii_app.keys import load_keyring
+from pii_app.jobs.diff import finding_status
+from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job
 from pii_app.pipeline import Pipeline
 from pii_app.settings import Settings
-from pii_app.store import Store
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store
 
 SETTINGS = Settings(provider="none", ocr=False)
 CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)
@@ -323,7 +323,7 @@ def test_dropped_column_and_new_table_are_reported(env, db_url):
 
 
 def test_a_sample_that_misses_an_entity_does_not_flap(env):
-    from pii_app.jobs import _schema_drift
+    from pii_app.jobs.jobs import _schema_drift
 
     previous = type("Prev", (), {"asset_metadata": {
         "column_names": ["email", "phone"], "column_entities": {"email": ["EMAIL"], "phone": ["PHONE"]}}})
@@ -375,7 +375,7 @@ def test_table_over_the_cell_limit_is_refused_before_reading(env, monkeypatch):
 
 
 def test_sampled_table_keeps_its_tier_when_a_sample_misses(env, db_url, monkeypatch):
-    import pii_app.jobs as jobs_mod
+    import pii_app.jobs.jobs as jobs_mod
 
     j = job(env, include=["customers"], sample_rows=10)
     run(env, j)

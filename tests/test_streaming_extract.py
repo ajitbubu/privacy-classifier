@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from pii_app.extract import extract_documents
+from pii_app.extract.core import extract_documents
 from pii_app.schema import ScanError
 
 HERE = Path(__file__).parent
@@ -75,8 +75,8 @@ import uuid  # noqa: E402
 
 from pypdf import PdfReader  # noqa: E402
 
-from pii_app import extract as extract_mod  # noqa: E402
-from pii_app.extract import (  # noqa: E402
+from pii_app.extract import core as extract_mod  # noqa: E402
+from pii_app.extract.core import (  # noqa: E402
     _line_chunks,
     _stream_line_chunks,
     extract_stream,
@@ -336,7 +336,7 @@ def test_large_xlsx_keeps_the_zip_checks(small_limits, monkeypatch):
 
 
 def test_large_files_stream_through_the_encrypted_reader(small_limits, tmp_path):
-    from pii_app.storage import EncryptedStorage
+    from pii_app.store.storage import EncryptedStorage
 
     storage = EncryptedStorage(tmp_path / "data", bytes(range(32)))
     data, _ = _large_xlsx()
@@ -359,7 +359,7 @@ def test_streamed_csv_rows_split_lines_like_the_whole_file(text, step):
     """Only \r\n, \r and \n end a line: not the other breaks str.splitlines knows."""
     import csv
 
-    from pii_app.extract import _csv_rows
+    from pii_app.extract.core import _csv_rows
 
     blocks = [text[i:i + step] for i in range(0, len(text), step)]
     assert list(_csv_rows(blocks)) == list(csv.reader(io.StringIO(text, newline="")))
@@ -381,7 +381,7 @@ def test_text_lines_split_like_stringio_whatever_the_blocks():
     import io
     import random
 
-    from pii_app.extract import _text_lines
+    from pii_app.extract.core import _text_lines
 
     rng = random.Random(11)
     for _ in range(2000):
@@ -392,7 +392,7 @@ def test_text_lines_split_like_stringio_whatever_the_blocks():
 def test_lines_split_on_newline_whatever_the_blocks():
     import random
 
-    from pii_app.extract import _lines
+    from pii_app.extract.core import _lines
 
     rng = random.Random(12)
     for _ in range(2000):

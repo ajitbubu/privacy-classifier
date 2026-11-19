@@ -10,12 +10,12 @@ import sqlalchemy as sa
 from test_decisions import PHONE_AND_EMAIL
 from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
 
-from pii_app import store as store_mod
 from pii_app.pipeline import Pipeline
-from pii_app.redact import RedactionError, merge_spans, partly_redacted
-from pii_app.redaction_service import RedactionService, _member_names
-from pii_app.storage import StorageError
-from pii_app.store import ApprovalStale, LeaseLost, StoreError
+from pii_app.store import store as store_mod
+from pii_app.store.storage import StorageError
+from pii_app.store.store import ApprovalStale, LeaseLost, StoreError
+from pii_app.transform.redact import RedactionError, merge_spans, partly_redacted
+from pii_app.transform.redaction_service import RedactionService, _member_names
 
 NONE_REMOVED = {}
 
@@ -51,7 +51,7 @@ def item(start, end, decision="redact", style="label", entity="EMAIL", locus="te
 def test_partly_redacted_matches_the_pairwise_rule():
     import random
 
-    from pii_app.redact import _overlaps
+    from pii_app.transform.redact import _overlaps
 
     rng = random.Random(7)
     for _round in range(200):
@@ -154,7 +154,7 @@ def test_formats_without_a_writer_are_not_redacted(env):  # noqa: F811
 
 
 def test_files_over_the_redaction_size_are_not_redacted_and_say_so(env, monkeypatch):  # noqa: F811
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     store, storage = env  # JSON has no streaming writer: over the size it isn't redacted
     scan_id = scanned(store, storage, [b'{"email": "alex.morgan@example.com"}'],
@@ -312,7 +312,7 @@ def test_partly_scanned_email_is_redacted_when_only_attachments_were_skipped(env
 
 
 def test_partly_scanned_files_of_other_kinds_stay_unredacted(env):  # noqa: F811
-    from pii_app.redaction_service import strips_unscanned
+    from pii_app.transform.redaction_service import strips_unscanned
 
     page = {"code": "page_without_text_ocr_off", "locus": "pdf/page/2", "detail": None}
     attachment = {"code": "attachment_type_not_scanned", "locus": "eml/attachment/2", "detail": None}
@@ -371,7 +371,7 @@ def _stored_keys(storage):
 
 @pytest.mark.parametrize("extension", [".txt", ".log"])
 def test_large_text_redaction_matches_the_in_memory_writer(env, monkeypatch, extension):  # noqa: F811
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     store, storage = env
     body = "\ufeff" + "Ünïcode line — call +91 98765 43210.\n" + PHONE_AND_EMAIL.decode() * 3
@@ -391,7 +391,7 @@ def test_large_text_redaction_matches_the_in_memory_writer(env, monkeypatch, ext
 
 
 def test_large_csv_redaction_matches_the_in_memory_writer(env, monkeypatch):  # noqa: F811
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     store, storage = env
     body = ("Name,Email,Phone\r\n" + "".join(
@@ -416,7 +416,7 @@ def keyless_large_child(conn, source, extension, spans, memory_mb):
     import os
     import pickle
 
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     if bytes(range(32)) in pickle.dumps(source):
         os._exit(3)
@@ -427,7 +427,7 @@ def keyless_verify_child(conn, source, extension, memory_mb):
     import os
     import pickle
 
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     if bytes(range(32)) in pickle.dumps(source):
         os._exit(3)
@@ -436,7 +436,7 @@ def keyless_verify_child(conn, source, extension, memory_mb):
 
 # TODOS.md (from /review of PR #1): redaction children must not hold the master key.
 def test_redaction_children_are_not_given_the_master_key(env, monkeypatch):  # noqa: F811
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     store, storage = env
     scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
@@ -477,7 +477,7 @@ def large_child_failing_after_output(conn, source, extension, spans, memory_mb):
     (large_child_failing_after_output, "not_redacted", "verification_failed"),
 ])
 def test_large_redaction_failures_leave_no_output(env, monkeypatch, child, status, code):  # noqa: F811
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     store, storage = env
     scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
@@ -498,8 +498,8 @@ def test_large_redaction_failures_leave_no_output(env, monkeypatch, child, statu
 @pytest.mark.parametrize("large", [False, True])
 def test_detector_failure_during_rescan_fails_the_file_not_the_worker(env, monkeypatch,  # noqa: F811
                                                                      large):
-    from pii_app import redaction_service
     from pii_app.schema import ScanError
+    from pii_app.transform import redaction_service
 
     store, storage = env
     scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
@@ -524,7 +524,7 @@ def test_detector_failure_during_rescan_fails_the_file_not_the_worker(env, monke
 
 
 def test_large_redaction_refuses_a_changed_original(env, monkeypatch):  # noqa: F811
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     store, storage = env
     scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
@@ -578,7 +578,7 @@ def test_per_finding_decisions_through_approve_stale_and_supersede(env):  # noqa
 def small_child_reporting_a_clean_copy(conn, data, extension, spans, memory_mb, *_expected):
     """A buggy or compromised writer: returns the original unchanged but claims
     the email is masked, and reports a clean extraction."""
-    from pii_app.redact import Redacted
+    from pii_app.transform.redact import Redacted
 
     start = data.index(b"alex.morgan")
     conn.send(("ok", {"redacted": Redacted(data=data, masked=1, removals=[],
@@ -608,7 +608,7 @@ def large_child_reporting_a_clean_copy(conn, source, extension, spans, memory_mb
 # PRD R7
 @pytest.mark.parametrize("large", [False, True])
 def test_the_stored_copy_is_re_extracted_before_it_is_verified(env, monkeypatch, large):  # noqa: F811
-    from pii_app import redaction_service
+    from pii_app.transform import redaction_service
 
     store, storage = env
     scan_id = scanned(store, storage, [b"Contact alex.morgan@example.com today\n"])

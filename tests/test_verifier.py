@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 from pii_app.pipeline import Pipeline
+from pii_app.resolution.verifier import LocalVerifier, verifier_input
 from pii_app.schema import ScanError
 from pii_app.settings import Settings
 from pii_app.train import datagen
 from pii_app.train import verifier as training
-from pii_app.verifier import LocalVerifier, verifier_input
 
 EVAL = Path(__file__).parent / "eval"
 

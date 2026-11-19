@@ -2,10 +2,10 @@
 
 import pytest
 
-from pii_app.detect import RuleDetector
-from pii_app.identifiers import _GSTIN_CHARS, gstin_valid
-from pii_app.normalize import normalize
-from pii_app.policy import classify
+from pii_app.audit.normalize import normalize
+from pii_app.detectors.detect import RuleDetector
+from pii_app.detectors.identifiers import _GSTIN_CHARS, gstin_valid
+from pii_app.policy.policy import classify
 from pii_app.schema import Anchor, Segment
 
 
@@ -128,7 +128,7 @@ def test_gstin_alone_is_not_restricted():
 
 # --- Hindi (Devanagari) labels (TODOS.md E6). Synthetic values only. -----------------
 
-from pii_app.identifiers import ID_RULES, aadhaar_valid, label_before  # noqa: E402
+from pii_app.detectors.identifiers import ID_RULES, aadhaar_valid, label_before  # noqa: E402
 
 
 def valid_aadhaar(stem11: str = "23456789012") -> str:

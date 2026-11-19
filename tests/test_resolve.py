@@ -4,11 +4,11 @@ its validation code. Fake models stand in."""
 
 import pytest
 
-from pii_app import jobs
-from pii_app.detect import DEFAULT_GLINER_LABELS, GLINER_LABELS, GLiNER2Detector
-from pii_app.model_labels import CONTEXT_KEYWORDS
+from pii_app.detectors.detect import DEFAULT_GLINER_LABELS, GLINER_LABELS, GLiNER2Detector
+from pii_app.detectors.model_labels import CONTEXT_KEYWORDS
+from pii_app.jobs import jobs
 from pii_app.pipeline import Pipeline
-from pii_app.resolve import (
+from pii_app.resolution.resolve import (
     BY_CONTEXT,
     BY_POLICY,
     BY_VERIFIER,
