@@ -40,7 +40,7 @@ rows read, so on a sampled table they are counts in the sample.
 
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -107,7 +107,7 @@ def load_rules(path: str) -> list[Rule]:
         raise RetentionConfigError("retention_rules_invalid", fields) from None
 
 
-def _as_ms(value) -> int | None:
+def _as_ms(value: object) -> int | None:
     """A database value as epoch ms, or None when it is not a date."""
     if isinstance(value, datetime):
         moment = value if value.tzinfo else value.replace(tzinfo=UTC)
@@ -122,7 +122,8 @@ def _as_ms(value) -> int | None:
     return None
 
 
-def column_counts(rules: list[Rule], header: list[str], rows: list[tuple], now_ms: int) -> dict:
+def column_counts(rules: list[Rule], header: list[str], rows: list[tuple[Any, ...]],
+                  now_ms: int) -> dict[str, dict[str, int]]:
     """For each column-clock rule whose column the table has: how many of the
     rows read are older than keep_days, and how many held a readable date."""
     counts = {}
@@ -137,8 +138,8 @@ def column_counts(rules: list[Rule], header: list[str], rows: list[tuple], now_m
     return counts
 
 
-def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int,
-             complete: bool = True) -> list[dict]:
+def evaluate(rules: list[Rule], metadata: dict[str, Any], entities: set[str], now_ms: int,
+             complete: bool = True) -> list[dict[str, Any]]:
     """The rules that apply to one asset, each with its result. complete: every
     row or byte that could hold a value was read (diff.complete_read)."""
     results = []
@@ -164,5 +165,5 @@ def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int,
     return results
 
 
-def exceeded(results: list[dict]) -> list[str]:
+def exceeded(results: list[dict[str, Any]]) -> list[str]:
     return [item["rule"] for item in results if item["status"] == "exceeds"]

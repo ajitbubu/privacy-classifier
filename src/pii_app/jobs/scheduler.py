@@ -30,6 +30,8 @@ restarts the process and the failure is visible.
 import logging
 import threading
 from collections.abc import Callable
+from functools import partial
+from typing import Any
 
 from ..store.store import Store, StoreError
 from .jobs import Job, JobConfigError, RunOutcome
@@ -52,7 +54,7 @@ def check_jobs(jobs: list[Job]) -> None:
 class Scheduler:
     def __init__(self, jobs: list[Job], store: Store, run_one: Callable[[Job], RunOutcome],
                  on_outcome: Callable[[Job, RunOutcome | None], None] = lambda job, out: None,
-                 watchers: dict | None = None,
+                 watchers: dict[str, Any] | None = None,
                  run_changes: Callable[[Job, set[str]], RunOutcome] | None = None):
         """watchers: job name -> an object with take() and discard() (watch.ChangeWatcher)."""
         check_jobs(jobs)
@@ -67,6 +69,8 @@ class Scheduler:
     def due_ms(self, job: Job) -> int:
         recorded = self.store.last_run_started_ms(self.source_ids[job.name])
         last = max(recorded or 0, self.attempted_ms.get(job.name, 0))
+        if job.interval_minutes is None:  # check_jobs refuses such a job up front
+            raise JobConfigError("job_interval_missing", [job.name])
         return 0 if last == 0 else last + job.interval_minutes * 60_000
 
     def run_pending(self, stop: threading.Event | None = None) -> int:
@@ -81,7 +85,7 @@ class Scheduler:
             self.attempted_ms[job.name] = self.store.clock()
             if job.name in self.watchers:
                 self.watchers[job.name].discard()  # this run reads every file
-            self.on_outcome(job, self._guarded(job, lambda job=job: self.run_one(job)))
+            self.on_outcome(job, self._guarded(job, partial(self.run_one, job)))
         return started
 
     def _guarded(self, job: Job, run: Callable[[], RunOutcome]) -> RunOutcome | None:
@@ -96,6 +100,9 @@ class Scheduler:
 
     def run_changed(self, stop: threading.Event | None = None) -> int:
         """A changes run for every watched job with changes ready. Returns runs started."""
+        run_changes = self.run_changes
+        if run_changes is None:  # no changes runner, no watchers (serve passes both)
+            return 0
         started = 0
         for job in self.jobs:
             if job.name not in self.watchers or (stop is not None and stop.is_set()):
@@ -104,8 +111,7 @@ class Scheduler:
             if not paths:
                 continue
             started += 1
-            self.on_outcome(job, self._guarded(
-                job, lambda job=job, paths=paths: self.run_changes(job, paths)))
+            self.on_outcome(job, self._guarded(job, partial(run_changes, job, paths)))
         return started
 
     def seconds_until_next(self) -> float:

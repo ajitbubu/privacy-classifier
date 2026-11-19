@@ -1,5 +1,6 @@
 import copy
 from collections.abc import Callable
+from typing import Any
 from uuid import uuid4
 
 from .detectors.detect import Detector, RuleDetector
@@ -48,8 +49,8 @@ class Pipeline:
         self,
         model_detector: Detector | None = None,
         model_revision: str | None = None,
-        extra_detectors: list[Detector] | tuple = (),
-        ocr_engine=None,
+        extra_detectors: list[Detector] | tuple[Detector, ...] = (),
+        ocr_engine: Any = None,
         verifier: Verifier | None = None,
     ):
         # gap T25: a local model for review-band findings; None skips that step.
@@ -134,7 +135,7 @@ class Pipeline:
         resolve: bool = True,
     ) -> list[StoredFinding]:
         findings: list[StoredFinding] = []
-        seen: set[tuple] = set()
+        seen: set[tuple[Any, ...]] = set()
 
         for segment in document.segments:
             in_segment = 0
@@ -217,7 +218,7 @@ class Pipeline:
         self,
         documents: list[Document],
         fingerprinter: Fingerprinter | None,
-        profile: dict[str, dict],
+        profile: dict[str, dict[str, Any]],
     ) -> tuple[list[StoredFinding], dict[str, list[str]]]:
         """scan_document_split for a database table's documents, with the column classifier
         (gap T46): every document is detected first, the columns are labelled from what was

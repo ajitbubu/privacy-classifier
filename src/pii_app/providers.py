@@ -4,12 +4,17 @@ Switch providers by changing environment variables (see README.md) —
 extraction, OCR, policy rules, API, and CLI are unaffected.
 """
 
+from typing import TYPE_CHECKING, Any
+
 from .detectors.detect import Detector, GLiNER2Detector
 from .detectors.model_labels import load_labels
 from .detectors.model_manifest import verify
 from .extract.ocr import PaddleOCREngine, TesseractOCR
 from .schema import ScanError
 from .settings import Settings
+
+if TYPE_CHECKING:
+    from .resolution.verifier import LocalVerifier
 
 
 def resolve_device(setting: str) -> str:
@@ -46,6 +51,8 @@ def build_model_detector(settings: Settings) -> Detector | None:
     if not settings.model_enabled:
         return None
 
+    if settings.model_path is None:  # load_settings requires it with a model provider
+        raise ScanError("local_model_directory_missing")
     # A model directory that differs from its manifest is never loaded.
     if settings.model_manifest:
         verify(settings.model_path, settings.model_manifest)
@@ -56,7 +63,7 @@ def build_model_detector(settings: Settings) -> Detector | None:
     # gap T29: GLiNER2 PII is the only model.
     if settings.provider == "gliner2":
         # gap T23: a configured label file replaces the built-in labels; invalid fails here.
-        options = {}
+        options: dict[str, Any] = {}
         if settings.gliner2_labels_path:
             options["labels"] = load_labels(settings.gliner2_labels_path)
         if settings.model_adapter_path:  # gap T28c
@@ -67,7 +74,7 @@ def build_model_detector(settings: Settings) -> Detector | None:
     raise ScanError("unknown_detector_provider")
 
 
-def build_verifier(settings: Settings):
+def build_verifier(settings: Settings) -> "LocalVerifier | None":
     """gap T28d: the local verifier from PII_VERIFIER_PATH, or None. It settles only the
     model's review-band findings, so it needs a model; set without one, it is refused
     rather than ignored. A directory that does not load fails here."""
@@ -82,12 +89,14 @@ def build_verifier(settings: Settings):
     return LocalVerifier(settings.verifier_path, device=resolve_device(settings.device))
 
 
-def build_ocr_engine(settings: Settings):
+def build_ocr_engine(settings: Settings) -> PaddleOCREngine | TesseractOCR | None:
     """Return the configured OCR engine, or None when OCR is off. A missing or
     unloadable PaddleOCR model fails here; it never falls back to Tesseract."""
     if not settings.ocr:
         return None
     if settings.ocr_engine == "paddle":
+        if settings.ocr_model_path is None:  # load_settings requires it for paddle
+            raise ScanError("ocr_model_unavailable")
         return PaddleOCREngine(
             settings.ocr_model_path, settings.ocr_det_model, settings.ocr_rec_model
         )

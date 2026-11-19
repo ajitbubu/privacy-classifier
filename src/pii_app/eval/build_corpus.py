@@ -58,7 +58,7 @@ def ssn() -> str:
     return f"{rng.randint(100, 665)}-{rng.randint(10, 99)}-{rng.randint(1000, 9999)}"
 
 
-def email(first, last) -> str:
+def email(first: str, last: str) -> str:
     return f"{first.lower()}.{last.lower()}{rng.randint(1, 99)}@example.com"
 
 
@@ -88,7 +88,7 @@ def ip() -> str:
     return f"10.{rng.randint(0, 255)}.{rng.randint(0, 255)}.{rng.randint(1, 254)}"
 
 
-def text_doc(index: int):
+def text_doc(index: int) -> tuple[str, str, dict[str, str]]:
     first, last = rng.choice(FIRST), rng.choice(LAST)
     values = {
         "EMAIL": email(first, last), "US_SSN": ssn(), "IN_AADHAAR": aadhaar(),
@@ -109,7 +109,7 @@ def text_doc(index: int):
     return f"doc{index:02d}.txt", body, values
 
 
-def india_doc(index: int):
+def india_doc(index: int) -> tuple[str, str, dict[str, str]]:
     first, last = rng.choice(FIRST), rng.choice(LAST)
     values = {
         "EMAIL": email(first, last), "IN_AADHAAR": aadhaar(), "PHONE": in_mobile(),
@@ -131,7 +131,7 @@ def india_doc(index: int):
     return f"kyc{index:02d}.txt", body, values
 
 
-def csv_doc(index: int):
+def csv_doc(index: int) -> tuple[str, str, list[tuple[str, str]]]:
     rows, gold = [], []
     for _ in range(5):
         first, last = rng.choice(FIRST), rng.choice(LAST)
@@ -141,7 +141,7 @@ def csv_doc(index: int):
     return f"table{index:02d}.csv", "name,email,phone\n" + "\n".join(rows) + "\n", gold
 
 
-def main():
+def main() -> None:
     corpus = RULES / "corpus"
     corpus.mkdir(exist_ok=True)
     for old in corpus.iterdir():
@@ -321,16 +321,16 @@ def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str
             ("DRIVERS_LICENSE", licence), ("TAX_ID", tax)]))
     for index in range(5):
         card, expiry, code = card_number(), f"{r.randint(1, 12):02d}/{r.randint(27, 31)}", digits_of(3)
-        account, aba = iban(), routing()
+        bank, aba = iban(), routing()  # not `account`: that is the helper above
         body = (f"Payment instruction {index}\nCard number {card}, expires {expiry}, "
-                f"security code {code}.\nRefunds go to IBAN {account}; the domestic routing "
+                f"security code {code}.\nRefunds go to IBAN {bank}; the domestic routing "
                 f"number is {aba}.\n")
         docs.append((f"payment{index:02d}.txt", body, [
             ("PAYMENT_CARD", card), ("CARD_EXPIRY", expiry), ("CARD_SECURITY_CODE", code),
-            ("BANK_ACCOUNT", account), ("ROUTING_NUMBER", aba)]))
+            ("BANK_ACCOUNT", bank), ("ROUTING_NUMBER", aba)]))
     for index in range(5):
-        name = person().lower().split()
-        user = f"{name[0]}_{name[1]}{r.randint(1, 99)}"
+        parts = person().lower().split()
+        user = f"{parts[0]}_{parts[1]}{r.randint(1, 99)}"
         password = f"{r.choice(EVAL_WORDS)}-{r.choice(EVAL_WORDS)}-{r.randint(100, 999)}!"
         key = "sk_test_" + "".join(r.choice("abcdefghjkmnpqrstuvwxyz23456789") for _ in range(24))
         address_ = f"203.0.113.{r.randint(1, 254)}"

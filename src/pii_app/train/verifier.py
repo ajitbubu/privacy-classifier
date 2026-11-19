@@ -31,7 +31,7 @@ import json
 import random
 from collections import Counter
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -39,7 +39,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from ..detectors.detect import _GLINER_ALL
 from ..pipeline import Pipeline
 from ..resolution.verifier import INPUT_VERSION, MAX_LENGTH, verifier_input
-from ..schema import Document, Segment
+from ..schema import Anchor, Document, Segment
 from .datagen import in_gold_directory
 
 ADAPTER_DIRECTORY = "final"
@@ -75,7 +75,7 @@ def load_config(path: Path) -> VerifierConfig:
         raise ValueError(f"verifier config is invalid: {', '.join(fields) or 'document'}") from None
 
 
-def load_reviews(paths: list[Path]) -> tuple[list[dict], list[dict]]:
+def load_reviews(paths: list[Path]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """gap T28d2: examples exported by `privacy-scan export-reviews`, already in the
     verifier's input format. Errors name the file and line number only."""
     examples, manifest = [], []
@@ -106,10 +106,10 @@ def load_reviews(paths: list[Path]) -> tuple[list[dict], list[dict]]:
     return examples, manifest
 
 
-def build_examples(paths: list[Path], pipeline: Pipeline) -> tuple[list[dict], list[dict]]:
+def build_examples(paths: list[Path], pipeline: Pipeline) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """(examples, manifest). An example is {"text": verifier input, "label": 0 or 1,
     "entity"}. Errors name the file and line number only."""
-    examples: list[dict] = []
+    examples: list[dict[str, Any]] = []
     manifest = []
     for path in paths:
         if in_gold_directory(path):
@@ -135,9 +135,8 @@ def build_examples(paths: list[Path], pipeline: Pipeline) -> tuple[list[dict], l
             for start, end, entity in sorted(gold):
                 examples.append({"text": verifier_input(text, start, end, entity), "label": 1,
                                  "entity": entity})
-            segment = Segment(id="s1", text=text, method="synthetic", anchor={"path": "text"})
-            for finding in pipeline.scan_document(Document(filename="t.txt", extension=".txt",
-                                                           segments=[segment])):
+            segment = Segment(id="s1", text=text, method="synthetic", anchor=Anchor(path="text"))
+            for finding in pipeline.scan_document(Document(segments=[segment])):
                 if any(finding.entity == entity and finding.start < end and start < finding.end
                        for start, end, entity in gold):
                     continue  # a real value, or a part of one: not a negative
@@ -153,7 +152,7 @@ def build_examples(paths: list[Path], pipeline: Pipeline) -> tuple[list[dict], l
     return examples, manifest
 
 
-def _train(config: VerifierConfig, examples: list[dict], output_dir: Path) -> dict:
+def _train(config: VerifierConfig, examples: list[dict[str, Any]], output_dir: Path) -> dict[str, Any]:
     """Fine-tune the base classifier with a plain loop; returns counts. Tests replace this."""
     try:
         import torch
@@ -195,7 +194,7 @@ def _train(config: VerifierConfig, examples: list[dict], output_dir: Path) -> di
     return {"steps": steps, "last_loss": None if last_loss is None else round(last_loss, 4)}
 
 
-def train_verifier(config: VerifierConfig, pipeline: Pipeline) -> dict:
+def train_verifier(config: VerifierConfig, pipeline: Pipeline) -> dict[str, Any]:
     """Build the examples, train, and write the artifact; returns counts only."""
     base, output_dir = Path(config.base_model_path), Path(config.output_dir)
     if not base.is_dir():

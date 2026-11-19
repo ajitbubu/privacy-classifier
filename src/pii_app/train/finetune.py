@@ -29,7 +29,7 @@ data/benign or tests/fixtures is refused. Only counts and file names are printed
 import hashlib
 import json
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -73,7 +73,7 @@ def load_config(path: Path) -> TrainConfig:
         raise ValueError(f"training config is invalid: {', '.join(fields) or 'document'}") from None
 
 
-def load_examples(paths: list[Path]) -> tuple[list[dict], list[str], list[dict]]:
+def load_examples(paths: list[Path]) -> tuple[list[dict[str, Any]], list[str], list[dict[str, Any]]]:
     """(examples, labels, manifest) from datagen JSONL files. An example is
     {"text", "entities": {label: [values]}} with every label of the data set present: a
     label with no value in a document is a negative there. Errors name the file and line
@@ -119,7 +119,7 @@ def load_examples(paths: list[Path]) -> tuple[list[dict], list[str], list[dict]]
     return examples, labels, manifest
 
 
-def _train(config: TrainConfig, examples: list[dict], output_dir: Path) -> dict:
+def _train(config: TrainConfig, examples: list[dict[str, Any]], output_dir: Path) -> dict[str, Any]:
     """Run the gliner2 trainer; returns its result. Tests replace this."""
     try:
         from gliner2 import GLiNER2
@@ -134,11 +134,11 @@ def _train(config: TrainConfig, examples: list[dict], output_dir: Path) -> dict:
         use_lora=True, lora_r=config.lora_r, lora_alpha=config.lora_alpha,
         lora_dropout=config.lora_dropout, save_adapter_only=True,
         eval_strategy="no", report_to_wandb=False, num_workers=0, pin_memory=False))
-    return trainer.train(train_data=[InputExample(text=e["text"], entities=e["entities"])
-                                     for e in examples])
+    return cast(dict[str, Any], trainer.train(train_data=[InputExample(text=e["text"], entities=e["entities"])
+                                     for e in examples]))
 
 
-def _label_config(path: str | None) -> dict:
+def _label_config(path: str | None) -> dict[str, Any]:
     """gap T51b: the label configuration a scan with this adapter is meant to use."""
     from ..detectors.detect import DEFAULT_GLINER_LABELS
     from ..detectors.model_labels import labels_hash, load_labels
@@ -152,7 +152,7 @@ def _label_config(path: str | None) -> dict:
             "labels": [item.model_dump(mode="json") for item in labels]}
 
 
-def finetune(config: TrainConfig) -> dict:
+def finetune(config: TrainConfig) -> dict[str, Any]:
     """Fine-tune and write the artifact; returns counts and the adapter's location."""
     model_dir, output_dir = Path(config.model_path), Path(config.output_dir)
     if not model_dir.is_dir():

@@ -9,6 +9,7 @@ import fnmatch
 import os
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
+from typing import BinaryIO
 
 from ..extract.core import ALLOWED, MAX_BYTES
 from .base import AssetReadError, AssetRef, SourceError
@@ -39,7 +40,7 @@ class FsConnector:
         return root
 
     def _selected(self, relative: str) -> bool:
-        def matches(patterns):
+        def matches(patterns: list[str]) -> bool:
             return any(
                 fnmatch.fnmatch(relative, pattern)
                 or PurePosixPath(relative).match(pattern)
@@ -127,7 +128,7 @@ class FsConnector:
             # Read one byte past the limit so oversize files fail explicitly.
             return handle.read(MAX_BYTES + 1)
 
-    def open(self, ref: AssetRef):
+    def open(self, ref: AssetRef) -> BinaryIO:
         """The asset as a binary file object, for readers that take a file a piece at a time
         (mainframe record files: extract/mainframe.py Layout.stream). Same checks as read."""
         root = self._resolved_root()

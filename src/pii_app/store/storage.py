@@ -34,6 +34,7 @@ import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Literal
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hashes
@@ -264,6 +265,8 @@ class ObjectWriter:
         self._final = access.path
         self._tmp = self._final.with_name(f".{self._final.name}.part")
         self._prefix = secrets.token_bytes(PREFIX_BYTES)
+        if access.salt is None:  # an ObjectAccess for reading only has no salt to write
+            raise StorageError("storage_object_unwritable")
         self._header = MAGIC + access.salt + self._prefix
         self._aead = AESGCM(access.subkey)
         self._buffer = bytearray()
@@ -274,8 +277,8 @@ class ObjectWriter:
         self.result: StoredObject | None = None
 
     def __enter__(self) -> "ObjectWriter":
-        self._fd = os.open(self._tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        os.write(self._fd, self._header)
+        self._fd = fd = os.open(self._tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        os.write(fd, self._header)
         return self
 
     def write(self, data: bytes) -> None:
@@ -289,23 +292,30 @@ class ObjectWriter:
 
     def _seal(self, plain: bytes, last: bool) -> None:
         sealed = self._aead.encrypt(_nonce(self._prefix, self._index, last), plain, self._header)
-        os.write(self._fd, sealed)
+        os.write(self._open_fd(), sealed)
         self._index += 1
 
-    def __exit__(self, exc_type, exc, tb) -> bool:
+    def _open_fd(self) -> int:
+        if self._fd is None:
+            raise StorageError("storage_writer_not_open")
+        return self._fd
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
+                 tb: object) -> Literal[False]:
+        failed = exc_type is not None
         try:
-            if exc_type is None:
+            if not failed:
                 self._seal(bytes(self._buffer), last=True)
-                os.fsync(self._fd)
+                os.fsync(self._open_fd())
         except BaseException:
-            exc_type = True
+            failed = True
             raise
         finally:
-            os.close(self._fd)
+            os.close(self._open_fd())
             self._buffer.clear()
-            if exc_type is not None:
+            if failed:
                 self._tmp.unlink(missing_ok=True)
-        if exc_type is not None:
+        if failed:
             return False
         os.replace(self._tmp, self._final)
         self.result = StoredObject(self.storage_key, self._size, self._digest.hexdigest())
@@ -379,7 +389,7 @@ class DecryptingReader(io.RawIOBase):
         self._cached = (index, plain)
         return plain
 
-    def readinto(self, buffer) -> int:
+    def readinto(self, buffer: Any) -> int:
         """Fill the buffer across chunk boundaries (short only at the end):
         parsers such as zipfile expect read(n) to return n bytes when it can."""
         view = memoryview(buffer).cast("B")

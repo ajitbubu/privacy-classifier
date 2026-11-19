@@ -27,8 +27,12 @@ import urllib.request
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from ..store.store import ClaimedEvent, Store
+
+if TYPE_CHECKING:
+    from email.message import EmailMessage
 from .diff import compose_alert
 
 log = logging.getLogger(__name__)
@@ -40,7 +44,7 @@ class AlertConfigError(Exception):
         super().__init__(code)
 
 
-def destination_key(kind: str, *parts) -> str:
+def destination_key(kind: str, *parts: object) -> str:
     """A stable name for one destination, stored with each event it accepted.
     A hash: a webhook URL can hold a token, and addresses are not stored."""
     identity = json.dumps([kind, *parts], separators=(",", ":"))
@@ -80,7 +84,7 @@ class WebhookSink:
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout_seconds) as response:
-                return 200 <= response.status < 300
+                return bool(200 <= response.status < 300)
         except (urllib.error.URLError, TimeoutError, OSError):
             return False
 
@@ -105,11 +109,11 @@ def _version() -> str:
         return "0"
 
 
-def cef_header(value) -> str:
+def cef_header(value: object) -> str:
     return str(value).replace("\\", "\\\\").replace("|", "\\|").replace("\n", " ").replace("\r", " ")
 
 
-def cef_value(value) -> str:
+def cef_value(value: object) -> str:
     return (str(value).replace("\\", "\\\\").replace("=", "\\=")
             .replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n"))
 
@@ -122,7 +126,7 @@ def severity(event: ClaimedEvent) -> int:
     return {"run_failed": 7, "run_partial": 5, "schema_drift": 4}.get(event.kind, 3)
 
 
-def _counts(mapping: dict) -> str:
+def _counts(mapping: dict[str, Any]) -> str:
     return ",".join(f"{key}:{value}" for key, value in sorted(mapping.items()))
 
 
@@ -225,7 +229,7 @@ class EmailSink:
     def __repr__(self) -> str:
         return f"EmailSink(security={self.security})"
 
-    def message(self, event: ClaimedEvent, source: str):
+    def message(self, event: ClaimedEvent, source: str) -> "EmailMessage":
         from email.message import EmailMessage
 
         payload = event.payload
@@ -259,6 +263,7 @@ class EmailSink:
 
         context = ssl.create_default_context()
         try:
+            client: smtplib.SMTP
             if self.security == "tls":
                 client = smtplib.SMTP_SSL(self.host, self.port, timeout=self.timeout,
                                           context=context)
@@ -290,7 +295,7 @@ def _secret(path: str, code: str) -> str:
         raise AlertConfigError(code) from None
 
 
-def build_sink(alert):
+def build_sink(alert: Any) -> "SyslogSink | EmailSink | WebhookSink":
     """The destination for one `alerts:` entry of a job file."""
     if alert.kind == "syslog":
         return SyslogSink(alert.host, alert.port, alert.transport, ca_file=alert.ca_file,
@@ -304,13 +309,13 @@ def build_sink(alert):
     return WebhookSink.from_secret_file(alert.url_secret, include_paths=alert.include_paths)
 
 
-def _for_sink(event: ClaimedEvent, sink) -> ClaimedEvent:
+def _for_sink(event: ClaimedEvent, sink: object) -> ClaimedEvent:
     if "locators" in event.payload and not getattr(sink, "include_paths", False):
         return replace(event, payload={k: v for k, v in event.payload.items() if k != "locators"})
     return event
 
 
-def drain(store: Store, source_id: str, source: str, sinks: list,
+def drain(store: Store, source_id: str, source: str, sinks: list[Any],
           claim_ttl_ms: int) -> dict[str, int]:
     """Deliver this source's pending events. Returns counts of sent and failed;
     failed events stay pending and are retried by the next run, sent only to the

@@ -27,6 +27,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
 from datetime import datetime
+from typing import Any, cast
 
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
@@ -36,7 +37,8 @@ MAX_RETRY_AFTER_SECONDS = 60
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any,
+                         newurl: str) -> None:
         return None  # surfaced as HTTPError 302; followed by hand without the token
 
 
@@ -49,7 +51,7 @@ def _check_endpoint(url: str) -> str:
 
 
 class _Status(Exception):
-    def __init__(self, status: int, headers=None):
+    def __init__(self, status: int, headers: Any = None):
         self.status, self.headers = status, headers or {}
 
 
@@ -82,7 +84,7 @@ class SharePointConnector:
         for attempt in range(MAX_ATTEMPTS):
             try:
                 with self._opener.open(request, timeout=60) as response:
-                    return response.read(MAX_BYTES + 1)
+                    return cast(bytes, response.read(MAX_BYTES + 1))
             except urllib.error.HTTPError as exc:
                 if exc.code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
                     try:
@@ -132,10 +134,11 @@ class SharePointConnector:
                 if exc.status != 401 or attempt:
                     raise
                 self._token = None
+        raise _Status(401)  # not reached: the second 401 is raised above
 
-    def _get_json(self, url: str) -> dict:
+    def _get_json(self, url: str) -> dict[str, Any]:
         try:
-            return json.loads(self._authorized(url, "application/json"))
+            return cast(dict[str, Any], json.loads(self._authorized(url, "application/json")))
         except ValueError:
             raise _Status(1) from None  # not JSON (or cut at the size cap)
 
@@ -169,8 +172,10 @@ class SharePointConnector:
                  else f"{base}/root/children")
         pending = [(start, "")]
         while pending:
-            url, prefix = pending.pop()
-            while url:
+            next_url: str | None
+            next_url, prefix = pending.pop()
+            while next_url:
+                url = next_url
                 try:
                     page = self._get_json(url)
                 except _Status as exc:
@@ -194,9 +199,9 @@ class SharePointConnector:
                         digest=f"{item.get('eTag', '')}:{item.get('size', 0)}:"
                                f"{metadata.get('modified_ms', '')}",
                         metadata=metadata)
-                url = page.get("@odata.nextLink")
-                if url and (urllib.parse.urlsplit(_check_endpoint(url)).netloc
-                            != urllib.parse.urlsplit(self.graph_url).netloc):
+                next_url = page.get("@odata.nextLink")
+                if next_url and (urllib.parse.urlsplit(_check_endpoint(next_url)).netloc
+                                 != urllib.parse.urlsplit(self.graph_url).netloc):
                     raise SourceError("sharepoint_list_failed")  # the token stays on Graph
 
     # --- reading -----------------------------------------------------------------
