@@ -1,8 +1,16 @@
-# Only pyproject.toml, uv.lock and src/ go into the image. Everything else stays out,
-# above all secrets, customer data and model assets.
+# Only pyproject.toml, uv.lock, src/ and the web UI's sources go into the build. Everything
+# else stays out, above all secrets, customer data and model assets.
 *
 !pyproject.toml
 !uv.lock
 !src
+!web/package.json
+!web/package-lock.json
+!web/tsconfig.json
+!web/vite.config.ts
+!web/index.html
+!web/public
+!web/src
+!scripts/check-bundle.mjs
 src/**/__pycache__
 src/*.egg-info

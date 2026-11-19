@@ -6,9 +6,9 @@ This folder deploys the scheduled scanner in two ways:
 - `compose.yaml`: one server, SQLite store, `privacy-scan serve` running continuously.
 - `k8s/`: Kubernetes, PostgreSQL store, a CronJob running `privacy-scan run`.
 
-The web UI is not deployed by either. People now sign in to it as themselves (a session
-cookie), but it is still served only by the Vite dev/preview proxy on 127.0.0.1; a production
-way to serve it, behind TLS, has not been built.
+The upload product (the web UI, the API and the upload worker) is `compose.upload.yaml`:
+see [The upload product](#the-upload-product-compose) below
+([docs/plans/2026-11-17-tls-ui-serving-plan.md](../docs/plans/2026-11-17-tls-ui-serving-plan.md)).
 
 ## Build
 
@@ -69,6 +69,47 @@ The scanner's network is internal: it has no route out. To deliver alerts, attac
 webhook receiver (or a forwarding proxy) to the `privacy-classifier_sinks` network and use
 its service name in `secrets/webhook.url`. If the job has no `alerts`, the file must still
 exist; it is not read.
+
+## The upload product (compose)
+
+One project, `privacy-classifier-upload`, separate from the scanner's: `migrate`, then `api`
+(the UI and the API over HTTPS on port 8443, `pii_app.server`) and `worker`. Only `api` has a
+network; `migrate` and `worker` have none.
+
+| What | Where |
+|---|---|
+| The names people open, with the port unless 443 | `PII_UI_HOSTS`, e.g. `scan.example.com:8443` |
+| Storage key (64 hex characters; readable by uid 10001 only) | `secrets/storage.key` |
+| Fingerprint key ring | `secrets/keyring.json` |
+| People's API keys (`{sha256 of the key: name}`) | `secrets/api-keys.json` |
+| TLS certificate and key | `secrets/tls.crt`, `secrets/tls.key` |
+
+```bash
+cd deploy
+chown 10001 secrets/* && chmod 0400 secrets/storage.key secrets/tls.key
+PII_UI_HOSTS=scan.example.com:8443 PII_NER_PROVIDER=none \
+  docker compose -f compose.upload.yaml up -d
+```
+
+Plain http is refused. `PII_UI_API_KEY` (the Vite proxy's single-user mode) is refused.
+`deploy/smoke.sh` starts this file from the image it builds and signs in over https.
+When something fails: [docs/runbooks/upload-server.md](../docs/runbooks/upload-server.md).
+
+### Behind your own TLS proxy
+
+`proxy/nginx.conf` and `proxy/Caddyfile` end the browser's TLS with your certificate and
+forward to port 8443 over https, verifying the API's certificate (`secrets/tls.crt`, which
+may be self-signed for the same name). They keep the browser's Host header and set
+`X-Forwarded-For` and `X-Forwarded-Proto`. Then:
+
+- `PII_UI_HOSTS` is the name people open through the proxy (`scan.example.com` on 443);
+- `PII_FORWARDED_ALLOW_IPS` is the proxy's address as the API sees it, so the sign-in
+  limits count each person, not the proxy; never `*` while port 8443 is reachable by others;
+- publish port 8443 only to the proxy (for a proxy on the same server,
+  `PII_HTTPS_PORT=127.0.0.1:8443`).
+
+`deploy/smoke.sh` runs both files, as written apart from the upstream address and the
+name, in front of the stack, and signs in through each.
 
 ## Kubernetes
 

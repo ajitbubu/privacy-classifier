@@ -40,8 +40,8 @@
     adds none and people sign in. scripts/start-local no longer requires that variable.
   - Sign-in attempts are limited (2026-11-15): 10 wrong keys in a minute pause sign-in for a
     minute, for everyone, counted per API process.
-  - Not done: serving the built UI in production (there is still only
-    the Vite dev/preview proxy, and TLS has to come from whatever sits in front).
+  - Serving the built UI in production: done 2026-11-18 (pii_app.server over https,
+    deploy/compose.upload.yaml, nginx and Caddy examples; docs/plans/2026-11-17-tls-ui-serving-plan.md).
 
 - [x] **True PDF text removal and image box redaction (P1, after Wave 2).** Done 2026-11-15, with
   no change to how files are scanned.

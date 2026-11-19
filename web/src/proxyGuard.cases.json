@@ -1,0 +1,41 @@
+{
+  "about": "Browser checks on /api, run by both implementations: checkUiRequest and apiPath in proxyGuard.ts (the Vite proxy) and pii_app/server.py (production). serve S2. Hosts are 127.0.0.1:5173 and localhost:5173 over http; production adds https in its own tests.",
+  "hosts": ["127.0.0.1:5173", "localhost:5173"],
+  "scheme": "http",
+  "requests": [
+    {"name": "a read from our host", "method": "GET", "headers": {"host": "127.0.0.1:5173"}, "expect": null},
+    {"name": "a HEAD from our host", "method": "HEAD", "headers": {"host": "127.0.0.1:5173"}, "expect": null},
+    {"name": "a same-origin read", "method": "GET", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173", "sec-fetch-site": "same-origin"}, "expect": null},
+    {"name": "a write with origin and header", "method": "POST", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173", "x-pii-csrf": "1"}, "expect": null},
+    {"name": "a delete from the other host name", "method": "DELETE", "headers": {"host": "localhost:5173", "origin": "http://localhost:5173", "x-pii-csrf": "1"}, "expect": null},
+    {"name": "a lower-case method", "method": "post", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173"}, "expect": "csrf_header_required"},
+
+    {"name": "another host (DNS rebinding)", "method": "GET", "headers": {"host": "evil.example:5173"}, "expect": "host_not_allowed"},
+    {"name": "no host", "method": "GET", "headers": {}, "expect": "host_not_allowed"},
+    {"name": "our host on another port", "method": "GET", "headers": {"host": "127.0.0.1:8000"}, "expect": "host_not_allowed"},
+
+    {"name": "a cross-site read", "method": "GET", "headers": {"host": "127.0.0.1:5173", "sec-fetch-site": "cross-site"}, "expect": "cross_site_request"},
+    {"name": "a cross-site write with everything else right", "method": "POST", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173", "x-pii-csrf": "1", "sec-fetch-site": "cross-site"}, "expect": "cross_site_request"},
+    {"name": "a same-site read is allowed", "method": "GET", "headers": {"host": "127.0.0.1:5173", "sec-fetch-site": "same-site"}, "expect": null},
+    {"name": "a foreign origin on a read", "method": "GET", "headers": {"host": "127.0.0.1:5173", "origin": "https://evil.example"}, "expect": "origin_not_allowed"},
+    {"name": "an origin that only starts like ours", "method": "POST", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173.evil.example", "x-pii-csrf": "1"}, "expect": "origin_not_allowed"},
+    {"name": "an origin of the wrong scheme", "method": "POST", "headers": {"host": "127.0.0.1:5173", "origin": "https://127.0.0.1:5173", "x-pii-csrf": "1"}, "expect": "origin_not_allowed"},
+    {"name": "the null origin", "method": "POST", "headers": {"host": "127.0.0.1:5173", "origin": "null", "x-pii-csrf": "1"}, "expect": "origin_not_allowed"},
+
+    {"name": "a write without origin", "method": "POST", "headers": {"host": "127.0.0.1:5173", "x-pii-csrf": "1"}, "expect": "origin_required"},
+    {"name": "a write without the header", "method": "PUT", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173"}, "expect": "csrf_header_required"},
+    {"name": "a write with the wrong header value", "method": "POST", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173", "x-pii-csrf": "yes"}, "expect": "csrf_header_required"},
+    {"name": "OPTIONS is a write here (no preflight is answered)", "method": "OPTIONS", "headers": {"host": "127.0.0.1:5173", "origin": "http://127.0.0.1:5173"}, "expect": "csrf_header_required"}
+  ],
+  "paths": [
+    {"path": "/api/v1/upload-scans", "expect": "api"},
+    {"path": "/api/", "expect": "api"},
+    {"path": "/apiv1/upload-scans", "expect": "refuse"},
+    {"path": "/api.v1/x", "expect": "refuse"},
+    {"path": "/apix", "expect": "refuse"},
+    {"path": "/api", "expect": "refuse"},
+    {"path": "/", "expect": null},
+    {"path": "/assets/index.js", "expect": null},
+    {"path": "/scans/1/results", "expect": null}
+  ]
+}
