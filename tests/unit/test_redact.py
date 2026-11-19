@@ -225,7 +225,8 @@ def test_json_refuses_positions_it_cannot_map():
 
 def test_registry_lists_wave_two_types():
     assert redactable_extensions() == [".csv", ".docx", ".eml", ".jpeg", ".jpg", ".json", ".log",
-                                       ".pdf", ".png", ".tif", ".tiff", ".txt", ".xlsx", ".xml"]
+                                       ".md", ".pdf", ".png", ".tif", ".tiff", ".txt", ".xlsx",
+                                       ".xml"]  # gap T42: .md
 
 
 XML_DOC = (b'<?xml version="1.0" encoding="UTF-8"?>\n'

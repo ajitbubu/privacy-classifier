@@ -79,12 +79,13 @@ def test_limits_state_only_real_capabilities(monkeypatch):
     assert body["accepted_extensions"] == sorted(ALLOWED)
     # Only types with a registered writer are advertised as redactable (ui T5).
     assert body["redactable_extensions"] == [".csv", ".docx", ".eml", ".jpeg", ".jpg", ".json",
-                                              ".log", ".pdf", ".png", ".tif", ".tiff", ".txt",
-                                              ".xlsx", ".xml"]
+                                              ".log", ".md", ".pdf", ".png", ".tif", ".tiff",
+                                              ".txt", ".xlsx", ".xml"]  # gap T42: .md
     assert set(body["redactable_extensions"]) <= set(body["accepted_extensions"])
     # Upload scans: batch-read types up to 2 GB, 20 GB per upload, redaction to 10 MB.
-    assert body["large_file_extensions"] == [".csv", ".jsonl", ".log", ".pdf", ".txt", ".xlsx"]
+    assert body["large_file_extensions"] == [".csv", ".jsonl", ".log", ".md", ".pdf", ".txt",
+                                             ".xlsx"]
     assert body["max_large_file_bytes"] == 2 * 1024 ** 3
     assert body["max_upload_bytes"] == 20 * 1024 ** 3
     assert body["max_redact_bytes"] == MAX_BYTES
-    assert body["large_redactable_extensions"] == [".csv", ".log", ".txt"]
+    assert body["large_redactable_extensions"] == [".csv", ".log", ".md", ".txt"]

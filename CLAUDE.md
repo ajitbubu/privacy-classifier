@@ -22,7 +22,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 `pii_app.api:app`), store/, jobs/, connectors/ and train/ (engine spec §3.1).
 
 ### Detection core (src/pii_app/)
-- extract/core.py: bytes -> canonical document segments (TXT/LOG/CSV/PDF/DOCX/XLSX/
+- extract/core.py: bytes -> canonical document segments (TXT/MD/LOG/CSV/PDF/DOCX/XLSX/
   images + OCR); streaming extraction in batches for large files
 - extract/structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
   path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro

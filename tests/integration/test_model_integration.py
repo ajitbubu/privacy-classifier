@@ -214,3 +214,32 @@ def test_model_fine_tunes_and_scans_with_the_adapter(tmp_path):
     segment = Segment(id="s1", text=text, method="test", anchor=Anchor(path="t"))
     emails = [text[d.start:d.end] for d in tuned.detect(segment) if d.entity == "EMAIL"]
     assert emails == ["alex.smith@example.com"]
+
+
+# gap T40 (plan R-NFR-2): the model loads and scans with every connection refused and the
+# Hugging Face offline variables unset, so only local_files_only keeps it off the network.
+def test_the_model_loads_and_scans_with_no_network(monkeypatch):
+    import socket
+
+    from pii_app.detectors.detect import GLiNER2Detector
+    from pii_app.extract.core import extract
+    from pii_app.pipeline import Pipeline
+
+    attempts = []
+
+    def refuse(*args, **kwargs):
+        attempts.append(args[:1])
+        raise OSError("network blocked by test")
+
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    monkeypatch.delenv("TRANSFORMERS_OFFLINE", raising=False)
+    monkeypatch.setattr(socket, "create_connection", refuse)
+    monkeypatch.setattr(socket, "getaddrinfo", refuse)
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+    monkeypatch.setattr(socket.socket, "connect_ex", refuse)
+    pipeline = Pipeline(model_detector=GLiNER2Detector(os.environ["PII_MODEL_PATH"]))
+    document = extract(b"Please write to Asha Rao at asha.rao@example.org about the refund.\n",
+                       "a.txt", ocr=False)
+    entities = {f.entity for f in pipeline.scan_document(document)}
+    assert {"EMAIL", "PERSON"} <= entities
+    assert attempts == []

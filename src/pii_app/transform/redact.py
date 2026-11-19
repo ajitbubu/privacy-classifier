@@ -50,7 +50,7 @@ import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import partial
-from typing import NamedTuple
+from typing import NamedTuple, Protocol
 
 from ..audit.keys import PseudonymKey  # noqa: F401  (re-exported: the type of StyleOptions.key)
 from ..audit.normalize import normalize
@@ -65,7 +65,7 @@ from .redact_pdf import PDF_REMOVALS, redact_pdf
 
 # Writers for files over the in-memory redaction size (Wave 3, ui T11): output
 # streamed into storage. Locus per extension, as for the in-memory writers.
-LARGE_WRITERS = {".txt": "text", ".log": "log", ".csv": "csv"}
+LARGE_WRITERS = {".txt": "text", ".md": "text", ".log": "log", ".csv": "csv"}  # gap T42
 # File types whose copy is a picture: values are covered with boxes, whatever the style.
 BOXED = {*IMAGE_FORMATS, ".pdf"}
 
@@ -74,6 +74,28 @@ STYLES = ("blackout", "asterisks", "label", "hash", "pseudonymize", "tokenize", 
           "partial")
 # gap T26c: the style whose output the vault can reverse (transform/vault.py).
 VAULT_STYLES = ("tokenize",)
+# gap T43 (plan R-POL-2): planned, not offered. Asking for one is refused by name.
+PLANNED_STYLES = ("fpe",)
+
+
+class FormatPreservingEncryption(Protocol):
+    """gap T43: format-preserving encryption, an interface only (plan R-POL-2). A value would
+    keep its shape (16 digits stay 16 digits) and be reversible with a key, so a key leak
+    would reverse every copy: docs/designs/tokenize-vault.md, "Alternatives"."""
+
+    def encrypt(self, value: str, entity: str) -> str: ...
+
+    def decrypt(self, value: str, entity: str) -> str: ...
+
+
+class NoFormatPreservingEncryption:
+    """The only implementation: refuses."""
+
+    def encrypt(self, value: str, entity: str) -> str:
+        raise NotImplementedError("fpe_not_implemented")
+
+    def decrypt(self, value: str, entity: str) -> str:
+        raise NotImplementedError("fpe_not_implemented")
 # gap T26a (plan R-POL-3): styles that need the pseudonym key.
 KEYED_STYLES = ("hash", "pseudonymize")
 HASH_HEX = 16  # 64 bits of the MAC
@@ -276,6 +298,8 @@ def mask(value: str, entity: str, style: str,
     if style == "pseudonymize":
         code = _keyed_digest(value, entity, key)[:PSEUDONYM_HEX].upper()
         return _label(entity, options, f" {code}")
+    if style in PLANNED_STYLES:  # gap T43
+        return NoFormatPreservingEncryption().encrypt(value, entity)
     if style == "tokenize":  # gap T26c
         if not token:
             raise RedactionError("vault_token_missing")
@@ -1714,6 +1738,7 @@ WRITERS: dict[str, Callable[[bytes, Iterable[Span]], Redacted]] = {
     ".xlsx": redact_xlsx,
     ".docx": redact_docx,
     ".txt": redact_txt,
+    ".md": redact_txt,  # gap T42: Markdown is text
     ".log": redact_log,
     ".csv": redact_csv,
     ".json": redact_json,

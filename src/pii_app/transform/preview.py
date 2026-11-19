@@ -94,7 +94,7 @@ def preview_mask(value: str, entity: str) -> str:
 def source_texts(data: bytes, extension: str) -> dict[str, str] | None:
     """Locus -> text, matching the scan's segments, for formats with a source
     map. None for formats without one."""
-    if extension == ".txt":
+    if extension in (".txt", ".md"):  # gap T42
         return {"text": _decode_text(data)}
     if extension == ".log":
         return {"log": _decode_text(data)}
@@ -178,7 +178,7 @@ class _Mapped:
 LARGE_PREVIEW_BYTES = MAX_BYTES
 INDEX_EVERY_CHARS = 1_000_000
 INDEX_EVERY_ROWS = 2_000
-LARGE_PREVIEW_TYPES = {".txt": "text", ".log": "log", ".csv": "csv"}
+LARGE_PREVIEW_TYPES = {".txt": "text", ".md": "text", ".log": "log", ".csv": "csv"}
 _CACHE_SIZE = PAGE_SIZE  # a page's files at most, so a page never evicts itself
 _cache: OrderedDict[tuple, object] = OrderedDict()  # (storage key, kind) -> child result
 _cache_lock = threading.Lock()

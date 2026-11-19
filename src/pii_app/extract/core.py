@@ -22,14 +22,14 @@ MAX_CELLS = 1_000_000
 
 # PRD U2: accepted types (a subset of the PRD's list)
 ALLOWED = {
-    ".txt", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
+    ".txt", ".md", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
     ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (gap T19b)
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
 # failing when their text exceeds MAX_CHARS (see extract_documents).
-CHUNKED = {".txt", ".log", ".jsonl"}
+CHUNKED = {".txt", ".md", ".log", ".jsonl"}  # gap T42: Markdown is text
 CHUNK_OVERLAP = 256
 
 STRUCTURED_NOTE = (
@@ -370,8 +370,8 @@ def extract(
             )
 
     try:
-        if suffix in (".txt", ".log"):
-            add(_decode_text(data), "utf8", "text" if suffix == ".txt" else "log")
+        if suffix in (".txt", ".md", ".log"):  # gap T42: Markdown is read as text
+            add(_decode_text(data), "utf8", "log" if suffix == ".log" else "text")
 
         elif suffix in (".json", ".jsonl", ".yaml", ".yml", ".xml"):
             from . import structured
@@ -611,7 +611,7 @@ def _line_chunks(text: str, size: int, overlap: int):
 # in bounded documents; before Wave 3 they failed with file_size_limit.
 
 STREAM_MAX_BYTES = 2 * 1024 ** 3
-STREAMED = {".txt", ".log", ".jsonl", ".csv", ".xlsx", ".pdf"}
+STREAMED = {".txt", ".md", ".log", ".jsonl", ".csv", ".xlsx", ".pdf"}
 STREAM_MAX_PAGES = 5_000
 UPLOAD_MAX_BYTES = 20 * 1024 ** 3  # all files of one upload scan together
 
@@ -790,8 +790,8 @@ def _stream_large(fileobj, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_l
         return
 
     blocks = _decoded_blocks(fileobj)
-    if suffix in (".txt", ".log"):
-        kind = suffix.lstrip(".")
+    if suffix in (".txt", ".md", ".log"):
+        kind = "log" if suffix == ".log" else "txt"  # gap T42: Markdown loci are text loci
         note = LARGE_NOTE.format(chars=MAX_CHARS)
         for start, chunk in _stream_line_chunks(blocks, MAX_CHARS, CHUNK_OVERLAP):
             if chunk.strip():
@@ -933,7 +933,7 @@ def extract_documents(
                       ocr_engine=ocr_engine)
         return
 
-    kind = suffix.lstrip(".")
+    kind = "txt" if suffix == ".md" else suffix.lstrip(".")  # gap T42
     if suffix == ".jsonl":
         from . import structured
 

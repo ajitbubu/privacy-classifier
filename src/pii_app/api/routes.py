@@ -65,6 +65,7 @@ from ..transform.redact import (
     KEYED_STYLES,
     LABEL_TEXT,
     LARGE_WRITERS,
+    PLANNED_STYLES,
     STYLES,
     VAULT_STYLES,
     RedactionError,
@@ -680,6 +681,7 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
     if body.data_types is not None and (not body.data_types
                                         or not all(known(e) for e in body.data_types)):
         raise HTTPException(422, "unknown_data_type")
+    _check_style(body.style)  # gap T43: fpe is refused by name
     if body.style not in STYLES:
         raise HTTPException(422, "unknown_style")
 
@@ -815,6 +817,7 @@ def named_actor(actor: str = Depends(authenticate)) -> str:
 
 def _style(scan: dict, style: str | None) -> str:
     chosen = style or scan["config"].get("style") or "label"
+    _check_style(chosen)
     if chosen not in STYLES:
         raise HTTPException(422, "unknown_style")
     return chosen
@@ -848,6 +851,8 @@ class FindingDecision(BaseModel):
 
 
 def _check_style(style: str | None, up: Uploads | None = None) -> None:
+    if style in PLANNED_STYLES:  # gap T43: named in the spec, not built
+        raise HTTPException(422, "style_not_implemented")
     if style is not None and style not in STYLES:
         raise HTTPException(422, "unknown_style")
     # gap T26a: hash and pseudonymize need PII_PSEUDONYM_KEY_FILE.
