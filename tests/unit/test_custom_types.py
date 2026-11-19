@@ -151,7 +151,7 @@ def test_a_label_and_a_checksum_narrow_a_custom_type(client):  # noqa: F811
 
 def test_a_slow_pattern_fails_the_file_instead_of_hanging_the_scan(client, monkeypatch):  # noqa: F811
     # The regex engine defuses many classic catastrophic patterns, so force the
-    # time limit deterministically, as tests/test_dictionary.py does: a tiny
+    # time limit deterministically, as tests/unit/test_dictionary.py does: a tiny
     # budget over a long input.
     import pii_app.detectors.dictionary as dictionary
 

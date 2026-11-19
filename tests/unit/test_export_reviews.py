@@ -75,7 +75,7 @@ def test_a_redact_on_an_unsure_upload_finding_is_a_real_value(env, tmp_path):  #
     with pytest.raises(ExportError, match="output_file_exists"):
         export_reviews(out, store=store, pipeline=Pipeline(), keyring=KEYRING,
                        settings=SETTINGS, storage=storage, limits=PreviewLimits(30, 512))
-    gold = Path(__file__).resolve().parents[1] / "data" / "gold" / "reviews.jsonl"
+    gold = Path(__file__).resolve().parents[2] / "data" / "gold" / "reviews.jsonl"
     with pytest.raises(ExportError, match="evaluation_directory"):
         export_reviews(gold, store=store, pipeline=Pipeline(), keyring=KEYRING, settings=SETTINGS)
     assert not gold.exists()

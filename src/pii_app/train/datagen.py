@@ -49,7 +49,7 @@ OFFENCES = ["2016 caution for trespass", "2020 conviction for burglary",
 ALIASES = ["Ghost", "Ace", "Tiny", "Blue"]
 
 # Directories that hold evaluation (gold) data: never written to, never trained on.
-GOLD_DIRECTORIES = (("data", "gold"), ("data", "benign"), ("tests", "golden"))  # gap T35b
+GOLD_DIRECTORIES = (("data", "gold"), ("data", "benign"), ("tests", "fixtures"))  # gap T35b, T35c
 
 
 class Doc:

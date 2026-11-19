@@ -9,7 +9,7 @@ from collections import defaultdict
 from functools import cache
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DOCS = {
     "PRD": ROOT / "docs/specs/prd-upload-scan-redaction.md",
     "gap": ROOT / "docs/plans/2026-11-11-requirements-gap-plan.md",

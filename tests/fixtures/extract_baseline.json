@@ -3209,7 +3209,7 @@
    ]
   }
  ],
- "tests/golden/extract/app.log": [
+ "tests/fixtures/extract/app.log": [
   {
    "segments": [
     {
@@ -3231,7 +3231,7 @@
    "warnings": []
   }
  ],
- "tests/golden/extract/config.yaml": [
+ "tests/fixtures/extract/config.yaml": [
   {
    "segments": [
     {
@@ -3275,7 +3275,7 @@
    ]
   }
  ],
- "tests/golden/extract/crm.json": [
+ "tests/fixtures/extract/crm.json": [
   {
    "segments": [
     {
@@ -3425,7 +3425,7 @@
    ]
   }
  ],
- "tests/golden/extract/events.jsonl": [
+ "tests/fixtures/extract/events.jsonl": [
   {
    "segments": [
     {
@@ -4115,7 +4115,7 @@
    ]
   }
  ],
- "tests/golden/extract/letter.docx": [
+ "tests/fixtures/extract/letter.docx": [
   {
    "segments": [
     {
@@ -4223,7 +4223,7 @@
    ]
   }
  ],
- "tests/golden/extract/long.txt": [
+ "tests/fixtures/extract/long.txt": [
   {
    "segments": [
     {
@@ -4269,7 +4269,7 @@
    ]
   }
  ],
- "tests/golden/extract/payroll.xlsx": [
+ "tests/fixtures/extract/payroll.xlsx": [
   {
    "segments": [
     {
@@ -4445,7 +4445,7 @@
    ]
   }
  ],
- "tests/golden/extract/people.xml": [
+ "tests/fixtures/extract/people.xml": [
   {
    "segments": [
     {
@@ -4563,7 +4563,7 @@
    ]
   }
  ],
- "tests/golden/extract/thread.eml": [
+ "tests/fixtures/extract/thread.eml": [
   {
    "segments": [
     {
@@ -4710,7 +4710,7 @@
    ]
   }
  ],
- "tests/golden/extract/two-page.pdf": [
+ "tests/fixtures/extract/two-page.pdf": [
   {
    "segments": [
     {

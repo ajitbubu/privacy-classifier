@@ -8,7 +8,7 @@ leave Vite (which holds PII_UI_API_KEY) running. Found by /review on 2026-11-14
 import subprocess
 from pathlib import Path
 
-SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "start-local"
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "start-local"
 
 
 def test_script_parses():

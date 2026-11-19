@@ -4,7 +4,7 @@ For every fixture under the old limits, extraction must keep producing
 identical documents: segment text, ids, methods, anchors, spans, structure,
 warnings and skipped parts. Text is pinned by length and SHA-256, so the
 golden file holds no text. Refresh deliberately, only when extraction is
-meant to change: PII_UPDATE_GOLDEN=1 pytest tests/test_streaming_extract.py
+meant to change: PII_UPDATE_GOLDEN=1 pytest tests/unit/test_streaming_extract.py
 """
 
 import hashlib
@@ -17,9 +17,9 @@ import pytest
 from pii_app.extract.core import extract_documents
 from pii_app.schema import ScanError
 
-HERE = Path(__file__).parent
-GOLDEN = HERE / "golden" / "extract_baseline.json"
-FIXTURES = sorted([*(HERE / "golden" / "extract").iterdir(),
+HERE = Path(__file__).resolve().parents[1]  # tests/ (gap T35c)
+GOLDEN = HERE / "fixtures" / "extract_baseline.json"
+FIXTURES = sorted([*(HERE / "fixtures" / "extract").iterdir(),
                    *(HERE.parent / "data" / "gold" / "rules" / "corpus").iterdir()])
 
 
@@ -52,7 +52,7 @@ def test_golden_covers_every_fixture_type():
 
 
 def test_long_text_fixture_is_chunked():
-    long_text = canonical(HERE / "golden" / "extract" / "long.txt")
+    long_text = canonical(HERE / "fixtures" / "extract" / "long.txt")
     assert len(long_text) > 1  # pins today's chunk boundaries and overlap
 
 
@@ -106,7 +106,7 @@ def test_streamed_chunks_equal_whole_text_chunks(seed):
 
 
 def test_small_files_take_the_unchanged_path():
-    for path in (HERE / "golden" / "extract").iterdir():
+    for path in (HERE / "fixtures" / "extract").iterdir():
         data = path.read_bytes()
         assert [d.model_dump() for d in extract_stream(io.BytesIO(data), path.name, len(data),
                                                        ocr=False)] == \

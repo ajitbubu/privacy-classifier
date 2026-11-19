@@ -1,6 +1,6 @@
 """GLiNER2 output shaping (gap T30): the parts of an address become one finding, a plain
 date label finds ordinary dates, and one finding is kept per span and entity. A fake model
-stands in; tests/test_model_integration.py checks the same on the real checkpoint."""
+stands in; tests/integration/test_model_integration.py checks the same on the real checkpoint."""
 
 import pytest
 

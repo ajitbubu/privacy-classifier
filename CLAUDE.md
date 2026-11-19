@@ -160,7 +160,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
   to measure false positives; config/: eval_gates.yaml and example label, training and verifier
   files; src/pii_app/eval/: the evaluation tools (python -m pii_app.eval.evaluate);
-  tests/golden/: extraction fixtures;
+  tests/fixtures/: extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
 - Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
@@ -171,11 +171,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   README.md, the citation rules; docs/plans/: the requirements-gap plan
   (scheduled scanning) and the upload/UI eng + design review; docs/designs/: design docs.
   Code cites them with a prefix: `PRD X3`, `gap T10` / `gap eng D7`, `ui eng D15` /
-  `ui design 3B`; tests/test_spec_traceability.py fails on an unknown or unprefixed ID
+  `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
 - Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg)
-- Tests (no model): pytest
+- Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
+  PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
 - Store schema: privacy-scan migrate
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
@@ -195,7 +196,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Integration tests (after provisioning the model):
-  PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/test_model_integration.py
+  PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
   (data/synthetic/ and artifacts/ are git-ignored)
 - Fine-tune (needs the `train` extra and a local model): privacy-scan train --config config/train.example.yaml

@@ -10,7 +10,7 @@ import pytest
 from pii_app.detectors.detect import _GLINER_ALL
 from pii_app.train import datagen
 
-DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
+DATA = Path(__file__).resolve().parents[2] / "data"  # gap T35b
 ADDRESS_PARTS = {"street_address", "city", "state_or_region", "postal_code"}
 # gap T34: the labels no corpus measured before.
 MORE_LABELS = {
@@ -121,7 +121,7 @@ def test_nothing_is_shared_with_the_evaluation_corpora():
 # gap T28a
 def test_training_data_is_never_written_under_an_evaluation_directory(tmp_path):
     for gold in (DATA / "gold" / "train.jsonl", DATA / "benign" / "x.jsonl",
-                 Path(__file__).parent / "golden" / "x.jsonl"):
+                 Path(__file__).resolve().parents[1] / "fixtures" / "x.jsonl"):
         assert datagen.in_gold_directory(gold)
         with pytest.raises(ValueError, match="evaluation directory"):
             datagen.write(gold, 3)

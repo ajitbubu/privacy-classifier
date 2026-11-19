@@ -6,7 +6,7 @@ provisioning the model (see README.md).
 
     PII_MODEL_PATH=/abs/path/models/gliner2-pii \
     PII_NER_PROVIDER=gliner2 \
-    pytest tests/test_model_integration.py
+    pytest tests/integration/test_model_integration.py
 
 The goal: validate the adapter's span contract against the exact checkpoint
 revision you pinned. If the checkpoint's output format differs from what the

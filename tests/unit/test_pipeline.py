@@ -291,7 +291,7 @@ def test_cli_scan_error_reports_code(monkeypatch, capsys, tmp_path):
 # (gap T2a, eng D3 / RG1). Each protects behavior the refactor could drop.
 # ---------------------------------------------------------------------------
 
-GOLDEN = Path(__file__).parent / "golden" / "scan_baseline.json"
+GOLDEN = Path(__file__).resolve().parents[1] / "fixtures" / "scan_baseline.json"
 
 # Synthetic inputs only. No dates: DOB-based findings depend on today's date.
 GOLDEN_INPUTS = {

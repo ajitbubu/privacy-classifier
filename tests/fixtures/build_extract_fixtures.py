@@ -1,6 +1,6 @@
-"""Build the extraction golden fixtures (ui eng D11) into tests/golden/extract/.
+"""Build the extraction golden fixtures (ui eng D11) into tests/fixtures/extract/.
 
-Run once: `python tests/golden/build_extract_fixtures.py`. The files are
+Run once: `python tests/fixtures/build_extract_fixtures.py`. The files are
 committed so the golden contract doesn't depend on the versions of the
 libraries that wrote them. Invented values only.
 """

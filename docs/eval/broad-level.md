@@ -69,4 +69,4 @@ near them, and synthetic data cannot say.
 - `RuleDetector(broad=True)` in `src/pii_app/detect.py`, and
   `Pipeline.with_broad_rules()`. Nothing else constructs them: the scan configuration's
   `mode` accepts only `strict` and `balanced`.
-- `tests/test_broad_level.py` pins the definition and that the API refuses `broad`.
+- `tests/unit/test_broad_level.py` pins the definition and that the API refuses `broad`.

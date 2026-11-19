@@ -34,7 +34,7 @@ The Overview screen hand-off spec that commits 19ebb73 and f7d4232 follow is not
 
 ## The check
 
-`tests/test_spec_traceability.py` runs with `pytest`, so CI enforces it on every push. It reads
+`tests/unit/test_spec_traceability.py` runs with `pytest`, so CI enforces it on every push. It reads
 `src/`, `tests/`, `web/src/`, `web/e2e/` and `deploy/` and fails when:
 
 - a citation names an ID its document does not contain;

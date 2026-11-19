@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src" / "pii_app"
 PACKAGES = ("extract", "detectors", "resolution", "policy", "audit", "transform", "api", "store",
             "jobs", "connectors", "train", "eval")
@@ -69,3 +69,20 @@ def test_the_example_configurations_load():
     assert labels_hash(labels) == labels_hash(DEFAULT_GLINER_LABELS)
     assert finetune.load_config(ROOT / "config/train.example.yaml").lora_r == 8
     assert verifier_training.load_config(ROOT / "config/verifier.example.yaml").reviews == []
+
+
+# gap T35c: tests in unit/ (in-process) and integration/ (a real model, PostgreSQL, a local
+# server or a spawned process), synthetic fixtures in fixtures/.
+def test_tests_are_split_by_what_they_reach():
+    tests = ROOT / "tests"
+    assert sorted(p.name for p in tests.iterdir() if p.name != "__pycache__") == [
+        "fixtures", "integration", "unit"]
+    unit = {p.name for p in (tests / "unit").glob("test_*.py")}
+    integration = {p.name for p in (tests / "integration").glob("test_*.py")}
+    assert not unit & integration
+    assert {"test_model_integration.py", "test_store.py", "test_sql_connector.py",
+            "test_transform.py", "test_scheduler.py", "test_watch.py"} <= integration
+    assert (tests / "fixtures" / "extract_baseline.json").is_file()
+    from pii_app.train.datagen import in_gold_directory
+
+    assert in_gold_directory(tests / "fixtures" / "x.jsonl")

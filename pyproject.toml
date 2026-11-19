@@ -91,6 +91,8 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# gap T35c: tests import shared fixtures from each other across the two folders.
+pythonpath = ["tests/unit", "tests/integration"]
 
 [tool.ruff]
 line-length = 100

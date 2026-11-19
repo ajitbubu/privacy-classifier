@@ -17,7 +17,7 @@ from pii_app.settings import Settings
 from pii_app.train import datagen
 from pii_app.train import verifier as training
 
-DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
+DATA = Path(__file__).resolve().parents[2] / "data"  # gap T35b
 
 
 # gap T28d

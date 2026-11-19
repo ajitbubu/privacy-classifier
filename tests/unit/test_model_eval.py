@@ -12,7 +12,7 @@ import pytest
 from pii_app.pipeline import Pipeline
 from pii_app.schema import Detection, Segment
 
-DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
+DATA = Path(__file__).resolve().parents[2] / "data"  # gap T35b
 
 
 def _load(name: str):

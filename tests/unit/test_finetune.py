@@ -1,6 +1,6 @@
 """LoRA fine-tuning (gap T28c): the configuration, the conversion of generated documents
 into the trainer's examples, the artifact, what is refused, and how a scan is pointed at an
-adapter. The trainer itself is replaced here; tests/test_model_integration.py runs it on the
+adapter. The trainer itself is replaced here; tests/integration/test_model_integration.py runs it on the
 real checkpoint."""
 
 import hashlib
@@ -12,7 +12,7 @@ import pytest
 from pii_app.schema import ScanError
 from pii_app.train import datagen, finetune
 
-DATA = Path(__file__).resolve().parents[1] / "data"  # gap T35b
+DATA = Path(__file__).resolve().parents[2] / "data"  # gap T35b
 
 
 def _config(tmp_path, **extra):
@@ -107,7 +107,7 @@ def test_evaluation_directories_are_refused(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(finetune, "_train", _fake_train(calls))
     for gold in (DATA / "gold" / "model" / "gold.json", DATA / "gold" / "model" / "corpus" / "intake00.txt",
-                 Path(__file__).parent / "golden" / "scan_baseline.json"):
+                 Path(__file__).resolve().parents[1] / "fixtures" / "scan_baseline.json"):
         with pytest.raises(ValueError, match="never reads a file under an evaluation directory"):
             finetune.finetune(_config(tmp_path, data=[str(gold)]))
     with pytest.raises(ValueError, match="never written under an evaluation directory"):

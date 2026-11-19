@@ -12,7 +12,7 @@ import yaml
 
 from pii_app.jobs.jobs import Job
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 DEPLOY = ROOT / "deploy"
 K8S = sorted((DEPLOY / "k8s").glob("*.yaml")) + sorted((DEPLOY / "k8s-check").glob("*.yaml"))
 
