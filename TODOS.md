@@ -185,9 +185,12 @@
   and s. 9 (children's data) and say the Act has no separate sensitive category. These read
   right but no lawyer has checked them, so `citation_verified` stays false and every mapping
   says Candidate. Needs: a reviewer's sign-off recorded with the policy version.
-- [ ] **`doc_created` retention clock (P3).** A rule with `clock: doc_created` is refused today:
-  extraction does not read document properties (PDF CreationDate, DOCX core properties).
-  Adding them means storing one more date per asset, from untrusted metadata.
+- [x] **`doc_created` retention clock (P3).** Done 2026-11-19: extract/properties.py reads a
+  PDF's /CreationDate and the dcterms:created core property of DOCX and XLSX (defusedxml; a
+  core part over 64 KB is not read); the date is kept with the asset (`created_ms`), so an
+  unchanged file is not read again, and a file read before this clock existed is read once for
+  it. Untrusted metadata: a missing or unreadable date, or one after the run's date, reports
+  clock_unavailable. Other file types and tables have no such clock.
 
 ## From plan T19 (2026-11-16)
 

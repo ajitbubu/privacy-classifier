@@ -11,6 +11,9 @@ A job names a rules file with `retention_rules_ref`:
       - name: leads-2y
         keep_days: 730
         clock: column:created_at    # a table's date column, on the rows read
+      - name: contracts-10y
+        keep_days: 3650
+        clock: doc_created          # the date a PDF, DOCX or XLSX file records as its creation
 
 Every run evaluates every rule against every asset with the run's date, including
 assets skipped as unchanged, so an asset crosses its limit without changing (gap O3).
@@ -22,15 +25,17 @@ A result is a candidate for review, never a deletion instruction:
   not_verified       a column clock on a partial read (a sampled table): no row
                      read is older, but the rows not read were not checked
   clock_unavailable  the asset has no such clock (a column the table lacks, a file
-                     clock on a table); reported, never treated as within
+                     clock on a table, a file that records no creation date, or one
+                     dated after the run); reported, never treated as within
 
 On a partial read, a rule's `entities` match the entities earlier reads found as
 well (jobs.py carries them in retention_entities), as the asset's tier does: a
 sample that misses a value does not show it is gone.
 
-`doc_created` (a document's own creation date) is refused: extraction does not
-read document properties yet. Column counts come from the rows read, so on a
-sampled table they are counts in the sample.
+`doc_created` is the creation date a file records (extract/properties.py): a PDF's
+/CreationDate, a DOCX or XLSX core property. Whoever wrote the file chose it, so it
+is untrusted: a date after the run's date is no clock. Column counts come from the
+rows read, so on a sampled table they are counts in the sample.
 """
 
 from datetime import UTC, date, datetime
@@ -63,9 +68,10 @@ class Rule(BaseModel):
     @field_validator("clock")
     @classmethod
     def _clock(cls, value: str) -> str:
-        if value == "mtime" or (value.startswith("column:") and len(value) > len("column:")):
+        if value in ("mtime", "doc_created") or (
+                value.startswith("column:") and len(value) > len("column:")):
             return value
-        raise ValueError("clock must be mtime or column:<name>")
+        raise ValueError("clock must be mtime, doc_created or column:<name>")
 
     @property
     def column(self) -> str | None:
@@ -141,8 +147,8 @@ def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int,
             continue
         result = {"rule": rule.name, "keep_days": rule.keep_days}
         if rule.column is None:
-            modified = metadata.get("modified_ms")
-            if modified is None:
+            modified = metadata.get("modified_ms" if rule.clock == "mtime" else "created_ms")
+            if modified is None or (rule.clock == "doc_created" and modified > now_ms):
                 results.append({**result, "status": "clock_unavailable"})
                 continue
             age_days = (now_ms - modified) // DAY_MS

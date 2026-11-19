@@ -135,8 +135,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   target connection with found values transformed (the CSV writer and re-scan); replaces
   only tables the same job wrote (target registry table), never into a schema the source
   reads; `transform.after_each_run` runs it after each completed scheduled run
-- policy/retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
-  column:<name>), evaluated for every asset on every run with the run's date; results are
+- policy/retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime,
+  doc_created (extract/properties.py: PDF, DOCX, XLSX) or column:<name>), evaluated for every asset on every run with the run's date; results are
   candidates for review, shown in the report; on a sampled table a rule keeps the entities
   earlier samples found (as the tier) and "no old row" is not_verified
 - jobs/diff.py: finding status across runs (current | unverified | not_detected |

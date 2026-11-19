@@ -651,7 +651,7 @@ Effort ratios assumed: scaffolding ~100x, features ~30x, tests ~50x, architectur
   - Surfaced by: R3 (D12), A13, F2; blocked by G0
   - Files: src/pii_app/connectors/{s3,sftp,sharepoint}.py
   - Verify: moto/fake servers; 403 per object; 429 Retry-After; etag skip
-- [x] **T12 (P1, human: ~3d / CC: ~1h)** — policy — Tiers + order, retention clocks, DPDP citation verification, run-date reclassification (done 2026-11-16 except two parts: tier order with NAME_BASED_CANDIDATE (T10); retention_policy.py with clocks `mtime` and `column:<name>`, re-evaluated every run including unchanged assets, `retention_exceeded` in the CSV and HTML report; child flag only from a labelled DOB was already in detect.py. NOT done: the `doc_created` clock (extraction reads no document properties; such a rule is refused) and DPDP citation verification, which needs legal review, so `citation_verified` stays false. Both are in TODOS.md)
+- [x] **T12 (P1, human: ~3d / CC: ~1h)** — policy — Tiers + order, retention clocks, DPDP citation verification, run-date reclassification (done 2026-11-16 except two parts: tier order with NAME_BASED_CANDIDATE (T10); retention_policy.py with clocks `mtime` and `column:<name>`, re-evaluated every run including unchanged assets, `retention_exceeded` in the CSV and HTML report; child flag only from a labelled DOB was already in detect.py. The `doc_created` clock was done later (2026-11-19, TODOS.md: PDF, DOCX and XLSX creation dates). NOT done: DPDP citation verification, which needs legal review, so `citation_verified` stays false. Both are in TODOS.md)
   - Surfaced by: W5, E1, A5, O3
   - Files: src/pii_app/policy.py
   - Verify: tier order; retention crosses with no file change; DOB without label -> no child flag
@@ -1374,8 +1374,9 @@ PLAN_REALITY: phase=eng rows=7/7 missing=none unverified=1 verdict=complete (the
 
 ### Wave 3, rest (T12, T14, T15) — complete 2026-11-16
 - T12 retention rules (retention_policy.py): clocks `mtime` and `column:<name>`, re-evaluated every
-  run, `retention_exceeded` in the reports. Not done: the `doc_created` clock and DPDP citation
-  verification (needs legal review; `citation_verified` stays false). Both are in TODOS.md.
+  run, `retention_exceeded` in the reports. The `doc_created` clock followed on 2026-11-19
+  (TODOS.md). Not done: DPDP citation verification (needs legal review; `citation_verified`
+  stays false; in TODOS.md).
 - T14 webhook sink and outbox: built in Wave 0 (E5/E2).
 - T15 inventory report as CSV and static HTML (2026-11-15), every store value escaped.
 

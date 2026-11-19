@@ -35,6 +35,8 @@ from ..connectors.base import AssetReadError, AssetRef, SourceError, mask_locato
 from ..connectors.fs import FsConnector
 from ..detectors.merge import MERGE_VERSION
 from ..extract.core import extract_documents
+from ..extract.properties import READERS as CREATED_READERS
+from ..extract.properties import created_ms
 from ..pipeline import Pipeline
 from ..policy.policy import POLICY_VERSION
 from ..resolution.resolve import RESOLUTION_VERSION
@@ -664,11 +666,33 @@ def asset_documents(connector, ref: AssetRef, settings: Settings, pipeline: Pipe
         return connector.scan(ref)
     if "copybook" in ref.metadata:  # fixed-width records (mainframe.py)
         return connector.layouts[ref.metadata["copybook"]].documents(connector.read(ref)), None, {}
-    return extract_documents(
-        connector.read(ref), ref.filename, ocr=settings.ocr,
+    data = connector.read(ref)
+    documents = extract_documents(
+        data, ref.filename, ocr=settings.ocr,
         force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
         ocr_engine=pipeline.ocr_engine,
-    ), None, {}
+    )
+    # The doc_created retention clock: the date the file records, kept with the asset.
+    return documents, None, {"created_ms": created_ms(data, ref.filename)} \
+        if _records_created(ref.filename) else {}
+
+
+def _records_created(filename: str) -> bool:
+    return Path(filename).suffix.lower() in CREATED_READERS
+
+
+def _created(previous, connector, ref: AssetRef, rules) -> dict:
+    """An unchanged file's creation date, as its last read recorded it. A file read before
+    the doc_created clock existed is read once more for it, when a rule uses that clock."""
+    if previous is not None and "created_ms" in previous.asset_metadata:
+        return {"created_ms": previous.asset_metadata["created_ms"]}
+    if not any(rule.clock == "doc_created" for rule in rules or []) or hasattr(connector, "scan") \
+            or "copybook" in ref.metadata or not _records_created(ref.filename):
+        return {}
+    try:
+        return {"created_ms": created_ms(connector.read(ref), ref.filename)}
+    except AssetReadError:
+        return {}  # clock_unavailable this run; the next run tries again
 
 
 def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
@@ -685,7 +709,8 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
 
     resample = getattr(connector, "resample", False)  # databases change in place (gap O1)
     if unchanged and not full_rescan and not holds_child_age and not resample:
-        metadata = _with_retention(ref.metadata, rules, _held_entities(store, previous), now_ms,
+        metadata = _with_retention({**ref.metadata, **_created(previous, connector, ref, rules)},
+                                   rules, _held_entities(store, previous), now_ms,
                                    complete_read(previous.coverage))
         store.record_asset(lease, AssetRecord(
             locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
@@ -698,7 +723,8 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         stored = []
         documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
         if scanned is not None:
-            coverage, metadata = scanned, {**ref.metadata, **extra}
+            coverage = scanned
+        metadata = {**ref.metadata, **extra}
         for document in documents:
             stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
     except (AssetReadError, ScanError) as exc:
