@@ -85,7 +85,8 @@ def ops_main(argv: list[str]) -> None:
     report = sub.add_parser("report", help="write the inventory report for a job's source")
     report.add_argument("--job", required=True)
     report.add_argument("--out", type=Path)
-    report.add_argument("--format", choices=("csv", "html"), default="csv")
+    # gap T48: jsonl, one finding per line (R-OUT-1); summary, counts as JSON (R-OUT-3)
+    report.add_argument("--format", choices=("csv", "html", "jsonl", "summary"), default="csv")
     runs = sub.add_parser("runs", help="list a job's recent runs, newest first")
     runs.add_argument("--job", required=True)
     runs.add_argument("--limit", type=int, default=20)
@@ -272,13 +273,19 @@ def ops_main(argv: list[str]) -> None:
                 return
 
             if args.command == "report":
-                from .jobs.report import write_csv, write_html
+                from .jobs.report import summary, write_csv, write_html, write_jsonl
 
                 source_id = store.ensure_source(job.name, job.source.kind)
 
                 def write(handle) -> int:
                     if args.format == "html":
                         return write_html(store, source_id, job.name, handle)
+                    if args.format == "jsonl":
+                        return write_jsonl(store, job.name, source_id, handle)
+                    if args.format == "summary":
+                        handle.write(json.dumps(summary(store, job.name, source_id), indent=1,
+                                                sort_keys=True) + "\n")
+                        return 1
                     return write_csv(store, source_id, handle)
 
                 if args.out:

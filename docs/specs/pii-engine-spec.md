@@ -23,7 +23,7 @@
 > | R-POL-2 to R-POL-4: more actions | T26, T43 | Built: hash, pseudonymize, generalize, tokenize with a vault; `fpe` as an interface that refuses (T43) |
 > | R-POL-6: redact to a target directory | T45 | Built: `privacy-scan redact --source --target`, by the policy file; no `--in-place` (the source is never written) |
 > | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run |
-> | R-OUT-1, R-OUT-3: findings JSONL and summary | T48 | Partly: CSV and HTML reports |
+> | R-OUT-1, R-OUT-3: findings JSONL and summary | T48 | Built for scheduled sources: `privacy-scan report --format jsonl` (locator, label, detectors, score, validation, status, action, keyed HMAC-SHA256 of the value) and `--format summary`; upload scans keep their CSV report (PRD R8); `redact` and `transform` print counts |
 > | R-API-1: CLI commands | T45, T47 | Built: `privacy-scan redact` and `privacy-scan eval` (the plan's `pii scan` is `privacy-scan run --job` and the upload API) |
 > | R-EVL-1: evaluation against gold data | T21, T47 | Built: `privacy-scan eval`, span-level exact and partial P/R/F1 per label and source type, gold JSONL (§6.3) with this product's data type ids; data/gold/spans/gold.jsonl from the corpora. The gates stay value-level (evaluate.py) |
 > | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records label names only (T51b) |

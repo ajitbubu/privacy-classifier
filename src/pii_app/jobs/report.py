@@ -72,6 +72,68 @@ def write_csv(store: Store, source_id: str, out: TextIO) -> int:
     return rows
 
 
+# --- findings JSONL and summary (gap T48; engine plan R-OUT-1, R-OUT-3) -------------------
+
+
+def _action(item) -> str:
+    """What was done about a finding. A scheduled scan reports and never changes a source:
+    "reported", or "suppressed" when a reviewer marked it a false positive. Transformed copies
+    and folder redaction print their own counts (sql_copy.py, folder.py)."""
+    return "suppressed" if item.suppressed_by else "reported"
+
+
+def finding_records(store: Store, source: str, source_id: str):
+    """One dict per finding of a source: the masked locator, data type, detectors, score
+    (uncalibrated, null when none was kept), validation, status, action and the value's keyed
+    hash (HMAC-SHA256 under the key ring's key_id, the store's fingerprint). Never a value."""
+    assets = {asset.id: asset for asset in store.assets_for_source(source_id)}
+    unlisted = store.unlisted_asset_ids(source_id)
+    for item in store.findings_for_source(source_id):
+        asset = assets[item.asset_id]
+        yield {
+            "source": source, "locator": asset.locator, "coverage": asset.coverage,
+            "structural_path": item.structural_path, "label": item.entity,
+            "internal_label": item.internal_label, "detectors": list(item.detectors),
+            "score": item.score, "validation": item.validation,
+            "status": finding_status(item, asset, unlisted), "action": _action(item),
+            "value_hash": {"algorithm": "hmac-sha256", "key_id": item.key_id,
+                           "digest": item.value_digest,
+                           "normalization_version": item.normalization_version},
+            "finding_id": item.id, "first_seen_run_id": item.first_seen_run_id,
+            "last_seen_run_id": item.last_seen_run_id,
+        }
+
+
+def write_jsonl(store: Store, source: str, source_id: str, out: TextIO) -> int:
+    """The findings report, one JSON object per line. Returns the number of lines."""
+    import json
+
+    count = 0
+    for record in finding_records(store, source, source_id):
+        out.write(json.dumps(record, sort_keys=True) + "\n")
+        count += 1
+    return count
+
+
+def summary(store: Store, source: str, source_id: str) -> dict:
+    """Counts by label, source, detector, action and status, with the assets' coverage.
+    Zero findings is never "no personal data": coverage says what was read."""
+    labels, detectors, actions, statuses = Counter(), Counter(), Counter(), Counter()
+    total = 0
+    for record in finding_records(store, source, source_id):
+        total += 1
+        labels[record["label"]] += 1
+        detectors.update(record["detectors"])
+        actions[record["action"]] += 1
+        statuses[record["status"]] += 1
+    assets = store.assets_for_source(source_id)
+    return {"findings": total, "by_source": {source: total}, "by_label": dict(sorted(labels.items())),
+            "by_detector": dict(sorted(detectors.items())), "by_action": dict(sorted(actions.items())),
+            "by_status": dict(sorted(statuses.items())), "assets": len(assets),
+            "assets_by_coverage": dict(sorted(Counter(
+                asset.coverage.split(":")[0] for asset in assets).items()))}
+
+
 SCAN_COLUMNS = [
     "section", "name", "coverage", "coverage_reason", "detected", "redacted",
     "not_redacted", "awaiting", "redaction", "redaction_reason",

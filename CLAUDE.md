@@ -155,7 +155,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   with a CEF body; UDP, TCP or TLS) or email (SMTP with STARTTLS/TLS); masked paths only
   to a destination with include_paths
 - jobs/report.py: inventory report (CSV or static HTML), always with coverage, finding
-  status and suppressions
+  status and suppressions; findings JSONL (keyed value hash, score, action) and a summary (gap T48)
   (also the upload scan's Download Report CSV, /v1/upload-scans/{id}/report)
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
@@ -194,7 +194,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
 - Worker: python -m pii_app.worker
 - Scheduled jobs: privacy-scan run --job job.yaml | privacy-scan serve --job a.yaml --job b.yaml
-- Inventory report: privacy-scan report --job job.yaml [--format html] [--out file]
+- Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
 - Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
 - Redacted copy of a folder: privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml]

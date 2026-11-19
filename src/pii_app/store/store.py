@@ -114,6 +114,8 @@ findings = sa.Table(
     sa.Column("validation", sa.String(100), nullable=False),
     sa.Column("first_seen_run_id", sa.String(36), nullable=False),
     sa.Column("last_seen_run_id", sa.String(36), nullable=False),
+    # gap T48: the highest score of the value's occurrences in the latest read (0016)
+    sa.Column("score", sa.Float, nullable=True),
     sa.UniqueConstraint(*IDENTITY_COLUMNS, name="uq_findings_identity"),
     sa.Index("ix_findings_asset", "asset_id"),
     sa.Index("ix_findings_digest", "value_digest", "entity"),
@@ -824,7 +826,7 @@ class Store:
             detectors = sorted(set(row.detectors) | {item.detector})
             conn.execute(findings.update().where(findings.c.id == row.id).values(
                 value_digest=fp.digest, key_id=fp.key_id, detectors=detectors,
-                internal_label=item.internal_label, last_seen_run_id=run_id,
+                internal_label=item.internal_label, last_seen_run_id=run_id, score=item.score,
             ))
             return row.id, None
         finding_id = str(uuid.uuid4())
@@ -833,7 +835,7 @@ class Store:
             entity=item.entity, normalization_version=fp.normalization_version,
             value_digest=fp.digest, key_id=fp.key_id, detectors=[item.detector],
             internal_label=item.internal_label, validation=item.validation,
-            first_seen_run_id=run_id, last_seen_run_id=run_id,
+            first_seen_run_id=run_id, last_seen_run_id=run_id, score=item.score,
         ))
         return finding_id, finding_id
 
@@ -845,11 +847,15 @@ class Store:
         (rare: after key rotation) takes the per-item path. Returns finding ids
         by _finding_key."""
         distinct: dict[tuple, tuple[StoredFinding, set[str]]] = {}
+        scores: dict[tuple, float | None] = {}  # gap T48: the highest of the occurrences
         for item in stored:
             if item.fingerprint is None:
                 raise StoreError("finding_without_fingerprint")
-            entry = distinct.setdefault(_finding_key(item), (item, set()))
+            key = _finding_key(item)
+            entry = distinct.setdefault(key, (item, set()))
             entry[1].add(item.detector)
+            if item.score is not None:
+                scores[key] = max(scores.get(key) or 0.0, item.score)
         existing: dict[tuple, tuple[str, list]] = {}
         digests = sorted({key[3] for key in distinct})
         for start in range(0, len(digests), 500):
@@ -871,12 +877,14 @@ class Store:
                 finding_id, old = existing[key]
                 updates.append(dict(b_id=finding_id, value_digest=fp.digest, key_id=fp.key_id,
                                     detectors=sorted(set(old) | detectors),
-                                    internal_label=item.internal_label, last_seen_run_id=run_id))
+                                    internal_label=item.internal_label, last_seen_run_id=run_id,
+                                    score=scores.get(key)))
                 ids[key] = finding_id
             elif fp.retired:
                 for detector in sorted(detectors):  # may rewrite a retired-key row
                     ids[key], _new = self._upsert_finding(
-                        conn, asset_id, item.model_copy(update={"detector": detector}), run_id)
+                        conn, asset_id, item.model_copy(update={"detector": detector,
+                                                               "score": scores.get(key)}), run_id)
             else:
                 ids[key] = str(uuid.uuid4())
                 inserts.append(dict(
@@ -884,14 +892,15 @@ class Store:
                     entity=item.entity, normalization_version=fp.normalization_version,
                     value_digest=fp.digest, key_id=fp.key_id, detectors=sorted(detectors),
                     internal_label=item.internal_label, validation=item.validation,
-                    first_seen_run_id=run_id, last_seen_run_id=run_id))
+                    first_seen_run_id=run_id, last_seen_run_id=run_id, score=scores.get(key)))
         if updates:
             conn.execute(findings.update().where(findings.c.id == sa.bindparam("b_id"))
                          .values(value_digest=sa.bindparam("value_digest"),
                                  key_id=sa.bindparam("key_id"),
                                  detectors=sa.bindparam("detectors"),
                                  internal_label=sa.bindparam("internal_label"),
-                                 last_seen_run_id=sa.bindparam("last_seen_run_id")), updates)
+                                 last_seen_run_id=sa.bindparam("last_seen_run_id"),
+                                 score=sa.bindparam("score")), updates)
         if inserts:
             conn.execute(findings.insert(), inserts)
         return ids
