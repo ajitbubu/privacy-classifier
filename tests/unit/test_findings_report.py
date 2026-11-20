@@ -101,7 +101,7 @@ def test_the_summary_counts(env):
     counts = summary(env["store"], "share", env["source_id"])
     assert counts == {"findings": 2, "by_source": {"share": 2},
                       "by_label": {"EMAIL": 1, "PERSON": 1},
-                      "by_detector": {"fake-model/1": 1, "rules/0.3.0": 1},
+                      "by_detector": {"fake-model/1": 1, "rules/0.4.0": 1},
                       "by_action": {"reported": 2}, "by_status": {"current": 2}, "assets": 2,
                       "assets_by_coverage": {"full": 2}}
 
@@ -121,3 +121,46 @@ def test_the_command(env, monkeypatch, capsys, tmp_path):
     cli.main()
     assert json.loads(capsys.readouterr().out) == {"rows": 1}
     assert json.loads(out.read_text())["by_label"] == {"EMAIL": 1, "PERSON": 1}
+
+
+def _rerun(env, text: str) -> None:
+    import os
+    import time as _time
+
+    from pii_app.audit.keys import load_keyring  # noqa: F401  (env holds the ring)
+
+    path = env["job_file"].parent / "share" / "a.txt"
+    path.write_text(text)
+    later = _time.time() + 60
+    os.utime(path, (later, later))  # changed: read again
+    job = Job.model_validate({"version": 1, "name": "share",
+                              "source": {"kind": "fs", "root": str(path.parent)}})
+    run_job(job, store=env["store"], keyring=env["keyring"],
+            settings=Settings(provider="none", ocr=False),
+            pipeline=Pipeline(model_detector=ScoringModel(), model_revision="t"),
+            config=RunnerConfig(60, 120, 300))
+
+
+# Regression (/review of PR #8): scheduled scans kept the LAST occurrence's score, not the
+# highest; a rescan writes the new read's highest score.
+def test_the_score_is_the_highest_whatever_the_order_and_a_rescan_updates_it(env):
+    _rerun(env, "Name: Asha Rao (0.93)\nName: Asha Rao (0.71)\n")  # highest first
+    assert {r["label"]: r for r in _records(env)}["PERSON"]["score"] == 0.93
+    _rerun(env, "Name: Asha Rao (0.62)\n")
+    assert {r["label"]: r for r in _records(env)}["PERSON"]["score"] == 0.62
+
+
+# Regression (/review of PR #8): the report file held keyed value digests with the default
+# permissions; it is owner-only, also when it replaces a file others could read.
+def test_the_report_file_is_owner_only(env, monkeypatch, capsys, tmp_path):
+    from pii_app import cli
+
+    out = tmp_path / "findings.jsonl"
+    out.write_text("old\n")
+    out.chmod(0o644)
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "report", "--job", str(env["job_file"]),
+                                      "--format", "jsonl", "--out", str(out)])
+    cli.main()
+    capsys.readouterr()
+    assert out.stat().st_mode & 0o777 == 0o600
+    assert len(out.read_text().splitlines()) == 2

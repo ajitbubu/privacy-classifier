@@ -36,6 +36,7 @@ Used by the command-line paths: transformed SQL copies (`transform: policy:`) an
 redaction (gap T45). Upload scans keep their Redaction Style page and saved policies.
 """
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -46,6 +47,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .catalog import DATA_TYPES, build_catalog, is_data_type
 from .policy import classify
 
+# A run's jurisdiction, as job files, policy rules and the commands take it (GDPR, DPDP_INDIA).
+JURISDICTION_PATTERN = r"^[A-Z][A-Z0-9_]{0,31}$"
 ACTIONS = ("redact", "mask", "hash", "pseudonymize", "tokenize", "generalize", "allow", "fpe")
 SOURCE_TYPES = ("file", "sql", "s3", "sftp", "sharepoint")
 _SOURCE_ALIASES = {"postgres": "sql"}
@@ -74,7 +77,7 @@ class Match(_Strict):
     category: str | None = None
     risk_tier: Literal["RESTRICTED", "CONFIDENTIAL"] | None = None
     source_type: str | None = None
-    jurisdiction: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,31}$")
+    jurisdiction: str | None = Field(default=None, pattern=JURISDICTION_PATTERN)
 
     @model_validator(mode="after")
     def _known(self) -> "Match":
@@ -148,7 +151,7 @@ def _action(action: str, params: dict[str, Any], where: str) -> Action:
         return Action(action, "asterisks", options)
     if action == "generalize" and params.get("granularity", "year") != "year":
         raise PolicyError("policy_param_not_supported", [f"{where}.params.granularity"])
-    return Action(action, {"generalize": "generalize"}.get(action, action), {})
+    return Action(action, action, {})  # hash, pseudonymize, tokenize, generalize: same name
 
 
 class Policy:
@@ -191,6 +194,15 @@ class Policy:
                     and (match.jurisdiction is None or match.jurisdiction == jurisdiction)):
                 found.add(action.action)
         return found
+
+
+def check_run(source_type: str, jurisdiction: str | None) -> None:
+    """A command's --source-type and --jurisdiction, refused as the policy file refuses
+    them: a typo would otherwise match no rule and look like the defaults."""
+    if _SOURCE_ALIASES.get(source_type, source_type) not in SOURCE_TYPES:
+        raise PolicyError("source_type_invalid")
+    if jurisdiction is not None and not re.fullmatch(JURISDICTION_PATTERN, jurisdiction):
+        raise PolicyError("jurisdiction_invalid")
 
 
 def load_policy(path: str | Path) -> Policy:

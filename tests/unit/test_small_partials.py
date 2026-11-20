@@ -107,3 +107,28 @@ def test_the_model_goes_to_the_device(tmp_path, monkeypatch, device, moves):
         AutoExtractor=SimpleNamespace(from_pretrained=lambda *a, **k: Model())))
     GLiNER2Detector(str(tmp_path), device=device)
     assert moved == moves
+
+
+# Regression (/review of PR #8): scores can differ on a GPU, so a model moved off the CPU
+# forces rescans; on the CPU the hash is the one runs had before the device setting existed.
+def test_the_device_is_part_of_the_scan_configuration():
+    from pii_app.jobs.jobs import scan_config_hash
+    from pii_app.pipeline import Pipeline
+    from pii_app.settings import Settings
+
+    class Model:
+        name = "fake-model/1"
+        device = "cpu"
+
+        def detect(self, segment):
+            return []
+
+    settings = Settings(provider="none", ocr=False)
+    model = Model()
+    on_cpu = scan_config_hash(Pipeline(model_detector=model, model_revision="t"), settings)
+    model.device = "cuda"
+    on_gpu = scan_config_hash(Pipeline(model_detector=model, model_revision="t"), settings)
+    del Model.device
+    model.__dict__.pop("device")
+    unset = scan_config_hash(Pipeline(model_detector=model, model_revision="t"), settings)
+    assert on_cpu == unset != on_gpu

@@ -141,6 +141,18 @@ export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 privacy-scan example.txt --no-ocr
+
+# Raw text on stdin (gap T51c)
+printf 'text to scan\n' | privacy-scan - --no-ocr
+
+# Redacted copies of a folder's files, never in place (gap T45; docs/runbooks/)
+privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml] [--jurisdiction GDPR]
+
+# A scheduled job's inventory report: csv (default), html, jsonl (findings) or summary (gap T48)
+privacy-scan report --job job.yaml --format jsonl --out findings.jsonl
+
+# Span-level scores against the gold file (gap T47)
+privacy-scan eval [--gold data/gold/spans/gold.jsonl] [--format markdown]
 ```
 
 ### API
@@ -209,7 +221,7 @@ role are shown switched off, with a line saying which role they need.
 | `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/detectors/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.50 / 0.50 for account and untrained labels, 0.55 / 0.35 for the rest; not calibrated) |
 | `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Integrity-checked by its own `PII_MODEL_ADAPTER_MANIFEST` (gap T52c), not `PII_MODEL_MANIFEST`; when `PII_MODEL_MANIFEST` is set, an adapter in use with no manifest is refused |
 | `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if neither it nor the manifest sets one). When `PII_MODEL_MANIFEST` records a revision (`privacy-scan model manifest --revision`), a mismatch fails startup (gap T52c); the model files themselves are not re-hashed for it. |
-| `PII_DEVICE` | `auto` (default: CUDA when a GPU is present, else CPU), `cpu`, or `cuda` (fails without a GPU) |
+| `PII_DEVICE` | `auto` (default: CUDA when a GPU is present, else CPU), `cpu`, or `cuda` (fails without a GPU). Upgrading: earlier versions ignored this variable, so any other value set before (`gpu`, `mps`) now stops startup, and a machine with a GPU now uses it; set `cpu` to keep the old behaviour |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
 | `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). OCR accuracy on Hindi is not measured. |

@@ -217,9 +217,10 @@ def ops_main(argv: list[str]) -> None:
 
         if args.command == "policy":
             from .policy.catalog import DATA_TYPES
-            from .policy.engine import PolicyError, load_policy
+            from .policy.engine import PolicyError, check_run, load_policy
 
             try:
+                check_run(args.source_type, args.jurisdiction)
                 checked = load_policy(args.policy)
             except PolicyError as exc:
                 parser.exit(2, f"Policy error: {exc.code} {' '.join(exc.fields)}\n")
@@ -306,7 +307,11 @@ def ops_main(argv: list[str]) -> None:
                     return write_csv(store, source_id, handle)
 
                 if args.out:
-                    with args.out.open("w", newline="", encoding="utf-8") as handle:
+                    # Owner-only: findings carry keyed value digests, the identifier
+                    # /v1/lookup matches on (gap T48; /review of PR #8).
+                    fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    os.fchmod(fd, 0o600)
+                    with os.fdopen(fd, "w", newline="", encoding="utf-8") as handle:
                         written = write(handle)
                     print(json.dumps({"rows": written}))
                 else:
@@ -499,13 +504,13 @@ def _export_reviews(args: argparse.Namespace, store_url: str,
 
 def _redact_folder(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """gap T45: counts only; exit 1 when a file was refused."""
-    import re
-
-    from .policy.engine import Policy, PolicyError, PolicyFile, load_policy
+    from .policy.engine import Policy, PolicyError, PolicyFile, check_run, load_policy
     from .transform.folder import FolderRedactionError, redact_folder
 
-    if args.jurisdiction and not re.fullmatch(r"[A-Z][A-Z0-9_]{0,31}", args.jurisdiction):
-        parser.exit(2, "Redact error: jurisdiction_invalid\n")
+    try:
+        check_run("file", args.jurisdiction)
+    except PolicyError as exc:
+        parser.exit(2, f"Redact error: {exc.code}\n")
     try:
         policy = load_policy(args.policy) if args.policy else Policy(PolicyFile(version=1))
     except PolicyError as exc:

@@ -69,12 +69,14 @@ Both are audited. "Delete Scan Files Now" deletes files, not tokens.
 
 1. Make a new key, readable by its owner only: `openssl rand -hex 32 > vault-new.key &&
    chmod 600 vault-new.key`.
-2. Stop the API and the worker: a process still holding the old key would make rows the new
-   key cannot read.
+2. Stop the API and the worker. The vault records which key is active (`vault_meta`), and the
+   rotation changes it in the same transaction, so a process still on the old key is refused
+   (`vault_key_mismatch`, HTTP 503 from detokenize) rather than making rows the new key cannot
+   read; stopping them first avoids those failures.
 3. Back up the vault database.
 4. `privacy-scan vault rotate-key --new-key-file vault-new.key --reason "<why>"`, with
    PII_VAULT_KEY_FILE still naming the current key. Every row is decrypted and encrypted again
-   under the new key in one transaction; tokens do not change, so every redacted copy still
+   under the new key in one transaction, a page of rows at a time; tokens do not change, so every redacted copy still
    resolves. It prints the row count and the new key id. It refuses, changing nothing, when
    the current key does not read a row (`vault_key_mismatch`), when the new key is the same
    (`vault_key_unchanged`), or when the new key file is readable by others.

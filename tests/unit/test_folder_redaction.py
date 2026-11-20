@@ -232,3 +232,103 @@ def test_the_command(share, tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as done:
         cli.main()
     assert done.value.code == 2 and "jurisdiction_invalid" in capsys.readouterr().err
+
+
+# Regression (/review of PR #8): on a case-insensitive filesystem a target named with other
+# case (SRC/out for src) passed the path check and was written inside the source.
+def test_a_target_inside_the_source_under_another_case_is_refused(share, tmp_path):
+    other = share.parent / share.name.upper()
+    if not other.exists():
+        pytest.skip("case-sensitive filesystem")
+    before = _tree(share)
+    with pytest.raises(FolderRedactionError, match="target_overlaps_source"):
+        redact_folder(share, other / "out", Pipeline(), SETTINGS, DEFAULT)
+    assert _tree(share) == before
+
+
+# Regression (/review of PR #8): an existing target others can write to could have a
+# subfolder swapped for a link while the copies are written.
+def test_an_existing_target_must_be_private(share, tmp_path):
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o777)
+    with pytest.raises(FolderRedactionError, match="target_not_private"):
+        redact_folder(share, shared, Pipeline(), SETTINGS, DEFAULT)
+
+
+def test_copies_are_never_written_through_a_link(tmp_path):
+    root, elsewhere = tmp_path / "out", tmp_path / "elsewhere"
+    root.mkdir()
+    elsewhere.mkdir()
+    os.symlink(elsewhere, root / "hr")
+    with pytest.raises(FolderRedactionError, match="target_path_not_a_folder"):
+        folder._write(root, "hr/people.csv", b"x")
+    assert list(elsewhere.iterdir()) == []
+
+
+# Regression (/review of PR #8): a writer that left a value and reported no position had
+# its copy written; a value the policy redacts, outside every mask, now refuses the copy.
+def test_a_value_left_where_no_mask_was_reported_is_refused(share, tmp_path, monkeypatch):
+    from pii_app.transform.redact import Redacted
+
+    monkeypatch.setitem(folder.WRITERS, ".txt", lambda data, spans: Redacted(data, len(spans),
+                                                                            placed=[]))
+    summary = redact_folder(share, tmp_path / "out", Pipeline(), SETTINGS, DEFAULT,
+                            include=["notes.txt"])
+    assert summary["files_refused"] == {"approved_value_left": 1}
+    assert not (tmp_path / "out" / "notes.txt").exists()
+    # A value the policy allows may stay.
+    allow = _policy(tmp_path, "version: 1\ndefault_action: allow\n")
+    assert redact_folder(share, tmp_path / "out2", Pipeline(), SETTINGS, allow,
+                         include=["notes.txt"])["files_written"] == 1
+
+
+def _email(*attachments: tuple[str, bytes]) -> bytes:
+    from email.message import EmailMessage
+
+    message = EmailMessage()
+    message["From"] = "sender@example.org"
+    message["Subject"] = "Files"
+    message.set_content("See the files.\n")
+    for name, payload in attachments:
+        message.add_attachment(payload, maintype="application", subtype="octet-stream",
+                               filename=name)
+    return message.as_bytes()
+
+
+# ui eng D15 (/review of PR #8): only an attachment the email writer leaves out may go
+# unscanned; one it would copy (it has a writer) makes the file not fully scanned.
+def test_which_unscanned_parts_a_writer_leaves_out():
+    from pii_app.transform.redact import unscanned_kept
+
+    data = _email(("notes.txt", b"hello\n"), ("archive.zip", b"PK"), ("scan.pdf", b"%PDF"))
+    assert not unscanned_kept(".eml", data, [])
+    assert not unscanned_kept(".eml", data, ["eml/attachment/2", "eml/attachment/3/pdf/page/1"])
+    assert unscanned_kept(".eml", data, ["eml/attachment/1"])
+    assert unscanned_kept(".eml", data, ["eml/body/1"])
+    assert unscanned_kept(".pdf", b"%PDF", ["pdf/page/2"])
+
+
+# Regression (/review of PR #8): folder redaction never looked at what extraction skipped,
+# so an attachment that failed extraction but has a writer was copied unscanned.
+def test_an_unscanned_attachment_the_writer_would_copy_is_refused(tmp_path, monkeypatch):
+    import pii_app.extract.core as core
+    from pii_app.schema import ScanError
+
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_OCR", "off")
+    real = core.extract
+
+    def failing(data, filename, **kwargs):
+        if filename == "attachment.txt":
+            raise ScanError("document_parse_failed")
+        return real(data, filename, **kwargs)
+
+    monkeypatch.setattr(core, "extract", failing)
+    source = tmp_path / "mail"
+    source.mkdir()
+    (source / "a.eml").write_bytes(_email(("notes.txt", b"asha.rao@example.org\n")))
+    (source / "b.eml").write_bytes(_email(("archive.zip", b"PK")))  # dropped: still redacted
+    summary = redact_folder(source, tmp_path / "out", Pipeline(), SETTINGS, DEFAULT)
+    assert summary["files_refused"] == {"file_not_fully_scanned": 1}
+    assert set(_tree(tmp_path / "out")) == {"b.eml"}

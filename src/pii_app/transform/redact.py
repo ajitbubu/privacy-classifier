@@ -1535,6 +1535,38 @@ def _eml_attachment_ext(filename: str) -> str:
     return filename[dot:].lower() if dot > 0 else ""
 
 
+def _eml_attachment_writer(filename: str, payload: bytes) -> Any:
+    """The writer the email writer runs on an attachment, or None: then it is dropped."""
+    ext = _eml_attachment_ext(filename)
+    return WRITERS.get(ext) if ext not in BOXED and ext != ".eml" and payload else None
+
+
+def unscanned_kept(extension: str, data: bytes, loci: Iterable[str]) -> bool:
+    """A part extraction did not scan that the writer would keep (ui eng D15). Only an email
+    drops such parts, and only attachments it has no writer for: an attachment whose
+    extraction failed but that has a writer would be copied unscanned (/review of PR #8)."""
+    loci = list(loci)
+    if not loci:
+        return False
+    if extension != ".eml":
+        return True
+    from ..extract.structured import StructureError, eml_message, eml_walk
+
+    try:
+        entries = list(eml_walk(eml_message(data)))
+    except StructureError:
+        return True
+    kept = {index for index, (_part, (name, payload)) in enumerate(
+        ((part, value) for kind, part, value in entries if kind == "attachment"), start=1)
+        if _eml_attachment_writer(name, payload) is not None}
+    for locus in loci:
+        parts = locus.split("/")
+        if parts[:2] != ["eml", "attachment"] or len(parts) < 3 or not parts[2].isdigit() \
+                or int(parts[2]) in kept:
+            return True
+    return False
+
+
 def eml_removals(message: Any) -> list[str]:
     from ..extract.structured import EML_HEADERS, eml_walk
 
@@ -1690,7 +1722,7 @@ def redact_eml(data: bytes, spans: Iterable[Span]) -> Redacted:
     kept = 0
     for index, (part, (filename, payload)) in enumerate(attachments, start=1):
         ext = _eml_attachment_ext(filename)
-        writer = WRITERS.get(ext) if ext not in BOXED and ext != ".eml" and payload else None
+        writer = _eml_attachment_writer(filename, payload)
         items = attachment_spans.pop(index, [])
         if writer is None:
             continue  # dropped and listed (eml_removals)

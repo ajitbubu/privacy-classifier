@@ -494,3 +494,55 @@ def test_a_large_file_cut_short_still_fails(monkeypatch, record_format, data, co
     with pytest.raises(ScanError) as error:
         list(layout.stream(handle))
     assert error.value.code == code and handle.closed
+
+
+# Regression (/review of PR #8): "²" passed str.isdigit() and then int() raised a ValueError
+# no caller catches, so one crafted counter crashed the whole run instead of one file.
+def test_a_superscript_counter_fails_the_file_not_the_run():
+    import io
+
+    import pii_app.extract.mainframe as mf
+    from pii_app.schema import ScanError
+
+    layout = mf.Layout(parse_copybook(
+        "01  R.\n    05  CNT PIC 9.\n    05  T OCCURS 0 TO 3 TIMES DEPENDING ON CNT PIC X(2).\n"),
+        encoding="latin-1", record_format="rdw")
+    with pytest.raises(ScanError) as error:
+        list(layout.stream(io.BytesIO(rdw(b"\xb2" + b"ab" * 2))))
+    assert error.value.code == "copybook_fields_undecodable"
+
+
+# Regression (/review of PR #8): a streamed record file kept every finding in memory for its
+# one transaction, with no bound per file; past the cap the file fails, never truncated.
+def test_a_record_file_over_the_finding_cap_fails(env, monkeypatch):
+    import pii_app.jobs.jobs as jobs_mod
+
+    monkeypatch.setattr(jobs_mod, "MAX_FINDINGS_PER_RECORD_FILE", 2)
+    (env["root"] / "CUSTMAST.dat").write_bytes(
+        record(1, "asha@example.com", 1) + record(2, "ravi@example.com", 2)
+        + record(3, "meera@example.com", 3))
+    run(env)
+    source_id = env["store"].ensure_source("mf", "fs")
+    assert env["store"].assets_for_source(source_id)[0].coverage == "failed:asset_finding_limit"
+
+
+# Regression (/review of PR #8): a file that grew after its size was checked was read to its
+# new end, past the limit; now nothing past the size measured at the start is read.
+@pytest.mark.parametrize("max_bytes", [10**6, 10])
+def test_a_file_that_grows_while_read_is_read_to_its_measured_size(monkeypatch, max_bytes):
+    import io
+
+    import pii_app.extract.core as extract_mod
+    import pii_app.extract.mainframe as mf
+
+    class Growing(io.BytesIO):
+        def tell(self):  # the size seen at the check: two records; three are there now
+            return min(super().tell(), RECORD_LENGTH * 2)
+
+    monkeypatch.setattr(extract_mod, "MAX_BYTES", max_bytes)
+    layout = mf.Layout(parse_copybook(COPYBOOK))
+    data = record(1, "a@example.com", 1) + record(2, "b@example.com", 2) \
+        + record(3, "c@example.com", 3)
+    paths = {segment.anchor.path.split("/")[2] for document in layout.stream(Growing(data))
+             for segment in document.segments}
+    assert paths == {"1", "2"}

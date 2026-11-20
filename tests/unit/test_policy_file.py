@@ -130,3 +130,18 @@ def test_the_check_command(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit) as done:
         cli.main()
     assert done.value.code == 2 and "policy_invalid rules.0.action" in capsys.readouterr().err
+
+
+# Regression (/review of PR #8): a mistyped --source-type or --jurisdiction matched no rule
+# and showed the defaults as if they applied.
+def test_the_check_command_refuses_an_unknown_source_type_or_jurisdiction(monkeypatch, capsys):
+    from pii_app import cli
+
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    for flag, value, code in (("--source-type", "sqll", "source_type_invalid"),
+                              ("--jurisdiction", "gdpr", "jurisdiction_invalid")):
+        monkeypatch.setattr(sys, "argv", ["privacy-scan", "policy", "check", "--policy",
+                                          str(EXAMPLE), flag, value])
+        with pytest.raises(SystemExit) as done:
+            cli.main()
+        assert done.value.code == 2 and code in capsys.readouterr().err

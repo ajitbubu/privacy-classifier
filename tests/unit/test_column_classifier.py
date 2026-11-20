@@ -146,3 +146,40 @@ def test_a_sql_job_labels_its_columns(tmp_path):
         assert codes.count(BY_COLUMN) == 5 and codes.count("model_candidate") == 5
     finally:
         store.close()
+
+
+# Regression (/review of PR #8): a finding stored in the review band kept that validation
+# after a rescan, so the column prior never reached findings already stored.
+def test_a_rescan_refreshes_a_stored_findings_validation(tmp_path):
+    db = tmp_path / "source.db"
+    engine = sa.create_engine(f"sqlite:///{db}")
+    with engine.begin() as conn:
+        conn.execute(sa.text("CREATE TABLE people (id INTEGER PRIMARY KEY, name TEXT)"))
+        for i, name in enumerate(NAMES):
+            conn.execute(sa.text("INSERT INTO people VALUES (:i, :n)"), {"i": i, "n": name})
+    engine.dispose()
+    secret = tmp_path / "db.url"
+    secret.write_text(f"sqlite:///{db}")
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        job = Job.model_validate({"version": 1, "name": "crm",
+                                  "source": {"kind": "sql", "url_secret": str(secret)}})
+
+        def run(review: set[str]) -> list[str]:
+            run_job(job, store=store, keyring=load_keyring(str(ring)),
+                    pipeline=Pipeline(model_detector=FakeModel(review), model_revision="t"),
+                    settings=Settings(provider="none", ocr=False),
+                    config=RunnerConfig(60, 120, 300))
+            source_id = store.ensure_source("crm", "sql")
+            return [f.validation for f in store.findings_for_source(source_id)
+                    if f.structural_path == "sql/name"]
+
+        assert run(set(NAMES)).count(REVIEW) == 10  # nothing settled: no label, all review
+        codes = run(set(NAMES[3:]))  # three settled now: the column is labelled
+        assert codes.count(BY_COLUMN) == 7 and codes.count("model_candidate") == 3
+    finally:
+        store.close()

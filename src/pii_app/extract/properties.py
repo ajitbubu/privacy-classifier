@@ -41,7 +41,7 @@ def pdf_date_ms(value: str) -> int | None:
 
 def iso_date_ms(value: str) -> int | None:
     try:
-        moment = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        moment = datetime.fromisoformat(value.strip())  # takes a trailing Z (Python 3.11+)
     except ValueError:
         return None
     moment = moment if moment.tzinfo else moment.replace(tzinfo=UTC)

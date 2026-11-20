@@ -316,7 +316,9 @@ _ASCII_OVERPUNCH = {**{c: (str(i), 1) for i, c in enumerate("{ABCDEFGHI")},
 def _number(text_digits: str, sign: int, decimals: int, trim: bool = False) -> str:
     """Digits as text. Unsigned whole numbers keep their leading zeros (often
     identifiers); signed or decimal amounts (trim) lose them."""
-    if not text_digits.isdigit():
+    # ASCII digits only: str.isdigit() also takes superscripts (Latin-1 "²"), which int()
+    # refuses with a ValueError no caller expects (/review of PR #8).
+    if not (text_digits.isascii() and text_digits.isdigit()):
         raise _Undecodable()
     if trim:
         text_digits = text_digits.lstrip("0") or "0"
@@ -360,6 +362,8 @@ class Layout:
     encoding: str = "cp037"
     fingerprint: str = ""  # copybook text, encoding and format: a change forces a rescan
     record_format: str = "fixed"
+    # A REDEFINES item's length, by item: computed once, not once per record.
+    _lengths: dict[int, int] = field(default_factory=dict, repr=False, compare=False)
 
     @property
     def record_length(self) -> int:
@@ -383,7 +387,9 @@ class Layout:
                     decoded = True
             if not decoded:
                 counts["undecodable"] += 1
-            return offset + record_length(item)
+            if id(item) not in self._lengths:
+                self._lengths[id(item)] = record_length(item)
+            return offset + self._lengths[id(item)]
         occurs = item.occurs
         if item.depending_on:
             counted = counters.get(item.depending_on)
@@ -452,10 +458,13 @@ class Layout:
             handle.seek(0)
             if size > STREAM_MAX_BYTES:
                 raise ScanError("file_size_limit")
+            # Never past the size measured here, though the file grows while it is read
+            # (/review of PR #8): the limit holds for what is read, not only for what was seen.
             if size <= MAX_BYTES:
-                yield from self.documents(handle.read())
+                yield from self.documents(handle.read(size))
                 return
-            yield from _batched(self._specs(self._iter_records(handle)), "cobol", [])
+            yield from _batched(self._specs(self._iter_records(_Limited(handle, size))),
+                                "cobol", [])
 
     def _specs(self, records: Iterable[bytes]) -> Iterator[dict[str, Any]]:
         from ..schema import ScanError
@@ -482,10 +491,10 @@ class Layout:
     def _records(self, data: bytes) -> list[bytes]:
         return list(self._iter_records(io.BytesIO(data)))
 
-    def _iter_records(self, handle: BinaryIO) -> Iterator[bytes]:
+    def _iter_records(self, handle: Any) -> Iterator[bytes]:
         from ..schema import ScanError
 
-        size, any_record = self.record_length, False
+        size, any_record, variable = self.record_length, False, self.variable  # once per file
         if self.record_format == "fixed":
             while chunk := handle.read(size):
                 if len(chunk) != size:
@@ -498,7 +507,7 @@ class Layout:
                 pieces = (record for block in pieces for record in _described(block))
             for record in pieces:
                 # A variable layout (OCCURS DEPENDING ON) is checked against its counter.
-                if len(record) > size if self.variable else len(record) != size:
+                if len(record) > size if variable else len(record) != size:
                     raise ScanError("record_length_mismatch")
                 any_record = True
                 yield record
@@ -506,7 +515,19 @@ class Layout:
             raise ScanError("record_length_mismatch")  # an empty file is not a scanned file
 
 
-def _read_described(handle: BinaryIO) -> Iterator[bytes]:
+class _Limited:
+    """A read-only view of a file that ends after `limit` bytes."""
+
+    def __init__(self, handle: BinaryIO, limit: int):
+        self.handle, self.left = handle, limit
+
+    def read(self, size: int) -> bytes:
+        data = self.handle.read(max(0, min(size, self.left)))
+        self.left -= len(data)
+        return data
+
+
+def _read_described(handle: Any) -> Iterator[bytes]:
     """The pieces of a file read from `handle`, each prefixed by a descriptor word."""
     from ..schema import ScanError
 

@@ -41,7 +41,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-hin
       - run: python -m pip install -e ".[dev,postgres,watch,s3,sftp,columnar,msg]"
       - run: ruff check .
-      - run: mypy  # gap T50: --strict, with the modules not yet converted listed in pyproject
+      - run: mypy  # gap T50, T50b: --strict over all of src/, no exemptions
       - run: pytest -q --cov --cov-report=term  # gap T50: fails under 85% ([tool.coverage])
 
   helm:

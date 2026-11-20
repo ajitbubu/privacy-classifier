@@ -39,6 +39,7 @@ from ..extract.core import extract_documents
 from ..extract.properties import READERS as CREATED_READERS
 from ..extract.properties import created_ms
 from ..pipeline import Pipeline
+from ..policy.engine import JURISDICTION_PATTERN
 from ..policy.policy import POLICY_VERSION
 from ..resolution.resolve import RESOLUTION_VERSION
 from ..schema import ScanError
@@ -223,7 +224,7 @@ class TransformConfig(_Strict):
     after_each_run: bool = False
     # gap T44: a policy file decides each finding's action instead of style/styles.
     policy: str | None = None
-    jurisdiction: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,31}$")
+    jurisdiction: str | None = Field(default=None, pattern=JURISDICTION_PATTERN)
 
     @model_validator(mode="after")
     def _policy_or_styles(self) -> Self:
@@ -374,6 +375,11 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
     return connector
 
 
+# Findings of one streamed mainframe record file held for its transaction (about 13 KB each;
+# /review of PR #8). Before streaming, such a file was refused over 10 MB.
+MAX_FINDINGS_PER_RECORD_FILE = 50_000
+
+
 def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     """Anything that changes detection output. A change forces rescans."""
     config: dict[str, Any] = {
@@ -396,6 +402,11 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
         config["resolution_version"] = RESOLUTION_VERSION  # gap T25
         if pipeline.verifier is not None:
             config["verifier"] = pipeline.verifier.name
+        # gap T51e: scores can differ on a GPU. Added only off the CPU, so the hashes of
+        # runs before the device setting existed (all on the CPU) stay valid.
+        devices = {getattr(d, "device", "cpu") for d in pipeline.detectors} - {"cpu"}
+        if devices:
+            config["device"] = sorted(devices)
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
@@ -739,8 +750,13 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
             stored, labels = pipeline.scan_table(documents, keyring.fingerprint, profile)
             metadata["column_labels"] = labels
         else:
+            # A streamed record file (up to STREAM_MAX_BYTES) keeps every finding in memory
+            # until the asset's one transaction: past the cap it fails, never truncated.
+            cap = MAX_FINDINGS_PER_RECORD_FILE if "copybook" in ref.metadata else None
             for document in documents:
                 stored.extend(pipeline.scan_document_split(document, keyring.fingerprint))
+                if cap is not None and len(stored) > cap:
+                    raise ScanError("asset_finding_limit")
     except (AssetReadError, ScanError) as exc:
         code = safe_code(exc.code)
         store.record_asset(lease, AssetRecord(

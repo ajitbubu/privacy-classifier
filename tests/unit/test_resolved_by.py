@@ -23,3 +23,11 @@ def test_resolved_by_from_the_validation_code(validation, expected):
     assert detection.resolved_by == expected
     assert detection.model_dump()["resolved_by"] == expected
     assert Detection(**detection.model_dump()).validation == validation  # read back unchanged
+
+
+# Regression (/review of PR #8): resolved_by added a key to every finding of the public
+# result, so the result's schema version says so.
+def test_the_result_schema_version_names_the_added_field():
+    from pii_app.schema import ScanResult
+
+    assert ScanResult.model_fields["schema_version"].default == "1.1"

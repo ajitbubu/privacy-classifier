@@ -44,7 +44,7 @@ from sqlalchemy import event
 
 from ..audit.keys import IDENTITY_COLUMNS
 from ..extract.core import UPLOAD_MAX_BYTES
-from ..resolution.resolve import REVIEW
+from ..resolution.resolve import REVIEW, _settled
 from ..schema import Fingerprint, StoredFinding
 
 # gap T33: provenance of a finding kept by default because it needs review.
@@ -774,13 +774,12 @@ class Store:
             self._fence(conn, lease)
             asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
 
-            new_ids: list[str] = []
-            new_keys: set[tuple[str, str, str]] = set()
-            for item in stored or []:
-                _finding_id, new_id = self._upsert_finding(conn, asset_id, item, now_run)
-                if new_id:
-                    new_ids.append(new_id)
-                    new_keys.add((item.structural_path, item.entity, _fingerprint(item).digest))
+            # The batched path, as uploads use it: one row per value with the highest score
+            # of its occurrences (gap T48), and validation refreshed on every read.
+            inserted: set[tuple[Any, ...]] = set()
+            ids = self._upsert_findings(conn, asset_id, list(stored or []), now_run, inserted)
+            new_ids = [ids[key] for key in sorted(inserted)]
+            new_keys = {(path, entity, digest) for path, entity, _version, digest in inserted}
 
             for kind, payload in events or []:
                 self._enqueue(conn, now_run, kind, payload)
@@ -839,8 +838,9 @@ class Store:
             conn.execute(findings.update().where(findings.c.id == row.id).values(
                 value_digest=fp.digest, key_id=fp.key_id, detectors=detectors,
                 internal_label=item.internal_label, last_seen_run_id=run_id, score=item.score,
+                validation=item.validation,
             ))
-            return row.id, None
+            return str(row.id), None
         finding_id = str(uuid.uuid4())
         conn.execute(findings.insert().values(
             id=finding_id, asset_id=asset_id, structural_path=item.structural_path,
@@ -852,14 +852,19 @@ class Store:
         return finding_id, finding_id
 
     def _upsert_findings(self, conn: sa.Connection, asset_id: str, stored: list[StoredFinding],
-                         run_id: str) -> dict[tuple[Any, ...], str]:
+                         run_id: str,
+                         inserted: set[tuple[Any, ...]] | None = None) -> dict[tuple[Any, ...], str]:
         """_upsert_finding for a whole batch: one row per distinct value (detectors
         merged), existing rows read with one IN query per 500 digests, then one
         bulk UPDATE and one bulk INSERT. A value only stored under a retired key
         (rare: after key rotation) takes the per-item path. Returns finding ids
-        by _finding_key."""
+        by _finding_key; `inserted` collects the keys of rows created here.
+        A row's validation is refreshed on every read: a settled outcome of any
+        occurrence wins over "needs review", so a rule change (RESOLUTION_VERSION)
+        reaches findings already stored."""
         distinct: dict[tuple[Any, ...], tuple[StoredFinding, set[str]]] = {}
         scores: dict[tuple[Any, ...], float | None] = {}  # gap T48: the highest of the occurrences
+        validations: dict[tuple[Any, ...], str] = {}
         for item in stored:
             if item.fingerprint is None:
                 raise StoreError("finding_without_fingerprint")
@@ -868,6 +873,9 @@ class Store:
             entry[1].add(item.detector)
             if item.score is not None:
                 scores[key] = max(scores.get(key) or 0.0, item.score)
+            if key not in validations or (_settled(item.validation)
+                                          and not _settled(validations[key])):
+                validations[key] = item.validation
         existing: dict[tuple[Any, ...], tuple[str, list[str]]] = {}
         digests = sorted({key[3] for key in distinct})
         for start in range(0, len(digests), 500):
@@ -890,21 +898,26 @@ class Store:
                 updates.append(dict(b_id=finding_id, value_digest=fp.digest, key_id=fp.key_id,
                                     detectors=sorted(set(old) | detectors),
                                     internal_label=item.internal_label, last_seen_run_id=run_id,
-                                    score=scores.get(key)))
+                                    score=scores.get(key), validation=validations[key]))
                 ids[key] = finding_id
             elif fp.retired:
                 for detector in sorted(detectors):  # may rewrite a retired-key row
-                    ids[key], _new = self._upsert_finding(
-                        conn, asset_id, item.model_copy(update={"detector": detector,
-                                                               "score": scores.get(key)}), run_id)
+                    ids[key], new = self._upsert_finding(
+                        conn, asset_id, item.model_copy(update={
+                            "detector": detector, "score": scores.get(key),
+                            "validation": validations[key]}), run_id)
+                    if new and inserted is not None:
+                        inserted.add(key)
             else:
                 ids[key] = str(uuid.uuid4())
                 inserts.append(dict(
                     id=ids[key], asset_id=asset_id, structural_path=item.structural_path,
                     entity=item.entity, normalization_version=fp.normalization_version,
                     value_digest=fp.digest, key_id=fp.key_id, detectors=sorted(detectors),
-                    internal_label=item.internal_label, validation=item.validation,
+                    internal_label=item.internal_label, validation=validations[key],
                     first_seen_run_id=run_id, last_seen_run_id=run_id, score=scores.get(key)))
+                if inserted is not None:
+                    inserted.add(key)
         if updates:
             conn.execute(findings.update().where(findings.c.id == sa.bindparam("b_id"))
                          .values(value_digest=sa.bindparam("value_digest"),
@@ -912,7 +925,8 @@ class Store:
                                  detectors=sa.bindparam("detectors"),
                                  internal_label=sa.bindparam("internal_label"),
                                  last_seen_run_id=sa.bindparam("last_seen_run_id"),
-                                 score=sa.bindparam("score")), updates)
+                                 score=sa.bindparam("score"),
+                                 validation=sa.bindparam("validation")), updates)
         if inserts:
             conn.execute(findings.insert(), inserts)
         return ids

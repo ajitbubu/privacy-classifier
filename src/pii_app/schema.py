@@ -123,7 +123,7 @@ class StoredFinding(Finding):
 
 
 class ScanResult(BaseModel):
-    schema_version: str = "1.0"
+    schema_version: str = "1.1"  # 1.1: findings carry resolved_by (gap T51a); additive
     scan_id: str
     status: Literal["needs_review"] = "needs_review"
     policy_version: str

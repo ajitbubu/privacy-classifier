@@ -311,6 +311,30 @@ def test_partly_scanned_email_is_redacted_when_only_attachments_were_skipped(env
     assert "alex.morgan" not in body and "scan.pdf" not in body
 
 
+# Regression (/review of PR #8): an attachment that was not scanned but that the email
+# writer would copy (it has a writer) left the file redactable, with that part unread.
+def test_an_unscanned_attachment_the_writer_would_copy_keeps_the_email_unredacted(env):  # noqa: F811
+    from email.message import EmailMessage
+
+    message = EmailMessage()
+    message["From"] = "alex.morgan@example.com"
+    message.set_content("See the notes.\n")
+    message.add_attachment(b"notes\n", maintype="text", subtype="plain", filename="notes.txt")
+    store, storage = env
+    scan_id = scanned(store, storage, [message.as_bytes()], extension=".eml")
+    [file] = store.list_scan_files(scan_id)
+    with store.engine.begin() as conn:  # as if the attachment had failed to extract
+        conn.execute(store_mod.scan_files.update().where(store_mod.scan_files.c.id == file["id"])
+                     .values(coverage="partial", coverage_reasons=[
+                         {"code": "attachment_failed", "locus": "eml/attachment/1",
+                          "detail": "document_parse_failed"}]))
+    svc = service(store, storage)
+    approve(svc, store, scan_id)
+    svc.run_once()
+    [result] = svc.outputs(scan_id)["files"]
+    assert (result["status"], result["reason_code"]) == ("not_redacted", "file_not_fully_scanned")
+
+
 def test_partly_scanned_files_of_other_kinds_stay_unredacted(env):  # noqa: F811
     from pii_app.transform.redaction_service import strips_unscanned
 
@@ -679,3 +703,44 @@ def test_approved_values_leave_out_values_also_kept():
              {"entity": "EMAIL", "decision": "keep", "key_id": "k1", "value_digest": "b"},
              {"entity": "PHONE", "decision": "redact"}]  # no digest: nothing to compare
     assert approved_values(items) == {("EMAIL", "k1", "a")}
+
+
+class _Captured(Exception):
+    pass
+
+
+# gap T52a (/review of PR #8): the API and the worker give the redaction step the HMAC key
+# ring, without which approved_value_left cannot tell an approved value in a copy.
+def test_the_api_and_the_worker_give_redaction_the_key_ring(tmp_path, monkeypatch):
+    import json
+    import secrets
+
+    import pii_app.api.routes as routes
+    import pii_app.worker as worker_mod
+    from pii_app.settings import Settings
+
+    seen = []
+
+    def capture(*args, **kwargs):
+        seen.append(kwargs.get("keyring"))
+        raise _Captured
+
+    ring_file = tmp_path / "ring.json"
+    ring_file.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    keyring = worker_mod.load_keyring(str(ring_file))
+    for module in (routes, worker_mod):
+        monkeypatch.setattr(module, "RedactionService", capture)
+        monkeypatch.setattr(module, "load_key", lambda path: b"\0" * 32)
+        monkeypatch.setattr(module, "EncryptedStorage", lambda *a, **k: object())
+    settings = Settings(provider="none", ocr=False, data_dir=str(tmp_path))
+    with pytest.raises(_Captured):
+        routes._build_uploads(settings, Pipeline(), object(), keyring)
+    monkeypatch.setenv("PII_HMAC_KEYRING", str(ring_file))
+    monkeypatch.setenv("PII_STORE_URL", f"sqlite:///{tmp_path / 'store.db'}")
+    monkeypatch.setattr(worker_mod, "load_settings", lambda: settings)
+    monkeypatch.setattr(worker_mod, "Store", lambda url: object())
+    with pytest.raises(_Captured):
+        worker_mod.main()
+    assert seen[0] is keyring
+    assert seen[1] is not None and seen[1].fingerprint("EMAIL", "a@example.org") == \
+        keyring.fingerprint("EMAIL", "a@example.org")

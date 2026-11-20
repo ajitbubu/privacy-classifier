@@ -185,7 +185,7 @@ BROAD_ONLY = "broad_unlabelled_number_review"
 
 
 class RuleDetector:
-    name = "rules/0.3.0"
+    name = "rules/0.4.0"  # gap T52b: isbn13 added; a new name rescans unchanged assets
 
     def __init__(self, today: date | None = None, broad: bool = False):
         self.today = today  # fixed date for tests; defaults to the scan date
@@ -679,6 +679,7 @@ class GLiNER2Detector:
                 self.model.load_adapter(str(adapter))
             if device != "cpu":  # gap T51e: a GPU when one is available (providers.py)
                 self.model.to(device)
+            self.device = device  # scan_config_hash: a new device rescans (/review of PR #8)
             self.model.eval()
         except Exception as exc:
             raise ScanError("local_model_load_failed") from exc

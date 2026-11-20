@@ -47,6 +47,7 @@ from .redact import (
     merge_spans,
     redact_csv_stream,
     redact_plain_stream,
+    unscanned_kept,
     verify_csv_stream,
     verify_plain_stream,
 )
@@ -291,6 +292,10 @@ class RedactionService:
             return "failed", exc.code, None
         if hashlib.sha256(data).hexdigest() != file["content_sha256"]:
             return "failed", "source_changed", None
+        if file["coverage"] != "scanned" and unscanned_kept(
+                file["extension"], data, [r.get("locus") or "" for r in
+                                          file["coverage_reasons"] or []]):
+            return "not_redacted", "file_not_fully_scanned", None  # ui eng D15
         try:
             spans = self._with_tokens(scan_id, file,
                                       merge_spans(file["items"], self.pseudonym_key or b""))

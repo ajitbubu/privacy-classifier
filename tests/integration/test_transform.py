@@ -400,3 +400,24 @@ def test_copies_of_tables_that_left_the_source_are_dropped(env):
     names, owners = _target_tables(env)
     assert "contacts" not in names and "contacts" not in owners
     assert {"tickets", "legacy"} <= names and owners["legacy"] == "otherjob"
+
+
+# gap T52e (/review of PR #8): a table the source still lists but this run refused keeps its
+# last copy and its registry row; only a table the source stopped listing is dropped.
+def test_a_refused_table_keeps_its_last_copy(env, monkeypatch):
+    from pii_app.transform import sql_copy
+
+    transform_job(_job(env), Pipeline(), _settings(env))
+    real = sql_copy.transform_table
+
+    def refuse_contacts(table, *args, **kwargs):
+        if table.name == "contacts":
+            raise TransformError("sql_read_failed")
+        return real(table, *args, **kwargs)
+
+    monkeypatch.setattr(sql_copy, "transform_table", refuse_contacts)
+    summary = transform_job(_job(env), Pipeline(), _settings(env))
+    assert summary["tables_refused"] == {"sql_read_failed": 1}
+    assert summary["tables_dropped"] == 0
+    names, owners = _target_tables(env)
+    assert "contacts" in names and owners["contacts"] == "copyjob"
