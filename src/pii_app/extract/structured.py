@@ -18,7 +18,9 @@ import email
 import email.policy
 import json
 import re
+from collections.abc import Iterator
 from html.parser import HTMLParser
+from typing import Any
 
 MAX_NODES = 200_000
 _PLAIN_KEY = re.compile(r"^[A-Za-z_][A-Za-z0-9_. -]{0,63}$")
@@ -30,7 +32,7 @@ class StructureError(Exception):
         super().__init__(code)
 
 
-def key_name(key) -> str:
+def key_name(key: object) -> str:
     """Path-safe name for a key: itself when it is a plain identifier without
     long digit runs, otherwise the placeholder {key}."""
     text = str(key)
@@ -39,7 +41,7 @@ def key_name(key) -> str:
     return "{key}"
 
 
-def _scalar(value) -> str | None:
+def _scalar(value: object) -> str | None:
     if value is None:
         return None
     if isinstance(value, bool):
@@ -55,10 +57,14 @@ class _Builder:
     """Collect "key: value" lines for one object with label and field spans."""
 
     def __init__(self) -> None:
-        self.lines, self.label_spans, self.field_spans, self.position = [], [], [], 0
-        self.targets = []
+        self.lines: list[str] = []
+        self.label_spans: list[tuple[int, int]] = []
+        self.field_spans: list[tuple[int, int, str]] = []
+        self.position = 0
+        self.targets: list[Any] = []
 
-    def add(self, key: str | None, value: str, field: str, label: bool, target=None):
+    def add(self, key: str | None, value: str, field: str, label: bool,
+            target: Any = None) -> None:
         # target: where this line's text lives in the parsed document, for the
         # redaction writer (redact.redact_json); extraction ignores it.
         self.targets.append(target)
@@ -70,7 +76,7 @@ class _Builder:
         self.field_spans.append((self.position, self.position + len(line), field))
         self.position += len(line) + 1
 
-    def spec(self, path: str, structure: str) -> dict | None:
+    def spec(self, path: str, structure: str) -> dict[str, Any] | None:
         if not self.lines:
             return None
         return {"text": "\n".join(self.lines), "path": path, "label_spans": self.label_spans,
@@ -78,11 +84,12 @@ class _Builder:
                 "targets": self.targets}
 
 
-def _join(*parts) -> str:
+def _join(*parts: str) -> str:
     return "/".join(part for part in parts if part != "")
 
 
-def tree_segments(root, structure: str, anchor_prefix: str = "", pattern_prefix: str = ""):
+def tree_segments(root: Any, structure: str, anchor_prefix: str = "",
+                  pattern_prefix: str = "") -> Iterator[dict[str, Any]]:
     """Yield segment specs for a parsed JSON/YAML value."""
     budget = [MAX_NODES]
     stack = [(root, anchor_prefix, pattern_prefix)]
@@ -142,7 +149,7 @@ def tree_segments(root, structure: str, anchor_prefix: str = "", pattern_prefix:
         stack.extend(reversed(children))
 
 
-def json_segments(text: str):
+def json_segments(text: str) -> Iterator[dict[str, Any]]:
     try:
         value = json.loads(text)
     except RecursionError:
@@ -152,7 +159,7 @@ def json_segments(text: str):
     yield from tree_segments(value, "json")
 
 
-def jsonl_records(text: str):
+def jsonl_records(text: str) -> Iterator[tuple[int, list[dict[str, Any]]]]:
     """Yield (line_number, segment specs) per record; blank lines are skipped."""
     for number, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
@@ -165,7 +172,7 @@ def jsonl_records(text: str):
                                          pattern_prefix="*"))
 
 
-def yaml_segments(text: str):
+def yaml_segments(text: str) -> Iterator[dict[str, Any]]:
     import yaml
 
     try:
@@ -182,7 +189,7 @@ def _local(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else "node"
 
 
-def xml_parse(data: bytes):
+def xml_parse(data: bytes) -> Any:
     """Parse untrusted XML safely (no entities, no external references)."""
     from defusedxml import ElementTree
     from defusedxml.common import DefusedXmlException
@@ -195,11 +202,11 @@ def xml_parse(data: bytes):
         raise StructureError("xml_invalid") from None
 
 
-def xml_segments(data: bytes):
+def xml_segments(data: bytes) -> Iterator[dict[str, Any]]:
     yield from xml_walk(xml_parse(data))
 
 
-def xml_walk(root):
+def xml_walk(root: Any) -> Iterator[dict[str, Any]]:
     """Segment specs for a parsed XML tree. Every text node is scanned: element
     text, attribute values, and the text after a child in mixed content. Each
     line's target names the attribute or text node it came from (redact.py)."""
@@ -244,19 +251,20 @@ def xml_walk(root):
 
 
 class _HtmlText(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.parts, self._skip = [], 0
+        self.parts: list[str] = []
+        self._skip = 0
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in ("script", "style"):
             self._skip += 1
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in ("script", "style") and self._skip:
             self._skip -= 1
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if not self._skip:
             self.parts.append(data)
 
@@ -264,14 +272,14 @@ class _HtmlText(HTMLParser):
 EML_HEADERS = ("From", "To", "Cc", "Bcc", "Reply-To", "Subject", "Date")
 
 
-def eml_message(data: bytes):
+def eml_message(data: bytes) -> Any:
     try:
         return email.message_from_bytes(data, policy=email.policy.default)
     except Exception:  # the email package raises many parse error types
         raise StructureError("eml_invalid") from None
 
 
-def eml_walk(message):
+def eml_walk(message: Any) -> Iterator[tuple[str, Any, Any]]:
     """The leaf parts of an email in order, as (kind, part, value): kind is
     "text" or "html" (value: the text that is scanned), "attachment" (value:
     (filename, bytes)) or "other" (not scanned: inline images and the like).
@@ -294,12 +302,12 @@ def eml_walk(message):
             yield "other", part, None
 
 
-def eml_header_lines(message) -> list[tuple[str, str]]:
+def eml_header_lines(message: Any) -> list[tuple[str, str]]:
     """(header name, value) in the order the header segment lists them."""
     return [(name, str(value)) for name in EML_HEADERS for value in message.get_all(name, [])]
 
 
-def eml_parts(data: bytes):
+def eml_parts(data: bytes) -> tuple[Any, Any, Any]:
     """Parse an email. Returns (header spec, body texts, attachments) where
     attachments are (filename, bytes) pairs; nested messages are not expanded."""
     message = eml_message(data)
@@ -321,7 +329,7 @@ def eml_parts(data: bytes):
 # format_extra_missing, never as zero findings.
 
 
-def _cell(value) -> str:
+def _cell(value: object) -> str:
     if value is None:
         return ""
     if isinstance(value, (bytes, bytearray)):
@@ -329,14 +337,14 @@ def _cell(value) -> str:
     if isinstance(value, (dict, list, tuple)):
         return json.dumps(value, default=str, ensure_ascii=False)
     if hasattr(value, "isoformat"):
-        return value.isoformat()
+        return str(value.isoformat())
     return str(value)
 
 
 PARQUET_MAX_UNCOMPRESSED = 256 * 1024 * 1024  # footer's own figure, checked before decoding
 
 
-def parquet_rows(data: bytes):
+def parquet_rows(data: bytes) -> tuple[Any, Any]:
     """(rows for table_segments, binary cells skipped). Nested values become JSON text."""
     try:
         import pyarrow as pa
@@ -422,12 +430,13 @@ def _inflated_size(codec: str, block: bytes, limit: int) -> int:
                 total += len(piece)
                 if total > limit or (not piece and not pending):
                     return total
-        inflater = bz2.BZ2Decompressor() if codec == "bzip2" else lzma.LZMADecompressor()
+        stream: bz2.BZ2Decompressor | lzma.LZMADecompressor = (
+            bz2.BZ2Decompressor() if codec == "bzip2" else lzma.LZMADecompressor())
         pending = block
-        while not inflater.eof:
-            total += len(inflater.decompress(pending, chunk))  # later calls drain its buffer
+        while not stream.eof:
+            total += len(stream.decompress(pending, chunk))  # later calls drain its buffer
             pending = b""
-            if total > limit or inflater.needs_input:
+            if total > limit or stream.needs_input:
                 return total
         return total
     except (zlib.error, OSError, lzma.LZMAError, EOFError, ValueError):
@@ -467,7 +476,7 @@ def _avro_preflight(data: bytes) -> None:
             raise StructureError("extracted_text_limit")  # refused before fastavro inflates it
 
 
-def avro_records(data: bytes):
+def avro_records(data: bytes) -> list[Any]:
     """The records of an Avro object container file."""
     try:
         import fastavro
@@ -478,7 +487,8 @@ def avro_records(data: bytes):
     from .core import MAX_CHARS
 
     _avro_preflight(data)
-    records, chars = [], 0
+    records: list[Any] = []
+    chars = 0
     try:
         for record in fastavro.reader(io.BytesIO(data)):  # one record at a time
             chars += len(json.dumps(record, default=str))
@@ -497,15 +507,15 @@ _MSG_HEADERS = (("From", "0C1F"), ("From", "0C1A"), ("To", "0E04"), ("Cc", "0E03
                 ("Bcc", "0E02"), ("Subject", "0037"))
 
 
-def _msg_text(ole, prefix: str, prop: str) -> str | None:
+def _msg_text(ole: Any, prefix: str, prop: str) -> str | None:
     for kind, codec in (("001F", "utf-16-le"), ("001E", "cp1252")):
         path = f"{prefix}__substg1.0_{prop}{kind}"
         if ole.exists(path):
-            return ole.openstream(path).read().decode(codec, errors="replace").rstrip("\x00")
+            return str(ole.openstream(path).read().decode(codec, errors="replace").rstrip("\x00"))
     return None
 
 
-def msg_parts(data: bytes):
+def msg_parts(data: bytes) -> tuple[Any, Any, Any, Any]:
     """Parse an Outlook .msg. Returns (header spec, body texts, attachments,
     skip codes): like eml_parts, plus parts that exist but were not read (a
     body only in compressed RTF). Embedded messages are not expanded."""

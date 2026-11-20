@@ -5,6 +5,7 @@ import re
 import unicodedata
 import warnings
 import zipfile
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from PIL import Image
@@ -688,7 +689,7 @@ def _stream_line_chunks(blocks, size: int, overlap: int):
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
 
-def _text_lines(blocks):
+def _text_lines(blocks: Iterable[str]) -> Iterator[str]:
     """Lines of text arriving in blocks, ends kept, split exactly as
     io.StringIO(text, newline="") splits them: on \r\n, \r and \n only (not on
     the other characters str.splitlines treats as breaks). The unfinished line

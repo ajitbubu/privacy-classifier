@@ -2,7 +2,10 @@ import argparse
 import json
 import os
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, TextIO
 
 from .detectors.dictionary import DictionaryError
 from .extract.core import MAX_BYTES
@@ -21,7 +24,7 @@ COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "da
             "redact", "eval"}
 
 
-def main():
+def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in COMMANDS:
         return ops_main(sys.argv[1:])
     parser = argparse.ArgumentParser()
@@ -220,10 +223,10 @@ def ops_main(argv: list[str]) -> None:
                 checked = load_policy(args.policy)
             except PolicyError as exc:
                 parser.exit(2, f"Policy error: {exc.code} {' '.join(exc.fields)}\n")
-            actions = {entity: checked.resolve(entity, args.source_type, args.jurisdiction).action
-                       for entity in sorted(DATA_TYPES)}
+            per_type = {entity: checked.resolve(entity, args.source_type, args.jurisdiction).action
+                        for entity in sorted(DATA_TYPES)}
             print(json.dumps({"rules": len(checked.document.rules),
-                              "default_action": checked.default.action, "actions": actions},
+                              "default_action": checked.default.action, "actions": per_type},
                              indent=1))
             return
 
@@ -240,9 +243,9 @@ def ops_main(argv: list[str]) -> None:
                 documents = load_gold(args.gold or GOLD_SPANS)
             except GoldError as exc:
                 parser.exit(2, f"Gold error: {exc}\n")
-            report = score(_pipeline(), documents)
-            print(markdown(report) if args.format == "markdown"
-                  else json.dumps(report, indent=1, sort_keys=True))
+            scored = score(_pipeline(), documents)
+            print(markdown(scored) if args.format == "markdown"
+                  else json.dumps(scored, indent=1, sort_keys=True))
             return
 
         if args.command == "redact":
@@ -286,25 +289,26 @@ def ops_main(argv: list[str]) -> None:
                 return
 
             if args.command == "report":
-                from .jobs.report import summary, write_csv, write_html, write_jsonl
+                from .jobs.report import summary as summary_counts
+                from .jobs.report import write_csv, write_html, write_jsonl
 
                 source_id = store.ensure_source(job.name, job.source.kind)
 
-                def write(handle) -> int:
+                def write(handle: TextIO) -> int:
                     if args.format == "html":
                         return write_html(store, source_id, job.name, handle)
                     if args.format == "jsonl":
                         return write_jsonl(store, job.name, source_id, handle)
                     if args.format == "summary":
-                        handle.write(json.dumps(summary(store, job.name, source_id), indent=1,
+                        handle.write(json.dumps(summary_counts(store, job.name, source_id), indent=1,
                                                 sort_keys=True) + "\n")
                         return 1
                     return write_csv(store, source_id, handle)
 
                 if args.out:
                     with args.out.open("w", newline="", encoding="utf-8") as handle:
-                        rows = write(handle)
-                    print(json.dumps({"rows": rows}))
+                        written = write(handle)
+                    print(json.dumps({"rows": written}))
                 else:
                     write(sys.stdout)
                 return
@@ -330,7 +334,7 @@ def ops_main(argv: list[str]) -> None:
         parser.exit(2, f"Configuration error: {exc}\n")
 
 
-def _model(args) -> int:
+def _model(args: argparse.Namespace) -> int:
     """Write or check a model checksum manifest. Prints model file names only."""
     from .detectors import model_manifest
 
@@ -353,7 +357,7 @@ def _utc(ms: int | None) -> str | None:
         timespec="seconds")
 
 
-def _test_source(job) -> int:
+def _test_source(job: Any) -> int:
     """`sources test`: list the source, read its first asset, and read the alert
     secrets. Scans nothing, stores nothing, sends nothing; prints counts and
     fixed codes only, never a path. Returns the exit code."""
@@ -387,7 +391,7 @@ def _test_source(job) -> int:
     return jobs.EXIT_OK if ok else jobs.EXIT_PARTIAL
 
 
-def _discover(args) -> int:
+def _discover(args: argparse.Namespace) -> int:
     """`sources discover`: prints counts, masked folder names and generated file
     names; never a path."""
     from .audit.keys import load_keyring
@@ -406,7 +410,7 @@ def _discover(args) -> int:
     by_state = {state: [f for f in folders if f.state == state]
                 for state in ("covered", "partly", "unscanned")}
 
-    def listed(items):
+    def listed(items: list[Any]) -> list[dict[str, Any]]:
         return [{"id": f.id, "name": f.name} for f in items]
 
     result = {"status": "ok", "folders": len(folders), "skipped_symlinks": symlinks,
@@ -419,7 +423,7 @@ def _discover(args) -> int:
     return jobs.EXIT_OK
 
 
-def _vault_command(args, parser) -> int:
+def _vault_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """gap T26c. The caller is the operating-system user ("cli:<name>"). A detokenized
     value is printed once; nothing else prints a value or a token."""
     import getpass
@@ -459,7 +463,8 @@ def _vault_command(args, parser) -> int:
     return 0
 
 
-def _export_reviews(args, store_url: str, parser) -> int:
+def _export_reviews(args: argparse.Namespace, store_url: str,
+                    parser: argparse.ArgumentParser) -> int:
     """gap T28d2: counts only; the file holds the values."""
     from .audit.keys import load_keyring
     from .jobs import jobs
@@ -492,7 +497,7 @@ def _export_reviews(args, store_url: str, parser) -> int:
     return 0
 
 
-def _redact_folder(args, parser) -> int:
+def _redact_folder(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """gap T45: counts only; exit 1 when a file was refused."""
     import re
 
@@ -525,7 +530,7 @@ def _pipeline() -> Pipeline:
     )
 
 
-def _job_runner(store):
+def _job_runner(store: Any) -> Callable[..., Any]:
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
     from .audit.keys import load_keyring
     from .jobs import jobs
@@ -539,7 +544,7 @@ def _job_runner(store):
         only=only)
 
 
-def _print_outcome(job, outcome) -> None:
+def _print_outcome(job: Any, outcome: Any) -> None:
     if outcome is None:
         print(json.dumps({"job": job.name, "status": "crashed"}), flush=True)
     else:
@@ -547,7 +552,7 @@ def _print_outcome(job, outcome) -> None:
                           "summary": outcome.summary}), flush=True)
 
 
-def stop_handler(stop):
+def stop_handler(stop: threading.Event) -> Callable[..., None]:
     """Signal handler that sets `stop` from a helper thread. Handlers run in
     the main thread; if the signal lands while the main thread is inside
     stop.wait() holding the event's internal lock, calling stop.set() there
@@ -557,7 +562,7 @@ def stop_handler(stop):
     return lambda *_: threading.Thread(target=stop.set, daemon=True).start()
 
 
-def _start_watchers(watchers: dict) -> dict:
+def _start_watchers(watchers: dict[str, Any]) -> dict[str, Any]:
     """Start each job's change watch; return the ones that started. One that
     fails (a root that is gone, the OS's limit on watches) is reported and left
     out: its job keeps its full runs every interval_minutes, and every other job
@@ -590,9 +595,12 @@ def _serve(job_paths: list[str], store_url: str) -> None:
             build_sink(alert)
     # Before the model loads: a job that asks for a watch this install cannot do
     # fails here (JobConfigError), not at its first change.
+    from .jobs.jobs import FsSource
     from .jobs.watch import ChangeWatcher
 
-    watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded if job.watch}
+    # The job schema allows `watch` on folder sources only (Job._watch_needs_folder).
+    watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded
+                if job.watch and isinstance(job.source, FsSource)}
     store = Store(store_url)
     try:
         runner = _job_runner(store)

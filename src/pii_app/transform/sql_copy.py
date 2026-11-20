@@ -34,7 +34,9 @@ import csv
 import io
 import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import sqlalchemy as sa
 
@@ -70,7 +72,7 @@ class TransformError(Exception):
         super().__init__(code)
 
 
-def check_styles(config) -> None:
+def check_styles(config: Any) -> None:
     """The job's styles are known, and its data types too (gap T27a)."""
     if config.style not in STYLES or not set(config.styles.values()) <= set(STYLES):
         raise TransformError("unknown_style")
@@ -111,11 +113,11 @@ def _same_place(source: sa.Engine, target: sa.Engine, schemas: list[str] | None,
     if not same_db:
         return False
     default = sa.inspect(source).default_schema_name
-    read = set(schemas or [default])
+    read: set[str | None] = set(schemas) if schemas else {default}
     return (target_schema or sa.inspect(target).default_schema_name) in read
 
 
-def _rows(engine: sa.Engine, table: sa.Table) -> list[tuple]:
+def _rows(engine: sa.Engine, table: sa.Table) -> list[tuple[Any, ...]]:
     try:
         with engine.connect() as conn:
             total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
@@ -137,18 +139,19 @@ def _parse(data: bytes) -> list[list[str]]:
     return list(csv.reader(io.StringIO(text, newline=""), csv_dialect(text)))
 
 
-def _plan(config, policy=None):
+def _plan(config: Any, policy: Any = None) -> Callable[[str], tuple[str | None, dict[str, Any]]]:
     """entity -> (style, options) for each finding; style None keeps the value (gap T44)."""
     if policy is not None:
-        def by_policy(entity: str):
+        def by_policy(entity: str) -> tuple[str | None, dict[str, Any]]:
             action = policy.resolve(entity, "sql", config.jurisdiction)
             return action.style, action.options
         return by_policy
     return lambda entity: (config.styles.get(entity, config.style), config.style_options)
 
 
-def transform_table(table: sa.Table, rows: list[tuple], pipeline: Pipeline, config,
-                    key: bytes, policy=None) -> tuple[list[str], list[tuple], dict]:
+def transform_table(table: sa.Table, rows: list[tuple[Any, ...]], pipeline: Pipeline, config: Any,
+                    key: bytes, policy: Any = None
+                    ) -> tuple[list[str], list[tuple[Any, ...]], dict[str, Any]]:
     """(column names, rows, counts) of the copy of one table, in memory. Refuses with a
     TransformError, or a RedactionError's code, before anything is written."""
     binary = {index for index, column in enumerate(table.columns)
@@ -167,7 +170,9 @@ def transform_table(table: sa.Table, rows: list[tuple], pipeline: Pipeline, conf
 
     wanted = set(config.data_types) if config.data_types else None
     plan = _plan(config, policy)
-    items, entities, allowed = [], Counter(), 0
+    items: list[dict[str, Any]] = []
+    entities: Counter[str] = Counter()
+    allowed = 0
     for document in extract_documents(data, _FILENAME, ocr=False):
         for finding in pipeline.scan_document(document):
             if wanted is not None and finding.entity not in wanted:
@@ -224,7 +229,7 @@ def _registry(schema: str | None) -> sa.Table:
 
 
 def _write(target: sa.Engine, schema: str | None, name: str, table: sa.Table,
-           names: list[str], rows: list[tuple], counts: dict, job_name: str) -> str:
+           names: list[str], rows: list[tuple[Any, ...]], counts: dict[str, Any], job_name: str) -> str:
     """Write one copy; returns "written" or "replaced"."""
     if name == REGISTRY:
         raise TransformError("target_table_exists")
@@ -271,8 +276,8 @@ def _drop_orphans(target: sa.Engine, schema: str | None, listed: set[str], job_n
         with target.connect() as conn:
             if not sa.inspect(conn).has_table(REGISTRY, schema=schema):
                 return 0
-            owned = conn.execute(sa.select(registry.c.table_name)
-                                 .where(registry.c.job == job_name)).scalars().all()
+            owned: list[str] = list(conn.execute(sa.select(registry.c.table_name)
+                                      .where(registry.c.job == job_name)).scalars())
         for name in sorted(set(owned) - listed):
             with target.begin() as conn:  # one table at a time: the rest stay as they are
                 if sa.inspect(conn).has_table(name, schema=schema):
@@ -285,7 +290,7 @@ def _drop_orphans(target: sa.Engine, schema: str | None, listed: set[str], job_n
     return dropped
 
 
-def transform_job(job, pipeline: Pipeline, settings) -> dict:
+def transform_job(job: Any, pipeline: Pipeline, settings: Any) -> dict[str, Any]:
     """Copy every table of the job's SQL source; returns counts only."""
     config = job.transform
     if job.source.kind != "sql" or config is None:
@@ -337,16 +342,14 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                 refs = list(connector.list_assets())
             except (SourceError, sa.exc.SQLAlchemyError):
                 raise TransformError("sql_catalog_unreadable") from None
-            summary = {"tables_written": 0, "tables_replaced": 0, "tables_refused": Counter(),
-                       "views_skipped": 0, "tables_dropped": 0,
-                       "rows_written": 0, "cells_transformed": 0, "findings_allowed": 0,
-                       "entities": Counter(),
-                       "columns_as_text": 0, "binary_columns_emptied": 0}
+            totals: Counter[str] = Counter()  # tables_written, rows_written, ...
+            refused: Counter[str] = Counter()
+            entities: Counter[str] = Counter()
             for ref in refs:
                 ref_schema = ref.metadata.get("schema")
                 name = ref.locator[len(ref_schema) + 1:] if ref_schema else ref.locator
                 if (ref_schema, name) in views:
-                    summary["views_skipped"] += 1
+                    totals["views_skipped"] += 1
                     continue
                 try:
                     table = connector._table(ref)
@@ -355,28 +358,28 @@ def transform_job(job, pipeline: Pipeline, settings) -> dict:
                                                           key or b"", policy)
                     outcome = _write(target, schema, name, table, names, copy, counts, job.name)
                 except TransformError as exc:
-                    summary["tables_refused"][exc.code] += 1
+                    refused[exc.code] += 1
                     continue
                 except (RedactionError, ScanError, AssetReadError) as exc:
-                    summary["tables_refused"][exc.code] += 1
+                    refused[exc.code] += 1
                     continue
                 except Exception:  # never a message: it can hold values
-                    summary["tables_refused"]["sql_read_failed"] += 1
+                    refused["sql_read_failed"] += 1
                     continue
-                summary["tables_written"] += 1
-                summary["tables_replaced"] += outcome == "replaced"
-                summary["rows_written"] += len(copy)
-                summary["cells_transformed"] += counts["cells_transformed"]
-                summary["findings_allowed"] += counts["allowed"]
-                summary["entities"].update(counts["entities"])
-                summary["columns_as_text"] += len(counts["columns_as_text"])
-                summary["binary_columns_emptied"] += len(counts["binary"])
+                totals["tables_written"] += 1
+                totals["tables_replaced"] += outcome == "replaced"
+                totals["rows_written"] += len(copy)
+                totals["cells_transformed"] += counts["cells_transformed"]
+                totals["findings_allowed"] += counts["allowed"]
+                entities.update(counts["entities"])
+                totals["columns_as_text"] += len(counts["columns_as_text"])
+                totals["binary_columns_emptied"] += len(counts["binary"])
             listed = {ref.locator[len(s) + 1:] if (s := ref.metadata.get("schema")) else ref.locator
                       for ref in refs}
-            summary["tables_dropped"] = _drop_orphans(target, schema, listed, job.name)
+            totals["tables_dropped"] = _drop_orphans(target, schema, listed, job.name)
         finally:
             target.dispose()
     finally:
         connector.close()
-    return {**summary, "tables_refused": dict(summary["tables_refused"]),
-            "entities": dict(sorted(summary["entities"].items()))}
+    return {**{name: totals[name] for name in ('tables_written', 'tables_replaced', 'views_skipped', 'tables_dropped', 'rows_written', 'cells_transformed', 'findings_allowed', 'columns_as_text', 'binary_columns_emptied')},
+            "tables_refused": dict(refused), "entities": dict(sorted(entities.items()))}

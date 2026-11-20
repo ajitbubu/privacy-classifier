@@ -46,5 +46,11 @@ def test_results_refuse_an_unknown_scan(tmp_path):
         for call in (results, summarize):
             with pytest.raises(StoreError, match="scan_not_found"):
                 call(store, "no-such-scan")
+        from pii_app.store.storage import EncryptedStorage
+        from pii_app.transform.preview import build_preview
+
+        storage = EncryptedStorage(tmp_path / "data", bytes(range(32)))
+        with pytest.raises(StoreError, match="scan_not_found"):
+            build_preview(store, storage, "no-such-scan", 1, "label")
     finally:
         store.close()
