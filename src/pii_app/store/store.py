@@ -436,7 +436,7 @@ class ApprovalStale(StoreError):
 class LeaseLost(StoreError):
     """This run no longer holds its source's lease. It must stop writing."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__("lease_lost")
 
 

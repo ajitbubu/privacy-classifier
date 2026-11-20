@@ -22,9 +22,10 @@ import os
 import re
 import threading
 from collections import Counter
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal, Self, cast
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
@@ -134,7 +135,7 @@ class SftpSource(_Strict):
     exclude: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def _one_credential(self):
+    def _one_credential(self) -> Self:
         if not (self.key_secret or self.password_secret):
             raise ValueError("key_secret or password_secret is required")
         return self
@@ -157,7 +158,7 @@ class SharePointSource(_Strict):
     authority: str = "https://login.microsoftonline.com"
 
     @model_validator(mode="after")
-    def _https(self):
+    def _https(self) -> Self:
         from ..connectors.base import SourceError
         from ..connectors.sharepoint import _check_endpoint
 
@@ -200,7 +201,7 @@ class EmailAlert(_Strict):
     include_paths: bool = False
 
     @model_validator(mode="after")
-    def _checks(self):
+    def _checks(self) -> Self:
         if any(not re.match(r"^[^@\s,]+@[^@\s,]+$", r) for r in self.recipients):
             raise ValueError("recipients must be email addresses")
         if self.security == "none" and self.smtp_host not in ("localhost", "127.0.0.1", "::1"):
@@ -216,7 +217,7 @@ class TransformConfig(_Strict):
     target_schema: str | None = Field(default=None, pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
     style: str = "label"
     styles: dict[str, str] = Field(default_factory=dict)  # data type -> style
-    style_options: dict = Field(default_factory=dict)
+    style_options: dict[str, Any] = Field(default_factory=dict)
     data_types: list[str] | None = None  # None: every type detection finds
     # gap T27b: write the copy after each completed scheduled run (run and serve).
     after_each_run: bool = False
@@ -225,7 +226,7 @@ class TransformConfig(_Strict):
     jurisdiction: str | None = Field(default=None, pattern=r"^[A-Z][A-Z0-9_]{0,31}$")
 
     @model_validator(mode="after")
-    def _policy_or_styles(self):
+    def _policy_or_styles(self) -> Self:
         chosen = {"style", "styles", "style_options"} & self.model_fields_set
         if self.policy is not None and chosen:
             raise ValueError("policy replaces style, styles and style_options")
@@ -252,7 +253,7 @@ class Job(_Strict):
     transform: TransformConfig | None = None  # gap T27a
 
     @model_validator(mode="after")
-    def _watch_needs_folder(self):
+    def _watch_needs_folder(self) -> Self:
         if self.watch and self.source.kind != "fs":
             raise ValueError("watch is only for folder sources")
         if self.transform is not None and self.source.kind != "sql":
@@ -304,7 +305,7 @@ class RunnerConfig:
 class RunOutcome:
     run_id: str
     status: str
-    summary: dict
+    summary: dict[str, Any]
     exit_code: int
 
 
@@ -312,13 +313,13 @@ class _Heartbeat(threading.Thread):
     """Keeps the lease fresh independently of asset processing time, so a slow
     asset is not mistaken for a dead run. Sets `lost` if the lease moved."""
 
-    def __init__(self, store: Store, lease, interval: float):
+    def __init__(self, store: Store, lease: Any, interval: float):
         super().__init__(daemon=True)
         self.store, self.lease, self.interval = store, lease, interval
         self.stop = threading.Event()
         self.lost = threading.Event()
 
-    def run(self):
+    def run(self) -> None:
         while not self.stop.wait(self.interval):
             try:
                 self.store.heartbeat(self.lease)
@@ -327,7 +328,7 @@ class _Heartbeat(threading.Thread):
                 return
 
 
-def build_connector(job: Job, keyring: KeyRing | None = None):
+def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
     source = job.source
     if source.kind == "sql":
         from ..connectors.sql import SqlConnector
@@ -375,7 +376,7 @@ def build_connector(job: Job, keyring: KeyRing | None = None):
 
 def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     """Anything that changes detection output. A change forces rescans."""
-    config = {
+    config: dict[str, Any] = {
         "detectors": [getattr(d, "name", type(d).__name__) for d in pipeline.detectors],
         "model_reference": pipeline.model_reference,
         "policy_version": POLICY_VERSION,
@@ -398,7 +399,7 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
     return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
 
 
-def tier_for(labels) -> str:
+def tier_for(labels: Iterable[str]) -> str:
     labels = set(labels)
     for tier in TIER_ORDER[:-1]:
         if tier in labels:
@@ -421,7 +422,7 @@ def run_job(
     keyring: KeyRing,
     settings: Settings,
     config: RunnerConfig,
-    connector=None,
+    connector: Any = None,
     only: set[str] | None = None,
 ) -> RunOutcome:
     """One run of a job. With `only` (source-relative paths from a change
@@ -475,13 +476,13 @@ def run_job(
         connector.retention_rules, connector.now_ms = rules, now_ms
     heartbeat = _Heartbeat(store, lease, config.heartbeat_seconds)
     heartbeat.start()
-    counts = Counter()
-    failures = Counter()
-    new_by_entity = Counter()
-    new_by_tier = Counter()
+    counts: Counter[str] = Counter()
+    failures: Counter[str] = Counter()
+    new_by_entity: Counter[str] = Counter()
+    new_by_tier: Counter[str] = Counter()
     new_asset_ids: list[str] = []
     new_locators: list[str] = []
-    drifted: list[dict] = []
+    drifted: list[dict[str, Any]] = []
     new_tables: list[str] = []
     over_retention = 0
 
@@ -509,8 +510,8 @@ def run_job(
                 # The source went away mid-run (connection lost, mount gone): end
                 # the run as failed now, rather than leave it "running" until its
                 # lease goes stale. Assets not reached keep their earlier state.
-                summary = {"error": exc.code, "assets": dict(counts),
-                           "failures": dict(failures)}
+                summary: dict[str, Any] = {"error": exc.code, "assets": dict(counts),
+                                           "failures": dict(failures)}
                 store.finish_run(lease, "failed", summary, error_code=exc.code,
                                  events=[("run_failed", {"run_id": run_id, "error": exc.code})]
                                  if sinks else None)
@@ -582,7 +583,7 @@ def run_job(
             connector.close()
 
 
-def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> dict:
+def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> dict[str, Any]:
     """gap T27b: the transformed copy, after a completed run, still under the run's lease.
     Its outcome is part of the run's summary; a failed copy does not change what the scan
     found, so the run's status stays, and the exit code says partial."""
@@ -598,7 +599,8 @@ def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> di
     return {"ok": not result["tables_refused"], **result}
 
 
-def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary) -> RunOutcome:
+def _finish(store: Store, source_id: str, job: Job, sinks: list[Any], claim_ttl_ms: int,
+            run_id: str, status: str, summary: dict[str, Any]) -> RunOutcome:
     delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
     pending = store.pending_event_count(source_id) if sinks else 0
     summary = {**summary, "alerts": {**delivery, "pending": pending}}
@@ -612,7 +614,8 @@ def _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, summary)
     return RunOutcome(run_id, status, summary, code)
 
 
-def _column_entities(stored, metadata: dict, mask) -> dict[str, list[str]]:
+def _column_entities(stored: list[Any], metadata: dict[str, Any],
+                     mask: Callable[[str], str]) -> dict[str, list[str]]:
     """Entities per (masked) column of a table: from findings at sql/<column>,
     or from column names in metadata-only mode."""
     found: dict[str, set[str]] = {}
@@ -624,7 +627,7 @@ def _column_entities(stored, metadata: dict, mask) -> dict[str, list[str]]:
     return {column: sorted(entities) for column, entities in found.items()}
 
 
-def _schema_drift(previous, metadata: dict) -> dict | None:
+def _schema_drift(previous: Any, metadata: dict[str, Any]) -> dict[str, Any] | None:
     """gap C4: what changed in a table since its last good read. Only gains in a
     column's entities count: a sample can miss rows, so a loss is not evidence."""
     old = previous.asset_metadata if previous is not None else {}
@@ -643,8 +646,8 @@ def _schema_drift(previous, metadata: dict) -> dict | None:
     return drift if any(drift.values()) else None
 
 
-def _with_retention(metadata: dict, rules, entities: set[str], now_ms: int,
-                    complete: bool = True) -> dict:
+def _with_retention(metadata: dict[str, Any], rules: Any, entities: set[str], now_ms: int,
+                    complete: bool = True) -> dict[str, Any]:
     """gap A5/O3: the asset's retention results for this run's date. The
     entities the rules matched are kept (retention_entities) for the next
     partial read, which adds to them instead of replacing them."""
@@ -656,18 +659,19 @@ def _with_retention(metadata: dict, rules, entities: set[str], now_ms: int,
             "retention": evaluate(rules, metadata, entities, now_ms, complete)}
 
 
-def _held_entities(store, previous) -> set[str]:
+def _held_entities(store: Store, previous: Any) -> set[str]:
     """The entities retention matched at the asset's last read: what a sample
     adds to, and what an unchanged or failed read keeps."""
     kept = previous.asset_metadata.get("retention_entities")
     return set(kept) if kept is not None else store.asset_entities(previous.id)
 
 
-def asset_documents(connector, ref: AssetRef, settings: Settings, pipeline: Pipeline):
+def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
+                    pipeline: Pipeline) -> tuple[Any, str | None, dict[str, Any]]:
     """(documents, coverage or None, extra metadata) of one listed asset, as a run reads it.
     Shared with the review export (gap T28d2)."""
     if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
-        return connector.scan(ref)
+        return cast(tuple[Any, str | None, dict[str, Any]], connector.scan(ref))
     if "copybook" in ref.metadata:  # mainframe records, read a record at a time (mainframe.py)
         return connector.layouts[ref.metadata["copybook"]].stream(connector.open(ref)), None, {}
     data = connector.read(ref)
@@ -685,7 +689,7 @@ def _records_created(filename: str) -> bool:
     return Path(filename).suffix.lower() in CREATED_READERS
 
 
-def _created(previous, connector, ref: AssetRef, rules) -> dict:
+def _created(previous: Any, connector: Any, ref: AssetRef, rules: Any) -> dict[str, Any]:
     """An unchanged file's creation date, as its last read recorded it. A file read before
     the doc_created clock existed is read once more for it, when a rule uses that clock."""
     if previous is not None and "created_ms" in previous.asset_metadata:
@@ -699,8 +703,9 @@ def _created(previous, connector, ref: AssetRef, rules) -> dict:
         return {}  # clock_unavailable this run; the next run tries again
 
 
-def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: AssetRef,
-                locator, config_hash, full_rescan, rules=None, now_ms: int = 0) -> dict:
+def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, keyring: KeyRing,
+                settings: Settings, ref: AssetRef, locator: str, config_hash: str,
+                full_rescan: bool, rules: Any = None, now_ms: int = 0) -> dict[str, Any]:
     previous = store.asset_state(lease.source_id, locator)
     unchanged = (
         previous is not None
@@ -724,7 +729,7 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
 
     coverage, metadata = "full", ref.metadata
     try:
-        stored = []
+        stored: list[Any] = []
         documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
         if scanned is not None:
             coverage = scanned
@@ -764,14 +769,14 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
         tier = previous.tier
     drift = None
     if "column_names" in metadata:  # a database table
-        entities = _column_entities(stored, metadata,
-                                    lambda name: mask_locator(name, keyring.fingerprint))
+        columns = _column_entities(stored, metadata,
+                                   lambda name: mask_locator(name, keyring.fingerprint))
         if previous is not None and not complete_read(coverage) \
                 and not previous.coverage.startswith("failed"):
             for column, kept in previous.asset_metadata.get("column_entities", {}).items():
                 if column in metadata["column_names"]:  # a sample: keep what earlier reads saw
-                    entities[column] = sorted(set(entities.get(column, [])) | set(kept))
-        metadata = {**metadata, "column_entities": entities}
+                    columns[column] = sorted(set(columns.get(column, [])) | set(kept))
+        metadata = {**metadata, "column_entities": columns}
         drift = _schema_drift(previous, metadata)
     entities = {item.entity for item in stored}
     complete = complete_read(coverage)
@@ -785,7 +790,9 @@ def _scan_asset(store, lease, connector, pipeline, keyring, settings, ref: Asset
     new_keys = result["new_keys"]
     new, seen = [], set()
     for item in stored:
-        key = (item.structural_path, item.entity, item.fingerprint.digest)
+        # record_asset refuses a finding without a fingerprint (finding_without_fingerprint)
+        key = (item.structural_path, item.entity,
+               item.fingerprint.digest if item.fingerprint is not None else "")
         if key in new_keys and key not in seen:
             seen.add(key)
             new.append(item)

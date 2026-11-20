@@ -12,7 +12,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = tomllib.loads((ROOT / "pyproject.toml").read_text())
-NOT_YET_STRICT_LIMIT = 6  # 2026-11-19 (was 49); lower it as modules are converted, never raise it
+NOT_YET_STRICT_LIMIT = 4  # 2026-11-19 (was 49); lower it as modules are converted, never raise it
 
 
 def _not_yet_strict() -> list[str]:

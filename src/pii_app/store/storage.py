@@ -31,7 +31,7 @@ import secrets
 import shutil
 import stat
 import uuid
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -194,7 +194,7 @@ class EncryptedStorage:
 
     # --- read ------------------------------------------------------------------
 
-    def read_chunks(self, storage_key: str) -> Iterator[bytes]:
+    def read_chunks(self, storage_key: str) -> Generator[bytes, None, None]:
         """Yield plaintext chunks. Raises StorageError("storage_object_corrupt")
         on any tampering, reordering, truncation or wrong key, possibly after
         earlier chunks were yielded: callers must not treat partial output as

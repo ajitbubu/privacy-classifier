@@ -9,7 +9,7 @@ import fnmatch
 import os
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
 from ..extract.core import ALLOWED, MAX_BYTES
 from .base import AssetReadError, AssetRef, SourceError
@@ -23,6 +23,8 @@ class FsConnector:
                  max_file_bytes: int | None = None):
         self.root = Path(root)
         self.max_file_bytes = max_file_bytes  # gap T51d: the job's own limit, if any
+        # COBOL layouts for record_patterns, by index (jobs.build_connector sets them)
+        self.layouts: list[Any] = []
         # Patterns of fixed-width record files, each decoded with the copybook at the
         # same index of the job's `copybooks` (mainframe.py); listed whatever their type.
         self.record_patterns = record_patterns or []
