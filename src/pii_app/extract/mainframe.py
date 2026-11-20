@@ -49,11 +49,16 @@ streamed types' limit (STREAM_MAX_BYTES); a larger one fails with file_size_limi
 
 import io
 import re
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from .core import _batched
 from .structured import _Builder
+
+if TYPE_CHECKING:
+    from ..schema import Document
 
 EBCDIC = {"cp037", "cp500", "cp1140", "cp273", "cp1047"}
 ENCODINGS = EBCDIC | {"ascii", "latin-1"}
@@ -128,6 +133,8 @@ def _stray_level(upper: list[str]) -> bool:
 
 
 def _picture(item: Item) -> None:
+    if item.pic is None:  # _resolve calls this only for an item with a picture
+        raise CopybookError("copybook_invalid")
     pic = item.pic.upper()
     expanded = re.sub(r"([XA9])\((\d+)\)", lambda m: m.group(1) * int(m.group(2)), pic)
     if "P" in expanded or not re.fullmatch(r"S?[XA9V]+", expanded):
@@ -268,7 +275,7 @@ def _check_depending(root: Item) -> None:
     table = item.children[-1]
     counters: dict[str, list[Item]] = {}
     _counters(root, counters)
-    found = counters.get(table.depending_on, [])
+    found = counters.get(table.depending_on or "", [])
     if len(found) != 1 or found[0].kind != "9" or found[0].decimals \
             or not 0 <= table.occurs_min <= table.occurs or table.occurs < 1:
         raise CopybookError("copybook_occurs_depending_invalid")
@@ -363,12 +370,13 @@ class Layout:
     def variable(self) -> bool:
         return _has_depending(self.root)
 
-    def _walk(self, item: Item, record: bytes, offset: int, path: str, out: list,
-              counts: dict, counters: dict) -> int:
+    def _walk(self, item: Item, record: bytes, offset: int, path: str, out: list[tuple[str, str, str]],
+              counts: dict[str, int], counters: dict[str, int]) -> int:
         if item.views:  # REDEFINES: every layout of these bytes that decodes is scanned
             decoded = False
             for view in (item, *item.views):
-                lines, local = [], {"undecodable": 0}
+                lines: list[tuple[str, str, str]] = []
+                local = {"undecodable": 0}
                 self._occurrence(view, record, offset, path, False, lines, local, counters)
                 if not local["undecodable"]:
                     out.extend(lines)
@@ -378,9 +386,10 @@ class Layout:
             return offset + record_length(item)
         occurs = item.occurs
         if item.depending_on:
-            occurs = counters.get(item.depending_on)
-            if occurs is None:  # the counter did not decode: counted already
+            counted = counters.get(item.depending_on)
+            if counted is None:  # the counter did not decode: counted already
                 return len(record)
+            occurs = counted
             if not item.occurs_min <= occurs <= item.occurs:
                 from ..schema import ScanError
 
@@ -391,7 +400,8 @@ class Layout:
         return offset
 
     def _occurrence(self, item: Item, record: bytes, offset: int, path: str, repeated: bool,
-                    out: list, counts: dict, counters: dict) -> int:
+                    out: list[tuple[str, str, str]], counts: dict[str, int],
+                    counters: dict[str, int]) -> int:
         here = f"{path}/{item.name}" if path else item.name
         if repeated:
             here += "/*"
@@ -418,7 +428,7 @@ class Layout:
             out.append((item.name, value, here))
         return offset
 
-    def documents(self, data: bytes):
+    def documents(self, data: bytes) -> "list[Document]":
         """The documents of a file held in memory, up to the extraction size limit."""
         from ..schema import ScanError
         from .core import MAX_BYTES
@@ -428,7 +438,7 @@ class Layout:
         # Every record is cut out before any is decoded: a bad descriptor is reported as one.
         return list(_batched(self._specs(self._records(data)), "cobol", []))
 
-    def stream(self, handle):
+    def stream(self, handle: BinaryIO) -> "Iterator[Document]":
         """The documents of a file read from a binary file object; closes the handle. Up to
         MAX_BYTES this is documents() on the whole file (unchanged output); a larger file,
         up to STREAM_MAX_BYTES, is read record by record in batches, so a bad descriptor
@@ -447,11 +457,13 @@ class Layout:
                 return
             yield from _batched(self._specs(self._iter_records(handle)), "cobol", [])
 
-    def _specs(self, records):
+    def _specs(self, records: Iterable[bytes]) -> Iterator[dict[str, Any]]:
         from ..schema import ScanError
 
         for number, record in enumerate(records):
-            counts, counters, lines = {"undecodable": 0}, {}, []
+            counts = {"undecodable": 0}
+            counters: dict[str, int] = {}
+            lines: list[tuple[str, str, str]] = []
             offset = 0  # the 01 item names the record; paths start below it
             for child in self.root.children:
                 offset = self._walk(child, record, offset, "", lines, counts, counters)
@@ -470,7 +482,7 @@ class Layout:
     def _records(self, data: bytes) -> list[bytes]:
         return list(self._iter_records(io.BytesIO(data)))
 
-    def _iter_records(self, handle):
+    def _iter_records(self, handle: BinaryIO) -> Iterator[bytes]:
         from ..schema import ScanError
 
         size, any_record = self.record_length, False
@@ -494,7 +506,7 @@ class Layout:
             raise ScanError("record_length_mismatch")  # an empty file is not a scanned file
 
 
-def _read_described(handle):
+def _read_described(handle: BinaryIO) -> Iterator[bytes]:
     """The pieces of a file read from `handle`, each prefixed by a descriptor word."""
     from ..schema import ScanError
 

@@ -38,6 +38,7 @@ import fnmatch
 import re
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import sqlalchemy as sa
 
@@ -51,7 +52,7 @@ SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than need
 
 # Column-name rules for metadata_only mode, matched against the name's
 # lower-case words (split on anything that is not a letter or digit).
-NAME_RULES: list[tuple[str, re.Pattern]] = [
+NAME_RULES: list[tuple[str, re.Pattern[str]]] = [
     ("IN_AADHAAR", re.compile(r"\b(aadhaa?r|aadhar|uidai)\b")),
     ("IN_PAN", re.compile(r"\bpan( (no|num|number|card))?$|^pan\b")),
     ("IN_GSTIN", re.compile(r"\bgstin\b|\bgst (no|num|number)\b")),
@@ -80,7 +81,7 @@ def name_candidates(column: str) -> list[str]:
     return [entity for entity, pattern in NAME_RULES if pattern.search(words)]
 
 
-def _random(dialect: str):
+def _random(dialect: str) -> Any:
     if dialect in ("mysql", "mariadb"):
         return sa.func.rand()
     if dialect == "mssql":
@@ -90,7 +91,7 @@ def _random(dialect: str):
     return sa.func.random()  # sqlite, postgresql
 
 
-def _estimate(conn, table: sa.Table) -> int | None:
+def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
     """PostgreSQL's row estimate for a plain or materialised table; None when
     there is none (a view, another engine, a table never analysed)."""
     if conn.dialect.name != "postgresql":
@@ -106,11 +107,11 @@ def _estimate(conn, table: sa.Table) -> int | None:
     return int(row[0])
 
 
-def _text(value) -> str:
+def _text(value: object) -> str:
     if value is None:
         return ""
     if hasattr(value, "isoformat"):
-        return value.isoformat()
+        return str(value.isoformat())
     return str(value)
 
 
@@ -130,7 +131,7 @@ class SqlConnector:
         self.sample_rows = sample_rows
         self.mask = mask
         self.stats = {"tables": 0, "binary_columns_skipped": 0}
-        self.retention_rules: list = []  # set by the runner (retention_policy.py)
+        self.retention_rules: list[Any] = []  # set by the runner (retention_policy.py)
         self.now_ms = 0
         self._engine: sa.Engine | None = None
         self._tables: dict[str, sa.Table] = {}
@@ -161,7 +162,7 @@ class SqlConnector:
         dialect = engine.dialect.name
 
         @sa.event.listens_for(engine, "connect")
-        def _read_only(dbapi_connection, _record):
+        def _read_only(dbapi_connection: Any, _record: Any) -> None:
             cursor = dbapi_connection.cursor()
             try:
                 if dialect == "sqlite":
@@ -185,7 +186,7 @@ class SqlConnector:
 
     # --- listing --------------------------------------------------------------------
     def _selected(self, qualified: str, table: str) -> bool:
-        def matches(patterns):
+        def matches(patterns: list[str]) -> bool:
             return any(fnmatch.fnmatch(qualified, p) or fnmatch.fnmatch(table, p) for p in patterns)
 
         return matches(self.include) and not matches(self.exclude)
@@ -194,7 +195,7 @@ class SqlConnector:
         engine = self.engine()
         try:
             inspector = sa.inspect(engine)
-            schemas = self.schemas or [None]
+            schemas: list[str | None] = [*self.schemas] if self.schemas else [None]
             found = []
             for schema in schemas:
                 names = inspector.get_table_names(schema=schema) + inspector.get_view_names(schema=schema)
@@ -210,7 +211,7 @@ class SqlConnector:
             yield AssetRef(locator=locator, filename=f"{table}.sqltable", digest=f"sql:{self.mode}",
                            metadata={"kind": "table", "schema": schema})
 
-    def refs_for(self, locators):  # no change watch for databases
+    def refs_for(self, locators: list[str]) -> list[AssetRef]:  # no change watch for databases
         raise SourceError("watch_not_supported")
 
     # --- reading ----------------------------------------------------------------
@@ -237,7 +238,7 @@ class SqlConnector:
     def read(self, ref: AssetRef) -> bytes:
         raise AssetReadError("sql_tables_are_read_as_rows")
 
-    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict]:
+    def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
         """(documents, coverage, extra metadata) for one table."""
         table = self._table(ref)
         binary = [c for c in table.columns if isinstance(c.type, (sa.types._Binary, sa.PickleType))]
@@ -260,7 +261,8 @@ class SqlConnector:
             with self.engine().connect() as conn:
                 estimate = _estimate(conn, table) if self.mode == "sampled" else None
                 estimated = estimate is not None and estimate > EXACT_COUNT_LIMIT
-                if estimated:
+                total: int
+                if estimate is not None and estimated:
                     total = estimate
                 else:
                     total = conn.execute(sa.select(sa.func.count()).select_from(table)).scalar_one()
@@ -297,7 +299,8 @@ class SqlConnector:
         return documents, coverage, {**extra, "rows_total": total, "rows_total_estimated": estimated,
                                      "rows_read": len(rows), "null_cells": nulls}
 
-    def _random_rows(self, table: sa.Table, columns, total: int, estimated: bool, dialect: str):
+    def _random_rows(self, table: sa.Table, columns: list[Any], total: int, estimated: bool,
+                     dialect: str) -> Any:
         """A query for up to sample_rows random rows of `columns`."""
         if not estimated:
             return sa.select(*columns).order_by(_random(dialect)).limit(self.sample_rows)
@@ -308,8 +311,8 @@ class SqlConnector:
         sampled = [sample.c[c.name] for c in columns]
         return sa.select(*sampled).order_by(_random(dialect)).limit(self.sample_rows)
 
-    def _rows(self, conn, table: sa.Table, textual, total: int,
-              estimated: bool = False) -> list[tuple]:
+    def _rows(self, conn: sa.Connection, table: sa.Table, textual: list[Any], total: int,
+              estimated: bool = False) -> list[tuple[Any, ...]]:
         if self.mode == "full" or (not estimated and total <= self.sample_rows):
             return [tuple(r) for r in conn.execute(sa.select(*textual))]
         pk = list(table.primary_key.columns)
@@ -320,7 +323,7 @@ class SqlConnector:
         # Newest by primary key, then random rows not already taken (gap O2).
         width = len(textual)
         newest_count = self.sample_rows // 2
-        picked: dict[tuple, tuple] = {}
+        picked: dict[tuple[Any, ...], tuple[Any, ...]] = {}
         newest = sa.select(*textual, *pk).order_by(*[c.desc() for c in pk]).limit(newest_count)
         for row in conn.execute(newest):
             picked[tuple(row[width:])] = tuple(row[:width])

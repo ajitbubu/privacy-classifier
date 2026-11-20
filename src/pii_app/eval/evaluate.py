@@ -33,6 +33,7 @@ import time
 from collections import Counter
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 from pii_app.audit.normalize import normalize
 from pii_app.extract.core import extract
@@ -42,7 +43,7 @@ ROOT = Path(__file__).resolve().parents[3]  # the repository (src/pii_app/eval/ 
 HERE = ROOT / "data"
 BASELINE = HERE / "gold" / "rules" / "baseline.json"
 BENIGN_BASELINE = HERE / "benign" / "baseline.json"
-BENIGN = {"corpus": "benign/corpus", "gold_file": "benign/gold.json"}
+BENIGN: dict[str, Any] = {"corpus": "benign/corpus", "gold_file": "benign/gold.json"}
 MODEL_RESULTS = HERE / "gold" / "model" / "results"
 
 # One thing has several labels: a date of birth may come back as DATE_OF_BIRTH or as the
@@ -58,9 +59,9 @@ PARTS = {"FIRST_NAME": "PERSON", "MIDDLE_NAME": "PERSON", "LAST_NAME": "PERSON",
 # gap T36: the keyword detector reports that a category is mentioned ("Religion",
 # "Diagnosed"), for review. In a document whose gold has a value of that category, the
 # mention is neither a hit nor a false positive. Entity -> other entities of its category.
-MENTIONS = {"HEALTH_DATA": ("MEDICAL_CONDITION", "MEDICATION")}
+MENTIONS: dict[str, tuple[str, ...]] = {"HEALTH_DATA": ("MEDICAL_CONDITION", "MEDICATION")}
 GATES = ROOT / "config" / "eval_gates.yaml"
-MODEL = {"corpus": "gold/model/corpus", "gold_file": "gold/model/gold.json"}
+MODEL: dict[str, Any] = {"corpus": "gold/model/corpus", "gold_file": "gold/model/gold.json"}
 
 
 def _squash(value: str) -> str:
@@ -81,7 +82,7 @@ def evaluate(
     classes: dict[str, str] | None = None,
     parts: dict[str, str] | None = None,
     mentions: dict[str, tuple[str, ...]] | None = None,
-) -> dict:
+) -> dict[str, Any]:
     """detectors: score only findings from these detector names (None: all).
     classes: entity -> class used for matching (None: the entity itself).
     parts: entity -> the entity it is a part of (see PARTS).
@@ -89,11 +90,15 @@ def evaluate(
     out of the count; None counts them as any other finding."""
     pipeline = pipeline or Pipeline()
     classes, parts = classes or {}, parts or {}
-    family_counts: dict[str, Counter] = {}
+    family_counts: dict[str, Counter[str]] = {}
     flagged_accepted = 0
     gold = json.loads((HERE / gold_file).read_text())
-    tp, fp, fn, fp_review = Counter(), Counter(), Counter(), Counter()
-    near_pred, near_gold = Counter(), Counter()  # predictions / gold values that overlap
+    tp: Counter[str] = Counter()
+    fp: Counter[str] = Counter()
+    fn: Counter[str] = Counter()
+    fp_review: Counter[str] = Counter()
+    near_pred: Counter[str] = Counter()
+    near_gold: Counter[str] = Counter()  # predictions / gold values that overlap
     chars, flagged, started = 0, 0, time.perf_counter()
 
     for name, items in sorted(gold.items()):
@@ -172,7 +177,7 @@ def evaluate(
     }
 
 
-def evaluate_configured_model(benign: bool = False) -> tuple[str, dict]:
+def evaluate_configured_model(benign: bool = False) -> tuple[str, dict[str, Any]]:
     """gap T21: (provider, result) for the model PII_NER_PROVIDER selects, scored on the
     model corpus (or the benign one) by its own findings only. Rules-only is refused:
     there is no model to measure, and its numbers must never be recorded as a model's."""
@@ -199,7 +204,8 @@ def evaluate_configured_model(benign: bool = False) -> tuple[str, dict]:
     return settings.provider, result
 
 
-def check_gates(found: dict, benign: dict, gates: dict) -> list[tuple[str, float | None, float, bool]]:
+def check_gates(found: dict[str, Any], benign: dict[str, Any],
+                gates: dict[str, Any]) -> list[tuple[str, float | None, float, bool]]:
     """gap T28b: (gate, measured value, limit, passed) for each gate. `found` is the
     result on the model corpus, `benign` on the benign corpus, both from the whole
     pipeline. A value that cannot be measured fails."""
@@ -243,7 +249,7 @@ def run_gates(pipeline: Pipeline) -> bool:
     return all(passed for *_, passed in results)
 
 
-def main():
+def main() -> None:
     if "--gates" in sys.argv:
         pipeline = Pipeline()
         if "--provider" in sys.argv:

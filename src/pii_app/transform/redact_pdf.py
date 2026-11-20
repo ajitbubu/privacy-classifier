@@ -33,6 +33,7 @@ and is not found; a PDF whose text PDFium orders differently from the scan
 import io
 import unicodedata
 from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from PIL import Image, ImageDraw
 
@@ -40,6 +41,11 @@ from ..extract.core import MAX_PIXELS, extract
 from ..schema import ScanError
 from ..settings import load_settings
 from .redact_image import PAD, _cover, _is_black, _legible, _padded, _words, check_source
+
+if TYPE_CHECKING:
+    from .redact import Redacted, Span
+
+Rect = tuple[Any, ...]  # a box: PIL or PDFium coordinates
 
 SCALE = 2  # the scale extraction renders a page at for OCR: the words must match
 PDF_REMOVALS = [
@@ -57,7 +63,8 @@ def _plain(char: str) -> list[str]:
             if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf", "Cn", "Co")]
 
 
-def _native_rects(text: str, spans: list, textpage, conv, size) -> list[tuple]:
+def _native_rects(text: str, spans: "list[Span]", textpage: Any, conv: Any,
+                  size: tuple[int, int]) -> list[Rect]:
     """(pixel box, covered text) for each line of each span on a page read as text."""
     import pypdfium2.raw as pdfium_c
 
@@ -96,12 +103,13 @@ def _native_rects(text: str, spans: list, textpage, conv, size) -> list[tuple]:
         if not lines:
             raise RedactionError("position_unmapped")
         covered = text[span.start:span.end]
-        rects += [(_padded(tuple(int(v) for v in (line[0], line[1], line[2] + 1, line[3] + 1)),
+        rects += [(_padded((int(line[0]), int(line[1]), int(line[2] + 1), int(line[3] + 1)),
                            size), covered) for line in lines]
     return rects
 
 
-def _native_frame(page, text: str, spans: list) -> tuple[Image.Image, list[tuple]]:
+def _native_frame(page: Any, text: str,
+                  spans: "list[Span]") -> tuple[Image.Image, list[Rect]]:
     import pypdfium2.raw as pdfium_c
 
     from .redact import RedactionError
@@ -133,7 +141,8 @@ def _native_frame(page, text: str, spans: list) -> tuple[Image.Image, list[tuple
     return frame, rects
 
 
-def redact_pdf(data: bytes, spans: Iterable, expected: tuple | None = None):
+def redact_pdf(data: bytes, spans: "Iterable[Span]", expected: tuple[bytes, dict[str, str]] | None = None
+                ) -> "Redacted":
     import pypdfium2 as pdfium
     from pypdf import PdfReader, PdfWriter
 
@@ -155,7 +164,7 @@ def redact_pdf(data: bytes, spans: Iterable, expected: tuple | None = None):
                              else "file_not_fully_scanned")
     pages = {segment.anchor.path: segment for segment in document.segments}
 
-    by_page: dict[str, list] = {}
+    by_page: dict[str, "list[Span]"] = {}
     for span in ordered:
         if span.locus not in pages:
             raise RedactionError("position_unmapped")
@@ -178,7 +187,8 @@ def redact_pdf(data: bytes, spans: Iterable, expected: tuple | None = None):
                 segment = pages.get(locus)
                 if segment is None:  # a page with no text at all: kept as its picture
                     bitmap = page.render(scale=SCALE, draw_annots=False, may_draw_forms=False)
-                    frame, rects = bitmap.to_pil().convert("RGB"), []
+                    rects: list[Rect] = []
+                    frame = bitmap.to_pil().convert("RGB")
                     bitmap.close()
                 elif segment.method == "pdf_ocr":
                     bitmap = page.render(scale=SCALE)  # as the scan rendered it
@@ -212,7 +222,7 @@ def redact_pdf(data: bytes, spans: Iterable, expected: tuple | None = None):
     return Redacted(data=output, masked=len(ordered), removals=list(PDF_REMOVALS))
 
 
-def _verify(output: bytes, boxes: dict[int, list[tuple]], sizes: dict[int, tuple],
+def _verify(output: bytes, boxes: dict[int, list[Rect]], sizes: dict[int, tuple[int, int]],
             lang: str | None) -> None:
     """On the bytes that will be stored: the same pages, every box black, and
     (with OCR) no covered text readable where it was. Page images are stored

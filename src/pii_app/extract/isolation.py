@@ -30,7 +30,7 @@ def set_memory_limit(memory_mb: int) -> None:
 def run_isolated(context: Any, target: Callable[..., None], args: tuple[Any, ...],
                  timeout_s: float, poll_s: float,
                  on_tick: Callable[[], str | None] | None = None,
-                 on_message: Callable[[object], None] | None = None) -> tuple[str, object]:
+                 on_message: Callable[[Any], None] | None = None) -> tuple[str, Any]:
     """Returns ("ok", payload), ("failed", code), ("failed", "crashed"),
     ("failed", "time_limit"), or ("interrupted", action) when on_tick returns one."""
     parent, child = context.Pipe(duplex=False)

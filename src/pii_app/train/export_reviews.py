@@ -24,8 +24,10 @@ by its owner only, and never under an evaluation directory. Only counts are prin
 import json
 import os
 from collections import Counter
+from collections.abc import Iterator
 from contextlib import ExitStack
 from pathlib import Path
+from typing import Any, TextIO
 
 from ..resolution.resolve import REVIEW
 from ..resolution.verifier import verifier_input
@@ -40,7 +42,7 @@ class ExportError(Exception):
         super().__init__(code)
 
 
-def _open_new(path: Path):
+def _open_new(path: Path) -> TextIO:
     if in_gold_directory(path):
         raise ExportError("never_written_under_an_evaluation_directory")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -51,7 +53,8 @@ def _open_new(path: Path):
     return os.fdopen(descriptor, "w", encoding="utf-8")
 
 
-def upload_examples(store, storage, limits, counts: Counter):
+def upload_examples(store: Any, storage: Any, limits: Any,
+                    counts: Counter[str]) -> Iterator[dict[str, Any]]:
     """Label-1 examples from per-finding Redact decisions on review-band findings."""
     from ..transform.preview import _locus, _Mapped, _sources
 
@@ -81,15 +84,17 @@ def upload_examples(store, storage, limits, counts: Counter):
                        "label": 1, "entity": row["entity"], "origin": "upload_redact"}
 
 
-def source_examples(job, store, pipeline, keyring, settings, counts: Counter):
+def source_examples(job: Any, store: Any, pipeline: Any, keyring: Any, settings: Any,
+                    counts: Counter[str]) -> Iterator[dict[str, Any]]:
     """Label-0 examples from false-positive marks on review-band findings of one job."""
-    from ..jobs.jobs import asset_documents, build_connector, mask_locator
+    from ..connectors.base import mask_locator
+    from ..jobs.jobs import asset_documents, build_connector
 
     source_id = store.source_id(job.name)
     wanted = store.suppressed_findings(source_id, REVIEW) if source_id else []
     if not wanted:
         return
-    by_asset: dict[str, list[dict]] = {}
+    by_asset: dict[str, list[dict[str, Any]]] = {}
     for row in wanted:
         by_asset.setdefault(row["locator"], []).append(row)
     scanning = pipeline.with_detectors([])  # a copy; the verifier must not drop what we look for
@@ -130,10 +135,11 @@ def source_examples(job, store, pipeline, keyring, settings, counts: Counter):
             connector.close()
 
 
-def export_reviews(out: Path, *, store, pipeline, keyring, settings, storage=None,
-                   limits=None, jobs=()) -> dict:
+def export_reviews(out: Path, *, store: Any, pipeline: Any, keyring: Any, settings: Any,
+                   storage: Any = None, limits: Any = None,
+                   jobs: Any = ()) -> dict[str, Any]:
     """Write the examples; returns counts only."""
-    counts: Counter = Counter()
+    counts: Counter[str] = Counter()
     with _open_new(out) as handle:
         if storage is not None:
             for example in upload_examples(store, storage, limits, counts):

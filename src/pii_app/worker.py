@@ -31,7 +31,9 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from .audit.keys import KeyRing, load_keyring, load_pseudonym_key
 from .audit.normalize import NORMALIZATION_VERSION
@@ -69,16 +71,16 @@ STALE_AFTER_MS = 120_000
 @dataclass(frozen=True)
 class ChildResult:
     status: str  # ok | failed | interrupted
-    removals: list | None = None  # parts a redacted copy will drop (ui eng D15)
+    removals: list[str] | None = None  # parts a redacted copy will drop (ui eng D15)
     code: str | None = None  # failure code, or the control action that interrupted
 
 
-def _extract_child(conn, source: ObjectAccess, extension: str, settings: Settings,
-                   memory_mb: int):
+def _extract_child(conn: Any, source: ObjectAccess, extension: str, settings: Settings,
+                   memory_mb: int) -> None:
     """Runs in a fresh process, with access to this one object only (not the
     storage master key). Applies the memory limit, reads the encrypted
     original through the seekable reader, and sends each extracted document
-    as a ("batch", [dict]) message, then ("ok", {"removals": ...}). Large files
+    as a ("batch", [dict[str, Any]]) message, then ("ok", {"removals": ...}). Large files
     (Wave 3) are never held whole in memory. Never prints or logs content."""
     set_memory_limit(memory_mb)
     try:
@@ -118,7 +120,8 @@ def _extract_child(conn, source: ObjectAccess, extension: str, settings: Setting
 class ScanWorker:
     def __init__(self, store: Store, storage: EncryptedStorage, pipeline: Pipeline,
                  keyring: KeyRing, settings: Settings, worker_id: str | None = None,
-                 child_target=_extract_child, poll_seconds: float = POLL_SECONDS,
+                 child_target: Callable[..., None] = _extract_child,
+                 poll_seconds: float = POLL_SECONDS,
                  redactions: RedactionService | None = None):
         self.store, self.storage, self.pipeline = store, storage, pipeline
         self.redactions = redactions
@@ -179,7 +182,7 @@ class ScanWorker:
             log.warning("scan superseded: lease lost", extra={"scan_id": scan["id"]})
         return True
 
-    def _process(self, scan: dict, lease) -> None:
+    def _process(self, scan: dict[str, Any], lease: Any) -> None:
         scan_id = scan["id"]
         for file in self.store.list_scan_files(scan_id):
             if file["stage"] != "queued":
@@ -191,20 +194,20 @@ class ScanWorker:
             self.store.set_file_stage(lease, file["id"], "extracting")
             result = self._scan_file(lease, scan_id, file, scan.get("config") or {})
             if result.status == "interrupted":
-                self._release_for(lease, scan_id, result.code)
+                self._release_for(lease, scan_id, result.code or "stop")
                 return
             self.heartbeat()
         # Every file is finished; a pause or stop that arrived after the last
         # checkpoint has nothing left to act on.
         self.store.release_scan(lease, scan_id, "completed")
 
-    def _release_for(self, lease, scan_id: str, action: str) -> None:
+    def _release_for(self, lease: Any, scan_id: str, action: str) -> None:
         self.store.release_scan(lease, scan_id, "paused" if action == "pause" else "stopped")
 
     # --- one file -----------------------------------------------------------------
 
     # PRD P9: a failed file has a reason and never fails the scan
-    def _scan_file(self, lease, scan_id: str, file: dict, config: dict) -> ChildResult:
+    def _scan_file(self, lease: Any, scan_id: str, file: dict[str, Any], config: dict[str, Any]) -> ChildResult:
         """Extract in the child and detect here, one batch at a time: each batch
         is saved before the next is read, and pause/stop are honoured between
         batches (ui eng D16: the file restarts on resume). Records the outcome
@@ -214,7 +217,7 @@ class ScanWorker:
         # Until the file finishes its asset row claims nothing about it.
         pending = AssetRecord(coverage="partial", tier="UNDETERMINED", **asset_base)
         labels: list[str] = []
-        skipped: list[dict] = []
+        skipped: list[dict[str, Any]] = []
         batches = 0
         # Images and PDFs: what redaction will read again must match (redact_image.py).
         digests: dict[str, str] | None = {} if file["extension"] in BOXED else None
@@ -226,7 +229,7 @@ class ScanWorker:
         # gap T37: the merge step must know which types keep_selected will keep.
         pipeline = pipeline.with_selection(selected_entities(config))
 
-        def on_batch(raw_documents: list[dict]) -> None:
+        def on_batch(raw_documents: list[dict[str, Any]]) -> None:
             nonlocal batches
             if batches == 0:
                 self.store.set_file_stage(lease, file["id"], "detecting")
@@ -289,7 +292,7 @@ class ScanWorker:
 
 
 # PRD C3: a type switched off is not kept
-def keep_selected(stored: list, config: dict) -> list:
+def keep_selected(stored: list[Any], config: dict[str, Any]) -> list[Any]:
     """Apply the scan's Configure Detection choices: only the selected data
     types, and in Strict mode only findings with evidence. Balanced keeps
     everything the detectors return."""
@@ -300,7 +303,7 @@ def keep_selected(stored: list, config: dict) -> list:
             and (not strict or has_evidence(item.validation))]
 
 
-def _reason(code: str) -> dict:
+def _reason(code: str) -> dict[str, Any]:
     return {"code": code, "locus": None, "detail": None}
 
 

@@ -122,27 +122,18 @@ module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "p
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# NOT YET STRICT (19 modules, 2026-11-19; was 49): converted one by one (gap T50b).
+# NOT YET STRICT (10 modules, 2026-11-19; was 49): converted one by one (gap T50b).
 module = [
   "pii_app.api.routes",
   "pii_app.cli",
-  "pii_app.connectors.sql",
-  "pii_app.eval.evaluate",
   "pii_app.extract.core",
-  "pii_app.extract.mainframe",
   "pii_app.extract.structured",
   "pii_app.jobs.jobs",
-  "pii_app.jobs.report",
   "pii_app.store.store",
-  "pii_app.train.export_reviews",
   "pii_app.transform.preview",
   "pii_app.transform.redact",
-  "pii_app.transform.redact_image",
-  "pii_app.transform.redact_pdf",
   "pii_app.transform.redaction_service",
-  "pii_app.transform.results",
   "pii_app.transform.sql_copy",
-  "pii_app.worker",
 ]
 ignore_errors = true
 

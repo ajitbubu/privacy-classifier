@@ -54,7 +54,7 @@ def _scalar(value) -> str | None:
 class _Builder:
     """Collect "key: value" lines for one object with label and field spans."""
 
-    def __init__(self):
+    def __init__(self) -> None:
         self.lines, self.label_spans, self.field_spans, self.position = [], [], [], 0
         self.targets = []
 
