@@ -31,3 +31,20 @@ def test_isbn13():
     assert not isbn13("978-2-522-14218-4")      # check digit
     assert not isbn13("4111111111111")          # not 978/979
     assert not isbn13("978255214218")           # 12 digits
+
+
+# gap T50b: typing results() surfaced an unknown scan id failing on None.
+def test_results_refuse_an_unknown_scan(tmp_path):
+    from pii_app.store import store as store_mod
+    from pii_app.store.store import Store, StoreError
+    from pii_app.transform.results import results, summarize
+
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        for call in (results, summarize):
+            with pytest.raises(StoreError, match="scan_not_found"):
+                call(store, "no-such-scan")
+    finally:
+        store.close()
