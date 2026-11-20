@@ -54,3 +54,14 @@ def test_results_refuse_an_unknown_scan(tmp_path):
             build_preview(store, storage, "no-such-scan", 1, "label")
     finally:
         store.close()
+
+
+# gap T50b: a scan deleted between an action and the read of its view is a 404, not a 500.
+def test_a_scan_gone_before_its_view_is_not_found():
+    from fastapi import HTTPException
+
+    from pii_app.api.routes import _scan_view
+
+    with pytest.raises(HTTPException) as gone:
+        _scan_view(None)
+    assert (gone.value.status_code, gone.value.detail) == (404, "scan_not_found")

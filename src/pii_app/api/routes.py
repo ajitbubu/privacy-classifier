@@ -9,9 +9,10 @@ import shutil
 import threading
 import time
 from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Literal
+from typing import Any, Literal, cast
 from urllib.parse import quote, unquote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
@@ -56,7 +57,7 @@ from ..providers import (
     build_verifier,
 )
 from ..schema import ScanError, ScanResult
-from ..settings import load_settings
+from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import ApprovalStale, Store, StoreError, UploadedFile
@@ -132,7 +133,7 @@ def _token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
-def _session(request: Request):
+def _session(request: Request) -> Any:
     """The live session of this request's cookie, or None. A session ends when
     it expires, when the person signs out, or when their key leaves the keys file."""
     token = request.cookies.get(SESSION_COOKIE)
@@ -223,7 +224,7 @@ def authenticate(request: Request, x_api_key: str | None = Header(default=None))
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()
     keys_file = os.getenv("PII_API_KEYS_FILE")
     app.state.api_keys = load_api_keys(keys_file) if keys_file else None
@@ -261,7 +262,7 @@ app = FastAPI(
 
 
 @app.middleware("http")
-async def private_responses(request, call_next):
+async def private_responses(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -274,7 +275,7 @@ UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-type
 
 
 @app.middleware("http")
-async def require_csrf_header(request, call_next):
+async def require_csrf_header(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """UI write routes need X-PII-CSRF: 1, which a cross-site page cannot send
     without a CORS preflight this API never answers. The local proxy checks it
     too (web/src/proxyGuard.ts); this is the second layer (ui eng D5, outside #9)."""
@@ -285,8 +286,8 @@ async def require_csrf_header(request, call_next):
     return await call_next(request)
 
 
-@app.get("/health")
-def health():
+@app.get("/health", response_model=None)
+def health() -> Any:
     return {
         "status": "ok",
         "deployment": "development_local_only",
@@ -295,8 +296,8 @@ def health():
     }
 
 
-@app.get("/v1/catalog", dependencies=[Depends(authenticate)])
-def get_catalog(request: Request):
+@app.get("/v1/catalog", dependencies=[Depends(authenticate)], response_model=None)
+def get_catalog(request: Request) -> Any:
     """Data types, display groups and regulation packs for the Configure screen,
     with the custom data types people have added (their own category, no pack)."""
     store = getattr(request.app.state, "store", None)
@@ -304,8 +305,8 @@ def get_catalog(request: Request):
 
 
 # PRD U5: limits shown before upload
-@app.get("/v1/limits", dependencies=[Depends(authenticate)])
-def get_limits(request: Request):
+@app.get("/v1/limits", dependencies=[Depends(authenticate)], response_model=None)
+def get_limits(request: Request) -> Any:
     """Per-file limits and per-type capability, so the UI states only what the
     backend does: a type in accepted_extensions is scanned; one also in
     redactable_extensions gets a redacted copy."""
@@ -333,7 +334,7 @@ def get_limits(request: Request):
     }
 
 
-def _vault(request: Request):
+def _vault(request: Request) -> Any:
     """gap T26c: the tokenize vault, or None when it is off."""
     up = getattr(request.app.state, "uploads", None)
     return None if up is None else up.redactions.vault
@@ -344,19 +345,19 @@ def _pseudonym_key_configured(request: Request) -> bool:
     return bool(up is not None and up.redactions.pseudonym_key)
 
 
-def run_scan(data: bytes, filename: str):
+def run_scan(data: bytes, filename: str) -> ScanResult:
     if not scan_gate.acquire(blocking=False):
         raise HTTPException(429, "scanner_busy")
 
     settings = app.state.settings
     try:
-        return app.state.pipeline.scan(
+        return cast(ScanResult, app.state.pipeline.scan(
             data,
             filename,
             ocr=settings.ocr,
             force_pdf_ocr=settings.force_pdf_ocr,
             ocr_lang=settings.ocr_lang,
-        )
+        ))
     except ScanError as exc:
         raise HTTPException(422, exc.code) from None
     except Exception:
@@ -370,7 +371,7 @@ def run_scan(data: bytes, filename: str):
     response_model=ScanResult,
     dependencies=[Depends(authenticate)],
 )
-async def create_scan(file: UploadFile = File(...)):
+async def create_scan(file: UploadFile = File(...)) -> Any:
     try:
         filename = file.filename or ""
         try:
@@ -416,7 +417,7 @@ class Uploads:
     redactions: RedactionService
 
 
-def _build_uploads(settings, pipeline: Pipeline, store: Store | None,
+def _build_uploads(settings: Settings, pipeline: Pipeline, store: Store | None,
                    keyring: KeyRing | None) -> Uploads | None:
     if not (settings.data_dir and store):
         return None
@@ -433,7 +434,7 @@ def uploads(request: Request) -> Uploads:
     configured = getattr(request.app.state, "uploads", None)
     if configured is None:
         raise HTTPException(503, "upload_scans_not_configured")
-    return configured
+    return cast(Uploads, configured)
 
 
 _NOT_FOUND = {"scan_not_found", "occurrence_not_found", "output_not_found",
@@ -446,7 +447,7 @@ def _http_error(code: str) -> HTTPException:
     return HTTPException(404 if code in _NOT_FOUND else 409, code)
 
 
-def _scan(up: Uploads, scan_id: str) -> dict:
+def _scan(up: Uploads, scan_id: str) -> dict[str, Any]:
     scan = up.store.get_scan(scan_id)
     if scan is None:
         raise HTTPException(404, "scan_not_found")
@@ -459,11 +460,14 @@ _FILE_FIELDS = ("id", "ordinal", "extension", "size_bytes", "stage", "coverage",
                 "coverage_reasons", "error_code", "findings_count", "started_ms", "finished_ms")
 
 
-def _file_view(file: dict) -> dict:
+def _file_view(file: dict[str, Any]) -> dict[str, Any]:
     return {"name": file["display_name"], **{k: file[k] for k in _FILE_FIELDS}}
 
 
-def _scan_view(scan: dict, files: list[dict] | None = None) -> dict:
+def _scan_view(scan: dict[str, Any] | None,
+               files: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if scan is None:  # deleted between the action and this read (gap T50b)
+        raise HTTPException(404, "scan_not_found")
     view = {k: scan[k] for k in _SCAN_FIELDS}
     if files is not None:
         view["files"] = [_file_view(f) for f in files]
@@ -512,9 +516,9 @@ class Control(BaseModel):
     action: Literal["pause", "resume", "stop"]
 
 
-@app.post("/v1/upload-scans", status_code=201)
+@app.post("/v1/upload-scans", status_code=201, response_model=None)
 def create_upload_scan(body: NewScan, actor: str = Depends(authenticate),
-                       up: Uploads = Depends(uploads)):
+                       up: Uploads = Depends(uploads)) -> Any:
     scan_id = up.store.create_draft_scan(body.name.strip(), actor,
                                          retention_days=app.state.settings.retention_days)
     return _scan_view(up.store.get_scan(scan_id), [])
@@ -523,8 +527,8 @@ def create_upload_scan(body: NewScan, actor: str = Depends(authenticate),
 SCAN_LIST_LIMIT = 200  # newest first; "truncated" says when older scans were left out
 
 
-@app.get("/v1/upload-scans", dependencies=[Depends(authenticate)])
-def list_upload_scans(up: Uploads = Depends(uploads)):
+@app.get("/v1/upload-scans", dependencies=[Depends(authenticate)], response_model=None)
+def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
     scans = up.store.list_scans(limit=SCAN_LIST_LIMIT + 1)
     truncated = len(scans) > SCAN_LIST_LIMIT
     scans = scans[:SCAN_LIST_LIMIT]
@@ -538,8 +542,8 @@ def list_upload_scans(up: Uploads = Depends(uploads)):
 WORKER_STALE_MS = 30_000  # the UI banner shows after this long without a heartbeat
 
 
-@app.get("/v1/health", dependencies=[Depends(authenticate)])
-def get_health(request: Request):
+@app.get("/v1/health", dependencies=[Depends(authenticate)], response_model=None)
+def get_health(request: Request) -> Any:
     """API and worker status for the system banner (ui design 2B). The worker writes
     a heartbeat every loop; none for 30 s means scans and redactions won't move."""
     configured = getattr(request.app.state, "uploads", None)
@@ -553,9 +557,9 @@ def get_health(request: Request):
     return {"api": "ok", "worker": worker, "worker_last_seen_ms": last, "now_ms": now}
 
 
-@app.delete("/v1/upload-scans/{scan_id}/files")
+@app.delete("/v1/upload-scans/{scan_id}/files", response_model=None)
 def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depends(authenticate),
-                             up: Uploads = Depends(uploads)):
+                             up: Uploads = Depends(uploads)) -> Any:
     """"Delete Scan Files Now" (ui eng D23): only when idle; 409 scan_busy while the
     scan is running or pausing or a redaction is queued or running. A reviewer
     may discard a draft (cancelling an upload); after that it needs an admin."""
@@ -569,16 +573,16 @@ def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depend
     return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
 
 
-@app.get("/v1/upload-scans/{scan_id}", dependencies=[Depends(authenticate)])
-def get_upload_scan(scan_id: str, up: Uploads = Depends(uploads)):
+@app.get("/v1/upload-scans/{scan_id}", dependencies=[Depends(authenticate)], response_model=None)
+def get_upload_scan(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     return _scan_view(_scan(up, scan_id), up.store.list_scan_files(scan_id))
 
 
 @app.put("/v1/upload-scans/{scan_id}/files", status_code=201,
-         dependencies=[Depends(authenticate)])
+         dependencies=[Depends(authenticate)], response_model=None)
 async def upload_file(scan_id: str, request: Request,
                       x_file_name: str = Header(...), content_length: int = Header(...),
-                      up: Uploads = Depends(uploads)):
+                      up: Uploads = Depends(uploads)) -> Any:
     name = unquote(x_file_name)
     try:
         extension = validate_filename(name)
@@ -641,7 +645,8 @@ def _admit_upload(up: Uploads, scan_id: str, content_length: int) -> None:
         raise HTTPException(507, "storage_full")
 
 
-def _register_upload(up: Uploads, scan_id: str, name: str, extension: str, stored) -> dict:
+def _register_upload(up: Uploads, scan_id: str, name: str, extension: str,
+                     stored: Any) -> dict[str, Any]:
     # Mask the stem only: "a@example.com.txt" is itself an email address, and
     # masking it whole would drop the extension the download needs.
     display_name = mask_locator(name[:-len(extension)], up.keyring.fingerprint) + extension
@@ -659,8 +664,8 @@ def _register_upload(up: Uploads, scan_id: str, name: str, extension: str, store
 
 
 @app.delete("/v1/upload-scans/{scan_id}/files/{scan_file_id}",
-            dependencies=[Depends(authenticate)])
-def remove_draft_file(scan_id: str, scan_file_id: str, up: Uploads = Depends(uploads)):
+            dependencies=[Depends(authenticate)], response_model=None)
+def remove_draft_file(scan_id: str, scan_file_id: str, up: Uploads = Depends(uploads)) -> Any:
     """Upload screen's Remove: drafts only; the encrypted object goes too."""
     try:
         key = up.store.remove_draft_file(scan_id, scan_file_id)
@@ -687,8 +692,8 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
 
 
 # PRD S1
-@app.post("/v1/upload-scans/{scan_id}/start", dependencies=[Depends(authenticate)])
-def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)):
+@app.post("/v1/upload-scans/{scan_id}/start", dependencies=[Depends(authenticate)], response_model=None)
+def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)) -> Any:
     custom = {row["entity"]: row for row in up.store.list_custom_types()}
     _check_scan_config(body, set(custom))
     _check_style(body.style, up)
@@ -707,8 +712,8 @@ def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uplo
     return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
 
 
-@app.post("/v1/upload-scans/{scan_id}/control", dependencies=[Depends(authenticate)])
-def control_upload_scan(scan_id: str, body: Control, up: Uploads = Depends(uploads)):
+@app.post("/v1/upload-scans/{scan_id}/control", dependencies=[Depends(authenticate)], response_model=None)
+def control_upload_scan(scan_id: str, body: Control, up: Uploads = Depends(uploads)) -> Any:
     try:
         up.store.request_control(scan_id, body.action)
     except StoreError as exc:
@@ -716,8 +721,8 @@ def control_upload_scan(scan_id: str, body: Control, up: Uploads = Depends(uploa
     return _scan_view(up.store.get_scan(scan_id))
 
 
-@app.get("/v1/upload-scans/{scan_id}/results", dependencies=[Depends(authenticate)])
-def get_results(scan_id: str, up: Uploads = Depends(uploads)):
+@app.get("/v1/upload-scans/{scan_id}/results", dependencies=[Depends(authenticate)], response_model=None)
+def get_results(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     """Scan Results counts: coverage, detected = redacted + not redacted +
     awaiting (totals, per type, per file), reasons, and the redaction run."""
     _scan(up, scan_id)
@@ -725,8 +730,8 @@ def get_results(scan_id: str, up: Uploads = Depends(uploads)):
 
 
 # PRD R8: summary report (CSV)
-@app.get("/v1/upload-scans/{scan_id}/report", dependencies=[Depends(authenticate)])
-def download_report(scan_id: str, up: Uploads = Depends(uploads)):
+@app.get("/v1/upload-scans/{scan_id}/report", dependencies=[Depends(authenticate)], response_model=None)
+def download_report(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     """Download Report: the Scan Results counts as CSV. Still available after
     the scan's files are deleted (from the saved counts)."""
     _scan(up, scan_id)
@@ -743,8 +748,8 @@ class Rescan(BaseModel):
 
 
 # PRD C10: re-scan without uploading again
-@app.post("/v1/upload-scans/{scan_id}/rescan", dependencies=[Depends(authenticate)])
-def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads)):
+@app.post("/v1/upload-scans/{scan_id}/rescan", dependencies=[Depends(authenticate)], response_model=None)
+def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads)) -> Any:
     """Scan the same files again, e.g. "Scan Again with Strict Off" (ui design 2A).
     Decisions carry over to findings at the same position. With only, the
     files already scanned keep their results, so the settings cannot change."""
@@ -763,8 +768,8 @@ def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads
 
 # --- redacted outputs (ui eng D26: latest completed run only) ----------------------------
 
-@app.get("/v1/upload-scans/{scan_id}/redactions", dependencies=[Depends(authenticate)])
-def get_redactions(scan_id: str, up: Uploads = Depends(uploads)):
+@app.get("/v1/upload-scans/{scan_id}/redactions", dependencies=[Depends(authenticate)], response_model=None)
+def get_redactions(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     latest = up.redactions.outputs(scan_id)
     if latest is None:
@@ -779,13 +784,13 @@ def get_redactions(scan_id: str, up: Uploads = Depends(uploads)):
     }
 
 
-def _attachment(name: str) -> dict:
+def _attachment(name: str) -> dict[str, Any]:
     return {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name, safe='')}"}
 
 
 @app.get("/v1/upload-scans/{scan_id}/redactions/files/{scan_file_id}",
-         dependencies=[Depends(authenticate)])
-def download_redacted_file(scan_id: str, scan_file_id: str, up: Uploads = Depends(uploads)):
+         dependencies=[Depends(authenticate)], response_model=None)
+def download_redacted_file(scan_id: str, scan_file_id: str, up: Uploads = Depends(uploads)) -> Any:
     try:
         name, chunks = up.redactions.open_output(scan_id, scan_file_id)
     except RedactionError as exc:
@@ -794,8 +799,8 @@ def download_redacted_file(scan_id: str, scan_file_id: str, up: Uploads = Depend
                              headers=_attachment(f"redacted-{name}"))
 
 
-@app.get("/v1/upload-scans/{scan_id}/redactions/archive", dependencies=[Depends(authenticate)])
-def download_redacted_archive(scan_id: str, up: Uploads = Depends(uploads)):
+@app.get("/v1/upload-scans/{scan_id}/redactions/archive", dependencies=[Depends(authenticate)], response_model=None)
+def download_redacted_archive(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     try:
         stream = up.redactions.stream_zip(scan_id)
     except RedactionError as exc:
@@ -815,7 +820,7 @@ def named_actor(actor: str = Depends(authenticate)) -> str:
     return actor
 
 
-def _style(scan: dict, style: str | None) -> str:
+def _style(scan: dict[str, Any], style: str | None) -> str:
     chosen = style or scan["config"].get("style") or "label"
     _check_style(chosen)
     if chosen not in STYLES:
@@ -823,9 +828,9 @@ def _style(scan: dict, style: str | None) -> str:
     return chosen
 
 
-@app.get("/v1/upload-scans/{scan_id}/preview", dependencies=[Depends(authenticate)])
+@app.get("/v1/upload-scans/{scan_id}/preview", dependencies=[Depends(authenticate)], response_model=None)
 def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
-                style: str | None = None, up: Uploads = Depends(uploads)):
+                style: str | None = None, up: Uploads = Depends(uploads)) -> Any:
     """One page (25 rows) of findings with masked values, their effective
     decisions, the per-type Decisions table, and the hashes to send back on
     approval. Masked strings are computed now and never stored."""
@@ -863,9 +868,9 @@ def _check_style(style: str | None, up: Uploads | None = None) -> None:
         raise HTTPException(409, "vault_not_configured")
 
 
-@app.put("/v1/upload-scans/{scan_id}/decisions/types/{entity}")
+@app.put("/v1/upload-scans/{scan_id}/decisions/types/{entity}", response_model=None)
 def put_type_decision(scan_id: str, entity: str, body: TypeDecision,
-                      actor: str = Depends(named_actor), up: Uploads = Depends(uploads)):
+                      actor: str = Depends(named_actor), up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     if not is_data_type(entity):
         raise HTTPException(422, "unknown_data_type")
@@ -879,17 +884,17 @@ def put_type_decision(scan_id: str, entity: str, body: TypeDecision,
     return {"entity": entity, "decision": body.decision}
 
 
-@app.delete("/v1/upload-scans/{scan_id}/decisions/types/{entity}")
+@app.delete("/v1/upload-scans/{scan_id}/decisions/types/{entity}", response_model=None)
 def delete_type_decision(scan_id: str, entity: str, actor: str = Depends(named_actor),
-                         up: Uploads = Depends(uploads)):
+                         up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     up.store.clear_type_decision(scan_id, entity, actor)
     return {"entity": entity, "decision": None}
 
 
-@app.put("/v1/upload-scans/{scan_id}/decisions/findings/{occurrence_id}")
+@app.put("/v1/upload-scans/{scan_id}/decisions/findings/{occurrence_id}", response_model=None)
 def put_finding_decision(scan_id: str, occurrence_id: str, body: FindingDecision,
-                         actor: str = Depends(named_actor), up: Uploads = Depends(uploads)):
+                         actor: str = Depends(named_actor), up: Uploads = Depends(uploads)) -> Any:
     if up.store.occurrence_scan_id(occurrence_id) != scan_id:
         raise HTTPException(404, "occurrence_not_found")
     _check_style(body.style, up)
@@ -908,9 +913,9 @@ class Approval(BaseModel):
     confirm: Literal[True]  # the "I have reviewed..." checkbox
 
 
-@app.post("/v1/upload-scans/{scan_id}/approve", status_code=202)
+@app.post("/v1/upload-scans/{scan_id}/approve", status_code=202, response_model=None)
 def approve(scan_id: str, body: Approval, actor: str = Depends(named_actor),
-            up: Uploads = Depends(uploads)):
+            up: Uploads = Depends(uploads)) -> Any:
     """Approve and Redact (ui eng D17): runs exactly the previewed snapshot, or
     409 approval_stale naming what changed ("Preview again")."""
     _scan(up, scan_id)
@@ -935,21 +940,21 @@ def job_store(request: Request) -> Store:
     store = getattr(request.app.state, "store", None)
     if store is None:
         raise HTTPException(503, "store_not_configured")
-    return store
+    return cast(Store, store)
 
 
 class Suppression(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-def _suppression(row: dict) -> dict:
+def _suppression(row: dict[str, Any]) -> dict[str, Any]:
     return {"finding_id": row["finding_id"], "reason": row["reason"],
             "suppressed_by": row["actor"], "suppressed_ms": row["created_ms"]}
 
 
-@app.put("/v1/findings/{finding_id}/suppression")
+@app.put("/v1/findings/{finding_id}/suppression", response_model=None)
 def suppress_finding(finding_id: str, body: Suppression, actor: str = Depends(named_actor),
-                     store: Store = Depends(job_store)):
+                     store: Store = Depends(job_store)) -> Any:
     """Idempotent: repeating it keeps the first reviewer, reason and time."""
     try:
         return _suppression(store.suppress_finding(finding_id, body.reason, actor))
@@ -957,17 +962,17 @@ def suppress_finding(finding_id: str, body: Suppression, actor: str = Depends(na
         raise _http_error(exc.code) from None
 
 
-@app.delete("/v1/findings/{finding_id}/suppression", status_code=204)
+@app.delete("/v1/findings/{finding_id}/suppression", status_code=204, response_model=None)
 def lift_suppression(finding_id: str, actor: str = Depends(named_actor),
-                     store: Store = Depends(job_store)):
+                     store: Store = Depends(job_store)) -> Any:
     try:
         store.lift_suppression(finding_id, actor)
     except StoreError as exc:
         raise _http_error(exc.code) from None
 
 
-@app.get("/v1/sources/{source}/suppressions", dependencies=[Depends(authenticate)])
-def list_suppressions(source: str, request: Request, store: Store = Depends(job_store)):
+@app.get("/v1/sources/{source}/suppressions", dependencies=[Depends(authenticate)], response_model=None)
+def list_suppressions(source: str, request: Request, store: Store = Depends(job_store)) -> Any:
     """A source's suppressions (source = the job name). `orphaned` is true when
     the finding's fingerprint key is no longer in the key ring: the value can
     never match that finding again, so if it is still there it is reported as
@@ -992,9 +997,9 @@ class Lookup(BaseModel):
     value: str = Field(min_length=1, max_length=500)
 
 
-@app.post("/v1/lookup")
+@app.post("/v1/lookup", response_model=None)
 def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_actor),
-                 store: Store = Depends(job_store)):
+                 store: Store = Depends(job_store)) -> Any:
     """Where a value was found in scheduled sources. The value is fingerprinted
     in memory and never stored, logged or returned. Needs a named key: this
     route can tell whether a given person's identifier is in the estate, and
@@ -1013,9 +1018,9 @@ def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_acto
             "awaiting_rescan": sources_awaiting_rescan(store, body.entity)}
 
 
-@app.get("/v1/lookups", dependencies=[Depends(named_actor)])
+@app.get("/v1/lookups", dependencies=[Depends(named_actor)], response_model=None)
 def list_lookups(limit: int = Query(default=100, ge=1, le=1000),
-                 store: Store = Depends(job_store)):
+                 store: Store = Depends(job_store)) -> Any:
     """The lookup audit trail, newest first."""
     return {"lookups": [
         {"actor": row.actor, "entity": row.entity, "matches": row.matches,
@@ -1029,8 +1034,8 @@ class Detokenize(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-@app.post("/v1/detokenize")
-def detokenize(body: Detokenize, request: Request, actor: str = Depends(named_actor)):
+@app.post("/v1/detokenize", response_model=None)
+def detokenize(body: Detokenize, request: Request, actor: str = Depends(named_actor)) -> Any:
     """The value behind one token, for someone with the `detokenize` permission (a key
     in PII_API_KEYS_FILE that lists it; no role implies it). One token per request, with
     a reason; every request is audited before anything is returned, and rate limited.
@@ -1055,8 +1060,8 @@ class VaultErase(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
-@app.post("/v1/vault/erase")
-def vault_erase(body: VaultErase, request: Request, actor: str = Depends(named_actor)):
+@app.post("/v1/vault/erase", response_model=None)
+def vault_erase(body: VaultErase, request: Request, actor: str = Depends(named_actor)) -> Any:
     """A data subject's erasure: delete the vault row for this value, so every token
     for it resolves to nothing. Admin; audited; the value is never stored or logged."""
     vault = _vault(request)
@@ -1080,9 +1085,9 @@ class SignIn(BaseModel):
     api_key: str = Field(min_length=1, max_length=500)
 
 
-@app.post("/v1/session")
+@app.post("/v1/session", response_model=None)
 def sign_in(body: SignIn, request: Request, response: Response,
-            store: Store = Depends(job_store)):
+            store: Store = Depends(job_store)) -> Any:
     """Sign in with your own API key. Sets the session cookie and returns the
     CSRF value to send as X-PII-Session-CSRF on every write. A new session is
     made each time; the key is checked and then forgotten. Too many wrong
@@ -1125,9 +1130,9 @@ def sign_in(body: SignIn, request: Request, response: Response,
             "csrf": csrf, "expires_ms": expires_ms}
 
 
-@app.get("/v1/session")
+@app.get("/v1/session", response_model=None)
 def current_session(request: Request, actor: str = Depends(authenticate),
-                    x_api_key: str | None = Header(default=None)):
+                    x_api_key: str | None = Header(default=None)) -> Any:
     """Who is signed in. With a session: its CSRF value and expiry, so a page
     that was reloaded can keep working."""
     row = None if x_api_key is not None else _session(request)
@@ -1138,9 +1143,9 @@ def current_session(request: Request, actor: str = Depends(authenticate),
             "csrf": row.csrf, "expires_ms": row.expires_ms}
 
 
-@app.delete("/v1/session", status_code=204)
+@app.delete("/v1/session", status_code=204, response_model=None)
 def sign_out(request: Request, response: Response, _actor: str = Depends(authenticate),
-             store: Store = Depends(job_store)):
+             store: Store = Depends(job_store)) -> Any:
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         store.delete_session(_token_hash(token))
@@ -1159,19 +1164,19 @@ class PolicyBody(ScanConfig):
     overrides: dict[str, str] = Field(default_factory=dict)  # data type -> style
 
 
-def _policy_view(row: dict) -> dict:
+def _policy_view(row: dict[str, Any]) -> dict[str, Any]:
     return {"id": row["id"], "name": row["name"], "created_by": row["created_by"],
             "created_ms": row["created_ms"], **row["config"]}
 
 
-@app.get("/v1/policies", dependencies=[Depends(authenticate)])
-def list_policies(store: Store = Depends(job_store)):
+@app.get("/v1/policies", dependencies=[Depends(authenticate)], response_model=None)
+def list_policies(store: Store = Depends(job_store)) -> Any:
     return {"policies": [_policy_view(row) for row in store.list_policies()]}
 
 
-@app.post("/v1/policies", status_code=201)
+@app.post("/v1/policies", status_code=201, response_model=None)
 def save_policy(body: PolicyBody, actor: str = Depends(authenticate),
-                store: Store = Depends(job_store)):
+                store: Store = Depends(job_store)) -> Any:
     name = body.name.strip()
     if not name:
         raise HTTPException(422, "policy_name_required")
@@ -1185,8 +1190,8 @@ def save_policy(body: PolicyBody, actor: str = Depends(authenticate),
         raise _http_error(exc.code) from None
 
 
-@app.delete("/v1/policies/{policy_id}", status_code=204, dependencies=[Depends(authenticate)])
-def delete_policy(policy_id: str, store: Store = Depends(job_store)):
+@app.delete("/v1/policies/{policy_id}", status_code=204, dependencies=[Depends(authenticate)], response_model=None)
+def delete_policy(policy_id: str, store: Store = Depends(job_store)) -> Any:
     try:
         store.delete_policy(policy_id)
     except StoreError as exc:
@@ -1214,7 +1219,7 @@ class CustomTypeBody(BaseModel):
     window: int = Field(default=40, ge=1, le=200)
 
 
-def _custom_type_view(row: dict) -> dict:
+def _custom_type_view(row: dict[str, Any]) -> dict[str, Any]:
     definition = row["definition"]
     return {"id": row["id"], "entity": row["entity"], "name": row["name"],
             "description": row["description"], "pattern": definition["pattern"],
@@ -1223,14 +1228,14 @@ def _custom_type_view(row: dict) -> dict:
             "created_ms": row["created_ms"]}
 
 
-@app.get("/v1/custom-types", dependencies=[Depends(authenticate)])
-def list_custom_types(store: Store = Depends(job_store)):
+@app.get("/v1/custom-types", dependencies=[Depends(authenticate)], response_model=None)
+def list_custom_types(store: Store = Depends(job_store)) -> Any:
     return {"custom_types": [_custom_type_view(row) for row in store.list_custom_types()]}
 
 
-@app.post("/v1/custom-types", status_code=201)
+@app.post("/v1/custom-types", status_code=201, response_model=None)
 def add_custom_type(body: CustomTypeBody, actor: str = Depends(named_actor),
-                    store: Store = Depends(job_store)):
+                    store: Store = Depends(job_store)) -> Any:
     name = " ".join(body.name.split())
     entity = "CUSTOM_" + re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")[:40].strip("_")
     if not CUSTOM_ENTITY.match(entity):
@@ -1249,8 +1254,8 @@ def add_custom_type(body: CustomTypeBody, actor: str = Depends(named_actor),
 
 
 @app.delete("/v1/custom-types/{custom_type_id}", status_code=204,
-            dependencies=[Depends(named_actor)])
-def delete_custom_type(custom_type_id: str, store: Store = Depends(job_store)):
+            dependencies=[Depends(named_actor)], response_model=None)
+def delete_custom_type(custom_type_id: str, store: Store = Depends(job_store)) -> Any:
     """Scans that already started keep the definition they copied."""
     try:
         store.delete_custom_type(custom_type_id)
