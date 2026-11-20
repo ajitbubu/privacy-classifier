@@ -122,10 +122,9 @@ module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "p
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-# NOT YET STRICT (2 modules, 2026-11-19; was 49): converted one by one (gap T50b).
+# NOT YET STRICT (1 module, 2026-11-19; was 49): converted one by one (gap T50b).
 module = [
   "pii_app.store.store",
-  "pii_app.transform.redact",
 ]
 ignore_errors = true
 
