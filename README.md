@@ -114,7 +114,7 @@ keep that file somewhere the model's own storage cannot change (a config
 repository, a read-only mount):
 
 ```bash
-privacy-scan model manifest --path models/gliner2-pii --out /etc/pii/model-manifest.json
+privacy-scan model manifest --path models/gliner2-pii --revision <hash> --out /etc/pii/model-manifest.json
 export PII_MODEL_MANIFEST=/etc/pii/model-manifest.json
 ```
 
@@ -124,6 +124,8 @@ before loading the model. A changed, missing or added file stops startup with
 rules. `privacy-scan model verify --path DIR --manifest FILE` lists which files
 differ (exit code 1). Unset, the directory is not checked. The check
 reads the whole directory on each start (a few seconds for a multi-gigabyte model).
+`--revision` records the checkpoint revision in the manifest (gap T52c), so each scan
+reports it and a mismatched `PII_MODEL_REVISION` fails startup.
 
 ## Run
 
@@ -204,9 +206,9 @@ role are shown switched off, with a line saying which role they need.
 |---|---|
 | `PII_NER_PROVIDER` | `gliner2` (default) or `none` (rules only, an explicit choice) |
 | `PII_MODEL_PATH` | Absolute path to the local model directory (required unless the provider is `none`) |
-| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/detectors/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.55 / 0.35 for the rest; not calibrated) |
-| `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Integrity-checked by its own `PII_MODEL_ADAPTER_MANIFEST` (gap T52c), not `PII_MODEL_MANIFEST`; when the base model is pinned, an adapter in use with no manifest is refused |
-| `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). When `PII_MODEL_MANIFEST` records a revision (`privacy-scan model manifest --revision`), a mismatch fails startup (gap T52c); the model files themselves are not re-hashed for it. |
+| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/detectors/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.50 / 0.50 for account and untrained labels, 0.55 / 0.35 for the rest; not calibrated) |
+| `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Integrity-checked by its own `PII_MODEL_ADAPTER_MANIFEST` (gap T52c), not `PII_MODEL_MANIFEST`; when `PII_MODEL_MANIFEST` is set, an adapter in use with no manifest is refused |
+| `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if neither it nor the manifest sets one). When `PII_MODEL_MANIFEST` records a revision (`privacy-scan model manifest --revision`), a mismatch fails startup (gap T52c); the model files themselves are not re-hashed for it. |
 | `PII_DEVICE` | `auto` (default: CUDA when a GPU is present, else CPU), `cpu`, or `cuda` (fails without a GPU) |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
