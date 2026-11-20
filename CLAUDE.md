@@ -190,7 +190,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
-- Types: mypy  (--strict over src/; pyproject lists older modules not yet strict, gap T50b)
+- Types: mypy  (--strict over all of src/, no exemptions; gap T50, T50b)
 - Coverage: pytest --cov  (fails under 85%)
 - Store schema: privacy-scan migrate
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log

@@ -37,6 +37,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy import event
@@ -44,7 +45,7 @@ from sqlalchemy import event
 from ..audit.keys import IDENTITY_COLUMNS
 from ..extract.core import UPLOAD_MAX_BYTES
 from ..resolution.resolve import REVIEW
-from ..schema import StoredFinding
+from ..schema import Fingerprint, StoredFinding
 
 # gap T33: provenance of a finding kept by default because it needs review.
 NEEDS_REVIEW = "default:needs_review"
@@ -454,7 +455,7 @@ class AssetRecord:
     scan_config_hash: str | None
     coverage: str
     tier: str
-    metadata: dict
+    metadata: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -462,7 +463,7 @@ class ClaimedEvent:
     id: str
     token: str
     kind: str
-    payload: dict
+    payload: dict[str, Any]
     attempts: int
     delivered: tuple[str, ...] = ()  # destinations that already accepted it
 
@@ -471,7 +472,7 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _alembic_config(url: str):
+def _alembic_config(url: str) -> Any:
     from alembic.config import Config
 
     config = Config()
@@ -485,7 +486,7 @@ READ_ONLY = "pii_read_only"  # connection execution option, set by Store._read
 
 def _configure_sqlite(engine: sa.Engine, busy_timeout_ms: int) -> None:
     @event.listens_for(engine, "connect")
-    def _on_connect(dbapi_connection, _record):
+    def _on_connect(dbapi_connection: Any, _record: Any) -> None:
         dbapi_connection.isolation_level = None  # SQLAlchemy emits BEGIN below
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
@@ -494,7 +495,7 @@ def _configure_sqlite(engine: sa.Engine, busy_timeout_ms: int) -> None:
         cursor.close()
 
     @event.listens_for(engine, "begin")
-    def _on_begin(connection):
+    def _on_begin(connection: Any) -> None:
         # Writes take the write lock up front (no deferred-upgrade SQLITE_BUSY).
         # Reads (Store._read) use a plain BEGIN: under WAL they see the last
         # commit and never wait for a writer, so the API answers while the
@@ -535,12 +536,22 @@ def migrate(url: str) -> None:
 def _head_revision() -> str:
     from alembic.script import ScriptDirectory
 
-    return ScriptDirectory.from_config(_alembic_config("sqlite://")).get_current_head()
+    head = ScriptDirectory.from_config(_alembic_config("sqlite://")).get_current_head()
+    if head is None:
+        raise StoreError("migrations_missing")
+    return head
 
 
-def _finding_key(item: StoredFinding) -> tuple:
+def _fingerprint(item: StoredFinding) -> Fingerprint:
+    """A stored finding always has one (gap T50b: stated, where it was assumed)."""
+    if item.fingerprint is None:
+        raise StoreError("finding_without_fingerprint")
+    return item.fingerprint
+
+
+def _finding_key(item: StoredFinding) -> tuple[str, str, str, str]:
     """A finding's identity within an asset (the findings table's dedupe key)."""
-    fp = item.fingerprint
+    fp = _fingerprint(item)
     return (item.structural_path, item.entity, fp.normalization_version, fp.digest)
 
 
@@ -557,7 +568,7 @@ MAX_SCAN_ATTEMPTS = 3
 RECOVERY_LIMIT_REASON = {"code": "scan_recovery_limit", "locus": None, "detail": None}
 
 
-def _digest(value) -> str:
+def _digest(value: object) -> str:
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"))
                           .encode()).hexdigest()
 
@@ -619,7 +630,7 @@ class Store:
             if row:
                 if row.kind != kind:
                     raise StoreError("source_kind_changed")
-                return row.id
+                return str(row.id)
             source_id = str(uuid.uuid4())
             conn.execute(sources.insert().values(
                 id=source_id, name=name, kind=kind, created_ms=self.clock()
@@ -630,7 +641,7 @@ class Store:
             return source_id
 
     def start_run(
-        self, source_id: str, job_snapshot: dict, versions: dict, stale_after_ms: int,
+        self, source_id: str, job_snapshot: dict[str, Any], versions: dict[str, Any], stale_after_ms: int,
         kind: str | None = None,
     ) -> tuple[str, Lease | None]:
         """Create a run and try to take the source's lease. Returns (run_id,
@@ -686,7 +697,7 @@ class Store:
             ))
             return run_id, Lease(source_id, run_id, generation)
 
-    def _fence(self, conn, lease: Lease) -> None:
+    def _fence(self, conn: sa.Connection, lease: Lease) -> None:
         """Refresh the heartbeat only if this lease is still current. Runs inside
         every write transaction, so a superseded run can never commit."""
         updated = conn.execute(
@@ -703,9 +714,9 @@ class Store:
         with self.engine.begin() as conn:
             self._fence(conn, lease)
 
-    def finish_run(self, lease: Lease, status: str, summary: dict,
+    def finish_run(self, lease: Lease, status: str, summary: dict[str, Any],
                    error_code: str | None = None,
-                   events: list[tuple[str, dict]] | None = None) -> None:
+                   events: list[tuple[str, dict[str, Any]]] | None = None) -> None:
         """Close the run, enqueue its alert events and release the lease in one
         fenced transaction, so a run's alerts exist exactly when it finished."""
         with self.engine.begin() as conn:
@@ -738,7 +749,7 @@ class Store:
 
     # --- assets and findings -----------------------------------------------------
 
-    def asset_state(self, source_id: str, locator: str):
+    def asset_state(self, source_id: str, locator: str) -> Any:
         with self._read() as conn:
             return conn.execute(
                 sa.select(assets).where(assets.c.source_id == source_id)
@@ -750,8 +761,8 @@ class Store:
         lease: Lease,
         asset: AssetRecord,
         stored: list[StoredFinding] | None,
-        events: list[tuple[str, dict]] | None = None,
-    ) -> dict:
+        events: list[tuple[str, dict[str, Any]]] | None = None,
+    ) -> dict[str, Any]:
         """Persist one asset's outcome in one fenced transaction: the asset row,
         its findings (upserted by identity; retired-key rows rewritten to the
         active key), and any alert events. stored=None means the asset was not
@@ -769,13 +780,13 @@ class Store:
                 _finding_id, new_id = self._upsert_finding(conn, asset_id, item, now_run)
                 if new_id:
                     new_ids.append(new_id)
-                    new_keys.add((item.structural_path, item.entity, item.fingerprint.digest))
+                    new_keys.add((item.structural_path, item.entity, _fingerprint(item).digest))
 
             for kind, payload in events or []:
                 self._enqueue(conn, now_run, kind, payload)
             return {"asset_id": asset_id, "new_finding_ids": new_ids, "new_keys": new_keys}
 
-    def _upsert_asset(self, conn, lease: Lease, asset: AssetRecord, scanned: bool) -> str:
+    def _upsert_asset(self, conn: sa.Connection, lease: Lease, asset: AssetRecord, scanned: bool) -> str:
         existing = conn.execute(
             sa.select(assets.c.id).where(assets.c.source_id == lease.source_id)
             .where(assets.c.locator == asset.locator)
@@ -789,14 +800,15 @@ class Store:
             values["last_scanned_run_id"] = lease.run_id
         if existing:
             conn.execute(assets.update().where(assets.c.id == existing.id).values(**values))
-            return existing.id
+            return str(existing.id)
         asset_id = str(uuid.uuid4())
         conn.execute(assets.insert().values(
             id=asset_id, source_id=lease.source_id, locator=asset.locator, **values
         ))
         return asset_id
 
-    def _upsert_finding(self, conn, asset_id: str, item: StoredFinding, run_id: str):
+    def _upsert_finding(self, conn: sa.Connection, asset_id: str, item: StoredFinding,
+                        run_id: str) -> tuple[str, str | None]:
         """Insert or refresh one finding. Returns (finding_id, new_id): new_id is
         the id when the finding was inserted, else None."""
         fp = item.fingerprint
@@ -839,15 +851,15 @@ class Store:
         ))
         return finding_id, finding_id
 
-    def _upsert_findings(self, conn, asset_id: str, stored: list[StoredFinding],
-                         run_id: str) -> dict[tuple, str]:
+    def _upsert_findings(self, conn: sa.Connection, asset_id: str, stored: list[StoredFinding],
+                         run_id: str) -> dict[tuple[Any, ...], str]:
         """_upsert_finding for a whole batch: one row per distinct value (detectors
         merged), existing rows read with one IN query per 500 digests, then one
         bulk UPDATE and one bulk INSERT. A value only stored under a retired key
         (rare: after key rotation) takes the per-item path. Returns finding ids
         by _finding_key."""
-        distinct: dict[tuple, tuple[StoredFinding, set[str]]] = {}
-        scores: dict[tuple, float | None] = {}  # gap T48: the highest of the occurrences
+        distinct: dict[tuple[Any, ...], tuple[StoredFinding, set[str]]] = {}
+        scores: dict[tuple[Any, ...], float | None] = {}  # gap T48: the highest of the occurrences
         for item in stored:
             if item.fingerprint is None:
                 raise StoreError("finding_without_fingerprint")
@@ -856,7 +868,7 @@ class Store:
             entry[1].add(item.detector)
             if item.score is not None:
                 scores[key] = max(scores.get(key) or 0.0, item.score)
-        existing: dict[tuple, tuple[str, list]] = {}
+        existing: dict[tuple[Any, ...], tuple[str, list[str]]] = {}
         digests = sorted({key[3] for key in distinct})
         for start in range(0, len(digests), 500):
             for row in conn.execute(
@@ -872,7 +884,7 @@ class Store:
 
         ids, updates, inserts = {}, [], []
         for key, (item, detectors) in distinct.items():
-            fp = item.fingerprint
+            fp = _fingerprint(item)
             if key in existing:
                 finding_id, old = existing[key]
                 updates.append(dict(b_id=finding_id, value_digest=fp.digest, key_id=fp.key_id,
@@ -905,23 +917,23 @@ class Store:
             conn.execute(findings.insert(), inserts)
         return ids
 
-    def findings_for_source(self, source_id: str) -> list:
+    def findings_for_source(self, source_id: str) -> list[Any]:
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(findings, assets.c.locator, assets.c.coverage,
                           suppressions.c.actor.label("suppressed_by"))
                 .join(assets, findings.c.asset_id == assets.c.id)
                 .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
                 .where(assets.c.source_id == source_id)
                 .order_by(assets.c.locator, findings.c.structural_path, findings.c.entity)
-            ).all()
+            ).all())
 
-    def assets_for_source(self, source_id: str) -> list:
+    def assets_for_source(self, source_id: str) -> list[Any]:
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(assets).where(assets.c.source_id == source_id)
                 .order_by(assets.c.locator)
-            ).all()
+            ).all())
 
     def count_runs(self, source_id: str, statuses: tuple[str, ...]) -> int:
         with self._read() as conn:
@@ -970,13 +982,13 @@ class Store:
                 ))
             ).scalar_one()
 
-    def run(self, run_id: str):
+    def run(self, run_id: str) -> Any:
         with self._read() as conn:
             return conn.execute(sa.select(runs).where(runs.c.id == run_id)).one()
 
     # --- diff and suppressions ---------------------------------------------------
 
-    def suppressed_findings(self, source_id: str, validation: str) -> list[dict]:
+    def suppressed_findings(self, source_id: str, validation: str) -> list[dict[str, Any]]:
         """gap T28d2: findings of a source, with this validation, that a reviewer currently
         marks as false positives. Identity only (no value is stored)."""
         with self._read() as conn:
@@ -995,7 +1007,7 @@ class Store:
                 sa.select(sources.c.id).where(sources.c.name == name)
             ).scalar_one_or_none()
 
-    def latest_run(self, source_id: str, statuses: tuple[str, ...] | None = None):
+    def latest_run(self, source_id: str, statuses: tuple[str, ...] | None = None) -> Any:
         """The source's newest run, optionally among the given statuses. A run
         skipped because the source was locked is not a run of the source."""
         query = (sa.select(runs).where(runs.c.source_id == source_id)
@@ -1006,13 +1018,13 @@ class Store:
         with self._read() as conn:
             return conn.execute(query).first()
 
-    def runs_for_source(self, source_id: str, limit: int) -> list:
+    def runs_for_source(self, source_id: str, limit: int) -> list[Any]:
         """The source's runs, newest first (every status, for `privacy-scan runs`)."""
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(runs).where(runs.c.source_id == source_id)
                 .order_by(runs.c.started_ms.desc()).limit(limit)
-            ).all()
+            ).all())
 
     def unlisted_asset_ids(self, source_id: str) -> set[str]:
         """Assets the source did not list in its latest run that listed assets
@@ -1021,7 +1033,7 @@ class Store:
         listing = ("completed", "partial")
         seen = runs.alias("seen")
         with self._read() as conn:
-            latest = conn.execute(
+            latest: int | None = conn.execute(
                 sa.select(sa.func.max(runs.c.started_ms))
                 .where(runs.c.source_id == source_id).where(runs.c.status.in_(listing))
             ).scalar_one()
@@ -1034,11 +1046,11 @@ class Store:
                 .where(seen.c.started_ms < latest)
             ).scalars())
 
-    def new_findings(self, run_id: str) -> list:
+    def new_findings(self, run_id: str) -> list[Any]:
         """Findings first seen in a run and not suppressed, counted per asset,
         entity and label: what a new_findings alert reports when it is sent."""
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(assets.c.id.label("asset_id"), assets.c.locator,
                           findings.c.entity, findings.c.internal_label,
                           sa.func.count().label("count"))
@@ -1048,15 +1060,15 @@ class Store:
                 .group_by(assets.c.id, assets.c.locator, findings.c.entity,
                           findings.c.internal_label)
                 .order_by(assets.c.locator, findings.c.entity, findings.c.internal_label)
-            ).all()
+            ).all())
 
     def findings_by_digest(self, entity: str, normalization_version: str,
-                           digests: dict[str, str]) -> list:
+                           digests: dict[str, str]) -> list[Any]:
         """Findings of scheduled sources whose value has one of these digests
         (key id -> digest), for the data-subject lookup. Each row also carries
         its asset's columns for diff.finding_status (id is the asset's)."""
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(
                     assets.c.id, assets.c.coverage, assets.c.last_scanned_run_id,
                     assets.c.locator, assets.c.source_id, sources.c.name.label("source"),
@@ -1073,7 +1085,7 @@ class Store:
                     for key_id, digest in digests.items()]))
                 .order_by(sources.c.name, assets.c.locator, findings.c.structural_path,
                           findings.c.id)
-            ).all()
+            ).all())
 
     def sources_awaiting_rescan(self, entity: str, normalization_version: str) -> list[str]:
         """Scheduled sources holding current findings of this entity fingerprinted
@@ -1096,7 +1108,7 @@ class Store:
     MAX_CUSTOM_TYPES = 100
 
     def create_custom_type(self, entity: str, name: str, description: str,
-                           definition: dict, actor: str) -> dict:
+                           definition: dict[str, Any], actor: str) -> dict[str, Any]:
         values = dict(id=str(uuid.uuid4()), entity=entity, name=name, description=description,
                       definition=definition, created_by=actor, created_ms=self.clock())
         try:
@@ -1110,7 +1122,7 @@ class Store:
             raise StoreError("custom_type_exists") from None
         return values
 
-    def list_custom_types(self) -> list[dict]:
+    def list_custom_types(self) -> list[dict[str, Any]]:
         with self._read() as conn:
             rows = conn.execute(sa.select(custom_types).order_by(custom_types.c.name)).all()
         return [dict(row._mapping) for row in rows]
@@ -1124,7 +1136,7 @@ class Store:
 
     # --- saved policies ------------------------------------------------------------
 
-    def create_policy(self, name: str, config: dict, actor: str) -> dict:
+    def create_policy(self, name: str, config: dict[str, Any], actor: str) -> dict[str, Any]:
         values = dict(id=str(uuid.uuid4()), name=name, config=config, created_by=actor,
                       created_ms=self.clock())
         try:
@@ -1134,7 +1146,7 @@ class Store:
             raise StoreError("policy_name_taken") from None
         return values
 
-    def list_policies(self) -> list[dict]:
+    def list_policies(self) -> list[dict[str, Any]]:
         with self._read() as conn:
             rows = conn.execute(sa.select(policies).order_by(policies.c.name)).all()
         return [dict(row._mapping) for row in rows]
@@ -1158,7 +1170,7 @@ class Store:
                 expires_ms=now + ttl_ms, key_digest=key_digest))
         return now + ttl_ms
 
-    def session(self, token_hash: str):
+    def session(self, token_hash: str) -> Any:
         """The session, or None when there is none or it has expired."""
         with self._read() as conn:
             return conn.execute(
@@ -1175,14 +1187,14 @@ class Store:
             conn.execute(lookup_events.insert().values(
                 actor=actor, entity=entity, matches=matches, created_ms=self.clock()))
 
-    def lookup_history(self, limit: int) -> list:
+    def lookup_history(self, limit: int) -> list[Any]:
         """Lookups, newest first."""
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(lookup_events).order_by(lookup_events.c.id.desc()).limit(limit)
-            ).all()
+            ).all())
 
-    def _suppressible(self, conn, finding_id: str) -> None:
+    def _suppressible(self, conn: sa.Connection, finding_id: str) -> None:
         """Only findings of scheduled sources: upload scans are reviewed through
         their own decisions."""
         found = conn.execute(
@@ -1194,7 +1206,7 @@ class Store:
         if found is None:
             raise StoreError("finding_not_found")
 
-    def suppress_finding(self, finding_id: str, reason: str, actor: str) -> dict:
+    def suppress_finding(self, finding_id: str, reason: str, actor: str) -> dict[str, Any]:
         """Mark a finding a false positive. Repeating it changes nothing: the
         first reviewer, reason and time stay.
 
@@ -1227,9 +1239,9 @@ class Store:
                 finding_id=finding_id, action="lift", reason=None, actor=actor,
                 created_ms=self.clock()))
 
-    def suppressions_for_source(self, source_id: str) -> list:
+    def suppressions_for_source(self, source_id: str) -> list[Any]:
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(suppressions, findings.c.entity, findings.c.structural_path,
                           findings.c.key_id, assets.c.locator)
                 .join(findings, suppressions.c.finding_id == findings.c.id)
@@ -1237,19 +1249,19 @@ class Store:
                 .where(assets.c.source_id == source_id)
                 .order_by(assets.c.locator, findings.c.structural_path, findings.c.entity,
                           suppressions.c.finding_id)
-            ).all()
+            ).all())
 
-    def suppression_history(self, finding_id: str) -> list:
+    def suppression_history(self, finding_id: str) -> list[Any]:
         with self._read() as conn:
-            return conn.execute(
+            return list(conn.execute(
                 sa.select(suppression_events)
                 .where(suppression_events.c.finding_id == finding_id)
                 .order_by(suppression_events.c.id)
-            ).all()
+            ).all())
 
     # --- alert outbox ------------------------------------------------------------
 
-    def _enqueue(self, conn, run_id: str, kind: str, payload: dict) -> str:
+    def _enqueue(self, conn: sa.Connection, run_id: str, kind: str, payload: dict[str, Any]) -> str:
         event_id = str(uuid.uuid4())
         conn.execute(alert_events.insert().values(
             id=event_id, run_id=run_id, kind=kind, payload=payload, status="pending",
@@ -1257,7 +1269,7 @@ class Store:
         ))
         return event_id
 
-    def enqueue_event(self, lease: Lease, kind: str, payload: dict) -> str:
+    def enqueue_event(self, lease: Lease, kind: str, payload: dict[str, Any]) -> str:
         with self.engine.begin() as conn:
             self._fence(conn, lease)
             return self._enqueue(conn, lease.run_id, kind, payload)
@@ -1345,11 +1357,11 @@ class Store:
 
     def event_counts(self) -> dict[str, int]:
         with self._read() as conn:
-            rows = conn.execute(
+            rows: Any = conn.execute(
                 sa.select(alert_events.c.status, sa.func.count())
                 .group_by(alert_events.c.status)
             ).all()
-        return {status: count for status, count in rows}
+        return {str(status): int(count) for status, count in rows}
 
     # --- upload scans ------------------------------------------------------------
     #
@@ -1391,7 +1403,7 @@ class Store:
             used = conn.execute(
                 sa.select(sa.func.coalesce(sa.func.sum(scan_files.c.size_bytes), 0))
                 .where(scan_files.c.scan_id == scan_id)).scalar()
-            if used + upload.size_bytes > UPLOAD_MAX_BYTES:
+            if (used or 0) + upload.size_bytes > UPLOAD_MAX_BYTES:
                 raise StoreError("upload_size_limit")
             # Next position after the highest so far: files can be removed from a
             # draft, so the count is not a free position.
@@ -1430,7 +1442,7 @@ class Store:
         return key
 
     # PRD C9: the configuration is stored and fixed at start
-    def queue_scan(self, scan_id: str, config: dict, config_hash: str) -> None:
+    def queue_scan(self, scan_id: str, config: dict[str, Any], config_hash: str) -> None:
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
                                           scans.c.files_state)
@@ -1444,12 +1456,12 @@ class Store:
             conn.execute(scans.update().where(scans.c.id == scan_id).values(
                 state="queued", config=config, config_hash=config_hash))
 
-    def get_scan(self, scan_id: str) -> dict | None:
+    def get_scan(self, scan_id: str) -> dict[str, Any] | None:
         with self._read() as conn:
             row = conn.execute(sa.select(scans).where(scans.c.id == scan_id)).first()
         return dict(row._mapping) if row else None
 
-    def list_scans(self, limit: int = 200) -> list[dict]:
+    def list_scans(self, limit: int = 200) -> list[dict[str, Any]]:
         """Newest first, for the Running Scans screen."""
         with self._read() as conn:
             rows = conn.execute(sa.select(scans).order_by(scans.c.created_ms.desc())
@@ -1457,7 +1469,7 @@ class Store:
         return [dict(r._mapping) for r in rows]
 
     # PRD P2: live counters
-    def scan_progress(self, scan_ids: list[str]) -> dict[str, dict]:
+    def scan_progress(self, scan_ids: list[str]) -> dict[str, dict[str, int]]:
         """Per scan: files finished (done, failed or not scanned) and findings in
         finished files, in one grouped query. Counts only ever rise while a scan
         runs (ui design 3A): an in-flight file adds nothing until it is done."""
@@ -1465,23 +1477,23 @@ class Store:
             return {}
         finished = scan_files.c.stage.in_(("done", "failed", "not_scanned"))
         with self._read() as conn:
-            rows = conn.execute(
+            rows: Any = conn.execute(
                 sa.select(scan_files.c.scan_id,
                           sa.func.sum(sa.case((finished, 1), else_=0)),
                           sa.func.sum(sa.case((scan_files.c.stage == "done",
                                                scan_files.c.findings_count), else_=0)))
                 .where(scan_files.c.scan_id.in_(scan_ids))
                 .group_by(scan_files.c.scan_id)).all()
-        return {scan_id: {"files_finished": int(done or 0), "findings": int(found or 0)}
+        return {str(scan_id): {"files_finished": int(done or 0), "findings": int(found or 0)}
                 for scan_id, done, found in rows}
 
-    def list_scan_files(self, scan_id: str) -> list[dict]:
+    def list_scan_files(self, scan_id: str) -> list[dict[str, Any]]:
         with self._read() as conn:
             rows = conn.execute(sa.select(scan_files).where(scan_files.c.scan_id == scan_id)
                                 .order_by(scan_files.c.ordinal)).all()
         return [dict(r._mapping) for r in rows]
 
-    def list_occurrences(self, scan_file_id: str) -> list[dict]:
+    def list_occurrences(self, scan_file_id: str) -> list[dict[str, Any]]:
         """Current occurrences of a file: those from the run that last scanned it."""
         with self._read() as conn:
             rows = conn.execute(
@@ -1494,7 +1506,7 @@ class Store:
         return [dict(r._mapping) for r in rows]
 
     # PRD S2, S4: pause, resume and stop
-    _CONTROL = {
+    _CONTROL: dict[str, dict[str, tuple[str, str | None]]] = {
         # action -> {from state: (new state, control flag)}
         "pause": {"running": ("pausing", "pause")},
         "resume": {"paused": ("queued", None)},
@@ -1512,7 +1524,7 @@ class Store:
             scan = conn.execute(sa.select(scans.c.state).where(scans.c.id == scan_id)).first()
             if scan is None:
                 raise StoreError("scan_not_found")
-            target = self._CONTROL[action].get(scan.state)
+            target = self._CONTROL[action].get(str(scan.state))
             if target is None:
                 raise StoreError("invalid_transition")
             state, control = target
@@ -1526,7 +1538,7 @@ class Store:
                 raise StoreError("invalid_transition")
             if state == "stopped":
                 self._mark_unscanned(conn, scan_id)
-        return state
+        return str(state)
 
     def scan_control(self, scan_id: str) -> str | None:
         with self._read() as conn:
@@ -1534,7 +1546,7 @@ class Store:
                                 .where(scans.c.id == scan_id)).scalar_one_or_none()
 
     # PRD S5: a paused scan survives a restart
-    def claim_next_scan(self, versions: dict, stale_after_ms: int) -> tuple[dict, Lease] | None:
+    def claim_next_scan(self, versions: dict[str, Any], stale_after_ms: int) -> tuple[dict[str, Any], Lease] | None:
         """Take the oldest queued scan and its source lease, or return None.
 
         A scan left running or pausing by a worker that died (its lease free or
@@ -1559,6 +1571,7 @@ class Store:
             ).all()
         candidates = [(row, False) for row in queued] + [(row, True) for row in orphaned]
         for (scan_id, source_id, old_run_id), recovering in candidates:
+            scan_id, source_id = str(scan_id), str(source_id)
             run_id, lease = self.start_run(source_id, {"scan_id": scan_id}, versions,
                                            stale_after_ms)
             if lease is None:
@@ -1596,8 +1609,10 @@ class Store:
                         self._give_up(lease, scan_id)
                         continue
                     log.warning("scan recovered from a stopped worker", extra={"scan_id": scan_id})
-                return self.get_scan(scan_id), lease
-            # Stopped or claimed between the read and the lease: give the lease back.
+                claimed = self.get_scan(scan_id)
+                if claimed is not None:
+                    return claimed, lease
+            # Stopped, claimed or deleted between the read and the lease: give the lease back.
             self.finish_run(lease, "cancelled", {})
         return None
 
@@ -1606,7 +1621,7 @@ class Store:
         last run that ended normally: a re-scan starts with a clean count."""
         stopped = ("abandoned", "superseded")
         with self._read() as conn:
-            last_ended = conn.execute(
+            last_ended: int | None = conn.execute(
                 sa.select(sa.func.max(runs.c.started_ms))
                 .where(runs.c.source_id == source_id)
                 # Not a run that never started work (skipped_locked, cancelled).
@@ -1633,7 +1648,7 @@ class Store:
     def set_file_stage(self, lease: Lease, scan_file_id: str, stage: str) -> None:
         with self.engine.begin() as conn:
             self._fence(conn, lease)
-            values = {"stage": stage}
+            values: dict[str, Any] = {"stage": stage}
             if stage == "extracting":
                 values["started_ms"] = self.clock()
             conn.execute(scan_files.update().where(scan_files.c.id == scan_file_id)
@@ -1646,7 +1661,7 @@ class Store:
         asset: AssetRecord,
         stored: list[StoredFinding] | None,
         coverage: str,
-        coverage_reasons: list[dict],
+        coverage_reasons: list[dict[str, Any]],
         error_code: str | None = None,
         removals: list[str] | None = None,
     ) -> int:
@@ -1674,11 +1689,11 @@ class Store:
             ))
             return len(merged)
 
-    def _merge_occurrences(self, conn, asset_id: str, lease: Lease, scan_file_id: str,
-                           stored: list[StoredFinding]) -> dict[tuple, dict]:
+    def _merge_occurrences(self, conn: sa.Connection, asset_id: str, lease: Lease, scan_file_id: str,
+                           stored: list[StoredFinding]) -> dict[tuple[Any, ...], dict[str, Any]]:
         """Upsert findings and build one occurrence row per distinct position
         and entity (detectors on the same span merge)."""
-        merged: dict[tuple, dict] = {}
+        merged: dict[tuple[Any, ...], dict[str, Any]] = {}
         finding_ids = self._upsert_findings(conn, asset_id, stored, lease.run_id)
         for item in stored:
             finding_id = finding_ids[_finding_key(item)]
@@ -1700,7 +1715,7 @@ class Store:
                 row["detectors"] = sorted([*row["detectors"], item.detector])
         return merged
 
-    def _carry_decisions(self, conn, scan_file_id: str, merged: dict[tuple, dict],
+    def _carry_decisions(self, conn: sa.Connection, scan_file_id: str, merged: dict[tuple[Any, ...], dict[str, Any]],
                          current_run: str, loci: set[str] | None = None) -> None:
         """Carry review decisions over from the file's previous results, matched
         by identity (this upload + canonical position + entity): eng run 2.
@@ -1769,7 +1784,7 @@ class Store:
             return len(merged)
 
     def finish_scan_file(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
-                         coverage: str, coverage_reasons: list[dict],
+                         coverage: str, coverage_reasons: list[dict[str, Any]],
                          removals: list[str] | None = None,
                          segment_digests: dict[str, str] | None = None) -> int:
         """Make the batches saved by add_file_batch the file's results. Returns
@@ -1788,7 +1803,7 @@ class Store:
                 coverage_reasons=coverage_reasons, error_code=None, removals=removals,
                 segment_digests=segment_digests, findings_count=count, finished_ms=now,
             ))
-            return count
+            return int(count or 0)
 
     # PRD S3, P8: resume rescans the cut-off file; start and end times kept
     def release_scan(self, lease: Lease, scan_id: str, state: str,
@@ -1822,7 +1837,7 @@ class Store:
                 .where(leases.c.generation == lease.generation)
                 .values(holder_run_id=None, heartbeat_ms=None))
 
-    def _mark_unscanned(self, conn, scan_id: str) -> None:
+    def _mark_unscanned(self, conn: sa.Connection, scan_id: str) -> None:
         conn.execute(
             scan_files.update()
             .where(scan_files.c.scan_id == scan_id)
@@ -1849,7 +1864,7 @@ class Store:
 
     # --- review decisions (ui design 3C, eng D22/D27) ----------------------------------
 
-    def requeue_scan(self, scan_id: str, config: dict, config_hash: str,
+    def requeue_scan(self, scan_id: str, config: dict[str, Any], config_hash: str,
                      only_not_scanned: bool = False) -> None:
         """Scan the same uploads again (e.g. with other settings). Every file is
         queued; its decisions carry over to findings at the same position.
@@ -1908,7 +1923,7 @@ class Store:
                 self._record_decision(conn, scan_id, "type", entity, None, None, None, None,
                                       actor)
 
-    def _record_decision(self, conn, scan_id: str, kind: str, entity: str,
+    def _record_decision(self, conn: sa.Connection, scan_id: str, kind: str, entity: str,
                          occurrence_id: str | None, decision: str | None, style: str | None,
                          reason: str | None, actor: str) -> None:
         conn.execute(decision_events.insert().values(
@@ -1947,12 +1962,12 @@ class Store:
                                    ).rowcount
             if updated != 1:  # a past run's finding: the preview it came from is stale
                 raise StoreError("occurrence_not_current")
-            entity = conn.execute(sa.select(occurrences.c.entity)
+            entity: str = conn.execute(sa.select(occurrences.c.entity)
                                   .where(occurrences.c.id == occurrence_id)).scalar_one()
             self._record_decision(conn, scan.id, "finding", entity, occurrence_id, decision,
                                   style, reason, actor)
 
-    def resolve_decisions(self, scan_id: str) -> list[dict]:
+    def resolve_decisions(self, scan_id: str) -> list[dict[str, Any]]:
         """Effective decision for every current finding of a scan, with
         precedence: the finding's own decision, then its type rule, then the
         default (redact; keep for a finding that needs review). Provenance
@@ -1960,7 +1975,7 @@ class Store:
         with self._read() as conn:
             return self._resolve(conn, scan_id)
 
-    def _resolve(self, conn, scan_id: str) -> list[dict]:
+    def _resolve(self, conn: sa.Connection, scan_id: str) -> list[dict[str, Any]]:
         rules = {r.entity: r for r in conn.execute(
             sa.select(type_decisions).where(type_decisions.c.scan_id == scan_id)).all()}
         rows = conn.execute(
@@ -1974,7 +1989,7 @@ class Store:
         # Numbered labels (PRD X6): within a data type, each distinct value gets
         # the next number in the order above, and keeps it wherever it appears
         # in the scan. The value is known only by its fingerprint.
-        numbers: dict[tuple, int] = {}
+        numbers: dict[tuple[Any, ...], int] = {}
         per_entity: dict[str, int] = {}
         resolved = []
         for row in rows:
@@ -2016,7 +2031,8 @@ class Store:
         with self._read() as conn:
             return self._snapshot_hashes(conn, scan_id, default_style)[0]
 
-    def _snapshot_hashes(self, conn, scan_id: str, default_style: str):
+    def _snapshot_hashes(self, conn: sa.Connection, scan_id: str,
+                         default_style: str) -> tuple[dict[str, str], list[dict[str, Any]]]:
         scan = conn.execute(sa.select(scans.c.config_hash).where(scans.c.id == scan_id)).first()
         if scan is None:
             raise StoreError("scan_not_found")
@@ -2034,13 +2050,13 @@ class Store:
         }
         return hashes, resolved
 
-    def preview_state(self, scan_id: str, default_style: str) -> tuple[dict, list[dict]]:
+    def preview_state(self, scan_id: str, default_style: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Snapshot hashes and the resolved decisions they cover, read together, so
         the hashes a preview hands back describe exactly the rows it showed."""
         with self.engine.begin() as conn:
             return self._snapshot_hashes(conn, scan_id, default_style)
 
-    def type_decisions(self, scan_id: str) -> list[dict]:
+    def type_decisions(self, scan_id: str) -> list[dict[str, Any]]:
         with self._read() as conn:
             rows = conn.execute(sa.select(type_decisions)
                                 .where(type_decisions.c.scan_id == scan_id)).all()
@@ -2054,7 +2070,7 @@ class Store:
                 .where(occurrences.c.id == occurrence_id)).scalar_one_or_none()
 
     def record_approval(self, scan_id: str, approved_by: str, default_style: str,
-                        previewed: dict, removal_inventory: dict
+                        previewed: dict[str, Any], removal_inventory: dict[str, Any]
                         ) -> tuple[str, str, list[str]]:
         """Snapshot the scan's current resolved decisions and queue their run.
 
@@ -2115,13 +2131,13 @@ class Store:
             conn.execute(redaction_runs.insert().values(
                 id=run_id, scan_id=scan_id, approval_id=approval_id, state="queued",
                 created_ms=now))
-            file_ids = conn.execute(sa.select(scan_files.c.id)
-                                    .where(scan_files.c.scan_id == scan_id)).scalars().all()
+            file_ids: list[str] = list(conn.execute(sa.select(scan_files.c.id)
+                                    .where(scan_files.c.scan_id == scan_id)).scalars().all())
             conn.execute(redaction_files.insert(), [
                 dict(run_id=run_id, scan_file_id=f, status="queued") for f in file_ids])
         return approval_id, run_id, superseded
 
-    def claim_redaction_run(self, stale_after_ms: int) -> tuple[dict, int] | None:
+    def claim_redaction_run(self, stale_after_ms: int) -> tuple[dict[str, Any], int] | None:
         """Take the oldest queued run, or one whose worker stopped beating.
         Returns (run, generation); unfinished files are redone."""
         now = self.clock()
@@ -2151,10 +2167,12 @@ class Store:
                              .values(status="queued"))
                 row = conn.execute(sa.select(redaction_runs)
                                    .where(redaction_runs.c.id == run.id)).first()
+                if row is None:  # updated above, in this transaction
+                    raise StoreError("redaction_run_not_found")
                 return dict(row._mapping), generation
         return None
 
-    def _fence_redaction(self, conn, run_id: str, generation: int) -> None:
+    def _fence_redaction(self, conn: sa.Connection, run_id: str, generation: int) -> None:
         """Like _fence: refresh the run's heartbeat only while this claim holds."""
         updated = conn.execute(
             redaction_runs.update().where(redaction_runs.c.id == run_id)
@@ -2165,12 +2183,14 @@ class Store:
         if updated != 1:
             raise LeaseLost()
 
-    def redaction_plan(self, run_id: str) -> list[dict]:
+    def redaction_plan(self, run_id: str) -> list[dict[str, Any]]:
         """Each file of the run with its source details and approved items; each
         item carries the approval's style options."""
         with self._read() as conn:
             run = conn.execute(sa.select(redaction_runs).where(redaction_runs.c.id == run_id)
                                ).first()
+            if run is None:
+                raise StoreError("redaction_run_not_found")
             files = conn.execute(
                 sa.select(redaction_files.c.status, scan_files)
                 .join(scan_files, scan_files.c.id == redaction_files.c.scan_file_id)
@@ -2187,9 +2207,9 @@ class Store:
                 .join(occurrences, occurrences.c.id == approval_items.c.occurrence_id)
                 .join(findings, findings.c.id == occurrences.c.finding_id)
                 .where(approval_items.c.approval_id == run.approval_id)).all()
-            options = conn.execute(sa.select(approvals.c.style_options)
+            options: Any = conn.execute(sa.select(approvals.c.style_options)
                                    .where(approvals.c.id == run.approval_id)).scalar_one()
-        by_file: dict[str, list[dict]] = {}
+        by_file: dict[str, list[dict[str, Any]]] = {}
         for item in items:
             by_file.setdefault(item.scan_file_id, []).append(
                 {**dict(item._mapping), "options": options})
@@ -2222,7 +2242,7 @@ class Store:
             conn.execute(redaction_runs.update().where(redaction_runs.c.id == run_id)
                          .values(state=state, error_code=error_code, finished_ms=self.clock()))
 
-    def current_run(self, scan_id: str) -> dict | None:
+    def current_run(self, scan_id: str) -> dict[str, Any] | None:
         """The scan's newest redaction run that isn't superseded, with its
         approval (who, when) and per-file status. None before any approval.
         Scan Results counts the approved items in SQL (outcome_counts)."""
@@ -2240,7 +2260,7 @@ class Store:
                 sa.select(redaction_files).where(redaction_files.c.run_id == run.id)).all()}
         return {**dict(run._mapping), "files": files}
 
-    def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple]:
+    def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple[Any, ...]]:
         """Current findings grouped by (file, entity, approved decision, style
         and whether it was kept only because it needs review), where the decision
         is the given approval's item for that finding or None when the approval
@@ -2261,7 +2281,7 @@ class Store:
                           approval_items.c.decision, approval_items.c.style,
                           for_review)).all()]
 
-    def latest_redaction(self, scan_id: str) -> dict | None:
+    def latest_redaction(self, scan_id: str) -> dict[str, Any] | None:
         """The scan's latest completed run, its approval, and per-file results
         (ui eng D26: downloads come from this run only)."""
         with self._read() as conn:
@@ -2336,7 +2356,7 @@ class Store:
             raise
         return lease
 
-    def finish_delete(self, lease: Lease, scan_id: str, snapshot: dict | None = None) -> None:
+    def finish_delete(self, lease: Lease, scan_id: str, snapshot: dict[str, Any] | None = None) -> None:
         """After the stored objects are gone: drop occurrence positions and the
         approval items that point at them, unlink outputs, mark files deleted.
         Approvals and run records stay as the audit trail; `snapshot` (the
@@ -2370,7 +2390,7 @@ class Store:
                                  **({"results_snapshot": snapshot} if snapshot else {})))
         self.finish_run(lease, "completed", {})
 
-    def expired_scans(self) -> list[dict]:
+    def expired_scans(self) -> list[dict[str, Any]]:
         with self._read() as conn:
             rows = conn.execute(sa.select(scans).where(scans.c.expires_ms <= self.clock())
                                 .where(scans.c.files_state != "deleted")).all()

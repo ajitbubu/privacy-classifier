@@ -104,9 +104,8 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
 
-# gap T50 (engine plan R-NFR-4): `mypy` checks src/ with --strict. The modules listed under
-# NOT YET STRICT predate the gate and are skipped until each is converted; the list may only
-# shrink (tests/unit/test_quality_gates.py). Any new module is strict from its first commit.
+# gap T50, T50b (engine plan R-NFR-4): `mypy` checks all of src/ with --strict, no exceptions
+# (tests/unit/test_quality_gates.py keeps it that way).
 [tool.mypy]
 files = ["src/pii_app"]
 # `mypy .` (as /verify runs it) checks the same: tests, scripts and tools are not typed.
@@ -120,13 +119,6 @@ module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "p
           "paramiko.*", "pyarrow.*", "pypdfium2.*", "pytesseract.*", "regex.*", "fastavro.*",
           "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*"]
 ignore_missing_imports = true
-
-[[tool.mypy.overrides]]
-# NOT YET STRICT (1 module, 2026-11-19; was 49): converted one by one (gap T50b).
-module = [
-  "pii_app.store.store",
-]
-ignore_errors = true
 
 # gap T50: `pytest --cov` fails under 85% (89% on 2026-11-19). Migrations run inside
 # Alembic, which coverage does not see.

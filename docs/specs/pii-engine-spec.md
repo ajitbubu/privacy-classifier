@@ -29,7 +29,7 @@
 > | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records the label configuration with thresholds and its hash (T51b) |
 > | R-NFR-1: GPU when available | T51e | Built: `PII_DEVICE` auto (default: CUDA when torch sees a GPU, else CPU), cpu or cuda (fails without a GPU); not measured on a GPU |
 > | R-NFR-2: no network at inference | T40 | Built: tests with sockets blocked, rules and the model |
-> | R-NFR-4: mypy --strict and 85% coverage | T50, T50b | Partly: `mypy` runs with --strict on src/ in CI and a test; 49 older modules are listed as not yet strict (T50b, the list may only shrink). Coverage 90%, gated at 85% |
+> | R-NFR-4: mypy --strict and 85% coverage | T50, T50b | Built: `mypy` --strict over all of src/ (no exemptions) in CI and a test; coverage 90%, gated at 85% |
 >
 > Not adopted: the separate repo, the Typer CLI and the `/v1/detect`, `/v1/redact` and
 > `/v1/labels` routes (R-API-2, §7), and the `CLAUDE.md` written for that repo. This repo's own

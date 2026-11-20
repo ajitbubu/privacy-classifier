@@ -65,3 +65,26 @@ def test_a_scan_gone_before_its_view_is_not_found():
     with pytest.raises(HTTPException) as gone:
         _scan_view(None)
     assert (gone.value.status_code, gone.value.detail) == (404, "scan_not_found")
+
+
+# gap T50b: a scan deleted between being taken and being read gives its lease back.
+def test_a_claimed_scan_that_is_gone_gives_its_lease_back(tmp_path, monkeypatch):
+    from test_worker import make_scan
+
+    from pii_app.store import store as store_mod
+    from pii_app.store.storage import EncryptedStorage
+    from pii_app.store.store import Store
+
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    try:
+        storage = EncryptedStorage(tmp_path / "data", bytes(range(32)))
+        scan_id = make_scan(store, storage, [b"Contact alex.morgan@example.com\n"])
+        monkeypatch.setattr(store, "get_scan", lambda _id: None)
+        assert store.claim_next_scan({}, 60_000) is None
+        monkeypatch.undo()
+        claimed = store.claim_next_scan({}, 60_000)  # the lease was given back
+        assert claimed is not None and claimed[0]["id"] == scan_id
+    finally:
+        store.close()

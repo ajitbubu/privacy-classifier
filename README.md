@@ -24,18 +24,19 @@ src/pii_app/
   detectors/     rules, country IDs, special categories, dictionary, GLiNER2 adapter,
                  model labels and manifest, merge step
   resolution/    review-band resolution and the local verifier
-  policy/        entity -> candidate mappings and internal labels, catalog, retention rules
+  policy/        entity -> candidate mappings and internal labels, catalog, retention rules, policy file
   audit/         normalization, fingerprints and API keys, data-subject lookup
-  transform/     redaction styles and writers, preview, results, transformed SQL copies
+  transform/     redaction styles and writers, preview, results, folder redaction, transformed SQL copies
   api/           authenticated REST API (FastAPI; `pii_app.api:app`)
   store/         store, encrypted storage, migrations, upload retention
   jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
   connectors/    folder, SQL, S3, SFTP, SharePoint
   train/         training data, LoRA fine-tuning, verifier training, review export
+  eval/          span and value evaluation, gates, score calibration
 tests/
-  test_pipeline.py            unit/regression tests (no model needed)
-  test_coverage.py            ID, keyword, GLiNER2-label and policy tests
-  test_model_integration.py   real-checkpoint tests (run after provisioning)
+  unit/          in-process unit/regression tests (no model needed)
+  integration/   real model, PostgreSQL, local servers, spawned processes
+  fixtures/      synthetic extraction fixtures
 ```
 
 ## Install
@@ -203,10 +204,10 @@ role are shown switched off, with a line saying which role they need.
 |---|---|
 | `PII_NER_PROVIDER` | `gliner2` (default) or `none` (rules only, an explicit choice) |
 | `PII_MODEL_PATH` | Absolute path to the local model directory (required unless the provider is `none`) |
-| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.55 / 0.35 for the rest; not calibrated) |
-| `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Not covered by `PII_MODEL_MANIFEST` |
-| `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). Not verified against the files on disk. |
-| `PII_DEVICE` | `cpu` (default) or `cuda` |
+| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/detectors/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.55 / 0.35 for the rest; not calibrated) |
+| `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Integrity-checked by its own `PII_MODEL_ADAPTER_MANIFEST` (gap T52c), not `PII_MODEL_MANIFEST`; when the base model is pinned, an adapter in use with no manifest is refused |
+| `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). When `PII_MODEL_MANIFEST` records a revision (`privacy-scan model manifest --revision`), a mismatch fails startup (gap T52c); the model files themselves are not re-hashed for it. |
+| `PII_DEVICE` | `auto` (default: CUDA when a GPU is present, else CPU), `cpu`, or `cuda` (fails without a GPU) |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
 | `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). OCR accuracy on Hindi is not measured. |
@@ -223,8 +224,8 @@ export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 ```
 
 Switchable does not mean equivalent accuracy or coverage. Run the same
-evaluation suite (planned; see HANDOVER.md backlog) before promoting a
-different provider.
+evaluation suite (`python -m pii_app.eval.evaluate --provider --gates`, same
+env as the model) before promoting a different provider.
 
 ## Security boundaries
 
