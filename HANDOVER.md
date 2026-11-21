@@ -1,5 +1,11 @@
 # Handover to Claude Code
 
+> **Status (2026-11-21):** this is the original handover of the starter package, kept as
+> a record. Most of the section 5 backlog has since been built; what is still missing
+> (policy versioning with legal review among it) is under "Production gaps" in CLAUDE.md. For the project as it
+> is now, read CLAUDE.md (architecture, commands, rules), README.md (install and run) and
+> docs/plans/2026-11-11-requirements-gap-plan.md (what was built, and what is not).
+
 This package is ready for Claude Code to pick up. Follow these steps in order.
 
 ## 1. Set up the project
