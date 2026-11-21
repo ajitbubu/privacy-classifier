@@ -15,7 +15,7 @@ SRC = ROOT / "src" / "pii_app"
 PACKAGES = ("extract", "detectors", "resolution", "policy", "audit", "transform", "api", "store",
             "jobs", "connectors", "train", "eval")
 TOP = {"__init__.py", "cli.py", "worker.py", "pipeline.py", "schema.py", "settings.py",
-       "providers.py"}
+       "providers.py", "server.py"}
 
 
 # gap T35a
@@ -26,6 +26,8 @@ def test_the_entry_points_are_where_operators_call_them():
     assert isinstance(api.app, FastAPI)  # `uvicorn pii_app.api:app`
     importlib.import_module("pii_app.worker").main  # `python -m pii_app.worker`
     importlib.import_module("pii_app.cli").main  # `privacy-scan`
+    # `uvicorn pii_app.server:create_app --factory` (serve S1)
+    importlib.import_module("pii_app.server").create_app
     help_text = subprocess.run([sys.executable, "-m", "pii_app.cli", "migrate", "--help"],
                                capture_output=True, text=True, check=True).stdout
     assert "usage" in help_text

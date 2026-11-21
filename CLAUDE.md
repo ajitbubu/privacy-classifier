@@ -89,6 +89,13 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - store/storage.py: encrypted at-rest storage (AES-GCM-HKDF streaming AEAD);
   plaintext never touches disk
   Parser children get an ObjectAccess (one object's subkey), never the master key.
+- server.py: production entry point (`uvicorn pii_app.server:create_app --factory`): the API
+  and the built UI (PII_UI_DIR) on one origin, Host must be in PII_UI_HOSTS, /api has the
+  Vite proxy's browser checks (web/src/proxyGuard.cases.json runs against both); only https
+  (HSTS; PII_UI_ALLOW_HTTP=1 for a local trial); CSP runs only the app's own scripts, no
+  framing (scripts/check-bundle.mjs refuses inline script); TLS ends at a proxy in front
+  (deploy/proxy/) or in uvicorn (docs/plans/2026-11-17-tls-ui-serving-plan.md;
+  docs/runbooks/upload-server.md)
 - worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
   honours pause/stop, then runs queued redactions and the retention sweep
 - extract/isolation.py: child process with time/memory limits for untrusted parsing
@@ -175,9 +182,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   tests/fixtures/: extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
-- Dockerfile, deploy/: one image (CLI, API, worker); compose (SQLite), Kubernetes
+- Dockerfile, deploy/: one image (CLI, API, worker, the built UI); compose (SQLite), Kubernetes
   manifests (Postgres, egress allowlist) and a Helm chart (deploy/helm) for the scheduled
-  scanner; deploy/smoke.sh
+  scanner; compose.upload.yaml for the upload product (UI + API over https, worker);
+  deploy/smoke.sh (both)
 - docs/specs/: the PRD (upload, scan control, redaction styles; each requirement has a
   build status), pii-engine-spec.md (the v1 engine plan, adopted through gap T21-T28) and
   README.md, the citation rules; docs/plans/: the requirements-gap plan
@@ -201,6 +209,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
 - Redacted copy of a folder: privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml]
   (runbooks in docs/runbooks/)
+- Production UI + API (https): docker compose -f deploy/compose.upload.yaml up -d, or
+  uvicorn pii_app.server:create_app --factory (README "The web UI on a server")
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,
   PII_API_KEYS_FILE; PII_UI_API_KEY is optional and skips the sign-in page;
@@ -272,8 +282,6 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 6. Report changed files, test results, and remaining limitations.
 
 ## Production gaps
-- TLS in front of the API and a production way to serve the UI (in-app API keys,
-  browser sessions and size limits exist; the local stack binds 127.0.0.1 only)
 - A release gate with the model loaded (the rules-only baselines in data/gold and data/benign run in CI on
   every push; GLiNER2 results are recorded by hand in data/gold/model/results/, CI has no
   model, and on the benign corpus the stock model flags every document: docs/plans, gap T31)

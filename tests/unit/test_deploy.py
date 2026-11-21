@@ -38,11 +38,82 @@ def test_the_image_runs_as_a_fixed_non_root_user_and_holds_no_model_or_secret():
     assert "uv sync --frozen" in dockerfile  # exactly the locked versions
     assert re.search(r"^ENTRYPOINT \[\"privacy-scan\"\]$", dockerfile, re.M)
     copied = re.findall(r"^COPY (?!--from)(.+)$", dockerfile, re.M)
-    assert copied == ["pyproject.toml uv.lock ./", "src ./src"]  # nothing else goes in
+    assert copied == [  # nothing else goes in: the Python project and the web UI's sources
+        "web/package.json web/package-lock.json ./",
+        "web/tsconfig.json web/vite.config.ts web/index.html ./",
+        "web/public ./public", "web/src ./src", "scripts/check-bundle.mjs /src/scripts/",
+        "pyproject.toml uv.lock ./", "src ./src"]
     ignore = [line for line in (ROOT / ".dockerignore").read_text().splitlines()
               if line and not line.startswith("#")]
     assert ignore[0] == "*"  # everything is left out unless listed
-    assert [line for line in ignore if line.startswith("!")] == ["!pyproject.toml", "!uv.lock", "!src"]
+    assert [line for line in ignore if line.startswith("!")] == [
+        "!pyproject.toml", "!uv.lock", "!src", "!web/package.json", "!web/package-lock.json",
+        "!web/tsconfig.json", "!web/vite.config.ts", "!web/index.html", "!web/public",
+        "!web/src", "!scripts/check-bundle.mjs"]
+
+
+def test_the_image_holds_the_built_ui_and_no_node():
+    """serve S5: the UI is built in its own stage, checked for inline script, and only
+    its output is copied into the image; the runtime has no Node."""
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    stages = re.split(r"^FROM ", dockerfile, flags=re.M)[1:]
+    assert [stage.split()[0] for stage in stages] == ["${NODE_IMAGE}", "${PYTHON_IMAGE}",
+                                                       "${PYTHON_IMAGE}"]
+    web, runtime = stages[0], stages[-1]
+    assert "npm ci" in web and "npm run build" in web and "npm run check:bundle" in web
+    assert "COPY --from=web /src/web/dist /opt/pii-ui" in runtime
+    assert "PII_UI_DIR=/opt/pii-ui" in runtime
+    assert "node" not in runtime.lower().replace("node_image", "")
+
+
+def test_compose_runs_the_upload_product_over_https_locked_down():
+    """serve S5: the API serves the UI over TLS on the only published port; migrate and
+    the worker have no network; every required setting is required."""
+    compose = yaml.safe_load((DEPLOY / "compose.upload.yaml").read_text())
+    services = compose["services"]
+    assert set(services) == {"migrate", "api", "worker"}
+    for name, service in services.items():
+        assert service["user"] == "10001:10001" and service["read_only"] is True, name
+        assert service["cap_drop"] == ["ALL"], name
+        assert service["security_opt"] == ["no-new-privileges:true"], name
+        environment = service["environment"]
+        for setting in ("PII_NER_PROVIDER", "PII_UI_HOSTS"):
+            assert ":?" in environment[setting], (name, setting)
+        assert "PII_UI_API_KEY" not in environment  # serve D3
+        assert {"storage_key", "hmac_keyring", "api_keys"} <= set(service["secrets"])
+    for name in ("migrate", "worker"):
+        assert services[name]["network_mode"] == "none" and "ports" not in services[name]
+    api_service = services["api"]
+    assert api_service["entrypoint"] == ["uvicorn"]
+    command = api_service["command"]
+    assert command[:2] == ["pii_app.server:create_app", "--factory"]
+    assert command[command.index("--ssl-certfile") + 1] == "/run/secrets/tls_cert"
+    assert command[command.index("--ssl-keyfile") + 1] == "/run/secrets/tls_key"
+    assert "--no-access-log" in command
+    assert api_service["ports"] == ["${PII_HTTPS_PORT:-8443}:8443"]
+    assert "PII_UI_ALLOW_HTTP" not in api_service["environment"]
+    assert "network_mode" not in api_service
+    # serve S7: trusts forwarded headers only from the proxy the operator names.
+    assert command[command.index("--forwarded-allow-ips") + 1] == "${PII_FORWARDED_ALLOW_IPS:-127.0.0.1}"
+
+
+@pytest.mark.parametrize("name", ["nginx.conf", "Caddyfile"])
+def test_the_proxy_examples_keep_tls_and_the_host_on_both_sides(name):
+    """serve S7: the proxy ends the browser's TLS and forwards to the API's https port,
+    verifying its certificate; the Host header the API checks is the browser's. deploy/smoke.sh
+    runs both files in front of the stack."""
+    text = (DEPLOY / "proxy" / name).read_text()
+    assert "https://127.0.0.1:8443" in text and "http://127.0.0.1" not in text
+    if name == "nginx.conf":
+        assert "proxy_ssl_verify on;" in text and "proxy_ssl_trusted_certificate" in text
+        assert "proxy_set_header Host $http_host;" in text
+        assert "proxy_set_header X-Forwarded-Proto https;" in text
+        assert "$proxy_add_x_forwarded_for" in text
+    else:
+        assert "tls_trust_pool file" in text and "tls_insecure_skip_verify" not in text
+        assert "header_up Host" not in text  # Caddy keeps the browser's Host by default
+    smoke = (DEPLOY / "smoke.sh").read_text()
+    assert f"deploy/proxy/{name}" in smoke
 
 
 def test_compose_runs_the_scanner_locked_down_with_no_route_out():

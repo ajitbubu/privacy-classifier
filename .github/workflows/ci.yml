@@ -91,7 +91,7 @@ jobs:
         run: npm run build && npm run check:bundle
 
   e2e:
-    name: End-to-end (real API, worker and proxy)
+    name: End-to-end (real API and worker; Vite proxy and the production server over https)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -115,7 +115,7 @@ jobs:
         working-directory: web
 
   image:
-    name: Image (non-root, scan with the network disabled)
+    name: Image (non-root, offline scan; upload product over https, direct and via nginx and Caddy)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

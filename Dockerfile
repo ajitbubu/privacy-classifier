@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# One image for the scanner CLI (`privacy-scan`), the API and the upload worker.
+# One image for the scanner CLI (`privacy-scan`), the API, the upload worker and the built
+# web UI (/opt/pii-ui, served by pii_app.server; serve S5). No Node at runtime.
 #
 #   docker build -t privacy-classifier .                          # model-backed (default)
 #   docker build --build-arg EXTRAS="postgres" -t ... .           # rules only, no torch
@@ -11,6 +12,20 @@
 # EXTRAS is a space-separated list of the extras in pyproject.toml. The model itself is
 # never in the image: mount it and point PII_MODEL_PATH at it. Scanning never downloads.
 ARG PYTHON_IMAGE=python:3.12-slim-bookworm
+ARG NODE_IMAGE=node:22-bookworm-slim
+
+FROM ${NODE_IMAGE} AS web
+WORKDIR /src/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY web/tsconfig.json web/vite.config.ts web/index.html ./
+COPY web/public ./public
+COPY web/src ./src
+COPY scripts/check-bundle.mjs /src/scripts/
+# The production CSP runs no inline script: refuse a build that has one (serve S4). The
+# key is invented: no UI key exists here, so none can reach the bundle.
+RUN npm run build \
+ && PII_UI_API_KEY=image-build-has-no-ui-key-0123456789abcdef npm run check:bundle
 
 FROM ${PYTHON_IMAGE} AS build
 ARG EXTRAS="gliner2 postgres"
@@ -31,7 +46,9 @@ RUN apt-get update \
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent scanner \
  && install -d -o 10001 -g 10001 -m 0700 /var/lib/pii /var/lib/pii/data
 COPY --from=build /opt/venv /opt/venv
+COPY --from=web /src/web/dist /opt/pii-ui
 ENV PATH=/opt/venv/bin:$PATH \
+    PII_UI_DIR=/opt/pii-ui \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HF_HUB_OFFLINE=1 \

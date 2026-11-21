@@ -207,10 +207,47 @@ uvicorn: it takes `X-Forwarded-For` only from the addresses in `--forwarded-allo
 Behind another proxy, start the API with `--forwarded-allow-ips <that proxy's address>`
 and have the proxy append the client's address (nginx: `$proxy_add_x_forwarded_for`);
 otherwise every caller has the proxy's address and the first limit applies to everyone
-together. Never set it to `*` when clients can reach the API directly. Behind a proxy that ends TLS,
-set `PII_SESSION_COOKIE_SECURE=1` so the session cookie is still marked Secure. A call outside
+together. Never set it to `*` when clients can reach the API directly. The session cookie is marked
+Secure when the request came over https, which behind a trusted proxy means its
+`X-Forwarded-Proto`; `PII_SESSION_COOKIE_SECURE=1` marks it Secure always. A call outside
 the caller's role gets `403 role_required`. In the UI, actions outside a person's
 role are shown switched off, with a line saying which role they need.
+
+### The web UI on a server (production)
+
+`pii_app.server` serves the built UI and the API on one origin, over https only
+(docs/plans/2026-11-17-tls-ui-serving-plan.md). Use the image and
+[deploy/compose.upload.yaml](deploy/compose.upload.yaml) (deploy/README.md, "The upload
+product"); without the image:
+
+```bash
+(cd web && npm ci && npm run build)
+export PII_UI_DIR="$PWD/web/dist" PII_UI_HOSTS=scan.example.com
+uvicorn pii_app.server:create_app --factory --host 0.0.0.0 --port 8443 --no-access-log \
+  --ssl-certfile tls.crt --ssl-keyfile tls.key
+```
+
+with the API's own settings (`PII_STORE_URL`, `PII_DATA_DIR`, `PII_STORAGE_KEY_FILE`,
+`PII_HMAC_KEYRING`, `PII_API_KEYS_FILE`) and the worker (`python -m pii_app.worker`) beside it.
+
+- `PII_UI_HOSTS` (required): the names people open, with the port unless 443. Any other
+  Host header is refused (`host_not_allowed`), which stops DNS rebinding.
+- Plain http is refused (`https_required`); every response carries HSTS (one year), a CSP
+  that runs only the app's own scripts and forbids framing, and API answers are never cached.
+  `PII_UI_ALLOW_HTTP=1` accepts http for a trial on one machine only.
+- The browser calls `/api/...`, with the same checks as the development proxy (Host, Origin,
+  `X-PII-CSRF` on writes; an `X-API-Key` header is dropped). Scripts and the CLI call
+  `/v1/...` with `X-API-Key`, as before. `/docs` is not served.
+- `PII_UI_API_KEY` is refused: it is the Vite dev server's single-user mode.
+- TLS can end at your own proxy instead: [deploy/proxy/nginx.conf](deploy/proxy/nginx.conf)
+  and [deploy/proxy/Caddyfile](deploy/proxy/Caddyfile) forward to the server's https port,
+  keep the Host header, and set `X-Forwarded-For`/`X-Forwarded-Proto`. Start the server with
+  `--forwarded-allow-ips <the proxy's address>` so sign-in limits see each person's address.
+  A proxy that forwards plain http instead must set `X-Forwarded-Proto: https`, and the server
+  believes it only from those addresses.
+- When something fails: [docs/runbooks/upload-server.md](docs/runbooks/upload-server.md).
+
+`scripts/start-local` (Vite on 127.0.0.1) stays the way to develop the UI.
 
 ## Model settings
 
