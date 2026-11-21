@@ -291,7 +291,12 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
               <TableCell>{r.type_name}</TableCell>
               <TableCell className="ex">{r.masked ?? <span className="muted">{UNAVAILABLE[r.unavailable_reason ?? ""] ?? "—"}</span>}</TableCell>
               <TableCell className="ex">
-                {r.decision === "keep" ? <span className="muted">Kept as is</span> : (r.after ?? <span className="muted">—</span>)}
+                {r.output === "removed" ? <span className="muted">Left out of the copy (form field)</span>
+                  : r.decision === "keep" ? <span className="muted">Kept as is</span>
+                  : (r.after ?? <span className="muted">—</span>)}
+                {r.output === "boxes" && r.decision === "redact" && r.after && (
+                  <span className="muted" style={{ display: "block", fontSize: 12 }}>A black box: PDF pages become images</span>
+                )}
                 {r.partly_redacted && (
                   <span className="partly">Partly redacted: overlaps a redacted finding</span>
                 )}

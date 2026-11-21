@@ -220,6 +220,16 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   found by, confidence, why, style, what the copy writes) with Redact / Keep (reason). The
   original is fetched once per file when a reviewer asks and kept while decisions change, so a
   decision does not record another view.
+- [x] **W35** Found testing a filled bank form: the model scored "Debit card" (a product on the
+  form) as a card number above its threshold, so it was redacted by default. A model span of an
+  entity written with digits (card, bank account, routing number, card security code and expiry,
+  phone) that has no digit is now `model_candidate_no_digits_needs_review` (resolve.NO_DIGITS): no
+  resolution step settles it (the RESTRICTED policy would have), and it starts as Keep, needs
+  review (store: resolve.NEEDS_PERSON). Kept, never dropped. GLiNER2Detector 2.2.0. Done 2026-11-21.
+- [x] **W36** Preview reads PDFs (it said "isn't available for this file type" while the side-by-side
+  view showed them): its own child path (`kind="pdf"`, preview.pdf_texts; span_values for tokens
+  is unchanged), and each row says how the copy writes it (`output`): a PDF page value is a black
+  box whatever the style, a form field is left out. Done 2026-11-21.
 
 ## PRD coverage
 

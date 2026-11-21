@@ -112,6 +112,8 @@ export interface PreviewRow {
   masked: string | null; after: string | null; unavailable_reason: string | null;
   decision: "redact" | "keep"; style: Style | null; reason: string | null; provenance: string;
   partly_redacted: boolean;
+  /** web W36: how the copy writes it: the style's output, a black box (PDF pages), or not at all. */
+  output?: "text" | "boxes" | "removed";
 }
 export interface Preview {
   page: number; page_size: number; total: number; style: Style;

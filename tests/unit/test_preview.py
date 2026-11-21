@@ -534,3 +534,19 @@ def test_unknown_style_options_are_refused_at_start(client, options):
                                           "style_options": options})
     assert started.status_code == 422
     assert client.get(f"/v1/upload-scans/{scan_id}", headers=NAMED).json()["state"] == "draft"
+
+
+# web W36: Preview reads a PDF too (it said "isn't available for this file type"), and says
+# how the copy writes each value: a black box on a page, nothing for a form field
+def test_a_pdf_previews_black_boxes_and_left_out_form_fields(client):
+    from test_pdf_form_values import ANNOTS, PHONE, WIDGETS
+    from test_redact_pdf import build, text_stream
+
+    data = build([text_stream([f"Contact: {EMAIL}"])], extra=WIDGETS, page_dict=ANNOTS)
+    scan_id = scanned(client, files=(("form.pdf", data),))
+    rows = preview(client, scan_id)["rows"]
+    page = next(r for r in rows if r["entity"] == "EMAIL" and r["output"] == "boxes")
+    assert page["masked"] == shape(EMAIL, "EMAIL") and page["unavailable_reason"] is None
+    assert set(page["after"]) == {"█"}  # a black box, not the style's label
+    form = next(r for r in rows if r["entity"] == "PHONE")
+    assert (form["output"], form["after"], form["masked"]) == ("removed", None, shape(PHONE, "PHONE"))

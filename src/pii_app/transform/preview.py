@@ -32,6 +32,7 @@ from ..extract.core import (
     _decoded_blocks,
     _text_lines,
     csv_dialect,
+    extract,
     table_segments,
 )
 from ..extract.isolation import run_isolated, set_memory_limit
@@ -116,6 +117,21 @@ def _eml_texts(data: bytes) -> dict[str, str] | None:
             for locus, text in (inner or {}).items():
                 texts[f"eml/attachment/{attachment}/{locus}"] = text
     return texts
+
+
+def section_output(extension: str, locus: str) -> str:
+    """web W34, W36: how a redacted copy writes a value at this locus. "text": the style's
+    output. A PDF copy is page images (transform/redact_pdf.py): "boxes", a black box
+    whatever the style; its form fields are not drawn at all, "removed"."""
+    if extension == ".pdf":
+        return "removed" if locus.endswith("/form") else "boxes"
+    return "text"
+
+
+def pdf_texts(data: bytes) -> dict[str, str]:
+    """web W36: a PDF's page text and form fields as the scan read them (no OCR: a page the
+    scan read with OCR has no text here, and its findings say the source is unavailable)."""
+    return {s.anchor.path: s.text for s in extract(data, "file.pdf", ocr=False).segments}
 
 
 def _locus(locus: str) -> str:
@@ -247,6 +263,8 @@ def _preview_child(conn: Any, source: ObjectAccess, extension: str, kind: str | 
     try:
         if kind is None:
             conn.send(("ok", source_texts(source.read_all(), extension)))
+        elif kind == "pdf":  # web W36: Preview only; span_values (tokens) never asks for it
+            conn.send(("ok", pdf_texts(source.read_all())))
         else:
             with source.open_reader() as reader:
                 conn.send(("ok", (csv_index if kind == "csv" else text_index)(reader)))
@@ -349,7 +367,8 @@ def _sources(storage: EncryptedStorage, scan: dict[str, Any], files: dict[str, A
         if large and file["extension"] not in LARGE_PREVIEW_TYPES:
             sources[file_id] = "file_too_large_to_preview"
             continue
-        kind = LARGE_PREVIEW_TYPES[file["extension"]] if large else None
+        kind = (LARGE_PREVIEW_TYPES[file["extension"]] if large
+                else "pdf" if file["extension"] == ".pdf" else None)
         ok, parsed = _parsed(storage, file, kind, limits)
         if not ok:
             sources[file_id] = "source_unavailable"
@@ -383,6 +402,7 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
     for r in rows:
         source = sources[r["scan_file_id"]]
         effective = None if r["decision"] == "keep" else (r["style"] or style)
+        output = section_output(files[r["scan_file_id"]]["extension"], _locus(r["locus"]))
         masked = after = None
         unavailable = source if isinstance(source, str) else None
         if unavailable is None:
@@ -394,13 +414,17 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
                 unavailable = "source_unavailable"
             else:
                 masked = shape(value, r["entity"])  # web K1
-                after = after_text(value, r["entity"], effective, options, r["label_number"])
+                # web W36: a PDF copy draws a black box whatever the style, and leaves its
+                # form fields out, so After shows that, not the style's output.
+                after = (None if output == "removed" else
+                         after_text(value, r["entity"], effective if output == "text" or effective is None
+                                    else "blackout", options, r["label_number"]))
                 del value
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
             "file_name": files[r["scan_file_id"]]["display_name"],
             "entity": r["entity"], "type_name": DATA_TYPES.get(r["entity"], ("", r["entity"]))[1],
-            "masked": masked, "after": after, "unavailable_reason": unavailable,
+            "masked": masked, "after": after, "unavailable_reason": unavailable, "output": output,
             "decision": r["decision"], "style": effective, "reason": r["reason"],
             "provenance": r["provenance"],
             "partly_redacted": r["occurrence_id"] in partly,

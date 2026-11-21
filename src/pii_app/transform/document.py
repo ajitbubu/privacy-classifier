@@ -19,13 +19,21 @@ import multiprocessing
 from typing import Any
 
 from ..audit.shape import shape_text
-from ..extract.core import MAX_BYTES, extract
+from ..extract.core import MAX_BYTES
 from ..extract.isolation import run_isolated, set_memory_limit
 from ..policy.catalog import DATA_TYPES
 from ..schema import ScanError
 from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
 from ..store.store import NEEDS_REVIEW, Store
-from .preview import PREVIEW_POLL_SECONDS, PreviewLimits, _locus, after_text, source_texts
+from .preview import (
+    PREVIEW_POLL_SECONDS,
+    PreviewLimits,
+    _locus,
+    after_text,
+    pdf_texts,
+    section_output,
+    source_texts,
+)
 from .redact import style_options
 
 log = logging.getLogger(__name__)
@@ -38,8 +46,7 @@ def document_texts(data: bytes, extension: str) -> dict[str, str] | None:
     """Locus -> text in document order, keyed as the scan's occurrences are.
     None for a format the viewer cannot show."""
     if extension == ".pdf":
-        document = extract(data, "file.pdf", ocr=False)
-        return {s.anchor.path: s.text for s in document.segments}
+        return pdf_texts(data)
     return source_texts(data, extension)
 
 
@@ -53,15 +60,6 @@ def _document_child(conn: Any, source: ObjectAccess, extension: str, memory_mb: 
 
 
 DOCUMENT_CHILD = _document_child  # tests replace it
-
-
-def section_output(extension: str, locus: str) -> str:
-    """web W34: how a redacted copy writes this section. "text": each value is replaced by
-    its style's output. A PDF copy is page images (transform/redact_pdf.py): "boxes", every
-    style drawn as a black box; its form fields are not drawn at all, "removed"."""
-    if extension == ".pdf":
-        return "removed" if locus.endswith("/form") else "boxes"
-    return "text"
 
 
 def _unavailable(file: dict[str, Any], reason: str) -> dict[str, Any]:
