@@ -27,9 +27,11 @@ everyone who can reach the server is a single-user mode of the Vite dev server o
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from pathlib import Path
 
 from starlette.responses import FileResponse, JSONResponse, Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 
 class ServerConfigError(ValueError):
@@ -66,7 +68,8 @@ def api_path(path: str) -> str | None:
     return "api" if path.startswith(API_PREFIX + "/") else "refuse"
 
 
-def check_ui_request(method: str, headers: dict[str, str], hosts, scheme: str) -> str | None:
+def check_ui_request(method: str, headers: dict[str, str], hosts: Collection[str],
+                     scheme: str) -> str | None:
     """A fixed error code, or None when a browser request to /api may proceed. As
     checkUiRequest in proxyGuard.ts, with the scheme of this server (serve S2):
     - Host must be ours (DNS rebinding);
@@ -108,17 +111,17 @@ def ui_hosts(value: str | None) -> frozenset[str]:
     return hosts
 
 
-def create_app():
+def create_app() -> Server:
     """uvicorn --factory: read the settings once, at startup, and fail on a bad one."""
     if os.getenv("PII_UI_API_KEY"):
         raise ServerConfigError("ui_api_key_not_allowed")
-    from .api import app as api
+    from .api.routes import app as api
 
     return Server(api, ui_root(os.getenv("PII_UI_DIR")), ui_hosts(os.getenv("PII_UI_HOSTS")),
                   allow_http=os.getenv("PII_UI_ALLOW_HTTP") == "1")
 
 
-def _headers(scope) -> dict[str, str]:
+def _headers(scope: Scope) -> dict[str, str]:
     """Each header's first value, as the Vite guard reads them; the host lower-cased."""
     found: dict[str, str] = {}
     for name, value in scope.get("headers", ()):
@@ -131,10 +134,11 @@ def _headers(scope) -> dict[str, str]:
 class Server:
     """ASGI app: routes each request to the API or to a file of the built UI."""
 
-    def __init__(self, api, root: Path, hosts: frozenset[str], allow_http: bool = False):
+    def __init__(self, api: ASGIApp, root: Path, hosts: frozenset[str],
+                 allow_http: bool = False):
         self.api, self.root, self.hosts, self.allow_http = api, root, hosts, allow_http
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "lifespan":  # the API's startup and shutdown
             return await self.api(scope, receive, send)
         if scope["type"] != "http":
@@ -164,7 +168,7 @@ class Server:
             return await self.api(scope, receive, _setting(send, [NO_STORE]))
         return await self.static(scope, receive, send)
 
-    async def static(self, scope, receive, send):
+    async def static(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["method"] not in ("GET", "HEAD"):
             return await _refuse(scope, receive, send, 405, "method_not_allowed")
         found = self.file(scope["path"])
@@ -196,12 +200,12 @@ class Server:
         return None
 
 
-def _setting(send, fixed: list[tuple[bytes, bytes]]):
+def _setting(send: Send, fixed: list[tuple[bytes, bytes]]) -> Send:
     """send, with these headers set on the response's start, replacing any of the same
     name the inner app set: one value each, ours."""
     names = {name for name, _ in fixed}
 
-    async def wrapped(message):
+    async def wrapped(message: Message) -> None:
         if message["type"] == "http.response.start":
             kept = [(n, v) for n, v in message.get("headers", ()) if n.lower() not in names]
             message = {**message, "headers": [*kept, *fixed]}
@@ -209,7 +213,7 @@ def _setting(send, fixed: list[tuple[bytes, bytes]]):
     return wrapped
 
 
-async def _refuse(scope, receive, send, status: int, detail: str):
+async def _refuse(scope: Scope, receive: Receive, send: Send, status: int, detail: str) -> None:
     response: Response = JSONResponse({"detail": detail}, status_code=status,
                                       headers={"Cache-Control": "no-store"})
     await response(scope, receive, send)
