@@ -1,0 +1,173 @@
+# Web UI design completion plan
+
+**Date:** 2026-11-21. **Branch:** `feat/ui-design-completion`. **Cite as:** `web K<n>` (decisions),
+`web W<n>` (tasks) — see docs/specs/README.md.
+
+The web UI was built from the 14 Nov "Upload to Redaction" canvas as adjusted by the upload/UI
+eng and design review (docs/plans/2026-11-14-upload-ui-eng-review.md, cited `ui`). The handed-over
+designs below were never implemented. This plan implements them, and closes every PRD requirement
+that is Partial (27) or Not built (10) in docs/specs/prd-upload-scan-redaction.md, except where a
+decision below keeps a deliberate departure.
+
+## Sources
+
+| Canvas | Link | Version read | Boards used |
+|---|---|---|---|
+| AI Data Discovery — Upload to Redaction (current) | https://claude.ai/artifact/1kckusjZYSFaDbV8yTHiT7 | 1795291993-4007 | 00a Overview, 00b Sources, 00c/00d Add Source drawer, 01 Upload, 02 Configure, 03 Redaction Style, 04 Scan in Progress + 04b-e states, 05 Running Scans, 06 Scan Results, 06b Redacted Log, 07 Redaction Preview, Components, StateBadge |
+| AI Data Discovery — Product Design | https://claude.ai/artifact/VuwiRUSvfW7r2oNXp9fBt7 | 1795292014-61a9 | 3 Findings, 4 Policy Editor, 5 Redaction Job (its Overview and Sources are superseded by the canvas above) |
+| AI Data Discovery — Upload to Redaction (as built) | https://claude.ai/artifact/MWm3LUbMM6vQjXi44enSc2 | 1795292016-40d7 | what the current pages follow; reference only |
+
+Reports has no canvas; its page reuses the Results layout (web W21).
+
+## Decisions
+
+Decided by the user on 2026-11-21:
+
+- **K1 — Masked shape everywhere.** The UI never shows a character of a value. Where a value is
+  represented, it is its *shape*: every letter and digit replaced with `X`, separators kept, capped at
+  64 characters (`XXXX XXXX XXXX XXXX`, `XXXXX XXXXX`). This applies to Results, the Redacted Log,
+  Findings, Preview and the Configure examples. It supersedes ui eng D4 (partial reveal: last 4 digits,
+  first letters) and sets PRD R5's "masked preview".
+- **K2 — Pause finishes the file in hand.** The state shows Pausing until that file is done; nothing is
+  thrown away (PRD S2 as written). Supersedes ui eng D16. The worker keeps its lease by heartbeat while
+  it finishes.
+- **K3 — Stop also finishes the file in hand.** A Stopping state is shown meanwhile; the file's results
+  are kept and the scan is then Stopped (PRD S4). The remaining files can be scanned with the same
+  settings (`Scan Remaining N Files`, the existing re-queue).
+- **K4 — Uploads: the design's set.** ZIP (unpacked in the isolated child, with depth, member-count,
+  total-size and compression-ratio limits), PPTX, HTML, RTF, XLS, BMP/GIF/WEBP; resumable chunked upload;
+  2 GB per file and 20 GB per upload where the format streams. Legacy DOC/PPT, PST and DICOM are
+  refused with a reason.
+- **K5 — Sources are added from the UI** for the five connectors that exist (folder, PostgreSQL, S3,
+  SFTP, SharePoint). Credentials are entered in the browser, stored encrypted under their own key
+  (never the storage or HMAC key), write-only (the browser only learns "set, by whom, when"),
+  admin-only, and every change is audited without values. A security review gates the release.
+- **K6 — Preview shows the page in context** for reviewers and admins only, computed on request,
+  never stored, each view audit-logged without values. Viewers keep the findings table.
+- **K7 — Allow and deny lists hold keyed fingerprints only** (the HMAC already used for findings), per
+  data type. The value is never stored or shown; entries list by data type, who added them and when.
+
+Defaults taken in this plan (each keeps an approved review decision; the user may override):
+
+- **K8 — Shapes are computed at scan time** where the fingerprint is made and stored in
+  `occurrences.shape`; never in the public scan result, logs or the results snapshot. A test fails if
+  a stored shape contains a letter or digit other than `X`. (The Redacted Log pages through every value
+  with filters; computing shapes on request would mean re-extracting each file on every page.)
+- **K9 — Broad stays not offered** (ui eng D9; docs/eval/broad-level.md). PRD C7 stays Partial.
+- **K10 — Completed stays grey, not green** (ui design 2A: a finished scan must not look safe).
+- **K11 — Built review decisions the canvas leaves out are kept:** the capability badge ("can be
+  redacted", ui design 1B), the Label Text column (PRD X4), "Start Detection" (ui design 1A),
+  Undo / Modified / Reset to Pack (ui design 7C), the retention card, File Coverage and the
+  redaction-progress banner on Results (ui design 1C, 2D), and the Decisions table, Keep with a
+  reason and the "something changed" dialog in Preview (ui eng D17, D27; ui design 3B).
+- **K12 — PCI DSS and GLBA packs wait for legal-reviewed rules** (PRD C1 stays Partial until then).
+  The Overview lists only packs that exist.
+- **K13 — Connectors that do not exist are shown as not available,** never as connected. SharePoint
+  stays client credentials (no delegated sign-in); there is no scanning agent.
+- **K14 — One approver.** The Redaction Job design's second approver and Send Back are a later task.
+- **K15 — Overview never adds counts of different units.** Upload scans count occurrences; scheduled
+  sources count values per location. The Overview shows each with its own label.
+- **K16 — Hotspot risk:** High when a source has unredacted findings of a RESTRICTED type, Medium
+  for CONFIDENTIAL, Low otherwise.
+- **K17 — "Keep the first letter of names" is not adopted** (it writes real characters into the
+  redacted copy). The fixed asterisk length becomes 8, as drawn (PRD X3).
+- **K18 — Roles (PRD S8):** the PRD's "analyst" is the reviewer role. Reviewers and admins control
+  scans; viewers only view. Added: a reviewer controls only scans they started, an admin any.
+
+## Tasks
+
+Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and those rows.
+
+### Phase 0 — foundations
+
+- [x] **W1** Spec: this plan, the `web` prefix, PRD notes for K1-K3 and K18, ui plan ledger notes that
+  D4 and D16 are superseded. (done 2026-11-21)
+- [ ] **W2** Value-free shapes (K1, K8): `shape()`, migration `occurrences.shape`, Preview and catalog
+  examples switched to shapes, tests. (R5, part)
+- [ ] **W3** Pause and Stop finish the file (K2, K3): worker, store, Stopping state, tests. (S2, S4)
+- [ ] **W4** Scan events: migration `scan_events`, the actor and time of every start, pause, resume,
+  stop, rescan and finish; returned with the scan. (S7, V7)
+- [ ] **W5** Active time: `scans.active_ms`; paused time not counted; "Estimating" until 5% or 30 s.
+  (P3, P4, P8)
+
+### Phase 1 — the current screens, redrawn
+
+- [ ] **W6** Shared shell: "Step N of 4" stepper with links on finished steps, sidebar.
+- [ ] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
+  meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
+  (U4, U9)
+- [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
+  shown, search and filter data types, sticky summary bar. (C5)
+- [ ] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+- [ ] **W10** Scan in Progress: stat cards, time block, stopped panel, files table with type and stage
+  filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7)
+- [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
+  2-second refresh, owner rule (K18). (V5, V6, P7, S8)
+- [ ] **W12** Results: tabs, unique values next to occurrences, "% masked", partial label, file type
+  column. (R2, R4, R10)
+- [ ] **W13** Redacted Log tab: one row per value (type, masked output, shape, file and location,
+  style, time, approver), filters, CSV export, any count opens the log filtered; reviewer+ and
+  audited. (R5, R9, X10)
+- [ ] **W14** Not Redacted reasons "report only" and "dismissed"; what remained after verification,
+  every residual by type and location. (R6, R7)
+- [ ] **W15** Preview: samples by page or message, compare styles without changing the approval, page
+  context for reviewers (K6), approval copy.
+- [ ] **W16** Per-file progress and the OCR stage; retry a failed file. (P5, P6, P9)
+- [ ] **W17** Auto-stop a scan paused 7 days, with a notice; in-app notice when a scan ends; PDF
+  summary report. (S6, P10, R8)
+
+### Phase 2 — ingestion
+
+- [ ] **W18** New formats: PPTX, HTML, RTF, XLS, BMP/GIF/WEBP; type read from content. (U2, U3)
+- [ ] **W19** ZIP archives, unpacked in the isolated child with limits; member rows. (U7)
+- [ ] **W20** Resumable chunked upload; 2 GB / 20 GB where the format streams; file-count limit.
+  (U5, U6)
+
+### Phase 3 — new sections
+
+- [ ] **W21** Reports page: inventory reports of sources and uploads, downloads.
+- [ ] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
+- [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
+  jobs listed read-only.
+- [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
+  allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
+  before release.
+- [ ] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
+  fingerprint (K7), export.
+- [ ] **W26** Overview: one aggregate endpoint replacing the mock; active-scan count. (V4)
+- [ ] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
+  per-source policy (after W23).
+- [ ] **W28** Redaction jobs across scans.
+- [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
+- [ ] **W30** Scan again with a different configuration, without uploading again. (C10)
+
+## PRD coverage
+
+| PRD | Status today | Task | | PRD | Status today | Task |
+|---|---|---|---|---|---|---|
+| U2 | Partial | W18 | | P10 | Not built | W17 |
+| U3 | Partial | W18 | | S2 | Partial | W3 |
+| U4 | Partial | W7 | | S6 | Not built | W17 |
+| U5 | Partial | W20 | | S7 | Not built | W4 |
+| U6 | Not built | W20 | | S8 | Partial | W11 (K18) |
+| U7 | Not built | W19 | | V4 | Partial | W26 |
+| U9 | Partial | W7 | | V5 | Partial | W11 |
+| C1 | Partial | W29 (K12, legal) | | V6 | Not built | W11 |
+| C5 | Not built | W8 | | V7 | Partial | W4, W10 |
+| C7 | Partial | stays (K9) | | R2 | Not built | W12 |
+| C10 | Partial | W30 | | R4 | Partial | W12 |
+| P1 | Partial | W10 | | R5 | Partial | W2, W13 |
+| P3 | Partial | W5 | | R6 | Partial | W14 |
+| P4 | Not built | W5 | | R7 | Partial | W14 |
+| P5 | Partial | W16 | | R8 | Partial | W17 |
+| P6 | Partial | W16 | | R9 | Not built | W13 |
+| P7 | Partial | W11 | | R10 | Partial | W12 |
+| P8 | Partial | W5 | | X10 | Partial | W13 |
+| P9 | Partial | W16 | | | | |
+
+## Migrations (in order)
+
+`occurrences.shape` (W2), `scan_events` (W4), `scans.active_ms` (W5), file progress columns (W16),
+`redaction_files.residuals` and the dismiss decision (W14), archive members (W19), upload sessions
+(W20), run requests and the source registry (W22-W23), source credentials and source events (W24),
+finding status and fingerprint lists (W25, W27).

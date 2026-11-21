@@ -76,6 +76,7 @@ Comparison grid:
 | Auth (R2) | pending | pending | pending | pending |
 Question D4:
 D4 — Where do masked previews like "R**** S*****" come from?
+**Superseded 2026-11-21 by web K1 and K8** (docs/plans/2026-11-21-web-design-completion-plan.md): no character of a value is shown; the masked preview is the value's shape, computed at scan time and stored value-free.
 Project/branch/task: privacy-classifier on main; Results, Redacted Log and Preview screens show masked originals.
 ELI10: The backend deliberately never keeps the sensitive value itself, only a keyed hash (schema.py:73). But the design shows a few real characters ("R**** S*****", "XXXX XXXX 4821"). Those characters must come from somewhere, and showing them is itself a small disclosure.
 Stakes if we pick wrong: partial values pile up in the database and become a leak, or the screens can't show what the design promises.
@@ -704,6 +705,7 @@ Comparison grid:
 | O3 pause/stop latency | between files only | flags also checked between batches inside a file; Pause finishes the current batch and stops; Resume restarts that file from its start after deleting its partial occurrences; Stop discards the in-flight file (marked Not Scanned); latency bounded to one batch | keep D7: between files only; UI shows "Pausing… finishing the current file (N% through)" | investigate batch timing on a large fixture, ≤1 day, then return | defer; between-files remains, no latency bound stated |
 Question D16:
 D16 — How fast must Pause and Stop take effect inside a very large file?
+**Superseded 2026-11-21 by web K2 and K3** (docs/plans/2026-11-21-web-design-completion-plan.md): Pause and Stop finish the file in hand, as PRD S2 and S4 say; the worker keeps its lease by heartbeat meanwhile.
 Project/branch/task: privacy-classifier on main; D7 checks pause/stop between files, and D2 allows files up to ~2 GB.
 ELI10: Right now "Pause" waits until the current file is finished. For a 2 GB file that could be many minutes of "Pausing…". Checking between chunks of a file makes pause quick; the simplest safe resume is to restart that one file from the beginning and drop its half-done results, so nothing is counted twice.
 Stakes if we pick wrong: users click Pause or Stop and nothing seems to happen for minutes, and assume the product is broken.
