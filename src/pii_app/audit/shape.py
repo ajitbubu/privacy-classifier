@@ -28,3 +28,13 @@ def shape(value: str, entity: str) -> str:
         for ch in value[:SHAPE_MAX]
     )
     return out + "…" if len(value) > SHAPE_MAX else out
+
+
+def shape_text(text: str) -> str:
+    """web W33: a whole extracted text as its shape, for the detection viewer when the
+    original is not asked for. One character for one, so detection offsets still line
+    up; line breaks are kept so the layout reads, every other whitespace is a space."""
+    return "".join(
+        ch if ch == "\n" else " " if ch.isspace() else ch if ch in SEPARATORS else "X"
+        for ch in text
+    )

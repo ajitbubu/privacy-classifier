@@ -155,6 +155,10 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               Start Redaction Job
             </Button>
           )}
+          {/* web W33 (K20): the file's text with its detections, side by side */}
+          {filesPresent && totals.detected > 0 && (
+            <Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/detections`}>Review Detections</Button>
+          )}
           {scan.state !== "draft" && (
             <Button variant="outline" size="xl" as="a" href={api.reportUrl(scan.id)} download>
               <Download aria-hidden="true" />Download Report
@@ -321,7 +325,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           <TableBody>
             {files.map((f) => (
               <TableRow key={f.file_id}>
-                <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{f.name}</TableCell>
+                <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>
+                  {filesPresent && f.detected > 0
+                    ? <Link to={`/scans/${scan.id}/detections?file=${f.file_id}`}
+                            aria-label={`Review detections in ${f.name}`}>{f.name}</Link>
+                    : f.name}
+                </TableCell>
                 <TableCell style={{ whiteSpace: "normal", minWidth: 150 }}>
                   {f.coverage && <StatusBadge spec={COVERAGE[f.coverage]} />}
                   {f.coverage && f.coverage !== "scanned" && (f.coverage_reasons[0] || f.error_code) && (

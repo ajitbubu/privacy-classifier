@@ -311,6 +311,7 @@ const EVENT_LABELS: Record<ScanEvent["action"], string> = {
   resumed: "Resumed", stop_requested: "Stop requested", stopped: "Stopped", cancelled: "Cancelled",
   completed: "Scan finished", failed: "Scan failed", rescan: "Scanned again",
   rescan_remaining: "Scanning the remaining files",
+  original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
 };
 
 /** The Activity list: created, then every recorded action with who and when. A scan from

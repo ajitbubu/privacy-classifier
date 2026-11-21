@@ -62,6 +62,7 @@ from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import ApprovalStale, Store, StoreError, UploadedFile
+from ..transform.document import file_document
 from ..transform.preview import PreviewLimits, build_preview
 from ..transform.redact import (
     KEYED_STYLES,
@@ -849,6 +850,29 @@ def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
     _check_style(chosen, up)
     return build_preview(up.store, up.storage, scan_id, page, chosen,
                          PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+
+
+# web W33 (K6, K20): a file's text with its detections. Shapes by default; the original
+# only for a named reviewer or admin who asks, recorded on the scan's timeline (who and
+# when, never the text).
+@app.get("/v1/upload-scans/{scan_id}/files/{scan_file_id}/document", response_model=None)
+def get_file_document(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
+                      actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    scan = _scan(up, scan_id)
+    file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
+    if file is None:
+        raise HTTPException(404, "file_not_found")
+    if original:
+        named_actor(actor)
+        role = actor_role(request, actor)
+        if role is not None and ROLES.index(role) < ROLES.index("reviewer"):
+            raise HTTPException(403, "role_required")
+    settings = request.app.state.settings
+    document = file_document(up.store, up.storage, scan, file, original,
+                             PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+    if original and document["unavailable_reason"] is None:
+        up.store.record_event(scan_id, "original_viewed", actor)
+    return document
 
 
 class TypeDecision(BaseModel):

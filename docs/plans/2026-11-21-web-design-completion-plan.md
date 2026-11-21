@@ -198,8 +198,18 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   Results, the detection configuration no longer names a style, steppers size to their steps and
   wrap at 375 px, and no page scrolls sideways on a phone (hidden text in scrollers, the type grid,
   tab rows).
-- [ ] **W33** Detection viewer (K20): API for a file's text with detections (shapes for viewers, the
-  original on request for reviewers, audited); side-by-side page from Results.
+- [x] **W33** Detection viewer (K20): API for a file's text with detections (shapes for viewers, the
+  original on request for reviewers, audited); side-by-side page from Results. Done 2026-11-21:
+  `GET /v1/upload-scans/{id}/files/{file}/document` (transform/document.py) reads the text again in
+  Preview's isolated child (the redaction source maps; a PDF's page text and form fields through the
+  scanner's extraction, OCR pages not shown); by default the whole text as its shape
+  (`shape_text`, one character for one), `?original=true` for a named reviewer or admin, recorded
+  as the scan event `original_viewed` (who and when). Each detection: offsets, type, category,
+  detectors, score, validation, resolved decision, needs review; a detection whose place is not
+  found is listed, never dropped. `/scans/:id/detections` (DetectionReview.tsx): file tabs, Original
+  (hidden until a reviewer asks) next to Detections (labels with confidence), and the table; a
+  selection is lit on both sides and in the table. Linked from Results (header, file names).
+  Design canvas: https://claude.ai/artifact/9c5vzvQ78TvbzxuRdeiurJ
 - [ ] **W34** Redaction job viewer (K21): original next to redacted text, built on request from the
   approved decisions, never stored; detection detail per finding.
 

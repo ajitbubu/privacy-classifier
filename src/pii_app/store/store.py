@@ -257,7 +257,8 @@ scans = sa.Table(
 # and when, and how each request ended. actor is None when the scan itself changed state
 # (the worker finished a file and paused, stopped, completed or failed). No values.
 SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requested", "stopped",
-               "cancelled", "completed", "failed", "rescan", "rescan_remaining")
+               "cancelled", "completed", "failed", "rescan", "rescan_remaining",
+               "original_viewed")  # web W33 (K6, K20): who saw a file's original text, and when
 scan_events = sa.Table(
     "scan_events", metadata,
     # Insertion order: two events in the same millisecond keep the order they happened in.
@@ -1603,6 +1604,26 @@ class Store:
             raise StoreError("invalid_event")
         conn.execute(scan_events.insert().values(
             scan_id=scan_id, action=action, actor=actor, at_ms=self.clock()))
+
+    def record_event(self, scan_id: str, action: str, actor: str | None) -> None:
+        """An event that changes nothing else (web W33: a view of a file's original text)."""
+        with self.engine.begin() as conn:
+            self._event(conn, scan_id, action, actor)
+
+    def file_findings(self, scan_id: str, scan_file_id: str) -> list[dict[str, Any]]:
+        """web W33: one file's findings with their resolved decisions (as Preview and
+        approval see them), plus what found each and how sure it was. No values."""
+        with self._read() as conn:
+            resolved = [r for r in self._resolve(conn, scan_id) if r["scan_file_id"] == scan_file_id]
+            ids = [r["occurrence_id"] for r in resolved]
+            extra = {row.id: row for row in conn.execute(
+                sa.select(occurrences.c.id, occurrences.c.detectors, occurrences.c.validation,
+                          findings.c.score)
+                .join(findings, findings.c.id == occurrences.c.finding_id)
+                .where(occurrences.c.id.in_(ids)))} if ids else {}
+        return [{**r, "detectors": extra[r["occurrence_id"]].detectors,
+                 "validation": extra[r["occurrence_id"]].validation,
+                 "score": extra[r["occurrence_id"]].score} for r in resolved]
 
     def scan_events(self, scan_id: str) -> list[dict[str, Any]]:
         """PRD V7: the scan's timeline, oldest first."""

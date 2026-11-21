@@ -62,7 +62,7 @@ export interface Scan {
 /** PRD S7: one control action or outcome. actor is null when the scan itself changed state. */
 export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
-    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining";
+    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed";
   actor: string | null; at_ms: number;
 }
 
@@ -146,4 +146,19 @@ export interface Results {
          finished_ms: number | null; files_done: number; files_total: number } | null;
   files_state: "present" | "deleting" | "deleted"; files_deleted_ms: number | null;
   expires_ms: number; from_snapshot: boolean;
+}
+
+/** web W33 (K20): a detection in a file's text. Offsets are into its section's text. */
+export interface DocumentSpan {
+  occurrence_id: string; start: number; end: number; entity: string; type_name: string;
+  category: string; detectors: string[]; validation: string; score: number | null;
+  decision: "redact" | "keep"; needs_review: boolean;
+}
+
+/** web W33: a file's text with its detections; shapes unless `original` (a reviewer asked). */
+export interface FileDocument {
+  file_id: string; name: string; original: boolean;
+  sections: { locus: string; text: string; spans: DocumentSpan[] }[];
+  unplaced: (DocumentSpan & { locus: string })[];
+  unavailable_reason: string | null;
 }

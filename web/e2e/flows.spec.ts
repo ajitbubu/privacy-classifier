@@ -247,3 +247,23 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   // The second file's new address is number 2; the one seen before keeps number 1.
   expect(await text("other.txt")).toBe("Cc: [EMAIL ADDRESS 2], [EMAIL ADDRESS 1]\n");
 });
+
+// web W33 (K6, K20): the detection viewer, shapes first, the original on a reviewer's request
+test("8. review detections side by side", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.getByRole("link", { name: "Review Detections", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
+  const labels = page.locator("section", { has: page.getByRole("heading", { name: "Detections", exact: true }) });
+  await expect(labels).toContainText("[EMAIL ADDRESS]");
+  await expect(page.getByText("The original is hidden")).toBeVisible();
+  await noRawValues(page);
+  await shot(page, "16-detections");
+
+  await page.getByRole("button", { name: /Show Original/ }).click();
+  const original = page.locator("section", { has: page.getByRole("heading", { name: "Original", exact: true }) });
+  await expect(original).toContainText("alex.morgan@example.com");
+  await expect(original).toContainText("recorded on the scan's activity");
+  await shot(page, "17-detections-original");
+});

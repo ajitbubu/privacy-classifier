@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AnnouncerProvider } from "./components/Announcer";
 import { Configure } from "./pages/Configure";
+import { DetectionReview } from "./pages/DetectionReview";
 import { Placeholder } from "./pages/Placeholder";
 import { RedactionPreview } from "./pages/RedactionPreview";
 import { RedactionStyle } from "./pages/RedactionStyle";
@@ -21,6 +22,7 @@ export const ROUTES = {
   style: "/scans/:id/redaction",  // web W32 (K19): the redaction job, after detection
   progress: "/scans/:id",
   results: "/scans/:id/results",
+  detections: "/scans/:id/detections",  // web W33 (K20): side-by-side detection viewer
   preview: "/scans/:id/preview",
 } as const;
 
@@ -47,6 +49,7 @@ export function App() {
           <Route path="/scans/:id/style" element={<ToRedactionJob />} />
           <Route path={ROUTES.progress} element={<ScanProgress />} />
           <Route path={ROUTES.results} element={<ScanResults />} />
+          <Route path={ROUTES.detections} element={<DetectionReview />} />
           <Route path={ROUTES.preview} element={<RedactionPreview />} />
           {DevComponents && (
             <Route path="/dev/components"
