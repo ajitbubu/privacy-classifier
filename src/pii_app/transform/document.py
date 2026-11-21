@@ -25,7 +25,8 @@ from ..policy.catalog import DATA_TYPES
 from ..schema import ScanError
 from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
 from ..store.store import NEEDS_REVIEW, Store
-from .preview import PREVIEW_POLL_SECONDS, PreviewLimits, _locus, source_texts
+from .preview import PREVIEW_POLL_SECONDS, PreviewLimits, _locus, after_text, source_texts
+from .redact import style_options
 
 log = logging.getLogger(__name__)
 
@@ -54,6 +55,15 @@ def _document_child(conn: Any, source: ObjectAccess, extension: str, memory_mb: 
 DOCUMENT_CHILD = _document_child  # tests replace it
 
 
+def section_output(extension: str, locus: str) -> str:
+    """web W34: how a redacted copy writes this section. "text": each value is replaced by
+    its style's output. A PDF copy is page images (transform/redact_pdf.py): "boxes", every
+    style drawn as a black box; its form fields are not drawn at all, "removed"."""
+    if extension == ".pdf":
+        return "removed" if locus.endswith("/form") else "boxes"
+    return "text"
+
+
 def _unavailable(file: dict[str, Any], reason: str) -> dict[str, Any]:
     return {"file_id": file["id"], "name": file["display_name"], "original": False,
             "sections": [], "unplaced": [], "unavailable_reason": reason}
@@ -61,7 +71,9 @@ def _unavailable(file: dict[str, Any], reason: str) -> dict[str, Any]:
 
 def file_document(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
                   file: dict[str, Any], original: bool,
-                  limits: PreviewLimits | None = None) -> dict[str, Any]:
+                  limits: PreviewLimits | None = None, style: str | None = None) -> dict[str, Any]:
+    """`style`: the redaction job's default style (web W34); each detection then carries
+    what the copy will write in its place (`after`, as Preview shows it), or None if kept."""
     if scan["files_state"] != "present":
         return _unavailable(file, "files_deleted")
     if file["size_bytes"] > MAX_BYTES:
@@ -82,6 +94,8 @@ def file_document(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
     if sum(len(t) for t in texts.values()) > MAX_VIEW_CHARS:
         return _unavailable(file, "document_too_long_to_view")
 
+    default_style = style or scan["config"].get("style") or "label"
+    options = style_options(scan["config"].get("style_options"))
     by_locus: dict[str, list[dict[str, Any]]] = {}
     for row in store.file_findings(scan["id"], file["id"]):
         entity = row["entity"]
@@ -93,6 +107,9 @@ def file_document(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
             "detectors": row["detectors"], "validation": row["validation"],
             "score": row["score"], "decision": row["decision"],
             "needs_review": row["provenance"] == NEEDS_REVIEW,
+            # web W34: the redaction job's view of the same detection
+            "style": None if row["decision"] == "keep" else (row["style"] or default_style),
+            "reason": row["reason"], "label_number": row["label_number"],
         })
     sections, unplaced = [], []
     for locus, text in texts.items():
@@ -101,9 +118,15 @@ def file_document(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
         unplaced += [dict(s, locus=locus) for s in found if s["end"] > len(text)]
         spans = sorted((s for s in found if s["end"] <= len(text)),
                        key=lambda s: (s["start"], -s["end"]))
+        for span in spans:  # web W34; the value is shaped first and never kept
+            span["after"] = after_text(text[span["start"]:span["end"]], span["entity"],
+                                       span["style"], options, span.pop("label_number"))
         sections.append({"locus": locus, "text": text if original else shape_text(text),
-                         "spans": spans})
+                         "spans": spans, "output": section_output(file["extension"], locus)})
     unplaced += [dict(s, locus=locus) for locus, spans in by_locus.items() for s in spans]
+    for span in unplaced:
+        span.pop("label_number", None)
+        span["after"] = None
     log.info("document viewed", extra={"scan_id": scan["id"], "original": original})
     return {"file_id": file["id"], "name": file["display_name"], "original": original,
             "sections": sections, "unplaced": unplaced, "unavailable_reason": None}

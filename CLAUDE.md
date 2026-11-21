@@ -106,7 +106,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   default:needs_review); Preview marks it and offers Redact; results say kept_needs_review
 - transform/preview.py: masked previews, computed on request, never stored
 - transform/document.py: a file's text with its detections for the detection viewer (web W33):
-  shapes by default; the original only for a reviewer who asks, recorded as `original_viewed`
+  shapes by default; the original only for a reviewer who asks, recorded as `original_viewed`;
+  with the redaction job's style, what the copy writes for each detection (web W34)
 - transform/redaction_service.py: approve (refused if anything changed since preview)
   and run redaction; each output is re-scanned and verified
 - transform/redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles

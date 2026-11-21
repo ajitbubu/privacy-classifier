@@ -81,6 +81,8 @@ def test_a_pdf_form_shows_its_page_and_form_sections(client):  # noqa: F811
     email = next(s for s in form["spans"] if s["entity"] == "EMAIL")
     assert form["text"][email["start"]:email["end"]] == FORM_EMAIL
     assert body["unplaced"] == []
+    # web W34: the PDF copy is page images: black boxes on the page, form fields left out
+    assert [s["output"] for s in body["sections"]] == ["boxes", "removed"]
 
 
 @pytest.mark.parametrize(("name", "data", "reason"), [
@@ -123,3 +125,28 @@ def test_an_unknown_file_is_not_found(client):  # noqa: F811
     scan_id = scanned(client)
     missing = client.get(f"/v1/upload-scans/{scan_id}/files/nope/document", headers=NAMED)
     assert (missing.status_code, missing.json()["detail"]) == (404, "file_not_found")
+
+
+# web W34: each detection says what the copy will write in its place, as Preview does
+def test_each_detection_carries_what_the_copy_will_write(client):  # noqa: F811
+    scan_id = scanned(client)
+    spans = {s["entity"]: s for s in document(client, scan_id).json()["sections"][0]["spans"]}
+    assert (spans["EMAIL"]["style"], spans["EMAIL"]["after"]) == ("label", "[EMAIL ADDRESS]")
+    assert document(client, scan_id).json()["sections"][0]["output"] == "text"
+
+    file_id = document(client, scan_id).json()["file_id"]
+    client.put(f"/v1/upload-scans/{scan_id}/decisions/types/PHONE",
+               json={"decision": "keep", "reason": "Helpline"}, headers=NAMED)
+    body = client.get(f"/v1/upload-scans/{scan_id}/files/{file_id}/document",
+                      params={"style": "asterisks"}, headers=NAMED)
+    assert body.status_code == 200
+    spans = {s["entity"]: s for s in body.json()["sections"][0]["spans"]}
+    assert spans["EMAIL"]["after"] == "*" * len(EMAIL)  # built from the shape: nothing of the value
+    assert (spans["PHONE"]["decision"], spans["PHONE"]["style"], spans["PHONE"]["after"],
+            spans["PHONE"]["reason"]) == ("keep", None, None, "Helpline")
+    assert EMAIL not in body.text
+
+
+def test_an_unknown_style_is_refused(client):  # noqa: F811
+    scan_id = scanned(client)
+    assert document(client, scan_id, style="shout").status_code == 422

@@ -19,6 +19,7 @@ import type { Preview, PreviewRow, Scan, Style } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
+import { RedactionSideBySide } from "./RedactionSideBySide";
 import { errorCopy } from "../copy/errors";
 import { Button, Checkbox, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
@@ -55,6 +56,8 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const limits = usePoll(api.limits, null);
   const styles = availableStyles(limits.data);
   const readOnly = !useCan()("reviewer");
+  // web W34: the side-by-side view reloads after every decision change
+  const [version, setVersion] = useState(0);
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [stale, setStale] = useState<string[] | null>(null);
@@ -65,6 +68,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
     try {
       await work();
       setChecked(false);  // what was checked has changed
+      setVersion((v) => v + 1);
       await preview.refresh();
     } catch (caught) {
       const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
@@ -125,6 +129,9 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
 
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
+          <RedactionSideBySide scan={scan} style={style} version={version} readOnly={readOnly}
+                               canSeeOriginal={!readOnly}
+                               onSet={(occurrence, body) => void act(() => api.setFindingDecision(scan.id, occurrence, body))} />
           <DecisionsTable data={data} styles={styles} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
                           onClear={(entity) => act(() => api.clearTypeDecision(scan.id, entity))} />
           <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly}

@@ -267,3 +267,25 @@ test("8. review detections side by side", async ({ page }) => {
   await expect(original).toContainText("recorded on the scan's activity");
   await shot(page, "17-detections-original");
 });
+
+// web W34 (K21): the redaction job's review, original next to what the copy will contain
+test("9. redaction job: original next to redacted, with the detection's detail", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
+  const redacted = page.getByRole("region", { name: "Redacted", exact: true });
+  await expect(redacted).toContainText("[EMAIL ADDRESS]");
+  await noRawValues(page);
+  await redacted.getByRole("button", { name: /Email address, written as/ }).click();
+  const detail = page.getByRole("complementary", { name: "Email address" });
+  await expect(detail).toContainText("[EMAIL ADDRESS]");
+  await expect(detail).toContainText("Rule match");
+
+  await page.getByRole("button", { name: /Show Original/ }).click();
+  const original = page.getByRole("region", { name: "Original", exact: true });
+  await expect(original).toContainText("alex.morgan@example.com");
+  await expect(redacted).not.toContainText("alex.morgan@example.com");
+  await shot(page, "18-redaction-side-by-side");
+});

@@ -153,12 +153,16 @@ export interface DocumentSpan {
   occurrence_id: string; start: number; end: number; entity: string; type_name: string;
   category: string; detectors: string[]; validation: string; score: number | null;
   decision: "redact" | "keep"; needs_review: boolean;
+  /** web W34: the redaction job's style for it (null: kept), what the copy writes, and why kept. */
+  style?: Style | null; after?: string | null; reason?: string | null;
 }
 
 /** web W33: a file's text with its detections; shapes unless `original` (a reviewer asked). */
 export interface FileDocument {
   file_id: string; name: string; original: boolean;
-  sections: { locus: string; text: string; spans: DocumentSpan[] }[];
+  /** web W34: how the copy writes a section: each value's style output ("text"), a black box
+   *  whatever the style ("boxes": a PDF's pages become images), or not at all ("removed"). */
+  sections: { locus: string; text: string; spans: DocumentSpan[]; output?: "text" | "boxes" | "removed" }[];
   unplaced: (DocumentSpan & { locus: string })[];
   unavailable_reason: string | null;
 }

@@ -210,8 +210,16 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   (hidden until a reviewer asks) next to Detections (labels with confidence), and the table; a
   selection is lit on both sides and in the table. Linked from Results (header, file names).
   Design canvas: https://claude.ai/artifact/9c5vzvQ78TvbzxuRdeiurJ
-- [ ] **W34** Redaction job viewer (K21): original next to redacted text, built on request from the
-  approved decisions, never stored; detection detail per finding.
+- [x] **W34** Redaction job viewer (K21): original next to redacted text, built on request from the
+  approved decisions, never stored; detection detail per finding. Done 2026-11-21: the document
+  endpoint takes the job's `style` and gives each detection its effective style and `after` (the
+  same output as Preview's After column, `preview.after_text`, built from the shape), and each
+  section its `output`: "text", or for a PDF "boxes" (pages become images, every style a black
+  box) and "removed" (form fields are not drawn). Review and Approve gains "Side by Side"
+  (RedactionSideBySide.tsx): file tabs, Original | Redacted | Detection detail (category, where,
+  found by, confidence, why, style, what the copy writes) with Redact / Keep (reason). The
+  original is fetched once per file when a reviewer asks and kept while decisions change, so a
+  decision does not record another view.
 
 ## PRD coverage
 

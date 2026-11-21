@@ -857,8 +857,10 @@ def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
 # when, never the text).
 @app.get("/v1/upload-scans/{scan_id}/files/{scan_file_id}/document", response_model=None)
 def get_file_document(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
-                      actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+                      style: str | None = None, actor: str = Depends(authenticate),
+                      up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
+    chosen = _style(scan, style)  # web W34: the redaction job's style, as Preview takes it
     file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
     if file is None:
         raise HTTPException(404, "file_not_found")
@@ -869,7 +871,8 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
             raise HTTPException(403, "role_required")
     settings = request.app.state.settings
     document = file_document(up.store, up.storage, scan, file, original,
-                             PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+                             PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
+                             chosen)
     if original and document["unavailable_reason"] is None:
         up.store.record_event(scan_id, "original_viewed", actor)
     return document

@@ -364,6 +364,19 @@ def _sources(storage: EncryptedStorage, scan: dict[str, Any], files: dict[str, A
     return sources
 
 
+def after_text(value: str, entity: str, effective: str | None, options: StyleOptions,
+               label_number: int | None) -> str | None:
+    """What a redacted copy writes for a value, as shown before approval (web K1): built
+    from the value's shape, so no character of the value reaches the page. Styles whose
+    output comes from the value itself (hash, pseudonymize, generalize) show their label.
+    gap T26c: a token is made only when the copy is written, never for a preview.
+    None for a finding that is kept."""
+    if effective is None:
+        return None
+    return mask(shape(value, entity), entity, effective if effective in SHAPE_STYLES else "label",
+                options, label_number, b"", PREVIEW_TOKEN if effective in VAULT_STYLES else "")
+
+
 def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partly: set[str], style: str,
           options: StyleOptions) -> list[dict[str, Any]]:
     out_rows = []
@@ -381,16 +394,8 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
                 unavailable = "source_unavailable"
             else:
                 masked = shape(value, r["entity"])  # web K1
+                after = after_text(value, r["entity"], effective, options, r["label_number"])
                 del value
-                if effective is not None:
-                    # web K1: the After column is built from the shape, so no character of the
-                    # value reaches the page. Styles whose output comes from the value itself
-                    # (hash, pseudonymize, generalize) show their label instead.
-                    # gap T26c: a token is made only when the copy is written, never for a preview.
-                    after = mask(masked, r["entity"],
-                                 effective if effective in SHAPE_STYLES else "label", options,
-                                 r["label_number"], b"",
-                                 PREVIEW_TOKEN if effective in VAULT_STYLES else "")
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
             "file_name": files[r["scan_file_id"]]["display_name"],
