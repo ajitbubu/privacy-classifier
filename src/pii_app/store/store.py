@@ -249,6 +249,21 @@ scans = sa.Table(
     sa.Index("ix_scans_state_created", "state", "created_ms"),
 )
 
+# PRD S7, V7 (web W4, migration 0018): every start, pause, resume, stop and rescan, with who
+# and when, and how each request ended. actor is None when the scan itself changed state
+# (the worker finished a file and paused, stopped, completed or failed). No values.
+SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requested", "stopped",
+               "cancelled", "completed", "failed", "rescan", "rescan_remaining")
+scan_events = sa.Table(
+    "scan_events", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("scan_id", sa.String(36), sa.ForeignKey("scans.id"), nullable=False),
+    sa.Column("action", sa.String(30), nullable=False),
+    sa.Column("actor", sa.String(200), nullable=True),
+    sa.Column("at_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_scan_events_scan", "scan_id", "at_ms"),
+)
+
 scan_files = sa.Table(
     "scan_files", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -1463,7 +1478,8 @@ class Store:
         return key
 
     # PRD C9: the configuration is stored and fixed at start
-    def queue_scan(self, scan_id: str, config: dict[str, Any], config_hash: str) -> None:
+    def queue_scan(self, scan_id: str, config: dict[str, Any], config_hash: str,
+                   actor: str | None = None) -> None:
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
                                           scans.c.files_state)
@@ -1476,6 +1492,7 @@ class Store:
                 raise StoreError("scan_has_no_files")
             conn.execute(scans.update().where(scans.c.id == scan_id).values(
                 state="queued", config=config, config_hash=config_hash))
+            self._event(conn, scan_id, "started", actor)  # PRD S7
 
     def get_scan(self, scan_id: str) -> dict[str, Any] | None:
         with self._read() as conn:
@@ -1537,9 +1554,10 @@ class Store:
     }
 
     # PRD S4: stop keeps results so far
-    def request_control(self, scan_id: str, action: str) -> str:
+    def request_control(self, scan_id: str, action: str, actor: str | None = None) -> str:
         """Apply a user's Pause / Resume / Stop. A running scan only gets a flag;
-        the worker acts on it at its next checkpoint. Returns the new state."""
+        the worker acts on it at its next checkpoint. Returns the new state.
+        PRD S7: recorded with the actor."""
         if action not in self._CONTROL:
             raise StoreError("invalid_action")
         with self.engine.begin() as conn:
@@ -1560,7 +1578,36 @@ class Store:
                 raise StoreError("invalid_transition")
             if state == "stopped":
                 self._mark_unscanned(conn, scan_id)
+            self._event(conn, scan_id, self._control_event(action, str(scan.state), str(state)),
+                        actor)
         return str(state)
+
+    @staticmethod
+    def _control_event(action: str, before: str, after: str) -> str:
+        if action == "pause":
+            return "pause_requested"
+        if action == "resume":
+            return "resumed"
+        if before == "queued":
+            return "cancelled"
+        return "stopped" if after == "stopped" else "stop_requested"
+
+    def _event(self, conn: sa.Connection, scan_id: str, action: str, actor: str | None) -> None:
+        """PRD S7, V7: one row of the scan's timeline."""
+        if action not in SCAN_EVENTS:
+            raise StoreError("invalid_event")
+        conn.execute(scan_events.insert().values(
+            id=str(uuid.uuid4()), scan_id=scan_id, action=action, actor=actor, at_ms=self.clock()))
+
+    def scan_events(self, scan_id: str) -> list[dict[str, Any]]:
+        """PRD V7: the scan's timeline, oldest first."""
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(scan_events.c.action, scan_events.c.actor, scan_events.c.at_ms)
+                .where(scan_events.c.scan_id == scan_id)
+                .order_by(scan_events.c.at_ms, scan_events.c.id)
+            ).all()
+        return [dict(r._mapping) for r in rows]
 
     def scan_control(self, scan_id: str) -> str | None:
         with self._read() as conn:
@@ -1853,6 +1900,7 @@ class Store:
             conn.execute(scans.update().where(scans.c.id == scan_id).values(
                 state=state, control=None, error_code=error_code,
                 **({} if state == "paused" else {"finished_ms": now})))
+            self._event(conn, scan_id, state, None)  # PRD S7: the scan itself, no actor
             conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
                 status=state, finished_ms=now, summary={}, error_code=error_code))
             conn.execute(
@@ -1888,7 +1936,7 @@ class Store:
     # --- review decisions (ui design 3C, eng D22/D27) ----------------------------------
 
     def requeue_scan(self, scan_id: str, config: dict[str, Any], config_hash: str,
-                     only_not_scanned: bool = False) -> None:
+                     only_not_scanned: bool = False, actor: str | None = None) -> None:
         """Scan the same uploads again (e.g. with other settings). Every file is
         queued; its decisions carry over to findings at the same position.
         With only_not_scanned, just the files a stop left unscanned are queued
@@ -1909,6 +1957,8 @@ class Store:
             queued = conn.execute(files.values(stage="queued", error_code=None)).rowcount
             if only_not_scanned and not queued:
                 raise StoreError("nothing_to_scan")  # rolls the scan row back too
+            self._event(conn, scan_id, "rescan_remaining" if only_not_scanned else "rescan",
+                        actor)  # PRD S7
 
     def set_type_decision(self, scan_id: str, entity: str, decision: str, style: str | None,
                           reason: str | None, actor: str) -> None:

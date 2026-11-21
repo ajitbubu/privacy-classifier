@@ -54,6 +54,14 @@ export interface Scan {
   error_code: string | null; config: ScanConfig; files?: ScanFile[];
   /** List view only: finished files and findings in them (only ever rise). */
   progress?: { files_finished: number; findings: number };
+  /** PRD S7, V7: the timeline, oldest first (the scan's own view only). */
+  events?: ScanEvent[];
+}
+/** PRD S7: one control action or outcome. actor is null when the scan itself changed state. */
+export interface ScanEvent {
+  action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
+    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining";
+  actor: string | null; at_ms: number;
 }
 
 export interface DataType {

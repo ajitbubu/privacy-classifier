@@ -10,7 +10,7 @@ import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Catalog, Scan, ScanFile } from "../api/types";
+import type { Catalog, Scan, ScanEvent, ScanFile } from "../api/types";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
@@ -286,17 +286,11 @@ export function ScanProgress() {
           <section aria-labelledby="tl-title" className="card section-pad">
             <h2 id="tl-title" className="section-title">Activity</h2>
             <ol className="tl">
-              <li><span className="tl-dot" aria-hidden="true" /><span><span>Scan created</span>
-                <span className="muted tl-when">{scan.created_by} · {formatDateTime(scan.created_ms)}</span></span></li>
-              {scan.started_ms && (
-                <li><span className="tl-dot" aria-hidden="true" /><span><span>Detection started</span>
-                  <span className="muted tl-when">{formatDateTime(scan.started_ms)}</span></span></li>
-              )}
-              {scan.finished_ms && (
-                <li><span className="tl-dot" aria-hidden="true" /><span>
-                  <span>{{ completed: "Scan finished", stopped: "Scan stopped", failed: "Scan failed" }[scan.state as string] ?? "Scan ended"}</span>
-                  <span className="muted tl-when">{formatDateTime(scan.finished_ms)}</span></span></li>
-              )}
+              {timeline(scan).map((item, index) => (
+                <li key={index}><span className="tl-dot" aria-hidden="true" /><span><span>{item.what}</span>
+                  <span className="muted tl-when">
+                    {item.who ? `${item.who} · ` : ""}{formatDateTime(item.at)}</span></span></li>
+              ))}
             </ol>
           </section>
           <ConfigurationUsed scan={scan} catalog={catalog.data} />
@@ -309,6 +303,31 @@ export function ScanProgress() {
                   currentFile={current?.name} />
     </>
   );
+}
+
+/** PRD S7, V7: what each recorded action is called on the timeline. */
+const EVENT_LABELS: Record<ScanEvent["action"], string> = {
+  started: "Scan started", pause_requested: "Pause requested", paused: "Paused",
+  resumed: "Resumed", stop_requested: "Stop requested", stopped: "Stopped", cancelled: "Cancelled",
+  completed: "Scan finished", failed: "Scan failed", rescan: "Scanned again",
+  rescan_remaining: "Scanning the remaining files",
+};
+
+/** The Activity list: created, then every recorded action with who and when. A scan from
+ *  before actions were recorded (no events) shows its start and end times instead. */
+type TimelineItem = { what: string; who: string | null; at: number };
+export function timeline(scan: Scan): TimelineItem[] {
+  const created: TimelineItem = { what: "Scan created", who: scan.created_by, at: scan.created_ms };
+  if (scan.events?.length) {
+    return [created, ...scan.events.map((e) => ({ what: EVENT_LABELS[e.action], who: e.actor, at: e.at_ms }))];
+  }
+  const items: TimelineItem[] = [created];
+  if (scan.started_ms) items.push({ what: "Detection started", who: null, at: scan.started_ms });
+  if (scan.finished_ms) {
+    items.push({ what: { completed: "Scan finished", stopped: "Scan stopped", failed: "Scan failed" }[
+      scan.state as string] ?? "Scan ended", who: null, at: scan.finished_ms });
+  }
+  return items;
 }
 
 function rank(f: ScanFile): number {

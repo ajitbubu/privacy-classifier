@@ -108,6 +108,23 @@ describe("Scan in Progress", () => {
       "them later with the same settings. 1 completed file keeps its results.");
   });
 
+  // PRD S7, V7: every control action on the timeline, with who asked and when.
+  it("lists who started, paused and resumed the scan", async () => {
+    renderPage(scan("running", [file(0, "done"), file(1, "extracting")], { events: [
+      { action: "started", actor: "priya", at_ms: t0 },
+      { action: "pause_requested", actor: "arjun", at_ms: t0 + 60_000 },
+      { action: "paused", actor: null, at_ms: t0 + 90_000 },
+      { action: "resumed", actor: "arjun", at_ms: t0 + 120_000 },
+    ] }));
+    const activity = (await screen.findByRole("heading", { name: "Activity" })).closest("section")!;
+    const items = [...activity.querySelectorAll("li")].map((li) => li.textContent ?? "");
+    const labels = ["Scan created", "Scan started", "Pause requested", "Paused", "Resumed"];
+    expect(items).toHaveLength(labels.length);
+    labels.forEach((label, i) => expect(items[i].startsWith(label)).toBe(true));
+    expect(items[2]).toContain("arjun · ");
+    expect(items[3]).not.toContain(" · ");  // the scan itself paused: no actor
+  });
+
   // PRD S9, R10
   it("explains partial results after a stop", async () => {
     renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned"), file(2, "not_scanned")],

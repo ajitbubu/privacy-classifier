@@ -10,7 +10,7 @@ requirement marked Not built.
 in Notes that a recorded decision made; **Partial** = some of it, Notes says what is missing;
 **Not built** = nothing yet. `ui …` refers to docs/plans/2026-11-14-upload-ui-eng-review.md.
 
-Totals: 29 Built, 26 Partial, 10 Not built.
+Totals: 30 Built, 26 Partial, 9 Not built.
 
 ## Summary
 
@@ -108,7 +108,7 @@ A scan is always in exactly one of eight states, and the buttons shown depend on
 | S4 | **Stop** ends the scan after a confirmation message. Findings so far are kept and labelled as partial results. A stopped scan cannot be resumed, only re-scanned | Must | Built | The file in hand is finished first and its results kept; the state shows Stopping meanwhile (web K3, W3) |
 | S5 | A paused scan survives a browser close, a logout and a server restart | Must | Built | |
 | S6 | A scan paused for longer than a set period is stopped automatically, with a notice. Proposed: 7 days | Should | Not built | |
-| S7 | Every start, pause, resume and stop is recorded with user and time in the audit log and shown on the scan's timeline | Must | Not built | Control actions keep no actor or time; needs a migration |
+| S7 | Every start, pause, resume and stop is recorded with user and time in the audit log and shown on the scan's timeline | Must | Built | Since 2026-11-21 (web W4): migration 0018 `scan_events`, written by start, pause, resume, stop, cancel and rescan with the signed-in actor and by the worker's outcome (paused, stopped, completed, failed); the scan's view returns them and Scan in Progress lists them |
 | S8 | Only the scan's owner, an analyst or an admin can control it; a reviewer can only view | Must | Partial | Roles are viewer < reviewer < admin: a reviewer CAN control and a viewer only views, the reverse of this wording. No owner rule. Decided 2026-11-21 (web K18): "analyst" is the reviewer role; a reviewer controls only scans they started, an admin any (web W11) |
 | S9 | Results of a partial scan state clearly how much was covered, for example "312 of 1,000 files scanned" | Must | Built | Said for stopped scans, not for failed ones |
 
@@ -124,7 +124,7 @@ One screen answers "what is scanning right now?" for the whole workspace.
 | V4 | A count of active scans is shown in the main menu and on the Overview screen | Should | Partial | In the menu only; no Overview screen yet |
 | V5 | Filter by state, source, user and date; sort by start time or time left | Should | Partial | State (tabs), user and date; no source filter, no sort |
 | V6 | Select several scans and pause or stop them together | Could | Not built | |
-| V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Partial | The timeline has no control actions (see S7); finished scans open Results |
+| V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Partial | The timeline lists every control action with who and when (web W4); finished scans open Results (web W10) |
 
 ## Results
 

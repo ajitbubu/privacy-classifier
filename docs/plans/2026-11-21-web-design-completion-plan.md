@@ -97,8 +97,12 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   retention treat it as in flight). The web shows a Stopping badge and button, "Finishing the
   current file" banners, Resume "continues with the next file", and the stop dialog's new copy.
   PRD S2 is Built.
-- [ ] **W4** Scan events: migration `scan_events`, the actor and time of every start, pause, resume,
-  stop, rescan and finish; returned with the scan. (S7, V7)
+- [x] **W4** Scan events: migration `scan_events`, the actor and time of every start, pause, resume,
+  stop, rescan and finish; returned with the scan. (S7, V7) Done 2026-11-21: migration 0018; the
+  start, control and rescan routes pass the signed-in actor; the worker's release records paused,
+  stopped, completed or failed with no actor; a stop of a queued scan is `cancelled`, of a paused one
+  `stopped` at once. GET scan returns `events`; Scan in Progress lists them (scans from before keep
+  their start and end lines). PRD S7 Built.
 - [ ] **W5** Active time: `scans.active_ms`; paused time not counted; "Estimating" until 5% or 30 s.
   (P3, P4, P8)
 

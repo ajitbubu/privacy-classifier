@@ -577,7 +577,9 @@ def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depend
 
 @app.get("/v1/upload-scans/{scan_id}", dependencies=[Depends(authenticate)], response_model=None)
 def get_upload_scan(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
-    return _scan_view(_scan(up, scan_id), up.store.list_scan_files(scan_id))
+    view = _scan_view(_scan(up, scan_id), up.store.list_scan_files(scan_id))
+    view["events"] = up.store.scan_events(scan_id)  # PRD S7, V7: the timeline, with who and when
+    return view
 
 
 @app.put("/v1/upload-scans/{scan_id}/files", status_code=201,
@@ -694,8 +696,9 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
 
 
 # PRD S1
-@app.post("/v1/upload-scans/{scan_id}/start", dependencies=[Depends(authenticate)], response_model=None)
-def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)) -> Any:
+@app.post("/v1/upload-scans/{scan_id}/start", response_model=None)
+def start_upload_scan(scan_id: str, body: ScanConfig, actor: str = Depends(authenticate),
+                      up: Uploads = Depends(uploads)) -> Any:
     custom = {row["entity"]: row for row in up.store.list_custom_types()}
     _check_scan_config(body, set(custom))
     _check_style(body.style, up)
@@ -708,16 +711,17 @@ def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uplo
         config["custom_types"] = chosen
     config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     try:
-        up.store.queue_scan(scan_id, config, config_hash)
+        up.store.queue_scan(scan_id, config, config_hash, actor)  # PRD S7
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
 
 
-@app.post("/v1/upload-scans/{scan_id}/control", dependencies=[Depends(authenticate)], response_model=None)
-def control_upload_scan(scan_id: str, body: Control, up: Uploads = Depends(uploads)) -> Any:
+@app.post("/v1/upload-scans/{scan_id}/control", response_model=None)
+def control_upload_scan(scan_id: str, body: Control, actor: str = Depends(authenticate),
+                        up: Uploads = Depends(uploads)) -> Any:
     try:
-        up.store.request_control(scan_id, body.action)
+        up.store.request_control(scan_id, body.action, actor)  # PRD S7
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id))
@@ -750,8 +754,9 @@ class Rescan(BaseModel):
 
 
 # PRD C10: re-scan without uploading again
-@app.post("/v1/upload-scans/{scan_id}/rescan", dependencies=[Depends(authenticate)], response_model=None)
-def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads)) -> Any:
+@app.post("/v1/upload-scans/{scan_id}/rescan", response_model=None)
+def rescan_upload_scan(scan_id: str, body: Rescan, actor: str = Depends(authenticate),
+                       up: Uploads = Depends(uploads)) -> Any:
     """Scan the same files again, e.g. "Scan Again with Strict Off" (ui design 2A).
     Decisions carry over to findings at the same position. With only, the
     files already scanned keep their results, so the settings cannot change."""
@@ -762,7 +767,7 @@ def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads
     config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     try:
         up.store.requeue_scan(scan_id, config, config_hash,
-                              only_not_scanned=body.only is not None)
+                              only_not_scanned=body.only is not None, actor=actor)  # PRD S7
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id))
