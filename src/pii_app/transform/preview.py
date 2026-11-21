@@ -8,14 +8,9 @@ with the file time and memory limits (ui eng D7), never in the API process; a
 child that fails, dies or runs out of time marks that file "source_unavailable".
 Other types return masked=None with a reason, and the UI shows the type label.
 
-Preview mask (ui eng D4: a small, deliberate partial reveal, as in the catalog
-examples "R**** S*****" and "XXXX XXXX 4821"):
-  - dates, ages, card codes and expiries, coordinates, money, message
-    contents: every letter and digit masked;
-  - secrets: a fixed "••••••••", so even the length is hidden;
-  - mostly-digit values with 8+ letters/digits: the last 4 kept;
-  - everything else: the first letter of each word kept.
-Separators (spaces, dots, @, dashes) are kept so the shape is recognisable.
+Before column (web K1, superseding ui eng D4's partial reveal): the value's shape,
+every character masked, separators kept (audit/shape.py), the same as the Redacted Log.
+No character of a value leaves this module; the After column is the style's output.
 """
 
 import bisect
@@ -30,6 +25,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
 
+from ..audit.shape import shape
 from ..extract.core import (
     MAX_BYTES,
     _decode_text,
@@ -44,7 +40,6 @@ from ..schema import ScanError
 from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
 from ..store.store import NEEDS_REVIEW, Store, StoreError
 from .redact import (
-    PARTIAL_MIN,
     STYLES,
     VAULT_STYLES,
     StyleOptions,
@@ -58,39 +53,10 @@ from .redact import (
 log = logging.getLogger(__name__)
 
 PAGE_SIZE = 25
-SECRET_MASK = "•" * 8
-NO_REVEAL = {
-    "DATE_OF_BIRTH", "PRIVATE_DATE", "DATE_OF_ADMISSION", "DATE_OF_DISCHARGE", "AGE",
-    "CHILD_AGE", "CARD_SECURITY_CODE", "CARD_EXPIRY", "PRECISE_GEOLOCATION",
-    "FINANCIAL_DETAILS", "COMMUNICATION_CONTENT",
-}
-
-
+# web K1: styles whose Preview output can be built from the shape alone.
+SHAPE_STYLES = frozenset({"blackout", "asterisks", "label", "partial", "tokenize"})
 # gap T26c: what Preview shows in place of a vault token.
 PREVIEW_TOKEN = "tok_…"
-
-
-def preview_mask(value: str, entity: str) -> str:
-    if entity == "SECRET":
-        return SECRET_MASK
-    if entity in NO_REVEAL:
-        return "".join("*" if ch.isalnum() else ch for ch in value)
-    digits = sum(ch.isdigit() for ch in value)
-    letters = sum(ch.isalpha() for ch in value)
-    if digits >= letters and digits + letters >= PARTIAL_MIN:
-        return mask(value, entity, "partial")  # last 4 letters/digits kept
-    out, word_start = [], True
-    for ch in value:
-        if ch.isalpha():
-            out.append(ch if word_start else "*")
-            word_start = False
-        elif ch.isdigit():
-            out.append("*")
-            word_start = False
-        else:
-            out.append(ch)
-            word_start = True
-    return "".join(out)
 
 
 def source_texts(data: bytes, extension: str) -> dict[str, str] | None:
@@ -399,7 +365,7 @@ def _sources(storage: EncryptedStorage, scan: dict[str, Any], files: dict[str, A
 
 
 def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partly: set[str], style: str,
-          options: StyleOptions, key: bytes = b"") -> list[dict[str, Any]]:
+          options: StyleOptions) -> list[dict[str, Any]]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
@@ -414,12 +380,17 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
             if value is None:
                 unavailable = "source_unavailable"
             else:
-                masked = preview_mask(value, r["entity"])
-                if effective is not None:
-                    # gap T26c: a token is made only when the copy is written, never for a preview.
-                    after = mask(value, r["entity"], effective, options, r["label_number"], key,
-                                 PREVIEW_TOKEN if effective in VAULT_STYLES else "")
+                masked = shape(value, r["entity"])  # web K1
                 del value
+                if effective is not None:
+                    # web K1: the After column is built from the shape, so no character of the
+                    # value reaches the page. Styles whose output comes from the value itself
+                    # (hash, pseudonymize, generalize) show their label instead.
+                    # gap T26c: a token is made only when the copy is written, never for a preview.
+                    after = mask(masked, r["entity"],
+                                 effective if effective in SHAPE_STYLES else "label", options,
+                                 r["label_number"], b"",
+                                 PREVIEW_TOKEN if effective in VAULT_STYLES else "")
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
             "file_name": files[r["scan_file_id"]]["display_name"],
@@ -433,8 +404,7 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
 
 
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
-                  style: str, limits: PreviewLimits | None = None,
-                  pseudonym_key: bytes | None = None) -> dict[str, Any]:
+                  style: str, limits: PreviewLimits | None = None) -> dict[str, Any]:
     if style not in STYLES:
         raise ValueError("unknown_style")
     hashes, resolved = store.preview_state(scan_id, style)
@@ -448,8 +418,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     with ExitStack() as stack:
         sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
         out_rows = _rows(rows, sources, files, partly, style,
-                         style_options(scan["config"].get("style_options")),
-                         pseudonym_key or b"")
+                         style_options(scan["config"].get("style_options")))
 
     types: dict[str, dict[str, Any]] = {}
     for r in resolved:

@@ -37,8 +37,9 @@ describe("style samples", () => {
     expect(sample("blackout", person)).toBe("█".repeat(12));
     expect(sample("asterisks", person)).toBe("*".repeat(12));
     expect(sample("label", phone)).toBe("[PHONE NUMBER]");
-    // Same result as redact.mask("+91 98765 43210", "PHONE", "partial") in tests/unit/test_redact.py.
-    expect(sample("partial", phone)).toBe("+** ***** *3210");
+    // web K1: the same positions as redact.mask("+91 98765 43210", "PHONE", "partial") keeps
+    // (tests/unit/test_redact.py), shown as "·": no character of a value.
+    expect(sample("partial", phone)).toBe("+** ***** *····");
     // Kept characters of a name are shown as "·", never invented.
     expect(sample("partial", person)).toBe("***** **····");
   });
@@ -50,11 +51,11 @@ describe("style samples", () => {
     expect(sample("label", phone, { ...D, label_brackets: "angle" })).toBe("<PHONE NUMBER>");
     expect(sample("label", phone, { ...D, label_brackets: "curly", label_case: "title" }))
       .toBe("{{Phone Number}}");
-    expect(sample("partial", phone, { ...D, partial_keep: 2 })).toBe("+** ***** ***10");
-    // The example is already masked ("+91 ***** *3210"): its kept stars show as "·".
-    expect(sample("partial", phone, { ...D, partial_side: "start" })).toBe("+91 ··*** *****");
+    expect(sample("partial", phone, { ...D, partial_keep: 2 })).toBe("+** ***** ***··");
+    // The example is a shape ("+XX XXXXX XXXXX"): kept positions show as "·".
+    expect(sample("partial", phone, { ...D, partial_side: "start" })).toBe("+·· ··*** *****");
     // Kept only when at least as many are masked: 12 characters can keep 6, 11 cannot.
-    expect(sample("partial", phone, { ...D, partial_keep: 6 })).toBe("+** ****· ·3210");
+    expect(sample("partial", phone, { ...D, partial_keep: 6 })).toBe("+** ****· ·····");
     expect(sample("partial", person, { ...D, partial_keep: 6 })).toBe("***** ******");
     // Options of one style never change another.
     const every = { asterisk_char: "X", asterisk_fixed: true, label_brackets: "angle",

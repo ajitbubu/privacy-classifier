@@ -12,8 +12,9 @@ from fastapi.testclient import TestClient
 from test_upload_api import KEY, run_worker, upload
 
 import pii_app.api.routes as api
+from pii_app.audit.shape import shape
 from pii_app.store import store as store_mod
-from pii_app.transform.preview import PAGE_SIZE, preview_mask
+from pii_app.transform.preview import PAGE_SIZE
 
 NAMED = {"X-API-Key": KEY, "X-PII-CSRF": "1"}
 EMAIL = "alex.morgan@example.com"
@@ -56,13 +57,14 @@ def preview(client, scan_id, **params):
     return response.json()
 
 
-def test_preview_mask_policy():
-    assert preview_mask("Alex Morgan", "PERSON") == "A*** M*****"
-    assert preview_mask(EMAIL, "EMAIL") == "a***.m*****@e******.c**"
-    assert preview_mask("+91 98765 43210", "PHONE") == "+** ***** *3210"
-    assert preview_mask("1234 5678 9012", "IN_AADHAAR") == "**** **** 9012"
-    assert preview_mask("12/03/1985", "DATE_OF_BIRTH") == "**/**/****"
-    assert preview_mask("hunter2-long-password", "SECRET") == "•" * 8
+# web K1 (superseding ui eng D4's partial reveal): Preview shows the value's shape only.
+def test_preview_shows_the_shape_not_a_character_of_the_value():
+    assert shape("Alex Morgan", "PERSON") == "XXXX XXXXXX"
+    assert shape(EMAIL, "EMAIL") == "XXXX.XXXXXX@XXXXXXX.XXX"
+    assert shape("+91 98765 43210", "PHONE") == "+XX XXXXX XXXXX"
+    assert shape("1234 5678 9012", "IN_AADHAAR") == "XXXX XXXX XXXX"
+    assert shape("12/03/1985", "DATE_OF_BIRTH") == "XX/XX/XXXX"
+    assert shape("hunter2-long-password", "SECRET") == "•" * 8
 
 
 def test_preview_returns_masks_never_values(client):
@@ -72,9 +74,9 @@ def test_preview_returns_masks_never_values(client):
     for raw in ("alex.morgan", "Morgan", "98765"):
         assert raw not in text
     rows = {r["entity"]: r for r in body["rows"]}
-    assert rows["EMAIL"]["masked"] == "a***.m*****@e******.c**"
+    assert rows["EMAIL"]["masked"] == "XXXX.XXXXXX@XXXXXXX.XXX"
     assert rows["EMAIL"]["after"] == "[EMAIL ADDRESS]"
-    assert rows["PHONE"]["masked"].endswith("3210")
+    assert rows["PHONE"]["masked"] == "+XX XXXXX XXXXX"  # web K1: no digit kept
     assert body["totals"] == {"redact": body["total"], "keep": 0, "keep_needs_review": 0}
     assert {t["entity"] for t in body["types"]} == set(rows)
     assert set(body["hashes"]) == {"occurrences", "config", "style", "sources"}
@@ -84,7 +86,7 @@ def test_preview_returns_masks_never_values(client):
 def test_csv_preview_uses_the_cell(client):
     scan_id = scanned(client, [("people.csv", f"Name,Email\nSam Lee,{EMAIL}\n".encode())])
     rows = preview(client, scan_id)["rows"]
-    assert [r["masked"] for r in rows if r["entity"] == "EMAIL"] == ["a***.m*****@e******.c**"]
+    assert [r["masked"] for r in rows if r["entity"] == "EMAIL"] == ["XXXX.XXXXXX@XXXXXXX.XXX"]
 
 
 def test_pages_hold_25_rows_and_read_each_file_once(client, monkeypatch):
@@ -178,7 +180,7 @@ def test_json_file_previews_redacts_and_downloads(client):
     doc = json.dumps({"customer": {"name": "Sam Lee", "email": EMAIL}}, indent=2).encode()
     scan_id = scanned(client, [("crm.json", doc)])
     rows = preview(client, scan_id)["rows"]
-    assert [r["masked"] for r in rows if r["entity"] == "EMAIL"] == ["a***.m*****@e******.c**"]
+    assert [r["masked"] for r in rows if r["entity"] == "EMAIL"] == ["XXXX.XXXXXX@XXXXXXX.XXX"]
     seen = preview(client, scan_id)
     client.post(f"/v1/upload-scans/{scan_id}/approve",
                 json={"style": "label", "hashes": seen["hashes"], "confirm": True}, headers=NAMED)
@@ -383,7 +385,7 @@ def test_preview_parses_files_outside_the_api_process(client, monkeypatch):
     monkeypatch.setattr(preview_mod, "source_texts", never_in_the_api_process)
     monkeypatch.setattr(preview_mod, "_cache", type(preview_mod._cache)())
     rows = {r["entity"]: r for r in preview(client, scan_id)["rows"]}
-    assert rows["EMAIL"]["masked"] == "a***.m*****@e******.c**"  # the child read it
+    assert rows["EMAIL"]["masked"] == "XXXX.XXXXXX@XXXXXXX.XXX"  # the child read it
 
 
 def test_a_preview_child_that_dies_marks_the_file_unavailable(client, monkeypatch):

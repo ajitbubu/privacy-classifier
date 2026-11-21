@@ -23,10 +23,10 @@ function preview(extra: Partial<Preview> = {}): Preview {
     removals: [{ file_id: "f1", name: "notes.txt", items: [] }],
     rows: [
       { occurrence_id: "o1", file_id: "f1", file_name: "notes.txt", entity: "EMAIL", type_name: "Email address",
-        masked: "a***.m*****@e******.c**", after: "[EMAIL ADDRESS]", unavailable_reason: null,
+        masked: "XXXX.XXXXXX@XXXXXXX.XXX", after: "[EMAIL ADDRESS]", unavailable_reason: null,
         decision: "redact", style: "label", reason: null, provenance: "default", partly_redacted: false },
       { occurrence_id: "o2", file_id: "f1", file_name: "notes.txt", entity: "PHONE", type_name: "Phone number",
-        masked: "+** ***** *3210", after: "[PHONE NUMBER]", unavailable_reason: null,
+        masked: "+XX XXXXX XXXXX", after: "[PHONE NUMBER]", unavailable_reason: null,
         decision: "keep", style: null, reason: "Helpline", provenance: "occurrence", partly_redacted: true },
     ], ...extra };
 }
@@ -64,7 +64,7 @@ describe("Redaction Preview", () => {
   it("shows masked before and exact after, and marks a partly redacted keep", async () => {
     renderScreen({});
     const table = await screen.findByRole("table", { name: "Findings" });
-    expect(within(table).getByText("a***.m*****@e******.c**")).toBeTruthy();
+    expect(within(table).getByText("XXXX.XXXXXX@XXXXXXX.XXX")).toBeTruthy();
     expect(within(table).getByText("[EMAIL ADDRESS]")).toBeTruthy();
     expect(within(table).getByText("Kept: Helpline")).toBeTruthy();
     expect(within(table).getByText("Partly redacted: overlaps a redacted finding")).toBeTruthy();
@@ -187,7 +187,7 @@ describe("Will Also Be Removed", () => {
         <MemoryRouter><AnnouncerProvider><PreviewScreen scan={SCAN} /></AnnouncerProvider></MemoryRouter>
       </AsRole>);
     const findings = await screen.findByRole("table", { name: "Findings" });
-    expect(within(findings).getByText("a***.m*****@e******.c**")).toBeTruthy();  // still readable
+    expect(within(findings).getByText("XXXX.XXXXXX@XXXXXXX.XXX")).toBeTruthy();  // still readable
     expect(within(findings).queryByRole("button", { name: /Keep this/ })).toBeNull();
     expect(within(findings).queryByRole("button", { name: /Undo the decision/ })).toBeNull();
     const decisions = screen.getByRole("table", { name: "Decisions" });

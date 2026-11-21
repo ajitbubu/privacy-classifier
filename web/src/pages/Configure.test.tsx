@@ -72,7 +72,7 @@ describe("Configure Detection", () => {
     expect((screen.getByRole("radio", { name: /GDPR/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("false");
-    expect(screen.getAllByText("Example:", { exact: false })[0].textContent).toContain("R**** S*****");
+    expect(screen.getAllByText("Example:", { exact: false })[0].textContent).toContain("XXXXX XXXXXX");  // web K1: a shape
     expect(screen.getByText(CATALOG.notice)).toBeTruthy();
   });
 

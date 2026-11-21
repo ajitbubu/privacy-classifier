@@ -3,6 +3,7 @@ from collections.abc import Callable
 from typing import Any
 from uuid import uuid4
 
+from .audit.shape import shape
 from .detectors.detect import Detector, RuleDetector
 from .detectors.merge import merge
 from .detectors.sensitive import SensitiveTermDetector
@@ -174,12 +175,13 @@ class Pipeline:
             # gap T24: where a model finding overlaps another of the same entity, one is kept.
             for detection in merge(detections, self.selected):
                 label, mappings = classify(detection.entity)
-                fingerprint = None
+                fingerprint = value_shape = None
                 if fingerprinter is not None:
-                    fingerprint = fingerprinter(
-                        detection.entity,
-                        segment.text[detection.start:detection.end],
-                    )
+                    value = segment.text[detection.start:detection.end]
+                    fingerprint = fingerprinter(detection.entity, value)
+                    # web K8: only the value-free shape is kept beside the fingerprint.
+                    value_shape = shape(value, detection.entity)
+                    del value
 
                 findings.append(
                     StoredFinding(
@@ -192,6 +194,7 @@ class Pipeline:
                             segment, detection.start, detection.end
                         ),
                         fingerprint=fingerprint,
+                        shape=value_shape,
                     )
                 )
 

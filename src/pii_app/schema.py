@@ -120,6 +120,8 @@ class StoredFinding(Finding):
 
     structural_path: str = ""
     fingerprint: Fingerprint | None = None
+    # web K8: the value's shape (audit/shape.py), set with the fingerprint; never public.
+    shape: str | None = None
 
 
 class ScanResult(BaseModel):

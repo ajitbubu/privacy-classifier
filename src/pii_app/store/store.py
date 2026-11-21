@@ -301,6 +301,9 @@ occurrences = sa.Table(
     sa.Column("entity", sa.String(100), nullable=False),
     sa.Column("detectors", sa.JSON, nullable=False),
     sa.Column("validation", sa.String(100), nullable=False),
+    # web K8 (migration 0017): the value's shape, every character masked (audit/shape.py).
+    # NULL for occurrences stored before it.
+    sa.Column("shape", sa.String(80), nullable=True),
     # Per-occurrence review decision; None means the type rule or default applies.
     sa.Column("decision", sa.String(10), nullable=True),  # redact | keep
     sa.Column("decision_style", sa.String(20), nullable=True),
@@ -1723,6 +1726,7 @@ class Store:
                     segment_id=item.segment_id, segment_start=item.start,
                     segment_end=item.end, entity=item.entity,
                     detectors=[item.detector], validation=item.validation,
+                    shape=item.shape,  # web K8
                     **dict.fromkeys(DECISION_FIELDS),
                 )
             elif item.detector not in row["detectors"]:

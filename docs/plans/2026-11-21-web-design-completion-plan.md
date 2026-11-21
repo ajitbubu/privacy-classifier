@@ -82,8 +82,14 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 
 - [x] **W1** Spec: this plan, the `web` prefix, PRD notes for K1-K3 and K18, ui plan ledger notes that
   D4 and D16 are superseded. (done 2026-11-21)
-- [ ] **W2** Value-free shapes (K1, K8): `shape()`, migration `occurrences.shape`, Preview and catalog
-  examples switched to shapes, tests. (R5, part)
+- [x] **W2** Value-free shapes (K1, K8): `shape()`, migration `occurrences.shape`, Preview and catalog
+  examples switched to shapes, tests. (R5, part) Done 2026-11-21: audit/shape.py masks every
+  character except whitespace and the separators `-./:@_,+()#'` (an allowlist, so combining marks
+  and other scripts' digits are masked too), secrets as a fixed 8 dots, cut at 64. Set where the
+  value is fingerprinted, on StoredFinding only; migration 0017 `occurrences.shape`. Preview's Before
+  column is the shape, and its After column is built from the shape: hash, pseudonymize and generalize
+  show their label (their output comes from the value), partial shows kept positions as "·" in the
+  style samples. Preview no longer needs the pseudonym key. All 79 catalog examples are shapes.
 - [ ] **W3** Pause and Stop finish the file (K2, K3): worker, store, Stopping state, tests. (S2, S4)
 - [ ] **W4** Scan events: migration `scan_events`, the actor and time of every start, pause, resume,
   stop, rescan and finish; returned with the scan. (S7, V7)

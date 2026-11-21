@@ -841,8 +841,7 @@ def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
     chosen = _style(scan, style)
     _check_style(chosen, up)
     return build_preview(up.store, up.storage, scan_id, page, chosen,
-                         PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
-                         up.redactions.pseudonym_key)
+                         PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
 
 
 class TypeDecision(BaseModel):

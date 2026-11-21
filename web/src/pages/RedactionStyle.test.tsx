@@ -60,7 +60,7 @@ describe("Redaction Style", () => {
     const compare = await screen.findByRole("heading", { name: "How Each Style Looks" });
     const list = compare.closest("section")!;
     expect(example(list, "Label")).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
-    expect(within(list).getByText(/\+\*\* \*\*\*\*\* \*3210/)).toBeTruthy();
+    expect(within(list).getByText(/\+\*\* \*\*\*\*\* \*····/)).toBeTruthy();  // web K1
     expect(screen.getAllByRole("button", { name: /Start Detection/ })).toHaveLength(2);
     expect(screen.queryByRole("button", { name: /Start Scan/ })).toBeNull();
   });
@@ -100,7 +100,7 @@ describe("Redaction Style", () => {
     const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
     expect(example(list, "Label")).toBe("{{Person}}, {{Phone Number}}, {{Email Address}}");
     expect(within(list).getByText("#####, #####, #####")).toBeTruthy();
-    expect(within(list).getByText(/\+\*\* \*\*\*\*\* \*\*\*10/)).toBeTruthy();
+    expect(within(list).getByText(/\+\*\* \*\*\*\*\* \*\*\*··/)).toBeTruthy();
     const options = screen.getByRole("heading", { name: "Style Options" }).closest("section")!;
     for (const name of ["Asterisk character", "Asterisk length", "Label brackets", "Label case",
                         "Characters kept", "Kept at"]) {

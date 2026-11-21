@@ -260,20 +260,22 @@ def test_the_api_previews_the_keyed_styles_when_a_key_is_configured(monkeypatch,
         assert client.get("/v1/limits", headers=NAMED).json()["styles"] == [
             style for style in STYLES if style not in VAULT_STYLES]  # no vault here
         scan_id = _scanned(client, style="hash")
-        for style, expected in (("hash", _mac(EMAIL)[:16]),
-                                ("pseudonymize", f"[EMAIL ADDRESS {_mac(EMAIL)[:12].upper()}]")):
+        # web K1: Preview never shows output derived from the value (a code someone with the
+        # key could check a guess against); it shows the label. The written copy is unchanged.
+        for style in ("hash", "pseudonymize"):
             body = client.get(f"/v1/upload-scans/{scan_id}/preview", params={"style": style},
                               headers=NAMED).json()
             rows = {row["entity"]: row for row in body["rows"]}
-            assert rows["EMAIL"]["after"] == expected and rows["EMAIL"]["style"] == style
-            assert EMAIL not in json.dumps(body) and bytes(KEY).hex() not in json.dumps(body)
+            assert rows["EMAIL"]["after"] == "[EMAIL ADDRESS]" and rows["EMAIL"]["style"] == style
+            text = json.dumps(body)
+            assert EMAIL not in text and bytes(KEY).hex() not in text and _mac(EMAIL)[:12] not in text
         # A per-type choice: ages as a band, the rest hashed (the scan's style).
         put = client.put(f"/v1/upload-scans/{scan_id}/decisions/types/AGE",
                          json={"decision": "redact", "style": "generalize"}, headers=NAMED)
         assert put.status_code == 200, put.text
         rows = {row["entity"]: row for row in client.get(
             f"/v1/upload-scans/{scan_id}/preview", headers=NAMED).json()["rows"]}
-        assert rows["AGE"]["after"] == "30-39" and rows["EMAIL"]["after"] == _mac(EMAIL)[:16]
+        assert rows["AGE"]["after"] == "[AGE]" and rows["EMAIL"]["after"] == "[EMAIL ADDRESS]"
 
 
 # gap T26a: no key, no keyed style, at every place a style is accepted.
