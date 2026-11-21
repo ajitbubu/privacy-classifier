@@ -228,6 +228,7 @@ class ScanWorker:
         pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
         # gap T37: the merge step must know which types keep_selected will keep.
         pipeline = pipeline.with_selection(selected_entities(config))
+        evidence = StrictEvidence()  # this file's values with evidence (PRD C7)
 
         def on_batch(raw_documents: list[dict[str, Any]]) -> None:
             nonlocal batches
@@ -248,7 +249,7 @@ class ScanWorker:
                 stored.extend(pipeline.scan_document_split(document, self.keyring.fingerprint))
                 # Parts extraction could not read make the file Partly Scanned (ui eng D25).
                 skipped.extend(raw.get("skipped", []))
-            stored = keep_selected(stored, config)
+            stored = keep_selected(stored, config, evidence)
             labels.extend(item.internal_label for item in stored)
             self.store.add_file_batch(lease, file["id"], pending, stored)
 
@@ -291,16 +292,48 @@ class ScanWorker:
         return ChildResult("ok", removals=payload.get("removals"))
 
 
+class StrictEvidence:
+    """One file's Strict mode (PRD C7): a finding without evidence is kept when the same
+    value (data type and fingerprint) has evidence elsewhere in the file, so every place a
+    value that will be redacted appears is offered for a decision; otherwise the copy would
+    keep it there, or the re-check would refuse the file with no remedy (/review of PR #8).
+    One seen before the value's evidence is held until a later batch shows it."""
+
+    def __init__(self) -> None:
+        self.evidenced: set[tuple[str, str]] = set()
+        self.held: dict[tuple[str, str], list[Any]] = {}
+
+    def keep(self, items: list[Any]) -> list[Any]:
+        out = []
+        for item in items:
+            fingerprint = getattr(item, "fingerprint", None)
+            key = (item.entity, fingerprint.digest) if fingerprint is not None else None
+            if has_evidence(item.validation):
+                out.append(item)
+                if key is not None:
+                    self.evidenced.add(key)
+                    out.extend(self.held.pop(key, []))
+            elif key is not None and key in self.evidenced:
+                out.append(item)
+            elif key is not None:
+                self.held.setdefault(key, []).append(item)
+        return out
+
+
 # PRD C3: a type switched off is not kept
-def keep_selected(stored: list[Any], config: dict[str, Any]) -> list[Any]:
+def keep_selected(stored: list[Any], config: dict[str, Any],
+                  evidence: StrictEvidence | None = None) -> list[Any]:
     """Apply the scan's Configure Detection choices: only the selected data
-    types, and in Strict mode only findings with evidence. Balanced keeps
+    types, and in Strict mode only findings with evidence, or (with the file's
+    StrictEvidence) whose value has evidence elsewhere in it. Balanced keeps
     everything the detectors return."""
     wanted = selected_entities(config)
-    strict = config.get("mode") == "strict"
-    return [item for item in stored
-            if (wanted is None or item.entity in wanted)
-            and (not strict or has_evidence(item.validation))]
+    selected = [item for item in stored if wanted is None or item.entity in wanted]
+    if config.get("mode") != "strict":
+        return selected
+    if evidence is None:
+        return [item for item in selected if has_evidence(item.validation)]
+    return evidence.keep(selected)
 
 
 def _reason(code: str) -> dict[str, Any]:

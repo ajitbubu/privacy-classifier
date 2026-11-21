@@ -292,6 +292,34 @@ def test_strict_scan_drops_format_only_findings(env):
     assert _entities(store, scan_id) == ["IN_AADHAAR"]  # checksum kept; bare email format dropped
 
 
+# PRD C7 (/review of PR #8): in Strict mode a place without evidence is kept when the same
+# value has evidence elsewhere in the file, in an earlier or a later batch, so every place
+# of a value that will be redacted is offered; other places without evidence still go.
+def test_strict_offers_every_place_of_a_value_with_evidence():
+    from types import SimpleNamespace
+
+    from pii_app.worker import StrictEvidence, keep_selected
+
+    def finding(entity, value, validation):
+        return SimpleNamespace(entity=entity, validation=validation,
+                               fingerprint=SimpleNamespace(digest=value))
+
+    strict = {"pack": "EVERYTHING", "mode": "strict"}
+    evidence = StrictEvidence()
+    bare_first = finding("IN_AADHAAR", "v1", "format_candidate")
+    other = finding("IN_AADHAAR", "v2", "format_candidate")
+    assert keep_selected([bare_first, other], strict, evidence) == []  # held for now
+    labelled = finding("IN_AADHAAR", "v1", "checksum_pass_not_issuance_verified")
+    later_bare = finding("IN_AADHAAR", "v1", "format_candidate")
+    same_digest_other_type = finding("EMAIL", "v1", "format_candidate")
+    assert keep_selected([labelled, later_bare, same_digest_other_type], strict, evidence) == [
+        labelled, bare_first, later_bare]
+    # Without the file's evidence, and in Balanced mode, nothing changes.
+    assert keep_selected([bare_first, labelled], strict) == [labelled]
+    assert keep_selected([bare_first, other], {"pack": "EVERYTHING"}, StrictEvidence()) == [
+        bare_first, other]
+
+
 # --- large files in batches (Wave 3, ui T11 step 3) ----------------------------------------
 #
 # Spawned children don't see monkeypatches, so these child targets set the

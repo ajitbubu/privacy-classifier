@@ -18,7 +18,9 @@ Rules:
 - Files are read through the folder connector (connectors/fs.py): no symlinks, nothing
   outside the source.
 - A file whose type has no writer (redact.WRITERS) is not copied, and is counted.
-- Each copy is a new file, owner-only (0600), at the same relative path.
+- Each copy is a new file, owner-only (0600), at the same relative path. That path is
+  scanned too: a file whose path (its folders or its name) holds a value the policy redacts
+  is not copied (path_holds_value), since names are copied, never masked (/review of PR #8).
 - Images and PDFs get black boxes whatever the action (their copy is a picture), as uploads do.
 - tokenize needs the vault (PII_VAULT_*); hash and pseudonymize the pseudonym key. Both are
   checked against what the policy can reach before any file is read.
@@ -39,7 +41,7 @@ from ..connectors.fs import FsConnector
 from ..extract.core import extract_documents
 from ..pipeline import Pipeline
 from ..policy.engine import Policy
-from ..schema import Document, ScanError
+from ..schema import Anchor, Document, ScanError, Segment
 from ..settings import Settings
 from ..store.store import canonical_position
 from .redact import (
@@ -159,6 +161,14 @@ def _write(root: Path, relative: str, data: bytes) -> None:
         out.write(data)
 
 
+def path_holds_value(relative: str, pipeline: Pipeline, policy: Policy,
+                     jurisdiction: str | None) -> bool:
+    """A finding the policy redacts in a file's relative path."""
+    segment = Segment(id="path", text=relative, method="path", anchor=Anchor(path="path"))
+    return any(policy.resolve(finding.entity, "file", jurisdiction).style is not None
+               for finding in pipeline.scan_document_split(Document(segments=[segment])))
+
+
 def redact_file(data: bytes, filename: str, pipeline: Pipeline, settings: Settings,
                 policy: Policy, jurisdiction: str | None, key: bytes,
                 vault: Vault | None) -> tuple[bytes, Counter[str], int]:
@@ -246,6 +256,9 @@ def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings: Sett
                 counts["files_without_writer"] += 1
                 continue
             try:
+                if path_holds_value(ref.locator, pipeline, policy, jurisdiction):
+                    refused["path_holds_value"] += 1
+                    continue
                 data, entities, allowed = redact_file(connector.read(ref), ref.filename,
                                                       pipeline, settings, policy, jurisdiction,
                                                       key or b"", vault)

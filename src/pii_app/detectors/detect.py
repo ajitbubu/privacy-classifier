@@ -185,7 +185,7 @@ BROAD_ONLY = "broad_unlabelled_number_review"
 
 
 class RuleDetector:
-    name = "rules/0.4.0"  # gap T52b: isbn13 added; a new name rescans unchanged assets
+    name = "rules/0.4.0"  # gap T41 (ABA routing), gap T52b (isbn13): a new name rescans assets
 
     def __init__(self, today: date | None = None, broad: bool = False):
         self.today = today  # fixed date for tests; defaults to the scan date

@@ -332,3 +332,20 @@ def test_an_unscanned_attachment_the_writer_would_copy_is_refused(tmp_path, monk
     summary = redact_folder(source, tmp_path / "out", Pipeline(), SETTINGS, DEFAULT)
     assert summary["files_refused"] == {"file_not_fully_scanned": 1}
     assert set(_tree(tmp_path / "out")) == {"b.eml"}
+
+
+# Regression (/review of PR #8): copies keep their relative path, and names were never
+# scanned, so a file or folder named after a value kept it in the "redacted" copy.
+def test_a_file_whose_path_holds_a_value_is_not_copied(tmp_path, monkeypatch):
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_OCR", "off")
+    source = tmp_path / "share"
+    (source / "asha.rao@example.org").mkdir(parents=True)
+    (source / "asha.rao@example.org" / "notes.txt").write_text("nothing here\n")
+    (source / "call 98765 43210.txt").write_text("nothing here\n")
+    (source / "plain.txt").write_text("Write to sam.lee@example.net\n")
+    allow_phone = _policy(tmp_path, "version: 1\nrules:\n  - match: { label: PHONE }\n"
+                                    "    action: allow\n")
+    summary = redact_folder(source, tmp_path / "out", Pipeline(), SETTINGS, allow_phone)
+    assert summary["files_refused"] == {"path_holds_value": 1}
+    assert set(_tree(tmp_path / "out")) == {"call 98765 43210.txt", "plain.txt"}  # allowed

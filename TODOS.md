@@ -274,3 +274,22 @@
   starts each change watch on its own, so one that fails is reported on stderr (job and
   error type) and its job keeps its full runs, instead of the process stopping. Not checked:
   the Linux inotify behaviour itself.
+
+## From /review of PR #8, 2026-11-20 (deferred by decision; the other findings were fixed on the branch)
+
+- [ ] **Folder tokenize writes vault rows before the copy is accepted (P3).**
+  `transform/folder.py` `_with_tokens` stores each tokenize value in the vault before the writer
+  and the re-scan run, so a file refused after that leaves rows no copy refers to, until
+  PII_VAULT_RETENTION_DAYS expires them. Deleting them on refusal is not safe as is: another
+  copy may hold the same token (one token per value).
+- [ ] **The transform step drops copies of tables the source stops listing (P3).**
+  `transform/sql_copy.py` `_drop_orphans` drops a target copy registered to the job once the
+  source no longer lists that table: after an include/exclude edit, or a schema whose
+  listing comes back empty after a privilege change (an empty listing of the whole source is
+  already guarded). Ownership comes from the registry table in the target, which anyone who
+  can write there can change. A failure in this step fails the whole transform after the
+  tables were written. Only copies are affected, never the source.
+- [ ] **An "ISBN:" label skips the card rules for 978/979 numbers (P3, theoretical).**
+  `detectors/detect.py` (isbn13, gap T52b): a Luhn-valid 13-digit number starting 978 or 979
+  with an ISBN label before it is not reported as PAYMENT_CARD. Real card numbers in that
+  range are rare; keeping a card finding beside the ISBN skip would close it.
