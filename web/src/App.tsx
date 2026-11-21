@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AnnouncerProvider } from "./components/Announcer";
 import { Configure } from "./pages/Configure";
@@ -18,7 +18,7 @@ export const ROUTES = {
   runningScans: "/scans",
   upload: "/scans/new",
   configure: "/scans/:id/configure",
-  style: "/scans/:id/style",
+  style: "/scans/:id/redaction",  // web W32 (K19): the redaction job, after detection
   progress: "/scans/:id",
   results: "/scans/:id/results",
   preview: "/scans/:id/preview",
@@ -26,6 +26,12 @@ export const ROUTES = {
 
 // Development builds only: the import is dropped from the production bundle.
 const DevComponents = import.meta.env.DEV ? lazy(() => import("./pages/DevComponents")) : null;
+
+/** The old address of the style step, from before detection and redaction were separate. */
+function ToRedactionJob() {
+  const { id = "" } = useParams();
+  return <Navigate to={`/scans/${id}/redaction`} replace />;
+}
 
 export function App() {
   return (
@@ -38,6 +44,7 @@ export function App() {
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />
           <Route path={ROUTES.style} element={<RedactionStyle />} />
+          <Route path="/scans/:id/style" element={<ToRedactionJob />} />
           <Route path={ROUTES.progress} element={<ScanProgress />} />
           <Route path={ROUTES.results} element={<ScanResults />} />
           <Route path={ROUTES.preview} element={<RedactionPreview />} />

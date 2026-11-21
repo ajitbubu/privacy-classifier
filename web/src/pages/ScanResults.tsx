@@ -92,6 +92,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const redacting = run?.state === "queued" || run?.state === "running";
   const filesPresent = results.files_state === "present";
   const canReview = filesPresent && totals.awaiting > 0 && !redacting && IDLE.has(scan.state) && scan.state !== "draft";
+  // web W32 (K19): a redaction job can start (again, with another style) whenever there are findings.
+  const canRedact = filesPresent && totals.detected > 0 && !redacting && IDLE.has(scan.state) && scan.state !== "draft";
   const anyDownload = files.some((f) => f.downloadable);
   const level = scan.config.mode === "strict" ? "Strict" : "Balanced";
   const typeName = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.name ?? entity;
@@ -148,9 +150,9 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               <Download aria-hidden="true" />Download Redacted Files
             </Button>
           )}
-          {canReview && (
-            <Button variant={anyDownload ? "outline" : "default"} size="xl" as={Link} to={`/scans/${scan.id}/preview`}>
-              Review and Approve
+          {canRedact && (
+            <Button variant={anyDownload ? "outline" : "default"} size="xl" as={Link} to={`/scans/${scan.id}/redaction`}>
+              Start Redaction Job
             </Button>
           )}
           {scan.state !== "draft" && (
@@ -204,7 +206,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           <div><dt>Files</dt><dd>{scan.files_total} · {scannedCount} scanned
             {coverage.failed > 0 && `, ${coverage.failed} couldn't be read`}</dd></div>
           <div><dt>Configuration</dt><dd>{catalog?.packs.find((p) => p.id === scan.config.pack)?.label ?? scan.config.pack}
-            {" "}· {level}{scan.config.style && ` · ${STYLE_NAMES[scan.config.style]} style`}</dd></div>
+            {" "}· {level}</dd></div>
           <div><dt>Started by</dt><dd>{scan.created_by}</dd></div>
         </dl>
       </section>
@@ -247,7 +249,6 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           <section aria-labelledby="tot-title" className="card section-pad">
             <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 12 }}>
               <h2 id="tot-title" className="section-title">Totals</h2>
-              {canReview && <Button variant="default" as={Link} to={`/scans/${scan.id}/preview`}>Review and Approve</Button>}
             </div>
             <OutcomeBar counts={totals} label="All findings" />
             <p style={{ margin: 0 }}><strong>{totals.detected} detected</strong> = {totals.redacted} redacted +{" "}
@@ -402,8 +403,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
       {canReview && totals.detected > 0 && (
         <div className="card footer-bar">
           <p style={{ margin: 0 }}>{totals.awaiting} {totals.awaiting === 1 ? "finding is" : "findings are"} waiting for
-            you. Check how they'll look before we redact them.</p>
-          <Button variant="default" size="xl" as={Link} to={`/scans/${scan.id}/preview`}>Preview and Approve</Button>
+            you. Detection is done; redaction is a separate job: choose a style, review, then approve.</p>
+          <Button variant="default" size="xl" as={Link} to={`/scans/${scan.id}/redaction`}>Start Redaction Job</Button>
         </div>
       )}
 

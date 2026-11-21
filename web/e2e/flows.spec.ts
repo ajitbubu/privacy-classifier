@@ -26,14 +26,11 @@ async function uploadAndConfigure(page: Page, files: { name: string; mimeType: s
 }
 
 // PRD U1, S1
-test("1. upload → configure → style → start", async ({ page }) => {
+test("1. upload → configure → start detection", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV),
                                   file("scan.pdf", "not really a pdf")]);
   await expect(page.getByRole("radio", { name: /^GDPR/ })).toBeChecked();
   await shot(page, "2-configure");
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
-  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
-  await shot(page, "3-style");
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Upload");
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
@@ -44,7 +41,6 @@ test("1. upload → configure → style → start", async ({ page }) => {
 async function startMany(page: Page, count: number) {
   const many = Array.from({ length: count }, (_, i) => file(`batch-${i}.txt`, SAMPLE_TXT));
   await uploadAndConfigure(page, many);
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   const pause = page.getByRole("button", { name: "Pause", exact: true });
   await expect(pause).toBeVisible();
@@ -83,12 +79,15 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
 
 test("3. preview → approve → run → download", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV)]);
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
   await expect(page.getByText(/awaiting review\./)).toBeVisible();
   await shot(page, "9-results-before");
-  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  // web W32 (K19): redaction is its own job, started from the results
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
+  await shot(page, "3-style");
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
   await noRawValues(page);
   await shot(page, "10-preview");
@@ -130,9 +129,12 @@ test("3. preview → approve → run → download", async ({ page }) => {
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
 });
 
-test("4. style options: chosen on Redaction Style, shown in Preview, written to the copy", async ({ page }) => {
+test("4. style options: chosen in the redaction job, shown in Preview, written to the copy", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  // web W32 (K19): redaction is its own job, started from the results
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
 
   const choose = async (group: string, option: string | RegExp) => {
@@ -148,9 +150,7 @@ test("4. style options: chosen on Redaction Style, shown in Preview, written to 
   await expect(compare.locator(".compare-row--on dd")).toHaveText(/^#####(, #####)*$/);
   await shot(page, "12-style-options");
 
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
-  await page.getByRole("link", { name: "View Results" }).click();
-  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
   await expect(page.getByText("#####").first()).toBeVisible();
   await noRawValues(page);
@@ -199,15 +199,16 @@ test("5. save the choices as a policy, start another scan from it, delete it", a
 
 test("6. a data type's own label text is written to the copy", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  // web W32 (K19): redaction is its own job, started from the results
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
   await page.getByText("Change per type").click();
   await page.getByRole("textbox", { name: "Label text for Email address" }).fill("WORK EMAIL");
   await shot(page, "15-label-text");
 
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
-  await page.getByRole("link", { name: "View Results" }).click();
-  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByText("[WORK EMAIL]").first()).toBeVisible();
   await page.getByRole("checkbox").click();
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
@@ -220,16 +221,18 @@ test("6. a data type's own label text is written to the copy", async ({ page }) 
 test("7. numbered labels: one value, one number, in every file", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT),
                                   file("other.txt", "Cc: sam.lee@example.org, alex.morgan@example.com\n")]);
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  // web W32 (K19): redaction is its own job, started from the results
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
   const numbering = page.getByRole("group", { name: "Label numbering" });
   await numbering.getByRole("button").first().click();
   await numbering.getByRole("option", { name: "Number each value" }).click();
   const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
   await expect(compare.locator(".compare-row--on dd")).toContainText("[EMAIL ADDRESS 1]");
 
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
-  await page.getByRole("link", { name: "View Results" }).click();
-  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
   await noRawValues(page);
   await page.getByRole("checkbox").click();

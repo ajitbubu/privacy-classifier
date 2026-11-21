@@ -9,8 +9,11 @@
  * next step, when there are any.
  * Custom data types (PRD C2): a named pattern someone adds here. It appears
  * under its own category, off until switched on, and belongs to no pack.
+ * web W32 (K19): detection and redaction are separate, so this page starts
+ * detection; the redaction style is chosen later, in the scan's redaction job.
+ * A policy's style becomes the scan's, the job's starting point.
  */
-import { ArrowLeft, ArrowRight, Info, Plus, RotateCcw, Save, Trash2, Undo2 } from "lucide-react";
+import { ArrowLeft, Info, Play, Plus, RotateCcw, Save, Trash2, Undo2 } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -23,8 +26,8 @@ import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, Select, Switch } from "../ds";
 import { usePoll } from "../hooks/usePoll";
-import { CATEGORY_SHORT, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
-         setupFromPolicy, type Setup } from "../setup";
+import { CATEGORY_SHORT, clearSetup, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
+         scanConfig, setupFromPolicy, type Setup } from "../setup";
 
 /** The checks a custom data type's matches can be put through. */
 const CHECKS = {
@@ -50,6 +53,9 @@ export function Configure() {
   const customTypes = usePoll(api.customTypes, null);  // optional, likewise
   const [setup, setSetup] = useState<Setup | null>(null);
   const [undo, setUndo] = useState<Setup | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [startProblem, setStartProblem] = useState<string | null>(null);
+  const announce = useAnnounce();
 
   useEffect(() => {
     if (catalog.data && !setup) setSetup(loadSetup(id, catalog.data));
@@ -71,6 +77,25 @@ export function Configure() {
     return `${copy.title} ${copy.fix}`.trim();
   };
   const current = setup;
+  async function start(catalogData: Catalog, chosen: Setup) {
+    setStarting(true);
+    setStartProblem(null);
+    try {
+      // A policy's own styles per type become the scan's rules, as before (PRD X2).
+      for (const [entity, style] of Object.entries(chosen.overrides)) {
+        if (chosen.selected.includes(entity)) {
+          await api.setTypeDecision(id, entity, { decision: "redact", style });
+        }
+      }
+      await api.startScan(id, scanConfig(catalogData, chosen));
+      clearSetup(id);
+      announce("Detection started");
+      navigate(`/scans/${id}`);
+    } catch (caught) {
+      setStartProblem(problem(caught));
+      setStarting(false);
+    }
+  }
   return <ConfigureForm catalog={catalog.data} setup={setup} files={scan.data.files_total} scanId={id}
                         policies={policies.data?.policies ?? []}
                         onSavePolicy={async (name) => {
@@ -108,14 +133,17 @@ export function Configure() {
                         }}
                         undo={undo} onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
                         onBack={() => navigate("/scans/new")}
-                        onContinue={() => navigate(`/scans/${id}/style`)} />;
+                        starting={starting} startProblem={startProblem}
+                        onContinue={() => void start(catalog.data!, current)} />;
 }
 
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
+                                starting = false, startProblem = null,
                                 policies = [], onSavePolicy, onDeletePolicy,
                                 customTypes = [], onAddCustomType, onDeleteCustomType, scanId }: {
   catalog: Catalog; setup: Setup; files: number; undo: Setup | null; scanId?: string;
   onChange: (next: Setup, undoTo?: Setup) => void; onBack: () => void; onContinue: () => void;
+  starting?: boolean; startProblem?: string | null;
   policies?: Policy[];
   /** Both return a problem to show, or null when done. */
   onSavePolicy?: (name: string) => Promise<string | null>;
@@ -203,6 +231,11 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
 
   // PRD C4: summary line
   const summary = `${chosen.size} of ${catalog.data_types.length} data types on`;
+  const startButton = (
+    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting} onClick={onContinue}>
+      <Play aria-hidden="true" />{starting ? "Starting…" : "Start Detection"}
+    </Button>
+  );
   return (
     <>
       <header className="page-header">
@@ -214,9 +247,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           <p className="page-lede">Choose what sensitive data to look for in your {files}{" "}
             {files === 1 ? "file" : "files"}.</p>
         </div>
-        <Button variant="default" size="xl" disabled={chosen.size === 0} onClick={onContinue}>
-          Continue<ArrowRight aria-hidden="true" />
-        </Button>
+        {startButton}
       </header>
 
       <Steps current={2} scanId={scanId} />
@@ -454,7 +485,8 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back to Upload</Button>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           {chosen.size === 0 && <span className="inline-error" role="alert">Turn on at least one data type.</span>}
-          <Button variant="default" size="xl" disabled={chosen.size === 0} onClick={onContinue}>Continue</Button>
+          {startProblem && <span role="alert" className="inline-error">{startProblem}</span>}
+          {startButton}
         </div>
       </div>
     </>

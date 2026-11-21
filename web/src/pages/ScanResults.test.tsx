@@ -47,7 +47,9 @@ describe("Scan Results", () => {
     show(results());
     expect(screen.getByText(/3 detected/).closest("p")!.textContent).toBe(
       "3 detected = 0 redacted + 0 not redacted + 3 awaiting review.");
-    expect(screen.getAllByRole("link", { name: /Review and Approve|Preview and Approve/ }).length).toBeGreaterThan(0);
+    // web W32 (K19): redaction is its own job, started from the results
+    expect(screen.getAllByRole("link", { name: "Start Redaction Job" }).map((a) => a.getAttribute("href")))
+      .toContain("/scans/s1/redaction");
     expect(screen.queryByRole("link", { name: /Download Redacted Files/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Download Report" }).getAttribute("href"))
       .toBe("/api/v1/upload-scans/s1/report");
@@ -130,7 +132,7 @@ describe("Scan Results", () => {
          { ...SCAN, files_state: "deleted" });
     expect(screen.getByRole("group", { name: "File retention" }).textContent).toContain("Expired: files were deleted on");
     expect(screen.queryByRole("button", { name: /Delete Scan Files Now/ })).toBeNull();
-    expect(screen.queryByRole("link", { name: /Review and Approve/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /Start Redaction Job/ })).toBeNull();
     expect(screen.getByText(/3 detected/)).toBeTruthy();  // counts stay
   });
 });

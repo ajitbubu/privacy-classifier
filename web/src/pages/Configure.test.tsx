@@ -1,17 +1,18 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import "../ds";
 import type { CustomType, NewCustomType, Policy } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
-import { defaultSetup, type Setup } from "../setup";
+import { defaultSetup, saveSetup, type Setup } from "../setup";
 import { DEFAULT_STYLE_OPTIONS } from "../styleSamples";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
-import { ConfigureForm } from "./Configure";
+import { mockFetch } from "../test/mockApi";
+import { Configure, ConfigureForm } from "./Configure";
 
 const POLICY: Policy = {
   id: "p1", name: "HR records", created_by: "asha", created_ms: 1, pack: "GDPR",
@@ -114,7 +115,7 @@ describe("Configure Detection", () => {
     render(<Harness onContinue={onContinue} />);
     await user.click(screen.getByRole("switch", { name: "Turn on all Personal Information data types" }));
     expect(screen.getByRole("alert").textContent).toBe("Turn on at least one data type.");
-    for (const button of screen.getAllByRole("button", { name: /^Continue/ })) {
+    for (const button of screen.getAllByRole("button", { name: /Start Detection/ })) {
       expect((button as HTMLButtonElement).disabled).toBe(true);
     }
   });
@@ -254,5 +255,31 @@ describe("Configure Detection", () => {
     render(<AsRole role="admin"><Harness onSavePolicy={vi.fn(async () => null)} /></AsRole>);
     expect((screen.getByRole("button", { name: "Save as Policy" }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.queryByText(/You are signed in as/)).toBeNull();
+  });
+});
+
+// web W32 (K19): detection and redaction are separate, so Configure starts detection itself.
+describe("Configure Detection page", () => {
+  it("starts detection with the setup, a policy's per-type styles, and no style step", async () => {
+    const user = userEvent.setup();
+    const draft = { id: "s1", name: "Q3", state: "draft", files_total: 2, files_state: "present", config: {} };
+    saveSetup("s1", { ...defaultSetup(CATALOG), mode: "strict", style: "blackout", overrides: { PHONE: "partial" } });
+    const fetchMock = mockFetch({
+      "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": draft,
+      "PUT /v1/upload-scans/s1/decisions/types/PHONE": { entity: "PHONE", decision: "redact" },
+      "POST /v1/upload-scans/s1/start": { ...draft, state: "queued" } });
+    render(<MemoryRouter initialEntries={["/scans/s1/configure"]}><AnnouncerProvider><Routes>
+      <Route path="/scans/:id/configure" element={<Configure />} />
+      <Route path="/scans/:id" element={<h1>Progress page</h1>} />
+    </Routes></AnnouncerProvider></MemoryRouter>);
+    const steps = await screen.findByRole("navigation", { name: "New scan steps" });
+    expect(within(steps).getAllByRole("listitem")).toHaveLength(3);
+    await user.click((await screen.findAllByRole("button", { name: /Start Detection/ }))[0]);
+    expect(await screen.findByText("Progress page")).toBeTruthy();
+    const body = (path: string) => JSON.parse(
+      fetchMock.mock.calls.find(([u]) => String(u).endsWith(path))![1]!.body as string);
+    expect(body("/decisions/types/PHONE")).toEqual({ decision: "redact", style: "partial" });
+    expect(body("/start")).toMatchObject({ pack: "GDPR", mode: "strict", style: "blackout", data_types: null });
+    await waitFor(() => expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull());
   });
 });

@@ -1,6 +1,7 @@
 /**
- * New-scan choices carried from Configure Detection to Redaction Style, where
- * Start Detection sends them (ui design 1A). Kept per browser tab in
+ * New-scan choices made on Configure Detection, where Start Detection sends them
+ * (ui design 1A; web W32: the style comes from a saved policy, or the default, and
+ * is the redaction job's starting point). Kept per browser tab in
  * sessionStorage: pack, type ids, mode, style and its options. Never a value or
  * a file name.
  */
@@ -69,7 +70,7 @@ export function setupFromPolicy(catalog: Catalog, policy: Policy): Setup {
 }
 
 /** The options as sent: label text trimmed, and only for data types that are on. */
-function sentOptions(setup: Setup): StyleOptions {
+export function sentOptions(setup: Setup): StyleOptions {
   const label_text = Object.fromEntries(
     Object.entries(setup.options.label_text ?? {})
       .map(([entity, text]) => [entity, text.trim()] as const)

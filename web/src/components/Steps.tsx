@@ -1,22 +1,32 @@
-// "New scan steps" stepper from the canvas (Main.dc.html; web W6): a card with
-// "Step N of 4" over each step, and the finished steps as links back to their page.
+// Steppers from the canvas (Main.dc.html; web W6): a card with "Step N of M" over each step,
+// and the finished steps as links back to their page. web W32 (K19): detection and redaction
+// are separate, so a new scan has three steps and a redaction job has its own three.
 import { Link } from "react-router-dom";
 
-const STEPS = ["Upload", "Configure Detection", "Redaction Style", "Scan"];
+type Flow = "scan" | "redaction";
 
-/** Where a finished step goes back to; the scan's id is needed past Upload. */
-function stepHref(index: number, scanId?: string): string | undefined {
-  if (index === 0) return "/scans/new";
-  if (scanId && index === 1) return `/scans/${scanId}/configure`;
-  if (scanId && index === 2) return `/scans/${scanId}/style`;
-  return undefined;
-}
+const FLOWS: Record<Flow, { label: string; steps: string[]; href: (index: number, id?: string) => string | undefined }> = {
+  scan: {
+    label: "New scan steps",
+    steps: ["Upload", "Configure Detection", "Scan"],
+    href: (index, id) => index === 0 ? "/scans/new" : id && index === 1 ? `/scans/${id}/configure` : undefined,
+  },
+  redaction: {
+    label: "Redaction job steps",
+    steps: ["Redaction Style", "Review and Approve", "Redacted Files"],
+    href: (index, id) => !id ? undefined
+      : [`/scans/${id}/redaction`, `/scans/${id}/preview`, `/scans/${id}/results`][index],
+  },
+};
 
-export function Steps({ current, scanId }: { current: 1 | 2 | 3 | 4; scanId?: string }) {
+export function Steps({ current, scanId, flow = "scan" }: {
+  current: 1 | 2 | 3; scanId?: string; flow?: Flow;
+}) {
+  const { label: navLabel, steps, href: stepHref } = FLOWS[flow];
   return (
-    <nav aria-label="New scan steps" className="steps-card">
+    <nav aria-label={navLabel} className="steps-card">
       <ol className="steps">
-        {STEPS.map((label, index) => {
+        {steps.map((label, index) => {
           const number = index + 1;
           const state = number < current ? "done" : number === current ? "current" : "todo";
           const href = state === "done" ? stepHref(index, scanId) : undefined;
@@ -25,7 +35,7 @@ export function Steps({ current, scanId }: { current: 1 | 2 | 3 | 4; scanId?: st
                 aria-current={state === "current" ? "step" : undefined}>
               <span className="step-dot" aria-hidden="true">{number}</span>
               <span className="step-text">
-                <span className="step-of">Step {number} of {STEPS.length}</span>
+                <span className="step-of">Step {number} of {steps.length}</span>
                 {href ? <Link className="step-label" to={href}>{label}</Link>
                       : <span className="step-label">{label}</span>}
                 {state === "done" && <span className="sr-only"> (done)</span>}

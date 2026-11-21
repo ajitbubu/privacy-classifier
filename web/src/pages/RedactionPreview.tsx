@@ -18,6 +18,7 @@ import { api, ApiError } from "../api/client";
 import type { Preview, PreviewRow, Scan, Style } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
+import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
 import { Button, Checkbox, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
@@ -96,7 +97,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
         <div className="page-header-text">
           <nav aria-label="Breadcrumb" className="breadcrumb">
             <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
-            <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Preview
+            <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Redaction Job
           </nav>
           <h1 className="page-title">Redaction Preview</h1>
           <p className="page-lede">Check exactly how your files will look before we write the redacted copies.
@@ -107,6 +108,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
         </Button>
       </header>
 
+      <Steps current={2} scanId={scan.id} flow="redaction" />
       <RoleBanner need="reviewer" what="Changing a decision or approving a redaction" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {preview.error && !data && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}</p>}

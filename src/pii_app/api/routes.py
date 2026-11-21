@@ -176,6 +176,7 @@ REVIEWER_WRITES = frozenset({
     ("DELETE", _UPLOAD + "/{scan_id}/decisions/types/{entity}"),
     ("PUT", _UPLOAD + "/{scan_id}/decisions/findings/{occurrence_id}"),
     ("POST", _UPLOAD + "/{scan_id}/approve"),
+    ("PUT", _UPLOAD + "/{scan_id}/redaction-style"),  # web W32
     ("PUT", "/v1/findings/{finding_id}/suppression"),
     ("DELETE", "/v1/findings/{finding_id}/suppression"),
 })
@@ -912,6 +913,24 @@ def put_finding_decision(scan_id: str, occurrence_id: str, body: FindingDecision
         raise HTTPException(422 if exc.code == "keep_reason_required" else 409,
                             exc.code) from None
     return {"occurrence_id": occurrence_id, "decision": body.decision}
+
+
+class RedactionStyleBody(BaseModel):
+    style: str
+    style_options: StyleOptionsBody = Field(default_factory=StyleOptionsBody)
+
+
+# web W32 (K19): detection and redaction are separate; the redaction job sets the style
+@app.put("/v1/upload-scans/{scan_id}/redaction-style", response_model=None)
+def put_redaction_style(scan_id: str, body: RedactionStyleBody, actor: str = Depends(named_actor),
+                        up: Uploads = Depends(uploads)) -> Any:
+    _scan(up, scan_id)
+    _check_style(body.style, up)
+    try:
+        up.store.set_redaction_style(scan_id, body.style, body.style_options.model_dump())
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+    return _scan_view(up.store.get_scan(scan_id))
 
 
 class Approval(BaseModel):

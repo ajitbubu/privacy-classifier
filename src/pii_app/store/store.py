@@ -1975,6 +1975,27 @@ class Store:
             self._event(conn, scan_id, "rescan_remaining" if only_not_scanned else "rescan",
                         actor)  # PRD S7
 
+    def set_redaction_style(self, scan_id: str, style: str, style_options: dict[str, Any]) -> None:
+        """web W32 (K19): a finished scan's redaction job chooses its style after
+        detection. Stored in the scan's configuration, so its config hash changes
+        and an approval previewed with other options is stale ("Preview again").
+        Not while a redaction runs, nor once the files are gone."""
+        with self.engine.begin() as conn:
+            row = conn.execute(sa.select(scans.c.config).where(scans.c.id == scan_id)
+                               .where(scans.c.state.in_(("completed", "stopped")))
+                               .where(scans.c.files_state == "present").with_for_update()).first()
+            if row is None:
+                raise StoreError("invalid_transition")
+            busy = conn.execute(sa.select(redaction_runs.c.id)
+                                .where(redaction_runs.c.scan_id == scan_id)
+                                .where(redaction_runs.c.state.in_(("queued", "running")))).first()
+            if busy is not None:
+                raise StoreError("redaction_in_progress")
+            config = {**row.config, "style": style, "style_options": style_options}
+            conn.execute(scans.update().where(scans.c.id == scan_id).values(
+                config=config,
+                config_hash=hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()))
+
     def set_type_decision(self, scan_id: str, entity: str, decision: str, style: str | None,
                           reason: str | None, actor: str) -> None:
         """A rule for every current and future finding of `entity` in this scan,

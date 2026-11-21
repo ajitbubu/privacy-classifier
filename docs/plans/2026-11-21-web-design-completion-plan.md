@@ -188,8 +188,16 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   boxes and radio buttons hold no text. Pages read with OCR already include the drawn values. The
   redacted PDF already leaves form fields out. Done 2026-11-21: extract/core.py `pdf_form_lines`
   (tooltip name, else the dotted full name), both the whole-file and streaming paths.
-- [ ] **W32** The scan flow detects only (K19): three steps; Results offers "Start Redaction Job";
-  the redaction job page holds the style, preview, approval and run.
+- [x] **W32** The scan flow detects only (K19): three steps; Results offers "Start Redaction Job";
+  the redaction job page holds the style, preview, approval and run. Done 2026-11-21: Configure starts
+  detection; `PUT /v1/upload-scans/{id}/redaction-style` (reviewer, finished scans with files, not
+  while a redaction runs) stores the style and options in the scan's configuration, so an approval
+  previewed before a change is stale ("config"). `/scans/:id/redaction` is the job's first step (the
+  types the scan found, starting from the scan's style); Preview is step 2 and Results' redaction
+  section step 3; `/scans/:id/style` redirects there. Design pass: one primary action at each end of
+  Results, the detection configuration no longer names a style, steppers size to their steps and
+  wrap at 375 px, and no page scrolls sideways on a phone (hidden text in scrollers, the type grid,
+  tab rows).
 - [ ] **W33** Detection viewer (K20): API for a file's text with detections (shapes for viewers, the
   original on request for reviewers, audited); side-by-side page from Results.
 - [ ] **W34** Redaction job viewer (K21): original next to redacted text, built on request from the

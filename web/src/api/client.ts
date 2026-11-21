@@ -8,7 +8,7 @@
  */
 import type {
   Catalog, CustomType, Health, Limits, NewCustomType, Policy, Preview, Redactions, Results, Scan,
-  ScanConfig, ScanFile, Session, Style,
+  ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -86,6 +86,9 @@ export const api = {
   setFindingDecision: (id: string, occurrence: string,
                        body: { decision: "redact" | "keep" | null; style?: Style | null; reason?: string | null }) =>
     request("PUT", `/v1/upload-scans/${id}/decisions/findings/${occurrence}`, body),
+  // web W32 (K19): the redaction job chooses the style after detection
+  setRedactionStyle: (id: string, style: Style, style_options: StyleOptions) =>
+    request<Scan>("PUT", `/v1/upload-scans/${id}/redaction-style`, { style, style_options }),
   approve: (id: string, style: Style, hashes: Record<string, string>) =>
     request<{ run_id: string; state: string }>("POST", `/v1/upload-scans/${id}/approve`,
                                                { style, hashes, confirm: true }),
