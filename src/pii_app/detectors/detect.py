@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from ..resolution.resolve import BY_CONTEXT, REVIEW, context_adjustment
+from ..resolution.resolve import BY_CONTEXT, NO_DIGITS, REVIEW, context_adjustment
 from ..schema import Detection, ScanError, Segment
 from .identifiers import ID_RULES, label_before, us_dl_states
 from .model_labels import ModelLabel, default_labels, labels_hash
@@ -646,8 +646,22 @@ def _compose_addresses(results: list[Detection], text: str) -> list[Detection]:
                     and any(c.start <= d.start and d.end <= c.end for c in composed))] + composed
 
 
+# web W35: entities that are written with digits. A model span of one of them with no digit
+# at all ("Debit card" scored as a card number) is not accepted on its score; a person
+# decides (NO_DIGITS). It is kept, never dropped: zero findings must not hide a miss.
+DIGIT_ENTITIES = frozenset({"PAYMENT_CARD", "BANK_ACCOUNT", "ROUTING_NUMBER",
+                            "CARD_SECURITY_CODE", "CARD_EXPIRY", "PHONE"})
+
+
+def _needs_digits(results: list[Detection], text: str) -> list[Detection]:
+    return [item.model_copy(update={"validation": NO_DIGITS})
+            if item.entity in DIGIT_ENTITIES
+            and not any(ch.isdigit() for ch in text[item.start:item.end]) else item
+            for item in results]
+
+
 class GLiNER2Detector:
-    name = "gliner2/2.1.0"
+    name = "gliner2/2.2.0"  # 2.2.0: number-type spans without a digit need review (web W35)
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
@@ -787,4 +801,4 @@ class GLiNER2Detector:
         results = [item for item in results
                    if not (item.entity == "PRIVATE_DATE"
                            and births.get((item.start, item.end), -1.0) >= (item.score or 0.0))]
-        return _compose_addresses(results, segment.text)
+        return _needs_digits(_compose_addresses(results, segment.text), segment.text)

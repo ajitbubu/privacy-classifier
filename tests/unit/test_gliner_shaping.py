@@ -113,3 +113,23 @@ def test_one_finding_is_kept_per_span_and_entity():
     assert detect("on 2025-06-16", ("sensitive_date", "2025-06-16", 0.36),
                   ("document_date", "2025-06-16", 0.40)) == [
         ("PRIVATE_DATE", "2025-06-16", 0.40, REVIEW)]
+
+
+# web W35 (found testing a filled bank form): "Debit card", a product on the form, was scored
+# as a card number above the threshold and redacted by default. A number-type span with no
+# digit is not accepted on its score: it is kept for a person to decide, never dropped.
+def test_a_number_type_span_without_a_digit_needs_a_person():
+    from pii_app.resolution.resolve import NO_DIGITS
+
+    text = "Services: Debit card. Card 4111 1111 1111 1111. Phone: call the branch. Tel +91 98765 43210"
+    found = detect(text,
+                   ("payment_card", "Debit card", 0.9),
+                   ("card_number", "4111 1111 1111 1111", 0.95),
+                   ("phone_number", "call the branch", 0.8),
+                   ("phone_number", "+91 98765 43210", 0.9))
+    assert found == [
+        ("PAYMENT_CARD", "4111 1111 1111 1111", 0.95, "model_candidate"),
+        ("PAYMENT_CARD", "Debit card", 0.9, NO_DIGITS),
+        ("PHONE", "+91 98765 43210", 0.9, "model_candidate"),
+        ("PHONE", "call the branch", 0.8, NO_DIGITS),
+    ]

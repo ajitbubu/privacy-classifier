@@ -176,3 +176,13 @@ def test_resolution_is_part_of_the_scan_configuration_with_a_model(monkeypatch):
     monkeypatch.setattr(jobs, "RESOLUTION_VERSION", jobs.RESOLUTION_VERSION + 1)
     bumped = [jobs.scan_config_hash(p, settings) for p in (rules_only, with_model, verified)]
     assert bumped[0] == base[0] and bumped[1] != base[1] and bumped[2] != base[2]
+
+
+# web W35: a number-type span without a digit is not settled by any step (a card is
+# RESTRICTED, so the policy would otherwise accept it)
+def test_a_span_without_digits_is_left_for_a_person():
+    from pii_app.resolution.resolve import NO_DIGITS
+
+    text = "Services: Debit card."
+    found = scan(text, [("Debit card", "PAYMENT_CARD", NO_DIGITS)])
+    assert found == {("Debit card", "PAYMENT_CARD"): NO_DIGITS}

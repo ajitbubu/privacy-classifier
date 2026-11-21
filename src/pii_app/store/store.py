@@ -44,7 +44,7 @@ from sqlalchemy import event
 
 from ..audit.keys import IDENTITY_COLUMNS
 from ..extract.core import UPLOAD_MAX_BYTES
-from ..resolution.resolve import REVIEW, _settled
+from ..resolution.resolve import NEEDS_PERSON, _settled
 from ..schema import Fingerprint, StoredFinding
 
 # gap T33: provenance of a finding kept by default because it needs review.
@@ -2131,7 +2131,7 @@ class Store:
             elif row.entity in rules:
                 rule = rules[row.entity]
                 item = (rule.decision, rule.style, rule.reason, f"rule:{row.entity}")
-            elif row.validation == REVIEW:
+            elif row.validation in NEEDS_PERSON:  # web W35: NO_DIGITS too
                 # gap T33: a finding the model was unsure of is kept until a reviewer
                 # says otherwise; Preview and the results say so.
                 item = ("keep", None, None, NEEDS_REVIEW)
