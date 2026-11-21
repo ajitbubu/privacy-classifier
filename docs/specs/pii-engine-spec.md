@@ -17,8 +17,8 @@
 > | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
 > | R-DET-7, R-DET-9: local resolution | T25, T28d1, T46 | Built; the verifier is trained with `privacy-scan train-verifier`; column priors for scheduled SQL tables (T46) |
 > | R-DET-8: column classifier | T46 | Built for scheduled SQL tables: the rows the connector reads (`sample_rows`, default 1000, not 200), ratio 0.3, a fixed constant rather than configuration; not used by SQL copies |
-> | R-DET-10: external adjudicator | T49 | Open |
-> | R-DET-11: `resolved_by` | T51a | Built: on every finding, from its validation code (threshold, context, verifier, policy; `rule` for rules evidence, not in the plan's list); `human` for a false-positive mark in the findings report; no adjudicator (T49) |
+> | R-DET-10: external adjudicator | T49 | Built as the plan's plug-in interface with a mocked test: `resolve.Adjudicator` after the verifier, given a bounded window around the span; `PII_EXTERNAL_ADJUDICATOR` off by default, on only with `PII_EXTERNAL_ADJUDICATOR_ALLOWLIST` (exact match). No implementation ships, so turning it on is refused at startup |
+> | R-DET-11: `resolved_by` | T51a, T49 | Built: on every finding, from its validation code (threshold, context, verifier, adjudicator, policy; `rule` for rules evidence, not in the plan's list); `human` for a false-positive mark in the findings report |
 > | R-POL-1, R-POL-5: YAML policy and default action | T44 | Built for the command-line paths (SQL copies; folder redaction with T45); uploads keep their style page |
 > | R-POL-2 to R-POL-4: more actions | T26, T43 | Built: hash, pseudonymize, generalize, tokenize with a vault; `fpe` as an interface that refuses (T43) |
 > | R-POL-6: redact to a target directory | T45 | Built: `privacy-scan redact --source --target`, by the policy file; no `--in-place` (the source is never written) |

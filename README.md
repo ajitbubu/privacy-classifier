@@ -55,6 +55,11 @@ pytest
 ruff check .
 ```
 
+Optional extras, added the same way (`".[dev,gliner2,postgres]"`): `train` (fine-tuning
+and the verifier), `paddle` (PaddleOCR), `postgres` (a PostgreSQL store), `watch` (file
+events for `watch: true` jobs), `s3`, `sftp`, `columnar` (Parquet, Avro) and `msg`
+(Outlook MSG).
+
 Reproducible install from the committed lockfile (`uv.lock`, exact versions + hashes):
 
 ```bash
@@ -152,6 +157,15 @@ privacy-scan report --job job.yaml --format jsonl --out findings.jsonl
 
 # Span-level scores against the gold file (gap T47)
 privacy-scan eval [--gold data/gold/spans/gold.jsonl] [--format markdown]
+
+# The action a policy file gives each data type, before using it (gap T44)
+privacy-scan policy check --policy config/policy.example.yaml [--source-type sql] [--jurisdiction GDPR]
+
+# A SQL job's tables copied to its target connection with found values transformed (job `transform:`)
+privacy-scan transform --job job.yaml
+
+# Re-encrypt the tokenize vault under a new key; API and worker stopped (docs/runbooks/vault.md)
+privacy-scan vault rotate-key --new-key-file vault-new.key --reason "<why>"
 ```
 
 ### API
@@ -258,6 +272,8 @@ with the API's own settings (`PII_STORE_URL`, `PII_DATA_DIR`, `PII_STORAGE_KEY_F
 | `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Integrity-checked by its own `PII_MODEL_ADAPTER_MANIFEST` (gap T52c), not `PII_MODEL_MANIFEST`; when `PII_MODEL_MANIFEST` is set, an adapter in use with no manifest is refused |
 | `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if neither it nor the manifest sets one). When `PII_MODEL_MANIFEST` records a revision (`privacy-scan model manifest --revision`), a mismatch fails startup (gap T52c); the model files themselves are not re-hashed for it. |
 | `PII_DEVICE` | `auto` (default: CUDA when a GPU is present, else CPU), `cpu`, or `cuda` (fails without a GPU). Upgrading: earlier versions ignored this variable, so any other value set before (`gpu`, `mps`) now stops startup, and a machine with a GPU now uses it; set `cpu` to keep the old behaviour |
+| `PII_EXTERNAL_ADJUDICATOR` | `off` (default) / `on`. An interface for an adjudicator of review-band findings, e.g. a self-hosted LLM inside your network (gap T49). None ships, so `on` stops startup (`external_adjudicator_not_implemented`); scanning makes no network calls |
+| `PII_EXTERNAL_ADJUDICATOR_ALLOWLIST` | Endpoints an adjudicator may call, comma or space separated, matched exactly; required when `PII_EXTERNAL_ADJUDICATOR=on` |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
 | `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). On Hindi/mixed pages Tesseract `hin+eng` has a higher character error rate than PaddleOCR (`bench/ocr/`: 0.07 vs 0.03) |
