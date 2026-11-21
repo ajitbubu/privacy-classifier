@@ -50,7 +50,6 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"          # rules-only mode (no model)
 python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 PII (default)
-python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 (alternative)
 
 pytest
 ruff check .
@@ -261,7 +260,7 @@ with the API's own settings (`PII_STORE_URL`, `PII_DATA_DIR`, `PII_STORAGE_KEY_F
 | `PII_DEVICE` | `auto` (default: CUDA when a GPU is present, else CPU), `cpu`, or `cuda` (fails without a GPU). Upgrading: earlier versions ignored this variable, so any other value set before (`gpu`, `mps`) now stops startup, and a machine with a GPU now uses it; set `cpu` to keep the old behaviour |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
-| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). OCR accuracy on Hindi is not measured. |
+| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). On Hindi/mixed pages Tesseract `hin+eng` has a higher character error rate than PaddleOCR (`bench/ocr/`: 0.07 vs 0.03) |
 | `PII_OCR_ENGINE` | `tesseract` (default) / `paddle` |
 | `PII_OCR_MODEL_PATH` | Local PaddleOCR model directory (required for `paddle`) |
 
