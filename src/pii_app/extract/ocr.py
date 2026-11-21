@@ -8,6 +8,7 @@ An engine is a callable RGB PIL image -> text with a ``name`` attribute.
 import os
 import statistics
 from pathlib import Path
+from typing import Any
 
 from PIL import Image
 
@@ -24,10 +25,10 @@ class TesseractOCR:
     def __call__(self, image: Image.Image) -> str:
         import pytesseract
 
-        return pytesseract.image_to_string(image, lang=self.lang, timeout=30)
+        return str(pytesseract.image_to_string(image, lang=self.lang, timeout=30))
 
 
-def order_lines(items) -> list[str]:
+def order_lines(items: list[tuple[Any, str]]) -> list[str]:
     """Group (polygon, text) detections into visual lines: top-to-bottom, then
     left-to-right within a line."""
     rows: list[list[tuple[float, float, float, str]]] = []
@@ -81,7 +82,7 @@ class PaddleOCREngine:
 
     def __call__(self, image: Image.Image) -> str:
         bgr = self._np.asarray(image)[:, :, ::-1]  # PaddleOCR expects BGR
-        items = []
+        items: list[tuple[Any, str]] = []
         for result in self._ocr.predict(bgr):
             items.extend(zip(result["rec_polys"], result["rec_texts"]))
         return "\n".join(order_lines(items))

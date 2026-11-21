@@ -19,15 +19,18 @@ Only counts, ids and fixed codes; no values, masked or otherwise.
 """
 
 from collections import Counter
+from typing import Any
 
-from ..store.store import Store
+from ..store.store import Store, StoreError
 
 PENDING = {"queued", "running"}
 
 
 # PRD R1, R3, R4, R5, R6, X10: results counts
-def summarize(store: Store, scan_id: str) -> dict:
+def summarize(store: Store, scan_id: str) -> dict[str, Any]:
     scan = store.get_scan(scan_id)
+    if scan is None:  # callers look the scan up first
+        raise StoreError("scan_not_found")
     files = store.list_scan_files(scan_id)
     # Counted in the database: a large scan has far more findings than groups.
     run = store.current_run(scan_id)
@@ -47,11 +50,13 @@ def summarize(store: Store, scan_id: str) -> dict:
             return "redacted", None
         return "not_redacted", file["reason_code"] or file["status"]
 
-    def empty() -> dict:
+    def empty() -> dict[str, Any]:
         return {"detected": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0}
 
-    totals, by_type, by_file, reasons = empty(), {}, {f["id"]: empty() for f in files}, Counter()
-    log = Counter()
+    totals, by_file = empty(), {f["id"]: empty() for f in files}
+    by_type: dict[str, dict[str, int]] = {}
+    reasons: Counter[str] = Counter()
+    log: Counter[tuple[Any, ...]] = Counter()
     for scan_file_id, entity, decision, style, for_review, count in groups:
         result, reason = outcome(scan_file_id, decision, for_review)
         if result != "awaiting":
@@ -86,8 +91,8 @@ def summarize(store: Store, scan_id: str) -> dict:
             **by_file[f["id"]],
             "outcome": rf["status"] if rf else "awaiting",
             "outcome_reason": rf["reason_code"] if rf else None,
-            "downloadable": bool(rf and rf["status"] == "verified" and rf["output_key"]
-                                 and run["state"] == "completed"),
+            "downloadable": bool(rf and run is not None and rf["status"] == "verified"
+                                 and rf["output_key"] and run["state"] == "completed"),
         })
     return {
         "totals": totals,
@@ -104,9 +109,11 @@ def summarize(store: Store, scan_id: str) -> dict:
     }
 
 
-def results(store: Store, scan_id: str) -> dict:
+def results(store: Store, scan_id: str) -> dict[str, Any]:
     """Live numbers while the files exist; the saved copy after deletion."""
     scan = store.get_scan(scan_id)
+    if scan is None:
+        raise StoreError("scan_not_found")
     if scan["files_state"] != "present" and scan["results_snapshot"]:
         return {**scan["results_snapshot"], "files_state": scan["files_state"],
                 "files_deleted_ms": scan["files_deleted_ms"], "expires_ms": scan["expires_ms"],

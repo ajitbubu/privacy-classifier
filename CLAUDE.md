@@ -22,14 +22,15 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 `pii_app.api:app`), store/, jobs/, connectors/ and train/ (engine spec §3.1).
 
 ### Detection core (src/pii_app/)
-- extract/core.py: bytes -> canonical document segments (TXT/LOG/CSV/PDF/DOCX/XLSX/
+- extract/core.py: bytes -> canonical document segments (TXT/MD/LOG/CSV/PDF/DOCX/XLSX/
   images + OCR); streaming extraction in batches for large files
 - extract/structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
   path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro
   (`columnar`: fastavro; blocks are measured before decoding) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)
 - extract/mainframe.py: EBCDIC records decoded with a COBOL copybook (a folder job's
   `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
-  COMP-3, binary, OCCURS; REDEFINES and OCCURS DEPENDING ON are refused
+  COMP-3, binary, OCCURS; REDEFINES (every layout that decodes is scanned) and one OCCURS
+  DEPENDING ON table at the record's end (rdw/bdw only); files over 10 MB read record by record
 - extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
 - detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
   joins a street and the city/region/postcode after it into one ADDRESS, asks for a plain
@@ -37,7 +38,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - detectors/model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
 - resolution/resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
-  repetition in the document, a verifier slot (no verifier model exists), then a policy
+  repetition in the document, the column prior (resolution/columns.py: a scheduled SQL table's
+  column classifier, Pipeline.scan_table), the verifier when configured, an external adjudicator
+  slot (gap T49: interface only, PII_EXTERNAL_ADJUDICATOR off by default, none ships), then a policy
   (RESTRICTED accepted, the rest stay for review); the outcome is the validation code;
   bump RESOLUTION_VERSION on any rule change
 - detectors/merge.py: merge step: where a model finding overlaps another of the same entity, one is
@@ -60,7 +63,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - detectors/dictionary.py: user-defined YAML dictionary (PII_DICTIONARY_PATH), and the custom
   data types people add in the UI (/v1/custom-types; a scan copies the definitions
   it uses into its configuration)
-- settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, ...)
+- settings.py: environment-based configuration (PII_NER_PROVIDER, PII_MODEL_PATH, PII_DEVICE auto|cpu|cuda, ...)
 - providers.py: provider factory — the single model- and OCR-selection point
 - detectors/model_manifest.py: SHA-256 manifest of a model directory; with PII_MODEL_MANIFEST
   set, a directory that differs is never loaded (`privacy-scan model manifest|verify`)
@@ -68,6 +71,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   for uploads and scheduled runs (span validation, dedup, classify, fingerprint)
 - policy/policy.py: entity -> traits -> candidate mappings and internal labels
 - policy/catalog.py: UI data-type catalog and regulation packs derived from policy
+- policy/engine.py: the policy file (first-match rules: data type, category, risk tier,
+  source type, jurisdiction -> action; default_action) for SQL copies and folder redaction;
+  `privacy-scan policy check`; config/policy.example.yaml
 - audit/normalize.py: per-entity value normalization before fingerprinting
   (bump NORMALIZATION_VERSION on any rule change)
 - audit/keys.py: HMAC key ring (fingerprints, finding identity) and named API keys, each
@@ -135,12 +141,15 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
+- transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
+  copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
+  target outside the source; never in place; counts only
 - transform/sql_copy.py: `privacy-scan transform --job`: a SQL job's tables copied to a separate
   target connection with found values transformed (the CSV writer and re-scan); replaces
   only tables the same job wrote (target registry table), never into a schema the source
   reads; `transform.after_each_run` runs it after each completed scheduled run
-- policy/retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime or
-  column:<name>), evaluated for every asset on every run with the run's date; results are
+- policy/retention_policy.py: retention rules (job `retention_rules_ref`; clock mtime,
+  doc_created (extract/properties.py: PDF, DOCX, XLSX) or column:<name>), evaluated for every asset on every run with the run's date; results are
   candidates for review, shown in the report; on a sampled table a rule keeps the entities
   earlier samples found (as the tier) and "no old row" is not_verified
 - jobs/diff.py: finding status across runs (current | unverified | not_detected |
@@ -154,7 +163,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   with a CEF body; UDP, TCP or TLS) or email (SMTP with STARTTLS/TLS); masked paths only
   to a destination with include_paths
 - jobs/report.py: inventory report (CSV or static HTML), always with coverage, finding
-  status and suppressions
+  status and suppressions; findings JSONL (keyed value hash, score, action) and a summary (gap T48)
   (also the upload scan's Download Report CSV, /v1/upload-scans/{id}/report)
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
@@ -190,13 +199,16 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
+- Types: mypy  (--strict over all of src/, no exemptions; gap T50, T50b)
+- Coverage: pytest --cov  (fails under 85%)
 - Store schema: privacy-scan migrate
 - API: uvicorn pii_app.api:app --host 127.0.0.1 --no-access-log
 - Worker: python -m pii_app.worker
 - Scheduled jobs: privacy-scan run --job job.yaml | privacy-scan serve --job a.yaml --job b.yaml
-- Inventory report: privacy-scan report --job job.yaml [--format html] [--out file]
+- Inventory report: privacy-scan report --job job.yaml [--format html|jsonl|summary] [--out file]
 - Operations: privacy-scan runs --job job.yaml | privacy-scan sources test --job job.yaml
 - Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
+- Redacted copy of a folder: privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml]
   (runbooks in docs/runbooks/)
 - Production UI + API (https): docker compose -f deploy/compose.upload.yaml up -d, or
   uvicorn pii_app.server:create_app --factory (README "The web UI on a server")
@@ -221,6 +233,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Gates (config/eval_gates.yaml; exits 1 when one fails): python -m pii_app.eval.evaluate --gates
   (rules) | --provider --gates (rules + model, same env)
   (--write records data/gold/model/results/<provider>.json)
+- Score calibration per data type (same env as the model; measured, never applied):
+  python -m pii_app.eval.calibrate [--write]  (docs/eval/calibration.json)
+- Span-level scores (gold JSONL, engine spec §6.3): privacy-scan eval [--gold FILE] [--format markdown]
+  (data/gold/spans/gold.jsonl; rebuild with python -m pii_app.eval.spans --build)
 
 ## Model policy
 - One model: GLiNER2 PII, fastino/gliner2-privacy-filter-PII-multi (Apache 2.0, self-hosted),
@@ -230,6 +246,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Model selection happens ONLY in providers.py/settings.py via env vars.
 - Model assets load local_files_only=True; scanning must never download.
 - PII_MODEL_MANIFEST (optional): the model directory must match it exactly, or loading fails.
+  `privacy-scan model manifest --revision R` records the revision; scans report it. With it set,
+  an adapter or verifier in use needs PII_MODEL_ADAPTER_MANIFEST / PII_VERIFIER_MANIFEST (gap T52c).
 - Provisioning (download) and inference are separate operations.
 
 ## Non-negotiable rules

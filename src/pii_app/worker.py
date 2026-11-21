@@ -31,7 +31,9 @@ import sys
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from .audit.keys import KeyRing, load_keyring, load_pseudonym_key
 from .audit.normalize import NORMALIZATION_VERSION
@@ -46,6 +48,7 @@ from .pipeline import Pipeline
 from .policy.catalog import selected_entities
 from .policy.policy import POLICY_VERSION
 from .providers import (
+    build_adjudicator,
     build_extra_detectors,
     build_model_detector,
     build_ocr_engine,
@@ -69,16 +72,16 @@ STALE_AFTER_MS = 120_000
 @dataclass(frozen=True)
 class ChildResult:
     status: str  # ok | failed | interrupted
-    removals: list | None = None  # parts a redacted copy will drop (ui eng D15)
+    removals: list[str] | None = None  # parts a redacted copy will drop (ui eng D15)
     code: str | None = None  # failure code, or the control action that interrupted
 
 
-def _extract_child(conn, source: ObjectAccess, extension: str, settings: Settings,
-                   memory_mb: int):
+def _extract_child(conn: Any, source: ObjectAccess, extension: str, settings: Settings,
+                   memory_mb: int) -> None:
     """Runs in a fresh process, with access to this one object only (not the
     storage master key). Applies the memory limit, reads the encrypted
     original through the seekable reader, and sends each extracted document
-    as a ("batch", [dict]) message, then ("ok", {"removals": ...}). Large files
+    as a ("batch", [dict[str, Any]]) message, then ("ok", {"removals": ...}). Large files
     (Wave 3) are never held whole in memory. Never prints or logs content."""
     set_memory_limit(memory_mb)
     try:
@@ -118,7 +121,8 @@ def _extract_child(conn, source: ObjectAccess, extension: str, settings: Setting
 class ScanWorker:
     def __init__(self, store: Store, storage: EncryptedStorage, pipeline: Pipeline,
                  keyring: KeyRing, settings: Settings, worker_id: str | None = None,
-                 child_target=_extract_child, poll_seconds: float = POLL_SECONDS,
+                 child_target: Callable[..., None] = _extract_child,
+                 poll_seconds: float = POLL_SECONDS,
                  redactions: RedactionService | None = None):
         self.store, self.storage, self.pipeline = store, storage, pipeline
         self.redactions = redactions
@@ -179,7 +183,7 @@ class ScanWorker:
             log.warning("scan superseded: lease lost", extra={"scan_id": scan["id"]})
         return True
 
-    def _process(self, scan: dict, lease) -> None:
+    def _process(self, scan: dict[str, Any], lease: Any) -> None:
         scan_id = scan["id"]
         for file in self.store.list_scan_files(scan_id):
             if file["stage"] != "queued":
@@ -191,20 +195,20 @@ class ScanWorker:
             self.store.set_file_stage(lease, file["id"], "extracting")
             result = self._scan_file(lease, scan_id, file, scan.get("config") or {})
             if result.status == "interrupted":
-                self._release_for(lease, scan_id, result.code)
+                self._release_for(lease, scan_id, result.code or "stop")
                 return
             self.heartbeat()
         # Every file is finished; a pause or stop that arrived after the last
         # checkpoint has nothing left to act on.
         self.store.release_scan(lease, scan_id, "completed")
 
-    def _release_for(self, lease, scan_id: str, action: str) -> None:
+    def _release_for(self, lease: Any, scan_id: str, action: str) -> None:
         self.store.release_scan(lease, scan_id, "paused" if action == "pause" else "stopped")
 
     # --- one file -----------------------------------------------------------------
 
     # PRD P9: a failed file has a reason and never fails the scan
-    def _scan_file(self, lease, scan_id: str, file: dict, config: dict) -> ChildResult:
+    def _scan_file(self, lease: Any, scan_id: str, file: dict[str, Any], config: dict[str, Any]) -> ChildResult:
         """Extract in the child and detect here, one batch at a time: each batch
         is saved before the next is read, and pause/stop are honoured between
         batches (ui eng D16: the file restarts on resume). Records the outcome
@@ -214,7 +218,7 @@ class ScanWorker:
         # Until the file finishes its asset row claims nothing about it.
         pending = AssetRecord(coverage="partial", tier="UNDETERMINED", **asset_base)
         labels: list[str] = []
-        skipped: list[dict] = []
+        skipped: list[dict[str, Any]] = []
         batches = 0
         # Images and PDFs: what redaction will read again must match (redact_image.py).
         digests: dict[str, str] | None = {} if file["extension"] in BOXED else None
@@ -225,8 +229,9 @@ class ScanWorker:
         pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
         # gap T37: the merge step must know which types keep_selected will keep.
         pipeline = pipeline.with_selection(selected_entities(config))
+        evidence = StrictEvidence()  # this file's values with evidence (PRD C7)
 
-        def on_batch(raw_documents: list[dict]) -> None:
+        def on_batch(raw_documents: list[dict[str, Any]]) -> None:
             nonlocal batches
             if batches == 0:
                 self.store.set_file_stage(lease, file["id"], "detecting")
@@ -245,7 +250,7 @@ class ScanWorker:
                 stored.extend(pipeline.scan_document_split(document, self.keyring.fingerprint))
                 # Parts extraction could not read make the file Partly Scanned (ui eng D25).
                 skipped.extend(raw.get("skipped", []))
-            stored = keep_selected(stored, config)
+            stored = keep_selected(stored, config, evidence)
             labels.extend(item.internal_label for item in stored)
             self.store.add_file_batch(lease, file["id"], pending, stored)
 
@@ -288,19 +293,51 @@ class ScanWorker:
         return ChildResult("ok", removals=payload.get("removals"))
 
 
+class StrictEvidence:
+    """One file's Strict mode (PRD C7): a finding without evidence is kept when the same
+    value (data type and fingerprint) has evidence elsewhere in the file, so every place a
+    value that will be redacted appears is offered for a decision; otherwise the copy would
+    keep it there, or the re-check would refuse the file with no remedy (/review of PR #8).
+    One seen before the value's evidence is held until a later batch shows it."""
+
+    def __init__(self) -> None:
+        self.evidenced: set[tuple[str, str]] = set()
+        self.held: dict[tuple[str, str], list[Any]] = {}
+
+    def keep(self, items: list[Any]) -> list[Any]:
+        out = []
+        for item in items:
+            fingerprint = getattr(item, "fingerprint", None)
+            key = (item.entity, fingerprint.digest) if fingerprint is not None else None
+            if has_evidence(item.validation):
+                out.append(item)
+                if key is not None:
+                    self.evidenced.add(key)
+                    out.extend(self.held.pop(key, []))
+            elif key is not None and key in self.evidenced:
+                out.append(item)
+            elif key is not None:
+                self.held.setdefault(key, []).append(item)
+        return out
+
+
 # PRD C3: a type switched off is not kept
-def keep_selected(stored: list, config: dict) -> list:
+def keep_selected(stored: list[Any], config: dict[str, Any],
+                  evidence: StrictEvidence | None = None) -> list[Any]:
     """Apply the scan's Configure Detection choices: only the selected data
-    types, and in Strict mode only findings with evidence. Balanced keeps
+    types, and in Strict mode only findings with evidence, or (with the file's
+    StrictEvidence) whose value has evidence elsewhere in it. Balanced keeps
     everything the detectors return."""
     wanted = selected_entities(config)
-    strict = config.get("mode") == "strict"
-    return [item for item in stored
-            if (wanted is None or item.entity in wanted)
-            and (not strict or has_evidence(item.validation))]
+    selected = [item for item in stored if wanted is None or item.entity in wanted]
+    if config.get("mode") != "strict":
+        return selected
+    if evidence is None:
+        return [item for item in selected if has_evidence(item.validation)]
+    return evidence.keep(selected)
 
 
-def _reason(code: str) -> dict:
+def _reason(code: str) -> dict[str, Any]:
     return {"code": code, "locus": None, "detail": None}
 
 
@@ -318,13 +355,15 @@ def main() -> int:
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
         verifier=build_verifier(settings),  # gap T28d
+        adjudicator=build_adjudicator(settings),  # gap T49
         ocr_engine=None,
     )
-    worker = ScanWorker(store, storage, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")),
+    keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
+    worker = ScanWorker(store, storage, pipeline, keyring,
                         settings, redactions=RedactionService(
                             store, storage, pipeline, settings=settings,
                             pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file),
-                            vault=build_vault(settings)))  # gap T26c
+                            vault=build_vault(settings), keyring=keyring))  # gap T26c, T52a
     stop = threading.Event()
     try:
         worker.serve(stop)

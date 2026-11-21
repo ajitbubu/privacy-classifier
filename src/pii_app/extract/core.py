@@ -5,7 +5,9 @@ import re
 import unicodedata
 import warnings
 import zipfile
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+from typing import Any
 
 from PIL import Image
 from pypdf import PdfReader
@@ -22,14 +24,14 @@ MAX_CELLS = 1_000_000
 
 # PRD U2: accepted types (a subset of the PRD's list)
 ALLOWED = {
-    ".txt", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
+    ".txt", ".md", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
     ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (gap T19b)
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
 # failing when their text exceeds MAX_CHARS (see extract_documents).
-CHUNKED = {".txt", ".log", ".jsonl"}
+CHUNKED = {".txt", ".md", ".log", ".jsonl"}  # gap T42: Markdown is text
 CHUNK_OVERLAP = 256
 
 STRUCTURED_NOTE = (
@@ -66,7 +68,7 @@ def validate_filename(name: str) -> str:
 _DEVANAGARI_DIGITS = str.maketrans("०१२३४५६७८९", "0123456789")
 
 
-def ocr_image(image: Image.Image, lang: str, engine=None) -> str:
+def ocr_image(image: Image.Image, lang: str, engine: Any = None) -> str:
     """Run the configured OCR engine (Tesseract with ``lang`` when none is
     given). Any engine failure is a scan error, never empty text."""
     if image.width * image.height > MAX_PIXELS:
@@ -77,10 +79,11 @@ def ocr_image(image: Image.Image, lang: str, engine=None) -> str:
         text = engine(image.convert("RGB"))
     except Exception as exc:
         raise ScanError("ocr_failed_or_unavailable") from exc
-    return text.translate(_DEVANAGARI_DIGITS)
+    return str(text).translate(_DEVANAGARI_DIGITS)
 
 
-def _validate_ooxml(data, kind: str, main_part: str, max_expanded: int = MAX_ZIP_BYTES) -> None:
+def _validate_ooxml(data: Any, kind: str, main_part: str,
+                    max_expanded: int = MAX_ZIP_BYTES) -> None:
     """Zip-bomb, encryption, macro and embedded-object checks for DOCX/XLSX.
     `data` is the file's bytes or a seekable binary file object."""
     root = main_part.split("/")[0]
@@ -115,7 +118,8 @@ def _validate_ooxml(data, kind: str, main_part: str, max_expanded: int = MAX_ZIP
         raise ScanError(f"invalid_{kind}") from exc
 
 
-def pdf_pages(reader, source, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_engine):
+def pdf_pages(reader: Any, source: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
+              ocr_engine: Any) -> Iterator[tuple[int, str | None, str | None, str | None, Skip | None]]:
     """Per page: (index, text or None, method, note or None, skip or None).
     Native text first; a page without it is read with OCR, or skipped (and
     recorded) when OCR is off. `source` is the PDF's bytes or a seekable file
@@ -160,14 +164,14 @@ DOCX_PARTS = ("header", "first_page_header", "even_page_header",
               "footer", "first_page_footer", "even_page_footer")
 
 
-def docx_paragraphs(word):
+def docx_paragraphs(word: Any) -> Iterator[tuple[str, Any]]:
     """(path, paragraph) for every paragraph extraction reads: the body (with
     table cells, recursively), then each section's headers and footers.
     Shared with the redaction writer so both see the same paragraphs."""
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
-    def walk(container, path: str):
+    def walk(container: Any, path: str) -> Iterator[tuple[str, Any]]:
         for index, block in enumerate(container.iter_inner_content()):
             block_path = f"{path}/{index}"
             if isinstance(block, Paragraph):
@@ -191,7 +195,7 @@ def validate_xlsx(data: bytes) -> None:
     _validate_ooxml(data, "xlsx", "xl/workbook.xml")
 
 
-def cell_text(value) -> str:
+def cell_text(value: object) -> str:
     """Render a spreadsheet cell value as text, without locale formatting."""
     if value is None:
         return ""
@@ -227,7 +231,8 @@ def _decode_text(data: bytes) -> str:
         raise ScanError("text_must_be_utf8") from exc
 
 
-def table_segments(rows, path: str, max_cells: int | None = MAX_CELLS):
+def table_segments(rows: Iterable[list[str]], path: str,
+                   max_cells: int | None = MAX_CELLS) -> Iterator[dict[str, Any]]:
     """Turn table rows into segment specs: the header row once, then each data
     row as "Header: value" lines. Header text is recorded in label_spans (context,
     not findings) and each line's span in field_spans, so a finding maps to its
@@ -286,7 +291,7 @@ def table_segments(rows, path: str, max_cells: int | None = MAX_CELLS):
         }
 
 
-def csv_dialect(text: str):
+def csv_dialect(text: str) -> Any:
     """The CSV dialect extraction uses; the redaction writer parses with the same
     one so its row numbers and cells match the scanned segments."""
     try:
@@ -306,7 +311,7 @@ def extract(
     ocr: bool = True,
     force_pdf_ocr: bool = False,
     ocr_lang: str = "eng",
-    ocr_engine=None,
+    ocr_engine: Any = None,
 ) -> Document:
     suffix = validate_filename(filename)
 
@@ -328,7 +333,7 @@ def extract(
         label_spans: list[tuple[int, int]] | None = None,
         field_spans: list[tuple[int, int, str]] | None = None,
         structure: str = "",
-    ):
+    ) -> None:
         nonlocal char_count
 
         if not text.strip():
@@ -354,11 +359,11 @@ def extract(
             )
         )
 
-    def add_spec(spec: dict, method: str):
+    def add_spec(spec: dict[str, Any], method: str) -> None:
         add(spec["text"], method, spec["path"], label_spans=spec["label_spans"],
             field_spans=spec["field_spans"], structure=spec["structure"])
 
-    def add_table(rows, method: str, path: str):
+    def add_table(rows: Iterable[list[str]], method: str, path: str) -> None:
         for spec in table_segments(rows, path):
             add(
                 spec["text"],
@@ -370,8 +375,8 @@ def extract(
             )
 
     try:
-        if suffix in (".txt", ".log"):
-            add(_decode_text(data), "utf8", "text" if suffix == ".txt" else "log")
+        if suffix in (".txt", ".md", ".log"):  # gap T42: Markdown is read as text
+            add(_decode_text(data), "utf8", "log" if suffix == ".log" else "text")
 
         elif suffix in (".json", ".jsonl", ".yaml", ".yml", ".xml"):
             from . import structured
@@ -399,7 +404,7 @@ def extract(
             try:
                 if kind == "eml":
                     header, bodies, attachments = structured.eml_parts(data)
-                    unread = []
+                    unread: list[Any] = []
                 else:
                     header, bodies, attachments, unread = structured.msg_parts(data)
             except structured.StructureError as exc:
@@ -492,7 +497,7 @@ def extract(
                     notes.append(note)
                 if skip:
                     skipped.append(skip)
-                if text is not None:
+                if text is not None and method is not None:  # a page with text has a method
                     add(text, method, f"pdf/page/{index + 1}", index + 1)
 
         elif suffix == ".csv":
@@ -583,7 +588,7 @@ def extract(
     return Document(segments=segments, warnings=notes, skipped=skipped)
 
 
-def _line_chunks(text: str, size: int, overlap: int):
+def _line_chunks(text: str, size: int, overlap: int) -> Iterator[tuple[int, str]]:
     """Split text into chunks of at most `size` characters, cut at line ends
     where possible, each overlapping the previous by up to `overlap` characters
     so a value on a boundary is wholly inside at least one chunk. Yields
@@ -611,7 +616,7 @@ def _line_chunks(text: str, size: int, overlap: int):
 # in bounded documents; before Wave 3 they failed with file_size_limit.
 
 STREAM_MAX_BYTES = 2 * 1024 ** 3
-STREAMED = {".txt", ".log", ".jsonl", ".csv", ".xlsx", ".pdf"}
+STREAMED = {".txt", ".md", ".log", ".jsonl", ".csv", ".xlsx", ".pdf"}
 STREAM_MAX_PAGES = 5_000
 UPLOAD_MAX_BYTES = 20 * 1024 ** 3  # all files of one upload scan together
 
@@ -626,7 +631,8 @@ LARGE_NOTE = ("Large file scanned in overlapping chunks of up to {chars} charact
               "locations give each chunk's character range.")
 
 
-def _decoded_blocks(fileobj, block: int = READ_BLOCK, encoding: str = "utf-8-sig"):
+def _decoded_blocks(fileobj: Any, block: int = READ_BLOCK,
+                   encoding: str = "utf-8-sig") -> Iterator[str]:
     """UTF-8 text of a binary stream, block by block, with the same refusals as
     _decode_text: any NUL byte, or bytes that aren't UTF-8. Reading from the
     middle of a file, pass encoding="utf-8" so a U+FEFF there is kept."""
@@ -647,7 +653,8 @@ def _decoded_blocks(fileobj, block: int = READ_BLOCK, encoding: str = "utf-8-sig
             return
 
 
-def _stream_line_chunks(blocks, size: int, overlap: int):
+def _stream_line_chunks(blocks: Iterable[str], size: int,
+                        overlap: int) -> Iterator[tuple[int, str]]:
     """_line_chunks over text arriving in blocks: the same (start, chunk) pairs
     as _line_chunks on the whole text, holding about one chunk in memory."""
     blocks = iter(blocks)
@@ -688,7 +695,7 @@ def _stream_line_chunks(blocks, size: int, overlap: int):
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
 
-def _text_lines(blocks):
+def _text_lines(blocks: Iterable[str]) -> Iterator[str]:
     """Lines of text arriving in blocks, ends kept, split exactly as
     io.StringIO(text, newline="") splits them: on \r\n, \r and \n only (not on
     the other characters str.splitlines treats as breaks). The unfinished line
@@ -717,7 +724,7 @@ def _text_lines(blocks):
         yield tail
 
 
-def _csv_rows(blocks, dialect=None):
+def _csv_rows(blocks: Iterator[str], dialect: Any = None) -> Any:
     """Rows of a CSV arriving in text blocks, with extraction's dialect (sniffed
     from the first 4096 characters unless given)."""
     import itertools
@@ -733,9 +740,11 @@ def _csv_rows(blocks, dialect=None):
     return csv.reader(_text_lines(itertools.chain([head], blocks)), dialect)
 
 
-def _batched(specs, method: str, warnings: list[str]):
+def _batched(specs: Iterable[dict[str, Any]], method: str,
+             warnings: list[str]) -> Iterator[Document]:
     """Group segment specs into Documents of at most MAX_CHARS characters."""
-    segments, size = [], 0
+    segments: list[Segment] = []
+    size = 0
     for spec in specs:
         if segments and size + len(spec["text"]) > MAX_CHARS:
             yield Document(segments=segments, warnings=list(warnings))
@@ -749,8 +758,9 @@ def _batched(specs, method: str, warnings: list[str]):
         yield Document(segments=segments, warnings=list(warnings))
 
 
-def extract_stream(fileobj, filename: str, size: int, *, ocr: bool = True,
-                   force_pdf_ocr: bool = False, ocr_lang: str = "eng", ocr_engine=None):
+def extract_stream(fileobj: Any, filename: str, size: int, *, ocr: bool = True,
+                   force_pdf_ocr: bool = False, ocr_lang: str = "eng",
+                   ocr_engine: Any = None) -> Iterator[Document]:
     """Documents for a file read from a binary file object of `size` bytes.
     Up to MAX_BYTES this is extract_documents on the whole file (unchanged
     output); larger TXT, LOG, JSONL, CSV, XLSX and PDF files are streamed in
@@ -779,8 +789,8 @@ def extract_stream(fileobj, filename: str, size: int, *, ocr: bool = True,
         raise ScanError("no_text_extracted")
 
 
-def _stream_large(fileobj, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
-                  ocr_engine):
+def _stream_large(fileobj: Any, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
+                  ocr_engine: Any) -> Iterator[Document]:
     if suffix == ".xlsx":
         yield from _stream_xlsx(fileobj)
         return
@@ -790,8 +800,8 @@ def _stream_large(fileobj, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_l
         return
 
     blocks = _decoded_blocks(fileobj)
-    if suffix in (".txt", ".log"):
-        kind = suffix.lstrip(".")
+    if suffix in (".txt", ".md", ".log"):
+        kind = "log" if suffix == ".log" else "txt"  # gap T42: Markdown loci are text loci
         note = LARGE_NOTE.format(chars=MAX_CHARS)
         for start, chunk in _stream_line_chunks(blocks, MAX_CHARS, CHUNK_OVERLAP):
             if chunk.strip():
@@ -804,7 +814,7 @@ def _stream_large(fileobj, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_l
 
         from . import structured
 
-        def records():
+        def records() -> Iterator[dict[str, Any]]:
             for number, line in enumerate(_lines(blocks), start=1):
                 if not line.strip():
                     continue
@@ -820,7 +830,7 @@ def _stream_large(fileobj, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_l
         yield from _batched(table_segments(rows, "csv", max_cells=None), "csv", [TABLE_NOTE])
 
 
-def _stream_xlsx(fileobj):
+def _stream_xlsx(fileobj: Any) -> Iterator[Document]:
     """Sheet rows of a large workbook, read from the seekable file object with
     openpyxl's read-only mode, in documents of at most MAX_CHARS characters.
     Same checks and anchors as the whole-file path."""
@@ -835,7 +845,7 @@ def _stream_xlsx(fileobj):
 
     workbook = openpyxl.load_workbook(fileobj, read_only=True, data_only=True)
     try:
-        def specs():
+        def specs() -> Iterator[dict[str, Any]]:
             for index, sheet in enumerate(workbook.worksheets, start=1):
                 rows = ([cell_text(value) for value in row]
                         for row in sheet.iter_rows(values_only=True))
@@ -845,7 +855,8 @@ def _stream_xlsx(fileobj):
         workbook.close()
 
 
-def _stream_pdf(fileobj, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_engine):
+def _stream_pdf(fileobj: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
+                ocr_engine: Any) -> Iterator[Document]:
     """Pages of a large PDF, read from the seekable file object, in documents
     of at most MAX_CHARS characters. Each document carries the notes and
     skipped pages of its own pages; pages after the last text go in a final
@@ -864,11 +875,14 @@ def _stream_pdf(fileobj, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_e
 
     base = ["PDF annotations, attachments, form values, metadata, and mixed-page "
             "image coverage are not comprehensively analyzed."]
-    segments, notes, skipped, size = [], [], [], 0
+    segments: list[Segment] = []
+    notes: list[str] = []
+    skipped: list[Skip] = []
+    size = 0
     for index, text, method, note, skip in pdf_pages(
             reader, fileobj, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
             ocr_engine=ocr_engine):
-        if text is not None and text.strip():
+        if text is not None and method is not None and text.strip():
             if len(text) > MAX_CHARS:
                 raise ScanError("extracted_text_limit")  # never cut a page silently
             if segments and size + len(text) > MAX_CHARS:
@@ -887,7 +901,7 @@ def _stream_pdf(fileobj, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str, ocr_e
         yield Document(segments=segments, warnings=base + notes, skipped=skipped)
 
 
-def _lines(blocks):
+def _lines(blocks: Iterable[str]) -> Iterator[str]:
     """Lines of text arriving in blocks, without their line endings. The
     unfinished line is kept as pieces and joined once (linear on long lines)."""
     partial: list[str] = []
@@ -912,8 +926,8 @@ def extract_documents(
     ocr: bool = True,
     force_pdf_ocr: bool = False,
     ocr_lang: str = "eng",
-    ocr_engine=None,
-):
+    ocr_engine: Any = None,
+) -> Iterator[Document]:
     """Like extract(), but yields several Documents for line-oriented files too
     large for one, instead of failing. Used by scheduled scans; uploads keep the
     single-document limit. Chunks overlap, so the same value can be found twice;
@@ -933,11 +947,12 @@ def extract_documents(
                       ocr_engine=ocr_engine)
         return
 
-    kind = suffix.lstrip(".")
+    kind = "txt" if suffix == ".md" else suffix.lstrip(".")  # gap T42
     if suffix == ".jsonl":
         from . import structured
 
-        segments, size = [], 0
+        segments: list[Segment] = []
+        size = 0
         try:
             for number, specs in structured.jsonl_records(text):
                 record_size = sum(len(spec["text"]) for spec in specs)

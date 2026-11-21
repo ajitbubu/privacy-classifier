@@ -9,6 +9,7 @@ import fnmatch
 import os
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
+from typing import Any, BinaryIO
 
 from ..extract.core import ALLOWED, MAX_BYTES
 from .base import AssetReadError, AssetRef, SourceError
@@ -18,8 +19,12 @@ class FsConnector:
     kind = "fs"
 
     def __init__(self, root: str, include: list[str] | None = None,
-                 exclude: list[str] | None = None, record_patterns: list[str] | None = None):
+                 exclude: list[str] | None = None, record_patterns: list[str] | None = None,
+                 max_file_bytes: int | None = None):
         self.root = Path(root)
+        self.max_file_bytes = max_file_bytes  # gap T51d: the job's own limit, if any
+        # COBOL layouts for record_patterns, by index (jobs.build_connector sets them)
+        self.layouts: list[Any] = []
         # Patterns of fixed-width record files, each decoded with the copybook at the
         # same index of the job's `copybooks` (mainframe.py); listed whatever their type.
         self.record_patterns = record_patterns or []
@@ -37,7 +42,7 @@ class FsConnector:
         return root
 
     def _selected(self, relative: str) -> bool:
-        def matches(patterns):
+        def matches(patterns: list[str]) -> bool:
             return any(
                 fnmatch.fnmatch(relative, pattern)
                 or PurePosixPath(relative).match(pattern)
@@ -121,6 +126,13 @@ class FsConnector:
         return refs
 
     def read(self, ref: AssetRef) -> bytes:
+        with self.open(ref) as handle:
+            # Read one byte past the limit so oversize files fail explicitly.
+            return handle.read(MAX_BYTES + 1)
+
+    def open(self, ref: AssetRef) -> BinaryIO:
+        """The asset as a binary file object, for readers that take a file a piece at a time
+        (mainframe record files: extract/mainframe.py Layout.stream). Same checks as read."""
         root = self._resolved_root()
         path = root / ref.locator
         try:
@@ -129,9 +141,9 @@ class FsConnector:
             resolved = path.resolve(strict=True)
             if root not in resolved.parents:
                 raise AssetReadError("path_outside_root")
-            with open(resolved, "rb") as handle:
-                # Read one byte past the limit so oversize files fail explicitly.
-                return handle.read(MAX_BYTES + 1)
+            if self.max_file_bytes is not None and resolved.stat().st_size > self.max_file_bytes:
+                raise AssetReadError("file_size_limit")  # not read: the job's limit (gap T51d)
+            return open(resolved, "rb")
         except FileNotFoundError:
             raise AssetReadError("asset_vanished") from None
         except PermissionError:

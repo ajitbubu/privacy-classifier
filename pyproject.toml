@@ -52,6 +52,10 @@ dev = [
   "httpx>=0.28,<1",
   "ruff>=0.11,<1",
   "moto[s3]>=5,<6",
+  # gap T50 (engine plan R-NFR-4): type checking and coverage
+  "mypy>=1.13,<2",
+  "types-PyYAML>=6,<7",
+  "pytest-cov>=6,<8",
 ]
 postgres = [
     "psycopg[binary]>=3.2,<4",
@@ -99,3 +103,28 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
+
+# gap T50, T50b (engine plan R-NFR-4): `mypy` checks all of src/ with --strict, no exceptions
+# (tests/unit/test_quality_gates.py keeps it that way).
+[tool.mypy]
+files = ["src/pii_app"]
+# `mypy .` (as /verify runs it) checks the same: tests, scripts and tools are not typed.
+exclude = ["^(tests|bench|deploy|scripts|web|docs|data|models|artifacts|build)/"]
+strict = true
+python_version = "3.12"
+
+[[tool.mypy.overrides]]
+# Third-party packages without type information.
+module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "paddleocr.*",
+          "paramiko.*", "pyarrow.*", "pypdfium2.*", "pytesseract.*", "regex.*", "fastavro.*",
+          "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*"]
+ignore_missing_imports = true
+
+# gap T50: `pytest --cov` fails under 85% (89% on 2026-11-19). Migrations run inside
+# Alembic, which coverage does not see.
+[tool.coverage.run]
+source = ["pii_app"]
+omit = ["*/store/migrations/*"]
+
+[tool.coverage.report]
+fail_under = 85

@@ -18,6 +18,7 @@ Rules only. A model-backed measurement needs a provisioned checkpoint.
 import json
 import random
 from collections import Counter
+from typing import Any
 
 from pii_app.detectors.detect import BROAD_ONLY, RuleDetector
 from pii_app.pipeline import Pipeline
@@ -26,16 +27,16 @@ from pii_app.schema import Anchor, Segment
 SAMPLES = 20_000
 
 
-def chance(length: int, rng: random.Random) -> dict:
+def chance(length: int, rng: random.Random) -> dict[str, Any]:
     """Random `length`-digit numbers, one per line, after a word that is no label."""
     detector = RuleDetector(broad=True)
-    flagged, entities = 0, Counter()
+    flagged, entities = 0, Counter[str]()
     for start in range(0, SAMPLES, 500):
         numbers = [str(rng.randint(1, 9)) + "".join(str(rng.randint(0, 9)) for _ in range(length - 1))
                    for _ in range(min(500, SAMPLES - start))]
         text = "\n".join(f"ref {number}" for number in numbers)
         segment = Segment(id="s", text=text, method="eval", anchor=Anchor(path="eval"))
-        hit = {}
+        hit: dict[int, set[str]] = {}
         for item in detector.detect(segment):
             if item.validation == BROAD_ONLY:
                 hit.setdefault(text.count("\n", 0, item.start), set()).add(item.entity)
@@ -46,7 +47,7 @@ def chance(length: int, rng: random.Random) -> dict:
             "rate": round(flagged / SAMPLES, 4), "as": dict(sorted(entities.items()))}
 
 
-def corpus() -> dict:
+def corpus() -> dict[str, Any]:
     from . import evaluate as module
     balanced = module.evaluate(Pipeline())["metrics"]
     broad = module.evaluate(Pipeline().with_broad_rules())["metrics"]
@@ -57,7 +58,7 @@ def corpus() -> dict:
         if (a["tp"], a["fp"], a["fn"]) != (b["tp"], b["fp"], b["fn"]):
             rows[entity] = {"balanced": a, "broad": b}
 
-    def total(metrics, key):
+    def total(metrics: dict[str, dict[str, int]], key: str) -> int:
         return sum(m[key] for m in metrics.values())
 
     return {"changed": rows,
@@ -65,7 +66,7 @@ def corpus() -> dict:
             "broad": {k: total(broad, k) for k in ("tp", "fp", "fn")}}
 
 
-def measure() -> dict:
+def measure() -> dict[str, Any]:
     rng = random.Random(20261115)
     return {"chance": [chance(length, rng) for length in range(8, 17)], "corpus": corpus()}
 

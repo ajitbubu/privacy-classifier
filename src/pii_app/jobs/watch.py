@@ -16,7 +16,9 @@ Paths are held in memory only and never logged.
 
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from .jobs import JobConfigError
 
@@ -24,7 +26,8 @@ QUIET_SECONDS = 2.0
 
 
 class ChangeWatcher:
-    def __init__(self, root: str, quiet_seconds: float = QUIET_SECONDS, clock=time.monotonic):
+    def __init__(self, root: str, quiet_seconds: float = QUIET_SECONDS,
+                 clock: Callable[[], float] = time.monotonic):
         try:
             from watchdog.events import FileSystemEventHandler
             from watchdog.observers import Observer
@@ -38,7 +41,7 @@ class ChangeWatcher:
         watcher = self
 
         class Handler(FileSystemEventHandler):
-            def on_any_event(self, event):
+            def on_any_event(self, event: Any) -> None:
                 if event.is_directory or event.event_type not in ("created", "modified", "moved"):
                     return
                 # A move puts a file at its destination; the source is a deletion.

@@ -24,18 +24,19 @@ src/pii_app/
   detectors/     rules, country IDs, special categories, dictionary, GLiNER2 adapter,
                  model labels and manifest, merge step
   resolution/    review-band resolution and the local verifier
-  policy/        entity -> candidate mappings and internal labels, catalog, retention rules
+  policy/        entity -> candidate mappings and internal labels, catalog, retention rules, policy file
   audit/         normalization, fingerprints and API keys, data-subject lookup
-  transform/     redaction styles and writers, preview, results, transformed SQL copies
+  transform/     redaction styles and writers, preview, results, folder redaction, transformed SQL copies
   api/           authenticated REST API (FastAPI; `pii_app.api:app`)
   store/         store, encrypted storage, migrations, upload retention
   jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
   connectors/    folder, SQL, S3, SFTP, SharePoint
   train/         training data, LoRA fine-tuning, verifier training, review export
+  eval/          span and value evaluation, gates, score calibration
 tests/
-  test_pipeline.py            unit/regression tests (no model needed)
-  test_coverage.py            ID, keyword, GLiNER2-label and policy tests
-  test_model_integration.py   real-checkpoint tests (run after provisioning)
+  unit/          in-process unit/regression tests (no model needed)
+  integration/   real model, PostgreSQL, local servers, spawned processes
+  fixtures/      synthetic extraction fixtures
 ```
 
 ## Install
@@ -49,11 +50,15 @@ source .venv/bin/activate        # Windows: .venv\Scripts\activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"          # rules-only mode (no model)
 python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 PII (default)
-python -m pip install -e ".[dev,gliner2]"  # + GLiNER2 (alternative)
 
 pytest
 ruff check .
 ```
+
+Optional extras, added the same way (`".[dev,gliner2,postgres]"`): `train` (fine-tuning
+and the verifier), `paddle` (PaddleOCR), `postgres` (a PostgreSQL store), `watch` (file
+events for `watch: true` jobs), `s3`, `sftp`, `columnar` (Parquet, Avro) and `msg`
+(Outlook MSG).
 
 Reproducible install from the committed lockfile (`uv.lock`, exact versions + hashes):
 
@@ -113,7 +118,7 @@ keep that file somewhere the model's own storage cannot change (a config
 repository, a read-only mount):
 
 ```bash
-privacy-scan model manifest --path models/gliner2-pii --out /etc/pii/model-manifest.json
+privacy-scan model manifest --path models/gliner2-pii --revision <hash> --out /etc/pii/model-manifest.json
 export PII_MODEL_MANIFEST=/etc/pii/model-manifest.json
 ```
 
@@ -123,6 +128,8 @@ before loading the model. A changed, missing or added file stops startup with
 rules. `privacy-scan model verify --path DIR --manifest FILE` lists which files
 differ (exit code 1). Unset, the directory is not checked. The check
 reads the whole directory on each start (a few seconds for a multi-gigabyte model).
+`--revision` records the checkpoint revision in the manifest (gap T52c), so each scan
+reports it and a mismatched `PII_MODEL_REVISION` fails startup.
 
 ## Run
 
@@ -138,6 +145,27 @@ export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 privacy-scan example.txt --no-ocr
+
+# Raw text on stdin (gap T51c)
+printf 'text to scan\n' | privacy-scan - --no-ocr
+
+# Redacted copies of a folder's files, never in place (gap T45; docs/runbooks/)
+privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml] [--jurisdiction GDPR]
+
+# A scheduled job's inventory report: csv (default), html, jsonl (findings) or summary (gap T48)
+privacy-scan report --job job.yaml --format jsonl --out findings.jsonl
+
+# Span-level scores against the gold file (gap T47)
+privacy-scan eval [--gold data/gold/spans/gold.jsonl] [--format markdown]
+
+# The action a policy file gives each data type, before using it (gap T44)
+privacy-scan policy check --policy config/policy.example.yaml [--source-type sql] [--jurisdiction GDPR]
+
+# A SQL job's tables copied to its target connection with found values transformed (job `transform:`)
+privacy-scan transform --job job.yaml
+
+# Re-encrypt the tokenize vault under a new key; API and worker stopped (docs/runbooks/vault.md)
+privacy-scan vault rotate-key --new-key-file vault-new.key --reason "<why>"
 ```
 
 ### API
@@ -240,13 +268,15 @@ with the API's own settings (`PII_STORE_URL`, `PII_DATA_DIR`, `PII_STORAGE_KEY_F
 |---|---|
 | `PII_NER_PROVIDER` | `gliner2` (default) or `none` (rules only, an explicit choice) |
 | `PII_MODEL_PATH` | Absolute path to the local model directory (required unless the provider is `none`) |
-| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.55 / 0.35 for the rest; not calibrated) |
-| `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Not covered by `PII_MODEL_MANIFEST` |
-| `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if unset). Not verified against the files on disk. |
-| `PII_DEVICE` | `cpu` (default) or `cuda` |
+| `PII_GLINER2_LABELS_PATH` | Optional YAML: GLiNER2 labels, the entity each becomes, and per-label score cut-offs (`threshold`, `review_threshold`) and context keywords (`context_positive`, `context_negative`); format in `src/pii_app/detectors/model_labels.py`. Unset: the built-in labels (0.40 / review 0.25 for restricted types, 0.50 / 0.50 for account and untrained labels, 0.55 / 0.35 for the rest; not calibrated) |
+| `PII_MODEL_ADAPTER_PATH` | Optional LoRA adapter directory written by `privacy-scan train` (`<output_dir>/final`). Loaded on top of the model; each result's detector name carries a hash of the adapter weights. Integrity-checked by its own `PII_MODEL_ADAPTER_MANIFEST` (gap T52c), not `PII_MODEL_MANIFEST`; when `PII_MODEL_MANIFEST` is set, an adapter in use with no manifest is refused |
+| `PII_MODEL_REVISION` | Pinned checkpoint revision; recorded in each result's `model_reference` as `<detector>@<revision>` (`@unpinned` if neither it nor the manifest sets one). When `PII_MODEL_MANIFEST` records a revision (`privacy-scan model manifest --revision`), a mismatch fails startup (gap T52c); the model files themselves are not re-hashed for it. |
+| `PII_DEVICE` | `auto` (default: CUDA when a GPU is present, else CPU), `cpu`, or `cuda` (fails without a GPU). Upgrading: earlier versions ignored this variable, so any other value set before (`gpu`, `mps`) now stops startup, and a machine with a GPU now uses it; set `cpu` to keep the old behaviour |
+| `PII_EXTERNAL_ADJUDICATOR` | `off` (default) / `on`. An interface for an adjudicator of review-band findings, e.g. a self-hosted LLM inside your network (gap T49). None ships, so `on` stops startup (`external_adjudicator_not_implemented`); scanning makes no network calls |
+| `PII_EXTERNAL_ADJUDICATOR_ALLOWLIST` | Endpoints an adjudicator may call, comma or space separated, matched exactly; required when `PII_EXTERNAL_ADJUDICATOR=on` |
 | `PII_OCR` | `on` (default) / `off` |
 | `PII_FORCE_PDF_OCR` | `on` / `off` (default) |
-| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). OCR accuracy on Hindi is not measured. |
+| `PII_OCR_LANG` | Tesseract language, default `eng` (e.g. `eng+hin`; the container image ships both). On Hindi/mixed pages Tesseract `hin+eng` has a higher character error rate than PaddleOCR (`bench/ocr/`: 0.07 vs 0.03) |
 | `PII_OCR_ENGINE` | `tesseract` (default) / `paddle` |
 | `PII_OCR_MODEL_PATH` | Local PaddleOCR model directory (required for `paddle`) |
 
@@ -260,8 +290,8 @@ export PII_MODEL_PATH="$PWD/models/gliner2-pii"
 ```
 
 Switchable does not mean equivalent accuracy or coverage. Run the same
-evaluation suite (planned; see HANDOVER.md backlog) before promoting a
-different provider.
+evaluation suite (`python -m pii_app.eval.evaluate --provider --gates`, same
+env as the model) before promoting a different provider.
 
 ## Security boundaries
 

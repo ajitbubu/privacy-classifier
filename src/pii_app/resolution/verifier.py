@@ -35,7 +35,7 @@ def verifier_input(text: str, start: int, end: int, entity: str,
 class LocalVerifier:
     """resolve.Verifier backed by a local transformers sequence classifier."""
 
-    def __init__(self, path: str):
+    def __init__(self, path: str, device: str = "cpu"):
         directory = Path(path)
         if not directory.is_dir():
             raise ScanError("local_verifier_directory_missing")
@@ -56,12 +56,14 @@ class LocalVerifier:
             raise ScanError("local_verifier_unloadable") from None
         if self._model.config.num_labels != 2:
             raise ScanError("verifier_output_contract_changed")
-        self._model.to("cpu").eval()
+        self._device = device  # gap T51e
+        self._model.to(device).eval()
         self._torch = torch
 
     def score(self, text: str, start: int, end: int, entity: str) -> float:
         encoded = self._tokenizer(verifier_input(text, start, end, entity), truncation=True,
                                   max_length=MAX_LENGTH, return_tensors="pt")
+        encoded = {name: tensor.to(self._device) for name, tensor in encoded.items()}
         with self._torch.no_grad():
             logits = self._model(**encoded).logits
         return float(self._torch.softmax(logits, dim=-1)[0, 1])

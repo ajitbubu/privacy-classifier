@@ -20,6 +20,7 @@ import json
 import random
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 FIRST = ["Nora", "Idris", "Camila", "Mateus", "Sunita", "Farid", "Greta", "Tomasz", "Aiko",
          "Bongani", "Elif", "Rahul", "Maeve", "Yusuf", "Linh", "Oksana", "Dmitri", "Zainab"]
@@ -58,7 +59,7 @@ class Doc:
     def __init__(self) -> None:
         self.parts: list[str] = []
         self.length = 0
-        self.spans: list[dict] = []
+        self.spans: list[dict[str, Any]] = []
 
     def t(self, text: str) -> "Doc":
         self.parts.append(text)
@@ -380,7 +381,8 @@ NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy)
 
 
-def generate(count: int, hard_negative_ratio: float = 0.25, seed: int = 1) -> Iterator[dict]:
+def generate(count: int, hard_negative_ratio: float = 0.25,
+             seed: int = 1) -> Iterator[dict[str, Any]]:
     """`count` documents, round(count * hard_negative_ratio) of them hard negatives, in a
     shuffled order. The same arguments give the same documents."""
     if count < 1:
@@ -409,7 +411,8 @@ def in_gold_directory(path: Path) -> bool:
                for gold in GOLD_DIRECTORIES for i in range(len(parts)))
 
 
-def write(path: Path, count: int, hard_negative_ratio: float = 0.25, seed: int = 1) -> dict:
+def write(path: Path, count: int, hard_negative_ratio: float = 0.25,
+          seed: int = 1) -> dict[str, Any]:
     """Write the documents as JSONL; returns counts only."""
     if in_gold_directory(path):
         raise ValueError("training data is never written under an evaluation directory")

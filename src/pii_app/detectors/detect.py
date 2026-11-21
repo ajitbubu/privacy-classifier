@@ -32,6 +32,15 @@ class Detector(Protocol):
         ...
 
 
+def isbn13(value: str) -> bool:
+    """gap T52b: an ISBN-13 (EAN prefix 978 or 979, weights 1 and 3, sum divisible by 10).
+    Some also pass Luhn, so a labelled one would be read as a 13-digit card number."""
+    digits = [int(c) for c in value if c.isdigit()]
+    if len(digits) != 13 or digits[:3] not in ([9, 7, 8], [9, 7, 9]):
+        return False
+    return sum(d * (3 if i % 2 else 1) for i, d in enumerate(digits)) % 10 == 0
+
+
 def luhn(value: str) -> bool:
     digits = [int(char) for char in value if char in "0123456789"]
 
@@ -153,10 +162,11 @@ def dob_ages(value: str, today: date) -> list[int]:
         readings += [(year, second, first), (year, first, second)]
     else:
         month = re.search(rf"(?i){_MONTH}", value)
-        year = re.search(r"\d{4}", value)
+        year_match = re.search(r"\d{4}", value)
         day = re.search(r"(?<!\d)\d{1,2}(?!\d)", value)
-        if month and year and day:
-            readings.append((int(year[0]), _MONTH_NUMBERS[month[0][:3].lower()], int(day[0])))
+        if month and year_match and day:
+            readings.append((int(year_match[0]), _MONTH_NUMBERS[month[0][:3].lower()],
+                             int(day[0])))
 
     ages = []
     for year, month_number, day_number in readings:
@@ -175,7 +185,7 @@ BROAD_ONLY = "broad_unlabelled_number_review"
 
 
 class RuleDetector:
-    name = "rules/0.3.0"
+    name = "rules/0.4.0"  # gap T41 (ABA routing), gap T52b (isbn13): a new name rescans assets
 
     def __init__(self, today: date | None = None, broad: bool = False):
         self.today = today  # fixed date for tests; defaults to the scan date
@@ -190,7 +200,8 @@ class RuleDetector:
         results: list[Detection] = []
         claimed: list[tuple[int, int]] = []  # label-confirmed identifier spans
 
-        def add(match, entity: str, validation: str, group: int | str = 0):
+        def add(match: re.Match[str], entity: str, validation: str,
+                group: int | str = 0) -> None:
             start, end = match.span(group)
             results.append(
                 Detection(
@@ -354,6 +365,9 @@ class RuleDetector:
         for match in re.finditer(
             r"(?<![0-9])(?:[0-9][ -]?){12,18}[0-9](?![0-9])", text
         ):
+            if isbn13(match.group()) and re.search(
+                    r"(?i)\bISBN(?:-13)?\s*:?\s*$", text[max(0, match.start() - 20):match.start()]):
+                continue  # gap T52b: a labelled ISBN-13 (978/979, its own check digit)
             if luhn(match.group()):
                 add(match, "PAYMENT_CARD", "luhn_pass_not_issuance_verified")
             elif re.search(
@@ -623,7 +637,7 @@ def _compose_addresses(results: list[Detection], text: str) -> list[Detection]:
         if len(used) > 1:
             settled = all(d.validation in ("model_candidate", BY_CONTEXT) for d in used)
             composed.append(street.model_copy(update={
-                "end": end, "score": min(d.score for d in used),
+                "end": end, "score": min(d.score or 0.0 for d in used),  # model scores are set
                 "validation": "model_candidate" if settled else REVIEW}))
     if not composed:
         return results
@@ -637,7 +651,7 @@ class GLiNER2Detector:
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
-                 adapter_path: str | None = None):
+                 adapter_path: str | None = None, device: str = "cpu"):
         if labels is not None:
             self.labels = labels
         # A different label configuration gives different findings: it is part of the name.
@@ -663,6 +677,9 @@ class GLiNER2Detector:
             )
             if adapter is not None:
                 self.model.load_adapter(str(adapter))
+            if device != "cpu":  # gap T51e: a GPU when one is available (providers.py)
+                self.model.to(device)
+            self.device = device  # scan_config_hash: a new device rescans (/review of PR #8)
             self.model.eval()
         except Exception as exc:
             raise ScanError("local_model_load_failed") from exc
@@ -676,6 +693,7 @@ class GLiNER2Detector:
         # The model is asked for everything down to the lowest review cut-off; each
         # label's own cut-offs are applied below. Descriptions go with the label.
         floor = min(item.review_threshold for item in self.labels)
+        asked: dict[str, dict[str, str]] | list[str]
         if any(item.description for item in self.labels):
             asked = {item.label: {"description": item.description} if item.description else {}
                      for item in self.labels}
@@ -764,9 +782,9 @@ class GLiNER2Detector:
         # The plain date label also fires on a date of birth. Where the date-of-birth
         # finding on the same span scores at least as high, it alone is kept; where the
         # model is less sure of it, both are (the narrower one is never dropped).
-        births = {(item.start, item.end): item.score for item in results
+        births = {(item.start, item.end): item.score or 0.0 for item in results
                   if item.entity == "DATE_OF_BIRTH"}
         results = [item for item in results
                    if not (item.entity == "PRIVATE_DATE"
-                           and births.get((item.start, item.end), -1.0) >= item.score)]
+                           and births.get((item.start, item.end), -1.0) >= (item.score or 0.0))]
         return _compose_addresses(results, segment.text)

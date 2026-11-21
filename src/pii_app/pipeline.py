@@ -1,5 +1,6 @@
 import copy
 from collections.abc import Callable
+from typing import Any
 from uuid import uuid4
 
 from .detectors.detect import Detector, RuleDetector
@@ -7,7 +8,7 @@ from .detectors.merge import merge
 from .detectors.sensitive import SensitiveTermDetector
 from .extract.core import extract
 from .policy.policy import POLICY_VERSION, classify, document_notes
-from .resolution.resolve import Verifier, resolve_document
+from .resolution.resolve import Adjudicator, Verifier, resolve_document
 from .schema import (
     Document,
     Finding,
@@ -48,12 +49,15 @@ class Pipeline:
         self,
         model_detector: Detector | None = None,
         model_revision: str | None = None,
-        extra_detectors: list[Detector] | tuple = (),
-        ocr_engine=None,
+        extra_detectors: list[Detector] | tuple[Detector, ...] = (),
+        ocr_engine: Any = None,
         verifier: Verifier | None = None,
+        adjudicator: Adjudicator | None = None,
     ):
         # gap T25: a local model for review-band findings; None skips that step.
         self.verifier = verifier
+        # gap T49: an external adjudicator after the verifier; None (the default) skips it.
+        self.adjudicator = adjudicator
         # gap T37: the data types this scan keeps, for the merge step (None: all).
         self.selected: set[str] | None = None
         # Configured OCR engine (providers.build_ocr_engine); None = Tesseract
@@ -131,9 +135,10 @@ class Pipeline:
         fingerprinter: Fingerprinter | None,
         *,
         per_segment: bool,
+        resolve: bool = True,
     ) -> list[StoredFinding]:
         findings: list[StoredFinding] = []
-        seen: set[tuple] = set()
+        seen: set[tuple[Any, ...]] = set()
 
         for segment in document.segments:
             in_segment = 0
@@ -194,8 +199,11 @@ class Pipeline:
                 if (in_segment if per_segment else len(findings)) > MAX_FINDINGS_PER_DOCUMENT:
                     raise ScanError("finding_limit_exceeded")
 
+        if not resolve:
+            return findings
         # gap T25: settle the model findings still in the review band.
-        return resolve_document(findings, document.segments, self.verifier)
+        return resolve_document(findings, document.segments, self.verifier,
+                                adjudicator=self.adjudicator)
 
     def scan_document_split(
         self,
@@ -209,6 +217,29 @@ class Pipeline:
         runs over each segment once. Nothing is dropped: one segment over the
         limit still fails explicitly."""
         return self._detect(document, fingerprinter, per_segment=True)
+
+    def scan_table(
+        self,
+        documents: list[Document],
+        fingerprinter: Fingerprinter | None,
+        profile: dict[str, dict[str, Any]],
+    ) -> tuple[list[StoredFinding], dict[str, list[str]]]:
+        """scan_document_split for a database table's documents, with the column classifier
+        (gap T46): every document is detected first, the columns are labelled from what was
+        settled, and then the review band is resolved with those labels as a prior.
+        Returns (findings, column labels)."""
+        from .resolution.columns import classify_columns
+        from .resolution.resolve import _settled
+
+        detected = [(document, self._detect(document, fingerprinter, per_segment=True,
+                                            resolve=False)) for document in documents]
+        labels = classify_columns([item for _, found in detected for item in found], profile,
+                                  _settled)
+        findings: list[StoredFinding] = []
+        for document, found in detected:
+            findings.extend(resolve_document(found, document.segments, self.verifier, labels,
+                                             self.adjudicator))
+        return findings, labels
 
     def _result(self, document: Document, findings: list[Finding]) -> ScanResult:
         notes = [

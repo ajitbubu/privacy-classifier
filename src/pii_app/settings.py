@@ -1,5 +1,6 @@
 import os
 from dataclasses import dataclass
+from typing import Any
 
 # gap T29: GLiNER2 PII is the only model; "none" is rules-only, an explicit choice.
 PROVIDERS = {"gliner2", "none"}
@@ -20,7 +21,15 @@ class Settings:
     model_adapter_path: str | None = None
     # gap T28d: the local verifier for review-band model findings; needs a model.
     verifier_path: str | None = None
-    device: str = "cpu"
+    # gap T52c: checksum manifests of the adapter and the verifier directories. With
+    # model_manifest set, an adapter or verifier in use must have its own.
+    model_adapter_manifest: str | None = None
+    verifier_manifest: str | None = None
+    device: str = "auto"  # gap T51e: auto | cpu | cuda
+    # gap T49 (engine plan R-DET-10): an external adjudicator for review-band findings.
+    # Off by default; when on, only endpoints in the allowlist (exact match) may be called.
+    external_adjudicator: bool = False
+    external_adjudicator_allowlist: tuple[str, ...] = ()
     ocr: bool = True
     force_pdf_ocr: bool = False
     ocr_lang: str = "eng"  # Tesseract only
@@ -61,6 +70,18 @@ def _required(name: str, provider: str) -> str:
     return value
 
 
+DEVICES = ("auto", "cpu", "cuda")
+
+
+def _device() -> str:
+    """gap T51e (engine plan R-NFR-1): auto (default) uses a CUDA GPU when torch sees one,
+    else the CPU; cpu forces the CPU; cuda requires a GPU (providers.resolve_device)."""
+    device = os.getenv("PII_DEVICE", "auto").strip().lower()
+    if device not in DEVICES:
+        raise ValueError(f"unknown PII_DEVICE {device!r}; expected one of {list(DEVICES)}")
+    return device
+
+
 def load_settings() -> Settings:
     provider = os.getenv("PII_NER_PROVIDER", "gliner2").strip().lower()
 
@@ -75,6 +96,13 @@ def load_settings() -> Settings:
     if provider != "none":
         model_path = _required("PII_MODEL_PATH", provider)
         model_manifest = os.getenv("PII_MODEL_MANIFEST") or None
+    if model_manifest:  # gap T52c: the revision the manifest records is the scan's
+        from .detectors.model_manifest import manifest_revision
+
+        pinned = manifest_revision(model_manifest)
+        if model_revision and pinned and model_revision != pinned:
+            raise ValueError("PII_MODEL_REVISION differs from the revision in PII_MODEL_MANIFEST")
+        model_revision = model_revision or pinned
 
     ocr_engine = os.getenv("PII_OCR_ENGINE", "tesseract").strip().lower()
     if ocr_engine not in OCR_ENGINES:
@@ -102,7 +130,18 @@ def load_settings() -> Settings:
     if days is not None and (not days.isdigit() or int(days) < 1):
         raise ValueError("PII_VAULT_RETENTION_DAYS must be a whole number of days, at least 1")
 
-    limits = {}
+    # gap T49: the external adjudicator is an explicit choice, never on unasked.
+    adjudicator = os.getenv("PII_EXTERNAL_ADJUDICATOR", "off").strip().lower()
+    if adjudicator not in ("on", "off"):
+        raise ValueError("PII_EXTERNAL_ADJUDICATOR must be on or off")
+    allowlist = tuple(item for item in
+                      os.getenv("PII_EXTERNAL_ADJUDICATOR_ALLOWLIST", "").replace(",", " ").split()
+                      if item)
+    if adjudicator == "on" and not allowlist:
+        raise ValueError("PII_EXTERNAL_ADJUDICATOR=on needs PII_EXTERNAL_ADJUDICATOR_ALLOWLIST: "
+                         "an adjudicator may call only the endpoints listed there")
+
+    limits: dict[str, Any] = {}
     for env, field, default in (("PII_FILE_TIMEOUT_SECONDS", "file_timeout_seconds", "300"),
                                 ("PII_FILE_MEMORY_MB", "file_memory_mb", "2048")):
         raw = os.getenv(env, default).strip()
@@ -118,7 +157,11 @@ def load_settings() -> Settings:
         gliner2_labels_path=os.getenv("PII_GLINER2_LABELS_PATH") or None,
         model_adapter_path=os.getenv("PII_MODEL_ADAPTER_PATH") or None,
         verifier_path=os.getenv("PII_VERIFIER_PATH") or None,
-        device=os.getenv("PII_DEVICE", "cpu"),
+        model_adapter_manifest=os.getenv("PII_MODEL_ADAPTER_MANIFEST") or None,
+        verifier_manifest=os.getenv("PII_VERIFIER_MANIFEST") or None,
+        device=_device(),
+        external_adjudicator=adjudicator == "on",
+        external_adjudicator_allowlist=allowlist,
         ocr=os.getenv("PII_OCR", "on") == "on",
         force_pdf_ocr=os.getenv("PII_FORCE_PDF_OCR", "off") == "on",
         ocr_lang=os.getenv("PII_OCR_LANG", "eng"),

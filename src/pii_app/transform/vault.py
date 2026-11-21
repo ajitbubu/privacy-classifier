@@ -27,6 +27,7 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 import sqlalchemy as sa
 from cryptography.exceptions import InvalidTag
@@ -36,6 +37,9 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from ..audit.normalize import normalize
 from ..schema import ScanError
+
+if TYPE_CHECKING:
+    from ..settings import Settings
 
 DAY_MS = 86_400_000
 RATE_LIMIT = 30  # detokenize calls per caller
@@ -55,12 +59,21 @@ tokens = sa.Table(
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("expires_ms", sa.BigInteger, nullable=False, index=True),
 )
+# gap T52d (/review of PR #8): the key the rows are under. Every use checks it, and a rotation
+# changes it in its own transaction, so a process still holding the old key is refused
+# (vault_key_mismatch) instead of minting rows under it or missing every lookup.
+meta = sa.Table(
+    "vault_meta", metadata,
+    sa.Column("name", sa.String(40), primary_key=True),
+    sa.Column("value", sa.String(64), nullable=False),
+)
+ROTATE_PAGE = 500  # rows decrypted and re-encrypted at a time
 audit = sa.Table(
     "vault_audit", metadata,
     sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("actor", sa.String(200), nullable=False),
-    sa.Column("action", sa.String(20), nullable=False),  # detokenize | erase
+    sa.Column("action", sa.String(20), nullable=False),  # detokenize | erase | rotate
     sa.Column("token", sa.String(40), nullable=True),
     sa.Column("entity", sa.String(100), nullable=True),
     sa.Column("reason", sa.String(500), nullable=False),
@@ -93,15 +106,17 @@ class Vault:
                  clock: Callable[[], float] = time.time):
         if retention_days < 1:
             raise VaultError("vault_retention_required")
+        self._key = bytes(key)  # gap T52d: to tell a rotation's new key from this one
         self._encrypt = AESGCM(_subkey(key, "enc"))
         self._index = _subkey(key, "index")
         self.key_id = hashlib.sha256(_subkey(key, "id")).hexdigest()[:16]
         self.retention_ms = retention_days * DAY_MS
         self._clock = clock
-        self._calls: dict[str, deque] = {}
+        self._calls: dict[str, deque[float]] = {}
         try:
             self.engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
             metadata.create_all(self.engine)
+            self._record_key()
         except (ImportError, sa.exc.NoSuchModuleError):
             raise VaultError("vault_driver_missing") from None
         except sa.exc.SQLAlchemyError:
@@ -116,6 +131,32 @@ class Vault:
     def _now_ms(self) -> int:
         return int(self._clock() * 1000)
 
+    def _active_key(self, conn: sa.Connection, lock: bool = False) -> str:
+        """The key id the vault's rows are under, read with a row lock: shared for a use,
+        exclusive for a rotation, so neither commits across the other (PostgreSQL; SQLite
+        has one writer at a time)."""
+        query = sa.select(meta.c.value).where(meta.c.name == "key_id")
+        found = conn.execute(query.with_for_update(read=not lock)).scalar_one_or_none()
+        if found is None:
+            raise VaultError("vault_key_mismatch")  # written at start; never removed
+        return str(found)
+
+    def _record_key(self) -> None:
+        """The active key id, on a vault's first start: the key its rows are under (a vault
+        from before this row), else this one. Another process may write it first."""
+        try:
+            with self.engine.begin() as conn:
+                if conn.execute(sa.select(meta.c.value).where(meta.c.name == "key_id")
+                                ).scalar_one_or_none() is None:
+                    held = conn.execute(sa.select(tokens.c.key_id).limit(1)).scalar_one_or_none()
+                    conn.execute(meta.insert().values(name="key_id", value=held or self.key_id))
+        except sa.exc.IntegrityError:
+            pass
+
+    def _check_key(self, conn: sa.Connection) -> None:
+        if self._active_key(conn) != self.key_id:
+            raise VaultError("vault_key_mismatch")
+
     def _lookup(self, entity: str, value: str) -> str:
         message = f"{entity}\x00{_identity(entity, value)}".encode("utf-8")
         return hmac.new(self._index, message, hashlib.sha256).hexdigest()
@@ -126,6 +167,7 @@ class Vault:
         expires = now + self.retention_ms
         try:
             with self.engine.begin() as conn:
+                self._check_key(conn)
                 found = conn.execute(sa.select(tokens.c.token).where(tokens.c.lookup == lookup)
                                      ).scalar_one_or_none()
                 if found is not None:
@@ -148,7 +190,7 @@ class Vault:
         except sa.exc.SQLAlchemyError:
             raise VaultError("vault_unavailable") from None
 
-    def _record(self, conn, actor: str, action: str, token: str | None, entity: str | None,
+    def _record(self, conn: sa.Connection, actor: str, action: str, token: str | None, entity: str | None,
                 reason: str, result: str) -> None:
         conn.execute(audit.insert().values(created_ms=self._now_ms(), actor=actor[:200],
                                            action=action, token=token, entity=entity,
@@ -167,7 +209,8 @@ class Vault:
     def detokenize(self, token: str, actor: str, reason: str) -> str:
         """The value behind one token. The request is audited before anything is returned,
         whatever the result. Raises VaultError: reason_required, rate_limited,
-        token_not_found, token_unreadable."""
+        token_not_found, token_unreadable, vault_key_mismatch (this process's key is not the
+        vault's: rotated since it started)."""
         reason = (reason or "").strip()
         if not reason:
             raise VaultError("reason_required")
@@ -178,6 +221,10 @@ class Vault:
                     self._record(conn, actor, "detokenize", token or None, None, reason,
                                  "rate_limited")
                     result, value = "rate_limited", None
+                elif self._active_key(conn) != self.key_id:
+                    self._record(conn, actor, "detokenize", token or None, None, reason,
+                                 "vault_key_mismatch")
+                    result, value = "vault_key_mismatch", None
                 else:
                     row = conn.execute(sa.select(tokens).where(tokens.c.token == token)).first()
                     value, result = None, "token_not_found"
@@ -206,12 +253,65 @@ class Vault:
         lookup = self._lookup(entity, value)
         try:
             with self.engine.begin() as conn:
+                self._check_key(conn)  # with another key the lookup would find nothing
                 deleted = conn.execute(tokens.delete().where(tokens.c.lookup == lookup)).rowcount
                 self._record(conn, actor, "erase", None, entity, reason,
                              "erased" if deleted else "not_found")
         except sa.exc.SQLAlchemyError:
             raise VaultError("vault_unavailable") from None
         return deleted
+
+    def rotate(self, new_key: bytes, actor: str, reason: str) -> tuple[int, str]:
+        """gap T52d: re-encrypt every row under a new key, in one transaction: each value is
+        decrypted with this vault's key, encrypted under the new one with a fresh nonce, and
+        indexed with the new index subkey. Tokens do not change, so redacted copies still
+        resolve. Refuses, changing nothing, when a row is under another key or does not
+        decrypt (vault_key_mismatch), or when the new key is this one. Audited. The active
+        key id changes in the same transaction, so a process still on the old key is refused
+        from then on; stop the API and the worker, then point PII_VAULT_KEY_FILE at the new
+        key. Rows are re-encrypted a page at a time. Returns (rows, the new key id)."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise VaultError("reason_required")
+        if hmac.compare_digest(_subkey(new_key, "id"), _subkey(self._key, "id")):
+            raise VaultError("vault_key_unchanged")
+        encrypt, index = AESGCM(_subkey(new_key, "enc")), _subkey(new_key, "index")
+        key_id = hashlib.sha256(_subkey(new_key, "id")).hexdigest()[:16]
+        try:
+            with self.engine.begin() as conn:
+                if self._active_key(conn, lock=True) != self.key_id:
+                    raise VaultError("vault_key_mismatch")
+                count, last = 0, ""
+                while rows := conn.execute(sa.select(tokens).where(tokens.c.token > last)
+                                           .order_by(tokens.c.token).limit(ROTATE_PAGE)).all():
+                    last = rows[-1].token
+                    updates = []
+                    for row in rows:
+                        data = f"{row.token}|{row.entity}".encode()
+                        if row.key_id != self.key_id:
+                            raise VaultError("vault_key_mismatch")
+                        try:
+                            value = self._encrypt.decrypt(row.nonce, row.ciphertext, data)
+                        except InvalidTag:
+                            raise VaultError("vault_key_mismatch") from None
+                        nonce = secrets.token_bytes(12)
+                        lookup = hmac.new(index, f"{row.entity}\x00{_identity(row.entity, value.decode('utf-8'))}"
+                                          .encode("utf-8"), hashlib.sha256).hexdigest()
+                        updates.append({"b_token": row.token, "nonce": nonce, "lookup": lookup,
+                                        "ciphertext": encrypt.encrypt(nonce, value, data),
+                                        "key_id": key_id})
+                        del value
+                    conn.execute(tokens.update().where(tokens.c.token == sa.bindparam("b_token"))
+                                 .values(nonce=sa.bindparam("nonce"),
+                                         lookup=sa.bindparam("lookup"),
+                                         ciphertext=sa.bindparam("ciphertext"),
+                                         key_id=sa.bindparam("key_id")), updates)
+                    count += len(rows)
+                conn.execute(meta.update().where(meta.c.name == "key_id").values(value=key_id))
+                self._record(conn, actor, "rotate", None, None, reason, f"rotated:{count}")
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+        return count, key_id
 
     def sweep(self) -> int:
         """Delete rows past their expiry; returns how many."""
@@ -223,11 +323,14 @@ class Vault:
             raise VaultError("vault_unavailable") from None
 
 
-def build_vault(settings) -> Vault | None:
+def build_vault(settings: "Settings") -> Vault | None:
     """The vault the settings describe, or None when it is off (gap T26c)."""
     if not settings.vault_url:
         return None
     from ..audit.keys import load_vault_key
 
+    # load_settings sets all three or none; a Settings built by hand might not.
+    if settings.vault_key_file is None or settings.vault_retention_days is None:
+        raise VaultError("vault_settings_incomplete")
     return Vault(settings.vault_url, load_vault_key(settings.vault_key_file),
                  settings.vault_retention_days)

@@ -185,19 +185,28 @@
   and s. 9 (children's data) and say the Act has no separate sensitive category. These read
   right but no lawyer has checked them, so `citation_verified` stays false and every mapping
   says Candidate. Needs: a reviewer's sign-off recorded with the policy version.
-- [ ] **`doc_created` retention clock (P3).** A rule with `clock: doc_created` is refused today:
-  extraction does not read document properties (PDF CreationDate, DOCX core properties).
-  Adding them means storing one more date per asset, from untrusted metadata.
+- [x] **`doc_created` retention clock (P3).** Done 2026-11-19: extract/properties.py reads a
+  PDF's /CreationDate and the dcterms:created core property of DOCX and XLSX (defusedxml; a
+  core part over 64 KB is not read); the date is kept with the asset (`created_ms`), so an
+  unchanged file is not read again, and a file read before this clock existed is read once for
+  it. Untrusted metadata: a missing or unreadable date, or one after the run's date, reports
+  clock_unavailable. Other file types and tables have no such clock.
 
 ## From plan T19 (2026-11-16)
 
-- [ ] **Mainframe files beyond one fixed layout (P3).** Files with several record types
-  (REDEFINES, OCCURS DEPENDING ON) and files over the 10 MB read limit are refused today. DB2
-  for i needs IBM's driver (licence), not built.
-  Done 2026-11-17: variable-length records, with a copybook rule's `record_format: rdw`
-  (RECFM=V) or `bdw` (RECFM=VB). Each record must be exactly the copybook's length (short
-  records are not padded); spanned records (VS/VBS), extended BDWs and malformed descriptors
-  fail with `record_descriptor_invalid`. Not tested against a file from a real mainframe.
+- [x] **Mainframe files beyond one fixed layout (P3).** Done 2026-11-19, except DB2 for i
+  (below). Variable-length records (2026-11-17): a copybook rule's `record_format: rdw`
+  (RECFM=V) or `bdw` (RECFM=VB); each record must be exactly the copybook's length; spanned
+  records (VS/VBS), extended BDWs and malformed descriptors fail with `record_descriptor_invalid`.
+  Several record types (2026-11-19): REDEFINES is decoded in every layout of the bytes; a
+  layout that does not decode is left out for that record, and a record no layout decodes fails
+  the file. The copybook does not say which layout a record uses, so text views of packed
+  bytes are scanned too (no values, at worst noise). OCCURS m TO n DEPENDING ON: one table, the
+  record's last item, counted by an earlier whole-number field; rdw/bdw only (a fixed file
+  stores every occurrence, and the ones past the counter would go unscanned). Files over 10 MB
+  are read record by record (FsConnector.open, Layout.stream) up to the streamed limit (2 GB).
+  Not tested against a file from a real mainframe.
+- [ ] **DB2 for i (P3).** Needs IBM's driver, which carries a licence: a decision, not code.
 - [x] **Install the Helm chart on a cluster (P2).** Done 2026-11-17 on kind:
   deploy/helm-check.sh (a CI job) installs it, runs one scan from its CronJob, upgrades and
   uninstalls it. It found two things, fixed: a succeeded migrate hook Job stayed after
@@ -265,3 +274,22 @@
   starts each change watch on its own, so one that fails is reported on stderr (job and
   error type) and its job keeps its full runs, instead of the process stopping. Not checked:
   the Linux inotify behaviour itself.
+
+## From /review of PR #8, 2026-11-20 (deferred by decision; the other findings were fixed on the branch)
+
+- [ ] **Folder tokenize writes vault rows before the copy is accepted (P3).**
+  `transform/folder.py` `_with_tokens` stores each tokenize value in the vault before the writer
+  and the re-scan run, so a file refused after that leaves rows no copy refers to, until
+  PII_VAULT_RETENTION_DAYS expires them. Deleting them on refusal is not safe as is: another
+  copy may hold the same token (one token per value).
+- [ ] **The transform step drops copies of tables the source stops listing (P3).**
+  `transform/sql_copy.py` `_drop_orphans` drops a target copy registered to the job once the
+  source no longer lists that table: after an include/exclude edit, or a schema whose
+  listing comes back empty after a privilege change (an empty listing of the whole source is
+  already guarded). Ownership comes from the registry table in the target, which anyone who
+  can write there can change. A failure in this step fails the whole transform after the
+  tables were written. Only copies are affected, never the source.
+- [ ] **An "ISBN:" label skips the card rules for 978/979 numbers (P3, theoretical).**
+  `detectors/detect.py` (isbn13, gap T52b): a Luhn-valid 13-digit number starting 978 or 979
+  with an ISBN label before it is not reported as PAYMENT_CARD. Real card numbers in that
+  range are rare; keeping a card finding beside the ISBN skip would close it.

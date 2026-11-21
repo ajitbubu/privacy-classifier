@@ -97,6 +97,21 @@ def iban_valid(value: str) -> bool:
     return int(number) % 97 == 1
 
 
+# gap T41 (plan R-DET-2): Federal Reserve routing symbols. 00 is the US government; 01-12
+# are the twelve districts, 21-32 their thrift institutions, 61-72 electronic transactions,
+# 80 traveller's cheques.
+_ABA_PREFIXES = {0, *range(1, 13), *range(21, 33), *range(61, 73), 80}
+
+
+def aba_valid(value: str) -> bool:
+    """A US ABA routing transit number: nine digits, a valid prefix, and
+    3(d1+d4+d7) + 7(d2+d5+d8) + (d3+d6+d9) divisible by 10."""
+    d = _digits(value)
+    if len(d) != 9 or d[0] * 10 + d[1] not in _ABA_PREFIXES or _placeholder(d):
+        return False
+    return (3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + d[2] + d[5] + d[8]) % 10 == 0
+
+
 def de_tax_id_valid(value: str) -> bool:
     d = _digits(value)
     if len(d) != 11 or d[0] == 0:
@@ -338,6 +353,9 @@ ID_RULES = [
            gstin_valid, standalone=True),
     IdRule("ROUTING_NUMBER", r"(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])",
            r"\bIFSC\b" + _hi("आईएफएससी"), _not_placeholder, has_checksum=False),
+    # gap T41: US routing numbers. Nine-digit numbers are everywhere, so a label is needed.
+    IdRule("ROUTING_NUMBER", _NUM.format(r"\d{9}"),
+           r"\brouting\b|\bABA\b|\bRTN\b|\btransit\s+(?:number|no)", aba_valid),
     IdRule("IN_UPI_ID", r"(?<![\w.@-])[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z]{2,64}"
            r"(?![\w.@-])", r"\bUPI\b|\bVPA\b" + _hi("यूपीआई"), lambda value: True,
            has_checksum=False),

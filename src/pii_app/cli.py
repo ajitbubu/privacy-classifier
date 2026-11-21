@@ -2,12 +2,16 @@ import argparse
 import json
 import os
 import sys
+import threading
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any, TextIO
 
 from .detectors.dictionary import DictionaryError
 from .extract.core import MAX_BYTES
 from .pipeline import Pipeline
 from .providers import (
+    build_adjudicator,
     build_extra_detectors,
     build_model_detector,
     build_ocr_engine,
@@ -17,14 +21,17 @@ from .schema import ScanError
 from .settings import load_settings
 
 COMMANDS = {"migrate", "run", "report", "serve", "runs", "sources", "model", "datagen", "train",
-            "transform", "train-verifier", "export-reviews", "detokenize", "vault"}
+            "transform", "train-verifier", "export-reviews", "detokenize", "vault", "policy",
+            "redact", "eval"}
 
 
-def main():
+def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] in COMMANDS:
         return ops_main(sys.argv[1:])
     parser = argparse.ArgumentParser()
-    parser.add_argument("file", type=Path)
+    # gap T51c (engine plan R-ING-1): "-" reads raw text from stdin. Never an argument:
+    # a value on the command line lands in shell history and the process list.
+    parser.add_argument("file", type=Path, help='a file, or "-" for text on stdin')
     parser.add_argument("--no-ocr", action="store_true")
     parser.add_argument("--force-pdf-ocr", action="store_true")
     args = parser.parse_args()
@@ -38,20 +45,25 @@ def main():
     # Never print exception text from here on: it can carry document content.
     try:
         # Read at most the limit plus one byte, including for growing files.
-        with args.file.open("rb") as handle:
-            data = handle.read(MAX_BYTES + 1)
+        if str(args.file) == "-":
+            data, name = sys.stdin.buffer.read(MAX_BYTES + 1), "stdin.txt"
+        else:
+            with args.file.open("rb") as handle:
+                data = handle.read(MAX_BYTES + 1)
+            name = args.file.name
 
         pipeline = Pipeline(
             model_detector=build_model_detector(settings),
             model_revision=settings.model_revision,
             extra_detectors=build_extra_detectors(settings),
             verifier=build_verifier(settings),  # gap T28d
+            adjudicator=build_adjudicator(settings),  # gap T49
             ocr_engine=build_ocr_engine(settings),
         )
 
         result = pipeline.scan(
             data,
-            args.file.name,
+            name,
             ocr=not args.no_ocr and settings.ocr,
             force_pdf_ocr=args.force_pdf_ocr,
             ocr_lang=settings.ocr_lang,
@@ -84,7 +96,8 @@ def ops_main(argv: list[str]) -> None:
     report = sub.add_parser("report", help="write the inventory report for a job's source")
     report.add_argument("--job", required=True)
     report.add_argument("--out", type=Path)
-    report.add_argument("--format", choices=("csv", "html"), default="csv")
+    # gap T48: jsonl, one finding per line (R-OUT-1); summary, counts as JSON (R-OUT-3)
+    report.add_argument("--format", choices=("csv", "html", "jsonl", "summary"), default="csv")
     runs = sub.add_parser("runs", help="list a job's recent runs, newest first")
     runs.add_argument("--job", required=True)
     runs.add_argument("--limit", type=int, default=20)
@@ -107,6 +120,8 @@ def ops_main(argv: list[str]) -> None:
     manifest.add_argument("--path", required=True, help="the model directory")
     manifest.add_argument("--out", required=True, type=Path,
                           help="where to write it; keep it outside the model directory")
+    manifest.add_argument("--revision", help="the revision it was provisioned at (recorded; "
+                                             "scans report it as the model's revision)")
     check = model_actions.add_parser(
         "verify", help="compare a model directory with its manifest")
     check.add_argument("--path", required=True)
@@ -134,6 +149,13 @@ def ops_main(argv: list[str]) -> None:
                                 help="Redact decisions of upload scans (needs PII_DATA_DIR)")
     export_reviews.add_argument("--job", action="append", default=[],
                                 help="false-positive marks of this job's source; repeatable")
+    # gap T44: what a policy file gives each data type.
+    policy = sub.add_parser("policy", help="check a policy file and show each data type's action")
+    policy_sub = policy.add_subparsers(dest="action", required=True)
+    policy_check = policy_sub.add_parser("check")
+    policy_check.add_argument("--policy", type=Path, required=True)
+    policy_check.add_argument("--source-type", default="file")
+    policy_check.add_argument("--jurisdiction")
     # gap T26c: the tokenize vault, for an operator on the host. Audited like the API.
     detokenize = sub.add_parser("detokenize", help="the value behind one vault token (audited)")
     detokenize.add_argument("--token", required=True)
@@ -141,9 +163,29 @@ def ops_main(argv: list[str]) -> None:
     vault = sub.add_parser("vault", help="vault upkeep: sweep expired rows, erase a value")
     vault_sub = vault.add_subparsers(dest="action", required=True)
     vault_sub.add_parser("sweep", help="delete rows past PII_VAULT_RETENTION_DAYS")
+    # gap T52d: stop the API and the worker first; afterwards point PII_VAULT_KEY_FILE at it.
+    rotate = vault_sub.add_parser("rotate-key", help="re-encrypt every row under a new key")
+    rotate.add_argument("--new-key-file", required=True,
+                        help="32 raw bytes or 64 hex characters, readable by its owner only")
+    rotate.add_argument("--reason", required=True)
     erase = vault_sub.add_parser("erase", help="delete a value's row; the value is read from stdin")
     erase.add_argument("--entity", required=True)
     erase.add_argument("--reason", required=True)
+    # gap T45: redacted copies of a folder's files, never in place.
+    redact = sub.add_parser("redact", help="write redacted copies of a folder's files to a target")
+    redact.add_argument("--source", type=Path, required=True)
+    redact.add_argument("--target", type=Path, required=True,
+                        help="an empty or new directory outside the source")
+    redact.add_argument("--policy", type=Path,
+                        help="policy file (default: every finding gets the Label style)")
+    redact.add_argument("--jurisdiction")
+    redact.add_argument("--include", action="append", help="pattern; repeatable (default: all)")
+    redact.add_argument("--exclude", action="append", default=[], help="pattern; repeatable")
+    # gap T47: span-level scores against gold JSONL (engine plan §6.3).
+    evaluate = sub.add_parser("eval", help="span-level precision, recall and F1 against gold JSONL")
+    evaluate.add_argument("--gold", type=Path,
+                          help="gold JSONL (default: data/gold/spans/gold.jsonl in a checkout)")
+    evaluate.add_argument("--format", choices=("json", "markdown"), default="json")
     # gap T27a
     transform = sub.add_parser(
         "transform", help="write a transformed copy of a SQL source's tables to its target")
@@ -175,11 +217,42 @@ def ops_main(argv: list[str]) -> None:
                 verifier_training.load_config(args.config), _pipeline())))
             return
 
+        if args.command == "policy":
+            from .policy.catalog import DATA_TYPES
+            from .policy.engine import PolicyError, check_run, load_policy
+
+            try:
+                check_run(args.source_type, args.jurisdiction)
+                checked = load_policy(args.policy)
+            except PolicyError as exc:
+                parser.exit(2, f"Policy error: {exc.code} {' '.join(exc.fields)}\n")
+            per_type = {entity: checked.resolve(entity, args.source_type, args.jurisdiction).action
+                        for entity in sorted(DATA_TYPES)}
+            print(json.dumps({"rules": len(checked.document.rules),
+                              "default_action": checked.default.action, "actions": per_type},
+                             indent=1))
+            return
+
         if args.command in ("detokenize", "vault"):
             sys.exit(_vault_command(args, parser))
 
         if args.command == "export-reviews":
             sys.exit(_export_reviews(args, store_url, parser))
+
+        if args.command == "eval":
+            from .eval.spans import GOLD_SPANS, GoldError, load_gold, markdown, score
+
+            try:
+                documents = load_gold(args.gold or GOLD_SPANS)
+            except GoldError as exc:
+                parser.exit(2, f"Gold error: {exc}\n")
+            scored = score(_pipeline(), documents)
+            print(markdown(scored) if args.format == "markdown"
+                  else json.dumps(scored, indent=1, sort_keys=True))
+            return
+
+        if args.command == "redact":
+            sys.exit(_redact_folder(args, parser))
 
         if args.command == "transform":
             from .transform.sql_copy import TransformError, transform_job
@@ -219,19 +292,30 @@ def ops_main(argv: list[str]) -> None:
                 return
 
             if args.command == "report":
-                from .jobs.report import write_csv, write_html
+                from .jobs.report import summary as summary_counts
+                from .jobs.report import write_csv, write_html, write_jsonl
 
                 source_id = store.ensure_source(job.name, job.source.kind)
 
-                def write(handle) -> int:
+                def write(handle: TextIO) -> int:
                     if args.format == "html":
                         return write_html(store, source_id, job.name, handle)
+                    if args.format == "jsonl":
+                        return write_jsonl(store, job.name, source_id, handle)
+                    if args.format == "summary":
+                        handle.write(json.dumps(summary_counts(store, job.name, source_id), indent=1,
+                                                sort_keys=True) + "\n")
+                        return 1
                     return write_csv(store, source_id, handle)
 
                 if args.out:
-                    with args.out.open("w", newline="", encoding="utf-8") as handle:
-                        rows = write(handle)
-                    print(json.dumps({"rows": rows}))
+                    # Owner-only: findings carry keyed value digests, the identifier
+                    # /v1/lookup matches on (gap T48; /review of PR #8).
+                    fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                    os.fchmod(fd, 0o600)
+                    with os.fdopen(fd, "w", newline="", encoding="utf-8") as handle:
+                        written = write(handle)
+                    print(json.dumps({"rows": written}))
                 else:
                     write(sys.stdout)
                 return
@@ -257,7 +341,7 @@ def ops_main(argv: list[str]) -> None:
         parser.exit(2, f"Configuration error: {exc}\n")
 
 
-def _model(args) -> int:
+def _model(args: argparse.Namespace) -> int:
     """Write or check a model checksum manifest. Prints model file names only."""
     from .detectors import model_manifest
 
@@ -265,7 +349,8 @@ def _model(args) -> int:
         if Path(args.path).resolve() in args.out.resolve().parents:
             print("Keep the manifest outside the model directory.", file=sys.stderr)
             return 2
-        print(json.dumps({"files": model_manifest.write_manifest(args.path, args.out)}))
+        print(json.dumps({"files": model_manifest.write_manifest(args.path, args.out,
+                                                                 args.revision)}))
         return 0
     found = model_manifest.differences(args.path, args.manifest)
     print(json.dumps({"verified": not any(found.values()), **found}, indent=2))
@@ -279,7 +364,7 @@ def _utc(ms: int | None) -> str | None:
         timespec="seconds")
 
 
-def _test_source(job) -> int:
+def _test_source(job: Any) -> int:
     """`sources test`: list the source, read its first asset, and read the alert
     secrets. Scans nothing, stores nothing, sends nothing; prints counts and
     fixed codes only, never a path. Returns the exit code."""
@@ -313,7 +398,7 @@ def _test_source(job) -> int:
     return jobs.EXIT_OK if ok else jobs.EXIT_PARTIAL
 
 
-def _discover(args) -> int:
+def _discover(args: argparse.Namespace) -> int:
     """`sources discover`: prints counts, masked folder names and generated file
     names; never a path."""
     from .audit.keys import load_keyring
@@ -332,7 +417,7 @@ def _discover(args) -> int:
     by_state = {state: [f for f in folders if f.state == state]
                 for state in ("covered", "partly", "unscanned")}
 
-    def listed(items):
+    def listed(items: list[Any]) -> list[dict[str, Any]]:
         return [{"id": f.id, "name": f.name} for f in items]
 
     result = {"status": "ok", "folders": len(folders), "skipped_symlinks": symlinks,
@@ -345,7 +430,7 @@ def _discover(args) -> int:
     return jobs.EXIT_OK
 
 
-def _vault_command(args, parser) -> int:
+def _vault_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """gap T26c. The caller is the operating-system user ("cli:<name>"). A detokenized
     value is printed once; nothing else prints a value or a token."""
     import getpass
@@ -362,6 +447,15 @@ def _vault_command(args, parser) -> int:
             print(vault.detokenize(args.token, actor, args.reason))
         elif args.action == "sweep":
             print(json.dumps({"deleted": vault.sweep()}))
+        elif args.action == "rotate-key":
+            from .audit.keys import KeyConfigError, load_vault_key
+
+            try:
+                new_key = load_vault_key(args.new_key_file)
+            except KeyConfigError as exc:
+                parser.exit(2, f"Vault error: {exc.code}\n")
+            rows, key_id = vault.rotate(new_key, actor, args.reason)
+            print(json.dumps({"rotated": rows, "key_id": key_id}))
         else:
             from .policy.catalog import is_data_type
 
@@ -376,7 +470,8 @@ def _vault_command(args, parser) -> int:
     return 0
 
 
-def _export_reviews(args, store_url: str, parser) -> int:
+def _export_reviews(args: argparse.Namespace, store_url: str,
+                    parser: argparse.ArgumentParser) -> int:
     """gap T28d2: counts only; the file holds the values."""
     from .audit.keys import load_keyring
     from .jobs import jobs
@@ -409,6 +504,28 @@ def _export_reviews(args, store_url: str, parser) -> int:
     return 0
 
 
+def _redact_folder(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """gap T45: counts only; exit 1 when a file was refused."""
+    from .policy.engine import Policy, PolicyError, PolicyFile, check_run, load_policy
+    from .transform.folder import FolderRedactionError, redact_folder
+
+    try:
+        check_run("file", args.jurisdiction)
+    except PolicyError as exc:
+        parser.exit(2, f"Redact error: {exc.code}\n")
+    try:
+        policy = load_policy(args.policy) if args.policy else Policy(PolicyFile(version=1))
+    except PolicyError as exc:
+        parser.exit(2, f"Policy error: {exc.code} {' '.join(exc.fields)}\n")
+    try:
+        summary = redact_folder(args.source, args.target, _pipeline(), load_settings(), policy,
+                                args.jurisdiction, args.include, args.exclude)
+    except FolderRedactionError as exc:
+        parser.exit(2, f"Redact error: {exc.code}\n")
+    print(json.dumps(summary, sort_keys=True))
+    return 1 if summary["files_refused"] else 0
+
+
 def _pipeline() -> Pipeline:
     settings = load_settings()
     return Pipeline(
@@ -416,11 +533,12 @@ def _pipeline() -> Pipeline:
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
         verifier=build_verifier(settings),  # gap T28d
+        adjudicator=build_adjudicator(settings),  # gap T49
         ocr_engine=build_ocr_engine(settings),
     )
 
 
-def _job_runner(store):
+def _job_runner(store: Any) -> Callable[..., Any]:
     """Build the pipeline, key ring and runner config once; return job -> outcome."""
     from .audit.keys import load_keyring
     from .jobs import jobs
@@ -434,7 +552,7 @@ def _job_runner(store):
         only=only)
 
 
-def _print_outcome(job, outcome) -> None:
+def _print_outcome(job: Any, outcome: Any) -> None:
     if outcome is None:
         print(json.dumps({"job": job.name, "status": "crashed"}), flush=True)
     else:
@@ -442,7 +560,7 @@ def _print_outcome(job, outcome) -> None:
                           "summary": outcome.summary}), flush=True)
 
 
-def stop_handler(stop):
+def stop_handler(stop: threading.Event) -> Callable[..., None]:
     """Signal handler that sets `stop` from a helper thread. Handlers run in
     the main thread; if the signal lands while the main thread is inside
     stop.wait() holding the event's internal lock, calling stop.set() there
@@ -452,7 +570,7 @@ def stop_handler(stop):
     return lambda *_: threading.Thread(target=stop.set, daemon=True).start()
 
 
-def _start_watchers(watchers: dict) -> dict:
+def _start_watchers(watchers: dict[str, Any]) -> dict[str, Any]:
     """Start each job's change watch; return the ones that started. One that
     fails (a root that is gone, the OS's limit on watches) is reported and left
     out: its job keeps its full runs every interval_minutes, and every other job
@@ -485,9 +603,12 @@ def _serve(job_paths: list[str], store_url: str) -> None:
             build_sink(alert)
     # Before the model loads: a job that asks for a watch this install cannot do
     # fails here (JobConfigError), not at its first change.
+    from .jobs.jobs import FsSource
     from .jobs.watch import ChangeWatcher
 
-    watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded if job.watch}
+    # The job schema allows `watch` on folder sources only (Job._watch_needs_folder).
+    watchers = {job.name: ChangeWatcher(job.source.root) for job in loaded
+                if job.watch and isinstance(job.source, FsSource)}
     store = Store(store_url)
     try:
         runner = _job_runner(store)

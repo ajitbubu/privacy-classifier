@@ -80,7 +80,7 @@ def asset_retention(env, name, locator):
 @pytest.mark.parametrize("body,code", [
     ("version: [1", "retention_rules_not_yaml"),
     ("version: 1\nrules: []\n", "retention_rules_invalid"),
-    ("version: 1\nrules:\n  - {name: a, keep_days: 1, clock: doc_created}\n", "retention_rules_invalid"),
+    ("version: 1\nrules:\n  - {name: a, keep_days: 1, clock: created}\n", "retention_rules_invalid"),
     ("version: 1\nrules:\n  - {name: a, keep_days: 1, clock: mtime, delete: true}\n",
      "retention_rules_invalid"),
     ("version: 1\nrules:\n  - {name: a, keep_days: 1, clock: mtime}\n  - {name: a, keep_days: 2, clock: mtime}\n",
@@ -253,3 +253,67 @@ def test_a_value_a_sample_missed_keeps_its_rule_until_a_full_read(env):
     run(env, job("full"))  # a complete read shows the emails are gone
     assert "mail-rows-30d" not in asset_retention(env, "crm", "contacts")
     engine.dispose()
+
+
+# --- doc_created: the date a file records (TODOS: doc_created retention clock) -----------------
+
+
+def _docx(path, created):
+    import docx
+
+    document = docx.Document()
+    document.add_paragraph("contact asha@example.com")
+    document.core_properties.created = created
+    document.save(path)
+
+
+DOC_RULES = """
+version: 1
+rules:
+  - name: docs-1y
+    keep_days: 365
+    clock: doc_created
+"""
+
+
+def test_a_files_own_creation_date_is_its_clock(env, monkeypatch):
+    from datetime import UTC, datetime
+
+    from pii_app.jobs import jobs
+
+    rules = env["tmp"] / "doc-rules.yaml"
+    rules.write_text(DOC_RULES)
+    _docx(env["root"] / "old.docx", datetime(2010, 1, 1, tzinfo=UTC))
+    _docx(env["root"] / "new.docx", datetime.now(UTC))
+    _docx(env["root"] / "future.docx", datetime(2999, 1, 1, tzinfo=UTC))  # untrusted: no clock
+    (env["root"] / "plain.txt").write_text("contact asha@example.com")
+    # A file read before this clock existed has no recorded date.
+    monkeypatch.setattr(jobs, "_records_created", lambda name: False)
+    j = fs_job(env, rules=str(rules))
+    run(env, j)
+    assert asset_retention(env, "share", "old.docx")["docs-1y"]["status"] == "clock_unavailable"
+
+    monkeypatch.undo()
+    env["now"][0] += DAY_MS
+    second = run(env, j)
+    assert second.summary["assets"] == {"skipped_unchanged": 4}  # read for the date only
+    status = {name: asset_retention(env, "share", name)["docs-1y"]["status"]
+              for name in ("old.docx", "new.docx", "future.docx", "plain.txt")}
+    assert status == {"old.docx": "exceeds", "new.docx": "within",
+                      "future.docx": "clock_unavailable", "plain.txt": "clock_unavailable"}
+
+    env["now"][0] += 400 * DAY_MS  # the recorded date is kept; the file is not read again
+    monkeypatch.setattr(jobs, "created_ms", lambda data, name: pytest.fail("read again"))
+    run(env, j)
+    assert asset_retention(env, "share", "new.docx")["docs-1y"]["status"] == "exceeds"
+
+
+def test_a_changed_file_records_its_date_when_scanned(env):
+    from datetime import UTC, datetime
+
+    rules = env["tmp"] / "doc-rules.yaml"
+    rules.write_text(DOC_RULES)
+    _docx(env["root"] / "a.docx", datetime(2010, 1, 1, tzinfo=UTC))
+    run(env, fs_job(env, rules=str(rules)))
+    retention = asset_retention(env, "share", "a.docx")["docs-1y"]
+    assert retention["status"] == "exceeds" and retention["age_days"] > 365

@@ -1,24 +1,39 @@
 > **In this repo (added 2026-11-17).** This is the engine plan as the owner wrote it, unchanged below
 > this note. It was written for a new, empty `pii-engine` repo. It is being adopted into this repo
 > piece by piece instead: each piece is a task in
-> [the gap plan](../plans/2026-11-11-requirements-gap-plan.md) (T21-T28), which records what was
+> [the gap plan](../plans/2026-11-11-requirements-gap-plan.md) (T21-T52), which records what was
 > built, where it departs from this text, and why. Code cites the gap task (`gap T24`); the gap task
 > quotes the requirement ID here (`plan R-DET-5`).
 >
-> | Here | Gap task | Status on 2026-11-17 |
+> | Here | Gap task | Status on 2026-11-19 |
 > |---|---|---|
 > | GLiNER2-PII as the model (§1) | T22 | Built |
+> | §3.1 layout: packages, config/, data/gold, data/benign, tests/unit and integration | T35 | Built, keeping the package name `pii_app` (departures in T35a) |
+> | R-ING-1: raw text as input | T51c | Built: `privacy-scan -` reads text from stdin (never an argument: it would land in shell history) |
+> | R-ING-2: `.md` files | T42 | Built: read as text |
+> | R-ING-5: maximum file size per job | T51d | Built: a folder job's `max_file_bytes`; a larger file is not read and is recorded as failed (file_size_limit) |
+> | R-DET-2: checksums | T41 | Built: Luhn, mod-97, SSN structure, ABA routing (with a label) |
 > | R-DET-4, R-DET-6: labels and thresholds from configuration | T23 | Built |
 > | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
-> | R-DET-7, R-DET-9, R-DET-11: local resolution | T25, T28d1 | Built; the verifier is trained with `privacy-scan train-verifier` |
-> | R-POL-2 to R-POL-4: more actions | T26 | Built: hash, pseudonymize, generalize (T26a, T26b), tokenize with a vault (T26c) |
-> | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run (T27a, T27b) |
-> | R-EVL-1: evaluation against gold data | T21 | Partly: a model comparison harness |
-> | R-EVL-2, R-TRN-1 to R-TRN-5: gates, data generation, training | T28 | Built (T28a-d) |
+> | R-DET-7, R-DET-9: local resolution | T25, T28d1, T46 | Built; the verifier is trained with `privacy-scan train-verifier`; column priors for scheduled SQL tables (T46) |
+> | R-DET-8: column classifier | T46 | Built for scheduled SQL tables: the rows the connector reads (`sample_rows`, default 1000, not 200), ratio 0.3, a fixed constant rather than configuration; not used by SQL copies |
+> | R-DET-10: external adjudicator | T49 | Built as the plan's plug-in interface with a mocked test: `resolve.Adjudicator` after the verifier, given a bounded window around the span; `PII_EXTERNAL_ADJUDICATOR` off by default, on only with `PII_EXTERNAL_ADJUDICATOR_ALLOWLIST` (exact match). No implementation ships, so turning it on is refused at startup |
+> | R-DET-11: `resolved_by` | T51a, T49 | Built: on every finding, from its validation code (threshold, context, verifier, adjudicator, policy; `rule` for rules evidence, not in the plan's list); `human` for a false-positive mark in the findings report |
+> | R-POL-1, R-POL-5: YAML policy and default action | T44 | Built for the command-line paths (SQL copies; folder redaction with T45); uploads keep their style page |
+> | R-POL-2 to R-POL-4: more actions | T26, T43 | Built: hash, pseudonymize, generalize, tokenize with a vault; `fpe` as an interface that refuses (T43) |
+> | R-POL-6: redact to a target directory | T45 | Built: `privacy-scan redact --source --target`, by the policy file; no `--in-place` (the source is never written) |
+> | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run |
+> | R-OUT-1, R-OUT-3: findings JSONL and summary | T48 | Built for scheduled sources: `privacy-scan report --format jsonl` (locator, label, detectors, score, validation, status, action, keyed HMAC-SHA256 of the value) and `--format summary`; upload scans keep their CSV report (PRD R8); `redact` and `transform` print counts |
+> | R-API-1: CLI commands | T45, T47 | Built: `privacy-scan redact` and `privacy-scan eval` (the plan's `pii scan` is `privacy-scan run --job` and the upload API) |
+> | R-EVL-1: evaluation against gold data | T21, T47 | Built: `privacy-scan eval`, span-level exact and partial P/R/F1 per label and source type, gold JSONL (§6.3) with this product's data type ids; data/gold/spans/gold.jsonl from the corpora. The gates stay value-level (evaluate.py) |
+> | R-EVL-2, R-EVL-3, R-TRN-1 to R-TRN-5: gates, benign rate, training | T28, T31 | Built (no Faker, T28a); the artifact records the label configuration with thresholds and its hash (T51b) |
+> | R-NFR-1: GPU when available | T51e | Built: `PII_DEVICE` auto (default: CUDA when torch sees a GPU, else CPU), cpu or cuda (fails without a GPU); not measured on a GPU |
+> | R-NFR-2: no network at inference | T40 | Built: tests with sockets blocked, rules and the model |
+> | R-NFR-4: mypy --strict and 85% coverage | T50, T50b | Built: `mypy` --strict over all of src/ (no exemptions) in CI and a test; coverage 90%, gated at 85% |
 >
-> Not adopted: the separate repo and its layout (§3.1), the Typer CLI and the `/v1/detect` and
-> `/v1/redact` routes (§7), and the `CLAUDE.md` written for that repo. This repo's own CLI, API,
-> working rules and architecture stay.
+> Not adopted: the separate repo, the Typer CLI and the `/v1/detect`, `/v1/redact` and
+> `/v1/labels` routes (R-API-2, §7), and the `CLAUDE.md` written for that repo. This repo's own
+> CLI, API, working rules and architecture stay.
 
 # SPEC: PII Detection & Redaction Engine (v1)
 

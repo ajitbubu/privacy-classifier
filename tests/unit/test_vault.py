@@ -62,13 +62,17 @@ def test_one_random_token_per_value_and_nothing_readable_in_the_database(vault, 
     assert vault.tokenize("PERSON", EMAIL, "scan:1") != token  # the data type is part of it
     raw = (tmp_path / "vault.db").read_bytes()
     assert b"asha" not in raw.lower() and b"rao" not in raw.lower()
-    # Another vault key: another lookup, so the same value gets a new token, and the
-    # first one cannot be read.
+    # Another vault key is refused for every use: it would mint a second token for the same
+    # value and read none of the rows (/review of PR #8; it used to do both).
     other = Vault(f"sqlite:///{tmp_path / 'vault.db'}", bytes(range(1, 33)), 30)
-    assert other.tokenize("EMAIL", EMAIL, "scan:3") != token
-    with pytest.raises(VaultError, match="token_unreadable"):
-        other.detokenize(token, "alex", "support case 12")
+    for use in (lambda: other.tokenize("EMAIL", EMAIL, "scan:3"),
+                lambda: other.detokenize(token, "alex", "support case 12"),
+                lambda: other.erase("EMAIL", EMAIL, "alex", "request 7")):
+        with pytest.raises(VaultError, match="vault_key_mismatch"):
+            use()
     other.close()
+    with vault.engine.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(vault_mod.tokens)).scalar() == 3
 
 
 # gap T26c
@@ -362,3 +366,144 @@ def test_the_commands_detokenize_sweep_and_erase(tmp_path, monkeypatch, capsys):
     code, out = run("detokenize", "--token", token, "--reason", "after")
     assert code == 2 and "token_not_found" in out.err
     vault.close()
+
+
+NEW_KEY = bytes(range(32, 64))
+
+
+# gap T52d: rotation keeps every token and value, under the new key only.
+def test_rotation_reencrypts_every_row_and_keeps_the_tokens(vault, tmp_path):
+    tokens_before = {vault.tokenize("EMAIL", f"user{n}@example.org", "test") for n in range(3)}
+    with vault.engine.connect() as conn:
+        before = {row.token: (row.ciphertext, row.lookup)
+                  for row in conn.execute(sa.select(vault_mod.tokens))}
+    rows, key_id = vault.rotate(NEW_KEY, "cli:alex", "yearly rotation")
+    assert rows == 3
+    rotated = Vault(f"sqlite:///{tmp_path / 'vault.db'}", NEW_KEY, 30, clock=vault.clock)
+    try:
+        assert rotated.key_id == key_id != vault.key_id
+        with rotated.engine.connect() as conn:
+            after = {row.token: (row.ciphertext, row.lookup, row.key_id)
+                     for row in conn.execute(sa.select(vault_mod.tokens))}
+        assert set(after) == tokens_before == set(before)
+        assert all(after[t][0] != before[t][0] and after[t][1] != before[t][1]
+                   and after[t][2] == key_id for t in after)
+        for n in range(3):  # the same value finds its old token through the new index
+            token = rotated.tokenize("EMAIL", f"user{n}@example.org", "test")
+            assert token in tokens_before
+            assert rotated.detokenize(token, "alex", "check") == f"user{n}@example.org"
+        # The old key reads nothing any more: refused before any row is read.
+        with pytest.raises(VaultError, match="vault_key_mismatch"):
+            vault.detokenize(next(iter(tokens_before)), "alex", "check")
+        with rotated.engine.connect() as conn:
+            audited = conn.execute(sa.select(vault_mod.audit.c.action, vault_mod.audit.c.result)
+                                   .where(vault_mod.audit.c.action == "rotate")).all()
+        assert [tuple(a) for a in audited] == [("rotate", "rotated:3")]
+    finally:
+        rotated.close()
+
+
+# gap T52d: refused, changing nothing.
+def test_rotation_refusals(vault, tmp_path):
+    token = vault.tokenize("EMAIL", EMAIL, "test")
+    with pytest.raises(VaultError, match="vault_key_unchanged"):
+        vault.rotate(VKEY, "cli:alex", "again")
+    with pytest.raises(VaultError, match="reason_required"):
+        vault.rotate(NEW_KEY, "cli:alex", " ")
+    wrong = Vault(f"sqlite:///{tmp_path / 'vault.db'}", bytes(32), 30)  # not this vault's key
+    try:
+        with pytest.raises(VaultError, match="vault_key_mismatch"):
+            wrong.rotate(NEW_KEY, "cli:alex", "mistake")
+    finally:
+        wrong.close()
+    assert vault.detokenize(token, "alex", "still readable") == EMAIL
+
+
+def test_the_rotate_command(tmp_path, monkeypatch, capsys):
+    from pii_app import cli
+
+    vkey, new = tmp_path / "vault.key", tmp_path / "new.key"
+    vkey.write_bytes(VKEY)
+    vkey.chmod(0o600)
+    new.write_text(NEW_KEY.hex())
+    url = f"sqlite:///{tmp_path / 'vault.db'}"
+    for name, value in {"PII_NER_PROVIDER": "none", "PII_VAULT_KEY_FILE": str(vkey),
+                        "PII_VAULT_URL": url, "PII_VAULT_RETENTION_DAYS": "30"}.items():
+        monkeypatch.setenv(name, value)
+    vault = Vault(url, VKEY, 30)
+    token = vault.tokenize("EMAIL", EMAIL, "test")
+    vault.close()
+
+    def run():
+        monkeypatch.setattr(sys, "argv", ["privacy-scan", "vault", "rotate-key",
+                                          "--new-key-file", str(new), "--reason", "yearly"])
+        with pytest.raises(SystemExit) as done:
+            cli.main()
+        return done.value.code, capsys.readouterr()
+
+    new.chmod(0o644)  # readable by others: refused before anything changes
+    code, out = run()
+    assert code == 2 and "vault_key_insecure" in out.err
+    new.chmod(0o600)
+    code, out = run()
+    assert code == 0 and json.loads(out.out)["rotated"] == 1
+    assert token not in out.out + out.err and EMAIL not in out.out + out.err
+    rotated = Vault(url, NEW_KEY, 30)
+    try:
+        assert rotated.detokenize(token, "alex", "check") == EMAIL
+    finally:
+        rotated.close()
+
+
+# gap T50b: typing build_vault surfaced a Settings with a URL but no key or retention.
+def test_a_vault_url_without_its_key_or_retention_is_refused(tmp_path):
+    from pii_app.settings import Settings
+    from pii_app.transform.vault import build_vault
+
+    url = f"sqlite:///{tmp_path / 'vault.db'}"
+    for settings in (Settings(vault_url=url, vault_retention_days=30),
+                     Settings(vault_url=url, vault_key_file=str(tmp_path / "k"))):
+        with pytest.raises(VaultError, match="vault_settings_incomplete"):
+            build_vault(settings)
+    assert build_vault(Settings()) is None
+
+
+# gap T52d (/review of PR #8): a process still on the old key after a rotation is refused,
+# whatever it does, so it never adds rows under that key; a rotation pages through rows; a
+# vault from before the active-key row takes its rows' key.
+def test_a_process_on_the_old_key_is_refused_after_a_rotation(vault, tmp_path, monkeypatch):
+    monkeypatch.setattr(vault_mod, "ROTATE_PAGE", 2)
+    url = f"sqlite:///{tmp_path / 'vault.db'}"
+    tokens_before = [vault.tokenize("EMAIL", f"user{n}@example.org", "test") for n in range(5)]
+    stale = Vault(url, VKEY, 30)  # e.g. the worker, still running
+    rotator = Vault(url, VKEY, 30)
+    assert rotator.rotate(NEW_KEY, "cli:alex", "yearly")[0] == 5
+    rotator.close()
+    with pytest.raises(VaultError, match="vault_key_mismatch"):
+        stale.tokenize("EMAIL", "new.person@example.org", "scan:9")
+    with pytest.raises(VaultError, match="vault_key_mismatch"):
+        stale.erase("EMAIL", "user1@example.org", "alex", "request 7")
+    stale.close()
+    rotated = Vault(url, NEW_KEY, 30)
+    try:
+        assert [rotated.detokenize(t, "alex", "check") for t in tokens_before] == [
+            f"user{n}@example.org" for n in range(5)]
+        with rotated.engine.connect() as conn:
+            assert {row.key_id for row in conn.execute(sa.select(vault_mod.tokens))} == {
+                rotated.key_id}
+    finally:
+        rotated.close()
+
+    old = tmp_path / "old.db"  # rows written before vault_meta existed
+    first = Vault(f"sqlite:///{old}", VKEY, 30)
+    token = first.tokenize("EMAIL", EMAIL, "test")
+    with first.engine.begin() as conn:
+        conn.execute(vault_mod.meta.delete())
+    first.close()
+    wrong = Vault(f"sqlite:///{old}", NEW_KEY, 30)
+    with pytest.raises(VaultError, match="vault_key_mismatch"):
+        wrong.tokenize("EMAIL", EMAIL, "test")
+    wrong.close()
+    again = Vault(f"sqlite:///{old}", VKEY, 30)
+    assert again.detokenize(token, "alex", "check") == EMAIL
+    again.close()

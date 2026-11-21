@@ -1,0 +1,1203 @@
+{
+ "by_label": {
+  "ACCOUNT": {
+   "bands": [
+    {
+     "findings": 14,
+     "from": 0.5,
+     "precision": 0.2143,
+     "to": 0.6
+    },
+    {
+     "findings": 7,
+     "from": 0.6,
+     "precision": 0.2857,
+     "to": 0.7
+    },
+    {
+     "findings": 1,
+     "from": 0.7,
+     "precision": 0.0,
+     "to": 0.8
+    },
+    {
+     "findings": 5,
+     "from": 0.8,
+     "precision": 0.8,
+     "to": 0.9
+    },
+    {
+     "findings": 33,
+     "from": 0.9,
+     "precision": 0.9394,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "bank_account",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    },
+    {
+     "label": "account_number",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    },
+    {
+     "label": "iban",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    },
+    {
+     "label": "account_id",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    },
+    {
+     "label": "sensitive_account_id",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 60,
+   "right": 40,
+   "suggested_threshold": 0.75
+  },
+  "ADDRESS": {
+   "bands": [
+    {
+     "findings": 34,
+     "from": 0.9,
+     "precision": 0.8824,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "address",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "street_address",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 34,
+   "right": 30,
+   "suggested_threshold": null
+  },
+  "AGE": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    },
+    {
+     "findings": 1,
+     "from": 0.7,
+     "precision": 0.0,
+     "to": 0.8
+    },
+    {
+     "findings": 1,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    },
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "age",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 8,
+   "right": 5,
+   "suggested_threshold": 0.85
+  },
+  "ALIAS": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "alias",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "CARD_EXPIRY": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 1,
+     "from": 0.7,
+     "precision": 0.0,
+     "to": 0.8
+    },
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "card_expiry",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 7,
+   "right": 5,
+   "suggested_threshold": 0.8
+  },
+  "CARD_SECURITY_CODE": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 4,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    },
+    {
+     "findings": 20,
+     "from": 0.9,
+     "precision": 0.25,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "card_cvv",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 25,
+   "right": 5,
+   "suggested_threshold": null
+  },
+  "CITIZENSHIP_IMMIGRATION_STATUS": {
+   "bands": [
+    {
+     "findings": 2,
+     "from": 0.7,
+     "precision": 1.0,
+     "to": 0.8
+    },
+    {
+     "findings": 3,
+     "from": 0.8,
+     "precision": 1.0,
+     "to": 0.9
+    }
+   ],
+   "configured": [
+    {
+     "label": "citizenship_or_immigration_status",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "CRIMINAL_RECORD": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.5,
+     "precision": 1.0,
+     "to": 0.6
+    },
+    {
+     "findings": 3,
+     "from": 0.6,
+     "precision": 1.0,
+     "to": 0.7
+    }
+   ],
+   "configured": [
+    {
+     "label": "criminal_record",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 4,
+   "right": 4,
+   "suggested_threshold": null
+  },
+  "DATE": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 2,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 12,
+     "from": 0.5,
+     "precision": 0.1667,
+     "to": 0.6
+    },
+    {
+     "findings": 14,
+     "from": 0.6,
+     "precision": 0.2143,
+     "to": 0.7
+    },
+    {
+     "findings": 11,
+     "from": 0.7,
+     "precision": 0.1818,
+     "to": 0.8
+    },
+    {
+     "findings": 27,
+     "from": 0.8,
+     "precision": 0.2593,
+     "to": 0.9
+    },
+    {
+     "findings": 44,
+     "from": 0.9,
+     "precision": 0.5909,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "date_of_birth",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "sensitive_date",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "document_date",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "expiration_date",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "transaction_date",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "date",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 111,
+   "right": 40,
+   "suggested_threshold": null
+  },
+  "DRIVERS_LICENSE": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.2,
+     "precision": 0.0,
+     "to": 0.3
+    },
+    {
+     "findings": 1,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 15,
+     "from": 0.9,
+     "precision": 0.3333,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "drivers_license_number",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 17,
+   "right": 5,
+   "suggested_threshold": null
+  },
+  "EMAIL": {
+   "bands": [
+    {
+     "findings": 50,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "email",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 50,
+   "right": 50,
+   "suggested_threshold": 0.25
+  },
+  "FIRST_NAME": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    },
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "first_name",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 6,
+   "right": 5,
+   "suggested_threshold": 0.55
+  },
+  "GENDER": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "gender",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "GENDER_IDENTITY": {
+   "bands": [
+    {
+     "findings": 2,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    }
+   ],
+   "configured": [
+    {
+     "label": "gender_identity",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 2,
+   "right": 0,
+   "suggested_threshold": null
+  },
+  "GOVERNMENT_ID": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.2,
+     "precision": 0.0,
+     "to": 0.3
+    },
+    {
+     "findings": 3,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 6,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 10,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    },
+    {
+     "findings": 10,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 12,
+     "from": 0.7,
+     "precision": 0.0,
+     "to": 0.8
+    },
+    {
+     "findings": 15,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    },
+    {
+     "findings": 8,
+     "from": 0.9,
+     "precision": 0.625,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "government_id",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "national_id_number",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 65,
+   "right": 5,
+   "suggested_threshold": null
+  },
+  "IP_ADDRESS": {
+   "bands": [
+    {
+     "findings": 25,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "ip_address",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 25,
+   "right": 25,
+   "suggested_threshold": 0.25
+  },
+  "LAST_NAME": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "last_name",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "LICENSE_NUMBER": {
+   "bands": [
+    {
+     "findings": 2,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 3,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 4,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    },
+    {
+     "findings": 6,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 5,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    }
+   ],
+   "configured": [
+    {
+     "label": "license_number",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 20,
+   "right": 0,
+   "suggested_threshold": null
+  },
+  "LOCATION": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 2,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 1,
+     "from": 0.7,
+     "precision": 0.0,
+     "to": 0.8
+    },
+    {
+     "findings": 5,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    },
+    {
+     "findings": 13,
+     "from": 0.9,
+     "precision": 0.3846,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "city",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "state_or_region",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "country",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 22,
+   "right": 5,
+   "suggested_threshold": null
+  },
+  "MEDICAL_CONDITION": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "medical_condition",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "MEDICATION": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "medication",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "NATIONAL_ORIGIN": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "nationality",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "PASSPORT": {
+   "bands": [
+    {
+     "findings": 6,
+     "from": 0.9,
+     "precision": 0.8333,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "passport_number",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 6,
+   "right": 5,
+   "suggested_threshold": 0.95
+  },
+  "PAYMENT_CARD": {
+   "bands": [
+    {
+     "findings": 2,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 6,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 3,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    },
+    {
+     "findings": 5,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 5,
+     "from": 0.7,
+     "precision": 0.0,
+     "to": 0.8
+    },
+    {
+     "findings": 6,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    },
+    {
+     "findings": 29,
+     "from": 0.9,
+     "precision": 0.8621,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "payment_card",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "card_number",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 56,
+   "right": 25,
+   "suggested_threshold": 0.95
+  },
+  "PERSON": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 40,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "person",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    },
+    {
+     "label": "full_name",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 41,
+   "right": 40,
+   "suggested_threshold": 0.25
+  },
+  "PHONE": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 50,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "phone_number",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 51,
+   "right": 50,
+   "suggested_threshold": 0.25
+  },
+  "POLITICAL_OPINION": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "political_affiliation",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "POSTAL_CODE": {
+   "bands": [
+    {
+     "findings": 2,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 4,
+     "from": 0.9,
+     "precision": 0.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "postal_code",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 6,
+   "right": 0,
+   "suggested_threshold": null
+  },
+  "RACIAL_ETHNIC_ORIGIN": {
+   "bands": [
+    {
+     "findings": 3,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    },
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "ethnicity",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 8,
+   "right": 5,
+   "suggested_threshold": 0.9
+  },
+  "RELIGIOUS_BELIEF": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "religion",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "ROUTING_NUMBER": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "routing_number",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "SECRET": {
+   "bands": [
+    {
+     "findings": 3,
+     "from": 0.2,
+     "precision": 0.0,
+     "to": 0.3
+    },
+    {
+     "findings": 3,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 1,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 10,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "password",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "secret",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "api_key",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "access_token",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "recovery_code",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 17,
+   "right": 10,
+   "suggested_threshold": 0.4
+  },
+  "SEX_LIFE_OR_ORIENTATION": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "sexual_orientation",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "TAX_ID": {
+   "bands": [
+    {
+     "findings": 2,
+     "from": 0.2,
+     "precision": 0.0,
+     "to": 0.3
+    },
+    {
+     "findings": 1,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 3,
+     "from": 0.4,
+     "precision": 0.0,
+     "to": 0.5
+    },
+    {
+     "findings": 2,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    },
+    {
+     "findings": 4,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 1,
+     "from": 0.7,
+     "precision": 0.0,
+     "to": 0.8
+    },
+    {
+     "findings": 5,
+     "from": 0.8,
+     "precision": 0.0,
+     "to": 0.9
+    },
+    {
+     "findings": 25,
+     "from": 0.9,
+     "precision": 0.2,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "tax_id",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "tax_number",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 43,
+   "right": 5,
+   "suggested_threshold": null
+  },
+  "TRADE_UNION_MEMBERSHIP": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "trade_union_membership",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "USERNAME": {
+   "bands": [
+    {
+     "findings": 2,
+     "from": 0.3,
+     "precision": 0.0,
+     "to": 0.4
+    },
+    {
+     "findings": 2,
+     "from": 0.5,
+     "precision": 0.0,
+     "to": 0.6
+    },
+    {
+     "findings": 16,
+     "from": 0.9,
+     "precision": 0.3125,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "username",
+     "review_threshold": 0.35,
+     "threshold": 0.55
+    }
+   ],
+   "findings": 20,
+   "right": 5,
+   "suggested_threshold": null
+  },
+  "VETERAN_STATUS": {
+   "bands": [
+    {
+     "findings": 5,
+     "from": 0.9,
+     "precision": 1.0,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "veteran_status",
+     "review_threshold": 0.5,
+     "threshold": 0.5
+    }
+   ],
+   "findings": 5,
+   "right": 5,
+   "suggested_threshold": 0.25
+  }
+ },
+ "documents": 115,
+ "measured": "2026-11-19",
+ "min_findings": 5,
+ "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
+ "target_precision": 0.9
+}

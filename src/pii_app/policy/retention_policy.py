@@ -11,6 +11,9 @@ A job names a rules file with `retention_rules_ref`:
       - name: leads-2y
         keep_days: 730
         clock: column:created_at    # a table's date column, on the rows read
+      - name: contracts-10y
+        keep_days: 3650
+        clock: doc_created          # the date a PDF, DOCX or XLSX file records as its creation
 
 Every run evaluates every rule against every asset with the run's date, including
 assets skipped as unchanged, so an asset crosses its limit without changing (gap O3).
@@ -22,20 +25,22 @@ A result is a candidate for review, never a deletion instruction:
   not_verified       a column clock on a partial read (a sampled table): no row
                      read is older, but the rows not read were not checked
   clock_unavailable  the asset has no such clock (a column the table lacks, a file
-                     clock on a table); reported, never treated as within
+                     clock on a table, a file that records no creation date, or one
+                     dated after the run); reported, never treated as within
 
 On a partial read, a rule's `entities` match the entities earlier reads found as
 well (jobs.py carries them in retention_entities), as the asset's tier does: a
 sample that misses a value does not show it is gone.
 
-`doc_created` (a document's own creation date) is refused: extraction does not
-read document properties yet. Column counts come from the rows read, so on a
-sampled table they are counts in the sample.
+`doc_created` is the creation date a file records (extract/properties.py): a PDF's
+/CreationDate, a DOCX or XLSX core property. Whoever wrote the file chose it, so it
+is untrusted: a date after the run's date is no clock. Column counts come from the
+rows read, so on a sampled table they are counts in the sample.
 """
 
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
@@ -63,9 +68,10 @@ class Rule(BaseModel):
     @field_validator("clock")
     @classmethod
     def _clock(cls, value: str) -> str:
-        if value == "mtime" or (value.startswith("column:") and len(value) > len("column:")):
+        if value in ("mtime", "doc_created") or (
+                value.startswith("column:") and len(value) > len("column:")):
             return value
-        raise ValueError("clock must be mtime or column:<name>")
+        raise ValueError("clock must be mtime, doc_created or column:<name>")
 
     @property
     def column(self) -> str | None:
@@ -101,7 +107,7 @@ def load_rules(path: str) -> list[Rule]:
         raise RetentionConfigError("retention_rules_invalid", fields) from None
 
 
-def _as_ms(value) -> int | None:
+def _as_ms(value: object) -> int | None:
     """A database value as epoch ms, or None when it is not a date."""
     if isinstance(value, datetime):
         moment = value if value.tzinfo else value.replace(tzinfo=UTC)
@@ -116,7 +122,8 @@ def _as_ms(value) -> int | None:
     return None
 
 
-def column_counts(rules: list[Rule], header: list[str], rows: list[tuple], now_ms: int) -> dict:
+def column_counts(rules: list[Rule], header: list[str], rows: list[tuple[Any, ...]],
+                  now_ms: int) -> dict[str, dict[str, int]]:
     """For each column-clock rule whose column the table has: how many of the
     rows read are older than keep_days, and how many held a readable date."""
     counts = {}
@@ -131,8 +138,8 @@ def column_counts(rules: list[Rule], header: list[str], rows: list[tuple], now_m
     return counts
 
 
-def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int,
-             complete: bool = True) -> list[dict]:
+def evaluate(rules: list[Rule], metadata: dict[str, Any], entities: set[str], now_ms: int,
+             complete: bool = True) -> list[dict[str, Any]]:
     """The rules that apply to one asset, each with its result. complete: every
     row or byte that could hold a value was read (diff.complete_read)."""
     results = []
@@ -141,8 +148,8 @@ def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int,
             continue
         result = {"rule": rule.name, "keep_days": rule.keep_days}
         if rule.column is None:
-            modified = metadata.get("modified_ms")
-            if modified is None:
+            modified = metadata.get("modified_ms" if rule.clock == "mtime" else "created_ms")
+            if modified is None or (rule.clock == "doc_created" and modified > now_ms):
                 results.append({**result, "status": "clock_unavailable"})
                 continue
             age_days = (now_ms - modified) // DAY_MS
@@ -158,5 +165,5 @@ def evaluate(rules: list[Rule], metadata: dict, entities: set[str], now_ms: int,
     return results
 
 
-def exceeded(results: list[dict]) -> list[str]:
+def exceeded(results: list[dict[str, Any]]) -> list[str]:
     return [item["rule"] for item in results if item["status"] == "exceeds"]

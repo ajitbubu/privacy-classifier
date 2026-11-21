@@ -18,6 +18,8 @@ from ..schema import ScanError
 
 ALGORITHM = "sha256"
 _HEX = re.compile(r"^[0-9a-f]{64}$")
+# gap T52c: the revision the directory was provisioned at (a Hugging Face commit, a tag).
+REVISION = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _CHUNK = 1024 * 1024
 
 
@@ -43,13 +45,27 @@ def digest_directory(directory: str | Path) -> dict[str, str]:
     return digests
 
 
-def write_manifest(directory: str | Path, out: str | Path) -> int:
-    """Write the manifest of a model directory; return the number of files."""
+def write_manifest(directory: str | Path, out: str | Path, revision: str | None = None) -> int:
+    """Write the manifest of a model directory; return the number of files. revision: what
+    the directory was provisioned at, recorded with the files (gap T52c)."""
+    if revision is not None and not REVISION.match(revision):
+        raise ScanError("model_revision_invalid")
     files = digest_directory(directory)
-    Path(out).write_text(
-        json.dumps({"algorithm": ALGORITHM, "files": files}, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8")
+    content = {"algorithm": ALGORITHM, "files": files,
+               **({"revision": revision} if revision else {})}
+    Path(out).write_text(json.dumps(content, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return len(files)
+
+
+def manifest_revision(path: str | Path) -> str | None:
+    """The revision a manifest records, or None (none recorded, or the file is unreadable:
+    verify() reports that when the model loads)."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    revision = data.get("revision") if isinstance(data, dict) else None
+    return revision if isinstance(revision, str) and REVISION.match(revision) else None
 
 
 def load_manifest(path: str | Path) -> dict[str, str]:

@@ -16,6 +16,7 @@ import posixpath
 import socket
 import stat as stat_mod
 from collections.abc import Iterator
+from typing import Any, cast
 
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
@@ -35,10 +36,10 @@ class SftpConnector:
         self.key_secret, self.password_secret = key_secret, password_secret
         self.selection = Selection(include, exclude)
         self.stats = {"skipped_unsupported": 0, "skipped_symlink": 0, "skipped_unreadable_dir": 0}
-        self._client = None
-        self._sftp = None
+        self._client: Any = None
+        self._sftp: Any = None
 
-    def sftp(self):
+    def sftp(self) -> Any:
         if self._sftp is not None:
             return self._sftp
         try:
@@ -110,7 +111,7 @@ class SftpConnector:
         except OSError:
             raise SourceError("sftp_connection_lost" if self._lost()
                               else "source_root_missing") from None
-        return root
+        return cast(str, root)
 
     def list_assets(self) -> Iterator[AssetRef]:
         import paramiko
@@ -168,7 +169,7 @@ class SftpConnector:
             if not sftp.normalize(path).startswith(root.rstrip("/") + "/"):
                 raise AssetReadError("path_outside_root")
             with sftp.open(path, "rb") as handle:
-                return handle.read(MAX_BYTES + 1)
+                return cast(bytes, handle.read(MAX_BYTES + 1))
         except (paramiko.SSHException, EOFError, socket.timeout):
             # The connection is gone: every later read would fail the same way,
             # so the run ends as failed instead of marking each file.

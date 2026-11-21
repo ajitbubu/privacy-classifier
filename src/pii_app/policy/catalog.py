@@ -8,6 +8,8 @@ point for what to look for, not a statement that a law applies.
 Masked examples are invented and already masked; they never come from a scan.
 """
 
+from typing import Any
+
 from ..detectors.dictionary import CUSTOM_ENTITY
 from .policy import ENTITY_TRAITS, FRAMEWORKS, POLICY_VERSION, RULES
 
@@ -134,7 +136,7 @@ def pack_entities(framework: str) -> list[str]:
     return [e for e in DATA_TYPES if ENTITY_TRAITS.get(e, set()) & traits]
 
 
-def selected_entities(config: dict) -> set[str] | None:
+def selected_entities(config: dict[str, Any]) -> set[str] | None:
     """Data types a scan looks for: its explicit selection, else its pack's
     types, else None (no pack: everything the detectors return)."""
     if config.get("data_types"):
@@ -163,7 +165,7 @@ CUSTOM_CATEGORY = ("custom", "Custom")
 CUSTOM_EXAMPLE = "********"  # a custom type has no example: values are never shown
 
 
-def build_catalog(custom_types: list[dict] | None = None) -> dict:
+def build_catalog(custom_types: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """custom_types: rows of the store's custom types. They are listed under
     their own category and belong to no pack: a person switches them on."""
     custom_types = custom_types or []

@@ -13,6 +13,7 @@ codes, never keys, URLs or credentials.
 
 import json
 from collections.abc import Iterator
+from typing import Any, cast
 
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
@@ -21,7 +22,7 @@ _DENIED = {"AccessDenied", "403", "InvalidAccessKeyId", "SignatureDoesNotMatch",
            "ExpiredToken", "InvalidToken"}
 
 
-def _code(exc) -> str:
+def _code(exc: Exception) -> str:
     return str(getattr(exc, "response", {}).get("Error", {}).get("Code", ""))
 
 
@@ -31,7 +32,7 @@ class S3Connector:
     def __init__(self, bucket: str, prefix: str = "", *, region: str | None = None,
                  endpoint_url: str | None = None, credentials_secret: str | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
-                 client=None):
+                 client: Any = None):
         # A prefix names a folder: "exports" and "exports/" both mean "exports/",
         # so locators stay "a.csv" (as before) and "exportsX.txt" is not in it.
         self.bucket = bucket
@@ -42,7 +43,7 @@ class S3Connector:
         self.stats = {"skipped_unsupported": 0}
         self._client = client
 
-    def client(self):
+    def client(self) -> Any:
         if self._client is not None:
             return self._client
         try:
@@ -109,7 +110,7 @@ class S3Connector:
         try:
             response = client.get_object(
                 Bucket=self.bucket, Key=self.prefix + ref.locator, Range=f"bytes=0-{MAX_BYTES}")
-            return response["Body"].read(MAX_BYTES + 1)
+            return cast(bytes, response["Body"].read(MAX_BYTES + 1))
         except ClientError as exc:
             code = _code(exc)
             if code in ("NoSuchKey", "404"):

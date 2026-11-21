@@ -12,6 +12,7 @@ pause/stop flag), and kills the child on every way out.
 
 import time
 from collections.abc import Callable
+from typing import Any
 
 
 def set_memory_limit(memory_mb: int) -> None:
@@ -26,9 +27,10 @@ def set_memory_limit(memory_mb: int) -> None:
         pass
 
 
-def run_isolated(context, target: Callable, args: tuple, timeout_s: float, poll_s: float,
+def run_isolated(context: Any, target: Callable[..., None], args: tuple[Any, ...],
+                 timeout_s: float, poll_s: float,
                  on_tick: Callable[[], str | None] | None = None,
-                 on_message: Callable[[object], None] | None = None) -> tuple[str, object]:
+                 on_message: Callable[[Any], None] | None = None) -> tuple[str, Any]:
     """Returns ("ok", payload), ("failed", code), ("failed", "crashed"),
     ("failed", "time_limit"), or ("interrupted", action) when on_tick returns one."""
     parent, child = context.Pipe(duplex=False)

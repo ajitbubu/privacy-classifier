@@ -10,7 +10,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.3.0",
+        "detector": "rules/0.4.0",
         "end": 34,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -96,6 +96,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -109,7 +110,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.3.0",
+        "detector": "rules/0.4.0",
         "end": 54,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -195,6 +196,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -207,7 +209,7 @@
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
     "policy_version": "starter-multi-jurisdiction/0.2.0",
-    "schema_version": "1.0",
+    "schema_version": "1.1",
     "segment_count": 2,
     "status": "needs_review",
     "warnings": [
@@ -229,7 +231,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.3.0",
+        "detector": "rules/0.4.0",
         "end": 22,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -315,6 +317,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -328,7 +331,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.3.0",
+        "detector": "rules/0.4.0",
         "end": 59,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -414,6 +417,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -427,7 +431,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.3.0",
+        "detector": "rules/0.4.0",
         "end": 39,
         "entity": "US_SSN",
         "internal_label": "RESTRICTED",
@@ -521,6 +525,7 @@
             "status": "candidate_requires_context"
           }
         ],
+        "resolved_by": "rule",
         "review_status": "pending",
         "score": null,
         "score_kind": "not_scored",
@@ -533,7 +538,7 @@
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
     "policy_version": "starter-multi-jurisdiction/0.2.0",
-    "schema_version": "1.0",
+    "schema_version": "1.1",
     "segment_count": 1,
     "status": "needs_review",
     "warnings": [

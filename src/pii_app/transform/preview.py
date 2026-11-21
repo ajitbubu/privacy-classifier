@@ -26,7 +26,9 @@ import logging
 import multiprocessing
 import threading
 from collections import OrderedDict
+from collections.abc import Iterator
 from contextlib import ExitStack
+from typing import Any
 
 from ..extract.core import (
     MAX_BYTES,
@@ -40,7 +42,7 @@ from ..extract.isolation import run_isolated, set_memory_limit
 from ..policy.catalog import DATA_TYPES
 from ..schema import ScanError
 from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
-from ..store.store import NEEDS_REVIEW, Store
+from ..store.store import NEEDS_REVIEW, Store, StoreError
 from .redact import (
     PARTIAL_MIN,
     STYLES,
@@ -94,7 +96,7 @@ def preview_mask(value: str, entity: str) -> str:
 def source_texts(data: bytes, extension: str) -> dict[str, str] | None:
     """Locus -> text, matching the scan's segments, for formats with a source
     map. None for formats without one."""
-    if extension == ".txt":
+    if extension in (".txt", ".md"):  # gap T42
         return {"text": _decode_text(data)}
     if extension == ".log":
         return {"log": _decode_text(data)}
@@ -178,14 +180,14 @@ class _Mapped:
 LARGE_PREVIEW_BYTES = MAX_BYTES
 INDEX_EVERY_CHARS = 1_000_000
 INDEX_EVERY_ROWS = 2_000
-LARGE_PREVIEW_TYPES = {".txt": "text", ".log": "log", ".csv": "csv"}
+LARGE_PREVIEW_TYPES = {".txt": "text", ".md": "text", ".log": "log", ".csv": "csv"}
 _CACHE_SIZE = PAGE_SIZE  # a page's files at most, so a page never evicts itself
-_cache: OrderedDict[tuple, object] = OrderedDict()  # (storage key, kind) -> child result
+_cache: OrderedDict[tuple[str, str | None], Any] = OrderedDict()  # (storage key, kind) -> child result
 _cache_lock = threading.Lock()
 _BOM = "\ufeff".encode()
 
 
-def _bom_length(reader) -> int:
+def _bom_length(reader: Any) -> int:
     head = b""
     while len(head) < 3 and (piece := reader.read(3 - len(head))):
         head += piece
@@ -193,7 +195,7 @@ def _bom_length(reader) -> int:
     return len(_BOM) if head == _BOM else 0
 
 
-def text_index(reader) -> dict:
+def text_index(reader: Any) -> dict[str, Any]:
     """Checkpoints (character offset, byte offset), one per INDEX_EVERY_CHARS."""
     bom = _bom_length(reader)
     points, chars, size = [(0, bom)], 0, bom
@@ -205,7 +207,7 @@ def text_index(reader) -> dict:
     return {"kind": "text", "points": points, "chars": chars}
 
 
-def csv_index(reader) -> dict:
+def csv_index(reader: Any) -> dict[str, Any]:
     """Checkpoints (row number, byte offset of the row), one per INDEX_EVERY_ROWS,
     with the dialect sniffed as extraction does and the header row."""
     bom = _bom_length(reader)
@@ -218,7 +220,7 @@ def csv_index(reader) -> dict:
     dialect = csv_dialect(head)
     consumed = bom
 
-    def lines():
+    def lines() -> Iterator[str]:
         nonlocal consumed
         for line in _text_lines(itertools.chain([head], blocks)):
             consumed += len(line.encode("utf-8"))
@@ -239,7 +241,7 @@ def csv_index(reader) -> dict:
             "header_number": header_number, "header_row": header_row}
 
 
-def text_value(reader, index: dict, start: int, end: int) -> str | None:
+def text_value(reader: Any, index: dict[str, Any], start: int, end: int) -> str | None:
     if end > index["chars"]:
         return None
     char, offset = index["points"][bisect.bisect_right(index["points"], (start, float("inf"))) - 1]
@@ -252,7 +254,7 @@ def text_value(reader, index: dict, start: int, end: int) -> str | None:
     return held[start - char:end - char] if len(held) >= end - char else None
 
 
-def csv_row_text(reader, index: dict, number: int) -> str | None:
+def csv_row_text(reader: Any, index: dict[str, Any], number: int) -> str | None:
     """The scan's segment text for row `number` (None for rows without one)."""
     header_number = index["header_number"]
     if header_number is None or number < header_number:
@@ -270,7 +272,7 @@ def csv_row_text(reader, index: dict, number: int) -> str | None:
     return None
 
 
-def _preview_child(conn, source: ObjectAccess, extension: str, kind: str | None,
+def _preview_child(conn: Any, source: ObjectAccess, extension: str, kind: str | None,
                    memory_mb: int) -> None:
     """Child process: the untrusted part of a preview, with access to this one
     object only (not the storage master key). kind None: the source map
@@ -299,8 +301,8 @@ class PreviewLimits:
         self.timeout_s, self.memory_mb = timeout_s, memory_mb
 
 
-def _parsed(storage: EncryptedStorage, file: dict, kind: str | None,
-            limits: PreviewLimits) -> tuple[bool, object]:
+def _parsed(storage: EncryptedStorage, file: dict[str, Any], kind: str | None,
+            limits: PreviewLimits) -> tuple[bool, Any]:
     """(ok, result) of the child for this file, cached by storage key. ok is False
     when the child failed, died or ran out of time; a result of None means the
     format has no source map."""
@@ -329,7 +331,7 @@ def _parsed(storage: EncryptedStorage, file: dict, kind: str | None,
 class _Large:
     """Values from a large TXT/LOG/CSV file through its index (built in a child)."""
 
-    def __init__(self, storage: EncryptedStorage, file: dict, stack: ExitStack, index: dict):
+    def __init__(self, storage: EncryptedStorage, file: dict[str, Any], stack: ExitStack, index: dict[str, Any]):
         self.kind = LARGE_PREVIEW_TYPES[file["extension"]]
         self.reader = stack.enter_context(storage.open_reader(file["storage_key"]))
         self.index = index
@@ -348,7 +350,7 @@ class _Large:
         return text_value(self.reader, self.index, start, end)
 
 
-def span_values(storage: EncryptedStorage, file: dict, spans: list,
+def span_values(storage: EncryptedStorage, file: dict[str, Any], spans: list[Any],
                 limits: PreviewLimits) -> list[str | None]:
     """gap T26c: the source text at each span (canonical locus and offsets), read through
     the same isolated child as Preview, so the parent never parses the file itself. None
@@ -368,8 +370,8 @@ def span_values(storage: EncryptedStorage, file: dict, spans: list,
             return [None] * len(spans)
 
 
-def _sources(storage: EncryptedStorage, scan: dict, files: dict, rows: list,
-             stack: ExitStack, limits: PreviewLimits) -> dict:
+def _sources(storage: EncryptedStorage, scan: dict[str, Any], files: dict[str, Any], rows: list[Any],
+             stack: ExitStack, limits: PreviewLimits) -> dict[str, Any]:
     """File id -> a value source, or the reason values can't be shown."""
     sources: dict[str, object] = {}
     for file_id in dict.fromkeys(r["scan_file_id"] for r in rows):
@@ -396,8 +398,8 @@ def _sources(storage: EncryptedStorage, scan: dict, files: dict, rows: list,
     return sources
 
 
-def _rows(rows: list, sources: dict, files: dict, partly: set, style: str,
-          options: StyleOptions, key: bytes = b"") -> list[dict]:
+def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partly: set[str], style: str,
+          options: StyleOptions, key: bytes = b"") -> list[dict[str, Any]]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
@@ -432,11 +434,13 @@ def _rows(rows: list, sources: dict, files: dict, partly: set, style: str,
 
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
                   style: str, limits: PreviewLimits | None = None,
-                  pseudonym_key: bytes | None = None) -> dict:
+                  pseudonym_key: bytes | None = None) -> dict[str, Any]:
     if style not in STYLES:
         raise ValueError("unknown_style")
     hashes, resolved = store.preview_state(scan_id, style)
     scan = store.get_scan(scan_id)
+    if scan is None:  # callers look the scan up first
+        raise StoreError("scan_not_found")
     files = {f["id"]: f for f in store.list_scan_files(scan_id)}
     partly = partly_redacted(resolved)  # per file and locus inside, in O(n log n)
 
@@ -447,7 +451,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
                          style_options(scan["config"].get("style_options")),
                          pseudonym_key or b"")
 
-    types: dict[str, dict] = {}
+    types: dict[str, dict[str, Any]] = {}
     for r in resolved:
         entry = types.setdefault(r["entity"], {
             "entity": r["entity"], "type_name": DATA_TYPES.get(r["entity"], ("", r["entity"]))[1],

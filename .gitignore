@@ -44,3 +44,8 @@ web/e2e/screenshots/
 web/test-results/
 web/playwright-report/
 web/tsconfig.tsbuildinfo
+
+# gap T50: mypy cache and coverage data
+.mypy_cache/
+.coverage
+.coverage.*

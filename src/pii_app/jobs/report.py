@@ -12,9 +12,11 @@ API takes.
 import csv
 import html
 from collections import Counter
+from collections.abc import Iterator
 from datetime import UTC, datetime
-from typing import TextIO
+from typing import Any, TextIO
 
+from ..schema import resolved_by
 from ..store.store import CHANGES_STATUSES, Store
 from .diff import finding_status
 from .jobs import TIER_ORDER
@@ -26,7 +28,7 @@ COLUMNS = [
 ]
 
 
-def _over(asset) -> str:
+def _over(asset: Any) -> str:
     """Retention rules the asset exceeds (retention_policy.py), "+"-joined."""
     from ..policy.retention_policy import exceeded
 
@@ -35,7 +37,7 @@ def _over(asset) -> str:
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 
 
-def _cell(value) -> str:
+def _cell(value: object) -> str:
     """Neutralize spreadsheet formula injection from attacker-chosen names."""
     text = "" if value is None else str(value)
     return "'" + text if text.startswith(_FORMULA_PREFIXES) else text
@@ -46,7 +48,7 @@ def write_csv(store: Store, source_id: str, out: TextIO) -> int:
     writer = csv.writer(out)
     writer.writerow(COLUMNS)
     rows = 0
-    by_asset: dict[str, list] = {}
+    by_asset: dict[str, list[Any]] = {}
     for item in store.findings_for_source(source_id):
         by_asset.setdefault(item.asset_id, []).append(item)
 
@@ -72,6 +74,73 @@ def write_csv(store: Store, source_id: str, out: TextIO) -> int:
     return rows
 
 
+# --- findings JSONL and summary (gap T48; engine plan R-OUT-1, R-OUT-3) -------------------
+
+
+def _action(item: Any) -> str:
+    """What was done about a finding. A scheduled scan reports and never changes a source:
+    "reported", or "suppressed" when a reviewer marked it a false positive. Transformed copies
+    and folder redaction print their own counts (sql_copy.py, folder.py)."""
+    return "suppressed" if item.suppressed_by else "reported"
+
+
+def finding_records(store: Store, source: str, source_id: str) -> Iterator[dict[str, Any]]:
+    """One dict per finding of a source: the masked locator, data type, detectors, score
+    (uncalibrated, null when none was kept), validation, status, action and the value's keyed
+    hash (HMAC-SHA256 under the key ring's key_id, the store's fingerprint). Never a value."""
+    assets = {asset.id: asset for asset in store.assets_for_source(source_id)}
+    unlisted = store.unlisted_asset_ids(source_id)
+    for item in store.findings_for_source(source_id):
+        asset = assets[item.asset_id]
+        yield {
+            "source": source, "locator": asset.locator, "coverage": asset.coverage,
+            "structural_path": item.structural_path, "label": item.entity,
+            "internal_label": item.internal_label, "detectors": list(item.detectors),
+            "score": item.score, "validation": item.validation,
+            # gap T51a: a reviewer's false-positive mark is a person's decision
+            "resolved_by": "human" if item.suppressed_by else resolved_by(item.validation),
+            "status": finding_status(item, asset, unlisted), "action": _action(item),
+            "value_hash": {"algorithm": "hmac-sha256", "key_id": item.key_id,
+                           "digest": item.value_digest,
+                           "normalization_version": item.normalization_version},
+            "finding_id": item.id, "first_seen_run_id": item.first_seen_run_id,
+            "last_seen_run_id": item.last_seen_run_id,
+        }
+
+
+def write_jsonl(store: Store, source: str, source_id: str, out: TextIO) -> int:
+    """The findings report, one JSON object per line. Returns the number of lines."""
+    import json
+
+    count = 0
+    for record in finding_records(store, source, source_id):
+        out.write(json.dumps(record, sort_keys=True) + "\n")
+        count += 1
+    return count
+
+
+def summary(store: Store, source: str, source_id: str) -> dict[str, Any]:
+    """Counts by label, source, detector, action and status, with the assets' coverage.
+    Zero findings is never "no personal data": coverage says what was read."""
+    labels: Counter[str] = Counter()
+    detectors: Counter[str] = Counter()
+    actions: Counter[str] = Counter()
+    statuses: Counter[str] = Counter()
+    total = 0
+    for record in finding_records(store, source, source_id):
+        total += 1
+        labels[record["label"]] += 1
+        detectors.update(record["detectors"])
+        actions[record["action"]] += 1
+        statuses[record["status"]] += 1
+    assets = store.assets_for_source(source_id)
+    return {"findings": total, "by_source": {source: total}, "by_label": dict(sorted(labels.items())),
+            "by_detector": dict(sorted(detectors.items())), "by_action": dict(sorted(actions.items())),
+            "by_status": dict(sorted(statuses.items())), "assets": len(assets),
+            "assets_by_coverage": dict(sorted(Counter(
+                asset.coverage.split(":")[0] for asset in assets).items()))}
+
+
 SCAN_COLUMNS = [
     "section", "name", "coverage", "coverage_reason", "detected", "redacted",
     "not_redacted", "awaiting", "redaction", "redaction_reason",
@@ -79,7 +148,7 @@ SCAN_COLUMNS = [
 
 
 # PRD R8
-def write_scan_report(results: dict, out: TextIO) -> int:
+def write_scan_report(results: dict[str, Any], out: TextIO) -> int:
     """"Download Report" for an upload scan: the Scan Results numbers as CSV,
     from results.results() (live, or the saved copy once the files are
     deleted). One "total" row, one "data_type" row per type, one "file" row per
@@ -87,7 +156,7 @@ def write_scan_report(results: dict, out: TextIO) -> int:
     writer = csv.writer(out)
     writer.writerow(SCAN_COLUMNS)
 
-    def counts(item: dict) -> list:
+    def counts(item: dict[str, Any]) -> list[int]:
         return [item["detected"], item["redacted"], item["not_redacted"], item["awaiting"]]
 
     rows = [["total", "", "", "", *counts(results["totals"]), "", ""]]
@@ -121,7 +190,7 @@ dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px}dt{color:#555
 """
 
 
-def _e(value) -> str:
+def _e(value: object) -> str:
     return html.escape("" if value is None else str(value), quote=True)
 
 
@@ -131,7 +200,7 @@ def _when(ms: int | None) -> str:
     return datetime.fromtimestamp(ms / 1000, UTC).strftime("%Y-%m-%d %H:%M UTC")
 
 
-def _table(headers: list[str], rows: list[list]) -> str:
+def _table(headers: list[str], rows: list[list[Any]]) -> str:
     head = "".join(f"<th scope=\"col\">{_e(name)}</th>" for name in headers)
     body = "".join("<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in row) + "</tr>"
                    for row in rows)
@@ -148,7 +217,7 @@ def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
     unlisted = store.unlisted_asset_ids(source_id)
     latest = store.latest_run(source_id)
     listed = store.latest_run(source_id, ("completed", "partial"))
-    by_asset: dict[str, list] = {}
+    by_asset: dict[str, list[Any]] = {}
     for item in findings:
         by_asset.setdefault(item.asset_id, []).append(item)
 
@@ -187,7 +256,8 @@ def write_html(store: Store, source_id: str, source: str, out: TextIO) -> int:
         ("Suppressed by a reviewer", sum(1 for item in findings if item.suppressed_by)),
     ]
 
-    per_entity, per_entity_assets = Counter(), {}
+    per_entity: Counter[str] = Counter()
+    per_entity_assets: dict[str, set[Any]] = {}
     for item in findings:
         per_entity[item.entity] += 1
         per_entity_assets.setdefault(item.entity, set()).add(item.asset_id)

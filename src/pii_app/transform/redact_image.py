@@ -32,6 +32,7 @@ import io
 import re
 import warnings
 from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any, cast
 
 from PIL import Image, ImageDraw
 
@@ -39,6 +40,11 @@ from ..extract.core import _DEVANAGARI_DIGITS, extract
 from ..schema import ScanError
 from ..settings import load_settings
 from ..store.storage import segment_digest
+
+if TYPE_CHECKING:
+    from .redact import Redacted, Span
+
+Rect = tuple[Any, ...]  # a box: PIL or PDFium coordinates
 
 IMAGE_FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".tif": "TIFF", ".tiff": "TIFF"}
 IMAGE_REMOVALS = ["image metadata (EXIF, comments and embedded profiles)"]
@@ -63,7 +69,7 @@ def _words(image: Image.Image, lang: str) -> list[tuple[str, tuple[int, int, int
     ]
 
 
-def _padded(box, size) -> tuple[int, int, int, int]:
+def _padded(box: tuple[int, int, int, int], size: tuple[int, int]) -> tuple[int, int, int, int]:
     left, top, right, bottom = box
     return (max(0, left - PAD), max(0, top - PAD), min(size[0], right + PAD),
             min(size[1], bottom + PAD))
@@ -71,10 +77,12 @@ def _padded(box, size) -> tuple[int, int, int, int]:
 
 def _is_black(region: Image.Image, lossy: bool) -> bool:
     limit = JPEG_BLACK if lossy else 0
-    return all(high <= limit for _low, high in region.convert("RGB").getextrema())
+    extrema = cast(tuple[tuple[int, int], ...], region.convert("RGB").getextrema())
+    return all(high <= limit for _low, high in extrema)
 
 
-def check_source(expected: tuple | None, texts: dict[str, str], loci) -> None:
+def check_source(expected: tuple[bytes, dict[str, str]] | None, texts: dict[str, str],
+                 loci: Iterable[str]) -> None:
     """The text read again for each locus a span is in is the text the scan read.
 
     `expected` is (check key, {locus: digest}) recorded at scan time
@@ -94,7 +102,8 @@ def check_source(expected: tuple | None, texts: dict[str, str], loci) -> None:
             raise RedactionError("source_map_mismatch")
 
 
-def redact_image(data: bytes, spans: Iterable, extension: str, expected: tuple | None = None):
+def redact_image(data: bytes, spans: "Iterable[Span]", extension: str, expected: tuple[bytes, dict[str, str]] | None = None
+                ) -> "Redacted":
     from .redact import Redacted, RedactionError, _check
 
     ordered = _check(list(spans))
@@ -108,7 +117,7 @@ def redact_image(data: bytes, spans: Iterable, extension: str, expected: tuple |
         raise RedactionError(exc.code) from None
     texts = {segment.anchor.path: segment.text for segment in document.segments}
 
-    by_frame: dict[int, list] = {}
+    by_frame: dict[int, "list[Span]"] = {}
     for span in ordered:
         match = _LOCUS.match(span.locus)
         if match is None or span.locus not in texts:
@@ -139,7 +148,7 @@ def redact_image(data: bytes, spans: Iterable, extension: str, expected: tuple |
         raise RedactionError("image_unreadable") from None
 
     buffer = io.BytesIO()
-    options = {"quality": 95} if IMAGE_FORMATS[extension] == "JPEG" else {}
+    options: dict[str, Any] = {"quality": 95} if IMAGE_FORMATS[extension] == "JPEG" else {}
     if len(frames) > 1:
         options.update(save_all=True, append_images=frames[1:])
     frames[0].save(buffer, format=IMAGE_FORMATS[extension], **options)
@@ -149,7 +158,7 @@ def redact_image(data: bytes, spans: Iterable, extension: str, expected: tuple |
     return Redacted(data=output, masked=len(ordered), removals=list(IMAGE_REMOVALS))
 
 
-def _cover(frame: Image.Image, text: str, spans: list, lang: str) -> list[tuple]:
+def _cover(frame: Image.Image, text: str, spans: "list[Span]", lang: str) -> list[Rect]:
     """Black out the words each span touches. Returns (box drawn, word covered)."""
     from .redact import RedactionError
 
@@ -182,7 +191,7 @@ def _legible(read: str, covered: str) -> bool:
     return read in covered or covered in read
 
 
-def _verify(output: bytes, boxes: dict[int, list[tuple]], lang: str, lossy: bool) -> None:
+def _verify(output: bytes, boxes: dict[int, list[Rect]], lang: str, lossy: bool) -> None:
     """On the bytes that will be stored: every box is black, and reading the
     image again does not find a covered word where it was."""
     from .redact import RedactionError
