@@ -70,15 +70,16 @@ export function RedactionStyle() {
     }
   }
 
-  return <StyleForm catalog={catalog.data} setup={setup} starting={starting} problem={problem}
+  return <StyleForm catalog={catalog.data} setup={setup} starting={starting} problem={problem} scanId={id}
                     styles={availableStyles(limits.data)}
                     onChange={setSetup} onBack={() => navigate(`/scans/${id}/configure`)}
                     onStart={() => void start(catalog.data!, setup)} />;
 }
 
 export function StyleForm({ catalog, setup, starting, problem, onChange, onBack, onStart,
-                           styles = availableStyles(null) }: {
+                           styles = availableStyles(null), scanId }: {
   catalog: Catalog; setup: Setup; starting: boolean; problem: string | null; styles?: Style[];
+  scanId?: string;
   onChange: (next: Setup) => void; onBack: () => void; onStart: () => void;
 }) {
   const examples = exampleTypes(catalog.data_types, setup.selected);
@@ -124,7 +125,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
         {startButton}
       </header>
 
-      <Steps current={3} />
+      <Steps current={3} scanId={scanId} />
 
       <section aria-labelledby="style-title" className="card section-pad">
         <div className="section-head">

@@ -113,7 +113,11 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 
 ### Phase 1 — the current screens, redrawn
 
-- [ ] **W6** Shared shell: "Step N of 4" stepper with links on finished steps, sidebar.
+- [x] **W6** Shared shell: "Step N of 4" stepper with links on finished steps, sidebar. Done
+  2026-11-21: the stepper is a card (32px dots: primary current, accent done, muted to come;
+  finished steps link to their page); every page header is a card with a 24px title, on the
+  canvas's muted background with 16px gaps. The rail already is the design system's Sidebar; its
+  sections are enabled as their pages land (W21-W28).
 - [ ] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
   meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
   (U4, U9)

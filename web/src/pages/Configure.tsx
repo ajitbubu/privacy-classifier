@@ -71,7 +71,7 @@ export function Configure() {
     return `${copy.title} ${copy.fix}`.trim();
   };
   const current = setup;
-  return <ConfigureForm catalog={catalog.data} setup={setup} files={scan.data.files_total}
+  return <ConfigureForm catalog={catalog.data} setup={setup} files={scan.data.files_total} scanId={id}
                         policies={policies.data?.policies ?? []}
                         onSavePolicy={async (name) => {
                           try {
@@ -113,8 +113,8 @@ export function Configure() {
 
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
                                 policies = [], onSavePolicy, onDeletePolicy,
-                                customTypes = [], onAddCustomType, onDeleteCustomType }: {
-  catalog: Catalog; setup: Setup; files: number; undo: Setup | null;
+                                customTypes = [], onAddCustomType, onDeleteCustomType, scanId }: {
+  catalog: Catalog; setup: Setup; files: number; undo: Setup | null; scanId?: string;
   onChange: (next: Setup, undoTo?: Setup) => void; onBack: () => void; onContinue: () => void;
   policies?: Policy[];
   /** Both return a problem to show, or null when done. */
@@ -219,7 +219,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         </Button>
       </header>
 
-      <Steps current={2} />
+      <Steps current={2} scanId={scanId} />
 
       <section aria-labelledby="start-title" className="card section-pad">
         <div className="section-head">
