@@ -51,6 +51,7 @@ from ..jobs.report import write_scan_report
 from ..pipeline import Pipeline
 from ..policy.catalog import DATA_TYPES, build_catalog, is_data_type
 from ..providers import (
+    build_adjudicator,
     build_extra_detectors,
     build_model_detector,
     build_ocr_engine,
@@ -236,6 +237,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
         verifier=build_verifier(settings),  # gap T28d
+        adjudicator=build_adjudicator(settings),  # gap T49
         ocr_engine=build_ocr_engine(settings),
     )
     app.state.settings = settings

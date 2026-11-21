@@ -3,7 +3,14 @@ its validation code; None while it still needs review."""
 
 import pytest
 
-from pii_app.resolution.resolve import BY_COLUMN, BY_CONTEXT, BY_POLICY, BY_VERIFIER, REVIEW
+from pii_app.resolution.resolve import (
+    BY_ADJUDICATOR,
+    BY_COLUMN,
+    BY_CONTEXT,
+    BY_POLICY,
+    BY_VERIFIER,
+    REVIEW,
+)
 from pii_app.schema import Detection, resolved_by
 
 
@@ -11,6 +18,7 @@ from pii_app.schema import Detection, resolved_by
     ("model_candidate", "threshold"),
     (BY_CONTEXT, "context"), (BY_COLUMN, "context"),
     (BY_VERIFIER, "verifier"), (BY_POLICY, "policy"),
+    (BY_ADJUDICATOR, "adjudicator"),  # gap T49
     (REVIEW, None),
     ("keyword_only_requires_linkage_review", None),
     ("validation_failed_review_possible_placeholder_or_ocr", None),

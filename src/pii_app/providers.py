@@ -14,6 +14,7 @@ from .schema import ScanError
 from .settings import Settings
 
 if TYPE_CHECKING:
+    from .resolution.resolve import Adjudicator
     from .resolution.verifier import LocalVerifier
 
 
@@ -87,6 +88,25 @@ def build_verifier(settings: Settings) -> "LocalVerifier | None":
     _verify_part(settings, settings.verifier_path, settings.verifier_manifest,
                  "verifier_manifest_missing")  # gap T52c
     return LocalVerifier(settings.verifier_path, device=resolve_device(settings.device))
+
+
+def allow_adjudicator(adjudicator: "Adjudicator", settings: Settings) -> "Adjudicator":
+    """gap T49 (engine plan R-DET-10): an adjudicator is wired only when the setting is on
+    and its endpoint is in the allowlist, matched exactly. Checked once, before any scan."""
+    if not settings.external_adjudicator:
+        raise ScanError("external_adjudicator_off")
+    if adjudicator.endpoint not in settings.external_adjudicator_allowlist:
+        raise ScanError("adjudicator_endpoint_not_allowlisted")
+    return adjudicator
+
+
+def build_adjudicator(settings: Settings) -> "Adjudicator | None":
+    """gap T49: the external adjudicator is a plug-in interface only (the engine plan's
+    acceptance: no implementation, never on by default). Off: None, and nothing leaves the process (R-NFR-2).
+    On: refused at startup, as the fpe style is refused (gap T43), rather than ignored."""
+    if not settings.external_adjudicator:
+        return None
+    raise ScanError("external_adjudicator_not_implemented")
 
 
 def build_ocr_engine(settings: Settings) -> PaddleOCREngine | TesseractOCR | None:

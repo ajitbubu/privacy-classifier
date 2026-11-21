@@ -11,6 +11,7 @@ from .detectors.dictionary import DictionaryError
 from .extract.core import MAX_BYTES
 from .pipeline import Pipeline
 from .providers import (
+    build_adjudicator,
     build_extra_detectors,
     build_model_detector,
     build_ocr_engine,
@@ -56,6 +57,7 @@ def main() -> None:
             model_revision=settings.model_revision,
             extra_detectors=build_extra_detectors(settings),
             verifier=build_verifier(settings),  # gap T28d
+            adjudicator=build_adjudicator(settings),  # gap T49
             ocr_engine=build_ocr_engine(settings),
         )
 
@@ -531,6 +533,7 @@ def _pipeline() -> Pipeline:
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
         verifier=build_verifier(settings),  # gap T28d
+        adjudicator=build_adjudicator(settings),  # gap T49
         ocr_engine=build_ocr_engine(settings),
     )
 

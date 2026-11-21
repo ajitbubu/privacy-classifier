@@ -402,6 +402,8 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
         config["resolution_version"] = RESOLUTION_VERSION  # gap T25
         if pipeline.verifier is not None:
             config["verifier"] = pipeline.verifier.name
+        if pipeline.adjudicator is not None:  # gap T49; absent by default: hashes stay valid
+            config["adjudicator"] = pipeline.adjudicator.endpoint
         # gap T51e: scores can differ on a GPU. Added only off the CPU, so the hashes of
         # runs before the device setting existed (all on the CPU) stay valid.
         devices = {getattr(d, "device", "cpu") for d in pipeline.detectors} - {"cpu"}

@@ -8,7 +8,7 @@ from .detectors.merge import merge
 from .detectors.sensitive import SensitiveTermDetector
 from .extract.core import extract
 from .policy.policy import POLICY_VERSION, classify, document_notes
-from .resolution.resolve import Verifier, resolve_document
+from .resolution.resolve import Adjudicator, Verifier, resolve_document
 from .schema import (
     Document,
     Finding,
@@ -52,9 +52,12 @@ class Pipeline:
         extra_detectors: list[Detector] | tuple[Detector, ...] = (),
         ocr_engine: Any = None,
         verifier: Verifier | None = None,
+        adjudicator: Adjudicator | None = None,
     ):
         # gap T25: a local model for review-band findings; None skips that step.
         self.verifier = verifier
+        # gap T49: an external adjudicator after the verifier; None (the default) skips it.
+        self.adjudicator = adjudicator
         # gap T37: the data types this scan keeps, for the merge step (None: all).
         self.selected: set[str] | None = None
         # Configured OCR engine (providers.build_ocr_engine); None = Tesseract
@@ -199,7 +202,8 @@ class Pipeline:
         if not resolve:
             return findings
         # gap T25: settle the model findings still in the review band.
-        return resolve_document(findings, document.segments, self.verifier)
+        return resolve_document(findings, document.segments, self.verifier,
+                                adjudicator=self.adjudicator)
 
     def scan_document_split(
         self,
@@ -233,7 +237,8 @@ class Pipeline:
                                   _settled)
         findings: list[StoredFinding] = []
         for document, found in detected:
-            findings.extend(resolve_document(found, document.segments, self.verifier, labels))
+            findings.extend(resolve_document(found, document.segments, self.verifier, labels,
+                                             self.adjudicator))
         return findings, labels
 
     def _result(self, document: Document, findings: list[Finding]) -> ScanResult:

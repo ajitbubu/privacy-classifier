@@ -48,6 +48,7 @@ from .pipeline import Pipeline
 from .policy.catalog import selected_entities
 from .policy.policy import POLICY_VERSION
 from .providers import (
+    build_adjudicator,
     build_extra_detectors,
     build_model_detector,
     build_ocr_engine,
@@ -354,6 +355,7 @@ def main() -> int:
         model_revision=settings.model_revision,
         extra_detectors=build_extra_detectors(settings),
         verifier=build_verifier(settings),  # gap T28d
+        adjudicator=build_adjudicator(settings),  # gap T49
         ocr_engine=None,
     )
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
