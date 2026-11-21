@@ -23,7 +23,7 @@ import { ScanStateBadge, SCAN_STATES } from "../status/badges";
 type Tab = "active" | "completed" | "stopped" | "failed";
 // PRD V1: tabs by state
 const TABS: { id: Tab; label: string; states: ScanState[] }[] = [
-  { id: "active", label: "Active", states: ["draft", "queued", "running", "pausing", "paused"] },
+  { id: "active", label: "Active", states: ["draft", "queued", "running", "pausing", "stopping", "paused"] },
   { id: "completed", label: "Completed", states: ["completed"] },
   { id: "stopped", label: "Stopped", states: ["stopped"] },
   { id: "failed", label: "Failed", states: ["failed"] },
@@ -98,7 +98,7 @@ export function RunningScans() {
     setActionError(null);
     try {
       await api.control(scan.id, action);
-      announce({ pause: "Scan pausing", resume: "Scan resumed", stop: "Scan stopped" }[action]);
+      announce({ pause: "Scan pausing", resume: "Scan resumed", stop: "Scan stopping" }[action]);
       await refresh();
     } catch (caught) {
       const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
@@ -283,10 +283,13 @@ export function StopDialog({ scan, onClose, onConfirm, currentFile }: {
   const kept = scan?.progress?.files_finished ?? 0;
   const queued = scan?.state === "queued";
   const remaining = scan ? scan.files_total - kept : 0;
-  // While paused nothing is in flight: every file not yet scanned is affected.
-  const affected = scan?.state === "paused"
-    ? `The ${remaining} ${remaining === 1 ? "file" : "files"} not yet scanned will be marked Not Scanned.`
-    : `${currentFile ?? "The file being scanned now"} will be marked Not Scanned.`;
+  // web K3 (PRD S4): the file in hand is finished first; only files not yet started are left.
+  const inHand = scan?.state === "paused" ? null : (currentFile ?? "the file in progress");
+  const affected = inHand
+    ? `We'll finish ${inHand}, then stop. Files not yet scanned won't be scanned; you can scan ` +
+      "them later with the same settings."
+    : `The ${remaining} ${remaining === 1 ? "file" : "files"} not yet scanned won't be scanned; you ` +
+      "can scan them later with the same settings.";
   return (
     <AccessibleDialog
       open={scan !== null} onClose={onClose}
@@ -294,7 +297,8 @@ export function StopDialog({ scan, onClose, onConfirm, currentFile }: {
       description={queued
         ? "Nothing has been scanned yet. The uploaded files stay until you delete them or they expire."
         : `${affected} ${kept} completed ` +
-          `${kept === 1 ? "file keeps its" : "files keep their"} results. A stopped scan can't be resumed.`}
+          `${kept === 1 ? "file keeps its" : "files keep their"} results. Nothing is redacted until ` +
+          "you approve it."}
       footer={
         <>
           <Button variant="outline" data-autofocus onClick={onClose}>

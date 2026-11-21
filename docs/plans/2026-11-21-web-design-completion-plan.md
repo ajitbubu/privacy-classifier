@@ -90,7 +90,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   column is the shape, and its After column is built from the shape: hash, pseudonymize and generalize
   show their label (their output comes from the value), partial shows kept positions as "·" in the
   style samples. Preview no longer needs the pseudonym key. All 79 catalog examples are shapes.
-- [ ] **W3** Pause and Stop finish the file (K2, K3): worker, store, Stopping state, tests. (S2, S4)
+- [x] **W3** Pause and Stop finish the file (K2, K3): worker, store, Stopping state, tests. (S2, S4)
+  Done 2026-11-21: the worker's control tick only heartbeats, so the child is never cut off; the
+  checkpoint before the next file releases the scan as paused or stopped. Stop on a running or
+  pausing scan sets `stopping` (store IN_FLIGHT = running, pausing, stopping: takeover, delete and
+  retention treat it as in flight). The web shows a Stopping badge and button, "Finishing the
+  current file" banners, Resume "continues with the next file", and the stop dialog's new copy.
+  PRD S2 is Built.
 - [ ] **W4** Scan events: migration `scan_events`, the actor and time of every start, pause, resume,
   stop, rescan and finish; returned with the scan. (S7, V7)
 - [ ] **W5** Active time: `scans.active_ms`; paused time not counted; "Estimating" until 5% or 30 s.

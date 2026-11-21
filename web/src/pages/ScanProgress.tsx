@@ -28,7 +28,7 @@ const STAGE_LABEL: Record<ScanFile["stage"], string> = {
   queued: "Waiting", extracting: "Extracting text", detecting: "Detecting", done: "Done",
   failed: "Failed", not_scanned: "Not scanned",
 };
-const ACTIVE = new Set(["queued", "running", "pausing"]);
+const ACTIVE = new Set(["queued", "running", "pausing", "stopping"]);
 
 export function ScanProgress() {
   const { id = "" } = useParams();
@@ -51,7 +51,8 @@ export function ScanProgress() {
     if (!scan) return;
     setIntervalMs(ACTIVE.has(scan.state) ? 2000 : scan.state === "paused" ? 5000 : null);
     if (lastState.current && lastState.current !== scan.state) {
-      announce({ pausing: "Scan pausing", paused: "Scan paused", running: "Scan running",
+      announce({ pausing: "Scan pausing", stopping: "Scan stopping", paused: "Scan paused",
+                 running: "Scan running",
                  completed: "Scan finished", stopped: "Scan stopped", failed: "Scan failed",
                  queued: "Scan queued", draft: "" }[scan.state]);
     }
@@ -90,7 +91,6 @@ export function ScanProgress() {
 
   // PRD P6: the file being scanned now
   const current = files.find((f) => IN_FLIGHT.has(f.stage));
-  const restart = current ?? files.find((f) => f.stage === "queued");
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
   const now = Date.now();
@@ -125,8 +125,13 @@ export function ScanProgress() {
             </Button>
           )}
           {scan.state === "pausing" && (
-            <Button variant="outline" size="xl" disabled aria-label="Pausing, finishing the current batch">
+            <Button variant="outline" size="xl" disabled aria-label="Pausing, finishing the current file">
               <Hourglass aria-hidden="true" />Pausing…
+            </Button>
+          )}
+          {scan.state === "stopping" && (
+            <Button variant="outline" size="xl" disabled aria-label="Stopping, finishing the current file">
+              <Hourglass aria-hidden="true" />Stopping…
             </Button>
           )}
           {scan.state === "paused" && (
@@ -154,18 +159,19 @@ export function ScanProgress() {
 
       <RoleBanner need="reviewer" what="Pausing, stopping or continuing a scan" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
-      {scan.state === "pausing" && (
+      {/* web K2, K3 (PRD S2, S4): the file in hand is finished, so nothing is lost. */}
+      {(scan.state === "pausing" || scan.state === "stopping") && (
         <div className="banner banner-warn" role="status">
           <Hourglass aria-hidden="true" />
-          <span><strong>Pausing: finishing the current batch (a few seconds)</strong></span>
+          <span><strong>Finishing the current file.</strong>{" "}
+            The scan will {scan.state === "pausing" ? "pause" : "stop"} as soon
+            as {current ? <b>{current.name}</b> : "it"} is done. Nothing will be lost.</span>
         </div>
       )}
       {scan.state === "paused" && (
         <div className="banner banner-warn" role="status">
           <CirclePause aria-hidden="true" />
-          <span><strong>Paused.</strong>{" "}
-            {restart ? <>Resume will restart <b>{restart.name}</b> from the beginning; its partial results are discarded.</>
-                     : "Resume continues with the next file."}</span>
+          <span><strong>Paused.</strong> Resume continues with the next file.</span>
         </div>
       )}
       {scan.state === "stopped" && (
@@ -313,7 +319,8 @@ function lede(scan: Scan, finished: number): string {
   switch (scan.state) {
     case "queued": return "Waiting for the scan worker to pick this scan up.";
     case "running": return `Scanning ${scan.files_total} uploaded files for the data types you chose.`;
-    case "pausing": return "Finishing the current batch, then pausing.";
+    case "pausing": return "Finishing the current file, then pausing.";
+    case "stopping": return "Finishing the current file, then stopping.";
     case "paused": return `Paused after ${finished} of ${scan.files_total} files.`;
     case "completed": return "Detection finished. Review the findings, then approve redaction.";
     case "stopped": return "You stopped this scan; results cover the files that finished.";
@@ -325,7 +332,8 @@ function lede(scan: Scan, finished: number): string {
 function nowNote(scan: Scan): string {
   if (scan.state === "queued") return "Nothing yet: the scan is waiting in the queue.";
   if (scan.state === "paused") return "Nothing is being scanned while the scan is paused.";
-  if (scan.state === "pausing") return "Finishing up before pausing.";
+  if (scan.state === "pausing") return "Finishing the current file before pausing.";
+  if (scan.state === "stopping") return "Finishing the current file before stopping.";
   if (scan.state === "running") return "Starting the next file…";
   return "Nothing is being scanned.";
 }

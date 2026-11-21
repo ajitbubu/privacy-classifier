@@ -8,9 +8,8 @@ One process, one scan at a time:
          extract in a CHILD process with a time and memory limit; the child
          decrypts the original through the seekable reader (memory only) and
          sends it back in bounded batches (Wave 3: files up to 2 GB)
-           - while it runs: keep the lease fresh and watch the control flag;
-             pause/stop terminate the child at once, also between batches (the
-             file is restarted on resume, or marked not scanned on stop: ui eng D16)
+           - while it runs: keep the lease fresh; a pause or stop waits for the
+             file in hand to finish (web K2, K3), then acts at the next checkpoint
            - the time limit restarts with each batch
            - over time/memory, crash, or parser error -> file failed, scan goes on
          detect each batch here (the model loads once per worker, not per file)
@@ -71,9 +70,9 @@ STALE_AFTER_MS = 120_000
 
 @dataclass(frozen=True)
 class ChildResult:
-    status: str  # ok | failed | interrupted
+    status: str  # ok | failed
     removals: list[str] | None = None  # parts a redacted copy will drop (ui eng D15)
-    code: str | None = None  # failure code, or the control action that interrupted
+    code: str | None = None  # failure code
 
 
 def _extract_child(conn: Any, source: ObjectAccess, extension: str, settings: Settings,
@@ -193,10 +192,7 @@ class ScanWorker:
                 self._release_for(lease, scan_id, action)
                 return
             self.store.set_file_stage(lease, file["id"], "extracting")
-            result = self._scan_file(lease, scan_id, file, scan.get("config") or {})
-            if result.status == "interrupted":
-                self._release_for(lease, scan_id, result.code or "stop")
-                return
+            self._scan_file(lease, scan_id, file, scan.get("config") or {})
             self.heartbeat()
         # Every file is finished; a pause or stop that arrived after the last
         # checkpoint has nothing left to act on.
@@ -210,9 +206,9 @@ class ScanWorker:
     # PRD P9: a failed file has a reason and never fails the scan
     def _scan_file(self, lease: Any, scan_id: str, file: dict[str, Any], config: dict[str, Any]) -> ChildResult:
         """Extract in the child and detect here, one batch at a time: each batch
-        is saved before the next is read, and pause/stop are honoured between
-        batches (ui eng D16: the file restarts on resume). Records the outcome
-        unless interrupted."""
+        is saved before the next is read. A pause or stop waits for the file to
+        finish (web K2, K3; PRD S2, S4) and is honoured at the next checkpoint.
+        Records the outcome."""
         asset_base = dict(locator=f"upload/{file['ordinal']}", asset_digest=file["content_sha256"],
                           scan_config_hash=self.config_hash, metadata={})
         # Until the file finishes its asset row claims nothing about it.
@@ -255,11 +251,10 @@ class ScanWorker:
             self.store.add_file_batch(lease, file["id"], pending, stored)
 
         def tick() -> str | None:
-            # Pause/stop end the child at once (ui eng D16); otherwise keep the lease.
-            action = self.store.scan_control(scan_id)
-            if not action:
-                self.store.heartbeat(lease)
-            return action
+            # web K2, K3: a pause or stop never cuts the file off; keep the lease fresh
+            # (a large file can outlast STALE_AFTER_MS) so no other worker takes it over.
+            self.store.heartbeat(lease)
+            return None
 
         try:
             access = self.storage.access(file["storage_key"])
@@ -273,8 +268,6 @@ class ScanWorker:
             status, payload = "failed", safe_code(exc.code)
         except StorageError as exc:  # the original is missing or damaged
             status, payload = "failed", exc.code
-        if status == "interrupted":
-            return ChildResult("interrupted", code=payload)
         if status == "failed":
             code = {"crashed": "extraction_crashed",
                     "time_limit": "file_time_limit"}.get(payload, payload)

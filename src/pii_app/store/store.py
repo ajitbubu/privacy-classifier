@@ -225,7 +225,7 @@ scans = sa.Table(
     sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), nullable=False,
               unique=True),
     sa.Column("name", sa.String(200), nullable=False),
-    # draft | queued | running | pausing | paused | completed | stopped | failed
+    # draft | queued | running | pausing | stopping | paused | completed | stopped | failed
     sa.Column("state", sa.String(20), nullable=False),
     # Pending control request the worker acts on between batches: pause | stop
     sa.Column("control", sa.String(10), nullable=True),
@@ -565,6 +565,8 @@ _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
 # (pdf/page/3) or is None for the whole file. coverage: scanned | partial
 # (Partly Scanned, ui eng D25) | failed | not_scanned.
 STOPPED_REASON = {"code": "scan_stopped", "locus": None, "detail": None}
+# States in which a worker holds the scan (web K3 adds stopping).
+IN_FLIGHT = ("running", "pausing", "stopping")
 # A scan whose worker stopped this many times (heartbeat went stale or the lease
 # was lost) is failed, not tried again: the same error would recur forever.
 MAX_SCAN_ATTEMPTS = 3
@@ -1386,7 +1388,9 @@ class Store:
     #
     #   draft --queue--> queued --claim--> running
     #   running --pause--> pausing --worker checkpoint--> paused --resume--> queued
-    #   running/pausing/paused/queued --stop--> stopped (worker drops the in-flight file)
+    #   running/pausing --stop--> stopping --worker checkpoint--> stopped
+    #   paused/queued --stop--> stopped
+    # The worker finishes the file in hand before a checkpoint (web K2, K3; PRD S2, S4).
     #   running --all files done--> completed;  worker error --> failed
     #
     # The worker holds the scan source's lease while running, so every write it
@@ -1527,8 +1531,9 @@ class Store:
         # action -> {from state: (new state, control flag)}
         "pause": {"running": ("pausing", "pause")},
         "resume": {"paused": ("queued", None)},
+        # web K3: a running scan shows Stopping until the file in hand is finished.
         "stop": {"queued": ("stopped", None), "paused": ("stopped", None),
-                 "running": ("running", "stop"), "pausing": ("pausing", "stop")},
+                 "running": ("stopping", "stop"), "pausing": ("stopping", "stop")},
     }
 
     # PRD S4: stop keeps results so far
@@ -1566,7 +1571,7 @@ class Store:
     def claim_next_scan(self, versions: dict[str, Any], stale_after_ms: int) -> tuple[dict[str, Any], Lease] | None:
         """Take the oldest queued scan and its source lease, or return None.
 
-        A scan left running or pausing by a worker that died (its lease free or
+        A scan left running, pausing or stopping by a worker that died (its lease free or
         stale) is taken over too: otherwise it never finishes and Delete and
         retention refuse it forever. Its unfinished files restart from the
         beginning, and a pause or stop flag still applies at the first checkpoint."""
@@ -1581,7 +1586,7 @@ class Store:
             orphaned = conn.execute(
                 sa.select(scans.c.id, scans.c.source_id, scans.c.current_run_id)
                 .join(leases, leases.c.source_id == scans.c.source_id)
-                .where(scans.c.state.in_(("running", "pausing")))
+                .where(scans.c.state.in_(IN_FLIGHT))
                 .where(sa.or_(leases.c.holder_run_id.is_(None),
                               leases.c.heartbeat_ms < cutoff))
                 .order_by(scans.c.created_ms)
@@ -1599,7 +1604,7 @@ class Store:
                 if recovering:
                     taken = conn.execute(
                         scans.update().where(scans.c.id == scan_id)
-                        .where(scans.c.state.in_(("running", "pausing")))
+                        .where(scans.c.state.in_(IN_FLIGHT))
                         .where(scans.c.current_run_id == old_run_id)
                         .values(current_run_id=run_id)
                     ).rowcount
@@ -1967,7 +1972,7 @@ class Store:
                 raise StoreError("occurrence_not_found")
             # While the scan runs, its batches are being saved and decisions copied
             # from the current results; a change now could be lost.
-            if scan.state in ("queued", "running", "pausing"):
+            if scan.state in ("queued", *IN_FLIGHT):
                 raise StoreError("scan_busy")
             current = (sa.select(scan_files.c.run_id)
                        .where(scan_files.c.id == occurrences.c.scan_file_id).scalar_subquery())

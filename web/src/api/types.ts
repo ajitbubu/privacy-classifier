@@ -2,7 +2,8 @@
 // names are already masked and findings carry masked strings only.
 
 export type ScanState =
-  | "draft" | "queued" | "running" | "pausing" | "paused" | "completed" | "stopped" | "failed";
+  | "draft" | "queued" | "running" | "pausing" | "stopping" | "paused" | "completed" | "stopped"
+  | "failed";  // web K3: stopping
 export type Coverage = "scanned" | "partial" | "failed" | "not_scanned";
 // gap T26b: hash, pseudonymize and generalize (backend: redact.STYLES).
 // gap T26c: tokenize (a vault token, reversible only through the vault).

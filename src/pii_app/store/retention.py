@@ -12,7 +12,7 @@ import logging
 
 from ..transform.results import summarize
 from .storage import EncryptedStorage
-from .store import Store, StoreError
+from .store import IN_FLIGHT, Store, StoreError
 
 log = logging.getLogger(__name__)
 
@@ -41,7 +41,7 @@ def sweep(store: Store, storage: EncryptedStorage) -> dict[str, int]:
     is deleted on a later sweep. Storage folders with no scan row are removed."""
     counts = {"deleted": 0, "stopping": 0, "busy": 0, "failed": 0, "orphans": 0}
     for scan in store.expired_scans():
-        if scan["state"] in ("queued", "running", "pausing"):
+        if scan["state"] in ("queued", *IN_FLIGHT):
             try:
                 state = store.request_control(scan["id"], "stop")
             except StoreError:

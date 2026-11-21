@@ -563,7 +563,7 @@ def get_health(request: Request) -> Any:
 def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depends(authenticate),
                              up: Uploads = Depends(uploads)) -> Any:
     """"Delete Scan Files Now" (ui eng D23): only when idle; 409 scan_busy while the
-    scan is running or pausing or a redaction is queued or running. A reviewer
+    scan is running, pausing or stopping, or a redaction is queued or running. A reviewer
     may discard a draft (cancelling an upload); after that it needs an admin."""
     scan = up.store.get_scan(scan_id)
     if scan is not None and scan["state"] != "draft" and actor_role(request, actor) == "reviewer":

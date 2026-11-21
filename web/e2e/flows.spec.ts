@@ -49,7 +49,8 @@ async function startMany(page: Page, count: number) {
   const pause = page.getByRole("button", { name: "Pause", exact: true });
   await expect(pause).toBeVisible();
   await pause.click();
-  await expect(page.getByText(/Resume will restart .* from the beginning/)).toBeVisible();
+  // web K2: the file in hand finishes, then the scan pauses.
+  await expect(page.getByText(/Resume continues with the next file/)).toBeVisible();
 }
 
 test("2a. pause → pausing → paused → resume", async ({ page }) => {
@@ -64,7 +65,7 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await startMany(page, 40);
   await page.getByRole("button", { name: "Stop" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("will be marked Not Scanned");
+  await expect(dialog).toContainText("won't be scanned");  // web K3
   await shot(page, "6-stop-dialog");
   await dialog.getByRole("button", { name: "Stop Scan" }).click();
   await expect(page.getByText(/Stopped with partial results/)).toBeVisible();

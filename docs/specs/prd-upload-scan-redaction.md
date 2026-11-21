@@ -10,7 +10,7 @@ requirement marked Not built.
 in Notes that a recorded decision made; **Partial** = some of it, Notes says what is missing;
 **Not built** = nothing yet. `ui …` refers to docs/plans/2026-11-14-upload-ui-eng-review.md.
 
-Totals: 28 Built, 27 Partial, 10 Not built.
+Totals: 29 Built, 26 Partial, 10 Not built.
 
 ## Summary
 
@@ -103,9 +103,9 @@ A scan is always in exactly one of eight states, and the buttons shown depend on
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
 | S1 | **Start** runs the scan with the confirmed configuration | Must | Built | |
-| S2 | **Pause** finishes the file currently in hand, then stops taking new files. The state shows "Pausing" until that is done | Must | Partial | Built as ui eng D16 (the file in hand is cut off and restarts on resume). Decided 2026-11-21: finish the file as written here (web K2), task web W3 |
-| S3 | **Resume** continues from the next unprocessed file. No file is scanned twice and no finding is duplicated | Must | Built | The interrupted file restarts from its start (ui eng D16); no duplicates. With web K2 no file is interrupted by a pause |
-| S4 | **Stop** ends the scan after a confirmation message. Findings so far are kept and labelled as partial results. A stopped scan cannot be resumed, only re-scanned | Must | Built | Decided 2026-11-21: the file in hand is finished first, shown as Stopping (web K3, task web W3) |
+| S2 | **Pause** finishes the file currently in hand, then stops taking new files. The state shows "Pausing" until that is done | Must | Built | As written, since 2026-11-21 (web K2, W3): ui eng D16's cut-off is superseded. The worker keeps its lease by heartbeat while it finishes a large file |
+| S3 | **Resume** continues from the next unprocessed file. No file is scanned twice and no finding is duplicated | Must | Built | No file is interrupted by a pause (web K2). A file in hand when its worker dies restarts from its start; no duplicates |
+| S4 | **Stop** ends the scan after a confirmation message. Findings so far are kept and labelled as partial results. A stopped scan cannot be resumed, only re-scanned | Must | Built | The file in hand is finished first and its results kept; the state shows Stopping meanwhile (web K3, W3) |
 | S5 | A paused scan survives a browser close, a logout and a server restart | Must | Built | |
 | S6 | A scan paused for longer than a set period is stopped automatically, with a notice. Proposed: 7 days | Should | Not built | |
 | S7 | Every start, pause, resume and stop is recorded with user and time in the audit log and shown on the scan's timeline | Must | Not built | Control actions keep no actor or time; needs a migration |

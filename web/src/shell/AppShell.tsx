@@ -6,8 +6,8 @@ import { usePoll } from "../hooks/usePoll";
 import { Rail } from "./Rail";
 import { SystemBanner, systemProblem } from "./SystemBanner";
 
-const RUNNING = new Set(["queued", "running", "pausing", "paused"]);
-const WAITING = new Set(["queued", "running", "pausing"]);
+const RUNNING = new Set(["queued", "running", "pausing", "stopping", "paused"]);
+const WAITING = new Set(["queued", "running", "pausing", "stopping"]);
 
 export function AppShell({ children }: { children: ReactNode }) {
   const scans = usePoll(api.listScans, 10_000);
