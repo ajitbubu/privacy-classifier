@@ -52,6 +52,8 @@ export interface Scan {
   created_ms: number; started_ms: number | null; finished_ms: number | null; expires_ms: number;
   files_total: number; files_state: "present" | "deleting" | "deleted";
   error_code: string | null; config: ScanConfig; files?: ScanFile[];
+  /** PRD P3, P8: active scanning time so far and the start of the running segment, if any. */
+  active_ms?: number; segment_started_ms?: number | null;
   /** List view only: finished files and findings in them (only ever rise). */
   progress?: { files_finished: number; findings: number };
   /** PRD S7, V7: the timeline, oldest first (the scan's own view only). */

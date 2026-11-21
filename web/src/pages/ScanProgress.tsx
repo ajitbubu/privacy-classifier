@@ -15,6 +15,7 @@ import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
+import { activeMs, filesPerMinute, timeLeft } from "../status/time";
 import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT, packTypes } from "../setup";
 import { ScanStateBadge } from "../status/badges";
@@ -94,14 +95,10 @@ export function ScanProgress() {
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
   const now = Date.now();
-  // PRD P3: started, elapsed, time left
-  const elapsedMs = scan.started_ms ? (scan.finished_ms ?? now) - scan.started_ms : 0;
-  // PRD P8: files per minute
-  const perMinute = elapsedMs > 60_000 && finished.length ? finished.length / (elapsedMs / 60_000) : null;
-  // PRD S9, R10: a stopped scan says N of M files scanned
-  const left = scan.state === "running" && finished.length && scan.started_ms
-    ? `About ${formatDuration((elapsedMs / finished.length) * (scan.files_total - finished.length))}`
-    : scan.state === "paused" ? "Paused" : "—";
+  // PRD P3, P4, P8 (web W5): active time without pauses, "Estimating…" at first, files per minute
+  const elapsedMs = activeMs(scan, now);
+  const perMinute = filesPerMinute(scan, finished.length, now);
+  const left = timeLeft(scan, finished.length, now);
   const sorted = [...files].sort((a, b) => rank(a) - rank(b) || (b.finished_ms ?? 0) - (a.finished_ms ?? 0)
                                            || a.ordinal - b.ordinal);
 
@@ -174,6 +171,7 @@ export function ScanProgress() {
           <span><strong>Paused.</strong> Resume continues with the next file.</span>
         </div>
       )}
+      {/* PRD S9, R10: a stopped scan says N of M files scanned */}
       {scan.state === "stopped" && (
         <div className="banner banner-stop" role="status">
           <Info aria-hidden="true" />
@@ -210,7 +208,9 @@ export function ScanProgress() {
             </dl>
             <dl className="meta">
               <div><dt>Started</dt><dd>{scan.started_ms ? formatDateTime(scan.started_ms) : "Not yet"}</dd></div>
-              <div><dt>Elapsed</dt><dd>{scan.started_ms ? formatDuration(elapsedMs) : "—"}</dd></div>
+              <div><dt>Elapsed</dt><dd>{scan.started_ms ? formatDuration(elapsedMs) : "—"}</dd>
+                <span className="muted">{scan.state === "paused" ? "Clock stopped while paused"
+                                                                  : "Active scanning time"}</span></div>
               <div><dt>Estimated Time Left</dt><dd>{left}</dd></div>
             </dl>
           </section>

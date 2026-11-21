@@ -457,7 +457,8 @@ def _scan(up: Uploads, scan_id: str) -> dict[str, Any]:
 
 
 _SCAN_FIELDS = ("id", "name", "state", "control", "created_by", "created_ms", "started_ms",
-                "finished_ms", "expires_ms", "files_total", "files_state", "error_code", "config")
+                "finished_ms", "expires_ms", "files_total", "files_state", "error_code", "config",
+                "active_ms", "segment_started_ms")  # PRD P3, P8: active time (web W5)
 _FILE_FIELDS = ("id", "ordinal", "extension", "size_bytes", "stage", "coverage",
                 "coverage_reasons", "error_code", "findings_count", "started_ms", "finished_ms")
 

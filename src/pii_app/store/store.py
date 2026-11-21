@@ -236,6 +236,10 @@ scans = sa.Table(
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("started_ms", sa.BigInteger, nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
+    # PRD P3, P8 (web W5, migration 0019): time spent scanning, without pauses. A worker's
+    # segment starts when it takes the scan and is added in when it lets the scan go.
+    sa.Column("active_ms", sa.BigInteger, nullable=False, server_default="0"),
+    sa.Column("segment_started_ms", sa.BigInteger, nullable=True),
     sa.Column("current_run_id", sa.String(36), sa.ForeignKey("runs.id"), nullable=True),
     sa.Column("files_total", sa.Integer, nullable=False),
     # present | deleting | deleted | expired — uploaded originals and redacted outputs
@@ -256,7 +260,8 @@ SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requeste
                "cancelled", "completed", "failed", "rescan", "rescan_remaining")
 scan_events = sa.Table(
     "scan_events", metadata,
-    sa.Column("id", sa.String(36), primary_key=True),
+    # Insertion order: two events in the same millisecond keep the order they happened in.
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
     sa.Column("scan_id", sa.String(36), sa.ForeignKey("scans.id"), nullable=False),
     sa.Column("action", sa.String(30), nullable=False),
     sa.Column("actor", sa.String(200), nullable=True),
@@ -1597,7 +1602,7 @@ class Store:
         if action not in SCAN_EVENTS:
             raise StoreError("invalid_event")
         conn.execute(scan_events.insert().values(
-            id=str(uuid.uuid4()), scan_id=scan_id, action=action, actor=actor, at_ms=self.clock()))
+            scan_id=scan_id, action=action, actor=actor, at_ms=self.clock()))
 
     def scan_events(self, scan_id: str) -> list[dict[str, Any]]:
         """PRD V7: the scan's timeline, oldest first."""
@@ -1605,7 +1610,7 @@ class Store:
             rows = conn.execute(
                 sa.select(scan_events.c.action, scan_events.c.actor, scan_events.c.at_ms)
                 .where(scan_events.c.scan_id == scan_id)
-                .order_by(scan_events.c.at_ms, scan_events.c.id)
+                .order_by(scan_events.c.id)
             ).all()
         return [dict(r._mapping) for r in rows]
 
@@ -1653,7 +1658,9 @@ class Store:
                         scans.update().where(scans.c.id == scan_id)
                         .where(scans.c.state.in_(IN_FLIGHT))
                         .where(scans.c.current_run_id == old_run_id)
-                        .values(current_run_id=run_id)
+                        # The dead worker's segment is lost: active time counts only
+                        # what a live worker did (PRD P3).
+                        .values(current_run_id=run_id, segment_started_ms=now)
                     ).rowcount
                     if taken == 1:
                         unfinished = (scan_files.c.scan_id == scan_id) & scan_files.c.stage.notin_(
@@ -1670,7 +1677,8 @@ class Store:
                         scans.update().where(scans.c.id == scan_id)
                         .where(scans.c.state == "queued")
                         .values(state="running", control=None, current_run_id=run_id,
-                                started_ms=sa.func.coalesce(scans.c.started_ms, now))
+                                started_ms=sa.func.coalesce(scans.c.started_ms, now),
+                                segment_started_ms=now)  # PRD P3
                     ).rowcount
             if taken == 1:
                 if recovering:
@@ -1897,8 +1905,13 @@ class Store:
                 conn.execute(scan_files.update().where(unfinished).values(stage="queued"))
             elif state in ("stopped", "failed"):
                 self._mark_unscanned(conn, scan_id)
+            # PRD P3, P8: this worker's segment is added to the active time.
+            active = sa.func.coalesce(scans.c.active_ms, 0) + sa.case(
+                (scans.c.segment_started_ms.is_(None), 0),
+                else_=now - scans.c.segment_started_ms)
             conn.execute(scans.update().where(scans.c.id == scan_id).values(
                 state=state, control=None, error_code=error_code,
+                active_ms=active, segment_started_ms=None,
                 **({} if state == "paused" else {"finished_ms": now})))
             self._event(conn, scan_id, state, None)  # PRD S7: the scan itself, no actor
             conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
@@ -1947,7 +1960,9 @@ class Store:
                 .where(scans.c.state.in_(("completed", "stopped", "failed")))
                 .where(scans.c.files_state == "present")
                 .values(state="queued", control=None, config=config, config_hash=config_hash,
-                        finished_ms=None, error_code=None)
+                        finished_ms=None, error_code=None,
+                        # PRD P8: a full rescan times itself afresh; the remaining files add on.
+                        **({} if only_not_scanned else {"active_ms": 0}))
             ).rowcount
             if updated != 1:
                 raise StoreError("invalid_transition")

@@ -103,8 +103,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   stopped, completed or failed with no actor; a stop of a queued scan is `cancelled`, of a paused one
   `stopped` at once. GET scan returns `events`; Scan in Progress lists them (scans from before keep
   their start and end lines). PRD S7 Built.
-- [ ] **W5** Active time: `scans.active_ms`; paused time not counted; "Estimating" until 5% or 30 s.
-  (P3, P4, P8)
+- [x] **W5** Active time: `scans.active_ms`; paused time not counted; "Estimating" until 5% or 30 s.
+  (P3, P4, P8) Done 2026-11-21: migration 0019 `active_ms`, `segment_started_ms` (set when a worker
+  takes the scan, added in at release; a dead worker's segment is not counted; a full rescan restarts
+  at 0, the remaining files add on). web/src/status/time.ts: active time, the estimate, files per
+  minute, shared by Scan in Progress and Running Scans. Also: scan events now order by an
+  auto-increment id, so two in the same millisecond keep their order (migration 0018, unreleased).
+  PRD P3, P4, P8 Built.
 
 ### Phase 1 — the current screens, redrawn
 

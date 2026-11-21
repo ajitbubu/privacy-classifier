@@ -16,6 +16,7 @@ import { errorCopy } from "../copy/errors";
 import { Button, EmptyState, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDuration } from "../format";
+import { activeMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
@@ -56,13 +57,6 @@ export function displayState(scan: Scan, workerOk: boolean, now: number):
   return scan.state;
 }
 
-function timeLeft(scan: Scan, now: number): string {
-  const done = scan.progress?.files_finished ?? 0;
-  if (scan.state === "paused") return "Paused";
-  if (scan.state !== "running" || !scan.started_ms || done === 0) return "—";
-  const perFile = (now - scan.started_ms) / done;
-  return `About ${formatDuration(perFile * (scan.files_total - done))}`;
-}
 
 export function RunningScans() {
   const announce = useAnnounce();
@@ -203,8 +197,8 @@ export function RunningScans() {
                 const pct = scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0;
                 const canStop = ["queued", "running", "pausing", "paused"].includes(scan.state);
                 const stopLabel = scan.state === "queued" ? "Cancel" : "Stop";
-                const elapsed = scan.started_ms
-                  ? formatDuration((scan.finished_ms ?? now) - scan.started_ms) : "—";
+                // PRD P3: active time, without pauses (web W5)
+                const elapsed = scan.started_ms ? formatDuration(activeMs(scan, now)) : "—";
                 return (
                   <TableRow key={scan.id}>
                     <TableCell style={{ paddingLeft: 20 }}>
@@ -230,7 +224,7 @@ export function RunningScans() {
                       {(scan.progress?.findings ?? 0).toLocaleString()}
                     </TableCell>
                     <TableCell>{elapsed}</TableCell>
-                    <TableCell style={{ whiteSpace: "normal", minWidth: 120 }}>{timeLeft(scan, now)}</TableCell>
+                    <TableCell style={{ whiteSpace: "normal", minWidth: 120 }}>{timeLeft(scan, finished, now)}</TableCell>
                     <TableCell>{scan.created_by}</TableCell>
                     <TableCell style={{ paddingRight: 20 }}>
                       <div role="group" aria-label={`Controls for ${scan.name}`}
