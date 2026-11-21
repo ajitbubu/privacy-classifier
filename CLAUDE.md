@@ -23,7 +23,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ### Detection core (src/pii_app/)
 - extract/core.py: bytes -> canonical document segments (TXT/MD/LOG/CSV/PDF/DOCX/XLSX/
-  images + OCR); streaming extraction in batches for large files
+  images + OCR); streaming extraction in batches for large files; a PDF's filled-in form
+  values are their own segment per page (pdf/page/N/form, "Label: value"; web W31)
 - extract/structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
   path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro
   (`columnar`: fastavro; blocks are measured before decoding) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)

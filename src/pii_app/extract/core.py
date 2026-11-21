@@ -160,6 +160,67 @@ def pdf_pages(reader: Any, source: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_l
             rendered.close()
 
 
+PDF_NOTE = ("PDF annotations other than form fields, XFA forms, attachments, metadata, and "
+            "mixed-page image coverage are not comprehensively analyzed.")
+
+
+def _field_name(field: Any) -> str:
+    """A form field's label: its tooltip (/TU) when it has one, else its full name
+    (each /T up the /Parent chain, joined with dots)."""
+    node: Any = field
+    names: list[str] = []
+    while node is not None:
+        if "/TU" in node and not names:
+            return str(node["/TU"]).strip()
+        if "/T" in node:
+            names.append(str(node["/T"]))
+        parent = node.get("/Parent")
+        node = parent.get_object() if parent is not None else None
+    return ".".join(reversed(names)).strip()
+
+
+def _field_value(field: Any) -> str:
+    """A text or choice field's value (on the widget or a parent). Check boxes
+    and radio buttons hold names (/Yes, /Off), not text, and give nothing."""
+    from pypdf.generic import ArrayObject, NameObject
+
+    node = field
+    while node is not None:
+        if "/V" in node:
+            value = node["/V"]
+            value = value.get_object() if hasattr(value, "get_object") else value
+            if isinstance(value, NameObject):
+                return ""
+            if isinstance(value, ArrayObject):  # a list box with several choices
+                return ", ".join(str(item) for item in value)
+            return str(value)
+        parent = node.get("/Parent")
+        node = parent.get_object() if parent is not None else None
+    return ""
+
+
+def pdf_form_lines(page: Any) -> tuple[str, list[tuple[int, int]]]:
+    """web W31: a page's filled-in form values as "Label: value" lines, and the spans of
+    the labels (context for detectors, never findings: Segment.label_spans).
+    A filled form's answers are not in the page's text; without this they were
+    never scanned. Each field once, in the page's widget order."""
+    text, labels, seen = "", [], set()
+    for ref in page.get("/Annots") or []:
+        widget = ref.get_object()
+        if widget.get("/Subtype") != "/Widget":
+            continue
+        value = _field_value(widget).strip()
+        name = _field_name(widget) or "Field"
+        if not value or (name, value) in seen:  # radio kids share one value
+            continue
+        seen.add((name, value))
+        if text:
+            text += "\n"
+        labels.append((len(text), len(text) + len(name)))
+        text += f"{name}: {value}"
+    return text, labels
+
+
 DOCX_PARTS = ("header", "first_page_header", "even_page_header",
               "footer", "first_page_footer", "even_page_footer")
 
@@ -482,10 +543,7 @@ def extract(
             if len(reader.pages) > MAX_PAGES:
                 raise ScanError("pdf_page_limit")
 
-            notes.append(
-                "PDF annotations, attachments, form values, metadata, and mixed-page "
-                "image coverage are not comprehensively analyzed."
-            )
+            notes.append(PDF_NOTE)
 
             if force_pdf_ocr and not ocr:
                 raise ScanError("force_ocr_requires_ocr")
@@ -499,6 +557,10 @@ def extract(
                     skipped.append(skip)
                 if text is not None and method is not None:  # a page with text has a method
                     add(text, method, f"pdf/page/{index + 1}", index + 1)
+                if method != "pdf_ocr":  # OCR reads the drawn form values with the page
+                    form, labels = pdf_form_lines(reader.pages[index])
+                    add(form, "pdf_form", f"pdf/page/{index + 1}/form", index + 1,
+                        label_spans=labels)
 
         elif suffix == ".csv":
             if b"\x00" in data:
@@ -873,8 +935,7 @@ def _stream_pdf(fileobj: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
     if force_pdf_ocr and not ocr:
         raise ScanError("force_ocr_requires_ocr")
 
-    base = ["PDF annotations, attachments, form values, metadata, and mixed-page "
-            "image coverage are not comprehensively analyzed."]
+    base = [PDF_NOTE]
     segments: list[Segment] = []
     notes: list[str] = []
     skipped: list[Skip] = []
@@ -882,17 +943,23 @@ def _stream_pdf(fileobj: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
     for index, text, method, note, skip in pdf_pages(
             reader, fileobj, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
             ocr_engine=ocr_engine):
+        parts: list[tuple[str, str, str, list[tuple[int, int]]]] = []
         if text is not None and method is not None and text.strip():
-            if len(text) > MAX_CHARS:
+            parts.append((text, method, f"pdf/page/{index + 1}", []))
+        if method != "pdf_ocr":  # OCR reads the drawn form values with the page
+            form, labels = pdf_form_lines(reader.pages[index])
+            if form:
+                parts.append((form, "pdf_form", f"pdf/page/{index + 1}/form", labels))
+        for part, part_method, path, labels in parts:
+            if len(part) > MAX_CHARS:
                 raise ScanError("extracted_text_limit")  # never cut a page silently
-            if segments and size + len(text) > MAX_CHARS:
+            if segments and size + len(part) > MAX_CHARS:
                 yield Document(segments=segments, warnings=base + notes, skipped=skipped)
                 segments, notes, skipped, size = [], [], [], 0
             segments.append(Segment(
-                id=f"s{len(segments) + 1}", text=text, method=method,
-                anchor=Anchor(path=f"pdf/page/{index + 1}", page=index + 1,
-                              precision="page_text")))
-            size += len(text)
+                id=f"s{len(segments) + 1}", text=part, method=part_method, label_spans=labels,
+                anchor=Anchor(path=path, page=index + 1, precision="page_text")))
+            size += len(part)
         if note:
             notes.append(note)
         if skip:

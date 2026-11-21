@@ -74,6 +74,21 @@ Defaults taken in this plan (each keeps an approved review decision; the user ma
 - **K18 — Roles (PRD S8):** the PRD's "analyst" is the reviewer role. Reviewers and admins control
   scans; viewers only view. Added: a reviewer controls only scans they started, an admin any.
 
+Asked by the user later on 2026-11-21 (after testing a filled PDF form):
+
+- **K19 — Detection and redaction are separate.** A scan only detects: Upload, Configure Detection,
+  Scan, then the results. Redaction is its own job, started from a finished scan's results: choose the
+  style, preview, approve, run. The New Scan stepper has three steps; the Redaction Style step moves
+  into the redaction job. The style a scan already carries stays its starting point.
+- **K20 — Detection viewer, side by side:** each file's extracted text with every detection marked
+  by its label (type, confidence, decision) on one side, and the original text on the other. The
+  original is K6's page context: reviewers and admins only, on request, never stored, audit-logged
+  without values. Viewers see the labelled side, with values as shapes (K1).
+- **K21 — Redaction job, side by side:** the original next to the redacted output (the output is
+  what the writer will produce, built from the approved decisions), with the detection detail of
+  each finding beside it (type, confidence, validation, decision, style). The original side follows
+  K20's rule.
+
 ## Tasks
 
 Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and those rows.
@@ -165,6 +180,20 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 - [ ] **W28** Redaction jobs across scans.
 - [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
 - [ ] **W30** Scan again with a different configuration, without uploading again. (C10)
+
+### Phase 4 — detection and redaction apart (K19-K21)
+
+- [x] **W31** PDF form values are scanned: each page's filled-in text and choice fields become a
+  segment `pdf/page/N/form` of "Label: value" lines (the labels are context, never findings); check
+  boxes and radio buttons hold no text. Pages read with OCR already include the drawn values. The
+  redacted PDF already leaves form fields out. Done 2026-11-21: extract/core.py `pdf_form_lines`
+  (tooltip name, else the dotted full name), both the whole-file and streaming paths.
+- [ ] **W32** The scan flow detects only (K19): three steps; Results offers "Start Redaction Job";
+  the redaction job page holds the style, preview, approval and run.
+- [ ] **W33** Detection viewer (K20): API for a file's text with detections (shapes for viewers, the
+  original on request for reviewers, audited); side-by-side page from Results.
+- [ ] **W34** Redaction job viewer (K21): original next to redacted text, built on request from the
+  approved decisions, never stored; detection detail per finding.
 
 ## PRD coverage
 

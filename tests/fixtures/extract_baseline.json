@@ -4736,7 +4736,7 @@
     }
    ],
    "warnings": [
-    "PDF annotations, attachments, form values, metadata, and mixed-page image coverage are not comprehensively analyzed.",
+    "PDF annotations other than form fields, XFA forms, attachments, metadata, and mixed-page image coverage are not comprehensively analyzed.",
     "Page 2: no native text; OCR disabled."
    ]
   }
