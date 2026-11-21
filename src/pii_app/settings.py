@@ -37,6 +37,10 @@ class Settings:
     storage_key_file: str | None = None
     # gap T26a: key of the hash and pseudonymize redaction styles; unset: they are refused.
     pseudonym_key_file: str | None = None
+    # gap T26c: the tokenize vault. All three or none (load_settings checks).
+    vault_key_file: str | None = None
+    vault_url: str | None = None
+    vault_retention_days: int | None = None
     retention_days: int = 7
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
@@ -88,6 +92,16 @@ def load_settings() -> Settings:
     if not retention.isdigit() or int(retention) < 1:
         raise ValueError("PII_RETENTION_DAYS must be a whole number of days, at least 1")
 
+    # gap T26c: the vault is on only with its key, its database and a retention period.
+    vault = {name: os.getenv(name, "").strip() or None
+             for name in ("PII_VAULT_KEY_FILE", "PII_VAULT_URL", "PII_VAULT_RETENTION_DAYS")}
+    if any(vault.values()) and not all(vault.values()):
+        raise ValueError("PII_VAULT_KEY_FILE, PII_VAULT_URL and PII_VAULT_RETENTION_DAYS "
+                         "are set together or not at all")
+    days = vault["PII_VAULT_RETENTION_DAYS"]
+    if days is not None and (not days.isdigit() or int(days) < 1):
+        raise ValueError("PII_VAULT_RETENTION_DAYS must be a whole number of days, at least 1")
+
     limits = {}
     for env, field, default in (("PII_FILE_TIMEOUT_SECONDS", "file_timeout_seconds", "300"),
                                 ("PII_FILE_MEMORY_MB", "file_memory_mb", "2048")):
@@ -114,6 +128,9 @@ def load_settings() -> Settings:
         data_dir=os.getenv("PII_DATA_DIR") or None,
         storage_key_file=os.getenv("PII_STORAGE_KEY_FILE") or None,
         pseudonym_key_file=os.getenv("PII_PSEUDONYM_KEY_FILE") or None,
+        vault_key_file=vault["PII_VAULT_KEY_FILE"],
+        vault_url=vault["PII_VAULT_URL"],
+        vault_retention_days=int(days) if days else None,
         retention_days=int(retention),
         **limits,
     )

@@ -109,6 +109,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   scan recorded (scan_files.segment_digests), or the file is refused
 - transform/redact_pdf.py: PDF writer: every page becomes an image with black boxes; placed
   from PDFium character boxes that must match the scan's text (scanning unchanged)
+- transform/vault.py: the tokenize vault (PII_VAULT_KEY_FILE, PII_VAULT_URL,
+  PII_VAULT_RETENTION_DAYS, all or none): encrypted values behind `[TYPE tok_...]`;
+  POST /v1/detokenize needs the `detokenize` key permission (no role implies it), audited
+  and rate limited (docs/runbooks/vault.md)
 - store/retention.py: "Delete Scan Files Now" and the retention sweep (PII_RETENTION_DAYS)
 
 ### Scheduled source scanning

@@ -5,7 +5,9 @@ export type ScanState =
   | "draft" | "queued" | "running" | "pausing" | "paused" | "completed" | "stopped" | "failed";
 export type Coverage = "scanned" | "partial" | "failed" | "not_scanned";
 // gap T26b: hash, pseudonymize and generalize (backend: redact.STYLES).
-export type Style = "blackout" | "asterisks" | "label" | "partial" | "generalize" | "pseudonymize" | "hash";
+// gap T26c: tokenize (a vault token, reversible only through the vault).
+export type Style = "blackout" | "asterisks" | "label" | "partial" | "generalize" | "pseudonymize"
+  | "tokenize" | "hash";
 
 export interface CoverageReason { code: string; locus: string | null; detail: string | null }
 

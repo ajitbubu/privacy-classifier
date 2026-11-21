@@ -11,7 +11,7 @@
 > | R-DET-4, R-DET-6: labels and thresholds from configuration | T23 | Built |
 > | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
 > | R-DET-7, R-DET-9, R-DET-11: local resolution | T25, T28d1 | Built; the verifier is trained with `privacy-scan train-verifier` |
-> | R-POL-2 to R-POL-4: more actions | T26 | Partly: hash, pseudonymize, generalize built (T26a, T26b); tokenize open (T26c) |
+> | R-POL-2 to R-POL-4: more actions | T26 | Built: hash, pseudonymize, generalize (T26a, T26b), tokenize with a vault (T26c) |
 > | R-POL-7: transformed copy of a PostgreSQL schema | T27 | Built: `privacy-scan transform` and after each scheduled run (T27a, T27b) |
 > | R-EVL-1: evaluation against gold data | T21 | Partly: a model comparison harness |
 > | R-EVL-2, R-TRN-1 to R-TRN-5: gates, data generation, training | T28 | Built (T28a-d) |

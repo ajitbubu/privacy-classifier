@@ -58,6 +58,7 @@ from .store.storage import EncryptedStorage, ObjectAccess, StorageError, load_ke
 from .store.store import AssetRecord, LeaseLost, Store
 from .transform.redact import BOXED, RedactionError, removal_inventory
 from .transform.redaction_service import RedactionService
+from .transform.vault import build_vault
 
 log = logging.getLogger(__name__)
 
@@ -142,6 +143,10 @@ class ScanWorker:
                 if time.monotonic() - last_sweep > retention.SWEEP_SECONDS:
                     last_sweep = time.monotonic()
                     retention.sweep(self.store, self.storage)
+                    # gap T26c: vault rows past PII_VAULT_RETENTION_DAYS.
+                    vault = getattr(self.redactions, "vault", None)
+                    if vault is not None:
+                        vault.sweep()
                 busy = self.run_once()
                 if self.redactions is not None:
                     busy = self.redactions.run_once() or busy
@@ -318,7 +323,8 @@ def main() -> int:
     worker = ScanWorker(store, storage, pipeline, load_keyring(os.getenv("PII_HMAC_KEYRING")),
                         settings, redactions=RedactionService(
                             store, storage, pipeline, settings=settings,
-                            pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file)))
+                            pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file),
+                            vault=build_vault(settings)))  # gap T26c
     stop = threading.Event()
     try:
         worker.serve(stop)

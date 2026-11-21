@@ -26,6 +26,7 @@ from ..audit.keys import (
     KeyRing,
     api_key_actor,
     load_api_keys,
+    load_api_permissions,
     load_api_roles,
     load_keyring,
     load_pseudonym_key,
@@ -65,11 +66,13 @@ from ..transform.redact import (
     LABEL_TEXT,
     LARGE_WRITERS,
     STYLES,
+    VAULT_STYLES,
     RedactionError,
     redactable_extensions,
 )
 from ..transform.redaction_service import MAX_REDACT_BYTES, RedactionService
 from ..transform.results import results
+from ..transform.vault import VaultError, build_vault
 
 scan_gate = threading.Lock()
 
@@ -175,9 +178,13 @@ REVIEWER_WRITES = frozenset({
 })
 
 
+# gap T26c: detokenize is gated by the `detokenize` permission, not by a role.
+PERMISSION_ROUTES = {("POST", "/v1/detokenize"): "detokenize"}
+
+
 def required_role(method: str, path: str) -> str:
     """The least role that may call this route (path as the route declares it)."""
-    if path == "/v1/session":
+    if path == "/v1/session" or (method, path) in PERMISSION_ROUTES:
         return "viewer"
     if method in _SAFE_METHODS:
         return "admin" if path in ADMIN_READS else "viewer"
@@ -220,6 +227,8 @@ async def lifespan(app: FastAPI):
     keys_file = os.getenv("PII_API_KEYS_FILE")
     app.state.api_keys = load_api_keys(keys_file) if keys_file else None
     app.state.api_roles = load_api_roles(keys_file) if keys_file else None
+    # gap T26c: who may detokenize; no role implies it.
+    app.state.api_permissions = load_api_permissions(keys_file) if keys_file else {}
     app.state.pipeline = Pipeline(
         model_detector=build_model_detector(settings),
         model_revision=settings.model_revision,
@@ -239,6 +248,8 @@ async def lifespan(app: FastAPI):
     yield
     if app.state.store is not None:
         app.state.store.close()
+    if app.state.uploads is not None and app.state.uploads.redactions.vault is not None:
+        app.state.uploads.redactions.vault.close()
 
 
 app = FastAPI(
@@ -316,8 +327,15 @@ def get_limits(request: Request):
         # gap T26b: the redaction styles this server can write; hash and pseudonymize
         # only with PII_PSEUDONYM_KEY_FILE.
         "styles": [style for style in STYLES
-                   if style not in KEYED_STYLES or _pseudonym_key_configured(request)],
+                   if (style not in KEYED_STYLES or _pseudonym_key_configured(request))
+                   and (style not in VAULT_STYLES or _vault(request) is not None)],
     }
+
+
+def _vault(request: Request):
+    """gap T26c: the tokenize vault, or None when it is off."""
+    up = getattr(request.app.state, "uploads", None)
+    return None if up is None else up.redactions.vault
 
 
 def _pseudonym_key_configured(request: Request) -> bool:
@@ -406,7 +424,8 @@ def _build_uploads(settings, pipeline: Pipeline, store: Store | None,
     storage = EncryptedStorage(settings.data_dir, load_key(settings.storage_key_file))
     return Uploads(store, storage, keyring, RedactionService(
         store, storage, pipeline,
-        pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file)))
+        pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file),
+        vault=build_vault(settings)))
 
 
 def uploads(request: Request) -> Uploads:
@@ -834,6 +853,9 @@ def _check_style(style: str | None, up: Uploads | None = None) -> None:
     # gap T26a: hash and pseudonymize need PII_PSEUDONYM_KEY_FILE.
     if up is not None and style in KEYED_STYLES and not up.redactions.pseudonym_key:
         raise HTTPException(409, "pseudonym_key_not_configured")
+    # gap T26c: tokenize needs the vault (PII_VAULT_KEY_FILE, _URL, _RETENTION_DAYS).
+    if up is not None and style in VAULT_STYLES and up.redactions.vault is None:
+        raise HTTPException(409, "vault_not_configured")
 
 
 @app.put("/v1/upload-scans/{scan_id}/decisions/types/{entity}")
@@ -993,6 +1015,55 @@ def list_lookups(limit: int = Query(default=100, ge=1, le=1000),
     return {"lookups": [
         {"actor": row.actor, "entity": row.entity, "matches": row.matches,
          "looked_up_ms": row.created_ms} for row in store.lookup_history(limit)]}
+
+
+# --- the tokenize vault (gap T26c; docs/designs/tokenize-vault.md) ----------------
+
+class Detokenize(BaseModel):
+    token: str = Field(min_length=1, max_length=40)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/v1/detokenize")
+def detokenize(body: Detokenize, request: Request, actor: str = Depends(named_actor)):
+    """The value behind one token, for someone with the `detokenize` permission (a key
+    in PII_API_KEYS_FILE that lists it; no role implies it). One token per request, with
+    a reason; every request is audited before anything is returned, and rate limited.
+    The value is in this response only: never logged or stored elsewhere."""
+    vault = _vault(request)
+    if vault is None:
+        raise HTTPException(409, "vault_not_configured")
+    if "detokenize" not in request.app.state.api_permissions.get(actor, frozenset()):
+        raise HTTPException(403, "permission_required")
+    try:
+        value = vault.detokenize(body.token, actor, body.reason)
+    except VaultError as exc:
+        status = {"rate_limited": 429, "reason_required": 422,
+                  "token_not_found": 404, "token_unreadable": 404}.get(exc.code, 503)
+        raise HTTPException(status, exc.code) from None
+    return {"token": body.token, "value": value}
+
+
+class VaultErase(BaseModel):
+    entity: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=500)
+    reason: str = Field(min_length=1, max_length=500)
+
+
+@app.post("/v1/vault/erase")
+def vault_erase(body: VaultErase, request: Request, actor: str = Depends(named_actor)):
+    """A data subject's erasure: delete the vault row for this value, so every token
+    for it resolves to nothing. Admin; audited; the value is never stored or logged."""
+    vault = _vault(request)
+    if vault is None:
+        raise HTTPException(409, "vault_not_configured")
+    if not is_data_type(body.entity):
+        raise HTTPException(422, "unknown_data_type")
+    try:
+        erased = vault.erase(body.entity, body.value, actor, body.reason)
+    except VaultError as exc:
+        raise HTTPException(422 if exc.code == "reason_required" else 503, exc.code) from None
+    return {"entity": body.entity, "erased": erased}
 
 
 # --- browser sign-in (TODOS.md "Real browser login") -------------------------------

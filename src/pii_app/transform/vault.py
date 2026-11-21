@@ -1,0 +1,233 @@
+"""The tokenize vault (gap T26c; engine plan R-POL-4; design docs/designs/tokenize-vault.md,
+approved 2026-11-18).
+
+The `tokenize` redaction style replaces a value with `[TYPE tok_...]` and keeps the original
+here, encrypted, so that someone with the `detokenize` permission can get it back, one
+audited request at a time.
+
+- Its own database (PII_VAULT_URL) and key (PII_VAULT_KEY_FILE): not the store, the storage
+  key, the fingerprint key ring or the pseudonym key. Two subkeys by HKDF-SHA256: one
+  encrypts values (AES-256-GCM, additional data = token and data type), one makes the
+  lookup index (HMAC-SHA256 of the data type and the normalized value).
+- One random token per (data type, value): `tok_` + 26 base32 characters (128 random bits),
+  never derived from the value. The lookup index finds the token for a value seen before,
+  so the same value gets the same token; testing a guess needs the index subkey.
+- Rows expire PII_VAULT_RETENTION_DAYS after their last use; the sweep deletes them. A data
+  subject's rows are deleted by value (erase).
+- Every detokenize and erase is written to the audit table before anything is returned,
+  failures too. The audit table holds no values. Detokenize is rate limited per caller.
+
+Nothing here logs a value or a token.
+"""
+
+import base64
+import hashlib
+import hmac
+import secrets
+import time
+from collections import deque
+from collections.abc import Callable
+
+import sqlalchemy as sa
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+from ..audit.normalize import normalize
+from ..schema import ScanError
+
+DAY_MS = 86_400_000
+RATE_LIMIT = 30  # detokenize calls per caller
+RATE_WINDOW_S = 3600.0
+TOKEN_PREFIX = "tok_"
+
+metadata = sa.MetaData()
+tokens = sa.Table(
+    "vault_tokens", metadata,
+    sa.Column("token", sa.String(40), primary_key=True),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("lookup", sa.String(64), nullable=False, unique=True),
+    sa.Column("nonce", sa.LargeBinary(12), nullable=False),
+    sa.Column("ciphertext", sa.LargeBinary, nullable=False),
+    sa.Column("key_id", sa.String(16), nullable=False),
+    sa.Column("origin", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("expires_ms", sa.BigInteger, nullable=False, index=True),
+)
+audit = sa.Table(
+    "vault_audit", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("action", sa.String(20), nullable=False),  # detokenize | erase
+    sa.Column("token", sa.String(40), nullable=True),
+    sa.Column("entity", sa.String(100), nullable=True),
+    sa.Column("reason", sa.String(500), nullable=False),
+    sa.Column("result", sa.String(40), nullable=False),
+)
+
+
+class VaultError(Exception):
+    """A fixed code; never a value or a token."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+def _subkey(key: bytes, purpose: str) -> bytes:
+    return HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                info=f"pii-vault-v1|{purpose}".encode()).derive(bytes(key))
+
+
+def _identity(entity: str, value: str) -> str:
+    try:
+        return normalize(entity, value)
+    except ScanError:  # a merged span's type may have no rule for this text
+        return " ".join(value.split())
+
+
+class Vault:
+    def __init__(self, url: str, key: bytes, retention_days: int,
+                 clock: Callable[[], float] = time.time):
+        if retention_days < 1:
+            raise VaultError("vault_retention_required")
+        self._encrypt = AESGCM(_subkey(key, "enc"))
+        self._index = _subkey(key, "index")
+        self.key_id = hashlib.sha256(_subkey(key, "id")).hexdigest()[:16]
+        self.retention_ms = retention_days * DAY_MS
+        self._clock = clock
+        self._calls: dict[str, deque] = {}
+        try:
+            self.engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+            metadata.create_all(self.engine)
+        except (ImportError, sa.exc.NoSuchModuleError):
+            raise VaultError("vault_driver_missing") from None
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None  # the message may hold the URL
+
+    def __repr__(self) -> str:
+        return "Vault(<hidden>)"
+
+    def close(self) -> None:
+        self.engine.dispose()
+
+    def _now_ms(self) -> int:
+        return int(self._clock() * 1000)
+
+    def _lookup(self, entity: str, value: str) -> str:
+        message = f"{entity}\x00{_identity(entity, value)}".encode("utf-8")
+        return hmac.new(self._index, message, hashlib.sha256).hexdigest()
+
+    def tokenize(self, entity: str, value: str, origin: str) -> str:
+        """The token for this value, made on first use. Each use renews the row's expiry."""
+        lookup, now = self._lookup(entity, value), self._now_ms()
+        expires = now + self.retention_ms
+        try:
+            with self.engine.begin() as conn:
+                found = conn.execute(sa.select(tokens.c.token).where(tokens.c.lookup == lookup)
+                                     ).scalar_one_or_none()
+                if found is not None:
+                    conn.execute(tokens.update().where(tokens.c.token == found)
+                                 .values(expires_ms=expires))
+                    return found
+                token = TOKEN_PREFIX + base64.b32encode(secrets.token_bytes(16)).decode().rstrip("=")
+                nonce = secrets.token_bytes(12)
+                ciphertext = self._encrypt.encrypt(nonce, value.encode("utf-8"),
+                                                   f"{token}|{entity}".encode())
+                conn.execute(tokens.insert().values(
+                    token=token, entity=entity, lookup=lookup, nonce=nonce,
+                    ciphertext=ciphertext, key_id=self.key_id, origin=origin[:200],
+                    created_ms=now, expires_ms=expires))
+                return token
+        except sa.exc.IntegrityError:  # another writer made it first
+            with self.engine.connect() as conn:
+                return conn.execute(sa.select(tokens.c.token)
+                                    .where(tokens.c.lookup == lookup)).scalar_one()
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+
+    def _record(self, conn, actor: str, action: str, token: str | None, entity: str | None,
+                reason: str, result: str) -> None:
+        conn.execute(audit.insert().values(created_ms=self._now_ms(), actor=actor[:200],
+                                           action=action, token=token, entity=entity,
+                                           reason=reason[:500], result=result))
+
+    def _rate_limited(self, actor: str) -> bool:
+        now = self._clock()
+        calls = self._calls.setdefault(actor, deque())
+        while calls and now - calls[0] > RATE_WINDOW_S:
+            calls.popleft()
+        if len(calls) >= RATE_LIMIT:
+            return True
+        calls.append(now)
+        return False
+
+    def detokenize(self, token: str, actor: str, reason: str) -> str:
+        """The value behind one token. The request is audited before anything is returned,
+        whatever the result. Raises VaultError: reason_required, rate_limited,
+        token_not_found, token_unreadable."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise VaultError("reason_required")
+        token = token if isinstance(token, str) and token.startswith(TOKEN_PREFIX) else ""
+        try:
+            with self.engine.begin() as conn:
+                if self._rate_limited(actor):
+                    self._record(conn, actor, "detokenize", token or None, None, reason,
+                                 "rate_limited")
+                    result, value = "rate_limited", None
+                else:
+                    row = conn.execute(sa.select(tokens).where(tokens.c.token == token)).first()
+                    value, result = None, "token_not_found"
+                    if row is not None and row.expires_ms > self._now_ms():
+                        try:
+                            value = self._encrypt.decrypt(
+                                row.nonce, row.ciphertext,
+                                f"{row.token}|{row.entity}".encode()).decode("utf-8")
+                            result = "ok"
+                        except (InvalidTag, UnicodeDecodeError):
+                            result = "token_unreadable"
+                    self._record(conn, actor, "detokenize", token or None,
+                                 row.entity if row is not None else None, reason, result)
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+        if value is None:
+            raise VaultError(result)
+        return value
+
+    def erase(self, entity: str, value: str, actor: str, reason: str) -> int:
+        """Delete this value's row (a data subject's erasure request); audited. Returns
+        how many rows went (0 or 1). Its tokens then resolve to nothing, everywhere."""
+        reason = (reason or "").strip()
+        if not reason:
+            raise VaultError("reason_required")
+        lookup = self._lookup(entity, value)
+        try:
+            with self.engine.begin() as conn:
+                deleted = conn.execute(tokens.delete().where(tokens.c.lookup == lookup)).rowcount
+                self._record(conn, actor, "erase", None, entity, reason,
+                             "erased" if deleted else "not_found")
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+        return deleted
+
+    def sweep(self) -> int:
+        """Delete rows past their expiry; returns how many."""
+        try:
+            with self.engine.begin() as conn:
+                return conn.execute(tokens.delete()
+                                    .where(tokens.c.expires_ms <= self._now_ms())).rowcount
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+
+
+def build_vault(settings) -> Vault | None:
+    """The vault the settings describe, or None when it is off (gap T26c)."""
+    if not settings.vault_url:
+        return None
+    from ..audit.keys import load_vault_key
+
+    return Vault(settings.vault_url, load_vault_key(settings.vault_key_file),
+                 settings.vault_retention_days)

@@ -44,6 +44,7 @@ from ..store.store import NEEDS_REVIEW, Store
 from .redact import (
     PARTIAL_MIN,
     STYLES,
+    VAULT_STYLES,
     StyleOptions,
     _canonical_text_locus,
     _row_cells,
@@ -61,6 +62,10 @@ NO_REVEAL = {
     "CHILD_AGE", "CARD_SECURITY_CODE", "CARD_EXPIRY", "PRECISE_GEOLOCATION",
     "FINANCIAL_DETAILS", "COMMUNICATION_CONTENT",
 }
+
+
+# gap T26c: what Preview shows in place of a vault token.
+PREVIEW_TOKEN = "tok_…"
 
 
 def preview_mask(value: str, entity: str) -> str:
@@ -343,6 +348,26 @@ class _Large:
         return text_value(self.reader, self.index, start, end)
 
 
+def span_values(storage: EncryptedStorage, file: dict, spans: list,
+                limits: PreviewLimits) -> list[str | None]:
+    """gap T26c: the source text at each span (canonical locus and offsets), read through
+    the same isolated child as Preview, so the parent never parses the file itself. None
+    where a value cannot be read."""
+    large = file["size_bytes"] > LARGE_PREVIEW_BYTES
+    if large and file["extension"] not in LARGE_PREVIEW_TYPES:
+        return [None] * len(spans)
+    ok, parsed = _parsed(storage, file, LARGE_PREVIEW_TYPES[file["extension"]] if large else None,
+                         limits)
+    if not ok or parsed is None:
+        return [None] * len(spans)
+    with ExitStack() as stack:
+        try:
+            source = _Large(storage, file, stack, parsed) if large else _Mapped(parsed)
+            return [source.value(_locus(s.locus), s.start, s.end) for s in spans]
+        except (StorageError, ScanError, csv.Error):
+            return [None] * len(spans)
+
+
 def _sources(storage: EncryptedStorage, scan: dict, files: dict, rows: list,
              stack: ExitStack, limits: PreviewLimits) -> dict:
     """File id -> a value source, or the reason values can't be shown."""
@@ -389,7 +414,9 @@ def _rows(rows: list, sources: dict, files: dict, partly: set, style: str,
             else:
                 masked = preview_mask(value, r["entity"])
                 if effective is not None:
-                    after = mask(value, r["entity"], effective, options, r["label_number"], key)
+                    # gap T26c: a token is made only when the copy is written, never for a preview.
+                    after = mask(value, r["entity"], effective, options, r["label_number"], key,
+                                 PREVIEW_TOKEN if effective in VAULT_STYLES else "")
                 del value
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],

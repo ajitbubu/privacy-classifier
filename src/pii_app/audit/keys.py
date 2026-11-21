@@ -65,27 +65,48 @@ class PseudonymKey(bytes):
     __str__ = __repr__
 
 
+def _secret_key(path: str, name: str) -> bytes:
+    """32 raw bytes or 64 hex characters, in a file only its owner can read. Codes are
+    <name>_key_insecure, _unreadable, _invalid."""
+    try:
+        info = os.stat(path)
+        if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise KeyConfigError(f"{name}_key_insecure")
+        data = Path(path).read_bytes()
+    except OSError:
+        raise KeyConfigError(f"{name}_key_unreadable") from None
+    if len(data) != 32:
+        try:
+            data = bytes.fromhex(data.decode("ascii").strip())
+        except (UnicodeDecodeError, ValueError):
+            raise KeyConfigError(f"{name}_key_invalid") from None
+    if len(data) != 32:
+        raise KeyConfigError(f"{name}_key_invalid")
+    return data
+
+
 def load_pseudonym_key(path: str | None) -> PseudonymKey | None:
     """gap T26a: the key in PII_PSEUDONYM_KEY_FILE, 32 raw bytes or 64 hex characters, in a
     file only its owner can read. None when no file is configured: the two styles that
     need it are then refused. A configured file that is missing or wrong refuses to start."""
     if not path:
         return None
-    try:
-        info = os.stat(path)
-        if info.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-            raise KeyConfigError("pseudonym_key_insecure")
-        data = Path(path).read_bytes()
-    except OSError:
-        raise KeyConfigError("pseudonym_key_unreadable") from None
-    if len(data) != 32:
-        try:
-            data = bytes.fromhex(data.decode("ascii").strip())
-        except (UnicodeDecodeError, ValueError):
-            raise KeyConfigError("pseudonym_key_invalid") from None
-    if len(data) != 32:
-        raise KeyConfigError("pseudonym_key_invalid")
-    return PseudonymKey(data)
+    return PseudonymKey(_secret_key(path, "pseudonym"))
+
+
+class VaultKey(bytes):
+    """The tokenize vault's key (gap T26c). Never printed."""
+
+    def __repr__(self) -> str:
+        return "VaultKey(<hidden>)"
+
+    __str__ = __repr__
+
+
+def load_vault_key(path: str) -> VaultKey:
+    """gap T26c: the key in PII_VAULT_KEY_FILE (same rules as the pseudonym key). It is
+    not the storage key, the fingerprint key ring or the pseudonym key."""
+    return VaultKey(_secret_key(path, "vault"))
 
 
 def _read_json(path: str | None, missing_code: str) -> object:
@@ -174,10 +195,14 @@ def finding_identity(
 ROLES = ("viewer", "reviewer", "admin")
 
 
+# gap T26c: permissions a key may carry beyond its role. Not implied by any role.
+PERMISSIONS = ("detokenize",)
+
+
 def _api_key_entries(path: str) -> list[tuple[str, str, str | None]]:
     """(sha256 hex, actor, role or None) for each entry. An entry's value is the
-    actor's name, or {"actor": name, "role": role}. Invalid content fails
-    startup explicitly."""
+    actor's name, or {"actor": name, "role": role} with an optional "permissions" list
+    (see api_key_permissions). Invalid content fails startup explicitly."""
     data = _read_json(path, "api_keys_file_unavailable")
     if not isinstance(data, dict) or not data:
         raise KeyConfigError("api_keys_file_invalid")
@@ -187,7 +212,12 @@ def _api_key_entries(path: str) -> list[tuple[str, str, str | None]]:
             raise KeyConfigError("api_keys_file_invalid")
         actor, role = value, None
         if isinstance(value, dict):
-            if set(value) != {"actor", "role"} or value["role"] not in ROLES:
+            if (not {"actor", "role"} <= set(value) <= {"actor", "role", "permissions"}
+                    or value["role"] not in ROLES):
+                raise KeyConfigError("api_keys_file_invalid")
+            permissions = value.get("permissions", [])
+            if (not isinstance(permissions, list)
+                    or not all(item in PERMISSIONS for item in permissions)):
                 raise KeyConfigError("api_keys_file_invalid")
             actor, role = value["actor"], value["role"]
         if not isinstance(actor, str) or not actor.strip():
@@ -215,6 +245,22 @@ def load_api_roles(path: str) -> dict[str, str]:
         if seen.setdefault(actor, role) != role:
             raise KeyConfigError("api_keys_file_invalid")
     return {actor: role for actor, role in seen.items() if role is not None}
+
+
+def load_api_permissions(path: str) -> dict[str, frozenset[str]]:
+    """gap T26c: {actor: permissions} for actors given any. Like a role, a permission
+    belongs to the person: two keys of one actor must list the same ones."""
+    data = _read_json(path, "api_keys_file_unavailable")
+    _api_key_entries(path)  # validates the whole file first
+    seen: dict[str, frozenset[str]] = {}
+    for value in data.values():
+        if not isinstance(value, dict):
+            actor, permissions = value, frozenset()
+        else:
+            actor, permissions = value["actor"], frozenset(value.get("permissions", []))
+        if seen.setdefault(actor, permissions) != permissions:
+            raise KeyConfigError("api_keys_file_invalid")
+    return {actor: permissions for actor, permissions in seen.items() if permissions}
 
 
 def api_key_actor(api_keys: dict[str, str], presented: str | None) -> str | None:

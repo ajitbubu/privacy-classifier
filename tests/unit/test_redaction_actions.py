@@ -27,6 +27,7 @@ from pii_app.transform.redact import (
     GENERALIZED,
     KEYED_STYLES,
     STYLES,
+    VAULT_STYLES,
     RedactionError,
     Span,
     StyleOptions,
@@ -91,8 +92,8 @@ def test_keyed_styles_are_refused_without_a_key():
     with pytest.raises(RedactionError) as error:
         redact_txt(f"Email: {EMAIL}\n".encode(), [Span("text", 7, 7 + len(EMAIL), "EMAIL", "hash")])
     assert error.value.code == "pseudonym_key_missing"
-    # The other styles need none.
-    for style in set(STYLES) - set(KEYED_STYLES):
+    # The other styles need none (tokenize needs a vault token instead: gap T26c).
+    for style in set(STYLES) - set(KEYED_STYLES) - set(VAULT_STYLES):
         assert mask(EMAIL, "EMAIL", style)
 
 
@@ -256,7 +257,8 @@ def _scanned(client, style="label"):
 def test_the_api_previews_the_keyed_styles_when_a_key_is_configured(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path, pseudonym_key=True) as client:
         # gap T26b: the server says which styles it can write.
-        assert client.get("/v1/limits", headers=NAMED).json()["styles"] == list(STYLES)
+        assert client.get("/v1/limits", headers=NAMED).json()["styles"] == [
+            style for style in STYLES if style not in VAULT_STYLES]  # no vault here
         scan_id = _scanned(client, style="hash")
         for style, expected in (("hash", _mac(EMAIL)[:16]),
                                 ("pseudonymize", f"[EMAIL ADDRESS {_mac(EMAIL)[:12].upper()}]")):
@@ -279,7 +281,7 @@ def test_the_api_refuses_the_keyed_styles_without_a_key(monkeypatch, tmp_path):
     with _client(monkeypatch, tmp_path, pseudonym_key=False) as client:
         # gap T26b
         assert client.get("/v1/limits", headers=NAMED).json()["styles"] == [
-            style for style in STYLES if style not in KEYED_STYLES]
+            style for style in STYLES if style not in KEYED_STYLES + VAULT_STYLES]
         draft = client.post("/v1/upload-scans", json={"name": "Q3"}, headers=NAMED).json()["id"]
         assert upload(client, draft, "notes.txt", f"Email: {EMAIL}\n".encode()).status_code == 201
         refused = client.post(f"/v1/upload-scans/{draft}/start",

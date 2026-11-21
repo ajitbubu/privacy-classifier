@@ -125,6 +125,7 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         ("GET", "/v1/lookups"), ("POST", "/v1/lookup"),
         ("POST", "/v1/policies"), ("DELETE", "/v1/policies/{policy_id}"),
         ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/{custom_type_id}"),
+        ("POST", "/v1/vault/erase"),  # gap T26c
     }
 
 

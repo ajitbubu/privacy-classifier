@@ -31,6 +31,8 @@ Styles (gap T26a adds the last three before partial):
   blackout, asterisks, label, partial   PRD X1-X7
   hash          the first 16 hex characters of HMAC-SHA256(key, normalized value)
   pseudonymize  the label with 12 of those characters: [PERSON 7F3A9C21B04D]
+  tokenize      the label with a vault token: [PERSON tok_...] (gap T26c); reversible only
+                through the vault (transform/vault.py), one audited request at a time
   generalize    a coarser value where one is defined (GENERALIZED), else the label
 hash and pseudonymize give the same output for the same value in every file and scan
 while the key (PII_PSEUDONYM_KEY_FILE) is the same; without a key they are refused.
@@ -68,7 +70,10 @@ LARGE_WRITERS = {".txt": "text", ".log": "log", ".csv": "csv"}
 BOXED = {*IMAGE_FORMATS, ".pdf"}
 
 # Strictest first: when overlapping spans merge, the earlier style wins (ui eng D17).
-STYLES = ("blackout", "asterisks", "label", "hash", "pseudonymize", "generalize", "partial")
+STYLES = ("blackout", "asterisks", "label", "hash", "pseudonymize", "tokenize", "generalize",
+          "partial")
+# gap T26c: the style whose output the vault can reverse (transform/vault.py).
+VAULT_STYLES = ("tokenize",)
 # gap T26a (plan R-POL-3): styles that need the pseudonym key.
 KEYED_STYLES = ("hash", "pseudonymize")
 HASH_HEX = 16  # 64 bits of the MAC
@@ -98,6 +103,7 @@ MASK_SHAPES: dict[str, Callable[[str], bool]] = {
     "label": lambda held: _LABEL_SHAPE.fullmatch(held) is not None,
     "hash": lambda held: re.fullmatch(r"[0-9a-f]{%d}" % HASH_HEX, held) is not None,
     "pseudonymize": lambda held: _LABEL_SHAPE.fullmatch(held) is not None,
+    "tokenize": lambda held: _LABEL_SHAPE.fullmatch(held) is not None,  # gap T26c
     "partial": lambda held: _starred(held, max(PARTIAL_KEEP_RANGE)),
     "generalize": lambda held: (_GENERALIZED_SHAPE.fullmatch(held) is not None
                                 or _LABEL_SHAPE.fullmatch(held) is not None
@@ -180,6 +186,9 @@ class Span(NamedTuple):
     # gap T26a: the pseudonym key, for the hash and pseudonymize styles. Set by the
     # service from PII_PSEUDONYM_KEY_FILE; never stored.
     key: bytes = b""
+    # gap T26c: the vault token for a tokenize span, set by the service before the
+    # writer runs; the writer never sees the vault or its key.
+    token: str = ""
 
 
 @dataclass
@@ -253,7 +262,7 @@ def generalized(value: str, entity: str) -> str | None:
 
 def mask(value: str, entity: str, style: str,
          options: StyleOptions = DEFAULT_OPTIONS, number: int | None = None,
-         key: bytes = b"") -> str:
+         key: bytes = b"", token: str = "") -> str:
     """The masked form of one value. Only the writer, in memory, sees `value`."""
     if style == "blackout":
         return "█" * len(value)
@@ -267,6 +276,10 @@ def mask(value: str, entity: str, style: str,
     if style == "pseudonymize":
         code = _keyed_digest(value, entity, key)[:PSEUDONYM_HEX].upper()
         return _label(entity, options, f" {code}")
+    if style == "tokenize":  # gap T26c
+        if not token:
+            raise RedactionError("vault_token_missing")
+        return _label(entity, options, f" {token}")
     if style == "generalize":
         coarser = generalized(value, entity)
         return _label(entity, options) if coarser is None else coarser
@@ -350,7 +363,7 @@ def _redact_plain(data: bytes, spans: Iterable[Span], locus: str) -> Redacted:
     text = _decode(data)
     if ordered and ordered[-1].end > len(text):
         raise RedactionError("position_out_of_range")
-    replacements = [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style, s.options, s.number, s.key))
+    replacements = [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style, s.options, s.number, s.key, s.token))
                     for s in ordered]
     output, placed = _apply(text, replacements)
     out = _decode(_encode(output, data))
@@ -398,7 +411,7 @@ def redact_plain_stream(source, spans: Iterable[Span], locus: str,
                     value.append(piece)
                     cursor += len(piece)
                     if position + cursor == span.end:
-                        replacement = mask("".join(value), span.entity, span.style, span.options, span.number, span.key)
+                        replacement = mask("".join(value), span.entity, span.style, span.options, span.number, span.key, span.token)
                         write(replacement.encode("utf-8"))
                         placed.append((locus, out_position, out_position + len(replacement),
                                        span.style, replacement))
@@ -512,7 +525,7 @@ def _renamed_headers(segment: str, cells: list[_Cell],
             old = segment[cell.start:cell.end]
             new, _placed = _apply(old, [
                 (s.start - cell.start, s.end - cell.start,
-                 mask(segment[s.start:s.end], s.entity, s.style, s.options, s.number, s.key)) for s in inside])
+                 mask(segment[s.start:s.end], s.entity, s.style, s.options, s.number, s.key, s.token)) for s in inside])
             renamed[cell.column] = (len(old), new)
     return renamed
 
@@ -522,7 +535,7 @@ def _masked_segment(segment: str, cells: list[_Cell], spans: list[Span],
     """A row's segment after its masks and, for a data row, its changed labels.
     Returns the text and (start, end, replacement, span) per mask, positions in
     the new text. Pass renamed={} for the header row itself."""
-    changes = [(s.start, s.end, mask(segment[s.start:s.end], s.entity, s.style, s.options, s.number, s.key), s)
+    changes = [(s.start, s.end, mask(segment[s.start:s.end], s.entity, s.style, s.options, s.number, s.key, s.token), s)
                for s in spans]
     changes += [(c.start - 2 - renamed[c.column][0], c.start - 2, renamed[c.column][1], None)
                 for c in cells if c.column in renamed]  # "<label>: <value>"
@@ -572,7 +585,7 @@ def redact_csv(data: bytes, spans: Iterable[Span]) -> Redacted:
     for (row, column), cell_spans in edits.items():
         value = rows[row][column]
         rows[row][column], _placed = _apply(value, [
-            (start, end, mask(value[start:end], span.entity, span.style, span.options, span.number, span.key))
+            (start, end, mask(value[start:end], span.entity, span.style, span.options, span.number, span.key, span.token))
             for start, end, span in cell_spans])
 
     terminator = "\r\n" if "\r\n" in text else "\n"
@@ -680,7 +693,7 @@ def redact_csv_stream(source, spans: Iterable[Span],
                 for column, cell_spans in edits.items():
                     value = row[column]
                     row[column], _p = _apply(value, [
-                        (start, end, mask(value[start:end], span.entity, span.style, span.options, span.number, span.key))
+                        (start, end, mask(value[start:end], span.entity, span.style, span.options, span.number, span.key, span.token))
                         for start, end, span in cell_spans])
                 _expected, masks = _masked_segment(segment, cells, row_spans,
                                                    {} if is_header else renamed)
@@ -788,7 +801,7 @@ def redact_json(data: bytes, spans: Iterable[Span]) -> Redacted:
 
     def masked(base: str, edits: list) -> str:
         edits.sort(key=lambda e: e[0])
-        out, _ = _apply(base, [(a, b, mask(base[a:b], s.entity, s.style, s.options, s.number, s.key)) for a, b, s in edits])
+        out, _ = _apply(base, [(a, b, mask(base[a:b], s.entity, s.style, s.options, s.number, s.key, s.token)) for a, b, s in edits])
         return out
 
     for base, container, slot, edits in value_edits.values():
@@ -824,7 +837,7 @@ def redact_json(data: bytes, spans: Iterable[Span]) -> Redacted:
         by_locus.setdefault(span.locus, []).append(span)
     for locus, locus_spans in by_locus.items():
         source = specs[locus]["text"]
-        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style, s.options, s.number, s.key))
+        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style, s.options, s.number, s.key, s.token))
                         for s in sorted(locus_spans, key=lambda s: s.start)]
         expected, positions = _apply(source, replacements)
         if out_specs.get(locus, {}).get("text") != expected:
@@ -920,7 +933,7 @@ def redact_xml(data: bytes, spans: Iterable[Span]) -> Redacted:
 
     for kind, node, attr, raw, _lead, items in edits.values():
         items.sort(key=lambda e: e[0])
-        new, _ = _apply(raw, [(a, b, mask(raw[a:b], s.entity, s.style, s.options, s.number, s.key)) for a, b, s in items])
+        new, _ = _apply(raw, [(a, b, mask(raw[a:b], s.entity, s.style, s.options, s.number, s.key, s.token)) for a, b, s in items])
         if kind == "attr":
             node.set(attr, new)
         elif kind == "text":
@@ -950,7 +963,7 @@ def redact_xml(data: bytes, spans: Iterable[Span]) -> Redacted:
     for locus, locus_spans in by_locus.items():
         source = specs[locus]["text"]
         locus_spans.sort(key=lambda s: s.start)
-        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style, s.options, s.number, s.key))
+        replacements = [(s.start, s.end, mask(source[s.start:s.end], s.entity, s.style, s.options, s.number, s.key, s.token))
                         for s in locus_spans]
         expected, positions = _apply(source, replacements)
         if out_specs.get(locus, {}).get("text") != expected:
@@ -1125,7 +1138,7 @@ def redact_xlsx(data: bytes, spans: Iterable[Span]) -> Redacted:
 
         value = cell_text(target.value)
         items.sort(key=lambda e: e[0])
-        target.value, _ = _apply(value, [(a, b, mask(value[a:b], s.entity, s.style, s.options, s.number, s.key))
+        target.value, _ = _apply(value, [(a, b, mask(value[a:b], s.entity, s.style, s.options, s.number, s.key, s.token))
                                          for a, b, s in items])
 
     # Drop what extraction doesn't scan (ui eng D15); listed by xlsx_removals.
@@ -1391,7 +1404,7 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
         texts = [r.text for r in runs]
         text = paragraph.text
         for (start, end), span in reversed(ordered_items):
-            _replace_across_runs(texts, start, end, mask(text[start:end], span.entity, span.style, span.options, span.number, span.key))
+            _replace_across_runs(texts, start, end, mask(text[start:end], span.entity, span.style, span.options, span.number, span.key, span.token))
         for run, new in zip(runs, texts):
             if run.text != new:
                 run.text = new
@@ -1444,7 +1457,7 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
         if text is None:
             continue
         items = applied.get(id(paragraph._p), [])
-        new_text, positions = _apply(text, [(a, b, mask(text[a:b], s.entity, s.style, s.options, s.number, s.key))
+        new_text, positions = _apply(text, [(a, b, mask(text[a:b], s.entity, s.style, s.options, s.number, s.key, s.token))
                                             for (a, b), s in items])
         if new_text.strip():
             expected[path] = new_text
@@ -1573,7 +1586,7 @@ def redact_eml(data: bytes, spans: Iterable[Span]) -> Redacted:
         items = sorted(items, key=lambda s: s.start)
         if items and items[-1].end > len(text):
             raise RedactionError("position_out_of_range")
-        return _apply(text, [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style, s.options, s.number, s.key))
+        return _apply(text, [(s.start, s.end, mask(text[s.start:s.end], s.entity, s.style, s.options, s.number, s.key, s.token))
                              for s in items])
 
     # Headers: a span inside one header's value is used as is. A span across
