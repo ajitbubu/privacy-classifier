@@ -7,8 +7,8 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, Health, Limits,
-  NewCustomType, NewReport, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
+  Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing,
+  FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
   ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
@@ -82,6 +82,12 @@ export const api = {
   redaction: () => request<RedactionOverview>("GET", "/v1/redaction"),
   // web W22
   sources: () => request<{ sources: SourceView[] }>("GET", "/v1/sources"),
+  // gap T59: folders on the scanning machine, scanned in place (admin only)
+  folders: (path: string | null) =>
+    request<FolderListing>("GET", path === null ? "/v1/folders" : `/v1/folders?${new URLSearchParams({ path })}`),
+  createFolderSource: (body: NewFolderSource) => request<FolderSource>("POST", "/v1/folder-sources", body),
+  scanFolderSource: (name: string) =>
+    request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`),
   // web W25
   findings: (query: FindingQuery) => request<FindingsPage>("GET", `/v1/findings?${findingParams(query)}`),
   finding: (scope: FindingScope, id: string) =>
