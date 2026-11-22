@@ -41,10 +41,20 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
   box-shadow: var(--ring-hairline), var(--shadow-sm); }
 
 /* Shell: rail + page, as in the canvas (Main.dc.html, Rail.dc.html; web W6). */
+/* Canvas: Chrome has no ui-monospace and Consolas is Windows-only, so the DS stack fell back
+   to Courier; these name the system monospace faces first. */
+:root:root { --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+/* Canvas: every select trigger is 44px (the DS lg size is 40). */
+.dsg-select-trigger, .dsg-select-trigger[data-size] { height: 44px; }
+/* Canvas .reg: a pack or regulation name as a small square chip. */
+.reg { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px; font-size: 11px;
+  font-weight: 600; white-space: nowrap; background: var(--card); color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--border); }
+.regs { display: flex; flex-wrap: wrap; gap: 4px; max-width: 200px; }
 .shell { box-sizing: border-box; min-height: 100vh; padding: 16px; display: flex;
   flex-wrap: wrap; align-items: stretch; gap: 16px; font-family: var(--font-sans);
   color: var(--foreground); }
-.shell-main { flex: 999 1 560px; min-width: 0; max-width: 1280px; display: flex;
+.shell-main { flex: 999 1 560px; min-width: 0; display: flex;
   flex-direction: column; padding: 0 0 32px; }
 
 /* The rail is the design system's Sidebar (108px, navy). Only what the canvas
@@ -125,9 +135,6 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
    absolutely positioned .sr-only cell would otherwise widen the page on a phone. */
 .dsg-table-container { position: relative; }
 .h44 .dsg-select-trigger { height: 44px; min-width: 170px; }
-.cnt { display: inline-flex; min-width: 22px; height: 20px; padding: 0 6px; box-sizing: border-box;
-  align-items: center; justify-content: center; border-radius: 999px; background: var(--muted);
-  border: 1px solid var(--border); font-size: 12px; font-weight: 600; }
 .scan-name { font-weight: 600; color: var(--foreground); text-decoration: underline;
   text-decoration-color: var(--border); text-underline-offset: 4px; }
 .scan-name:hover { color: var(--primary); }
@@ -414,7 +421,7 @@ a.dsg-btn:hover { text-decoration: none; }
   border-bottom: 1px solid var(--border); }
 .sbs-note { padding: 16px 20px 0; }
 .sbs-title { padding: 18px 20px 6px; }
-.sbs-line { padding: 0 20px; font-family: Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.9;
+.sbs-line { padding: 0 20px; font-family: var(--font-mono); font-size: 13px; line-height: 1.9;
   white-space: pre-wrap; overflow-wrap: anywhere; min-height: calc(13px * 1.9); }
 .sbs-cover { display: flex; flex-direction: column; }
 .sbs-cover > .dv-locked { position: sticky; top: 76px; flex: none; }
@@ -700,9 +707,9 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .src-job { display: flex; flex-direction: column; gap: 8px; }
 .src-job-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .src-yaml { margin: 0; padding: 14px 16px; border-radius: 12px; background: #0D1120; color: #E6EAF2;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6;
+  font-family: var(--font-mono); font-size: 12.5px; line-height: 1.6;
   white-space: pre; overflow-x: auto; }
 .src-yaml-c { color: #9AA4B8; }
 .src-next { display: flex; flex-direction: column; gap: 8px; }
 .src-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
-.src-steps code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }
+.src-steps code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }

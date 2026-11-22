@@ -148,11 +148,11 @@ export function RunningScans() {
           <p className="page-lede">Every scan, the pack it follows, and how far it has got. Pause, resume or stop any of them.</p>
         </div>
         {canRun ? (
-          <Button variant="default" size="xl" as={Link} to="/scans/new">
+          <Button variant="default" as={Link} to="/scans/new">
             <Plus aria-hidden="true" />New Scan
           </Button>
         ) : (
-          <Button variant="default" size="xl" disabled><Plus aria-hidden="true" />New Scan</Button>
+          <Button variant="default" disabled><Plus aria-hidden="true" />New Scan</Button>
         )}
       </header>
 
@@ -172,7 +172,7 @@ export function RunningScans() {
       <TabsList variant="line" className="tabs44" aria-label="Scan lists">
         {TABS.map((t) => (
           <TabsTrigger key={t.id} active={tab === t.id} onSelect={() => setTab(t.id)}>
-            {t.label} <span className="cnt">{counts[t.id]}</span>
+            {t.label} <Badge variant={tab === t.id ? (t.id === "failed" ? "destructive" : "default") : "secondary"}>{counts[t.id]}</Badge>
           </TabsTrigger>
         ))}
       </TabsList>
@@ -192,11 +192,11 @@ export function RunningScans() {
           <EmptyState title={EMPTY[tab].title} description={EMPTY[tab].description} />
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 12 }}>
             {tab === "active" && (
-              <Button variant="outline" size="xl" onClick={() => setTab("completed")}>
+              <Button variant="outline" onClick={() => setTab("completed")}>
                 View Completed Scans
               </Button>
             )}
-            {canRun && <Button variant="default" size="xl" as={Link} to="/scans/new">Start a New Scan</Button>}
+            {canRun && <Button variant="default" as={Link} to="/scans/new">Start a New Scan</Button>}
           </div>
         </section>
       ) : (

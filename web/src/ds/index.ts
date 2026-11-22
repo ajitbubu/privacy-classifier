@@ -26,7 +26,7 @@ export const USED = [
   "Badge", "Button", "Card", "Checkbox", "Dialog", "DialogContent", "DialogDescription",
   "DialogFooter", "DialogHeader", "DialogTitle", "Drawer", "DrawerBody", "DrawerDescription",
   "DrawerFooter", "DrawerHeader", "DrawerTitle", "EmptyState", "Input", "Label", "RadioGroup",
-  "RadioGroupItem", "Select", "Separator", "Sidebar", "Skeleton", "StatCard", "Switch", "Table",
+  "RadioGroupItem", "SearchField", "Select", "Separator", "Sidebar", "Skeleton", "StatCard", "Switch", "Table",
   "TableBody",
   "TableCell", "TableHead", "TableHeader", "TableRow", "TabsList", "TabsTrigger", "Textarea",
   "UserPill",
@@ -65,6 +65,7 @@ export const Input = pick("Input");
 export const Label = pick("Label");
 export const RadioGroup = pick("RadioGroup");
 export const RadioGroupItem = pick("RadioGroupItem");
+export const SearchField = pick("SearchField");
 const RawSelect = pick("Select");
 /** The design system's Select puts aria-label / aria-labelledby on a plain
  *  wrapper div, so its trigger button is announced only by its value. As a

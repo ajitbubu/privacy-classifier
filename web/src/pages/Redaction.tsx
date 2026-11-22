@@ -37,7 +37,7 @@ export function Redaction() {
           <p className="page-lede">How found data was masked, what's waiting for a decision, and the check of every redacted copy. Originals are never changed.</p>
         </div>
         {totals && totals.awaiting > 0 && (
-          <Button variant="default" size="xl" as={Link} to="/findings?status=awaiting">Review {format(totals.awaiting)} Items</Button>
+          <Button variant="default" as={Link} to="/findings?status=awaiting">Review {format(totals.awaiting)} Items</Button>
         )}
       </header>
 
@@ -117,7 +117,7 @@ export function Redaction() {
                 {w.packs.slice(0, 3).map((p) => <Badge key={p} variant="outline">{p}</Badge>)}
                 {w.packs.length > 3 && <span className="cell-sub">+{w.packs.length - 3} more</span>}
               </span>
-              <Button variant="outline" size="xl" as={Link} to={`/findings?status=awaiting&category=${w.category}`}
+              <Button variant="outline" as={Link} to={`/findings?status=awaiting&category=${w.category}`}
                       aria-label={`Review ${CATEGORY_LABELS[w.category]} waiting for approval`}>Review</Button>
             </li>
           ))}
@@ -172,10 +172,10 @@ export function Redaction() {
                       </TableCell>
                       <TableCell className="cell-last">
                         {j.downloadable && j.files_state === "present" ? (
-                          <Button variant="outline" size="xl" as="a" href={api.archiveUrl(j.scan_id)} download
+                          <Button variant="outline" as="a" href={api.archiveUrl(j.scan_id)} download
                                   aria-label={`Download redacted copies of ${j.scan_name}`}><Download aria-hidden="true" />Download</Button>
                         ) : (
-                          <Button variant="outline" size="xl" as={Link} to={`/scans/${j.scan_id}/results`}
+                          <Button variant="outline" as={Link} to={`/scans/${j.scan_id}/results`}
                                   aria-label={`Results of ${j.scan_name}`}>Results</Button>
                         )}
                       </TableCell>

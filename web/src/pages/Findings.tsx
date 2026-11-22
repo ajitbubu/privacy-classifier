@@ -99,7 +99,7 @@ function NotSensitiveForm({ finding, onDone }: { finding: FindingDetail; onDone:
       <label className="field-label" htmlFor="ns-reason">Why it isn't personal data</label>
       <Input id="ns-reason" name="reason" maxLength={500} autoComplete="off" />
       {error && <p role="alert" className="inline-error">{error}</p>}
-      <Button type="submit" variant="outline" size="xl" disabled={busy}>Mark Not Sensitive</Button>
+      <Button type="submit" variant="outline" disabled={busy}>Mark Not Sensitive</Button>
     </form>
   );
 }
@@ -155,18 +155,18 @@ function Detail({ scope, id, onChanged }: { scope: FindingScope; id: string; onC
       <div className="fd-actions">
         {data.kind === "upload" && (
           <>
-            <Button variant="default" size="xl" as={Link}
+            <Button variant="default" as={Link}
                     to={`/scans/${data.source_id}/detections${data.file_id ? `?file=${encodeURIComponent(data.file_id)}` : ""}`}>
               Review in File
             </Button>
-            <Button variant="outline" size="xl" as={Link} to={`/scans/${data.source_id}/results`}>Scan Results</Button>
+            <Button variant="outline" as={Link} to={`/scans/${data.source_id}/results`}>Scan Results</Button>
           </>
         )}
         {data.kind === "source" && canReview && data.status === "open" && (
           <NotSensitiveForm finding={data} onDone={() => { onChanged(); void refresh(); }} />
         )}
         {data.kind === "source" && canReview && data.status === "not_sensitive" && (
-          <Button variant="outline" size="xl" onClick={() => void undo()}>Undo Not Sensitive</Button>
+          <Button variant="outline" onClick={() => void undo()}>Undo Not Sensitive</Button>
         )}
         {undoError && <p role="alert" className="inline-error">{undoError}</p>}
       </div>
@@ -228,7 +228,7 @@ export function Findings() {
           <p className="page-lede">Every sensitive item found in your uploads and sources. Values are always shown masked.</p>
         </div>
         <div className="header-actions">
-          <Button variant="outline" size="xl" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>
+          <Button variant="outline" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>
             <Download aria-hidden="true" />Export CSV
           </Button>
         </div>
@@ -298,7 +298,7 @@ export function Findings() {
         <TabsList variant="line" className="tabs44" aria-label="Finding status">
           {TABS[scope].map((t) => (
             <TabsTrigger key={t.id} active={tab === t.id} onSelect={() => setTab(t.id)}>
-              {t.label} <span className="cnt">{format(tabCount(scope, t.id, counts))}</span>
+              {t.label} <Badge variant={tab === t.id ? "default" : "secondary"}>{format(tabCount(scope, t.id, counts))}</Badge>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -330,7 +330,7 @@ export function Findings() {
                             ? (scope === "uploads" ? "No upload scan has found anything yet. Zero found doesn't mean the files hold no personal data: check each scan's coverage."
                                                    : "No connected source has reported anything yet. Zero found doesn't mean a source holds no personal data: check its coverage in the report.")
                             : "Choose another category, pack or source, or show all statuses."} />
-              {(filtered || tab !== "all") && <Button variant="outline" size="xl" onClick={clear}>Clear Filters</Button>}
+              {(filtered || tab !== "all") && <Button variant="outline" onClick={clear}>Clear Filters</Button>}
             </div>
           ) : (
             <>
@@ -375,8 +375,8 @@ export function Findings() {
                     Showing <strong>{format(data.total ? data.offset + 1 : 0)}–{format(data.offset + rows.length)}</strong> of <strong>{format(data.total)}</strong>
                   </p>
                   <span className="header-actions">
-                    <Button variant="outline" size="xl" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</Button>
-                    <Button variant="outline" size="xl" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</Button>
+                    <Button variant="outline" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</Button>
+                    <Button variant="outline" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</Button>
                   </span>
                 </nav>
               )}

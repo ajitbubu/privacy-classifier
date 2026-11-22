@@ -99,9 +99,9 @@ export function Overview() {
           <Select size="lg" value={weeks} options={PERIODS} aria-label="Period for the weekly chart"
                   onValueChange={(v: string) => setWeeks(v)} />
           {canRun ? (
-            <Button variant="default" size="xl" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
+            <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
-            <Button variant="default" size="xl" disabled><Plus aria-hidden="true" />New Scan</Button>
+            <Button variant="default" disabled><Plus aria-hidden="true" />New Scan</Button>
           )}
         </div>
       </header>

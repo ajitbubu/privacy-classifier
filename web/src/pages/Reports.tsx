@@ -140,7 +140,7 @@ export function Reports() {
           <h1 className="page-title">Reports</h1>
           <p className="page-lede">Records for auditors and regulators: what you hold, where it lives, and what was redacted. Every value in them is masked; none is a compliance certification.</p>
         </div>
-        <Button variant="default" size="xl" disabled={!canMake} onClick={() => setDialog("summary")}>
+        <Button variant="default" disabled={!canMake} onClick={() => setDialog("summary")}>
           <FileText aria-hidden="true" />Create Report
         </Button>
       </header>
@@ -156,7 +156,7 @@ export function Reports() {
               <span className="cell-strong">{t.name}</span>
               <span className="cell-sub">{t.description}</span>
               <span className="rp-formats"><Badge variant="outline">HTML</Badge><Badge variant="outline">CSV</Badge></span>
-              <Button variant="outline" size="xl" disabled={!canMake} aria-label={`Generate ${t.name}`}
+              <Button variant="outline" disabled={!canMake} aria-label={`Generate ${t.name}`}
                       onClick={() => setDialog(t.kind)}>Generate</Button>
             </li>
           ))}
@@ -200,7 +200,7 @@ export function Reports() {
                     </TableCell>
                     <TableCell className="num">{format(r.rows)}</TableCell>
                     <TableCell className="cell-last">
-                      <Button variant="outline" size="xl" as="a" href={api.reportDownloadUrl(r.id)} download
+                      <Button variant="outline" as="a" href={api.reportDownloadUrl(r.id)} download
                               aria-label={`Download ${r.title}`}>
                         <Download aria-hidden="true" />Download
                       </Button>

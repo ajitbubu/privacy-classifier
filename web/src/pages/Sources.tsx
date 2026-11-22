@@ -219,7 +219,7 @@ export function Sources() {
           <h1 className="page-title">Sources</h1>
           <p className="page-lede">Connect the places your files and records live, so you can scan them for sensitive data. The scanner only reads them.</p>
         </div>
-        <Button variant="default" size="xl" onClick={() => setDrawer({ connector: null })}><Plus aria-hidden="true" />Add Source</Button>
+        <Button variant="default" onClick={() => setDrawer({ connector: null })}><Plus aria-hidden="true" />Add Source</Button>
       </header>
 
       <div role="note" className="card src-interim">

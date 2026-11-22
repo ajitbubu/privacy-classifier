@@ -98,9 +98,9 @@ function Detail({ row, catalog, onDuplicated }: { row: PolicyRow; catalog: Catal
         {row.when && <><dt>Saved</dt><dd>{formatDate(row.when)} by {row.by}</dd></>}
       </dl>
       <div className="fd-actions">
-        {canScan && <Button variant="default" size="xl" as={Link} to="/scans/new"><ScanSearch aria-hidden="true" />Scan With a Policy</Button>}
+        {canScan && <Button variant="default" as={Link} to="/scans/new"><ScanSearch aria-hidden="true" />Scan With a Policy</Button>}
         {row.kind === "saved" && canSave && (
-          <Button variant="outline" size="xl" onClick={() => void duplicate()}><Copy aria-hidden="true" />Duplicate</Button>
+          <Button variant="outline" onClick={() => void duplicate()}><Copy aria-hidden="true" />Duplicate</Button>
         )}
       </div>
       {row.kind === "saved" && <p className="cell-sub">Choose it under Saved Policies in Configure Detection.</p>}
@@ -130,9 +130,9 @@ export function Policies() {
           <p className="page-lede">Each policy sets what to look for, how sure a match must be, and how to mask it. Packs come with the product; your own are saved from Configure Detection.</p>
         </div>
         {canCreate ? (
-          <Button variant="default" size="xl" as={Link} to="/scans/new"><Plus aria-hidden="true" />Create Policy</Button>
+          <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />Create Policy</Button>
         ) : (
-          <Button variant="default" size="xl" disabled><Plus aria-hidden="true" />Create Policy</Button>
+          <Button variant="default" disabled><Plus aria-hidden="true" />Create Policy</Button>
         )}
       </header>
 
