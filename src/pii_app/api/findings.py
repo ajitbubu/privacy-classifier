@@ -127,18 +127,21 @@ def list_findings(store: Store, scope: Scope, status: str = "needs_action",
     pack_set = set(pack_entities(pack)) if pack else None
     statuses = UPLOAD_STATUSES if scope == "uploads" else SOURCE_STATUSES
     # Counts for the tabs and the category buttons follow every filter but their own.
-    by_status = Counter(r["status"] for r in rows if _matches(r, "all", category, pack_set, source, query))
+    by_status: Counter[str] = Counter()
+    # web W39: the data types with the most findings needing action, under every filter but the tab
+    by_type: Counter[str] = Counter()
+    first: dict[str, dict[str, Any]] = {}
+    needs = NEEDS_ACTION[scope]
+    for r in rows:
+        if _matches(r, "all", category, pack_set, source, query):
+            by_status[r["status"]] += 1
+            if r["status"] in needs:
+                by_type[r["entity"]] += 1
+                first.setdefault(r["entity"], r)
     by_category: dict[str, Counter[str]] = {}
     for r in rows:
         if _matches(r, "all", None, pack_set, source, query):
             by_category.setdefault(r["category"], Counter())[r["status"]] += 1
-    # web W39: the data types with the most findings needing action, under every filter but the tab
-    by_type: Counter[str] = Counter()
-    first: dict[str, dict[str, Any]] = {}
-    for r in rows:
-        if _matches(r, "needs_action", category, pack_set, source, query):
-            by_type[r["entity"]] += 1
-            first.setdefault(r["entity"], r)
     matching = [r for r in rows if _matches(r, status, category, pack_set, source, query)]
     names: dict[str, str] = {}
     for r in rows:

@@ -328,12 +328,16 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   entire design"; direction B "Scorecard" chosen from three mockups, then carried to Scans and
   Findings and approved; mockups in the gstack design folder, overview-dashboard-20261122 and
   scans-findings-scorecard-20261122). The design system stays (rail, colours, Inter, cards).
-  - **Number tiles** (components/ScoreTile.tsx): label, a large number, its note, and an 8-week trend
-    line only where a weekly series exists (Overview found and redacted; Scans finished); a tile
-    never draws a trend it has no data for.
+  - **Number tiles** (components/ScoreTile.tsx): label, a large number, its note, and a weekly trend
+    line only where a weekly series exists (Overview found and redacted, over the chosen period;
+    Scans finished, over 8 weeks); a tile
+    never draws a trend it has no data for. A visible caption says what the line plots and over
+    which weeks (it can differ from the number: Redacted is a share, its line is items); line
+    colours match the weekly chart. Redaction's totals use the same tiles, with no trend.
   - **Overview:** the period as a 4 / 8 / 12 weeks switch; Needs Your Attention kept (a built
-    feature the mockup left out) as a compact list under the tiles; a 2x2 grid of weekly chart,
-    categories, risk hotspots and active scans; regulation packs as rows of bars.
+    feature the mockup left out) as a compact list under the tiles; the weekly chart across the
+    full width (12 weeks need it), categories beside risk hotspots, then active scans;
+    regulation packs as rows of bars.
   - **Scans:** tiles, the list panel, then scans finished by week beside Scheduled Scans.
   - **Findings:** tiles; needs action by category beside the top data types (a new `type_counts`
     from /v1/findings: per data type, how many need action, under the page's filters); the table

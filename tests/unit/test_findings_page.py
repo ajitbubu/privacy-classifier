@@ -93,6 +93,29 @@ def test_top_data_types_needing_action(env):  # noqa: F811
     assert list_findings(store, "uploads")["type_counts"] == []  # nothing needs action now
 
 
+# web W39: at most six types, most first, a tie by name; the category filter and the sources'
+# own needs-action status ("open") apply
+def test_top_data_types_cap_order_and_scope(env, monkeypatch):  # noqa: F811
+    store, _ = env
+
+    def row(entity, status, category="pi", kind="upload"):
+        return {"status": status, "reason": None, "entity": entity, "category": category,
+                "shape": "XXXX", "shape_is_example": False, "score": None, "source_name": "s",
+                "location": "l", "locus": None, "found_ms": 1, "packs": [], "source_id": "s",
+                "type_name": entity.title(), "kind": kind}
+
+    uploads = [row(e, "not_redacted") for e in "HGFEDCBA"] + [row("H", "awaiting"), row("Z", "redacted"),
+               row("Q", "awaiting", category="phi")]
+    monkeypatch.setattr("pii_app.api.findings.all_rows", lambda store, scope: (uploads, False))
+    page = list_findings(store, "uploads")
+    assert [(t["entity"], t["count"]) for t in page["type_counts"]] == [
+        ("H", 2), ("A", 1), ("B", 1), ("C", 1), ("D", 1), ("E", 1)]
+    assert [t["entity"] for t in list_findings(store, "uploads", category="phi")["type_counts"]] == ["Q"]
+    sources = [row("EMAIL", "open", kind="source"), row("PHONE", "not_sensitive", kind="source")]
+    monkeypatch.setattr("pii_app.api.findings.all_rows", lambda store, scope: (sources, False))
+    assert [t["entity"] for t in list_findings(store, "sources")["type_counts"]] == ["EMAIL"]
+
+
 def test_upload_detail_has_its_decisions(env):  # noqa: F811
     store, storage = env
     scanned(store, storage, [PHONE_AND_EMAIL])

@@ -588,14 +588,22 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .score-hint { grid-column: 1 / -1; }
 .sparkline { align-self: center; overflow: visible; }
 .sparkline--primary polyline { stroke: var(--primary); }
+.sparkline--tint polyline { stroke: var(--brand-blue-400); }
 .sparkline--muted polyline { stroke: var(--gray-500, #64748b); }
+.score-trend { grid-column: 1 / -1; font-size: 12px; color: var(--muted-foreground); }
 .score-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
 @media (max-width: 1000px) { .score-grid { grid-template-columns: minmax(0, 1fr); } }
-.period-seg label { min-height: 40px; }
-.week-bars { display: flex; align-items: flex-end; gap: 12px; height: 140px; padding-top: 8px;
+.score-span { grid-column: 1 / -1; }
+.period-seg label { min-height: 44px; }
+/* Finished scans stay grey (K10); this week's bar is the darker grey. A zero week has no bar. */
+.week-bars { display: flex; align-items: stretch; gap: 12px; height: 140px; padding-top: 8px;
   border-bottom: 1px solid var(--border); }
-.week-bar { flex: 1; min-width: 8px; border-radius: 4px 4px 0 0; background: var(--gray-400, #94a3b8); }
-.week-bar--now { background: var(--primary); }
+.week-col { flex: 1; min-width: 8px; display: flex; flex-direction: column; justify-content: flex-end;
+  align-items: stretch; gap: 4px; }
+.week-n { font-size: 12px; text-align: center; color: var(--muted-foreground); }
+.week-bar { display: block; border-radius: 4px 4px 0 0; background: var(--gray-400); }
+.week-col--now .week-bar { background: var(--gray-700); }
+.week-col--now .week-n { color: var(--foreground); font-weight: 600; }
 .type-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .type-bars li { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) 64px; align-items: center;
   gap: 12px; font-size: 14px; }

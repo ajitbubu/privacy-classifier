@@ -307,7 +307,8 @@ export function Findings() {
 
       {data && data.category_counts.length > 0 && (
         <div className="score-grid">
-        <section aria-labelledby="cat-title" className="card section-pad fd-cats-card">
+        <section aria-labelledby="cat-title"
+                 className={data.type_counts ? "card section-pad fd-cats-card" : "card section-pad fd-cats-card score-span"}>
           <div className="section-bar">
             <h2 id="cat-title" className="section-title">Needs action by category</h2>
             <p className="num fd-eq">
@@ -341,15 +342,16 @@ export function Findings() {
         <section aria-labelledby="types-title" className="card section-pad fd-cats-card">
           <h2 id="types-title" className="section-title">Top Data Types</h2>
           {data.type_counts.length === 0
-            ? <p className="page-lede">Nothing here needs action.</p>
+            ? <p className="page-lede">No data type in this view needs action.</p>
             : (
               <ul className="type-bars">
                 {data.type_counts.map((t) => (
                   <li key={t.entity}>
                     <span>{t.name}</span>
                     <span className="ov-bar" aria-hidden="true">
-                      <span className={`type-fill sw-${t.category}`}
-                            style={{ width: `${(t.count / Math.max(...data.type_counts!.map((x) => x.count), 1)) * 100}%` }} />
+                      <span className="type-fill"
+                            style={{ width: `${(t.count / Math.max(...data.type_counts!.map((x) => x.count), 1)) * 100}%`,
+                                     background: `var(--cat-${t.category})` }} />
                     </span>
                     <span className="num">{format(t.count)}</span>
                   </li>

@@ -195,6 +195,15 @@ describe("Findings", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Needs action by category" });
     expect(screen.queryByRole("heading", { name: "Top Data Types" })).toBeNull();
-    expect(screen.queryByText("Nothing here needs action.")).toBeNull();
+    expect(screen.queryByText("No data type in this view needs action.")).toBeNull();
+  });
+
+  // An empty list under the page's filters is said for this view only, never as an all-clear.
+  it("says no data type in this view needs action when the list is empty", async () => {
+    mockFetch({ "GET /v1/findings": page({ type_counts: [] }) });
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Top Data Types" })).closest("section")!;
+    expect(within(card).getByText("No data type in this view needs action.")).toBeTruthy();
+    expect(within(card).queryByRole("listitem")).toBeNull();
   });
 });

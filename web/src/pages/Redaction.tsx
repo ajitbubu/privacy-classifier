@@ -7,14 +7,15 @@
  * copy in which a value is still found is not kept. A passed check is "every copy checked",
  * never "clean": it found none of what it looked for, which is all it says.
  */
-import { Check, CircleAlert, Clock, Download, EyeOff, FileCheck } from "lucide-react";
+import { Download } from "lucide-react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
 import { CATEGORY_LABELS } from "../categories";
 import { errorCopy } from "../copy/errors";
 import { reasonCopy } from "../copy/reasons";
-import { Badge, Button, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { ScoreTile } from "../components/ScoreTile";
+import { Badge, Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatDate, formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { availableStyles, sample, STYLE_HOW, STYLE_NAMES } from "../styleSamples";
@@ -45,16 +46,15 @@ export function Redaction() {
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
 
       <section aria-label="Redaction totals" className="kpis" aria-busy={!data}>
-        <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />} value={totals ? format(totals.redacted) : "—"}
-                  hint={<span className="kpi-hint">items in uploads</span>} />
-        <StatCard label="Awaiting Approval" tone="amber" icon={<Clock aria-hidden="true" />} value={totals ? format(totals.awaiting) : "—"}
-                  hint={<span className="kpi-hint">no redaction job covers them yet</span>} />
-        <StatCard label="Redacted Copies Made" tone="sky" icon={<FileCheck aria-hidden="true" />} value={totals ? format(totals.files_written) : "—"}
-                  hint={<span className="kpi-hint">each scanned again after writing</span>} />
-        <StatCard label="Files Not Redacted" tone={totals?.files_not_redacted ? "red" : "green"}
-                  icon={totals?.files_not_redacted ? <CircleAlert aria-hidden="true" /> : <Check aria-hidden="true" />}
-                  value={totals ? format(totals.files_not_redacted) : "—"}
-                  hint={<span className={totals?.files_not_redacted ? "kpi-hint kpi-hint--bad" : "kpi-hint"}>each has a reason</span>} />
+        {/* web W39: the same number tiles as Overview, Scans and Findings; no weekly series, so no trend */}
+        <ScoreTile label="Redacted" value={totals ? format(totals.redacted) : "—"}
+                   hint={<span className="kpi-hint">items in uploads</span>} />
+        <ScoreTile label="Awaiting Approval" value={totals ? format(totals.awaiting) : "—"}
+                   hint={<span className="kpi-hint">no redaction job covers them yet</span>} />
+        <ScoreTile label="Redacted Copies Made" value={totals ? format(totals.files_written) : "—"}
+                   hint={<span className="kpi-hint">each scanned again after writing</span>} />
+        <ScoreTile label="Files Not Redacted" value={totals ? format(totals.files_not_redacted) : "—"}
+                   hint={<span className={totals?.files_not_redacted ? "kpi-hint kpi-hint--bad" : "kpi-hint"}>each has a reason</span>} />
       </section>
 
       <section aria-labelledby="mask-title" className="card section-pad rd-styles-card">

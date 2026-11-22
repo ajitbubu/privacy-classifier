@@ -11,7 +11,10 @@ describe("ScoreTile", () => {
     expect(screen.getByText("2,118")).toBeTruthy();
     expect(screen.getByText("54% of items found")).toBeTruthy();
     expect(container.querySelector("svg.sparkline")?.getAttribute("aria-hidden")).toBe("true");
-    expect(screen.getByText("Redacted by week: 3 at the start, 12 in the latest week.")).toBeTruthy();
+    // The caption is visible (what the line plots can differ from the number); the values are for screen readers.
+    const caption = container.querySelector(".score-trend")!;
+    expect(caption.textContent).toBe("Redacted by week: 3 at the start, 12 in the latest week.");
+    expect(caption.querySelector(".sr-only")?.textContent).toBe(": 3 at the start, 12 in the latest week.");
   });
 
   it("draws nothing without a series", () => {

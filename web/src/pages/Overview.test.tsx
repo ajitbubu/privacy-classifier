@@ -102,13 +102,15 @@ describe("Overview", () => {
   });
 
   // web W39: a trend only where there is a weekly series (found and redacted), said in words
+  // The caption names what each line plots and its weeks; colours follow the weekly chart.
   it("draws trends for found and redacted only", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
     const kpis = await screen.findByRole("region", { name: "Key numbers" });
-    await within(kpis).findByText(/^Found in uploads, by week:/);
-    expect(within(kpis).getByText(/^Redacted in uploads, by week:/)).toBeTruthy();
-    expect(kpis.querySelectorAll("svg.sparkline")).toHaveLength(2);
+    await within(kpis).findByText("Line: found by week, last 8 weeks");
+    expect(within(kpis).getByText("Line: items redacted by week, last 8 weeks")).toBeTruthy();
+    expect([...kpis.querySelectorAll("svg.sparkline")].map((s) => s.getAttribute("class")))
+      .toEqual(["sparkline sparkline--tint", "sparkline sparkline--primary"]);
   });
 
   it("words every kind of attention item", () => {

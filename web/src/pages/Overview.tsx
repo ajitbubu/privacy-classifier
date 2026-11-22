@@ -127,10 +127,10 @@ export function Overview() {
         <ScoreTile label="Files and Tables Scanned" value={data ? format(data.uploads.files + data.sources.assets_scanned) : "—"}
                    hint={data && <span className="kpi-hint">{format(data.uploads.files)} uploaded · {format(data.sources.assets_scanned)} in sources</span>} />
         <ScoreTile label="Found in Uploads" value={uploads ? format(uploads.found) : "—"}
-                   trend={data?.weeks.map((w) => w.found)} trendLabel="Found in uploads, by week"
+                   trend={data?.weeks.map((w) => w.found)} trendLabel={`Line: found by week, last ${weeks} weeks`} tone="tint"
                    hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
         <ScoreTile label="Redacted" value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
-                   trend={data?.weeks.map((w) => w.redacted)} trendLabel="Redacted in uploads, by week" tone="muted"
+                   trend={data?.weeks.map((w) => w.redacted)} trendLabel={`Line: items redacted by week, last ${weeks} weeks`}
                    hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
       </section>
 
@@ -169,7 +169,8 @@ export function Overview() {
       )}
 
       <div className="score-grid">
-        <section aria-labelledby="trend-title" className="card section-pad">
+        {/* Full width: 12 weekly columns need the room for their labels. */}
+        <section aria-labelledby="trend-title" className="card section-pad score-span">
           <div className="section-bar">
             <div>
               <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
@@ -245,7 +246,7 @@ export function Overview() {
           )}
         </section>
 
-        <section aria-labelledby="act-title" className="card section-pad ov-active">
+        <section aria-labelledby="act-title" className="card section-pad ov-active score-span">
           <div className="section-bar section-bar--center">
             <h2 id="act-title" className="section-title">Active Scans</h2>
             <Button variant="link" as={Link} to="/scans">
