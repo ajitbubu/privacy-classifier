@@ -224,6 +224,35 @@ class SalesforceSource(_Strict):
         return self
 
 
+class GoogleDriveSource(_Strict):
+    """Google Drive files via the Drive API (connectors/gdrive.py; gap T55). The service
+    account's JSON key lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["gdrive"]
+    credentials_secret: str
+    # A folder's id (from its URL), "root" (My Drive), or with drive_id a shared drive's root.
+    folder_id: str = Field(default="root", pattern=r"^[A-Za-z0-9_-]{1,200}$")
+    drive_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,200}$")
+    # Domain-wide delegation: the user the service account acts as.
+    subject: str | None = Field(default=None, pattern=r"^[^@\s]{1,64}@[^@\s]{1,253}$")
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+    api_url: str = "https://www.googleapis.com"
+    token_url: str = "https://oauth2.googleapis.com/token"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "gdrive_endpoint_not_https")
+            check_endpoint(self.token_url, "gdrive_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url and token_url must be https") from None
+        return self
+
+
 class WebhookAlert(_Strict):
     kind: Literal["webhook"]
     url_secret: str  # path to a mounted secret file holding the URL
@@ -293,7 +322,7 @@ class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
-             | SalesforceSource) = Field(discriminator="kind")
+             | SalesforceSource | GoogleDriveSource) = Field(discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
@@ -431,6 +460,13 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             client_secret_secret=source.client_secret_secret, include=source.include,
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
             api_version=source.api_version, mask=mask)
+    if source.kind == "gdrive":  # gap T55
+        from ..connectors.gdrive import GoogleDriveConnector
+
+        return GoogleDriveConnector(
+            credentials_secret=source.credentials_secret, folder_id=source.folder_id,
+            drive_id=source.drive_id, subject=source.subject, include=source.include,
+            exclude=source.exclude, api_url=source.api_url, token_url=source.token_url)
     connector = FsConnector(source.root, source.include, source.exclude,
                             record_patterns=[rule.include for rule in source.copybooks],
                             max_file_bytes=source.max_file_bytes)

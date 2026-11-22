@@ -1,4 +1,4 @@
-"""HTTPS for the SaaS connectors (sharepoint.py, salesforce.py): standard library only.
+"""HTTPS for the SaaS connectors (sharepoint.py, salesforce.py, gdrive.py): standard library only.
 
 - Only https endpoints, except 127.0.0.1/localhost for tests (check_endpoint).
 - Redirects are never followed: a caller that expects one follows it by hand, so a bearer

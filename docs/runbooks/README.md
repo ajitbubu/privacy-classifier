@@ -22,6 +22,7 @@ code and its tests, not from a deployed stack.
 | Setting up tokenize, giving someone the detokenize permission, an erasure request, or `vault_*` codes | [vault.md](vault.md) |
 | Scanning an IBM i system (DB2 for i), or `db2i_*` and `java_runtime_missing` codes | [db2-for-i.md](db2-for-i.md) |
 | Scanning a Salesforce org, or `salesforce_*` codes | [salesforce.md](salesforce.md) |
+| Scanning Google Drive, or `gdrive_*` codes | [google-drive.md](google-drive.md) |
 
 ## Exit codes of `privacy-scan run`
 
