@@ -196,6 +196,8 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
 
 test("5. save the choices as a policy, start another scan from it, delete it", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  // web W8: the category groups start closed
+  await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   const phone = page.getByRole("switch", { name: "Phone number" });
   await expect(phone).toHaveAttribute("aria-checked", "true");
   await phone.click();
@@ -210,6 +212,7 @@ test("5. save the choices as a policy, start another scan from it, delete it", a
 
   // A new scan starts from the pack; the saved policy brings the choices back.
   await uploadAndConfigure(page, [file("other.txt", SAMPLE_TXT)]);
+  await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   await expect(page.getByRole("switch", { name: "Phone number" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Use policy Support desk" }).click();
   await expect(page.getByRole("switch", { name: "Phone number" })).toHaveAttribute("aria-checked", "false");
