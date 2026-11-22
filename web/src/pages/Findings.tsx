@@ -7,7 +7,7 @@
  * reports and never changes in place, open until a reviewer marks one Not Sensitive.
  * Values are shown as shapes, every character masked (web K1).
  */
-import { ChevronLeft, ChevronRight, CircleAlert, Clock, Download, EyeOff, Plus, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Plus } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -17,11 +17,12 @@ import type {
 } from "../api/types";
 import { CATEGORY_SHORT } from "../categories";
 import { useAnnounce } from "../components/Announcer";
+import { ScoreTile } from "../components/ScoreTile";
 import { errorCopy } from "../copy/errors";
 import { reasonCopy } from "../copy/reasons";
 import { confidence, foundBy } from "../detections";
 import { CATEGORY_LABELS } from "../categories";
-import { Badge, Button, Input, SearchField, Select, StatCard, Table, TableBody, TableCell, TableHead,
+import { Badge, Button, Input, SearchField, Select, Table, TableBody, TableCell, TableHead,
          TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDateTime, formatShortDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
@@ -282,29 +283,30 @@ export function Findings() {
       {data?.truncated && <p className="page-lede">Too many findings to list them all here; the newest are shown. Narrow the filters, or export a report.</p>}
 
       <section aria-label="Totals" className="kpis" aria-busy={!data}>
-        <StatCard label="Found" tone="violet" icon={<Search aria-hidden="true" />} value={data ? format(found) : "—"}
+        <ScoreTile label="Found" value={data ? format(found) : "—"}
                   hint={<span className="kpi-hint">{unit}{filtered ? " matching the filters" : ""}</span>} />
         {scope === "uploads" ? (
           <>
-            <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />} value={data ? format(counts.redacted ?? 0) : "—"}
+            <ScoreTile label="Redacted" value={data ? format(counts.redacted ?? 0) : "—"}
                       hint={<span className="kpi-hint">{pct(counts.redacted ?? 0, found)} of everything found</span>} />
-            <StatCard label="Not Redacted" icon={<CircleAlert aria-hidden="true" />} iconStyle={{ background: "#2A3547" }}
+            <ScoreTile label="Not Redacted"
                       value={data ? format(counts.not_redacted ?? 0) : "—"}
                       hint={<span className="kpi-hint">{pct(counts.not_redacted ?? 0, found)} · each has a reason</span>} />
-            <StatCard label="Awaiting Review" tone="amber" icon={<Clock aria-hidden="true" />} value={data ? format(counts.awaiting ?? 0) : "—"}
+            <ScoreTile label="Awaiting Review" value={data ? format(counts.awaiting ?? 0) : "—"}
                       hint={<span className="kpi-hint">{pct(counts.awaiting ?? 0, found)} · needs your approval</span>} />
           </>
         ) : (
           <>
-            <StatCard label="Not Redacted" icon={<CircleAlert aria-hidden="true" />} iconStyle={{ background: "#2A3547" }}
+            <ScoreTile label="Not Redacted"
                       value={data ? format(counts.open ?? 0) : "—"} hint={<span className="kpi-hint">sources are never changed in place</span>} />
-            <StatCard label="Not Sensitive" tone="blue" icon={<EyeOff aria-hidden="true" />} value={data ? format(counts.not_sensitive ?? 0) : "—"}
+            <ScoreTile label="Not Sensitive" value={data ? format(counts.not_sensitive ?? 0) : "—"}
                       hint={<span className="kpi-hint">marked by a reviewer</span>} />
           </>
         )}
       </section>
 
       {data && data.category_counts.length > 0 && (
+        <div className="score-grid">
         <section aria-labelledby="cat-title" className="card section-pad fd-cats-card">
           <div className="section-bar">
             <h2 id="cat-title" className="section-title">Needs action by category</h2>
@@ -333,6 +335,31 @@ export function Findings() {
             })}
           </div>
         </section>
+        {/* web W39: the data types needing the most action, under the same filters. Only when the
+            server sends them: an older server's silence is not "nothing needs action". */}
+        {data.type_counts && (
+        <section aria-labelledby="types-title" className="card section-pad fd-cats-card">
+          <h2 id="types-title" className="section-title">Top Data Types</h2>
+          {data.type_counts.length === 0
+            ? <p className="page-lede">Nothing here needs action.</p>
+            : (
+              <ul className="type-bars">
+                {data.type_counts.map((t) => (
+                  <li key={t.entity}>
+                    <span>{t.name}</span>
+                    <span className="ov-bar" aria-hidden="true">
+                      <span className={`type-fill sw-${t.category}`}
+                            style={{ width: `${(t.count / Math.max(...data.type_counts!.map((x) => x.count), 1)) * 100}%` }} />
+                    </span>
+                    <span className="num">{format(t.count)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          <p className="num fd-eq">{scope === "uploads" ? "Items" : "Values"} that need action, most first.</p>
+        </section>
+        )}
+        </div>
       )}
 
       <div className="fd-bar">

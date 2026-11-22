@@ -6,8 +6,12 @@
  * not redacted or awaiting; connected sources count values (one per value and location),
  * which a scan never changes in place. Every figure says which it is. Zero found is never
  * shown as safe: the tiles stay neutral and the copy says what was read.
+ *
+ * web W39 (Scorecard layout): number tiles with an 8-week trend where a weekly series exists
+ * (found and redacted), the period as a 4 / 8 / 12 weeks switch, then a 2x2 grid of the weekly
+ * chart, categories, risk hotspots and active scans, and the regulation packs as rows of bars.
  */
-import { Database, EyeOff, FileCheck, Plus, Search, TriangleAlert } from "lucide-react";
+import { Plus, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -15,19 +19,16 @@ import { api } from "../api/client";
 import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types";
 import { CATEGORY_LABELS, CATEGORY_SHORT } from "../categories";
 import { CountTile, redactedShare } from "../components/CountTile";
+import { ScoreTile } from "../components/ScoreTile";
 import { niceMax, WeeklyBarChart, WeeklyLegend } from "../components/WeeklyBarChart";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader,
-         TableRow } from "../ds";
+import { Badge, Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
 import { ScanStateBadge } from "../status/badges";
 
 const format = (n: number) => n.toLocaleString("en-US");
-const PERIODS = [
-  { value: "4", label: "Last 4 weeks" }, { value: "8", label: "Last 8 weeks" },
-  { value: "12", label: "Last 12 weeks" },
-];
+const PERIODS = ["4", "8", "12"];
 // web K16
 const RISK: Record<Risk, { label: string; variant: "destructive" | "warning" | "secondary" }> = {
   high: { label: "High", variant: "destructive" },
@@ -96,8 +97,15 @@ export function Overview() {
           <p className="page-lede">Where sensitive data lives across your uploads and sources, and how much of it is redacted.</p>
         </div>
         <div className="header-actions">
-          <Select size="lg" value={weeks} options={PERIODS} aria-label="Period for the weekly chart"
-                  onValueChange={(v: string) => setWeeks(v)} />
+          <div role="radiogroup" aria-label="Period for the weekly chart" className="seg period-seg">
+            {PERIODS.map((n) => (
+              <label key={n}>
+                <input type="radio" name="period" className="sr-only" value={n} checked={weeks === n}
+                       onChange={() => setWeeks(n)} />
+                <span>{n} weeks</span>
+              </label>
+            ))}
+          </div>
           {canRun ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
@@ -112,20 +120,18 @@ export function Overview() {
       )}
 
       <section aria-label="Key numbers" className="kpis" aria-busy={!data}>
-        <StatCard label="Sources Connected" tone="sky" icon={<Database aria-hidden="true" />}
-                  value={data ? format(data.sources.connected) : "—"}
-                  hint={data && (data.sources.failing
-                    ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
-                    : <span className="kpi-hint">Scheduled scan jobs</span>)} />
-        <StatCard label="Files and Tables Scanned" tone="green" icon={<FileCheck aria-hidden="true" />}
-                  value={data ? format(data.uploads.files + data.sources.assets_scanned) : "—"}
-                  hint={data && <span className="kpi-hint">{format(data.uploads.files)} uploaded · {format(data.sources.assets_scanned)} in sources</span>} />
-        <StatCard label="Found in Uploads" tone="violet" icon={<Search aria-hidden="true" />}
-                  value={uploads ? format(uploads.found) : "—"}
-                  hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
-        <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />}
-                  value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
-                  hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
+        <ScoreTile label="Sources Connected" value={data ? format(data.sources.connected) : "—"}
+                   hint={data && (data.sources.failing
+                     ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
+                     : <span className="kpi-hint">Scheduled scan jobs</span>)} />
+        <ScoreTile label="Files and Tables Scanned" value={data ? format(data.uploads.files + data.sources.assets_scanned) : "—"}
+                   hint={data && <span className="kpi-hint">{format(data.uploads.files)} uploaded · {format(data.sources.assets_scanned)} in sources</span>} />
+        <ScoreTile label="Found in Uploads" value={uploads ? format(uploads.found) : "—"}
+                   trend={data?.weeks.map((w) => w.found)} trendLabel="Found in uploads, by week"
+                   hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
+        <ScoreTile label="Redacted" value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
+                   trend={data?.weeks.map((w) => w.redacted)} trendLabel="Redacted in uploads, by week" tone="muted"
+                   hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
       </section>
 
       {data && (
@@ -162,8 +168,8 @@ export function Overview() {
         </section>
       )}
 
-      <div className="ov-row">
-        <section aria-labelledby="trend-title" className="card section-pad ov-wide">
+      <div className="score-grid">
+        <section aria-labelledby="trend-title" className="card section-pad">
           <div className="section-bar">
             <div>
               <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
@@ -173,7 +179,7 @@ export function Overview() {
           </div>
           {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
         </section>
-        <section aria-labelledby="cat-title" className="card section-pad ov-narrow ov-cats">
+        <section aria-labelledby="cat-title" className="card section-pad ov-cats">
           <div>
             <h2 id="cat-title" className="section-title">Sensitive Data by Category</h2>
             <p className="page-lede">Items in uploads. Light bar is everything found; solid bar is what's redacted.</p>
@@ -187,10 +193,8 @@ export function Overview() {
             </p>
           )}
         </section>
-      </div>
 
-      <div className="ov-row">
-        <section aria-labelledby="hot-title" className="card ov-narrow ov-table-card">
+        <section aria-labelledby="hot-title" className="card ov-table-card">
           <div className="section-bar section-bar--center section-pad-x">
             <div>
               <h2 id="hot-title" className="section-title">Risk Hotspots</h2>
@@ -241,7 +245,7 @@ export function Overview() {
           )}
         </section>
 
-        <section aria-labelledby="act-title" className="card section-pad ov-wide ov-active">
+        <section aria-labelledby="act-title" className="card section-pad ov-active">
           <div className="section-bar section-bar--center">
             <h2 id="act-title" className="section-title">Active Scans</h2>
             <Button variant="link" as={Link} to="/scans">
@@ -279,7 +283,7 @@ export function Overview() {
           </div>
           <Button variant="link" as={Link} to="/policies">Manage Policies</Button>
         </div>
-        <div className="ov-regs">
+        <div className="ov-regs ov-regs--rows">
           {data?.regulations.map((g) => {
             const share = g.found > 0 ? Math.min(100, (g.redacted / g.found) * 100) : 0;
             const holders = g.upload_scans + g.sources;

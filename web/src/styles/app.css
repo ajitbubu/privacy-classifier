@@ -580,6 +580,39 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .ov-reg-pct { font-weight: 700; width: 52px; text-align: right; }
 .ov-strong { color: var(--foreground); }
 
+/* web W39: Scorecard layout (Overview, Scans, Findings). */
+.score-tile { box-sizing: border-box; height: 100%; padding: 18px 20px; display: grid;
+  grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 4px 12px; }
+.score-label { grid-column: 1 / -1; font-size: 13px; font-weight: 500; color: var(--muted-foreground); }
+.score-value { font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; }
+.score-hint { grid-column: 1 / -1; }
+.sparkline { align-self: center; overflow: visible; }
+.sparkline--primary polyline { stroke: var(--primary); }
+.sparkline--muted polyline { stroke: var(--gray-500, #64748b); }
+.score-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+@media (max-width: 1000px) { .score-grid { grid-template-columns: minmax(0, 1fr); } }
+.period-seg label { min-height: 40px; }
+.week-bars { display: flex; align-items: flex-end; gap: 12px; height: 140px; padding-top: 8px;
+  border-bottom: 1px solid var(--border); }
+.week-bar { flex: 1; min-width: 8px; border-radius: 4px 4px 0 0; background: var(--gray-400, #94a3b8); }
+.week-bar--now { background: var(--primary); }
+.type-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.type-bars li { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) 64px; align-items: center;
+  gap: 12px; font-size: 14px; }
+.type-bars .num { text-align: right; }
+.type-fill { display: block; height: 100%; border-radius: 999px; }
+/* Regulation packs as rows: name and holders, the bar, then what needs action. */
+.ov-regs--rows { display: flex; flex-direction: column; gap: 0; }
+.ov-regs--rows .ov-reg { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr) minmax(160px, 300px);
+  align-items: center; gap: 16px; padding: 12px 8px; border-radius: 8px; box-shadow: none;
+  border-top: 1px solid var(--border); }
+.ov-regs--rows .ov-reg:first-child { border-top: 0; }
+.ov-regs--rows .ov-reg:hover { background: var(--muted); }
+.ov-regs--rows .ov-reg-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+@media (max-width: 760px) {
+  .ov-regs--rows .ov-reg { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
+
 /* Findings (canvas "AI Data Discovery", 04 Findings; web W25). */
 .mono { font-family: var(--font-mono); letter-spacing: .02em; }
 /* Status pills (canvas 04a .st): filled, no dot. */

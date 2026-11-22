@@ -80,6 +80,19 @@ def test_filters_and_their_counts(env, tmp_path):  # noqa: F811
     assert paged["total"] == 3 and len(paged["rows"]) == 1
 
 
+# web W39: the data types needing the most action, under the page's filters, never values
+def test_top_data_types_needing_action(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT])
+    page = list_findings(store, "uploads", status="redacted")  # the tab does not change them
+    assert [(t["entity"], t["count"]) for t in page["type_counts"]] == [("EMAIL", 2), ("PHONE", 1)]
+    assert page["type_counts"][0]["name"] == "Email address" and page["type_counts"][0]["category"] == "pi"
+    assert [t["entity"] for t in list_findings(store, "uploads", query="phone")["type_counts"]] == ["PHONE"]
+    assert not any(v in json.dumps(page["type_counts"]) for v in VALUES)
+    redact_all(store, storage, scan_id)
+    assert list_findings(store, "uploads")["type_counts"] == []  # nothing needs action now
+
+
 def test_upload_detail_has_its_decisions(env):  # noqa: F811
     store, storage = env
     scanned(store, storage, [PHONE_AND_EMAIL])
