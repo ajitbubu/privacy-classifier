@@ -272,7 +272,7 @@ export function Overview() {
       <section aria-labelledby="reg-title" className="card section-pad">
         <div className="section-bar">
           <div>
-            <h2 id="reg-title" className="section-title">Compliance by Regulation</h2>
+            <h2 id="reg-title" className="section-title">Redaction by Regulation Pack</h2>
             <p className="page-lede">How much of the upload data each pack's data types cover is redacted. A pack names data types; it doesn't establish that the regulation applies. One upload or source can count under several packs, so these don't add up.</p>
           </div>
         </div>

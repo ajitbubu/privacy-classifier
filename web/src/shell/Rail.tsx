@@ -23,7 +23,7 @@ const ITEMS: Item[] = [
   { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },
   { key: "policies", label: "Policies", icon: ShieldCheck },
   { key: "redaction", label: "Redaction", icon: EyeOff },
-  { key: "reports", label: "Reports", icon: FileText },
+  { key: "reports", label: "Reports", icon: FileText, to: "/reports" },
 ];
 
 const isCurrent = (to: string, path: string) => (to === "/" ? path === "/" : path.startsWith(to));

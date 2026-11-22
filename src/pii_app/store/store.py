@@ -436,6 +436,23 @@ redaction_files = sa.Table(
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
 )
 
+# web W21 (migration 0020): generated reports, kept whole. Counts, masked names and fixed
+# codes only; never a value.
+reports = sa.Table(
+    "reports", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("kind", sa.String(20), nullable=False),
+    sa.Column("title", sa.String(300), nullable=False),
+    sa.Column("params", sa.JSON, nullable=False),
+    sa.Column("format", sa.String(10), nullable=False),
+    sa.Column("rows", sa.Integer, nullable=False),
+    sa.Column("size_bytes", sa.Integer, nullable=False),
+    sa.Column("content", sa.Text, nullable=False),
+    sa.Column("created_by", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_reports_created", "created_ms"),
+)
+
 workers = sa.Table(
     "workers", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -1237,6 +1254,29 @@ class Store:
                 .where(decision_events.c.occurrence_id == occurrence_id)
                 .order_by(decision_events.c.id)).all()
         return [dict(r._mapping) for r in rows]
+
+    # web W21: generated reports
+    def add_report(self, kind: str, title: str, params: dict[str, Any], fmt: str, rows: int,
+                   content: str, actor: str) -> dict[str, Any]:
+        row = {"id": str(uuid.uuid4()), "kind": kind, "title": title, "params": params,
+               "format": fmt, "rows": rows, "size_bytes": len(content.encode()),
+               "content": content, "created_by": actor, "created_ms": self.clock()}
+        with self.engine.begin() as conn:
+            conn.execute(reports.insert().values(**row))
+        return {k: v for k, v in row.items() if k != "content"}
+
+    def list_reports(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Newest first, without their content."""
+        columns = [c for c in reports.c if c.name != "content"]
+        with self._read() as conn:
+            rows = conn.execute(sa.select(*columns).order_by(reports.c.created_ms.desc())
+                                .limit(limit)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def report(self, report_id: str) -> dict[str, Any] | None:
+        with self._read() as conn:
+            row = conn.execute(sa.select(reports).where(reports.c.id == report_id)).first()
+        return dict(row._mapping) if row else None
 
     def new_findings(self, run_id: str) -> list[Any]:
         """Findings first seen in a run and not suppressed, counted per asset,

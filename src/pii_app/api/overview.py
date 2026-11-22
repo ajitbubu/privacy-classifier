@@ -41,7 +41,8 @@ def _top(counts: Counter[str]) -> str | None:
 
 
 # web W26 (PRD V4): one aggregate endpoint replacing the mock
-def overview(store: Store, now_ms: int, weeks: int) -> dict[str, Any]:
+def overview(store: Store, now_ms: int, weeks: int,
+             max_hotspots: int | None = MAX_HOTSPOTS) -> dict[str, Any]:
     packs = {fw: set(pack_entities(fw)) for fw in PACK_LABELS if fw in FRAMEWORKS}
     week_start = now_ms - weeks * WEEK_MS
     found_by_week, redacted_by_week = [0] * weeks, [0] * weeks
@@ -178,7 +179,7 @@ def overview(store: Store, now_ms: int, weeks: int) -> dict[str, Any]:
         "categories": [{"id": c, **categories[c]} for c in category_ids
                        if c != CUSTOM_CATEGORY[0] or any(categories[c].values())],
         "regulations": [{"id": fw, "label": PACK_LABELS[fw], **regulations[fw]} for fw in packs],
-        "hotspots": hotspots[:MAX_HOTSPOTS],
+        "hotspots": hotspots[:max_hotspots],
         "active_scans": {"count": len(active), "scans": active[:MAX_ACTIVE]},
         "attention": attention,
         "truncated": truncated,

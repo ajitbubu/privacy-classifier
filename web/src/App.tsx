@@ -9,6 +9,7 @@ import { Overview } from "./pages/Overview";
 import { Placeholder } from "./pages/Placeholder";
 import { RedactionPreview } from "./pages/RedactionPreview";
 import { RedactionStyle } from "./pages/RedactionStyle";
+import { Reports } from "./pages/Reports";
 import { ScanProgress } from "./pages/ScanProgress";
 import { ScanResults } from "./pages/ScanResults";
 import { RunningScans } from "./pages/RunningScans";
@@ -20,6 +21,7 @@ import { AppShell } from "./shell/AppShell";
 export const ROUTES = {
   overview: "/",  // web W26
   findings: "/findings",  // web W25
+  reports: "/reports",  // web W21
   runningScans: "/scans",
   upload: "/scans/new",
   configure: "/scans/:id/configure",
@@ -47,6 +49,7 @@ export function App() {
         <Routes>
           <Route path={ROUTES.overview} element={<Overview />} />
           <Route path={ROUTES.findings} element={<Findings />} />
+          <Route path={ROUTES.reports} element={<Reports />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />

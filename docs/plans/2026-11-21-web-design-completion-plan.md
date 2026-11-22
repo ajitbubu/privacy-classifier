@@ -176,7 +176,17 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 
 ### Phase 3 — new sections
 
-- [ ] **W21** Reports page: inventory reports of sources and uploads, downloads.
+- [x] **W21** Reports page: inventory reports of sources and uploads, downloads. Done 2026-11-21
+  (canvas 6NRRUQq91XS6ZETLhCWQZL, 07 Reports and 07b Create a Report): POST/GET /v1/reports and
+  /v1/reports/{id}/download (api/reports.py; migration 0020 keeps each report with who made it).
+  Four templates: Regulation Summary (one pack), Records of Processing (every upload and source
+  with its data types), Redaction Record (one scan, file by file) and Risk by Source (K16). The
+  canvas's "Compliance Summary" and "Redaction Certificate" are renamed: the product makes no
+  compliance or certification claim, and every report says so. Uploads count items and sources
+  values (K15). CSV or one static HTML page (print to PDF; there is no PDF writer); downloads are
+  attachments with a sandbox CSP. Masked examples are each type's example shape (K1). Making a
+  report is a reviewer's write. Left: scheduled reports (no mail sender for reports) and the
+  canvas's Period filter (a report is as of when it is made).
 - [~] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
   Partly done 2026-11-21: GET /v1/sources (api/sources.py), read-only: each scheduled source with
   its latest run, assets read, open values (K15), risk (K16) and packs; the schedule is read from

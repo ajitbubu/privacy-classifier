@@ -251,3 +251,14 @@ export interface SourceView {
   next_run_ms: number | null; assets_scanned: number; values: number;
   top_category: OverviewCategory | null; risk: Risk | null; packs: string[];
 }
+
+/** web W21: a generated report, without its content. */
+export type ReportKind = "summary" | "inventory" | "record" | "risk";
+export interface ReportMeta {
+  id: string; kind: ReportKind; title: string; format: "csv" | "html"; rows: number; size_bytes: number;
+  params: { kind: ReportKind; pack: string | null; scan_id: string | null; examples: boolean };
+  created_by: string; created_ms: number;
+}
+export interface NewReport {
+  kind: ReportKind; format: "csv" | "html"; pack?: string; scan_id?: string; examples: boolean;
+}
