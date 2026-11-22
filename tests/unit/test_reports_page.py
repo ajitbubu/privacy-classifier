@@ -84,9 +84,9 @@ def test_no_value_and_names_are_escaped(env, tmp_path):  # noqa: F811
 
 
 def test_routes_make_list_and_download(monkeypatch, tmp_path):
-    import pii_app.api.routes as api
     from test_upload_api import AUTH, KEY
 
+    import pii_app.api.routes as api
     from pii_app.store import store as store_mod
 
     url = f"sqlite:///{tmp_path / 'store.db'}"
