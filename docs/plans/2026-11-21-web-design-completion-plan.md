@@ -220,8 +220,12 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   failed scans, secrets not redacted. The greeting uses the signed-in name; the period select
   offers 4, 8 or 12 weeks (the canvas's 7 days does not fill a weekly chart); links go only to
   pages that exist (Sources, Findings and Policies come with W22, W25, W27).
-- [ ] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
-  per-source policy (after W23).
+- [~] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
+  per-source policy (after W23). Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 05
+  Policies): the Policies page lists the built packs (K12) and the saved policies, shows what
+  each looks for by category, its match level and style (with an example from the style
+  samples), and a pack x category table; an admin can duplicate a saved policy (POST
+  /v1/policies). Left: editing and versioning, allow and deny lists (K7), a policy per source.
 - [x] **W28** Redaction jobs across scans. Done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL,
   06 Redaction): GET /v1/redaction (api/redaction_overview.py, from each scan's results): every
   scan's current redaction job with items redacted, copies written and files not redacted with

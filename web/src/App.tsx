@@ -6,6 +6,7 @@ import { Configure } from "./pages/Configure";
 import { DetectionReview } from "./pages/DetectionReview";
 import { Findings } from "./pages/Findings";
 import { Overview } from "./pages/Overview";
+import { Policies } from "./pages/Policies";
 import { Placeholder } from "./pages/Placeholder";
 import { Redaction } from "./pages/Redaction";
 import { RedactionPreview } from "./pages/RedactionPreview";
@@ -24,6 +25,7 @@ export const ROUTES = {
   findings: "/findings",  // web W25
   reports: "/reports",  // web W21
   redaction: "/redaction",  // web W28
+  policies: "/policies",  // web W27
   runningScans: "/scans",
   upload: "/scans/new",
   configure: "/scans/:id/configure",
@@ -53,6 +55,7 @@ export function App() {
           <Route path={ROUTES.findings} element={<Findings />} />
           <Route path={ROUTES.reports} element={<Reports />} />
           <Route path={ROUTES.redaction} element={<Redaction />} />
+          <Route path={ROUTES.policies} element={<Policies />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />
