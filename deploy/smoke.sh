@@ -16,6 +16,34 @@ uid="$(docker run --rm --entrypoint id "$IMAGE" -u)"
 docker run --rm --network none --entrypoint python "$IMAGE" -c "import pii_app.api, pii_app.worker" \
   || { echo "FAIL: the API or worker does not import" >&2; exit 1; }
 
+# --- DB2 for i (gap T53): only an image built with "ibmi" has Java and JTOpen ---
+if docker run --rm --network none --entrypoint sh "$IMAGE" -c 'command -v java || test -e /opt/jtopen'; then
+  echo "FAIL: the default image has Java or JTOpen" >&2; exit 1
+fi
+IBMI_IMAGE="${IMAGE}-ibmi"
+docker build --build-arg EXTRAS="postgres ibmi" -t "$IBMI_IMAGE" .
+jtopen_sha="$(sed -n 's/^ARG JTOPEN_SHA256=//p' Dockerfile)"
+docker run --rm --network none --entrypoint sh "$IBMI_IMAGE" -c \
+  "java -version && echo '$jtopen_sha  /opt/jtopen/jt400.jar' | sha256sum -c - \
+   && test -s /opt/jtopen/LICENSE && test -s /opt/jtopen/NOTICE" \
+  || { echo "FAIL: Java, the JTOpen jar's checksum or its licence" >&2; exit 1; }
+# A connection with the network off: JPype starts the JVM and loads JTOpen's driver, and the
+# connection fails with its fixed code (no IBM i system here).
+docker run -i --rm --network none --read-only --tmpfs /tmp --cap-drop ALL \
+  --security-opt no-new-privileges --entrypoint python "$IBMI_IMAGE" - <<'PY' \
+  || { echo "FAIL: JTOpen through JPype" >&2; exit 1; }
+import jpype
+from pii_app.connectors.base import SourceError
+from pii_app.connectors.db2i import DEFAULT_JAR, jdbc_connect, properties
+try:
+    jdbc_connect(DEFAULT_JAR, "ibmi.invalid", properties("SCANUSR", "invented", True))
+except SourceError as exc:
+    assert exc.code == "db2i_connect_failed", exc.code
+else:
+    raise SystemExit("connected with the network off")
+assert jpype.isJVMStarted()
+PY
+
 work="$(mktemp -d)"
 project="pii-smoke-$$"
 compose() { docker compose -p "$project" -f deploy/compose.upload.yaml "$@"; }
@@ -164,5 +192,6 @@ through nginx "$nginx_port"
 through caddy "$caddy_port"
 
 echo "OK: non-root (uid $uid), scan with no network and a read-only root filesystem;"
+echo "OK: DB2 for i: Java and the pinned JTOpen only with ibmi; the driver loads through JPype;"
 echo "OK: the UI and the API over https from compose.upload.yaml, signed in, worker running;"
 echo "OK: signed in through deploy/proxy/nginx.conf and deploy/proxy/Caddyfile"

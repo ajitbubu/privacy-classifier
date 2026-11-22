@@ -68,6 +68,11 @@ s3 = [
 sftp = [
     "paramiko>=3.4,<6",
 ]
+# DB2 for i sources (gap T53): JTOpen, the JDBC driver, called from Python. Needs a Java
+# runtime and the JTOpen jar (the image adds both when EXTRAS names ibmi).
+ibmi = [
+    "JPype1>=1.5,<2",
+]
 columnar = [
     "fastavro>=1.9,<2",
     "pyarrow>=17,<27",
@@ -117,7 +122,8 @@ python_version = "3.12"
 # Third-party packages without type information.
 module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "paddleocr.*",
           "paramiko.*", "pyarrow.*", "pypdfium2.*", "pytesseract.*", "regex.*", "fastavro.*",
-          "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*"]
+          "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*",
+          "jpype.*"]
 ignore_missing_imports = true
 
 # gap T50: `pytest --cov` fails under 85% (89% on 2026-11-19). Migrations run inside

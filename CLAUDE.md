@@ -136,6 +136,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped;
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
+  - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
+    JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
+    default; the image adds Java and the pinned jar only with EXTRAS ibmi
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
     default credential chain
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
@@ -195,7 +198,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -288,7 +291,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   model, and on the benign corpus the stock model flags every document: docs/plans, gap T31)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
-- Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph);
+- Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph,
+  a JDBC-shaped fake for DB2 for i);
   MySQL, SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
   not supported
 - Policy versioning with legal review

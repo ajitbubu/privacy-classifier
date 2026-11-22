@@ -206,7 +206,11 @@
   stores every occurrence, and the ones past the counter would go unscanned). Files over 10 MB
   are read record by record (FsConnector.open, Layout.stream) up to the streamed limit (2 GB).
   Not tested against a file from a real mainframe.
-- [ ] **DB2 for i (P3).** Needs IBM's driver, which carries a licence: a decision, not code.
+- [x] **DB2 for i (P3).** Built 2026-11-21 as gap T53 (user decision: JTOpen, the open-source
+  JDBC driver, not IBM's licensed ODBC driver): connectors/db2i.py, `kind: db2i`, the `ibmi`
+  extra, Java and the pinned jar in the image only with EXTRAS ibmi. Tested against a
+  JDBC-shaped fake and, in deploy/smoke.sh, the driver loading through JPype; never against
+  a real IBM i system (docs/runbooks/db2-for-i.md).
 - [x] **Install the Helm chart on a cluster (P2).** Done 2026-11-17 on kind:
   deploy/helm-check.sh (a CI job) installs it, runs one scan from its CronJob, upgrades and
   uninstalls it. It found two things, fixed: a succeeded migrate hook Job stayed after

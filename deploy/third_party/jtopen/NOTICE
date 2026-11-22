@@ -1,0 +1,13 @@
+JTOpen (IBM Toolbox for Java), the DB2 for i JDBC driver (gap T53)
+
+Added to the image only when it is built with "ibmi" in EXTRAS (Dockerfile), at
+/opt/jtopen/jt400.jar, unmodified.
+
+Version:  21.0.7 (Maven Central: net.sf.jt400:jt400:21.0.7, jt400-21.0.7.jar)
+SHA-256:  d2c06bba78d20b4733a3fabc9fe6ccabac337f7298bea95c6766108fa0b420f8
+Licence:  IBM Public License Version 1.0 (LICENSE, beside this file; text as published
+          by the Open Source Initiative, https://opensource.org/license/ipl-1-0)
+Source:   jt400-21.0.7-sources.jar on Maven Central (net.sf.jt400:jt400:21.0.7)
+
+Copyright International Business Machines Corporation and others. JTOpen is provided
+"AS IS", without warranties or conditions of any kind; see LICENSE.
