@@ -283,6 +283,64 @@ def test_a_value_left_where_no_mask_was_reported_is_refused(share, tmp_path, mon
                          include=["notes.txt"])["files_written"] == 1
 
 
+def _vault_settings(tmp_path):
+    return Settings(provider="none", ocr=False, vault_key_file=_key(tmp_path / "v.key"),
+                    vault_url=f"sqlite:///{tmp_path / 'vault.db'}", vault_retention_days=30)
+
+
+def _vault_rows(settings) -> int:
+    import sqlalchemy as sa
+
+    from pii_app.transform.vault import build_vault, tokens
+
+    vault = build_vault(settings)
+    try:
+        with vault.engine.connect() as conn:
+            return conn.execute(sa.select(sa.func.count()).select_from(tokens)).scalar()
+    finally:
+        vault.close()
+
+
+TOKENIZE = "version: 1\ndefault_action: tokenize\n"
+
+
+# Regression (gap T45, gap T26c; /review of PR #8, TODOS: folder tokenize): a file refused
+# after its tokens were chosen left vault rows no copy refers to; now it leaves none.
+def test_a_refused_file_leaves_nothing_in_the_vault(share, tmp_path, monkeypatch):
+    from pii_app.transform.redact import Redacted
+
+    settings = _vault_settings(tmp_path)
+    monkeypatch.setitem(folder.WRITERS, ".txt", lambda data, spans: Redacted(data, len(spans),
+                                                                            placed=[]))
+    summary = redact_folder(share, tmp_path / "out", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["notes.txt"])
+    assert summary["files_refused"] == {"approved_value_left": 1}
+    assert _vault_rows(settings) == 0
+    monkeypatch.undo()
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_OCR", "off")
+    summary = redact_folder(share, tmp_path / "out2", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["notes.txt"])
+    assert summary["files_written"] == 1 and _vault_rows(settings) == 2  # email and phone
+
+
+# Same regression: when the vault no longer agrees with a copy's tokens at commit, the copy
+# (which holds them) is deleted and the file counted as refused.
+def test_a_copy_whose_tokens_the_vault_refuses_is_deleted(share, tmp_path, monkeypatch):
+    from pii_app.transform.vault import TokenBatch, VaultError
+
+    def refuse(self, origin):
+        raise VaultError("vault_token_conflict")
+
+    settings = _vault_settings(tmp_path)
+    monkeypatch.setattr(TokenBatch, "commit", refuse)
+    summary = redact_folder(share, tmp_path / "out", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["notes.txt", "hr/people.csv"])
+    assert summary["files_refused"] == {"vault_token_conflict": 2}
+    assert summary["files_written"] == 0 and _tree(tmp_path / "out") == {}
+    assert _vault_rows(settings) == 0
+
+
 def _email(*attachments: tuple[str, bytes]) -> bytes:
     from email.message import EmailMessage
 

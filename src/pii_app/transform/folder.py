@@ -23,7 +23,9 @@ Rules:
   is not copied (path_holds_value), since names are copied, never masked (/review of PR #8).
 - Images and PDFs get black boxes whatever the action (their copy is a picture), as uploads do.
 - tokenize needs the vault (PII_VAULT_*); hash and pseudonymize the pseudonym key. Both are
-  checked against what the policy can reach before any file is read.
+  checked against what the policy can reach before any file is read. A copy's tokens reach the
+  vault only once the copy is written (vault.TokenBatch): a refused file leaves no vault rows,
+  and a copy whose tokens the vault no longer agrees with is deleted (vault_token_conflict).
 - A file with a part extraction did not read is refused (file_not_fully_scanned), unless the
   writer leaves that part out (an email attachment it has no writer for), as for uploads.
 - Files up to the extraction limit (MAX_BYTES); a larger one is refused (file_size_limit).
@@ -57,7 +59,7 @@ from .redact import (
     unscanned_kept,
 )
 from .redact_image import IMAGE_FORMATS
-from .vault import Vault
+from .vault import TokenBatch, VaultError
 
 ACTOR = "cli:redact"  # the vault audit's actor for tokens made here
 
@@ -117,10 +119,10 @@ def _check_target(source: Path, target: Path) -> Path:
 
 
 def _with_tokens(spans: list[Span], data: bytes, extension: str,
-                 vault: Vault | None) -> list[Span]:
-    """Each tokenize span's vault token, from the source text at its position (gap T26c)."""
+                 batch: TokenBatch | None) -> list[Span]:
+    """Each tokenize span's vault token, from the source text at its position (gap T26c).
+    Chosen in the batch, not yet written to the vault."""
     from .preview import _Mapped, source_texts
-    from .vault import VaultError
 
     if extension in BOXED or not any(span.style in VAULT_STYLES for span in spans):
         return spans
@@ -133,9 +135,9 @@ def _with_tokens(spans: list[Span], data: bytes, extension: str,
         for span in spans:
             if span.style in VAULT_STYLES:
                 value = values.value(span.locus, span.start, span.end)
-                if value is None or vault is None:
+                if value is None or batch is None:
                     raise RedactionError("vault_value_unavailable")
-                span = span._replace(token=vault.tokenize(span.entity, value, ACTOR))
+                span = span._replace(token=batch.token(span.entity, value))
             out.append(span)
     except VaultError:
         raise RedactionError("vault_unavailable") from None
@@ -171,9 +173,10 @@ def path_holds_value(relative: str, pipeline: Pipeline, policy: Policy,
 
 def redact_file(data: bytes, filename: str, pipeline: Pipeline, settings: Settings,
                 policy: Policy, jurisdiction: str | None, key: bytes,
-                vault: Vault | None) -> tuple[bytes, Counter[str], int]:
+                batch: TokenBatch | None) -> tuple[bytes, Counter[str], int]:
     """(redacted bytes, entities transformed, findings the policy allowed) for one file, or
-    a ScanError / RedactionError code. The output has been re-scanned."""
+    a ScanError / RedactionError code. The output has been re-scanned. Its tokens are in the
+    batch, for the caller to commit once the copy is written."""
     extension = Path(filename).suffix.lower()
     ocr = {"ocr": settings.ocr, "force_pdf_ocr": settings.force_pdf_ocr,
            "ocr_lang": settings.ocr_lang, "ocr_engine": pipeline.ocr_engine}
@@ -198,7 +201,7 @@ def redact_file(data: bytes, filename: str, pipeline: Pipeline, settings: Settin
     # (ui eng D15; /review of PR #8). Checked before any value goes to the vault.
     if unscanned_kept(extension, data, unscanned):
         raise RedactionError("file_not_fully_scanned")
-    spans = _with_tokens(merge_spans(items, key), data, extension, vault)
+    spans = _with_tokens(merge_spans(items, key), data, extension, batch)
     redacted = WRITERS[extension](data, spans)
     masked = Masked(redacted.placed)
     # Every finding the policy does not allow is redacted, so one in the copy outside every
@@ -259,10 +262,20 @@ def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings: Sett
                 if path_holds_value(ref.locator, pipeline, policy, jurisdiction):
                     refused["path_holds_value"] += 1
                     continue
+                batch = vault.batch() if vault is not None else None
                 data, entities, allowed = redact_file(connector.read(ref), ref.filename,
                                                       pipeline, settings, policy, jurisdiction,
-                                                      key or b"", vault)
+                                                      key or b"", batch)
                 _write(root, ref.locator, data)
+                if batch is not None:
+                    try:
+                        batch.commit(ACTOR)
+                    except VaultError:
+                        os.unlink(root / ref.locator)  # our own new file: its tokens are not kept
+                        raise
+            except VaultError as exc:
+                refused[exc.code] += 1
+                continue
             except (ScanError, RedactionError, AssetReadError, FolderRedactionError) as exc:
                 refused[exc.code] += 1
                 continue

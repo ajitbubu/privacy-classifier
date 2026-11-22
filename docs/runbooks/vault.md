@@ -25,6 +25,12 @@ a worker without the vault leaves the file unredacted (`vault_unavailable`). Ima
 get black boxes, so no token is made for them. Scheduled SQL copies (`privacy-scan transform`)
 refuse tokenize.
 
+Folder copies (`privacy-scan redact`) write a file's tokens to the vault only after its copy
+is written: a refused file leaves no rows. If the vault changed in between (the value was
+erased, or another process stored it under another token), the copy is deleted and counted
+as `vault_token_conflict`; run the command again for that file. Uploads still store tokens
+as each file is redacted.
+
 ## Who may detokenize
 
 A permission on a named key in `PII_API_KEYS_FILE`, separate from roles: no role, admin

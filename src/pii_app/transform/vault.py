@@ -27,7 +27,7 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import sqlalchemy as sa
 from cryptography.exceptions import InvalidTag
@@ -161,6 +161,17 @@ class Vault:
         message = f"{entity}\x00{_identity(entity, value)}".encode("utf-8")
         return hmac.new(self._index, message, hashlib.sha256).hexdigest()
 
+    def _seal(self, entity: str, value: str) -> tuple[str, bytes, bytes]:
+        """A new random token, and the value encrypted under it: (token, nonce, ciphertext)."""
+        token = TOKEN_PREFIX + base64.b32encode(secrets.token_bytes(16)).decode().rstrip("=")
+        nonce = secrets.token_bytes(12)
+        return token, nonce, self._encrypt.encrypt(nonce, value.encode("utf-8"),
+                                                   f"{token}|{entity}".encode())
+
+    def batch(self) -> "TokenBatch":
+        """Tokens for one copy, written only when the copy is accepted (TokenBatch)."""
+        return TokenBatch(self)
+
     def tokenize(self, entity: str, value: str, origin: str) -> str:
         """The token for this value, made on first use. Each use renews the row's expiry."""
         lookup, now = self._lookup(entity, value), self._now_ms()
@@ -174,10 +185,7 @@ class Vault:
                     conn.execute(tokens.update().where(tokens.c.token == found)
                                  .values(expires_ms=expires))
                     return found
-                token = TOKEN_PREFIX + base64.b32encode(secrets.token_bytes(16)).decode().rstrip("=")
-                nonce = secrets.token_bytes(12)
-                ciphertext = self._encrypt.encrypt(nonce, value.encode("utf-8"),
-                                                   f"{token}|{entity}".encode())
+                token, nonce, ciphertext = self._seal(entity, value)
                 conn.execute(tokens.insert().values(
                     token=token, entity=entity, lookup=lookup, nonce=nonce,
                     ciphertext=ciphertext, key_id=self.key_id, origin=origin[:200],
@@ -319,6 +327,72 @@ class Vault:
             with self.engine.begin() as conn:
                 return conn.execute(tokens.delete()
                                     .where(tokens.c.expires_ms <= self._now_ms())).rowcount
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+
+
+class _Reserved(NamedTuple):
+    token: str
+    entity: str
+    nonce: bytes | None  # None: the token was in the vault when reserved
+    ciphertext: bytes | None
+
+
+class TokenBatch:
+    """The tokens of one copy, kept in memory until the copy is accepted, then written in one
+    transaction (/review of PR #8, TODOS: folder tokenize). A copy refused after its tokens
+    were chosen leaves nothing in the vault. Deleting rows on refusal instead is not safe: by
+    then another process may have been given the same token (one token per value).
+
+    token() reads only: the value's token when the vault has one, else a new one, sealed now
+    and stored by commit(). The same value gets the same token within the batch. commit()
+    renews the rows already there and adds the new ones; if the vault changed in between (the
+    row was erased or swept, or another process added the value under another token) nothing
+    is written and it raises vault_token_conflict, so the copy holding these tokens must go."""
+
+    def __init__(self, vault: Vault):
+        self._vault = vault
+        self._held: dict[str, _Reserved] = {}  # by lookup
+
+    def token(self, entity: str, value: str) -> str:
+        vault, lookup = self._vault, self._vault._lookup(entity, value)
+        if lookup in self._held:
+            return self._held[lookup].token
+        try:
+            with vault.engine.connect() as conn:
+                vault._check_key(conn)
+                found = conn.execute(sa.select(tokens.c.token).where(tokens.c.lookup == lookup)
+                                     ).scalar_one_or_none()
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+        if found is not None:
+            self._held[lookup] = _Reserved(found, entity, None, None)
+        else:
+            token, nonce, ciphertext = vault._seal(entity, value)
+            self._held[lookup] = _Reserved(token, entity, nonce, ciphertext)
+        return self._held[lookup].token
+
+    def commit(self, origin: str) -> None:
+        vault, now = self._vault, self._vault._now_ms()
+        expires = now + vault.retention_ms
+        try:
+            with vault.engine.begin() as conn:
+                vault._check_key(conn)
+                for lookup, item in self._held.items():
+                    found = conn.execute(sa.select(tokens.c.token)
+                                         .where(tokens.c.lookup == lookup)).scalar_one_or_none()
+                    if found is None and item.ciphertext is not None:
+                        conn.execute(tokens.insert().values(
+                            token=item.token, entity=item.entity, lookup=lookup,
+                            nonce=item.nonce, ciphertext=item.ciphertext, key_id=vault.key_id,
+                            origin=origin[:200], created_ms=now, expires_ms=expires))
+                    elif found is not None and found == item.token:
+                        conn.execute(tokens.update().where(tokens.c.token == found)
+                                     .values(expires_ms=expires))
+                    else:
+                        raise VaultError("vault_token_conflict")
+        except sa.exc.IntegrityError:  # another writer added the value at the same moment
+            raise VaultError("vault_token_conflict") from None
         except sa.exc.SQLAlchemyError:
             raise VaultError("vault_unavailable") from None
 

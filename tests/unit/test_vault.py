@@ -125,6 +125,47 @@ def test_rows_expire_after_their_last_use_and_erasure_removes_a_value(vault):
     assert vault.erase("EMAIL", EMAIL, "dpo", "again") == 0
 
 
+def _rows(vault) -> int:
+    with vault.engine.connect() as conn:
+        return conn.execute(sa.select(sa.func.count()).select_from(vault_mod.tokens)).scalar()
+
+
+# gap T26c (/review of PR #8, TODOS: folder tokenize): a batch writes nothing until commit,
+# keeps one token per value, and refuses to commit when the vault changed underneath it.
+def test_a_token_batch_writes_only_on_commit(vault):
+    known = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    vault.clock.now += 20 * 86_400
+    batch = vault.batch()
+    assert batch.token("EMAIL", "ASHA.RAO@example.org") == known  # the vault's token
+    new = batch.token("EMAIL", "sam.lee@example.net")
+    assert new.startswith(TOKEN_PREFIX) and batch.token("EMAIL", "sam.lee@example.net") == new
+    assert _rows(vault) == 1  # nothing written yet
+    batch.commit("cli:redact")
+    assert _rows(vault) == 2
+    assert vault.detokenize(new, "alex", "check") == "sam.lee@example.net"
+    vault.clock.now += 20 * 86_400  # the known row was renewed by the commit
+    assert vault.sweep() == 0 and vault.detokenize(known, "alex", "renewed") == EMAIL
+
+    # A batch never committed leaves nothing.
+    vault.batch().token("EMAIL", "ravi@example.com")
+    assert _rows(vault) == 2
+
+    # The vault changed after the tokens were chosen: nothing is written.
+    erased = vault.batch()
+    erased.token("EMAIL", EMAIL)
+    erased.token("EMAIL", "lee@example.com")
+    vault.erase("EMAIL", EMAIL, "dpo", "erasure request 8")
+    with pytest.raises(VaultError, match="vault_token_conflict"):
+        erased.commit("cli:redact")  # an erasure is never undone by a late copy
+    assert _rows(vault) == 1
+    raced = vault.batch()
+    raced.token("EMAIL", "kim@example.com")
+    vault.tokenize("EMAIL", "kim@example.com", "scan:2")  # another process, another token
+    with pytest.raises(VaultError, match="vault_token_conflict"):
+        raced.commit("cli:redact")
+    assert _rows(vault) == 2
+
+
 # gap T26c: nothing about a value or a token is logged, and the objects never print keys.
 def test_nothing_is_logged_or_printed(vault, caplog):
     caplog.set_level(logging.DEBUG)

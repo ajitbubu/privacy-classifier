@@ -277,11 +277,13 @@
 
 ## From /review of PR #8, 2026-11-20 (deferred by decision; the other findings were fixed on the branch)
 
-- [ ] **Folder tokenize writes vault rows before the copy is accepted (P3).**
-  `transform/folder.py` `_with_tokens` stores each tokenize value in the vault before the writer
-  and the re-scan run, so a file refused after that leaves rows no copy refers to, until
-  PII_VAULT_RETENTION_DAYS expires them. Deleting them on refusal is not safe as is: another
-  copy may hold the same token (one token per value).
+- [x] **Folder tokenize writes vault rows before the copy is accepted (P3).** Done 2026-11-21:
+  a folder copy's tokens are chosen in a `vault.TokenBatch` (reads only) and written in one
+  transaction after the copy is written, so a refused file leaves no rows. If the vault changed
+  in between (erased, swept, or another token for the value), nothing is written and the copy
+  is deleted (`vault_token_conflict`). Uploads (`redaction_service._with_tokens`) still call
+  `tokenize` before their writer and re-scan, so a refused upload file can leave rows until
+  PII_VAULT_RETENTION_DAYS; not changed here.
 - [ ] **The transform step drops copies of tables the source stops listing (P3).**
   `transform/sql_copy.py` `_drop_orphans` drops a target copy registered to the job once the
   source no longer lists that table: after an include/exclude edit, or a schema whose
