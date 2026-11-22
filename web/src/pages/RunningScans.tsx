@@ -283,7 +283,7 @@ export function RunningScans() {
                         {done && scan.finished_ms ? (
                           <span className="cell-stack">
                             <span className="sc-time-main">{formatDateTime(scan.finished_ms)}</span>
-                            {took && <span className="cell-sub">Took {took}</span>}
+                            {took && <span className="cell-sub">Took {took.charAt(0).toLowerCase() + took.slice(1)}</span>}
                           </span>
                         ) : (
                           <span className="cell-stack">
