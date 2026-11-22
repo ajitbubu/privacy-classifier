@@ -234,7 +234,7 @@ export function Reports() {
                       <span className="cell-stack"><span>{formatDateTime(r.created_ms)}</span><span className="cell-sub">{r.created_by}</span></span>
                     </TableCell>
                     <TableCell><Badge variant="success">Ready</Badge></TableCell>
-                    <TableCell className="cell-last">
+                    <TableCell className="cell-last rp-actions">
                       <Button variant="outline" as="a" href={api.reportDownloadUrl(r.id)} download
                               aria-label={`Download ${r.title}`}>
                         <Download aria-hidden="true" />Download
