@@ -713,9 +713,21 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .rd-what { flex: 1 1 220px; align-items: flex-start; }
 
 /* Policies (canvas "AI Data Discovery", 05 Policies; web W27). */
-.pol-about { margin: 0; }
-.pol-cats { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.pol-cats li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.pol-about { margin: 0; line-height: 1.5; }
+.pol-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.pol-label { font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+.pol-note { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.pol-row { cursor: pointer; }
+.pol-list .fd-row--current td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.pol-chips { max-width: 260px; }
+.cchip--sm { height: 22px; padding: 0 8px; font-size: 11px; }
+.pol-facts { grid-template-columns: 130px minmax(0, 1fr); border-top: 1px solid var(--border); padding-top: 14px; }
+.pol-examples { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--muted-foreground); }
+.pol-count { font-size: 13px; font-weight: 600; }
+.pol-cell { text-align: left !important; }
+@media (max-width: 560px) { .pol-list th:nth-child(n+3), .pol-list td:nth-child(n+3) { display: none; } }
+.pol-cats { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 0; }
+.pol-cats li { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 36px; }
 
 /* Sources (canvas "AI Data Discovery", 02 Sources; web W22). */
 /* The Add Source panel (canvas 02b): a drawer from the right, 640px, its body scrolling. */

@@ -42,8 +42,8 @@ describe("Policies", () => {
     renderPage();
     await userEvent.setup().click(await screen.findByRole("button", { name: /HR default/ }));
     const detail = await screen.findByRole("complementary", { name: "HR default" });
-    expect(within(detail).getByText("Data types it looks for · 3")).toBeTruthy();
-    expect(within(detail).getByText(/PI · Personal · 2/)).toBeTruthy();
+    expect(within(detail).getByText("Data types it looks for · 3 on")).toBeTruthy();
+    expect(detail.textContent).toMatch(/PI.*2 of \d/);  // canvas 05a: category, examples, "2 of N"
     expect(within(detail).getByText(/e\.g\. \[PERSON\]/)).toBeTruthy();
     expect(within(detail).getByText("One reviewer approves each redaction job")).toBeTruthy();
   });
@@ -67,7 +67,23 @@ describe("Policies", () => {
     await userEvent.setup().click(await screen.findByRole("button", { name: /HR default/ }));
     await screen.findByRole("complementary", { name: "HR default" });
     expect(screen.queryByRole("button", { name: "Duplicate" })).toBeNull();
-    expect((screen.getByRole("button", { name: "Create Policy" }) as HTMLButtonElement).disabled).toBe(true);
+    // canvas 05a (Built Today): policies are saved from Configure Detection, so no Create button.
+    expect(screen.queryByRole("button", { name: "Create Policy" })).toBeNull();
+  });
+
+  // canvas 05a: a built pack can be duplicated too, with Configure Detection's defaults
+  it("duplicates a built pack as the start of your own policy", async () => {
+    const fetchMock = mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/policies": { policies: [] },
+                                  "POST /v1/policies": { ...SAVED, id: "p3", name: "Copy of GDPR" } });
+    renderPage();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /^GDPR/ }));
+    await user.click(await screen.findByRole("button", { name: "Duplicate" }));
+    await waitFor(() => {
+      const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === "POST");
+      const body = JSON.parse(String((post![1] as RequestInit).body));
+      expect(body).toMatchObject({ name: "Copy of GDPR", pack: "GDPR", mode: "balanced", style: "label" });
+    });
   });
 
   it("counts each pack's data types per category", async () => {
