@@ -226,7 +226,7 @@ class RedactionService:
         the parent, through Preview's isolated child; the writer child gets tokens only,
         never the vault or its key. Images and PDFs get black boxes: no token is made.
         The tokens are chosen in a batch and written to the vault only once the copy is
-        verified (_accepted): a refused file leaves no vault rows (TODOS: upload tokenize)."""
+        verified (_accepted): a refused file leaves no vault rows (/review of PR #8)."""
         wanted = [index for index, span in enumerate(spans) if span.style in VAULT_STYLES]
         if not wanted or file["extension"] in BOXED:
             return spans, None
@@ -251,15 +251,19 @@ class RedactionService:
 
     def _accepted(self, scan_id: str, key: str, batch: TokenBatch | None) -> str | None:
         """gap T26c: write a verified copy's tokens to the vault. On a refusal the copy is
-        deleted and its code returned: a copy whose tokens the vault no longer holds (erased,
-        swept, or another token for the value since) is never kept (vault_token_conflict)."""
+        deleted and its code returned: a copy whose tokens the vault no longer holds (swept, or
+        another token for the value since) is never kept (vault_token_conflict, redone once by
+        run_once), nor one holding a value erased since the batch began (vault_value_erased,
+        never redone). Any other vault failure is vault_unavailable, as when the tokens were
+        chosen (/review of PR #10)."""
         if batch is None:
             return None
         try:
             batch.commit(f"scan:{scan_id}")
         except VaultError as exc:
             self.storage.delete(key)
-            return exc.code
+            return (exc.code if exc.code in ("vault_token_conflict", "vault_value_erased")
+                    else "vault_unavailable")
         return None
 
     def run_once(self) -> bool:
@@ -273,9 +277,14 @@ class RedactionService:
                 if file["status"] != "queued":
                     continue
                 self.store.redaction_heartbeat(run["id"], generation)
-                status, reason, key = self._redact_file(
-                    run["scan_id"], file,
-                    lambda: self.store.redaction_heartbeat(run["id"], generation))
+                for _attempt in (1, 2):
+                    status, reason, key = self._redact_file(
+                        run["scan_id"], file,
+                        lambda: self.store.redaction_heartbeat(run["id"], generation))
+                    # /review of PR #10: another run saved a value first: once more, with
+                    # the vault's tokens as they are now (never after an erasure).
+                    if reason != "vault_token_conflict":
+                        break
                 try:
                     self.store.record_redaction_file(run["id"], generation, file["id"],
                                                      status, reason, key)

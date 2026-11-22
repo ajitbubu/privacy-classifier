@@ -24,8 +24,11 @@ Rules:
 - Images and PDFs get black boxes whatever the action (their copy is a picture), as uploads do.
 - tokenize needs the vault (PII_VAULT_*); hash and pseudonymize the pseudonym key. Both are
   checked against what the policy can reach before any file is read. A copy's tokens reach the
-  vault only once the copy is written (vault.TokenBatch): a refused file leaves no vault rows,
-  and a copy whose tokens the vault no longer agrees with is deleted (vault_token_conflict).
+  vault only once its re-scan has passed, just before it is written (vault.TokenBatch): a
+  refused file leaves no vault rows. If the vault no longer agrees with its tokens (another
+  run saved a value first), the file is redone once, then refused (vault_token_conflict); a
+  file holding a value erased since it began is refused (vault_value_erased). A write that
+  fails after the tokens are saved leaves rows, which expire.
 - A file with a part extraction did not read is refused (file_not_fully_scanned), unless the
   writer leaves that part out (an email attachment it has no writer for), as for uploads.
 - Files up to the extraction limit (MAX_BYTES); a larger one is refused (file_size_limit).
@@ -146,7 +149,9 @@ def _with_tokens(spans: list[Span], data: bytes, extension: str,
 
 def _write(root: Path, relative: str, data: bytes) -> None:
     """A new owner-only file at root/relative. Folders are made one at a time and never
-    followed through a link; the file is never written through one or over another."""
+    followed through a link; the file is never written through one or over another. A write
+    that fails partway (a full disk) removes the file it made, never leaving part of a copy
+    (/review of PR #10)."""
     folder = root
     *parents, name = Path(relative).parts
     for part in parents:
@@ -159,8 +164,12 @@ def _write(root: Path, relative: str, data: bytes) -> None:
             raise FolderRedactionError("target_path_not_a_folder")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     handle = os.open(folder / name, flags, 0o600)
-    with os.fdopen(handle, "wb") as out:
-        out.write(data)
+    try:
+        with os.fdopen(handle, "wb") as out:
+            out.write(data)
+    except BaseException:
+        os.unlink(folder / name)  # ours: made above with O_EXCL
+        raise
 
 
 def path_holds_value(relative: str, pipeline: Pipeline, policy: Policy,
@@ -262,17 +271,23 @@ def redact_folder(source: Path, target: Path, pipeline: Pipeline, settings: Sett
                 if path_holds_value(ref.locator, pipeline, policy, jurisdiction):
                     refused["path_holds_value"] += 1
                     continue
-                batch = vault.batch() if vault is not None else None
-                data, entities, allowed = redact_file(connector.read(ref), ref.filename,
-                                                      pipeline, settings, policy, jurisdiction,
-                                                      key or b"", batch)
-                _write(root, ref.locator, data)
-                if batch is not None:
+                for attempt in (1, 2):
+                    batch = vault.batch() if vault is not None else None
+                    data, entities, allowed = redact_file(connector.read(ref), ref.filename,
+                                                          pipeline, settings, policy,
+                                                          jurisdiction, key or b"", batch)
                     try:
-                        batch.commit(ACTOR)
-                    except VaultError:
-                        os.unlink(root / ref.locator)  # our own new file: its tokens are not kept
+                        # Before the copy exists (/review of PR #10): a write that fails or is
+                        # interrupted leaves rows that expire, never a copy whose tokens were
+                        # never stored. A batch without tokens does not touch the vault.
+                        if batch is not None:
+                            batch.commit(ACTOR)
+                    except VaultError as exc:
+                        if exc.code == "vault_token_conflict" and attempt == 1:
+                            continue  # another run saved a value first: redo with its token
                         raise
+                    break
+                _write(root, ref.locator, data)
             except VaultError as exc:
                 refused[exc.code] += 1
                 continue

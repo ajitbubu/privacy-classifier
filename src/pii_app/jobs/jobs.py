@@ -609,7 +609,8 @@ def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> di
     except Exception as exc:  # never the message or a traceback: they can hold values
         log.error("transform failed", extra={"error_type": type(exc).__name__})
         return {"ok": False, "error": "transform_failed"}
-    return {"ok": not result["tables_refused"], **result}
+    # /review of PR #10: a failed drop of an old copy is partial too, not success
+    return {"ok": not result["tables_refused"] and not result["drop_failures"], **result}
 
 
 def _finish(store: Store, source_id: str, job: Job, sinks: list[Any], claim_ttl_ms: int,

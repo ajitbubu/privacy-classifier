@@ -20,9 +20,10 @@ Rules:
 - A copy of a table the source no longer lists (deleted, renamed, no longer selected) is
   dropped with its registry row after the run (gap T52e); only this job's copies. Nothing is
   dropped in a run where the source lists no table, or where one of the job's schemas holds
-  no table or view at all (lost privileges look the same): those copies are kept and counted
-  (tables_kept_unlisted). A drop that fails is counted (drop_failures) and does not fail the
-  run, whose tables are already written (/review of PR #8).
+  no table or view at all (a mistyped or dropped schema, or, on a database whose catalogue
+  shows only what the connection may read, one it lost the right to): those copies are kept
+  and counted (tables_kept_unlisted). A drop that fails is counted (drop_failures): the run
+  keeps the tables it wrote and is reported partial, not failed (/review of PR #8, #10).
 - The REGISTRY table is trusted: anyone who can write it can make the job replace or drop a
   table it names. Give the target connection rights in the target schema only.
 - Source and target must not be the same schema of the same database.
@@ -355,8 +356,10 @@ def transform_job(job: Any, pipeline: Pipeline, settings: Any) -> dict[str, Any]
                 inspector = sa.inspect(engine)
                 views = {(ref_schema, view) for ref_schema in (source.schemas or [None])
                          for view in inspector.get_view_names(schema=ref_schema)}
-                # Before include/exclude: a schema with nothing at all in it may be one this
-                # connection lost the right to read, not one emptied on purpose.
+                # Before include/exclude: a schema with nothing at all in it may be mistyped or
+                # dropped, or (where the catalogue shows only what the connection may read)
+                # one it lost the right to, not one emptied on purpose. PostgreSQL's catalogue
+                # lists tables whatever the rights; there a lost right is a read refusal.
                 empty_schema = any(not inspector.get_table_names(schema=ref_schema)
                                    and not inspector.get_view_names(schema=ref_schema)
                                    for ref_schema in (source.schemas or []))

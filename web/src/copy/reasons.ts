@@ -32,6 +32,11 @@ const REASONS: Record<string, { text: string; fix: string }> = {
                        fix: "Check PII_VAULT_URL and PII_VAULT_KEY_FILE for the worker, or choose another style, then approve again." },
   vault_value_unavailable: { text: "A value to tokenize couldn't be read from the file",
                              fix: "The file was left unchanged. Scan it again, or choose another style for this type." },
+  // /review of PR #10
+  vault_token_conflict: { text: "The vault changed while this file was being tokenized",
+                          fix: "No copy was kept, and it was tried twice. Approve again to make it." },
+  vault_value_erased: { text: "A value of a data type in this file was erased from the vault while the copy was being made",
+                        fix: "No copy was kept, so the erasure stands. Approve again to make the copy; if the erased value is still in this file, that stores it in the vault again." },
   pseudonym_key_missing: { text: "Hash and Pseudonymize need a key this server doesn't have",
                            fix: "Set PII_PSEUDONYM_KEY_FILE for the API and the worker, or choose another style, then approve again." },
   pdf_grouped_pictures_not_supported: { text: "This PDF has pictures inside grouped content that can't be taken out safely",

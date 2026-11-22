@@ -76,7 +76,9 @@ def test_extraction_detection_redaction_and_the_vault_never_reach_the_network(no
     assert found > 0
 
     vault = Vault(f"sqlite:///{tmp_path / 'vault.db'}", bytes(range(32)), 30)
-    token = vault.tokenize("EMAIL", "asha.rao@example.org", "test")
+    batch = vault.batch()
+    token = batch.token("EMAIL", "asha.rao@example.org")
+    batch.commit("test")
     assert vault.detokenize(token, "alex", "check") == "asha.rao@example.org"
     vault.close()
     assert no_network == []

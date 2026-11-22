@@ -476,3 +476,46 @@ def test_a_failed_drop_is_counted_not_fatal(env, monkeypatch):
     assert summary["tables_dropped"] == 0
     names, owners = _target_tables(env)
     assert "contacts" in names and owners["contacts"] == "copyjob"  # kept whole, as it was
+
+
+# /review of PR #10: a registry that cannot be read is a failed drop too, never a lost run;
+# and a failed drop makes the transform partial: ok false after a scheduled run, exit 1 from
+# the command, the written tables and the summary kept.
+def test_a_failed_drop_is_reported_partial(env, monkeypatch, capsys):
+    from pii_app import cli
+    from pii_app.transform import sql_copy
+
+    transform_job(_job(env), Pipeline(), _settings(env))
+    real = sql_copy._drop_orphans
+
+    def missing(schema):  # reading it fails as a lost table or privilege would
+        return sa.Table("no_such_registry", sa.MetaData(), sa.Column("table_name", sa.String),
+                        sa.Column("job", sa.String), schema=schema)
+
+    def unreadable_registry(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(sql_copy, "_registry", missing)
+            return real(*args, **kwargs)
+
+    monkeypatch.setattr(sql_copy, "_drop_orphans", unreadable_registry)
+    fewer = _job(env)
+    fewer.source.include = ["tickets", "recent"]
+    summary = transform_job(fewer, Pipeline(), _settings(env))
+    assert summary["tables_written"] == 1 and summary["drop_failures"] == 1
+    assert summary["tables_dropped"] == 0 and "contacts" in _target_tables(env)[0]
+
+    scheduled = _job(env, after_each_run=True)
+    scheduled.source.include = ["tickets", "recent"]
+    outcome = _run(env, scheduled, _settings(env))
+    assert outcome.summary["transform"]["ok"] is False
+    assert outcome.summary["transform"]["drop_failures"] == 1
+
+    path = env["tmp"] / "job.yaml"
+    path.write_text(json.dumps(fewer.model_dump()))
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_OCR", "off")
+    monkeypatch.delenv("PII_PSEUDONYM_KEY_FILE", raising=False)
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "transform", "--job", str(path)])
+    with pytest.raises(SystemExit) as done:
+        cli.main()
+    assert done.value.code == 1 and json.loads(capsys.readouterr().out)["drop_failures"] == 1
