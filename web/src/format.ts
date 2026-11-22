@@ -19,6 +19,11 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeS
 const dateOnly = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 export const formatDateTime = (ms: number) => dateTime.format(new Date(ms));
 export const formatDate = (ms: number) => dateOnly.format(new Date(ms));
+const shortThisYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+const shortOtherYear = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+/** "Nov 14, 1:20 AM" (the year only when it isn't this one): for a table row (canvas 04a). */
+export const formatShortDateTime = (ms: number, now = Date.now()) =>
+  (new Date(ms).getFullYear() === new Date(now).getFullYear() ? shortThisYear : shortOtherYear).format(new Date(ms));
 
 export function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");

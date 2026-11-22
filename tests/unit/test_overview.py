@@ -1,0 +1,177 @@
+"""The Overview's figures (web W26, PRD V4): uploads count items and scheduled sources count
+values, and the two are never added together (web K15); hotspot risk follows the tier
+(web K16); suppressed values and assets the latest listing dropped are left out. Only counts
+and names come back, never a value. Invented values."""
+
+import json
+import secrets
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from test_decisions import PHONE_AND_EMAIL
+from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
+
+from pii_app.api.overview import WEEK_MS, overview
+from pii_app.audit.keys import load_keyring
+from pii_app.jobs.jobs import Job, RunnerConfig, run_job
+from pii_app.pipeline import Pipeline
+from pii_app.policy.catalog import PACK_LABELS
+from pii_app.settings import Settings
+from pii_app.transform.redaction_service import RedactionService
+
+NOW = int(time.time() * 1000)
+SHARE = "Mail asha.rao@example.org\nPassword: hunter2-Secret!\n"
+
+
+def scanned(store, storage, contents):
+    scan_id = make_scan(store, storage, contents)
+    make_worker(store, storage).run_once()
+    return scan_id
+
+
+def redact_all(store, storage, scan_id):
+    svc = RedactionService(store, storage, Pipeline())
+    svc.approve(scan_id, "alex", "label", store.snapshot_hashes(scan_id, "label"), {})
+    svc.run_once()
+
+
+def scheduled(store, tmp_path, text=SHARE, name="share"):
+    root = tmp_path / name
+    root.mkdir()
+    (root / "a.txt").write_text(text)
+    ring = tmp_path / f"{name}-ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    job = Job.model_validate({"version": 1, "name": name, "source": {"kind": "fs", "root": str(root)}})
+    run_job(job, store=store, keyring=load_keyring(str(ring)),
+            settings=Settings(provider="none", ocr=False), pipeline=Pipeline(),
+            config=RunnerConfig(60, 120, 300))
+    return store.ensure_source(name, "fs")
+
+
+def test_an_empty_store_has_no_figures_and_lists_only_built_packs(env):  # noqa: F811
+    store, _ = env
+    view = overview(store, NOW, 8)
+    assert view["uploads"] == {"found": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0, "files": 0}
+    assert view["sources"] == {"connected": 0, "failing": 0, "assets_scanned": 0, "values": 0}
+    assert view["attention"] == [] and view["hotspots"] == []
+    assert len(view["weeks"]) == 8 and all(w["found"] == w["redacted"] == 0 for w in view["weeks"])
+    assert view["weeks"][0]["start_ms"] == NOW - 8 * WEEK_MS
+    # web K12: only packs that exist; PCI DSS and GLBA wait for legal-reviewed rules.
+    assert [r["id"] for r in view["regulations"]] == [fw for fw in PACK_LABELS if fw in
+                                                       {r["id"] for r in view["regulations"]}]
+    assert not {"PCI_DSS", "GLBA"} & {r["id"] for r in view["regulations"]}
+    # No custom data type found: no custom row.
+    assert [c["id"] for c in view["categories"]] == ["pi", "phi", "pfi", "sens", "oid", "cred"]
+
+
+def test_upload_items_awaiting_then_redacted(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT])
+    view = overview(store, int(time.time() * 1000), 8)
+    assert view["uploads"] == {"found": 3, "redacted": 0, "not_redacted": 0, "awaiting": 3, "files": 2}
+    assert view["weeks"][-1]["found"] == 3 and view["weeks"][-1]["redacted"] == 0
+    assert view["attention"] == [{"kind": "awaiting_review", "tone": "warning", "count": 3,
+                                  "scans": 1, "scan_id": scan_id, "scan_name": "Q3 records"}]
+    [hotspot] = view["hotspots"]
+    assert hotspot | {"risk": None} == {"kind": "upload", "id": scan_id, "name": "Q3 records",
+                                        "source_kind": "upload", "unit": "items", "unredacted": 3,
+                                        "top_category": "pi", "risk": None}
+    assert hotspot["risk"] == "medium"  # web K16: e-mail and phone are CONFIDENTIAL
+
+    redact_all(store, storage, scan_id)
+    view = overview(store, int(time.time() * 1000), 8)
+    assert view["uploads"]["redacted"] == 3 and view["uploads"]["awaiting"] == 0
+    assert view["weeks"][-1]["redacted"] == 3
+    assert view["hotspots"] == [] and view["attention"] == []
+    pi = next(c for c in view["categories"] if c["id"] == "pi")
+    assert pi == {"id": "pi", "found": 3, "redacted": 3, "source_values": 0}
+    gdpr = next(r for r in view["regulations"] if r["id"] == "GDPR")
+    assert gdpr["found"] == gdpr["redacted"] == 3 and gdpr["upload_scans"] == 1
+
+
+def test_source_values_are_counted_apart_from_upload_items(env, tmp_path):  # noqa: F811
+    store, storage = env
+    scanned(store, storage, [EMAIL_TEXT])
+    source_id = scheduled(store, tmp_path)
+    view = overview(store, int(time.time() * 1000), 8)
+    # web K15: one upload item, and the source's values on their own line.
+    assert view["uploads"]["found"] == 1
+    assert view["sources"]["connected"] == 1 and view["sources"]["values"] >= 2
+    assert view["sources"]["assets_scanned"] == 1
+    source = next(h for h in view["hotspots"] if h["kind"] == "source")
+    assert source["id"] == source_id and source["unit"] == "values"
+    assert source["risk"] == "high"  # web K16: a secret is RESTRICTED
+    assert view["hotspots"][0] == source  # high risk ranks first
+    assert {"kind": "secrets", "tone": "warning", "items": 0,
+            "values": 1} in view["attention"]
+    cred = next(c for c in view["categories"] if c["id"] == "cred")
+    assert cred["found"] == 0 and cred["source_values"] == 1
+
+
+def test_suppressed_values_are_left_out(env, tmp_path):  # noqa: F811
+    store, _ = env
+    source_id = scheduled(store, tmp_path)
+    before = overview(store, NOW, 8)["sources"]["values"]
+    finding = next(f for f in store.findings_for_source(source_id) if f.entity == "SECRET")
+    store.suppress_finding(finding.id, "test credential", "alex")
+    view = overview(store, NOW, 8)
+    assert view["sources"]["values"] == before - 1
+    assert not any(a["kind"] == "secrets" for a in view["attention"])
+
+
+def test_a_source_whose_latest_run_failed_needs_attention(env, tmp_path):  # noqa: F811
+    store, _ = env
+    source_id = scheduled(store, tmp_path)
+    run_id, lease = store.start_run(source_id, {}, {}, 60_000)
+    store.finish_run(lease, "failed", {"error": "source_unreachable"},
+                     error_code="source_unreachable")
+    view = overview(store, NOW, 8)
+    assert view["sources"]["failing"] == 1
+    assert {"kind": "source_failed", "tone": "destructive", "source_id": source_id,
+            "source_name": "share", "error_code": "source_unreachable"} in view["attention"]
+
+
+def test_active_scans_and_failed_scans(env):  # noqa: F811
+    store, storage = env
+    queued = make_scan(store, storage, [EMAIL_TEXT])
+    view = overview(store, NOW, 8)
+    assert view["active_scans"] == {"count": 1, "scans": [
+        {"id": queued, "name": "Q3 records", "state": "queued", "files_finished": 0,
+         "files_total": 1}]}
+
+
+def test_no_value_is_in_the_overview(env, tmp_path):  # noqa: F811
+    store, storage = env
+    scanned(store, storage, [PHONE_AND_EMAIL])
+    scheduled(store, tmp_path)
+    text = json.dumps(overview(store, NOW, 8))
+    for value in ("alex.morgan", "98765", "asha.rao", "hunter2"):
+        assert value not in text
+
+
+@pytest.mark.parametrize("weeks, status", [(0, 422), (27, 422), (4, 200)])
+def test_the_route_bounds_the_period(monkeypatch, tmp_path, weeks, status):
+    from test_upload_api import AUTH, KEY
+
+    import pii_app.api.routes as api
+    from pii_app.store import store as store_mod
+
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    key_file = tmp_path / "storage.key"
+    key_file.write_bytes(bytes(range(32)))
+    key_file.chmod(0o600)
+    keyring = tmp_path / "keyring.json"
+    keyring.write_text(json.dumps({"active": "k1", "keys": {"k1": "ab" * 32}}))
+    for name, value in {"PII_NER_PROVIDER": "none", "PII_API_KEY": KEY, "PII_STORE_URL": url,
+                        "PII_DATA_DIR": str(tmp_path / "data"),
+                        "PII_STORAGE_KEY_FILE": str(key_file), "PII_HMAC_KEYRING": str(keyring),
+                        "PII_OCR": "off"}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("PII_API_KEYS_FILE", raising=False)
+    with TestClient(api.app) as client:
+        response = client.get(f"/v1/overview?weeks={weeks}", headers=AUTH)
+    assert response.status_code == status
+    if status == 200:
+        assert len(response.json()["weeks"]) == 4

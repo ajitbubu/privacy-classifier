@@ -1,0 +1,198 @@
+"""The Findings page (web W25): every sensitive item found, across upload scans or across
+scheduled sources, with its status, where it is and why it is not redacted.
+
+The two scopes are never mixed in one list or one count (web K15): uploads count items
+(occurrences in uploaded files: awaiting, not redacted or redacted, transform/results.py);
+sources count values per location, which a scan reports and never changes in place (open,
+or marked Not Sensitive by a reviewer).
+
+A row shows the value's shape (web K1: every character masked), never the value. A source's
+value has no stored shape, so its row carries the data type's example shape and says so.
+"""
+
+import csv
+import io
+from collections import Counter
+from typing import Any, Literal
+
+from ..policy.catalog import CUSTOM_CATEGORY, CUSTOM_EXAMPLE, DATA_TYPES, PACK_LABELS, pack_entities
+from ..policy.policy import FRAMEWORKS, classify
+from ..store.store import Store
+from ..transform.results import outcome_of
+
+Scope = Literal["uploads", "sources"]
+MAX_SCANS = 500        # newest upload scans read; "truncated" says when older ones were left out
+MAX_ROWS = 200_000     # rows read before filtering; "truncated" again past this
+UPLOAD_STATUSES = ("awaiting", "not_redacted", "redacted")
+SOURCE_STATUSES = ("open", "not_sensitive")
+NEEDS_ACTION = {"uploads": {"awaiting", "not_redacted"}, "sources": {"open"}}
+
+
+def _category(entity: str) -> str:
+    return DATA_TYPES[entity][0] if entity in DATA_TYPES else CUSTOM_CATEGORY[0]
+
+
+def _type_name(entity: str) -> str:
+    return DATA_TYPES[entity][1] if entity in DATA_TYPES else entity.removeprefix("CUSTOM_").replace("_", " ").title()
+
+
+def _packs(entity: str) -> list[str]:
+    """Labels of the built packs whose data types include this one (web K12: only those)."""
+    frameworks = {m.framework for m in classify(entity)[1]}
+    return [PACK_LABELS[fw] for fw in PACK_LABELS if fw in frameworks and fw in FRAMEWORKS]
+
+
+def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
+    rows: list[dict[str, Any]] = []
+    scans = [s for s in store.list_scans(limit=MAX_SCANS + 1) if s["state"] != "draft"]
+    truncated = len(scans) > MAX_SCANS
+    for scan in scans[:MAX_SCANS]:
+        if scan["files_state"] != "present":
+            continue  # the occurrences went with the files; Scan Results keeps the counts
+        run = store.current_run(scan["id"])
+        for occ in store.upload_occurrences(scan["id"], run["approval_id"] if run else None):
+            status, reason = outcome_of(run, occ["scan_file_id"], occ["approved_decision"],
+                                        occ["for_review"])
+            rows.append({
+                "id": occ["id"], "kind": "upload", "entity": occ["entity"],
+                "type_name": _type_name(occ["entity"]), "category": _category(occ["entity"]),
+                "shape": occ["shape"], "shape_is_example": occ["shape"] is None,
+                "score": occ["score"], "validation": occ["validation"],
+                "detectors": list(occ["detectors"]), "status": status, "reason": reason,
+                "style": occ["approved_style"] if status == "redacted" else None,
+                "source_id": scan["id"], "source_name": scan["name"], "source_kind": "upload",
+                "location": occ["file_name"], "locus": occ["locus"], "file_id": occ["scan_file_id"],
+                "found_ms": occ["file_finished_ms"] or scan["finished_ms"] or scan["created_ms"],
+                "packs": _packs(occ["entity"]),
+            })
+            if len(rows) >= MAX_ROWS:
+                return rows, True
+    return rows, truncated
+
+
+def _source_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
+    rows = []
+    for item in store.source_findings()[:MAX_ROWS]:
+        entity = item["entity"]
+        example = DATA_TYPES[entity][3] if entity in DATA_TYPES else CUSTOM_EXAMPLE
+        suppressed = item["suppressed_by"] is not None
+        rows.append({
+            "id": item["id"], "kind": "source", "entity": entity, "type_name": _type_name(entity),
+            "category": _category(entity), "shape": example, "shape_is_example": True,
+            "score": item["score"], "validation": item["validation"],
+            "detectors": list(item["detectors"]),
+            "status": "not_sensitive" if suppressed else "open",
+            "reason": "marked_not_sensitive" if suppressed else "report_only_source",
+            "style": None, "source_id": item["source_id"], "source_name": item["source_name"],
+            "source_kind": item["source_kind"], "location": item["locator"],
+            "locus": item["structural_path"], "file_id": None, "found_ms": item["first_seen_ms"],
+            "packs": _packs(entity),
+            "suppression": ({"actor": item["suppressed_by"], "reason": item["suppressed_reason"],
+                             "created_ms": item["suppressed_ms"]} if suppressed else None),
+        })
+    return rows, len(rows) >= MAX_ROWS
+
+
+def all_rows(store: Store, scope: Scope) -> tuple[list[dict[str, Any]], bool]:
+    return _upload_rows(store) if scope == "uploads" else _source_rows(store)
+
+
+def _matches(row: dict[str, Any], status: str, category: str | None, pack: set[str] | None,
+             source: str | None, query: str) -> bool:
+    if status == "needs_action":
+        if row["status"] not in NEEDS_ACTION[row["kind"] + "s"]:
+            return False
+    elif status != "all" and row["status"] != status:
+        return False
+    if category and row["category"] != category:
+        return False
+    if pack is not None and row["entity"] not in pack:
+        return False
+    if source and row["source_id"] != source:
+        return False
+    if query:
+        haystack = " ".join([row["source_name"], row["location"], row["type_name"]]).lower()
+        if query.lower() not in haystack:
+            return False
+    return True
+
+
+# web W25: findings across uploads or across sources
+def list_findings(store: Store, scope: Scope, status: str = "needs_action",
+                  category: str | None = None, pack: str | None = None,
+                  source: str | None = None, query: str = "", offset: int = 0,
+                  limit: int = 50) -> dict[str, Any]:
+    rows, truncated = all_rows(store, scope)
+    pack_set = set(pack_entities(pack)) if pack else None
+    statuses = UPLOAD_STATUSES if scope == "uploads" else SOURCE_STATUSES
+    # Counts for the tabs and the category buttons follow every filter but their own.
+    by_status = Counter(r["status"] for r in rows if _matches(r, "all", category, pack_set, source, query))
+    by_category: dict[str, Counter[str]] = {}
+    for r in rows:
+        if _matches(r, "all", None, pack_set, source, query):
+            by_category.setdefault(r["category"], Counter())[r["status"]] += 1
+    matching = [r for r in rows if _matches(r, status, category, pack_set, source, query)]
+    names: dict[str, str] = {}
+    for r in rows:
+        names.setdefault(r["source_id"], r["source_name"])
+    return {
+        "scope": scope,
+        "unit": "items" if scope == "uploads" else "values",
+        "status_counts": {s: by_status.get(s, 0) for s in statuses},
+        "category_counts": [{"id": c, **{s: counts.get(s, 0) for s in statuses}}
+                            for c, counts in sorted(by_category.items())],
+        "sources": [{"id": i, "name": n} for i, n in sorted(names.items(), key=lambda kv: kv[1])],
+        "packs": [{"id": fw, "label": PACK_LABELS[fw]} for fw in PACK_LABELS if fw in FRAMEWORKS],
+        "total": len(matching),
+        "offset": offset,
+        "limit": limit,
+        "rows": matching[offset:offset + limit],
+        "truncated": truncated,
+    }
+
+
+CSV_COLUMNS = ["scope", "status", "reason", "data_type", "category", "shape", "shape_is_example",
+               "score", "source", "location", "locus", "found_ms", "packs"]
+
+
+def export_csv(store: Store, scope: Scope, status: str, category: str | None, pack: str | None,
+               source: str | None, query: str) -> str:
+    """Every matching row, as CSV: shapes and names only, never a value. A leading = + - @
+    is prefixed with ' so a spreadsheet does not run it as a formula."""
+    rows, _ = all_rows(store, scope)
+    pack_set = set(pack_entities(pack)) if pack else None
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(CSV_COLUMNS)
+
+    def cell(value: Any) -> Any:
+        text = "" if value is None else str(value)
+        return "'" + text if text[:1] in ("=", "+", "-", "@") else text
+
+    for r in rows:
+        if _matches(r, status, category, pack_set, source, query):
+            writer.writerow([cell(v) for v in (
+                scope, r["status"], r["reason"], r["entity"], r["category"], r["shape"],
+                r["shape_is_example"], r["score"], r["source_name"], r["location"], r["locus"],
+                r["found_ms"], "; ".join(r["packs"]))])
+    return out.getvalue()
+
+
+def finding_detail(store: Store, scope: Scope, finding_id: str) -> dict[str, Any] | None:
+    """One row with its history: decisions on an upload finding, or Not Sensitive marks on
+    a source's. None when no current finding has that id in that scope."""
+    rows, _ = all_rows(store, scope)
+    row = next((r for r in rows if r["id"] == finding_id), None)
+    if row is None:
+        return None
+    history: list[dict[str, Any]] = [{"what": "found", "actor": None, "at_ms": row["found_ms"]}]
+    if scope == "uploads":
+        for event in store.occurrence_decisions(row["source_id"], finding_id):
+            what = (f"decision_{event['decision']}" if event["action"] == "set"
+                    else "decision_cleared")
+            history.append({"what": what, "actor": event["actor"], "at_ms": event["created_ms"]})
+    else:
+        for event in store.suppression_history(finding_id):
+            history.append({"what": "marked_not_sensitive" if event.action == "suppress"
+                            else "mark_lifted", "actor": event.actor, "at_ms": event.created_ms})
+    return {**row, "history": history}

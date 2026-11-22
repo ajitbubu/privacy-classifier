@@ -77,6 +77,32 @@ describe("Detection Review", () => {
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("original=true"))).toHaveLength(1);
   });
 
+  // web W38: the whole text, every line, each line level with the same line on the other side
+  it("shows every line of a long file, the two sides row for row", async () => {
+    const user = userEvent.setup();
+    const many = Array.from({ length: 300 }, (_, n) => `Line ${n}: Asha Verma`).join("\n");
+    const last = many.length - "Asha Verma".length;
+    const longDoc = (original: boolean): FileDocument => ({ ...doc(original), sections: [{
+      locus: "text", text: original ? many : many.replace(/[A-Za-z0-9]/g, "X"),
+      spans: [{ ...SPANS[0], start: last, end: many.length }] as FileDocument["sections"][0]["spans"] }] });
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": SCAN,
+                                  "GET /v1/upload-scans/s1/files/f2/document": () => longDoc(false) });
+    renderPage();
+    await screen.findByText("The original is hidden");
+    fetchMock.mockImplementation(async (url: string) => new Response(JSON.stringify(
+      String(url).includes("/document") ? longDoc(String(url).includes("original=true")) : SCAN), { status: 200 }));
+    await user.click(screen.getByRole("button", { name: /Show Original/ }));
+    const original = (await screen.findByRole("heading", { name: "Original" })).closest("section")!;
+    await waitFor(() => expect(original.textContent).toContain("Line 299: Asha Verma"));
+    const labels = screen.getByRole("heading", { name: "Detections" }).closest("section")!;
+    const rowsOf = (side: Element) => [...side.querySelectorAll<HTMLElement>(".sbs-line")]
+      .map((cell) => cell.style.getPropertyValue("--r"));
+    expect(rowsOf(original)).toHaveLength(300);
+    expect(rowsOf(labels)).toEqual(rowsOf(original));
+    const lastRow = [...labels.querySelectorAll(".sbs-line")].at(-1)!;
+    expect(lastRow.textContent).toBe("Line 299: [PERSON] 94%");
+  });
+
   it("highlights a detection on both sides and in the table when one is selected", async () => {
     const user = userEvent.setup();
     routes();

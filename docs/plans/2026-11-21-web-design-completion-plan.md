@@ -176,19 +176,68 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 
 ### Phase 3 — new sections
 
-- [ ] **W21** Reports page: inventory reports of sources and uploads, downloads.
-- [ ] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
+- [x] **W21** Reports page: inventory reports of sources and uploads, downloads. Done 2026-11-21
+  (canvas 6NRRUQq91XS6ZETLhCWQZL, 07 Reports and 07b Create a Report): POST/GET /v1/reports and
+  /v1/reports/{id}/download (api/reports.py; migration 0020 keeps each report with who made it).
+  Four templates: Regulation Summary (one pack), Records of Processing (every upload and source
+  with its data types), Redaction Record (one scan, file by file) and Risk by Source (K16). The
+  canvas's "Compliance Summary" and "Redaction Certificate" are renamed: the product makes no
+  compliance or certification claim, and every report says so. Uploads count items and sources
+  values (K15). CSV or one static HTML page (print to PDF; there is no PDF writer); downloads are
+  attachments with a sandbox CSP. Masked examples are each type's example shape (K1). Making a
+  report is a reviewer's write. Left: scheduled reports (no mail sender for reports) and the
+  canvas's Period filter (a report is as of when it is made).
+- [~] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
+  Partly done 2026-11-21: the Sources page (canvas 02 Sources) and GET /v1/sources (api/sources.py),
+  read-only: each scheduled source with
+  its latest run, assets read, open values (K15), risk (K16) and packs; the schedule is read from
+  the job the latest run used, timing fields only (store.SCHEDULE_FIELDS: never a path, host or
+  secret-file name). Shown as the Scans page's Scheduled Scans card (canvas 03 Scans, which
+  also adds the totals, search, pack filter and Pack column to Scans). Left: Run Now (the
+  run-request queue) and the canvas's on/off switch (schedules live in job files until W23).
 - [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
 - [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
   allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
   before release.
-- [ ] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
-  fingerprint (K7), export.
-- [ ] **W26** Overview: one aggregate endpoint replacing the mock; active-scan count. (V4)
-- [ ] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
-  per-source policy (after W23).
-- [ ] **W28** Redaction jobs across scans.
+  Until then (2026-11-21): the Sources page's Add Source drawer offers only the connectors that
+  exist (K13: folder or share, PostgreSQL, S3, SFTP, SharePoint Online) and gives each one's job
+  file, secrets as file paths the job names, never typed into the page, with the commands to test,
+  run and serve it; the templates are valid jobs. The other connectors are named as not available.
+- [~] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
+  fingerprint (K7), export. Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 04 Findings):
+  GET /v1/findings (api/findings.py), /v1/findings/export (CSV, formulas neutralised) and
+  /v1/findings/{scope}/{id} (with history). Uploads and connected sources are two scopes, never
+  one list or count (K15): upload items are awaiting, not redacted (with the Scan Results reason)
+  or redacted (results.outcome_of, shared); source values are open (scans never change a source)
+  or marked Not Sensitive (the existing suppression). Shapes only (K1); a source value has no
+  stored shape, so its row shows the type's example shape and says so. Filters: category, status,
+  pack, upload or source, search. Left: the allow list by fingerprint (K7), the canvas's Owner
+  field (no assignment model) and its "In context" text (the detail links to the detection
+  viewer, which shows it with the K6 rules).
+- [x] **W26** Overview: one aggregate endpoint replacing the mock; active-scan count. (V4)
+  Done 2026-11-21 from canvas "AI Data Discovery — Overview, Sources, Findings, Reports"
+  (https://claude.ai/artifact/6NRRUQq91XS6ZETLhCWQZL, 01 Overview): GET /v1/overview?weeks=N
+  (api/overview.py; store.scheduled_sources). Uploads count items and sources count values, each
+  labelled and never summed (K15): "Found in Uploads" with "N values more in sources"; the weekly
+  chart, categories and regulation tiles are upload items. Hotspots rank uploads and sources by
+  K16 risk, each with its unit. Attention: items awaiting review, sources whose latest run failed,
+  failed scans, secrets not redacted. The greeting uses the signed-in name; the period select
+  offers 4, 8 or 12 weeks (the canvas's 7 days does not fill a weekly chart); links go only to
+  pages that exist (Sources, Findings and Policies come with W22, W25, W27).
+- [~] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
+  per-source policy (after W23). Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 05
+  Policies): the Policies page lists the built packs (K12) and the saved policies, shows what
+  each looks for by category, its match level and style (with an example from the style
+  samples), and a pack x category table; an admin can duplicate a saved policy (POST
+  /v1/policies). Left: editing and versioning, allow and deny lists (K7), a policy per source.
+- [x] **W28** Redaction jobs across scans. Done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL,
+  06 Redaction): GET /v1/redaction (api/redaction_overview.py, from each scan's results): every
+  scan's current redaction job with items redacted, copies written and files not redacted with
+  their reasons; upload items waiting for approval by category (Review opens Findings filtered);
+  the style each category was masked with most. A passed check reads "Every copy checked", never
+  "verified clean". Not drawn: the canvas's global masking rules and regulation overrides (styles
+  are chosen per job and per type, K22) and the second approver (K14).
 - [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
 - [ ] **W30** Scan again with a different configuration, without uploading again. (C10)
 
@@ -262,6 +311,19 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     - A failed Show Original goes back to the shapes.
     - A repeated system stop or a retried delete records once (files_deleted is recorded when the objects are gone).
     - original_viewed is recorded only when original text was shown.
+- [x] **W38** The whole document side by side, line for line (asked 2026-11-22; extends W33 and W34). Each
+  section used to be its own box that stopped at 560 px and scrolled alone, and the two sides
+  scrolled apart. Now:
+  - **One grid for both screens** (components/SideBySide.tsx, used by Detection Review and the redaction job's
+    side by side). The whole text is in one scroll, and each line sits in a row with the same line of
+    the other side, so the taller of the two sets its height.
+  - **Detections over a line break** (detections.lines) are drawn on every line they cover. Their label, or
+    what the copy writes, appears once, where they start.
+  - **Removed form fields:** in a PDF copy, the "left out" note spans all of the section's lines.
+  - **Picking from the table** brings the detection into view.
+  - **On a phone**, the two sides stack, each one whole.
+  - **No change to what is shown:** shapes stay shapes until a reviewer asks for the original. The text
+    view still can't show scanned pages, and images aren't shown either.
 
 ## PRD coverage
 
@@ -272,7 +334,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | U4 | Partial | W7 | | S6 | Not built | W17 |
 | U5 | Partial | W20 | | S7 | Not built | W4 |
 | U6 | Not built | W20 | | S8 | Partial | W11 (K18) |
-| U7 | Not built | W19 | | V4 | Partial | W26 |
+| U7 | Not built | W19 | | V4 | Built | W26 |
 | U9 | Partial | W7 | | V5 | Partial | W11 |
 | C1 | Partial | W29 (K12, legal) | | V6 | Not built | W11 |
 | C5 | Not built | W8 | | V7 | Partial | W4, W10 |

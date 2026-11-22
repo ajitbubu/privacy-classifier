@@ -77,6 +77,11 @@ from ..transform.redact import (
 from ..transform.redaction_service import MAX_REDACT_BYTES, RedactionService
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
+from .findings import export_csv, finding_detail, list_findings
+from .overview import overview as build_overview
+from .redaction_overview import redaction_overview
+from .reports import ReportError, build_report
+from .sources import list_sources
 
 scan_gate = threading.Lock()
 
@@ -180,6 +185,7 @@ REVIEWER_WRITES = frozenset({
     ("PUT", _UPLOAD + "/{scan_id}/redaction-style"),  # web W32
     ("PUT", "/v1/findings/{finding_id}/suppression"),
     ("DELETE", "/v1/findings/{finding_id}/suppression"),
+    ("POST", "/v1/reports"),  # web W21: a report reads; making one is a reviewer's
 })
 
 
@@ -274,8 +280,8 @@ async def private_responses(request: Request, call_next: Callable[[Request], Awa
     return response
 
 
-# Routes a browser writes to: the upload scans, and signing in and out.
-UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types")
+# Routes a browser writes to: the upload scans, and signing in and out; reports (web W21).
+UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types", "/v1/reports")
 
 
 @app.middleware("http")
@@ -443,7 +449,7 @@ def uploads(request: Request) -> Uploads:
 
 _NOT_FOUND = {"scan_not_found", "occurrence_not_found", "output_not_found",
               "no_redacted_outputs", "file_not_found", "storage_object_missing",
-              "finding_not_found", "suppression_not_found", "policy_not_found",
+              "finding_not_found", "suppression_not_found", "policy_not_found", "report_not_found",
               "custom_type_not_found"}
 
 
@@ -552,6 +558,107 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
     return {"scans": [{**_scan_view(scan), "progress": progress.get(scan["id"], empty)}
                       for scan in scans],
             "truncated": truncated}
+
+
+# web W26 (PRD V4): the Overview page in one read
+@app.get("/v1/overview", dependencies=[Depends(authenticate)], response_model=None)
+def get_overview(weeks: int = Query(default=8, ge=1, le=26),
+                 up: Uploads = Depends(uploads)) -> Any:
+    return build_overview(up.store, int(time.time() * 1000), weeks)
+
+
+# web W22: scheduled sources, their schedule and latest run (read-only; jobs stay in files)
+@app.get("/v1/sources", dependencies=[Depends(authenticate)], response_model=None)
+def get_sources(up: Uploads = Depends(uploads)) -> Any:
+    return list_sources(up.store)
+
+
+class ReportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["summary", "inventory", "record", "risk"]
+    format: Literal["csv", "html"] = "html"
+    pack: str | None = Field(default=None, max_length=40)
+    scan_id: str | None = Field(default=None, max_length=64)
+    examples: bool = False
+
+
+# web W21: reports, generated on request and kept with who made them
+@app.get("/v1/reports", dependencies=[Depends(authenticate)], response_model=None)
+def get_reports(up: Uploads = Depends(uploads)) -> Any:
+    return {"reports": up.store.list_reports()}
+
+
+@app.post("/v1/reports", status_code=201, response_model=None)
+def create_report(body: ReportBody, actor: str = Depends(authenticate),
+                  up: Uploads = Depends(uploads)) -> Any:
+    try:
+        title, content, rows = build_report(up.store, body.kind, body.format,
+                                            int(time.time() * 1000), actor, pack=body.pack,
+                                            scan_id=body.scan_id, examples=body.examples)
+    except ReportError as exc:
+        raise HTTPException(404 if exc.code.endswith("_not_found") else 422, exc.code) from None
+    return up.store.add_report(body.kind, title, body.model_dump(exclude={"format"}), body.format,
+                               rows, content, actor)
+
+
+@app.get("/v1/reports/{report_id}/download", dependencies=[Depends(authenticate)],
+         response_model=None)
+def download_saved_report(report_id: str, up: Uploads = Depends(uploads)) -> Response:
+    report = up.store.report(report_id)
+    if report is None:
+        raise HTTPException(404, "report_not_found")
+    media = "text/csv; charset=utf-8" if report["format"] == "csv" else "text/html; charset=utf-8"
+    # Served as a download, never rendered on the app's origin: the page is the report's
+    # own file, and its names come from uploads and sources.
+    return Response(report["content"], media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="report-{report_id}.{report["format"]}"',
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+
+
+# web W28: redaction jobs across scans, what waits for approval, how categories were masked
+@app.get("/v1/redaction", dependencies=[Depends(authenticate)], response_model=None)
+def get_redaction(up: Uploads = Depends(uploads)) -> Any:
+    return redaction_overview(up.store)
+
+
+FindingScope = Literal["uploads", "sources"]
+FindingStatus = Literal["needs_action", "all", "awaiting", "not_redacted", "redacted", "open",
+                        "not_sensitive"]
+
+
+# web W25: findings across uploads, or across scheduled sources (never mixed: web K15)
+@app.get("/v1/findings", dependencies=[Depends(authenticate)], response_model=None)
+def get_findings(scope: FindingScope = "uploads", status: FindingStatus = "needs_action",
+                 category: str | None = Query(default=None, max_length=20),
+                 pack: str | None = Query(default=None, max_length=40),
+                 source: str | None = Query(default=None, max_length=64),
+                 q: str = Query(default="", max_length=200),
+                 offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200),
+                 up: Uploads = Depends(uploads)) -> Any:
+    return list_findings(up.store, scope, status, category, pack, source, q, offset, limit)
+
+
+@app.get("/v1/findings/export", dependencies=[Depends(authenticate)], response_model=None)
+def get_findings_export(scope: FindingScope = "uploads", status: FindingStatus = "all",
+                        category: str | None = Query(default=None, max_length=20),
+                        pack: str | None = Query(default=None, max_length=40),
+                        source: str | None = Query(default=None, max_length=64),
+                        q: str = Query(default="", max_length=200),
+                        up: Uploads = Depends(uploads)) -> Response:
+    body = export_csv(up.store, scope, status, category, pack, source, q)
+    return Response(body, media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="findings-{scope}.csv"'})
+
+
+@app.get("/v1/findings/{scope}/{finding_id}", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_finding(scope: FindingScope, finding_id: str, up: Uploads = Depends(uploads)) -> Any:
+    detail = finding_detail(up.store, scope, finding_id)
+    if detail is None:
+        raise HTTPException(404, "finding_not_found")
+    return detail
 
 
 WORKER_STALE_MS = 30_000  # the UI banner shows after this long without a heartbeat

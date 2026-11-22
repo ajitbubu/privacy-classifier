@@ -4,9 +4,15 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AnnouncerProvider } from "./components/Announcer";
 import { Configure } from "./pages/Configure";
 import { DetectionReview } from "./pages/DetectionReview";
+import { Findings } from "./pages/Findings";
+import { Overview } from "./pages/Overview";
+import { Policies } from "./pages/Policies";
 import { Placeholder } from "./pages/Placeholder";
+import { Redaction } from "./pages/Redaction";
 import { RedactionPreview } from "./pages/RedactionPreview";
 import { RedactionStyle } from "./pages/RedactionStyle";
+import { Reports } from "./pages/Reports";
+import { Sources } from "./pages/Sources";
 import { ScanProgress } from "./pages/ScanProgress";
 import { ScanResults } from "./pages/ScanResults";
 import { RunningScans } from "./pages/RunningScans";
@@ -16,6 +22,12 @@ import { AppShell } from "./shell/AppShell";
 
 /** Routes for the 7 designed screens, in the order a scan moves through them. */
 export const ROUTES = {
+  overview: "/",  // web W26
+  findings: "/findings",  // web W25
+  reports: "/reports",  // web W21
+  redaction: "/redaction",  // web W28
+  policies: "/policies",  // web W27
+  sources: "/sources",  // web W22
   runningScans: "/scans",
   upload: "/scans/new",
   configure: "/scans/:id/configure",
@@ -41,7 +53,12 @@ export function App() {
       <SessionGate>
       <AppShell>
         <Routes>
-          <Route path="/" element={<Navigate to={ROUTES.runningScans} replace />} />
+          <Route path={ROUTES.overview} element={<Overview />} />
+          <Route path={ROUTES.findings} element={<Findings />} />
+          <Route path={ROUTES.reports} element={<Reports />} />
+          <Route path={ROUTES.redaction} element={<Redaction />} />
+          <Route path={ROUTES.policies} element={<Policies />} />
+          <Route path={ROUTES.sources} element={<Sources />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />

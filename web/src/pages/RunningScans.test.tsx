@@ -9,7 +9,8 @@ import type { Scan } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { HEALTH_OK, mockFetch } from "../test/mockApi";
 import { AsRole } from "../test/asRole";
-import { RunningScans } from "./RunningScans";
+import { RunningScans, scheduleText } from "./RunningScans";
+import { CATALOG } from "../test/catalog";
 
 const now = Date.now();
 function scan(id: string, state: Scan["state"], extra: Partial<Scan> = {}): Scan {
@@ -141,5 +142,60 @@ describe("Running Scans", () => {
     expect((await within(table).findByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(false);
     expect(screen.getByRole("link", { name: "New Scan" })).toBeTruthy();
     expect(screen.queryByText(/You are signed in as/)).toBeNull();
+  });
+
+  // Canvas "AI Data Discovery", 03 Scans
+  describe("canvas 03 Scans", () => {
+    const routes = (extra: Record<string, unknown> = {}) => ({
+      "GET /v1/upload-scans": { scans: [
+        scan("a", "running", { name: "Payroll", config: { pack: CATALOG.packs[0].id } }),
+        scan("b", "paused", { name: "Claims" }), scan("c", "failed"),
+        scan("d", "completed", { finished_ms: now - 1000 })] },
+      "GET /v1/health": HEALTH_OK, "GET /v1/catalog": CATALOG,
+      "GET /v1/sources": { sources: [{ id: "s1", name: "branch-share", kind: "fs", created_ms: 1,
+        status: "failing", latest_run: { status: "failed", error_code: "source_unreachable",
+                                         started_ms: now - 3_600_000, finished_ms: now, kind: null },
+        schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7 },
+        next_run_ms: now + 82_800_000, assets_scanned: 2, values: 6, top_category: "pi",
+        risk: "high", packs: ["GDPR"] }] },
+      ...extra,
+    });
+
+    it("shows totals over every scan", async () => {
+      mockFetch(routes());
+      renderPage();
+      const totals = await screen.findByRole("region", { name: "Scan totals" });
+      await within(totals).findByText("see the Failed tab");
+      expect(totals.textContent).toMatch(/Running Now\s*1/);
+      expect(totals.textContent).toMatch(/Paused or Queued\s*1/);
+      expect(totals.textContent).toMatch(/Finished This Month\s*1/);
+    });
+
+    it("searches by name and shows each scan's pack", async () => {
+      mockFetch(routes());
+      renderPage();
+      const table = await screen.findByRole("table", { name: "Active scans" });
+      expect(await within(table).findByText(CATALOG.packs[0].label)).toBeTruthy();
+      await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search scans" }), "pay");
+      expect(within(table).getAllByRole("row")).toHaveLength(2);  // header + Payroll
+      expect(within(table).queryByText("Claims")).toBeNull();
+    });
+
+    it("lists scheduled sources with their schedule and a failed last run", async () => {
+      mockFetch(routes());
+      renderPage();
+      const card = await screen.findByRole("region", { name: "Scheduled Scans" });
+      expect(await within(card).findByText("branch-share")).toBeTruthy();
+      expect(card.textContent).toContain("Every day");
+      expect(within(card).getByText(/Last run failed/)).toBeTruthy();
+      expect(within(card).getByText("GDPR")).toBeTruthy();
+    });
+
+    it("words a schedule", () => {
+      expect(scheduleText({ interval_minutes: null, hint: null, watch: false })).toBe("Run by hand or by your own scheduler");
+      expect(scheduleText({ interval_minutes: 60, hint: null, watch: true })).toBe("Every hour, and as files change");
+      expect(scheduleText({ interval_minutes: 2880, hint: null, watch: false })).toBe("Every 2 days");
+      expect(scheduleText({ interval_minutes: 45, hint: "Nightly at 1:00", watch: false })).toBe("Nightly at 1:00");
+    });
   });
 });

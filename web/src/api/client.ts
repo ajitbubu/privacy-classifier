@@ -7,7 +7,8 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, Health, Limits, NewCustomType, Policy, Preview, Redactions, Results, Scan,
+  Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, Health, Limits,
+  NewCustomType, NewReport, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
   ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
@@ -50,6 +51,15 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return payload as T;
 }
 
+/** The query string of a findings request: only the filters that are set. */
+export function findingParams(query: FindingQuery): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "" && value !== null) params.set(key, String(value));
+  }
+  return params.toString();
+}
+
 export const api = {
   session: () => request<Session>("GET", "/v1/session"),
   signIn: (apiKey: string) => request<Session>("POST", "/v1/session", { api_key: apiKey }),
@@ -62,6 +72,25 @@ export const api = {
     request<Policy>("POST", "/v1/policies", policy),
   deletePolicy: (id: string) => request<null>("DELETE", `/v1/policies/${id}`),
   health: () => request<Health>("GET", "/v1/health"),
+  // web W26 (PRD V4)
+  overview: (weeks: number) => request<Overview>("GET", `/v1/overview?weeks=${weeks}`),
+  // web W21
+  reports: () => request<{ reports: ReportMeta[] }>("GET", "/v1/reports"),
+  createReport: (body: NewReport) => request<ReportMeta>("POST", "/v1/reports", body),
+  reportDownloadUrl: (id: string) => `${API_BASE}/v1/reports/${encodeURIComponent(id)}/download`,
+  // web W28
+  redaction: () => request<RedactionOverview>("GET", "/v1/redaction"),
+  // web W22
+  sources: () => request<{ sources: SourceView[] }>("GET", "/v1/sources"),
+  // web W25
+  findings: (query: FindingQuery) => request<FindingsPage>("GET", `/v1/findings?${findingParams(query)}`),
+  finding: (scope: FindingScope, id: string) =>
+    request<FindingDetail>("GET", `/v1/findings/${scope}/${encodeURIComponent(id)}`),
+  findingsExportUrl: (query: FindingQuery) => `${API_BASE}/v1/findings/export?${findingParams(query)}`,
+  markNotSensitive: (id: string, reason: string) =>
+    request<unknown>("PUT", `/v1/findings/${encodeURIComponent(id)}/suppression`, { reason }),
+  undoNotSensitive: (id: string) =>
+    request<null>("DELETE", `/v1/findings/${encodeURIComponent(id)}/suppression`),
   catalog: () => request<Catalog>("GET", "/v1/catalog"),
   limits: () => request<Limits>("GET", "/v1/limits"),
   // truncated: the API lists the newest 200 scans only.

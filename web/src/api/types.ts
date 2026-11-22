@@ -177,3 +177,100 @@ export interface FileDocument {
   unplaced: (DocumentSpan & { locus: string })[];
   unavailable_reason: string | null;
 }
+
+/** web W26 (PRD V4): the Overview in one read. Uploads count items, scheduled sources count
+ *  values (one per value and location); the two are never added together (web K15). */
+export type OverviewCategory = "pi" | "phi" | "pfi" | "sens" | "oid" | "cred" | "custom";
+export type Risk = "high" | "medium" | "low";
+export type AttentionItem =
+  | { kind: "awaiting_review"; tone: "warning"; count: number; scans: number; scan_id: string;
+      scan_name: string }
+  | { kind: "source_failed"; tone: "destructive"; source_id: string; source_name: string;
+      error_code: string | null }
+  | { kind: "scan_failed"; tone: "destructive"; scan_id: string; scan_name: string }
+  | { kind: "secrets"; tone: "warning"; items: number; values: number };
+
+export interface Overview {
+  generated_ms: number;
+  weeks: { start_ms: number; found: number; redacted: number }[];
+  uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
+  sources: { connected: number; failing: number; assets_scanned: number; values: number };
+  categories: { id: OverviewCategory; found: number; redacted: number; source_values: number }[];
+  regulations: { id: string; label: string; found: number; redacted: number; upload_scans: number;
+                 sources: number }[];
+  hotspots: { kind: "upload" | "source"; id: string; name: string; source_kind: string;
+              unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
+              risk: Risk }[];
+  active_scans: { count: number; scans: { id: string; name: string; state: ScanState;
+                                          files_finished: number; files_total: number }[] };
+  attention: AttentionItem[];
+  truncated: boolean;
+}
+
+/** web W25: findings across uploads (items) or across sources (values); never mixed (K15). */
+export type FindingScope = "uploads" | "sources";
+export type FindingStatus = "awaiting" | "not_redacted" | "redacted" | "open" | "not_sensitive";
+export type FindingTab = "needs_action" | "all" | FindingStatus;
+
+export interface FindingRow {
+  id: string; kind: "upload" | "source"; entity: string; type_name: string; category: OverviewCategory;
+  /** web K1: the value's shape, every character masked; a source's is its type's example. */
+  shape: string | null; shape_is_example: boolean; score: number | null; validation: string;
+  detectors: string[]; status: FindingStatus; reason: string | null; style: Style | null;
+  source_id: string; source_name: string; source_kind: string; location: string; locus: string;
+  file_id: string | null; found_ms: number; packs: string[];
+  suppression?: { actor: string; reason: string; created_ms: number } | null;
+}
+
+export interface FindingsPage {
+  scope: FindingScope; unit: "items" | "values";
+  status_counts: Partial<Record<FindingStatus, number>>;
+  category_counts: ({ id: OverviewCategory } & Partial<Record<FindingStatus, number>>)[];
+  sources: { id: string; name: string }[];
+  packs: { id: string; label: string }[];
+  total: number; offset: number; limit: number; rows: FindingRow[]; truncated: boolean;
+}
+
+export interface FindingQuery {
+  scope: FindingScope; status: FindingTab; category?: string; pack?: string; source?: string;
+  q?: string; offset?: number;
+}
+
+export interface FindingDetail extends FindingRow {
+  history: { what: string; actor: string | null; at_ms: number }[];
+}
+
+/** web W22: a scheduled source as the Scans and Sources pages show it (read-only). */
+export interface SourceView {
+  id: string; name: string; kind: string; created_ms: number;
+  status: "ok" | "failing" | "never_run";
+  latest_run: { status: string; error_code: string | null; started_ms: number;
+                finished_ms: number | null; kind: string | null } | null;
+  schedule: { interval_minutes: number | null; hint: string | null; watch: boolean;
+              full_rescan_every: number | null };
+  next_run_ms: number | null; assets_scanned: number; values: number;
+  top_category: OverviewCategory | null; risk: Risk | null; packs: string[];
+}
+
+/** web W21: a generated report, without its content. */
+export type ReportKind = "summary" | "inventory" | "record" | "risk";
+export interface ReportMeta {
+  id: string; kind: ReportKind; title: string; format: "csv" | "html"; rows: number; size_bytes: number;
+  params: { kind: ReportKind; pack: string | null; scan_id: string | null; examples: boolean };
+  created_by: string; created_ms: number;
+}
+export interface NewReport {
+  kind: ReportKind; format: "csv" | "html"; pack?: string; scan_id?: string; examples: boolean;
+}
+
+/** web W28: redaction jobs across scans (upload items only; sources are never redacted in place). */
+export interface RedactionOverview {
+  totals: { redacted: number; awaiting: number; files_written: number; files_not_redacted: number };
+  styles: { category: OverviewCategory; style: Style; items: number; by_style: { style: Style; items: number }[] }[];
+  waiting: { category: OverviewCategory; count: number; packs: string[]; oldest_ms: number; scans: number;
+             scan_id: string }[];
+  jobs: { scan_id: string; scan_name: string; run_id: string; state: string; approved_by: string;
+          approved_ms: number; finished_ms: number | null; items_redacted: number; files_total: number;
+          files_done: number; files_written: number; files_not_redacted: number;
+          reasons: { reason: string; files: number }[]; downloadable: boolean; files_state: string }[];
+}

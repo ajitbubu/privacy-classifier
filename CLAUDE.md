@@ -183,7 +183,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 ### Other
 - web/: React 19 + Vite UI (pages: Upload, Configure, ScanProgress,
   ScanResults, DetectionReview, RedactionStyle, RedactionPreview; detection and redaction are
-  separate flows, web W32); vitest + Playwright e2e
+  separate flows, web W32; and the rail's sections: Overview, Sources, Scans, Findings, Policies,
+  Redaction, Reports, from api/overview.py, sources.py, findings.py, redaction_overview.py and
+  reports.py: upload items and source values never added, web K15); vitest + Playwright e2e
 - data/gold/rules/: the rules corpus, gold and baseline; data/gold/model/: names, addresses,
   dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
   to measure false positives; config/: eval_gates.yaml and example label, training and verifier

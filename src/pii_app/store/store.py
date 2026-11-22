@@ -436,6 +436,23 @@ redaction_files = sa.Table(
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
 )
 
+# web W21 (migration 0020): generated reports, kept whole. Counts, masked names and fixed
+# codes only; never a value.
+reports = sa.Table(
+    "reports", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("kind", sa.String(20), nullable=False),
+    sa.Column("title", sa.String(300), nullable=False),
+    sa.Column("params", sa.JSON, nullable=False),
+    sa.Column("format", sa.String(10), nullable=False),
+    sa.Column("rows", sa.Integer, nullable=False),
+    sa.Column("size_bytes", sa.Integer, nullable=False),
+    sa.Column("content", sa.Text, nullable=False),
+    sa.Column("created_by", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_reports_created", "created_ms"),
+)
+
 workers = sa.Table(
     "workers", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -614,6 +631,9 @@ def canonical_position(anchor_path: str, start: int, end: int) -> tuple[str, int
     offset = int(match["start"])
     return match["locus"], offset + start, offset + end
 
+
+# web W22: the job fields a source's schedule is shown from (nothing that names a place).
+SCHEDULE_FIELDS = ("interval_minutes", "schedule_hint", "watch", "full_rescan_every")
 
 # A run that read only the files a change watch named (gap C2). It lists
 # nothing else, so it never counts as a listing of the source: assets it did
@@ -1101,6 +1121,162 @@ class Store:
                 .where(assets.c.source_id == source_id)
                 .where(seen.c.started_ms < latest)
             ).scalars())
+
+    # web W26 (PRD V4): the Overview's figures for scheduled sources
+    def scheduled_sources(self) -> list[dict[str, Any]]:
+        """Every source a scan job owns (not an upload's), with its latest run (status,
+        error code, times), how many assets it has read, and the values its latest read
+        found per data type and tier, without suppressed ones and without assets the
+        latest listing no longer names. Counts only: values per location (web K15)."""
+        listing = ("completed", "partial")
+        seen = runs.alias("seen")
+        listed = runs.alias("listed")
+        latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
+                          .where(listed.c.source_id == assets.c.source_id)
+                          .where(listed.c.status.in_(listing)).scalar_subquery())
+        with self._read() as conn:
+            rows = conn.execute(sa.select(sources).where(sources.c.kind != "upload")
+                                .order_by(sources.c.name)).all()
+            ids = [r.id for r in rows]
+            if not ids:
+                return []
+            scanned_rows: Any = conn.execute(
+                sa.select(assets.c.source_id, sa.func.count())
+                .where(assets.c.source_id.in_(ids))
+                .where(assets.c.last_scanned_run_id.is_not(None))
+                .group_by(assets.c.source_id)).all()
+            scanned = {str(k): int(v) for k, v in scanned_rows}
+            counts: Any = conn.execute(
+                sa.select(assets.c.source_id, findings.c.entity, findings.c.internal_label,
+                          sa.func.count())
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                .where(assets.c.source_id.in_(ids))
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+                .group_by(assets.c.source_id, findings.c.entity,
+                          findings.c.internal_label)).all()
+            latest: dict[str, dict[str, Any] | None] = {}
+            for source_id in ids:
+                run = conn.execute(
+                    sa.select(runs.c.status, runs.c.error_code, runs.c.started_ms,
+                              runs.c.finished_ms, runs.c.kind, runs.c.job_snapshot)
+                    .where(runs.c.source_id == source_id)
+                    .where(runs.c.status != "skipped_locked")
+                    .order_by(runs.c.started_ms.desc()).limit(1)).first()
+                if run is None:
+                    latest[source_id] = None
+                    continue
+                # web W22: only the schedule from the job the run used; never its paths,
+                # hosts or secret-file names.
+                job = run.job_snapshot if isinstance(run.job_snapshot, dict) else {}
+                latest[source_id] = {
+                    "status": run.status, "error_code": run.error_code,
+                    "started_ms": run.started_ms, "finished_ms": run.finished_ms,
+                    "kind": run.kind,
+                    "schedule": {key: job.get(key) for key in SCHEDULE_FIELDS}}
+        by_source: dict[str, list[dict[str, Any]]] = {}
+        for source_id, entity, tier, count in counts:
+            by_source.setdefault(source_id, []).append(
+                {"entity": entity, "tier": tier, "count": int(count)})
+        return [{"id": r.id, "name": r.name, "kind": r.kind, "created_ms": r.created_ms,
+                 "latest_run": latest[r.id], "assets_scanned": scanned.get(r.id, 0),
+                 "findings": by_source.get(r.id, [])} for r in rows]
+
+    # web W25: the Findings page's rows for scheduled sources
+    def source_findings(self) -> list[dict[str, Any]]:
+        """Every finding of a scheduled source that its latest read found (assets the latest
+        listing no longer names left out), with the source, the masked locator, when it was
+        first seen and any reviewer's Not Sensitive mark. Identity and counts only."""
+        listing = ("completed", "partial")
+        seen, listed, first = runs.alias("seen"), runs.alias("listed"), runs.alias("first")
+        latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
+                          .where(listed.c.source_id == assets.c.source_id)
+                          .where(listed.c.status.in_(listing)).scalar_subquery())
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(findings.c.id, findings.c.entity, findings.c.score,
+                          findings.c.structural_path, findings.c.validation,
+                          findings.c.detectors, assets.c.locator, assets.c.coverage,
+                          sources.c.id.label("source_id"), sources.c.name.label("source_name"),
+                          sources.c.kind.label("source_kind"),
+                          first.c.started_ms.label("first_seen_ms"),
+                          suppressions.c.actor.label("suppressed_by"),
+                          suppressions.c.reason.label("suppressed_reason"),
+                          suppressions.c.created_ms.label("suppressed_ms"))
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .join(sources, sources.c.id == assets.c.source_id)
+                .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                .join(first, first.c.id == findings.c.first_seen_run_id)
+                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
+                .where(sources.c.kind != "upload")
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .order_by(first.c.started_ms.desc(), assets.c.locator, findings.c.structural_path,
+                          findings.c.entity)).all()
+        return [dict(r._mapping) for r in rows]
+
+    # web W25: the Findings page's rows for one upload scan
+    def upload_occurrences(self, scan_id: str, approval_id: str | None) -> list[dict[str, Any]]:
+        """A scan's current occurrences with their file, shape, score and the decision the
+        given approval made for each (None when it doesn't cover it), as outcome_counts
+        counts them. Positions and shapes only; never a value."""
+        for_review = sa.case((approval_items.c.provenance == NEEDS_REVIEW, 1), else_=0)
+        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
+            approval_items.c.approval_id == approval_id)
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(occurrences.c.id, occurrences.c.scan_file_id, occurrences.c.entity,
+                          occurrences.c.shape, occurrences.c.locus, occurrences.c.detectors,
+                          occurrences.c.validation, findings.c.score,
+                          scan_files.c.display_name.label("file_name"),
+                          scan_files.c.finished_ms.label("file_finished_ms"),
+                          approval_items.c.decision.label("approved_decision"),
+                          approval_items.c.style.label("approved_style"),
+                          for_review.label("for_review"))
+                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                .join(findings, findings.c.id == occurrences.c.finding_id)
+                .outerjoin(approval_items, item)
+                .where(scan_files.c.scan_id == scan_id)
+                .where(occurrences.c.run_id == scan_files.c.run_id)
+                .order_by(scan_files.c.ordinal, occurrences.c.locus,
+                          occurrences.c.locus_start)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def occurrence_decisions(self, scan_id: str, occurrence_id: str) -> list[dict[str, Any]]:
+        """web W25: every decision set or cleared on one finding, oldest first (no values)."""
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(decision_events.c.action, decision_events.c.decision,
+                          decision_events.c.actor, decision_events.c.created_ms)
+                .where(decision_events.c.scan_id == scan_id)
+                .where(decision_events.c.occurrence_id == occurrence_id)
+                .order_by(decision_events.c.id)).all()
+        return [dict(r._mapping) for r in rows]
+
+    # web W21: generated reports
+    def add_report(self, kind: str, title: str, params: dict[str, Any], fmt: str, rows: int,
+                   content: str, actor: str) -> dict[str, Any]:
+        row = {"id": str(uuid.uuid4()), "kind": kind, "title": title, "params": params,
+               "format": fmt, "rows": rows, "size_bytes": len(content.encode()),
+               "content": content, "created_by": actor, "created_ms": self.clock()}
+        with self.engine.begin() as conn:
+            conn.execute(reports.insert().values(**row))
+        return {k: v for k, v in row.items() if k != "content"}
+
+    def list_reports(self, limit: int = 200) -> list[dict[str, Any]]:
+        """Newest first, without their content."""
+        columns = [c for c in reports.c if c.name != "content"]
+        with self._read() as conn:
+            rows = conn.execute(sa.select(*columns).order_by(reports.c.created_ms.desc())
+                                .limit(limit)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def report(self, report_id: str) -> dict[str, Any] | None:
+        with self._read() as conn:
+            row = conn.execute(sa.select(reports).where(reports.c.id == report_id)).first()
+        return dict(row._mapping) if row else None
 
     def new_findings(self, run_id: str) -> list[Any]:
         """Findings first seen in a run and not suppressed, counted per asset,

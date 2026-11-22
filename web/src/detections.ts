@@ -27,6 +27,22 @@ export function pieces<S extends { start: number; end: number }>(text: string, s
   return out;
 }
 
+/** web W38: the pieces line by line, so a line of one column can sit level with the same line
+ *  of the other. A detection that runs over a line break is split into one fragment per line;
+ *  `first` marks the fragment where it starts (the label, or what the copy writes, goes there
+ *  once). Both columns split the same text, so they have the same number of lines. */
+export function lines<S>(all: { text: string; span: S | null }[]):
+    { text: string; span: S | null; first: boolean }[][] {
+  const out: { text: string; span: S | null; first: boolean }[][] = [[]];
+  for (const piece of all) {
+    piece.text.split("\n").forEach((part, index) => {
+      if (index > 0) out.push([]);
+      if (part || (piece.span && index === 0)) out[out.length - 1].push({ text: part, span: piece.span, first: index === 0 });
+    });
+  }
+  return out;
+}
+
 /** "Page 2 · form fields", "Row 14", "Text". */
 export function sectionTitle(locus: string): string {
   const page = /^pdf\/page\/(\d+)(\/form)?$/.exec(locus);

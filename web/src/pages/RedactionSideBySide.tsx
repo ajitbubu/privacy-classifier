@@ -13,14 +13,17 @@ import { Eye, EyeOff, Info } from "lucide-react";
 import { useState } from "react";
 
 import { api, ApiError } from "../api/client";
-import type { DocumentSpan, Scan, Style } from "../api/types";
+import type { DocumentSpan, FileDocument, Scan, Style } from "../api/types";
+import { SideBySide, type SideRow } from "../components/SideBySide";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, pieces, sectionTitle, why } from "../detections";
+import { confidence, foundBy, lines, pieces, sectionTitle, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { STYLE_NAMES } from "../styleSamples";
 
 type Decision = { decision: "redact" | "keep" | null; reason?: string | null };
+type Section = FileDocument["sections"][number];
+type Redaction = NonNullable<Section["redactions"]>[number];
 
 const CATEGORY: Record<string, string> = {
   pi: "Personal information", phi: "Health information", pfi: "Financial information",
@@ -69,71 +72,79 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
   const isOn = (span: DocumentSpan, locus: string) => !!chosen && chosen.locus === locus &&
     span.start <= chosen.span.start && chosen.span.end <= span.end;
 
-  const column = (side: "original" | "redacted") => data?.sections.map((section) => {
-    const text = original?.[section.locus] ?? section.text;
-    if (side === "redacted" && section.output === "removed") {
+  // The original side, one line's fragments (web W38): a detection over a line break is
+  // drawn on each line; its button is where it starts.
+  const originalLine = (locus: string, line: { text: string; span: DocumentSpan | null; first: boolean }[]) =>
+    line.map((piece, index) => {
+      const span = piece.span;
+      if (!span) return <span key={index}>{piece.text}</span>;
+      const className = `dv-hit dv-cat-${span.category}` + (isOn(span, locus) ? " dv-hit--on" : "");
+      if (!piece.first) return <span key={index} className={className}>{piece.text}</span>;
       return (
-        <div key={section.locus} className="dv-section">
-          <span className="dv-section-title">{sectionTitle(section.locus)}</span>
-          <p className="rv-removed">Left out of the copy: form fields are not carried into a redacted PDF,
-            so none of these values is in it.</p>
-        </div>
+        <button key={index} type="button" onClick={() => pick(span.occurrence_id)}
+                aria-pressed={isOn(span, locus)} className={className}>
+          {piece.text}<span className="sr-only"> ({span.type_name})</span>
+        </button>
       );
-    }
-    if (side === "original") {
-      return (
-        <div key={section.locus} className="dv-section">
-          <span className="dv-section-title">{sectionTitle(section.locus)}</span>
-          <div className="dv-text">
-            {pieces(text, section.spans).map((piece, index) => piece.span ? (
-              <button key={index} type="button" onClick={() => pick(piece.span!.occurrence_id)}
-                      aria-pressed={isOn(piece.span, section.locus)}
-                      className={`dv-hit dv-cat-${piece.span.category}` +
-                        (isOn(piece.span, section.locus) ? " dv-hit--on" : "")}>
-                {piece.text}<span className="sr-only"> ({piece.span.type_name})</span>
-              </button>
-            ) : <span key={index}>{piece.text}</span>)}
-          </div>
-        </div>
-      );
-    }
-    // The redacted side: the writer's merged redactions (a redacted detection inside a kept
-    // one is still redacted; overlaps take their union and the strictest style), and the
-    // kept detections nothing redacts, outlined (review of PR #9).
-    const redactions = section.redactions ?? [];
+    });
+
+  // The redacted side: the writer's merged redactions (a redacted detection inside a kept
+  // one is still redacted; overlaps take their union and the strictest style), and the
+  // kept detections nothing redacts, outlined (review of PR #9).
+  type Item = { start: number; end: number; redaction: Redaction | null; kept: DocumentSpan | null };
+  const redactedLine = (section: Section, line: { text: string; span: Item | null; first: boolean }[]) => {
     const byId = new Map(section.spans.map((span) => [span.occurrence_id, span]));
-    const items = [
-      ...redactions.map((r) => ({ start: r.start, end: r.end, redaction: r, kept: null as DocumentSpan | null })),
+    return line.map((piece, index) => {
+      if (!piece.span) return <span key={index}>{piece.text}</span>;
+      const { redaction, kept } = piece.span;
+      const first = kept ?? byId.get(redaction!.occurrence_ids[0]);
+      if (!first) return <span key={index}>{piece.text}</span>;
+      const on = isOn(first, section.locus) || (!!redaction && !!chosen && chosen.locus === section.locus
+        && redaction.occurrence_ids.includes(chosen.span.occurrence_id));
+      const className = `dv-hit dv-cat-${first.category}` +
+        (kept ? " rv-kept" : section.output === "boxes" ? " rv-box" : " rv-out") + (on ? " dv-hit--on" : "");
+      if (!piece.first) {
+        // Past a line break: a kept value goes on as it is; a page box covers this line too;
+        // what a text copy writes stands once, where the value starts.
+        if (kept) return <span key={index} className={className}>{piece.text}</span>;
+        return section.output === "boxes"
+          ? <span key={index} aria-hidden="true" className={className}>{"█".repeat(Array.from(piece.text).length)}</span>
+          : null;
+      }
+      return (
+        <button key={index} type="button" onClick={() => pick(first.occurrence_id)} aria-pressed={on}
+                aria-label={kept ? `${kept.type_name}, kept as it is`
+                  : section.output === "boxes" ? `${first.type_name}, covered by a black box`
+                  : `${first.type_name}, written as ${redaction!.after ?? "a label"}`}
+                className={className}>
+          {kept ? piece.text : redaction!.after ?? "█"}
+        </button>
+      );
+    });
+  };
+
+  const rows: SideRow[] = (data?.sections ?? []).flatMap((section) => {
+    const text = original?.[section.locus] ?? section.text;
+    const title = <span className="dv-section-title">{sectionTitle(section.locus)}</span>;
+    const left = lines(pieces(text, section.spans));
+    const redactions = section.redactions ?? [];
+    const items: Item[] = [
+      ...redactions.map((r) => ({ start: r.start, end: r.end, redaction: r, kept: null })),
       ...section.spans.filter((span) => span.decision === "keep"
           && !redactions.some((r) => r.start < span.end && span.start < r.end))
         .map((span) => ({ start: span.start, end: span.end, redaction: null, kept: span })),
     ].sort((a, b) => a.start - b.start || b.end - a.end);
-    return (
-      <div key={section.locus} className="dv-section">
-        <span className="dv-section-title">{sectionTitle(section.locus)}</span>
-        <div className="dv-text">
-          {pieces(text, items).map((piece, index) => {
-            if (!piece.span) return <span key={index}>{piece.text}</span>;
-            const { redaction, kept } = piece.span;
-            const first = kept ?? byId.get(redaction!.occurrence_ids[0]);
-            if (!first) return <span key={index}>{piece.text}</span>;
-            const on = isOn(first, section.locus) || (!!redaction && !!chosen && chosen.locus === section.locus
-              && redaction.occurrence_ids.includes(chosen.span.occurrence_id));
-            return (
-              <button key={index} type="button" onClick={() => pick(first.occurrence_id)} aria-pressed={on}
-                      aria-label={kept ? `${kept.type_name}, kept as it is`
-                        : section.output === "boxes" ? `${first.type_name}, covered by a black box`
-                        : `${first.type_name}, written as ${redaction!.after ?? "a label"}`}
-                      className={`dv-hit dv-cat-${first.category}` +
-                        (kept ? " rv-kept" : section.output === "boxes" ? " rv-box" : " rv-out") +
-                        (on ? " dv-hit--on" : "")}>
-                {kept ? piece.text : redaction!.after ?? "█"}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-    );
+    // Both sides split the same text, so they have the same lines.
+    const right = lines(pieces(text, items));
+    const removed = section.output === "removed";
+    return [{ key: `${section.locus}#title`, kind: "title" as const, left: title, right: title },
+      ...left.map((line, n): SideRow => ({
+        key: `${section.locus}#${n}`, kind: "line", left: originalLine(section.locus, line),
+        right: removed ? (n === 0 && <p className="rv-removed">Left out of the copy: form fields are not
+          carried into a redacted PDF, so none of these values is in it.</p>)
+          : redactedLine(section, right[n] ?? []),
+        rightRows: removed && n === 0 ? left.length : undefined, covered: removed && n > 0,
+      }))];
   });
 
   const d = chosen?.span;
@@ -181,42 +192,29 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
 
       {data && !data.unavailable_reason && (
         <div className="dv-panes">
-          <section aria-labelledby="rv-orig" className="card dv-pane">
-            <div className="dv-pane-head">
-              <div>
-                <h3 id="rv-orig" className="section-title">Original</h3>
-                <span className="muted dv-sub">{original ? "As read from the file" : "The text as shapes until you show it"}</span>
-              </div>
-              {canSeeOriginal && (original
+          <SideBySide level="h3" selection={selected} rows={rows}
+            left={{
+              id: "rv-orig", title: "Original",
+              sub: original ? "As read from the file" : "The text as shapes until you show it",
+              action: canSeeOriginal && (original
                 ? <Button variant="outline" onClick={hideOriginal}><EyeOff aria-hidden="true" />Hide Original</Button>
                 : <Button variant="outline" disabled={loadingOriginal} onClick={() => void showOriginal()}>
-                    <Eye aria-hidden="true" />{loadingOriginal ? "Showing…" : "Show Original"}</Button>)}
-            </div>
-            {original && (
-              <p role="status" className="banner banner-info dv-note">
-                <Info aria-hidden="true" />
-                <span>Shown because you asked, as a reviewer, and recorded on the scan's activity (who and
-                  when, never the text).</span>
-              </p>
-            )}
-            <div className="dv-body">{column("original")}</div>
-          </section>
-
-          <section aria-labelledby="rv-red" className="card dv-pane">
-            <div className="dv-pane-head">
-              <div>
-                <h3 id="rv-red" className="section-title">Redacted</h3>
-                <span className="muted dv-sub">What the copy will contain (values as shapes)</span>
-              </div>
-            </div>
-            <div className="dv-body">
-              {column("redacted")}
-              {data.sections.some((s) => s.output === "boxes") && (
+                    <Eye aria-hidden="true" />{loadingOriginal ? "Showing…" : "Show Original"}</Button>),
+              note: original && (
+                <p role="status" className="banner banner-info">
+                  <Info aria-hidden="true" />
+                  <span>Shown because you asked, as a reviewer, and recorded on the scan's activity (who and
+                    when, never the text).</span>
+                </p>
+              ),
+            }}
+            right={{
+              id: "rv-red", title: "Redacted", sub: "What the copy will contain (values as shapes)",
+              note: data.sections.some((s) => s.output === "boxes") && (
                 <p className="muted rv-foot">This PDF is written as page images: every redacted value is a
                   black box, whatever the style, and its text can't be selected.</p>
-              )}
-            </div>
-          </section>
+              ),
+            }} />
 
           {d && chosen && (
             <aside aria-labelledby="rv-detail" className="card rv-detail">

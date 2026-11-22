@@ -121,7 +121,7 @@ One screen answers "what is scanning right now?" for the whole workspace.
 | V1 | A list of all scans with tabs: Active (queued, running, pausing, paused), Completed, Stopped and Failed | Must | Built | Active also holds Draft, and Stopping (web K3) |
 | V2 | Each row shows: name, source or upload, state, progress bar with percent, findings so far, elapsed, estimated time left, started by | Must | Built | |
 | V3 | Pause, resume and stop are available on each row without opening the scan | Must | Built | |
-| V4 | A count of active scans is shown in the main menu and on the Overview screen | Should | Partial | In the menu only; no Overview screen yet |
+| V4 | A count of active scans is shown in the main menu and on the Overview screen | Should | Built | Menu badge, and the Overview's Active Scans card (web W26) |
 | V5 | Filter by state, source, user and date; sort by start time or time left | Should | Partial | State (tabs), user and date; no source filter, no sort |
 | V6 | Select several scans and pause or stop them together | Could | Not built | |
 | V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Partial | The timeline lists every control action with who and when (web W4); finished scans open Results (web W10) |

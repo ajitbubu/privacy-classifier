@@ -3,7 +3,7 @@
  * proxy. Each flow saves screenshots of the screens it passes through
  * (e2e/screenshots/, not committed) for visual review against the canvas.
  */
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Locator, type Page, test } from "@playwright/test";
 
 import { file, RAW_VALUES, SAMPLE_CSV, SAMPLE_TXT } from "./fixtures";
 
@@ -248,6 +248,13 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   expect(await text("other.txt")).toBe("Cc: [EMAIL ADDRESS 2], [EMAIL ADDRESS 1]\n");
 });
 
+// web W38: a value on one side and what stands for it on the other are on the same line.
+async function level(a: Locator, b: Locator) {
+  const [one, two] = [await a.boundingBox(), await b.boundingBox()];
+  expect(one && two).toBeTruthy();
+  expect(Math.abs(one!.y - two!.y)).toBeLessThan(2);
+}
+
 // web W33 (K6, K20): the detection viewer, shapes first, the original on a reviewer's request
 test("8. review detections side by side", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
@@ -265,7 +272,44 @@ test("8. review detections side by side", async ({ page }) => {
   const original = page.locator("section", { has: page.getByRole("heading", { name: "Original", exact: true }) });
   await expect(original).toContainText("alex.morgan@example.com");
   await expect(original).toContainText("recorded on the scan's activity");
+  await level(original.getByRole("button", { name: /alex\.morgan@example\.com/ }),
+              labels.getByRole("button", { name: /^Email address/ }));
   await shot(page, "17-detections-original");
+});
+
+// web W38: a long file is shown whole, line for line: wrapped lines never run over the next
+// one (a grid with a max-height kept rows one line tall), and a detection picked in the table
+// is brought into view, level on both sides.
+test("8b. a long file side by side, whole and line for line", async ({ page }) => {
+  const filler = "the quarterly figures were reviewed and nothing in this line is personal, it only wraps";
+  const text = Array.from({ length: 150 }, (_, n) =>
+    n === 120 ? `Line ${n}: contact jordan.lee@example.org about ${filler} ${filler}`
+    : n === 140 ? `Line ${n}: call +91 98111 22334 today`
+    : `Line ${n}: ${n % 7 === 0 ? `${filler} ${filler}` : "short line"}`).join("\n") + "\n";
+  await uploadAndConfigure(page, [file("long.txt", text)]);
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.getByRole("link", { name: "Review Detections", exact: true }).click();
+  await page.getByRole("button", { name: /Show Original/ }).click();
+  const original = page.getByRole("region", { name: "Original", exact: true });
+  const labels = page.getByRole("region", { name: "Detections", exact: true });
+  await expect(original).toContainText("Line 149: short line");
+  expect(await page.evaluate(() => [...document.querySelectorAll(".sbs-col")].flatMap((column) => {
+    const cells = [...column.querySelectorAll<HTMLElement>(".sbs-line")];
+    return cells.flatMap((cell, i) => {
+      const next = cells[i + 1];
+      return [...(cell.scrollHeight > cell.clientHeight + 1 ? [`clipped ${i}`] : []),
+              ...(next && next.getBoundingClientRect().top < cell.getBoundingClientRect().bottom - 1 ? [`overlap ${i}`] : [])];
+    });
+  }))).toEqual([]);
+  await page.getByRole("table").getByRole("button", { name: "Phone number" }).click();
+  const phone = original.getByRole("button", { name: /98111/ });
+  await expect(phone).toBeInViewport({ ratio: 1 });
+  await level(phone, labels.getByRole("button", { name: /^Phone number/ }));
+  await level(original.getByRole("button", { name: /jordan\.lee/ }), labels.getByRole("button", { name: /^Email address/ }));
+  await shot(page, "17b-detections-long");
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });
 
 // web W37: the screen-reader text after each value is absolutely positioned; inside a viewer
@@ -313,5 +357,56 @@ test("9. redaction job: original next to redacted, with the detection's detail",
   const original = page.getByRole("region", { name: "Original", exact: true });
   await expect(original).toContainText("alex.morgan@example.com");
   await expect(redacted).not.toContainText("alex.morgan@example.com");
+  await level(original.getByRole("button", { name: /alex\.morgan@example\.com/ }),
+              redacted.getByRole("button", { name: /Email address, written as/ }));
   await shot(page, "18-redaction-side-by-side");
+});
+
+// Canvas "AI Data Discovery" (web W21, W22, W25-W28): every rail section opens its page, against
+// the real API, and none shows a value.
+test("10. every section from the rail: Overview, Sources, Scans, Findings, Policies, Redaction, Reports", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Found in Uploads");
+  await noRawValues(page);
+  await shot(page, "19-overview");
+  const rail = page.getByRole("complementary", { name: "AI Data Discovery" });
+  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Scans", "21-scans"],
+                                       ["Findings", "Findings", "22-findings"], ["Policies", "Policies", "23-policies"],
+                                       ["Redaction", "Redaction", "24-redaction"], ["Reports", "Reports", "25-reports"]]) {
+    await rail.getByRole("link", { name: new RegExp(`^${link}`) }).click();
+    await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+    await noRawValues(page);
+    await shot(page, name);
+  }
+  // Each connector's job file stays inside its dialog: its long lines scroll, never widen
+  // the panel (the dialog grid's column grew to the longest line and the content spilled out).
+  await rail.getByRole("link", { name: /^Sources/ }).click();
+  for (const connector of ["Folder or file share", "PostgreSQL", "Amazon S3", "SFTP", "SharePoint Online"]) {
+    await page.getByRole("region", { name: /Connect Another Source/ }).getByRole("button", { name: new RegExp(connector) }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("pre")).toBeVisible();
+    expect(await dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
+      el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length)).toBe(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
+  }
+  // Findings lists the scan's items as shapes.
+  await rail.getByRole("link", { name: "Findings" }).click();
+  await expect(page.getByRole("table")).toContainText("Email address");
+  await noRawValues(page);
+  // A report made through the dialog is listed for download.
+  await rail.getByRole("link", { name: "Reports" }).click();
+  await page.getByRole("button", { name: "Generate Risk by Source" }).click();
+  await page.getByRole("dialog", { name: "Create a Report" }).getByRole("button", { name: "Generate Report" }).click();
+  await expect(page.getByRole("table", { name: "Generated reports" })).toContainText("Risk by Source");
+  // On a phone no section scrolls sideways (the Scans tabs once did, at 461px in 375).
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
+  }
 });

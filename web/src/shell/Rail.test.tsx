@@ -25,14 +25,20 @@ describe("Rail", () => {
     expect(screen.getByRole("link", { name: "Scans" })).toBeTruthy();
   });
 
-  it("shows the other six items without pretending they are links", () => {
+  // web W26: Overview is a page now, at the app's root.
+  it("links Overview at the root and marks it current only there", () => {
+    render(<MemoryRouter initialEntries={["/"]}><Rail activeCount={0} /></MemoryRouter>);
+    const overview = screen.getByRole("link", { name: "Overview" });
+    expect(overview.getAttribute("href")).toBe("/");
+    expect(overview.getAttribute("aria-current")).toBe("page");
+  });
+
+  // Canvas "AI Data Discovery": every section has its page now (web W21, W22, W25-W28).
+  it("links every section", () => {
     render(<MemoryRouter><Rail activeCount={0} /></MemoryRouter>);
-    expect(screen.getAllByRole("link")).toHaveLength(1);
-    for (const label of ["Overview", "Sources", "Findings", "Policies", "Redaction", "Reports"]) {
-      const item = screen.getByText(label).closest("[aria-disabled='true']");
-      expect(item).not.toBeNull();
-      expect(item!.textContent).toContain("not available in this release");
-    }
+    const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
+    expect(links).toEqual(["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports"]);
+    expect(document.querySelector("[aria-disabled='true']")).toBeNull();
   });
 
   it("is the design system's Sidebar: a labelled landmark with the product name", () => {

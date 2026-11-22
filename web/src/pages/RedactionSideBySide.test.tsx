@@ -121,6 +121,28 @@ describe("Redaction job, side by side", () => {
     expect(detail.textContent).toContain("Not shown in the text");
   });
 
+  // web W38: line for line; a value over a line break is written once; form fields left out
+  // of a PDF copy say so once, beside all of their lines
+  it("lays the original and the copy out row for row", async () => {
+    const twoLines = "Name: Asha\nVerma\nCity: Pune";  // the Person runs over the line break
+    const shaped = twoLines.replace(/[A-Za-z]/g, "X");
+    const person = { ...SPANS[0], start: 6, end: 16 };
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({ ...doc(false), sections: [
+      { locus: "text", text: shaped, spans: [person], output: "text",
+        redactions: [{ start: 6, end: 16, entity: "PERSON", after: "[PERSON]", occurrence_ids: ["o1"] }] },
+      { locus: "pdf/page/1/form", text: shaped, spans: [], output: "removed", redactions: [] }] }) });
+    show();
+    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    const original = screen.getByRole("heading", { name: "Original" }).closest("section")!;
+    const cells = (side: Element) => [...side.querySelectorAll<HTMLElement>(".sbs-line")]
+      .map((cell) => [cell.style.getPropertyValue("--r"), cell.textContent]);
+    expect(cells(original).map(([row]) => row)).toEqual(["4", "5", "6", "8", "9", "10"]);
+    expect(cells(redacted)).toEqual([
+      ["4", "XXXX: [PERSON]"], ["5", ""], ["6", "XXXX: XXXX"],
+      ["8 / span 3", expect.stringContaining("Left out of the copy")]]);
+    expect(within(redacted).getAllByRole("button", { name: /Person, written as/ })).toHaveLength(1);
+  });
+
   it("gives a viewer no original and no decisions", async () => {
     mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
     show(vi.fn(), true);

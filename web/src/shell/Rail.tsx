@@ -5,7 +5,7 @@
  * screen-reader users. The Scans badge is the real number of active scans.
  */
 import {
-  Database, EyeOff, FileSearch, FileText, LayoutDashboard, ScanSearch, ShieldCheck,
+  Database, EyeOff, FileChartColumn, FileSearch, LayoutDashboard, ScanSearch, ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import type { MouseEvent } from "react";
@@ -17,13 +17,13 @@ import { useSession } from "../session/SessionGate";
 interface Item { key: string; label: string; icon: LucideIcon; to?: string }
 
 const ITEMS: Item[] = [
-  { key: "overview", label: "Overview", icon: LayoutDashboard },
-  { key: "sources", label: "Sources", icon: Database },
+  { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
+  { key: "sources", label: "Sources", icon: Database, to: "/sources" },
   { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans" },
-  { key: "findings", label: "Findings", icon: FileSearch },
-  { key: "policies", label: "Policies", icon: ShieldCheck },
-  { key: "redaction", label: "Redaction", icon: EyeOff },
-  { key: "reports", label: "Reports", icon: FileText },
+  { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },
+  { key: "policies", label: "Policies", icon: ShieldCheck, to: "/policies" },
+  { key: "redaction", label: "Redaction", icon: EyeOff, to: "/redaction" },
+  { key: "reports", label: "Reports", icon: FileChartColumn, to: "/reports" },
 ];
 
 const isCurrent = (to: string, path: string) => (to === "/" ? path === "/" : path.startsWith(to));
