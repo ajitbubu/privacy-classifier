@@ -18,7 +18,7 @@ interface Item { key: string; label: string; icon: LucideIcon; to?: string }
 
 const ITEMS: Item[] = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
-  { key: "sources", label: "Sources", icon: Database },
+  { key: "sources", label: "Sources", icon: Database, to: "/sources" },
   { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans" },
   { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },
   { key: "policies", label: "Policies", icon: ShieldCheck, to: "/policies" },

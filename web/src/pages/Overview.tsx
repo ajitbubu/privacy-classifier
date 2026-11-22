@@ -59,7 +59,7 @@ export function attentionCopy(item: AttentionItem): { title: string; fix: string
       const copy = item.error_code ? errorCopy(item.error_code) : null;
       return { title: `${item.source_name} couldn't be scanned`,
                fix: copy ? `${copy.title} ${copy.fix}` : "Its latest run failed. Run it again with privacy-scan.",
-               cta: "Check the job" };
+               cta: "Fix", to: "/sources" };
     }
     case "scan_failed":
       return { title: `${item.scan_name} failed`, fix: "See which files failed, then scan again.",
@@ -216,7 +216,7 @@ export function Overview() {
                         <span className="cell-stack">
                           {h.kind === "upload"
                             ? <Link className="cell-strong" to={`/scans/${h.id}/results`}>{h.name}</Link>
-                            : <span className="cell-strong">{h.name}</span>}
+                            : <Link className="cell-strong" to={`/findings?scope=sources&source=${encodeURIComponent(h.id)}`}>{h.name}</Link>}
                           <span className="cell-sub">{SOURCE_KINDS[h.source_kind] ?? h.source_kind}</span>
                         </span>
                       </TableCell>

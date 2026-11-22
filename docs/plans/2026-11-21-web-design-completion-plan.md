@@ -188,7 +188,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   report is a reviewer's write. Left: scheduled reports (no mail sender for reports) and the
   canvas's Period filter (a report is as of when it is made).
 - [~] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
-  Partly done 2026-11-21: GET /v1/sources (api/sources.py), read-only: each scheduled source with
+  Partly done 2026-11-21: the Sources page (canvas 02 Sources) and GET /v1/sources (api/sources.py),
+  read-only: each scheduled source with
   its latest run, assets read, open values (K15), risk (K16) and packs; the schedule is read from
   the job the latest run used, timing fields only (store.SCHEDULE_FIELDS: never a path, host or
   secret-file name). Shown as the Scans page's Scheduled Scans card (canvas 03 Scans, which
@@ -199,6 +200,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 - [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
   allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
   before release.
+  Until then (2026-11-21): the Sources page's Add Source drawer offers only the connectors that
+  exist (K13: folder or share, PostgreSQL, S3, SFTP, SharePoint Online) and gives each one's job
+  file, secrets as file paths the job names, never typed into the page, with the commands to test,
+  run and serve it; the templates are valid jobs. The other connectors are named as not available.
 - [~] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
   fingerprint (K7), export. Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 04 Findings):
   GET /v1/findings (api/findings.py), /v1/findings/export (CSV, formulas neutralised) and

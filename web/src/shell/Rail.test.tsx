@@ -33,14 +33,12 @@ describe("Rail", () => {
     expect(overview.getAttribute("aria-current")).toBe("page");
   });
 
-  it("shows the items without a page yet without pretending they are links", () => {
+  // Canvas "AI Data Discovery": every section has its page now (web W21, W22, W25-W28).
+  it("links every section", () => {
     render(<MemoryRouter><Rail activeCount={0} /></MemoryRouter>);
-    expect(screen.getAllByRole("link")).toHaveLength(6);
-    for (const label of ["Sources"]) {
-      const item = screen.getByText(label).closest("[aria-disabled='true']");
-      expect(item).not.toBeNull();
-      expect(item!.textContent).toContain("not available in this release");
-    }
+    const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
+    expect(links).toEqual(["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports"]);
+    expect(document.querySelector("[aria-disabled='true']")).toBeNull();
   });
 
   it("is the design system's Sidebar: a labelled landmark with the product name", () => {

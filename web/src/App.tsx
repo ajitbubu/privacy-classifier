@@ -12,6 +12,7 @@ import { Redaction } from "./pages/Redaction";
 import { RedactionPreview } from "./pages/RedactionPreview";
 import { RedactionStyle } from "./pages/RedactionStyle";
 import { Reports } from "./pages/Reports";
+import { Sources } from "./pages/Sources";
 import { ScanProgress } from "./pages/ScanProgress";
 import { ScanResults } from "./pages/ScanResults";
 import { RunningScans } from "./pages/RunningScans";
@@ -26,6 +27,7 @@ export const ROUTES = {
   reports: "/reports",  // web W21
   redaction: "/redaction",  // web W28
   policies: "/policies",  // web W27
+  sources: "/sources",  // web W22
   runningScans: "/scans",
   upload: "/scans/new",
   configure: "/scans/:id/configure",
@@ -56,6 +58,7 @@ export function App() {
           <Route path={ROUTES.reports} element={<Reports />} />
           <Route path={ROUTES.redaction} element={<Redaction />} />
           <Route path={ROUTES.policies} element={<Policies />} />
+          <Route path={ROUTES.sources} element={<Sources />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />

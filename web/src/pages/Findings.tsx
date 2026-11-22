@@ -197,7 +197,7 @@ export function Findings() {
     TABS.uploads.concat(TABS.sources).some((t) => t.id === linkedStatus) ? linkedStatus as FindingTab : "needs_action");
   const [category, setCategory] = useState<string | undefined>(params.get("category") ?? undefined);
   const [pack, setPack] = useState<string | undefined>();
-  const [source, setSource] = useState<string | undefined>();
+  const [source, setSource] = useState<string | undefined>(params.get("source") ?? undefined);
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);

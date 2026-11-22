@@ -38,14 +38,15 @@ describe("Overview", () => {
       ["Good morning", "Good afternoon", "Good evening"]);
   });
 
-  it("lists what needs attention, linking only to pages that exist", async () => {
+  it("lists what needs attention, each linking to where it is fixed", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
     const section = await screen.findByRole("region", { name: /Needs Your Attention/ });
     const review = within(section).getByRole("link", { name: /2 items awaiting review/ });
     expect(review.getAttribute("href")).toBe("/scans/u1/results");
     expect(within(section).getByText("crm-db couldn't be scanned")).toBeTruthy();
-    expect(within(section).getAllByRole("link")).toHaveLength(1);  // no Sources page yet
+    expect(within(section).getByRole("link", { name: /crm-db couldn't be scanned/ }).getAttribute("href"))
+      .toBe("/sources");  // web W22
   });
 
   it("says when nothing is waiting, without calling the data safe", async () => {
