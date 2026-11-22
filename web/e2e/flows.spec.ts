@@ -289,3 +289,34 @@ test("9. redaction job: original next to redacted, with the detection's detail",
   await expect(redacted).not.toContainText("alex.morgan@example.com");
   await shot(page, "18-redaction-side-by-side");
 });
+
+// Canvas "AI Data Discovery" (web W21, W22, W25-W28): every rail section opens its page, against
+// the real API, and none shows a value.
+test("10. every section from the rail: Overview, Sources, Scans, Findings, Policies, Redaction, Reports", async ({ page }) => {
+  await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Found in Uploads");
+  await noRawValues(page);
+  await shot(page, "19-overview");
+  const rail = page.getByRole("complementary", { name: "AI Data Discovery" });
+  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Scans", "21-scans"],
+                                       ["Findings", "Findings", "22-findings"], ["Policies", "Policies", "23-policies"],
+                                       ["Redaction", "Redaction", "24-redaction"], ["Reports", "Reports", "25-reports"]]) {
+    await rail.getByRole("link", { name: new RegExp(`^${link}`) }).click();
+    await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
+    await noRawValues(page);
+    await shot(page, name);
+  }
+  // Findings lists the scan's items as shapes.
+  await rail.getByRole("link", { name: "Findings" }).click();
+  await expect(page.getByRole("table")).toContainText("Email address");
+  await noRawValues(page);
+  // A report made through the dialog is listed for download.
+  await rail.getByRole("link", { name: "Reports" }).click();
+  await page.getByRole("button", { name: "Generate Risk by Source" }).click();
+  await page.getByRole("dialog", { name: "Create a Report" }).getByRole("button", { name: "Generate Report" }).click();
+  await expect(page.getByRole("table", { name: "Generated reports" })).toContainText("Risk by Source");
+});
