@@ -98,7 +98,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   }
   return (
     <Dialog open onOpenChange={(next: boolean) => { if (!next) onClose(); }}>
-      <DialogContent ref={panel} showCloseButton={false} aria-labelledby={titleId}
+      <DialogContent ref={panel} showCloseButton onClose={onClose} closeButtonLabel="Close" aria-labelledby={titleId}
                      aria-describedby={description ? descriptionId : undefined}>
         <DialogHeader>
           <DialogTitle id={titleId}>{title}</DialogTitle>

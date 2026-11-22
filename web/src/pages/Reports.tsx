@@ -7,7 +7,7 @@
  * Regulation Summary and Redaction Record here, and every report says what it is not.
  * Formats are CSV and one static HTML page (print it to PDF); no PDF writer yet.
  */
-import { Database, Download, EyeOff, FileText, ShieldCheck, TriangleAlert } from "lucide-react";
+import { Database, Download, EyeOff, Plus, ShieldCheck, TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
 import { api, ApiError } from "../api/client";
@@ -16,9 +16,9 @@ import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { redactedShare } from "../components/CountTile";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, Checkbox, Select, Table, TableBody, TableCell, TableHead, TableHeader,
+import { Badge, Button, Checkbox, SearchField, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow } from "../ds";
-import { formatBytes, formatDateTime } from "../format";
+import { formatBytes, formatDate, formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
 
@@ -51,7 +51,7 @@ function CreateReport({ open, initialKind, onClose, onMade }: {
   const [pack, setPack] = useState<string | undefined>();
   const [scanId, setScanId] = useState<string | undefined>();
   const [fmt, setFmt] = useState<"html" | "csv">("html");
-  const [examples, setExamples] = useState(false);
+  const [examples, setExamples] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const packs = (catalog.data?.packs ?? []).filter((p) => p.id !== "EVERYTHING");
@@ -105,16 +105,20 @@ function CreateReport({ open, initialKind, onClose, onMade }: {
         )}
         <fieldset className="rp-fmt">
           <legend className="field-label">Format</legend>
-          {(["html", "csv"] as const).map((f) => (
-            <Button key={f} variant="outline" aria-pressed={fmt === f} className={fmt === f ? "rp-fmt--on" : ""}
-                    onClick={() => setFmt(f)}>
-              {f === "html" ? "HTML (print to PDF)" : "CSV"}
-            </Button>
-          ))}
+          <span className="rp-seg" role="group" aria-label="Format">
+            {(["html", "csv"] as const).map((f) => (
+              <button key={f} type="button" aria-pressed={fmt === f} className="rp-seg-btn" onClick={() => setFmt(f)}>
+                {f === "html" ? "Printable Page" : "CSV"}
+              </button>
+            ))}
+          </span>
         </fieldset>
         <label className="approve-check">
           <Checkbox checked={examples} onCheckedChange={setExamples} aria-describedby="r-examples" />
-          <span id="r-examples"><strong>Include masked examples.</strong> One example shape per data type, every character masked, such as XXXX XXXX XXXX XXXX for a card number. Real values are never included.</span>
+          <span className="cell-stack">
+            <span className="cell-strong">Include masked examples</span>
+            <span id="r-examples" className="rp-check-sub">One example shape per data type, every character masked, such as XXXX XXXX XXXX XXXX for a card number. Real values are never included.</span>
+          </span>
         </label>
         {error && <p role="alert" className="inline-error">{error}</p>}
       </div>
@@ -130,6 +134,15 @@ export function Reports() {
   const canMake = useCan()("reviewer");
   const announce = useAnnounce();
   const [dialog, setDialog] = useState<ReportKind | null>(null);
+  const [kindFilter, setKindFilter] = useState<ReportKind | "all">("all");
+  const [term, setTerm] = useState("");
+  const all = reports.data?.reports ?? [];
+  const listed = all.filter((r) => (kindFilter === "all" || r.kind === kindFilter)
+    && (!term.trim() || r.title.toLowerCase().includes(term.trim().toLowerCase())));
+  const lastOf = (kind: ReportKind) => all.filter((r) => r.kind === kind)
+    .reduce<ReportMeta | null>((a, r) => (!a || r.created_ms > a.created_ms ? r : a), null);
+  const lastSummary = (pack: string) => all.filter((r) => r.kind === "summary" && r.params.pack === pack)
+    .reduce<ReportMeta | null>((a, r) => (!a || r.created_ms > a.created_ms ? r : a), null);
   const packLabel = (id: string) => catalog.data?.packs.find((p) => p.id === id)?.label ?? id;
   const scanName = (id: string) => scans.data?.scans.find((s) => s.id === id)?.name ?? "A scan";
 
@@ -141,25 +154,31 @@ export function Reports() {
           <p className="page-lede">Records for auditors and regulators: what you hold, where it lives, and what was redacted. Every value in them is masked; none is a compliance certification.</p>
         </div>
         <Button variant="default" disabled={!canMake} onClick={() => setDialog("summary")}>
-          <FileText aria-hidden="true" />Create Report
+          <Plus aria-hidden="true" />Create Report
         </Button>
       </header>
 
       <RoleBanner need="reviewer" what="Making a report" />
 
-      <section aria-labelledby="tpl-title" className="card section-pad">
+      <section aria-labelledby="tpl-title" className="rp-tpl-section">
         <h2 id="tpl-title" className="section-title">Start From a Template</h2>
         <ul className="rp-templates">
-          {TEMPLATES.map((t) => (
-            <li key={t.kind} className="rp-template">
-              <span className={`rp-icon rp-icon--${t.kind}`}>{t.icon}</span>
-              <span className="cell-strong">{t.name}</span>
-              <span className="cell-sub">{t.description}</span>
-              <span className="rp-formats"><Badge variant="outline">HTML</Badge><Badge variant="outline">CSV</Badge></span>
-              <Button variant="outline" disabled={!canMake} aria-label={`Generate ${t.name}`}
-                      onClick={() => setDialog(t.kind)}>Generate</Button>
-            </li>
-          ))}
+          {TEMPLATES.map((t) => {
+            const last = lastOf(t.kind);
+            return (
+              <li key={t.kind} className="rp-template">
+                <span className={`rp-icon rp-icon--${t.kind}`}>{t.icon}</span>
+                <span className="rp-tpl-text">
+                  <h3 className="rp-tpl-name">{t.name}</h3>
+                  <p className="rp-tpl-desc">{t.description}</p>
+                </span>
+                <span className="rp-formats"><span className="rp-fmtchip">CSV</span><span className="rp-fmtchip">Printable page</span></span>
+                <span className="rp-last">{last ? `Last made ${formatDate(last.created_ms)}` : "Not made yet"}</span>
+                <Button variant="outline" disabled={!canMake} aria-label={`Generate ${t.name}`}
+                        onClick={() => setDialog(t.kind)}>Generate</Button>
+              </li>
+            );
+          })}
         </ul>
       </section>
 
@@ -169,10 +188,20 @@ export function Reports() {
             <h2 id="gen-title" className="section-title">Generated Reports</h2>
             <p className="page-lede">Each report is kept as it was made, with who made it. Every value inside is masked.</p>
           </div>
+          {all.length > 0 && (
+            <span className="rp-filters">
+              <SearchField aria-label="Search reports" placeholder="Search reports" value={term}
+                           onChange={(e: { target: HTMLInputElement }) => setTerm(e.target.value)} />
+              <Select size="lg" aria-label="Report type" value={kindFilter} onValueChange={(v: string) => setKindFilter(v as ReportKind | "all")}
+                      options={[{ value: "all", label: "All report types" }, ...TEMPLATES.map((t) => ({ value: t.kind, label: t.name }))]} />
+            </span>
+          )}
         </div>
         {reports.error && !reports.data && <p role="alert" className="inline-error section-pad-x">{errorCopy(reports.error.code).title}</p>}
-        {reports.data && reports.data.reports.length === 0 ? (
+        {reports.data && all.length === 0 ? (
           <p className="page-lede section-pad-x">No report yet. Start one from a template above.</p>
+        ) : reports.data && listed.length === 0 ? (
+          <p className="page-lede section-pad-x">No report matches. Change the search or the report type.</p>
         ) : (
           <div className="table-scroll">
             <Table aria-label="Generated reports">
@@ -181,24 +210,30 @@ export function Reports() {
                   <TableHead className="cell-first">Report</TableHead>
                   <TableHead>Covers</TableHead>
                   <TableHead>Created</TableHead>
-                  <TableHead className="num">Rows</TableHead>
-                  <TableHead className="cell-last"><span className="sr-only">Actions</span></TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="cell-last rp-actions-head">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {reports.data?.reports.map((r) => (
+                {listed.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="cell-first">
                       <span className="cell-stack">
                         <span className="cell-strong">{r.title}</span>
-                        <span className="cell-sub">{KIND_NAMES[r.kind]} · {r.format.toUpperCase()} · {formatBytes(r.size_bytes)}</span>
+                        <span className="cell-sub">{KIND_NAMES[r.kind]} · {r.format === "html" ? "Printable page" : "CSV"} · {formatBytes(r.size_bytes)} · {format(r.rows)} rows</span>
                       </span>
                     </TableCell>
-                    <TableCell>{covers(r, packLabel, scanName)}</TableCell>
+                    <TableCell>
+                      <span className="cell-stack">
+                        <span>{covers(r, packLabel, scanName)}</span>
+                        <span className="cell-sub">As of {formatDate(r.created_ms)}</span>
+                        {r.kind === "summary" && r.params.pack && <span className="regs"><span className="reg">{packLabel(r.params.pack)}</span></span>}
+                      </span>
+                    </TableCell>
                     <TableCell>
                       <span className="cell-stack"><span>{formatDateTime(r.created_ms)}</span><span className="cell-sub">{r.created_by}</span></span>
                     </TableCell>
-                    <TableCell className="num">{format(r.rows)}</TableCell>
+                    <TableCell><Badge variant="success">Ready</Badge></TableCell>
                     <TableCell className="cell-last">
                       <Button variant="outline" as="a" href={api.reportDownloadUrl(r.id)} download
                               aria-label={`Download ${r.title}`}>
@@ -216,7 +251,7 @@ export function Reports() {
       <section aria-labelledby="next-title" className="card ov-table-card">
         <div className="section-bar section-pad-x">
           <div>
-            <h2 id="next-title" className="section-title">What the Next Reports Will Say</h2>
+            <h2 id="next-title" className="section-title">Regulations at a Glance</h2>
             <p className="page-lede">Figures as of now for each pack. Upload items and source values are counted apart, and one upload or source can count under several packs, so rows don't add up.</p>
           </div>
         </div>
@@ -226,8 +261,9 @@ export function Reports() {
               <TableRow>
                 <TableHead className="cell-first">Pack</TableHead>
                 <TableHead>Holds It</TableHead>
-                <TableHead className="num">Upload Items Redacted</TableHead>
-                <TableHead className="num cell-last">Upload Items Needing Action</TableHead>
+                <TableHead>Upload Items Redacted</TableHead>
+                <TableHead className="num">Needing Action</TableHead>
+                <TableHead className="cell-last">Last Report</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -235,8 +271,14 @@ export function Reports() {
                 <TableRow key={g.id}>
                   <TableCell className="cell-first cell-strong">{g.label}</TableCell>
                   <TableCell>{format(g.upload_scans)} {g.upload_scans === 1 ? "upload" : "uploads"} · {format(g.sources)} {g.sources === 1 ? "source" : "sources"}</TableCell>
-                  <TableCell className="num">{redactedShare(g.found, g.redacted)}</TableCell>
-                  <TableCell className="num cell-last">{format(g.found - g.redacted)}</TableCell>
+                  <TableCell>
+                    <span className="ov-progress rp-progress">
+                      <span className="ov-bar" aria-hidden="true"><span style={{ width: `${g.found ? Math.min(100, (g.redacted / g.found) * 100) : 0}%` }} /></span>
+                      <span className="num ov-pct">{redactedShare(g.found, g.redacted)}</span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="num">{format(g.found - g.redacted)}</TableCell>
+                  <TableCell className="cell-last">{(() => { const last = lastSummary(g.id); return last ? formatDate(last.created_ms) : <span className="cell-sub">Never</span>; })()}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

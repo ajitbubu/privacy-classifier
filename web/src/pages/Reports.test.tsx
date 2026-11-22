@@ -35,7 +35,8 @@ describe("Reports", () => {
     renderPage();
     const table = await screen.findByRole("table", { name: "Generated reports" });
     expect(await within(table).findByText("Regulation Summary: GDPR")).toBeTruthy();
-    expect(within(table).getByText("GDPR")).toBeTruthy();  // what it covers
+    expect(within(table).getAllByText("GDPR").length).toBeGreaterThan(0);  // what it covers
+    expect(within(table).getAllByRole("row")[1].textContent).toContain("Ready");
     expect(within(table).getByRole("link", { name: "Download Regulation Summary: GDPR" }).getAttribute("href"))
       .toBe("/api/v1/reports/r1/download");
   });
@@ -66,7 +67,8 @@ describe("Reports", () => {
     await user.click(await screen.findByRole("button", { name: "Generate Records of Processing" }));
     const dialog = await screen.findByRole("dialog", { name: "Create a Report" });
     await user.click(within(dialog).getByRole("button", { name: "CSV" }));
-    await user.click(within(dialog).getByRole("checkbox"));
+    // canvas 07b: masked examples start on (one example shape per data type, never a value)
+    expect(within(dialog).getByRole("checkbox").getAttribute("aria-checked") ?? "true").not.toBe("false");
     await user.click(within(dialog).getByRole("button", { name: "Generate Report" }));
     await waitFor(() => {
       const post = fetchMock.mock.calls.find(([, init]) => (init as RequestInit)?.method === "POST");
