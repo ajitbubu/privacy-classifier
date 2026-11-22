@@ -1,9 +1,10 @@
 /**
- * Scans (RunningScans.dc.html, RunningScansEmpty.dc.html): every scan, how far
- * it has got, and Pause / Resume / Stop. Counts come from finished files only,
+ * Scans (RunningScans.dc.html, RunningScansEmpty.dc.html; canvas "AI Data Discovery",
+ * 03 Scans): every scan, the pack it follows, how far it has got, and Pause / Resume /
+ * Stop; then the scheduled sources and when they run. Counts come from finished files only,
  * so they never go down while a scan runs (ui design 3A).
  */
-import { CirclePause, CirclePlay, Plus, Square } from "lucide-react";
+import { CircleCheck, CirclePause, CirclePlay, Clock, Play, Plus, Square, TriangleAlert } from "lucide-react";
 import { useMemo, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link } from "react-router-dom";
@@ -13,9 +14,9 @@ import type { Scan, ScanState } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { Button, EmptyState, Select, Table, TableBody, TableCell, TableHead, TableHeader,
-         TableRow, TabsList, TabsTrigger } from "../ds";
-import { formatDuration } from "../format";
+import { Badge, Button, EmptyState, Input, Select, StatCard, Table, TableBody, TableCell, TableHead,
+         TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
+import { formatDateTime, formatDuration } from "../format";
 import { activeMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
@@ -49,6 +50,24 @@ export function scanLink(scan: Scan): string {
   return `/scans/${scan.id}`;
 }
 
+const MONTH_MS = 30 * 86_400_000;
+const SOURCE_KINDS: Record<string, string> = {
+  fs: "File share", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3", sftp: "SFTP",
+  sharepoint: "SharePoint",
+};
+
+/** web W22: when a scheduled source runs, in words. Only `serve` repeats a job. */
+export function scheduleText(schedule: { interval_minutes: number | null; hint: string | null;
+                                         watch: boolean }): string {
+  const every = schedule.interval_minutes;
+  const base = schedule.hint ? schedule.hint
+    : every == null ? "Run by hand or by your own scheduler"
+    : every % 1440 === 0 ? `Every ${every / 1440 === 1 ? "day" : `${every / 1440} days`}`
+    : every % 60 === 0 ? `Every ${every / 60 === 1 ? "hour" : `${every / 60} hours`}`
+    : `Every ${every} minutes`;
+  return schedule.watch ? `${base}, and as files change` : base;
+}
+
 export function displayState(scan: Scan, workerOk: boolean, now: number):
     keyof typeof SCAN_STATES {
   if (scan.state === "queued" && !workerOk && now - scan.created_ms > WORKER_GRACE_MS) {
@@ -67,6 +86,12 @@ export function RunningScans() {
   const [tab, setTab] = useState<Tab>("active");
   const [startedBy, setStartedBy] = useState<string | undefined>();
   const [period, setPeriod] = useState("7");
+  const [search, setSearch] = useState("");
+  const [pack, setPack] = useState<string | undefined>();
+  const catalog = usePoll(api.catalog, null);
+  const sources = usePoll(api.sources, 30_000);
+  const packLabel = (id: string | undefined) =>
+    id === "EVERYTHING" ? "Everything" : catalog.data?.packs.find((p) => p.id === id)?.label;
   const [stopping, setStopping] = useState<Scan | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -79,7 +104,17 @@ export function RunningScans() {
     now - s.created_ms <= Number(period) * 86_400_000;
   // A draft whose files were deleted (Cancel on Upload) is gone for the user.
   const visible = scans.filter((s) => !(s.state === "draft" && s.files_state !== "present"));
-  const filtered = visible.filter((s) => inPeriod(s) && (!startedBy || s.created_by === startedBy));
+  const term = search.trim().toLowerCase();
+  const filtered = visible.filter((s) => inPeriod(s) && (!startedBy || s.created_by === startedBy)
+    && (!pack || s.config?.pack === pack) && (!term || s.name.toLowerCase().includes(term)));
+  // Canvas 03 Scans: totals over every scan, whatever the filters.
+  const totals = {
+    running: visible.filter((s) => ["running", "pausing", "stopping"].includes(s.state)).length,
+    waiting: visible.filter((s) => ["paused", "queued"].includes(s.state)).length,
+    finished: visible.filter((s) => s.state === "completed" && s.finished_ms && now - s.finished_ms <= MONTH_MS).length,
+    failed: visible.filter((s) => s.state === "failed").length,
+  };
+  const packsUsed = [...new Set(visible.map((s) => s.config?.pack).filter((p): p is string => Boolean(p)))];
   const counts = Object.fromEntries(TABS.map((t) => [
     t.id, filtered.filter((s) => t.states.includes(s.state)).length])) as Record<Tab, number>;
   const rows = useMemo(() => {
@@ -110,7 +145,7 @@ export function RunningScans() {
       <header className="page-header">
         <div className="page-header-text">
           <h1 className="page-title">Scans</h1>
-          <p className="page-lede">See every scan, how far it has got, and pause or stop it.</p>
+          <p className="page-lede">Every scan, the pack it follows, and how far it has got. Pause, resume or stop any of them.</p>
         </div>
         {canRun ? (
           <Button variant="default" size="xl" as={Link} to="/scans/new">
@@ -122,6 +157,17 @@ export function RunningScans() {
       </header>
 
       <RoleBanner need="reviewer" what="Starting, pausing or stopping a scan" />
+
+      <section aria-label="Scan totals" className="kpis" aria-busy={!data}>
+        <StatCard label="Running Now" tone="blue" icon={<Play aria-hidden="true" />} value={data ? totals.running : "—"}
+                  hint={<span className="kpi-hint">one at a time per worker</span>} />
+        <StatCard label="Paused or Queued" tone="amber" icon={<Clock aria-hidden="true" />} value={data ? totals.waiting : "—"}
+                  hint={<span className="kpi-hint">waiting to go on</span>} />
+        <StatCard label="Finished This Month" tone="green" icon={<CircleCheck aria-hidden="true" />} value={data ? totals.finished : "—"}
+                  hint={<span className="kpi-hint">last 30 days</span>} />
+        <StatCard label="Failed" tone="violet" icon={<TriangleAlert aria-hidden="true" />} value={data ? totals.failed : "—"}
+                  hint={<span className={totals.failed ? "kpi-hint kpi-hint--bad" : "kpi-hint"}>{totals.failed ? "see the Failed tab" : "none"}</span>} />
+      </section>
 
       <TabsList variant="line" className="tabs44" aria-label="Scan lists">
         {TABS.map((t) => (
@@ -162,6 +208,18 @@ export function RunningScans() {
                style={{ padding: "0 20px", display: "flex", flexWrap: "wrap",
                         alignItems: "flex-end", gap: 12 }}>
             <div className="field">
+              <label htmlFor="f-search" className="field-label">Search</label>
+              <Input id="f-search" type="search" className="h44-input" value={search} placeholder="Scan name"
+                     onChange={(e: { target: HTMLInputElement }) => setSearch(e.target.value)} />
+            </div>
+            <div className="field">
+              <span id="f-pack" className="field-label">Pack</span>
+              <Select className="h44" size="lg" aria-labelledby="f-pack" value={pack ?? "all"}
+                      onValueChange={(v: string) => setPack(v === "all" ? undefined : v)}
+                      options={[{ value: "all", label: "All packs" },
+                                ...packsUsed.map((p) => ({ value: p, label: packLabel(p) ?? p }))]} />
+            </div>
+            <div className="field">
               <span id="f-user" className="field-label">Started by</span>
               <Select className="h44" size="lg" aria-labelledby="f-user" placeholder="Anyone"
                       value={startedBy} onValueChange={setStartedBy}
@@ -173,7 +231,7 @@ export function RunningScans() {
                       onValueChange={setPeriod} options={PERIODS} />
             </div>
             <Button variant="ghost" className="h44"
-                    onClick={() => { setStartedBy(undefined); setPeriod("7"); }}>
+                    onClick={() => { setStartedBy(undefined); setPeriod("7"); setSearch(""); setPack(undefined); }}>
               Clear Filters
             </Button>
           </div>
@@ -181,6 +239,7 @@ export function RunningScans() {
             <TableHeader>
               <TableRow>
                 <TableHead style={{ paddingLeft: 20 }}>Scan</TableHead>
+                <TableHead>Pack</TableHead>
                 <TableHead>State</TableHead>
                 <TableHead>Progress</TableHead>
                 <TableHead style={{ textAlign: "right" }}>Findings So Far</TableHead>
@@ -192,7 +251,7 @@ export function RunningScans() {
             </TableHeader>
             <TableBody>
               {!data && (
-                <TableRow><TableCell colSpan={8} style={{ paddingLeft: 20 }}>
+                <TableRow><TableCell colSpan={9} style={{ paddingLeft: 20 }}>
                   <span className="muted">Loading scans…</span>
                 </TableCell></TableRow>
               )}
@@ -211,6 +270,11 @@ export function RunningScans() {
                       <span className="muted" style={{ display: "block", marginTop: 2, fontSize: 12 }}>
                         Upload · {scan.files_total} {scan.files_total === 1 ? "file" : "files"}
                       </span>
+                    </TableCell>
+                    <TableCell>
+                      {scan.config?.pack ? <Badge variant="outline">{packLabel(scan.config.pack) ?? scan.config.pack}</Badge>
+                        : scan.config?.data_types?.length ? <span className="cell-sub">Chosen data types</span>
+                        : <span className="cell-sub">—</span>}
                     </TableCell>
                     <TableCell><ScanStateBadge state={displayState(scan, workerOk, now)} /></TableCell>
                     <TableCell>
@@ -268,6 +332,42 @@ export function RunningScans() {
           )}
         </section>
       )}
+
+      <section aria-labelledby="sched-title" className="card section-pad">
+        <div className="section-bar">
+          <div>
+            <h2 id="sched-title" className="section-title">Scheduled Scans</h2>
+            <p className="page-lede">Each connected source is scanned by its job. When it runs is set in the job file; <code>privacy-scan serve</code> runs it on its interval.</p>
+          </div>
+        </div>
+        {sources.error && !sources.data && <p role="alert" className="inline-error">{errorCopy(sources.error.code).title}</p>}
+        {sources.data && sources.data.sources.length === 0 && (
+          <p className="page-lede">No source is scheduled yet. A job file names a source and when to scan it (docs/runbooks).</p>
+        )}
+        <ul className="sched-list">
+          {sources.data?.sources.map((src) => (
+            <li key={src.id} className="row-link sched-row">
+              <span className="cell-stack sched-name">
+                <span className="cell-strong">{src.name}</span>
+                <span className="cell-sub">{SOURCE_KINDS[src.kind] ?? src.kind}</span>
+              </span>
+              <span className="cell-stack sched-when">
+                <span>{scheduleText(src.schedule)}</span>
+                <span className="cell-sub">
+                  {src.status === "never_run" ? "Not run yet"
+                    : src.status === "failing" ? <span className="kpi-hint--bad">Last run failed {formatDateTime(src.latest_run!.started_ms)}</span>
+                    : `Last run ${formatDateTime(src.latest_run!.started_ms)}`}
+                  {src.next_run_ms ? ` · next ${formatDateTime(src.next_run_ms)}` : ""}
+                </span>
+              </span>
+              <span className="sched-packs">
+                {src.packs.slice(0, 4).map((p) => <Badge key={p} variant="outline">{p}</Badge>)}
+                {src.packs.length > 4 && <span className="cell-sub">+{src.packs.length - 4} more</span>}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <StopDialog scan={stopping} onClose={() => setStopping(null)}
                   onConfirm={async (scan) => { setStopping(null); await control(scan, "stop"); }} />

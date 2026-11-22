@@ -8,7 +8,7 @@
  */
 import type {
   Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, Health, Limits,
-  NewCustomType, Overview, Policy, Preview, Redactions, Results, Scan,
+  NewCustomType, Overview, Policy, SourceView, Preview, Redactions, Results, Scan,
   ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
@@ -74,6 +74,8 @@ export const api = {
   health: () => request<Health>("GET", "/v1/health"),
   // web W26 (PRD V4)
   overview: (weeks: number) => request<Overview>("GET", `/v1/overview?weeks=${weeks}`),
+  // web W22
+  sources: () => request<{ sources: SourceView[] }>("GET", "/v1/sources"),
   // web W25
   findings: (query: FindingQuery) => request<FindingsPage>("GET", `/v1/findings?${findingParams(query)}`),
   finding: (scope: FindingScope, id: string) =>

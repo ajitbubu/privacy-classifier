@@ -177,7 +177,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 ### Phase 3 — new sections
 
 - [ ] **W21** Reports page: inventory reports of sources and uploads, downloads.
-- [ ] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
+- [~] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
+  Partly done 2026-11-21: GET /v1/sources (api/sources.py), read-only: each scheduled source with
+  its latest run, assets read, open values (K15), risk (K16) and packs; the schedule is read from
+  the job the latest run used, timing fields only (store.SCHEDULE_FIELDS: never a path, host or
+  secret-file name). Shown as the Scans page's Scheduled Scans card (canvas 03 Scans, which
+  also adds the totals, search, pack filter and Pack column to Scans). Left: Run Now (the
+  run-request queue) and the canvas's on/off switch (schedules live in job files until W23).
 - [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
 - [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,

@@ -615,6 +615,9 @@ def canonical_position(anchor_path: str, start: int, end: int) -> tuple[str, int
     return match["locus"], offset + start, offset + end
 
 
+# web W22: the job fields a source's schedule is shown from (nothing that names a place).
+SCHEDULE_FIELDS = ("interval_minutes", "schedule_hint", "watch", "full_rescan_every")
+
 # A run that read only the files a change watch named (gap C2). It lists
 # nothing else, so it never counts as a listing of the source: assets it did
 # not touch are not "no longer listed", and it does not count towards the
@@ -1141,11 +1144,21 @@ class Store:
             for source_id in ids:
                 run = conn.execute(
                     sa.select(runs.c.status, runs.c.error_code, runs.c.started_ms,
-                              runs.c.finished_ms)
+                              runs.c.finished_ms, runs.c.kind, runs.c.job_snapshot)
                     .where(runs.c.source_id == source_id)
                     .where(runs.c.status != "skipped_locked")
                     .order_by(runs.c.started_ms.desc()).limit(1)).first()
-                latest[source_id] = dict(run._mapping) if run else None
+                if run is None:
+                    latest[source_id] = None
+                    continue
+                # web W22: only the schedule from the job the run used; never its paths,
+                # hosts or secret-file names.
+                job = run.job_snapshot if isinstance(run.job_snapshot, dict) else {}
+                latest[source_id] = {
+                    "status": run.status, "error_code": run.error_code,
+                    "started_ms": run.started_ms, "finished_ms": run.finished_ms,
+                    "kind": run.kind,
+                    "schedule": {key: job.get(key) for key in SCHEDULE_FIELDS}}
         by_source: dict[str, list[dict[str, Any]]] = {}
         for source_id, entity, tier, count in counts:
             by_source.setdefault(source_id, []).append(

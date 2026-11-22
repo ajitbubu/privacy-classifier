@@ -239,3 +239,15 @@ export interface FindingQuery {
 export interface FindingDetail extends FindingRow {
   history: { what: string; actor: string | null; at_ms: number }[];
 }
+
+/** web W22: a scheduled source as the Scans and Sources pages show it (read-only). */
+export interface SourceView {
+  id: string; name: string; kind: string; created_ms: number;
+  status: "ok" | "failing" | "never_run";
+  latest_run: { status: string; error_code: string | null; started_ms: number;
+                finished_ms: number | null; kind: string | null } | null;
+  schedule: { interval_minutes: number | null; hint: string | null; watch: boolean;
+              full_rescan_every: number | null };
+  next_run_ms: number | null; assets_scanned: number; values: number;
+  top_category: OverviewCategory | null; risk: Risk | null; packs: string[];
+}

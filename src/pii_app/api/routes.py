@@ -79,6 +79,7 @@ from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from .findings import export_csv, finding_detail, list_findings
 from .overview import overview as build_overview
+from .sources import list_sources
 
 scan_gate = threading.Lock()
 
@@ -561,6 +562,12 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
 def get_overview(weeks: int = Query(default=8, ge=1, le=26),
                  up: Uploads = Depends(uploads)) -> Any:
     return build_overview(up.store, int(time.time() * 1000), weeks)
+
+
+# web W22: scheduled sources, their schedule and latest run (read-only; jobs stay in files)
+@app.get("/v1/sources", dependencies=[Depends(authenticate)], response_model=None)
+def get_sources(up: Uploads = Depends(uploads)) -> Any:
+    return list_sources(up.store)
 
 
 FindingScope = Literal["uploads", "sources"]
