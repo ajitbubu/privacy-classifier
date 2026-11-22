@@ -376,4 +376,11 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
   await page.getByRole("button", { name: "Generate Risk by Source" }).click();
   await page.getByRole("dialog", { name: "Create a Report" }).getByRole("button", { name: "Generate Report" }).click();
   await expect(page.getByRole("table", { name: "Generated reports" })).toContainText("Risk by Source");
+  // On a phone no section scrolls sideways (the Scans tabs once did, at 461px in 375).
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
+  }
 });

@@ -663,7 +663,7 @@ a.ov-reg { text-decoration: none; color: inherit; }
   .fd-list th:nth-child(2), .fd-list td:nth-child(2), .fd-list th:nth-child(3), .fd-list td:nth-child(3) { display: none; }
 }
 .tabs44 .dsg-tab { white-space: nowrap; flex-shrink: 0; }
-.tabs44.dsg-tabslist { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; position: relative; }
+.tabs44.dsg-tabslist { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; position: relative; max-width: 100%; }
 
 /* Scans (canvas "AI Data Discovery", 03 Scans): the scheduled sources. */
 .h44-input.dsg-input, .field .dsg-input { height: 44px; }
