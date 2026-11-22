@@ -291,7 +291,10 @@
   run whose tables were written. Kept by design (gap T52e): an include/exclude edit drops the
   copies of tables no longer selected. The registry table stays trusted, now stated in
   sql_copy.py: give the target connection rights in the target schema only.
-- [ ] **An "ISBN:" label skips the card rules for 978/979 numbers (P3, theoretical).**
-  `detectors/detect.py` (isbn13, gap T52b): a Luhn-valid 13-digit number starting 978 or 979
-  with an ISBN label before it is not reported as PAYMENT_CARD. Real card numbers in that
-  range are rare; keeping a card finding beside the ISBN skip would close it.
+- [x] **An "ISBN:" label skips the card rules for 978/979 numbers (P3, theoretical).**
+  Closed 2026-11-21 without a rule change: `isbn13` takes exactly 13 digits starting 978 or 979,
+  a length and range no card scheme issues (13-digit card numbers are Visa, starting 4; Troy's
+  979 range is 16 digits). Keeping a card finding beside the skip would bring back the ISBN
+  false positive gap T52b removed. tests/unit/test_followups.py now pins the narrowness: a
+  labelled number of any card's shape (16 or 19 digits from 978/979, a 13-digit Visa) is still
+  a card candidate.
