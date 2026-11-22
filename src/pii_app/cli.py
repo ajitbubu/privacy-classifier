@@ -262,7 +262,8 @@ def ops_main(argv: list[str]) -> None:
             except TransformError as exc:
                 parser.exit(2, f"Transform error: {exc.code}\n")
             print(json.dumps(summary, sort_keys=True))
-            sys.exit(1 if summary["tables_refused"] else 0)
+            # /review of PR #10: a failed drop of an old copy is partial, as a refusal is
+            sys.exit(1 if summary["tables_refused"] or summary["drop_failures"] else 0)
 
         if args.command == "migrate":
             migrate(store_url)
