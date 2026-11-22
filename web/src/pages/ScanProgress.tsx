@@ -10,11 +10,12 @@ import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Catalog, Scan, ScanFile } from "../api/types";
+import type { Catalog, Scan, ScanEvent, ScanFile } from "../api/types";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
+import { activeMs, filesPerMinute, timeLeft } from "../status/time";
 import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT, packTypes } from "../setup";
 import { ScanStateBadge } from "../status/badges";
@@ -28,7 +29,7 @@ const STAGE_LABEL: Record<ScanFile["stage"], string> = {
   queued: "Waiting", extracting: "Extracting text", detecting: "Detecting", done: "Done",
   failed: "Failed", not_scanned: "Not scanned",
 };
-const ACTIVE = new Set(["queued", "running", "pausing"]);
+const ACTIVE = new Set(["queued", "running", "pausing", "stopping"]);
 
 export function ScanProgress() {
   const { id = "" } = useParams();
@@ -51,7 +52,8 @@ export function ScanProgress() {
     if (!scan) return;
     setIntervalMs(ACTIVE.has(scan.state) ? 2000 : scan.state === "paused" ? 5000 : null);
     if (lastState.current && lastState.current !== scan.state) {
-      announce({ pausing: "Scan pausing", paused: "Scan paused", running: "Scan running",
+      announce({ pausing: "Scan pausing", stopping: "Scan stopping", paused: "Scan paused",
+                 running: "Scan running",
                  completed: "Scan finished", stopped: "Scan stopped", failed: "Scan failed",
                  queued: "Scan queued", draft: "" }[scan.state]);
     }
@@ -90,18 +92,13 @@ export function ScanProgress() {
 
   // PRD P6: the file being scanned now
   const current = files.find((f) => IN_FLIGHT.has(f.stage));
-  const restart = current ?? files.find((f) => f.stage === "queued");
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
   const now = Date.now();
-  // PRD P3: started, elapsed, time left
-  const elapsedMs = scan.started_ms ? (scan.finished_ms ?? now) - scan.started_ms : 0;
-  // PRD P8: files per minute
-  const perMinute = elapsedMs > 60_000 && finished.length ? finished.length / (elapsedMs / 60_000) : null;
-  // PRD S9, R10: a stopped scan says N of M files scanned
-  const left = scan.state === "running" && finished.length && scan.started_ms
-    ? `About ${formatDuration((elapsedMs / finished.length) * (scan.files_total - finished.length))}`
-    : scan.state === "paused" ? "Paused" : "—";
+  // PRD P3, P4, P8 (web W5): active time without pauses, "Estimating…" at first, files per minute
+  const elapsedMs = activeMs(scan, now);
+  const perMinute = filesPerMinute(scan, finished.length, now);
+  const left = timeLeft(scan, finished.length, now);
   const sorted = [...files].sort((a, b) => rank(a) - rank(b) || (b.finished_ms ?? 0) - (a.finished_ms ?? 0)
                                            || a.ordinal - b.ordinal);
 
@@ -125,8 +122,13 @@ export function ScanProgress() {
             </Button>
           )}
           {scan.state === "pausing" && (
-            <Button variant="outline" size="xl" disabled aria-label="Pausing, finishing the current batch">
+            <Button variant="outline" size="xl" disabled aria-label="Pausing, finishing the current file">
               <Hourglass aria-hidden="true" />Pausing…
+            </Button>
+          )}
+          {scan.state === "stopping" && (
+            <Button variant="outline" size="xl" disabled aria-label="Stopping, finishing the current file">
+              <Hourglass aria-hidden="true" />Stopping…
             </Button>
           )}
           {scan.state === "paused" && (
@@ -154,20 +156,22 @@ export function ScanProgress() {
 
       <RoleBanner need="reviewer" what="Pausing, stopping or continuing a scan" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
-      {scan.state === "pausing" && (
+      {/* web K2, K3 (PRD S2, S4): the file in hand is finished, so nothing is lost. */}
+      {(scan.state === "pausing" || scan.state === "stopping") && (
         <div className="banner banner-warn" role="status">
           <Hourglass aria-hidden="true" />
-          <span><strong>Pausing: finishing the current batch (a few seconds)</strong></span>
+          <span><strong>Finishing the current file.</strong>{" "}
+            The scan will {scan.state === "pausing" ? "pause" : "stop"} as soon
+            as {current ? <b>{current.name}</b> : "it"} is done. Nothing will be lost.</span>
         </div>
       )}
       {scan.state === "paused" && (
         <div className="banner banner-warn" role="status">
           <CirclePause aria-hidden="true" />
-          <span><strong>Paused.</strong>{" "}
-            {restart ? <>Resume will restart <b>{restart.name}</b> from the beginning; its partial results are discarded.</>
-                     : "Resume continues with the next file."}</span>
+          <span><strong>Paused.</strong> Resume continues with the next file.</span>
         </div>
       )}
+      {/* PRD S9, R10: a stopped scan says N of M files scanned */}
       {scan.state === "stopped" && (
         <div className="banner banner-stop" role="status">
           <Info aria-hidden="true" />
@@ -197,14 +201,16 @@ export function ScanProgress() {
               <div style={{ width: `${pct}%` }} />
             </div>
             <dl className="figures">
-              <div><dt>Files Done</dt><dd className="num">{finished.length}</dd><span className="muted">of {scan.files_total}</span></div>
-              <div><dt>Findings So Far</dt><dd className="num">{findings.toLocaleString()}</dd><span className="muted">in finished files</span></div>
-              <div><dt>Files Failed</dt><dd className="num">{failed}</dd><span className="muted">couldn't be read</span></div>
-              <div><dt>Speed</dt><dd className="num">{perMinute ? perMinute.toFixed(1) : "—"}</dd><span className="muted">files per minute</span></div>
+              <div><dt>Files Done</dt><dd className="num">{finished.length}</dd><dd className="muted note">of {scan.files_total}</dd></div>
+              <div><dt>Findings So Far</dt><dd className="num">{findings.toLocaleString()}</dd><dd className="muted note">in finished files</dd></div>
+              <div><dt>Files Failed</dt><dd className="num">{failed}</dd><dd className="muted note">couldn't be read</dd></div>
+              <div><dt>Speed</dt><dd className="num">{perMinute ? perMinute.toFixed(1) : "—"}</dd><dd className="muted note">files per minute</dd></div>
             </dl>
             <dl className="meta">
               <div><dt>Started</dt><dd>{scan.started_ms ? formatDateTime(scan.started_ms) : "Not yet"}</dd></div>
-              <div><dt>Elapsed</dt><dd>{scan.started_ms ? formatDuration(elapsedMs) : "—"}</dd></div>
+              <div><dt>Elapsed</dt><dd>{scan.started_ms ? formatDuration(elapsedMs) : "—"}</dd>
+                <dd className="muted note">{scan.state === "paused" ? "Clock stopped while paused"
+                                                                    : "Active scanning time"}</dd></div>
               <div><dt>Estimated Time Left</dt><dd>{left}</dd></div>
             </dl>
           </section>
@@ -280,17 +286,11 @@ export function ScanProgress() {
           <section aria-labelledby="tl-title" className="card section-pad">
             <h2 id="tl-title" className="section-title">Activity</h2>
             <ol className="tl">
-              <li><span className="tl-dot" aria-hidden="true" /><span><span>Scan created</span>
-                <span className="muted tl-when">{scan.created_by} · {formatDateTime(scan.created_ms)}</span></span></li>
-              {scan.started_ms && (
-                <li><span className="tl-dot" aria-hidden="true" /><span><span>Detection started</span>
-                  <span className="muted tl-when">{formatDateTime(scan.started_ms)}</span></span></li>
-              )}
-              {scan.finished_ms && (
-                <li><span className="tl-dot" aria-hidden="true" /><span>
-                  <span>{{ completed: "Scan finished", stopped: "Scan stopped", failed: "Scan failed" }[scan.state as string] ?? "Scan ended"}</span>
-                  <span className="muted tl-when">{formatDateTime(scan.finished_ms)}</span></span></li>
-              )}
+              {timeline(scan).map((item, index) => (
+                <li key={index}><span className="tl-dot" aria-hidden="true" /><span><span>{item.what}</span>
+                  <span className="muted tl-when">
+                    {item.who ? `${item.who} · ` : ""}{formatDateTime(item.at)}</span></span></li>
+              ))}
             </ol>
           </section>
           <ConfigurationUsed scan={scan} catalog={catalog.data} />
@@ -305,6 +305,33 @@ export function ScanProgress() {
   );
 }
 
+/** PRD S7, V7: what each recorded action is called on the timeline. */
+const EVENT_LABELS: Record<ScanEvent["action"], string> = {
+  started: "Scan started", pause_requested: "Pause requested", paused: "Paused",
+  resumed: "Resumed", stop_requested: "Stop requested", stopped: "Stopped", cancelled: "Cancelled",
+  completed: "Scan finished", failed: "Scan failed", rescan: "Scanned again",
+  rescan_remaining: "Scanning the remaining files",
+  original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
+  redaction_style_set: "Redaction style chosen", files_deleted: "Scan files deleted",
+};
+
+/** The Activity list: created, then every recorded action with who and when. A scan from
+ *  before actions were recorded (no events) shows its start and end times instead. */
+type TimelineItem = { what: string; who: string | null; at: number };
+export function timeline(scan: Scan): TimelineItem[] {
+  const created: TimelineItem = { what: "Scan created", who: scan.created_by, at: scan.created_ms };
+  if (scan.events?.length) {
+    return [created, ...scan.events.map((e) => ({ what: EVENT_LABELS[e.action], who: e.actor, at: e.at_ms }))];
+  }
+  const items: TimelineItem[] = [created];
+  if (scan.started_ms) items.push({ what: "Detection started", who: null, at: scan.started_ms });
+  if (scan.finished_ms) {
+    items.push({ what: { completed: "Scan finished", stopped: "Scan stopped", failed: "Scan failed" }[
+      scan.state as string] ?? "Scan ended", who: null, at: scan.finished_ms });
+  }
+  return items;
+}
+
 function rank(f: ScanFile): number {
   return IN_FLIGHT.has(f.stage) ? 0 : FINISHED.has(f.stage) ? 1 : 2;
 }
@@ -313,7 +340,8 @@ function lede(scan: Scan, finished: number): string {
   switch (scan.state) {
     case "queued": return "Waiting for the scan worker to pick this scan up.";
     case "running": return `Scanning ${scan.files_total} uploaded files for the data types you chose.`;
-    case "pausing": return "Finishing the current batch, then pausing.";
+    case "pausing": return "Finishing the current file, then pausing.";
+    case "stopping": return "Finishing the current file, then stopping.";
     case "paused": return `Paused after ${finished} of ${scan.files_total} files.`;
     case "completed": return "Detection finished. Review the findings, then approve redaction.";
     case "stopped": return "You stopped this scan; results cover the files that finished.";
@@ -325,7 +353,8 @@ function lede(scan: Scan, finished: number): string {
 function nowNote(scan: Scan): string {
   if (scan.state === "queued") return "Nothing yet: the scan is waiting in the queue.";
   if (scan.state === "paused") return "Nothing is being scanned while the scan is paused.";
-  if (scan.state === "pausing") return "Finishing up before pausing.";
+  if (scan.state === "pausing") return "Finishing the current file before pausing.";
+  if (scan.state === "stopping") return "Finishing the current file before stopping.";
   if (scan.state === "running") return "Starting the next file…";
   return "Nothing is being scanned.";
 }

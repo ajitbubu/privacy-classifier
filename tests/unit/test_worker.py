@@ -112,38 +112,76 @@ def test_child_crash_is_reported_not_hidden(env):
     assert (file["stage"], file["error_code"]) == ("failed", "extraction_crashed")
 
 
-def _control_soon(store, scan_id, action, delay=1.5):
-    timer = threading.Timer(delay, store.request_control, args=(scan_id, action))
-    timer.start()
-    return timer
+def slow_then_extract_child(conn, source, extension, settings, memory_mb):
+    """The real extraction, three seconds late: a window in which the file is in hand."""
+    from pii_app import worker
+
+    time.sleep(3)
+    worker._extract_child(conn, source, extension, settings, memory_mb)
 
 
-# PRD S2, S3
-def test_pause_interrupts_the_file_and_resume_restarts_it(env):
+def sleepy_child(conn, source, extension, settings, memory_mb):
+    """A file that would take thirty seconds: only an interrupt ends it in time."""
+    time.sleep(30)
+
+
+# Review of PR #9: a stop by the system (the retention sweep) ends the file in hand at once,
+# so expired originals never wait for a large file; a person's stop still finishes it (K3)
+def test_a_system_stop_ends_the_file_in_hand_at_once(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
-    timer = _control_soon(store, scan_id, "pause")
-    make_worker(store, storage, child_target=slow_child).run_once()
-    timer.join()
+    worker = make_worker(store, storage, child_target=sleepy_child)
+    running = threading.Thread(target=worker.run_once)
+    started = time.monotonic()
+    running.start()
+    time.sleep(1.5)  # the first file's child is in its thirty-second sleep
+    assert store.request_control(scan_id, "stop", "retention sweep", now=True) == "stopping"
+    running.join(20)
+    assert not running.is_alive() and time.monotonic() - started < 20
+    assert store.get_scan(scan_id)["state"] == "stopped"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["not_scanned", "not_scanned"]
+
+
+# web K23 (review of PR #9): with one worker the retention sweep runs only between scans, so
+# the worker stops a scan that expires while it works, ending the file in hand
+def test_a_scan_that_expires_while_it_runs_is_stopped_at_once(env):
+    import sqlalchemy as sa
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    with store.engine.begin() as conn:
+        conn.execute(sa.update(store_mod.scans).where(store_mod.scans.c.id == scan_id)
+                     .values(expires_ms=store.clock() + 1_500))  # expires during the first file
+    worker = make_worker(store, storage, child_target=sleepy_child)
+    running = threading.Thread(target=worker.run_once)
+    started = time.monotonic()
+    running.start()
+    running.join(20)
+    assert not running.is_alive() and time.monotonic() - started < 20
+    assert store.get_scan(scan_id)["state"] == "stopped"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["not_scanned", "not_scanned"]
+
+
+# PRD S2, S3; web K2: a pause waits for the file in hand to finish, superseding the cut-off
+# of ui eng D16, and the worker keeps its lease meanwhile.
+def test_pause_finishes_the_file_in_hand_and_resume_scans_the_rest(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    worker = make_worker(store, storage, child_target=slow_then_extract_child)
+    running = threading.Thread(target=worker.run_once)
+    running.start()
+    time.sleep(1.5)  # the first file's child is still in its three-second wait
+    assert store.request_control(scan_id, "pause") == "pausing"
+    running.join(60)
     assert store.get_scan(scan_id)["state"] == "paused"
-    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["queued", "queued"]
+    first, second = store.list_scan_files(scan_id)
+    assert (first["stage"], second["stage"]) == ("done", "queued")
+    assert [o["entity"] for o in store.list_occurrences(first["id"])] == ["EMAIL"]  # kept
 
     assert store.request_control(scan_id, "resume") == "queued"
     make_worker(store, storage).run_once()
     assert store.get_scan(scan_id)["state"] == "completed"
     assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "done"]
-
-
-def test_stop_marks_the_in_flight_and_remaining_files_not_scanned(env):
-    store, storage = env
-    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
-    timer = _control_soon(store, scan_id, "stop")
-    make_worker(store, storage, child_target=slow_child).run_once()
-    timer.join()
-    assert store.get_scan(scan_id)["state"] == "stopped"
-    files = store.list_scan_files(scan_id)
-    assert [(f["stage"], f["coverage"]) for f in files] == [
-        ("not_scanned", "not_scanned"), ("not_scanned", "not_scanned")]
 
 
 # PRD S4
@@ -158,6 +196,31 @@ def test_control_transitions(env):
         store.request_control(scan_id, "resume")
     with pytest.raises(StoreError):
         store.request_control(scan_id, "explode")
+
+
+# web K2, K3 (review of PR #9): the in-flight states' transitions. A worker holds the scan;
+# pausing and stopping wait for it, and a second Stop of a stopping scan changes nothing.
+def test_in_flight_control_transitions(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    store.claim_next_scan({}, 60_000)
+    with pytest.raises(StoreError):
+        store.request_control(scan_id, "resume")  # running
+    assert store.request_control(scan_id, "pause") == "pausing"
+    for action in ("pause", "resume"):
+        with pytest.raises(StoreError):
+            store.request_control(scan_id, action)  # pausing
+    assert store.request_control(scan_id, "stop", "alex") == "stopping"  # stop wins over pause
+    assert store.scan_control(scan_id) == "stop"
+    events = len(store.scan_events(scan_id))
+    assert store.request_control(scan_id, "stop", "alex") == "stopping"  # a no-op, not a 409
+    assert len(store.scan_events(scan_id)) == events  # and not recorded twice
+    for action in ("pause", "resume"):
+        with pytest.raises(StoreError):
+            store.request_control(scan_id, action)  # stopping
+    with pytest.raises(StoreError) as error:
+        store.begin_delete(scan_id, 60_000)  # files stay while it is in flight
+    assert error.value.code == "scan_busy"
 
 
 def test_draft_rules(env):
@@ -341,11 +404,6 @@ def _email_doc(n: int) -> dict:
             "warnings": [], "skipped": []}
 
 
-def batch_then_sleep_child(conn, source, extension, settings, memory_mb):
-    conn.send(("batch", [_email_doc(1)]))
-    time.sleep(60)
-
-
 def batch_then_fail_child(conn, source, extension, settings, memory_mb):
     conn.send(("batch", [_email_doc(1)]))
     conn.send(("failed", "extraction_failed"))
@@ -411,34 +469,47 @@ def _control_after_first_batch(store, scan_id, action, monkeypatch) -> list[int]
     return seen
 
 
-# PRD S3
-def test_pause_between_batches_keeps_no_partial_results(env, monkeypatch):
+# PRD S2, S3; web K2: a pause that arrives between batches lets the file finish; its batches
+# are its results, and the next file waits for Resume.
+def test_a_pause_after_a_batch_lets_the_file_finish(env, monkeypatch):
     store, storage = env
-    scan_id = make_scan(store, storage, [EMAIL_TEXT])
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
     seen = _control_after_first_batch(store, scan_id, "pause", monkeypatch)
-    make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
+    make_worker(store, storage).run_once()
     monkeypatch.undo()
     assert seen == [1]  # a batch was saved before the pause
     assert store.get_scan(scan_id)["state"] == "paused"
-    assert store.list_scan_files(scan_id)[0]["stage"] == "queued"
-    assert _all_rows(store, store_mod.occurrences) == []  # the saved batch is gone
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "queued"]
+    assert len(_all_rows(store, store_mod.occurrences)) == 1  # the finished file's result
 
     store.request_control(scan_id, "resume")
     make_worker(store, storage).run_once()
-    file = store.list_scan_files(scan_id)[0]
-    assert file["stage"] == "done"
-    assert [o["entity"] for o in store.list_occurrences(file["id"])] == ["EMAIL"]
-    assert len(_all_rows(store, store_mod.occurrences)) == 1
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["done", "done"]
+    assert len(_all_rows(store, store_mod.occurrences)) == 2
 
 
-def test_stop_between_batches_keeps_no_partial_results(env, monkeypatch):
+# PRD S4; web K3: Stop shows Stopping, lets the file in hand finish and keeps its results;
+# the files after it are not scanned.
+def test_a_stop_after_a_batch_keeps_the_finished_file(env, monkeypatch):
     store, storage = env
-    scan_id = make_scan(store, storage, [EMAIL_TEXT])
-    seen = _control_after_first_batch(store, scan_id, "stop", monkeypatch)
-    make_worker(store, storage, child_target=batch_then_sleep_child).run_once()
-    assert seen == [1]  # a batch was saved before the stop
-    assert store.list_scan_files(scan_id)[0]["stage"] == "not_scanned"
-    assert _all_rows(store, store_mod.occurrences) == []
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    states: list[str] = []
+    real = store.add_file_batch
+
+    def save_then_stop(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if not states:
+            states.append(store.request_control(scan_id, "stop"))
+        return result
+
+    monkeypatch.setattr(store, "add_file_batch", save_then_stop)
+    make_worker(store, storage).run_once()
+    monkeypatch.undo()
+    assert states == ["stopping"]
+    assert store.get_scan(scan_id)["state"] == "stopped"
+    assert [(f["stage"], f["coverage"]) for f in store.list_scan_files(scan_id)] == [
+        ("done", "scanned"), ("not_scanned", "not_scanned")]
+    assert len(_all_rows(store, store_mod.occurrences)) == 1
 
 
 def test_failure_after_a_batch_is_a_failed_file_not_partial_findings(env):
@@ -540,7 +611,7 @@ def test_a_recovered_scan_still_honours_its_stop_flag(env):
     store, storage = env
     scan_id = make_scan(store, storage, [EMAIL_TEXT])
     store.claim_next_scan({}, 60_000)
-    assert store.request_control(scan_id, "stop") == "running"  # flag only
+    assert store.request_control(scan_id, "stop") == "stopping"  # web K3: shown, not yet done
     time.sleep(0.01)
     claimed = store.claim_next_scan({}, 0)
     assert claimed is not None and claimed[0]["id"] == scan_id
@@ -652,15 +723,7 @@ def test_the_lease_is_refreshed_before_each_document_is_detected(env, monkeypatc
 
 # "Scan the Other N Files" (TODOS.md, open product question from the UI build):
 # after a stop, only the files left unscanned are scanned; the rest keep their results.
-def slow_log_child(conn, source, extension, settings, memory_mb):
-    from pii_app import worker
-
-    if extension == ".log":
-        time.sleep(60)
-    worker._extract_child(conn, source, extension, settings, memory_mb)
-
-
-def test_rescan_of_only_the_files_a_stop_left_unscanned(env):
+def test_rescan_of_only_the_files_a_stop_left_unscanned(env, monkeypatch):
     store, storage = env
     scan_id = store.create_draft_scan("Q3 records", "alex", retention_days=7)
     for index, extension in enumerate((".txt", ".log")):
@@ -671,9 +734,9 @@ def test_rescan_of_only_the_files_a_stop_left_unscanned(env):
             size_bytes=writer.result.size_bytes, content_sha256=writer.result.sha256,
             storage_key=writer.result.storage_key))
     store.queue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
-    timer = _control_soon(store, scan_id, "stop")
-    make_worker(store, storage, child_target=slow_log_child).run_once()
-    timer.join()
+    _control_after_first_batch(store, scan_id, "stop", monkeypatch)  # web K3: file 1 finishes
+    make_worker(store, storage).run_once()
+    monkeypatch.undo()
     done, left = store.list_scan_files(scan_id)
     assert (done["stage"], left["stage"]) == ("done", "not_scanned")
 

@@ -89,10 +89,12 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await expect(page.getByRole("switch", { name: "Employee code" })).toHaveAttribute("aria-checked", "true");
   await page.screenshot({ path: "e2e/screenshots/16-custom-type.png", fullPage: true });
 
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
-  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  // web W32 (K19): redaction is its own job, started from the results
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByText("[EMPLOYEE CODE]").first()).toBeVisible();
   expect(await page.locator("body").innerText()).not.toContain("EMP-123456");
   await page.getByRole("checkbox").click();

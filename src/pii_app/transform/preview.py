@@ -8,18 +8,14 @@ with the file time and memory limits (ui eng D7), never in the API process; a
 child that fails, dies or runs out of time marks that file "source_unavailable".
 Other types return masked=None with a reason, and the UI shows the type label.
 
-Preview mask (ui eng D4: a small, deliberate partial reveal, as in the catalog
-examples "R**** S*****" and "XXXX XXXX 4821"):
-  - dates, ages, card codes and expiries, coordinates, money, message
-    contents: every letter and digit masked;
-  - secrets: a fixed "••••••••", so even the length is hidden;
-  - mostly-digit values with 8+ letters/digits: the last 4 kept;
-  - everything else: the first letter of each word kept.
-Separators (spaces, dots, @, dashes) are kept so the shape is recognisable.
+Before column (web K1, superseding ui eng D4's partial reveal): the value's shape,
+every character masked, separators kept (audit/shape.py), the same as the Redacted Log.
+No character of a value leaves this module; the After column is the style's output.
 """
 
 import bisect
 import csv
+import hmac
 import io
 import itertools
 import logging
@@ -30,21 +26,22 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
 
+from ..audit.shape import shape, shape_text
 from ..extract.core import (
     MAX_BYTES,
     _decode_text,
     _decoded_blocks,
     _text_lines,
     csv_dialect,
+    extract,
     table_segments,
 )
 from ..extract.isolation import run_isolated, set_memory_limit
 from ..policy.catalog import DATA_TYPES
 from ..schema import ScanError
-from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
-from ..store.store import NEEDS_REVIEW, Store, StoreError
+from ..store.storage import EncryptedStorage, ObjectAccess, StorageError, segment_digest
+from ..store.store import NEEDS_REVIEW, Store, StoreError, effective_style
 from .redact import (
-    PARTIAL_MIN,
     STYLES,
     VAULT_STYLES,
     StyleOptions,
@@ -58,39 +55,10 @@ from .redact import (
 log = logging.getLogger(__name__)
 
 PAGE_SIZE = 25
-SECRET_MASK = "•" * 8
-NO_REVEAL = {
-    "DATE_OF_BIRTH", "PRIVATE_DATE", "DATE_OF_ADMISSION", "DATE_OF_DISCHARGE", "AGE",
-    "CHILD_AGE", "CARD_SECURITY_CODE", "CARD_EXPIRY", "PRECISE_GEOLOCATION",
-    "FINANCIAL_DETAILS", "COMMUNICATION_CONTENT",
-}
-
-
+# web K1: styles whose Preview output can be built from the shape alone.
+SHAPE_STYLES = frozenset({"blackout", "asterisks", "label", "partial", "tokenize"})
 # gap T26c: what Preview shows in place of a vault token.
 PREVIEW_TOKEN = "tok_…"
-
-
-def preview_mask(value: str, entity: str) -> str:
-    if entity == "SECRET":
-        return SECRET_MASK
-    if entity in NO_REVEAL:
-        return "".join("*" if ch.isalnum() else ch for ch in value)
-    digits = sum(ch.isdigit() for ch in value)
-    letters = sum(ch.isalpha() for ch in value)
-    if digits >= letters and digits + letters >= PARTIAL_MIN:
-        return mask(value, entity, "partial")  # last 4 letters/digits kept
-    out, word_start = [], True
-    for ch in value:
-        if ch.isalpha():
-            out.append(ch if word_start else "*")
-            word_start = False
-        elif ch.isdigit():
-            out.append("*")
-            word_start = False
-        else:
-            out.append(ch)
-            word_start = True
-    return "".join(out)
 
 
 def source_texts(data: bytes, extension: str) -> dict[str, str] | None:
@@ -150,6 +118,40 @@ def _eml_texts(data: bytes) -> dict[str, str] | None:
             for locus, text in (inner or {}).items():
                 texts[f"eml/attachment/{attachment}/{locus}"] = text
     return texts
+
+
+def section_output(extension: str, locus: str) -> str:
+    """web W34, W36: how a redacted copy writes a value at this locus. "text": the style's
+    output. A PDF copy is page images (transform/redact_pdf.py): "boxes", a black box
+    whatever the style; its form fields are not drawn at all, "removed"."""
+    if extension == ".pdf":
+        return "removed" if locus.endswith("/form") else "boxes"
+    return "text"
+
+
+def pdf_texts(data: bytes) -> dict[str, str]:
+    """web W36: a PDF's page text and form fields as the scan read them (no OCR: a page the
+    scan read with OCR has no text here, and its findings say the source is unavailable)."""
+    return {s.anchor.path: s.text for s in extract(data, "file.pdf", ocr=False).segments}
+
+
+def scanned_texts(storage: EncryptedStorage, file: dict[str, Any],
+                  texts: dict[str, str]) -> dict[str, str]:
+    """Review of PR #9: only the texts that are the text the scan read. A file whose
+    segments the scan recorded keyed digests of (PDFs, images: scan_files.segment_digests)
+    keeps a locus only when its digest matches: read again without OCR, a page the scan
+    read with OCR (or with forced OCR) gives other text under the same locus, and the
+    scan's offsets would land on the wrong words. A file from before digests keeps all."""
+    digests = file.get("segment_digests")
+    if digests is None:
+        return texts
+    try:
+        check_key = storage.access(file["storage_key"]).segment_check_key()
+    except StorageError:
+        return {}
+    return {locus: text for locus, text in texts.items()
+            if (recorded := digests.get(locus)) is not None
+            and hmac.compare_digest(recorded, segment_digest(check_key, locus, text))}
 
 
 def _locus(locus: str) -> str:
@@ -281,6 +283,8 @@ def _preview_child(conn: Any, source: ObjectAccess, extension: str, kind: str | 
     try:
         if kind is None:
             conn.send(("ok", source_texts(source.read_all(), extension)))
+        elif kind == "pdf":  # web W36: Preview only; span_values (tokens) never asks for it
+            conn.send(("ok", pdf_texts(source.read_all())))
         else:
             with source.open_reader() as reader:
                 conn.send(("ok", (csv_index if kind == "csv" else text_index)(reader)))
@@ -383,7 +387,8 @@ def _sources(storage: EncryptedStorage, scan: dict[str, Any], files: dict[str, A
         if large and file["extension"] not in LARGE_PREVIEW_TYPES:
             sources[file_id] = "file_too_large_to_preview"
             continue
-        kind = LARGE_PREVIEW_TYPES[file["extension"]] if large else None
+        kind = (LARGE_PREVIEW_TYPES[file["extension"]] if large
+                else "pdf" if file["extension"] == ".pdf" else None)
         ok, parsed = _parsed(storage, file, kind, limits)
         if not ok:
             sources[file_id] = "source_unavailable"
@@ -394,16 +399,35 @@ def _sources(storage: EncryptedStorage, scan: dict[str, Any], files: dict[str, A
             except StorageError:
                 sources[file_id] = "source_unavailable"
             continue
-        sources[file_id] = _Mapped(parsed) if parsed is not None else "format_not_previewable"
+        sources[file_id] = (_Mapped(scanned_texts(storage, file, parsed)) if parsed is not None
+                            else "format_not_previewable")
     return sources
 
 
+def after_text(value: str, entity: str, effective: str | None, options: StyleOptions,
+               label_number: int | None) -> str | None:
+    """What a redacted copy writes for a value, as shown before approval (web K1): built
+    from the value's shape, so no character of the value reaches the page. Styles whose
+    output comes from the value itself (hash, pseudonymize, generalize) show their label.
+    gap T26c: a token is made only when the copy is written, never for a preview.
+    None for a finding that is kept."""
+    if effective is None:
+        return None
+    # The whole value's shape, one character for one, so a length-dependent style writes
+    # as many characters as the copy will (the display shape stops at 64; review of PR #9).
+    # A secret keeps its fixed shape: its length is never shown (web K1).
+    shaped = shape(value, entity) if entity == "SECRET" else shape_text(value)
+    return mask(shaped, entity, effective if effective in SHAPE_STYLES else "label",
+                options, label_number, b"", PREVIEW_TOKEN if effective in VAULT_STYLES else "")
+
+
 def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partly: set[str], style: str,
-          options: StyleOptions, key: bytes = b"") -> list[dict[str, Any]]:
+          options: StyleOptions, config: dict[str, Any]) -> list[dict[str, Any]]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
-        effective = None if r["decision"] == "keep" else (r["style"] or style)
+        effective = effective_style(r["decision"], r["style"], r["entity"], config, style)
+        output = section_output(files[r["scan_file_id"]]["extension"], _locus(r["locus"]))
         masked = after = None
         unavailable = source if isinstance(source, str) else None
         if unavailable is None:
@@ -414,17 +438,18 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
             if value is None:
                 unavailable = "source_unavailable"
             else:
-                masked = preview_mask(value, r["entity"])
-                if effective is not None:
-                    # gap T26c: a token is made only when the copy is written, never for a preview.
-                    after = mask(value, r["entity"], effective, options, r["label_number"], key,
-                                 PREVIEW_TOKEN if effective in VAULT_STYLES else "")
+                masked = shape(value, r["entity"])  # web K1
+                # web W36: a PDF copy draws a black box whatever the style, and leaves its
+                # form fields out, so After shows that, not the style's output.
+                after = (None if output == "removed" else
+                         after_text(value, r["entity"], effective if output == "text" or effective is None
+                                    else "blackout", options, r["label_number"]))
                 del value
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
             "file_name": files[r["scan_file_id"]]["display_name"],
             "entity": r["entity"], "type_name": DATA_TYPES.get(r["entity"], ("", r["entity"]))[1],
-            "masked": masked, "after": after, "unavailable_reason": unavailable,
+            "masked": masked, "after": after, "unavailable_reason": unavailable, "output": output,
             "decision": r["decision"], "style": effective, "reason": r["reason"],
             "provenance": r["provenance"],
             "partly_redacted": r["occurrence_id"] in partly,
@@ -433,8 +458,7 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
 
 
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
-                  style: str, limits: PreviewLimits | None = None,
-                  pseudonym_key: bytes | None = None) -> dict[str, Any]:
+                  style: str, limits: PreviewLimits | None = None) -> dict[str, Any]:
     if style not in STYLES:
         raise ValueError("unknown_style")
     hashes, resolved = store.preview_state(scan_id, style)
@@ -448,8 +472,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     with ExitStack() as stack:
         sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
         out_rows = _rows(rows, sources, files, partly, style,
-                         style_options(scan["config"].get("style_options")),
-                         pseudonym_key or b"")
+                         style_options(scan["config"].get("style_options")), scan["config"])
 
     types: dict[str, dict[str, Any]] = {}
     for r in resolved:

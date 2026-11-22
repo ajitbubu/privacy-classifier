@@ -15,6 +15,7 @@ DOCS = {
     "gap": ROOT / "docs/plans/2026-11-11-requirements-gap-plan.md",
     "ui": ROOT / "docs/plans/2026-11-14-upload-ui-eng-review.md",
     "serve": ROOT / "docs/plans/2026-11-17-tls-ui-serving-plan.md",
+    "web": ROOT / "docs/plans/2026-11-21-web-design-completion-plan.md",  # web W1
 }
 SCANNED = ("src", "tests", "web/src", "web/e2e", "deploy")
 SUFFIXES = {".py", ".ts", ".tsx"}
@@ -22,7 +23,7 @@ THIS_FILE = Path(__file__).resolve()
 
 _ID = r"(?:eng D\d{1,2}|design \d[A-D]|outside #\d{1,2}|[A-Z]{1,2}\d{1,2}[a-d]?|\d[A-D])"
 _SEP = r"(?:, | and | ?/ ?| ?\+ ?|-|–)"
-GROUP = re.compile(rf"\b(PRD|gap|ui|serve) ({_ID}(?:{_SEP}{_ID})*)\b")
+GROUP = re.compile(rf"\b(PRD|gap|ui|serve|web) ({_ID}(?:{_SEP}{_ID})*)\b")
 _TOKEN = re.compile(rf"({_ID})|([-–])")
 # Citation shapes from before the prefixes; none may remain once groups are removed.
 LEGACY = re.compile(
@@ -187,5 +188,7 @@ def test_the_check_rejects_unknown_and_unprefixed_citations():
     assert _resolves("gap", "eng D7") and _resolves("ui", "design 3B") and _resolves("PRD", "S4")
     assert LEGACY.search("# (eng D7) re-read") and LEGACY.search('"""T5 (writers)')
     assert LEGACY.search("design 3B") and LEGACY.search("plan T10")
+    # web W1: the design completion plan's decisions and tasks resolve; unknown ones do not.
+    assert _resolves("web", "K1") and _resolves("web", "W30") and not _resolves("web", "W99")
     assert not LEGACY.search('sheet["D4"] = "x"') and not LEGACY.search("an S3 bucket")
     assert not LEGACY.search(GROUP.sub(" ", "# ui eng D4, D13 and design 1A / gap RG1"))

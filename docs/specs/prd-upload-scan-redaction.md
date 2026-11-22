@@ -10,7 +10,7 @@ requirement marked Not built.
 in Notes that a recorded decision made; **Partial** = some of it, Notes says what is missing;
 **Not built** = nothing yet. `ui …` refers to docs/plans/2026-11-14-upload-ui-eng-review.md.
 
-Totals: 28 Built, 27 Partial, 10 Not built.
+Totals: 33 Built, 24 Partial, 8 Not built.
 
 ## Summary
 
@@ -74,12 +74,12 @@ The user decides what the scan looks for before it starts, on one screen, withou
 |----|----|----|----|----|
 | P1 | Overall progress bar with percent, based on bytes processed, not file count, so one large file does not stall the bar | Must | Partial | Percent is finished files of all files (ui design 3A); no byte count |
 | P2 | Counters that update live: files done of total, findings so far, files failed | Must | Built | |
-| P3 | Time shown: started at, elapsed, estimated time remaining. Paused time is not counted as elapsed | Must | Partial | Paused time is counted in elapsed; no paused-time field |
-| P4 | The estimate appears after the first 5% or 30 seconds, whichever is later; before that the screen says "Estimating" rather than showing a guess | Must | Not built | The estimate shows after the first finished file; "—" before that |
+| P3 | Time shown: started at, elapsed, estimated time remaining. Paused time is not counted as elapsed | Must | Built | Since 2026-11-21 (web W5): elapsed is the active time (migration 0019 `scans.active_ms`, a worker's segment added when it lets the scan go); "Clock stopped while paused" |
+| P4 | The estimate appears after the first 5% or 30 seconds, whichever is later; before that the screen says "Estimating" rather than showing a guess | Must | Built | Since 2026-11-21 (web W5): "Estimating…" until 5% of the files and 30 s of active time; "After you resume" while paused |
 | P5 | Current stage per file: queued, extracting text, reading image (OCR), detecting, done, failed | Must | Partial | No separate OCR stage |
 | P6 | The file being processed now is named, with its own progress for large files | Should | Partial | Named, with its stage; no per-file progress |
 | P7 | Updates reach the screen within 2 seconds without a page refresh | Should | Partial | Polling: 2 s on the scan page, 3 s on Scans |
-| P8 | When the scan ends, the record keeps: start time, end time, total duration, active duration (without pauses), files per minute | Must | Partial | Only start and end are stored; files per minute is computed in the UI |
+| P8 | When the scan ends, the record keeps: start time, end time, total duration, active duration (without pauses), files per minute | Must | Built | Start, end and active time are stored (web W5); total duration and files per minute are computed from them and the finished-file count |
 | P9 | A failed file shows the reason and a retry button; a failed file never fails the whole scan | Must | Partial | Reason shown and the scan carries on; no per-file retry |
 | P10 | Optional email or in-app notice when a scan finishes or fails | Could | Not built | |
 
@@ -103,13 +103,13 @@ A scan is always in exactly one of eight states, and the buttons shown depend on
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
 | S1 | **Start** runs the scan with the confirmed configuration | Must | Built | |
-| S2 | **Pause** finishes the file currently in hand, then stops taking new files. The state shows "Pausing" until that is done | Must | Partial | Changed by ui eng D16: the file in hand is cut off at once and restarts on resume. Not recorded as a change to this PRD |
-| S3 | **Resume** continues from the next unprocessed file. No file is scanned twice and no finding is duplicated | Must | Built | The interrupted file restarts from its start (ui eng D16); no duplicates |
-| S4 | **Stop** ends the scan after a confirmation message. Findings so far are kept and labelled as partial results. A stopped scan cannot be resumed, only re-scanned | Must | Built | |
+| S2 | **Pause** finishes the file currently in hand, then stops taking new files. The state shows "Pausing" until that is done | Must | Built | As written, since 2026-11-21 (web K2, W3): ui eng D16's cut-off is superseded. The worker keeps its lease by heartbeat while it finishes a large file |
+| S3 | **Resume** continues from the next unprocessed file. No file is scanned twice and no finding is duplicated | Must | Built | No file is interrupted by a pause (web K2). A file in hand when its worker dies restarts from its start; no duplicates |
+| S4 | **Stop** ends the scan after a confirmation message. Findings so far are kept and labelled as partial results. A stopped scan cannot be resumed, only re-scanned | Must | Built | The file in hand is finished first and its results kept; the state shows Stopping meanwhile (web K3, W3) |
 | S5 | A paused scan survives a browser close, a logout and a server restart | Must | Built | |
 | S6 | A scan paused for longer than a set period is stopped automatically, with a notice. Proposed: 7 days | Should | Not built | |
-| S7 | Every start, pause, resume and stop is recorded with user and time in the audit log and shown on the scan's timeline | Must | Not built | Control actions keep no actor or time; needs a migration |
-| S8 | Only the scan's owner, an analyst or an admin can control it; a reviewer can only view | Must | Partial | Roles are viewer < reviewer < admin: a reviewer CAN control and a viewer only views, the reverse of this wording. No owner rule |
+| S7 | Every start, pause, resume and stop is recorded with user and time in the audit log and shown on the scan's timeline | Must | Built | Since 2026-11-21 (web W4): migration 0018 `scan_events`, written by start, pause, resume, stop, cancel and rescan with the signed-in actor and by the worker's outcome (paused, stopped, completed, failed); the scan's view returns them and Scan in Progress lists them |
+| S8 | Only the scan's owner, an analyst or an admin can control it; a reviewer can only view | Must | Partial | Roles are viewer < reviewer < admin: a reviewer CAN control and a viewer only views, the reverse of this wording. No owner rule. Decided 2026-11-21 (web K18): "analyst" is the reviewer role; a reviewer controls only scans they started, an admin any (web W11) |
 | S9 | Results of a partial scan state clearly how much was covered, for example "312 of 1,000 files scanned" | Must | Built | Said for stopped scans, not for failed ones |
 
 ## Running scans view
@@ -118,13 +118,13 @@ One screen answers "what is scanning right now?" for the whole workspace.
 
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
-| V1 | A list of all scans with tabs: Active (queued, running, pausing, paused), Completed, Stopped and Failed | Must | Built | Active also holds Draft |
+| V1 | A list of all scans with tabs: Active (queued, running, pausing, paused), Completed, Stopped and Failed | Must | Built | Active also holds Draft, and Stopping (web K3) |
 | V2 | Each row shows: name, source or upload, state, progress bar with percent, findings so far, elapsed, estimated time left, started by | Must | Built | |
 | V3 | Pause, resume and stop are available on each row without opening the scan | Must | Built | |
 | V4 | A count of active scans is shown in the main menu and on the Overview screen | Should | Partial | In the menu only; no Overview screen yet |
 | V5 | Filter by state, source, user and date; sort by start time or time left | Should | Partial | State (tabs), user and date; no source filter, no sort |
 | V6 | Select several scans and pause or stop them together | Could | Not built | |
-| V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Partial | The timeline has no control actions (see S7); finished scans open Results |
+| V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Partial | The timeline lists every control action with who and when (web W4); finished scans open Results (web W10) |
 
 ## Results
 
@@ -136,7 +136,7 @@ The results page leads with three numbers: how many sensitive values were detect
 | R2 | Each count is given two ways: occurrences (every place a value appears) and unique values (the same phone number 40 times counts once) | Must | Not built | Occurrences only |
 | R3 | Breakdown by category (PI, PHI, PFI and others) and by data type, with detected and redacted side by side | Must | Built | Categories are rolled up in the UI |
 | R4 | Breakdown by file: file name, type, detected, redacted, status | Must | Partial | No file type column; adds coverage and awaiting |
-| R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Partial | Counts per file, type and style; no masked preview, location or time per value (results show no values, even masked) |
+| R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Partial | Counts per file, type and style; no masked preview, location or time per value (results show no values, even masked). Decided 2026-11-21: the masked preview is the value's shape, every character masked (web K1, K8; tasks web W2, W13) |
 | R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer, kept because the finding needs review (gap T33: such a finding starts as Keep) and file reason codes; no "report only" or "dismissed" |
 | R7 | Verification result per file: the redacted file was re-scanned and nothing remained, or what remained | Must | Partial | Verified, or a reason code such as residual_detection; never what remained |
 | R8 | Download: redacted files (single or as a ZIP) and a summary report in PDF and CSV | Must | Partial | No PDF report |
@@ -158,7 +158,7 @@ The user chooses how a redacted value looks. There is one default style for the 
 |----|----|----|----|----|
 | X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | Also generalize, pseudonymize and hash (gap T26a, T26b), the last two only with the server's pseudonym key; and tokenize, only with the vault (gap T26c) |
 | X2 | Per data type override, for example names as labels and card numbers as partial mask | Must | Built | Sent as per-type decisions with a style |
-| X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is always 5 |
+| X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is always 5; it becomes 8 as drawn in the current design (web K17, W9) |
 | X4 | Label text comes from the data type name and is editable: \[FIRST NAME\], \[LAST NAME\], \[AADHAAR\], \[MRN\] | Must | Built | |
 | X5 | Label options: bracket style (\[ \], \< \>, {{ }}), upper or title case | Should | Built | |
 | X6 | Numbered labels: the same value gets the same number everywhere in the scan (\[PERSON 1\], \[PERSON 2\]), so a reader can still follow who is who | Should | Built | Numbered per data type; off by default |

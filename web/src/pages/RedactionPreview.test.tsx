@@ -23,10 +23,10 @@ function preview(extra: Partial<Preview> = {}): Preview {
     removals: [{ file_id: "f1", name: "notes.txt", items: [] }],
     rows: [
       { occurrence_id: "o1", file_id: "f1", file_name: "notes.txt", entity: "EMAIL", type_name: "Email address",
-        masked: "a***.m*****@e******.c**", after: "[EMAIL ADDRESS]", unavailable_reason: null,
+        masked: "XXXX.XXXXXX@XXXXXXX.XXX", after: "[EMAIL ADDRESS]", unavailable_reason: null,
         decision: "redact", style: "label", reason: null, provenance: "default", partly_redacted: false },
       { occurrence_id: "o2", file_id: "f1", file_name: "notes.txt", entity: "PHONE", type_name: "Phone number",
-        masked: "+** ***** *3210", after: "[PHONE NUMBER]", unavailable_reason: null,
+        masked: "+XX XXXXX XXXXX", after: "[PHONE NUMBER]", unavailable_reason: null,
         decision: "keep", style: null, reason: "Helpline", provenance: "occurrence", partly_redacted: true },
     ], ...extra };
 }
@@ -49,6 +49,20 @@ const bodyOf = (fetchMock: ReturnType<typeof mockFetch>, method: string, path: s
   JSON.parse(fetchMock.mock.calls.find(([u, i]) => String(u).endsWith(path) && i?.method === method)![1]!.body as string);
 
 describe("Redaction Preview", () => {
+  // web W36: a PDF copy is page images: a black box on its pages, its form fields left out
+  it("says how a PDF copy writes each value", async () => {
+    const pdf = (o: string, output: "boxes" | "removed", after: string | null) => ({
+      occurrence_id: o, file_id: "f2", file_name: "form.pdf", entity: "PERSON", type_name: "Person",
+      masked: "XXXX XXXXX", after, unavailable_reason: null, decision: "redact" as const, style: "label" as const,
+      reason: null, provenance: "default", partly_redacted: false, output });
+    renderScreen({ "GET /v1/upload-scans/s1/preview": preview({
+      rows: [pdf("p1", "boxes", "██████████"), pdf("p2", "removed", null)] }) });
+    const table = await screen.findByRole("table", { name: "Findings" });
+    expect(within(table).getByText("A black box: PDF pages become images")).toBeTruthy();
+    expect(within(table).getByText("Left out of the copy (form field)")).toBeTruthy();
+    expect(within(table).queryByText("[PERSON]")).toBeNull();
+  });
+
   // gap T26b
   it("offers Hash and Pseudonymize as styles only when the server has their key", async () => {
     renderScreen({ "GET /v1/limits": { styles: ["blackout", "asterisks", "label", "partial", "generalize"] } });
@@ -64,7 +78,7 @@ describe("Redaction Preview", () => {
   it("shows masked before and exact after, and marks a partly redacted keep", async () => {
     renderScreen({});
     const table = await screen.findByRole("table", { name: "Findings" });
-    expect(within(table).getByText("a***.m*****@e******.c**")).toBeTruthy();
+    expect(within(table).getByText("XXXX.XXXXXX@XXXXXXX.XXX")).toBeTruthy();
     expect(within(table).getByText("[EMAIL ADDRESS]")).toBeTruthy();
     expect(within(table).getByText("Kept: Helpline")).toBeTruthy();
     expect(within(table).getByText("Partly redacted: overlaps a redacted finding")).toBeTruthy();
@@ -187,7 +201,7 @@ describe("Will Also Be Removed", () => {
         <MemoryRouter><AnnouncerProvider><PreviewScreen scan={SCAN} /></AnnouncerProvider></MemoryRouter>
       </AsRole>);
     const findings = await screen.findByRole("table", { name: "Findings" });
-    expect(within(findings).getByText("a***.m*****@e******.c**")).toBeTruthy();  // still readable
+    expect(within(findings).getByText("XXXX.XXXXXX@XXXXXXX.XXX")).toBeTruthy();  // still readable
     expect(within(findings).queryByRole("button", { name: /Keep this/ })).toBeNull();
     expect(within(findings).queryByRole("button", { name: /Undo the decision/ })).toBeNull();
     const decisions = screen.getByRole("table", { name: "Decisions" });

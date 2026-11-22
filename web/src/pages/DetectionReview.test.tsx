@@ -1,0 +1,179 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../ds";
+import type { FileDocument } from "../api/types";
+import { AsRole } from "../test/asRole";
+import { mockFetch } from "../test/mockApi";
+import { DetectionReview } from "./DetectionReview";
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const SCAN = { id: "s1", name: "Form review", state: "completed", files_state: "present", files_total: 2,
+  config: { pack: "GDPR" }, files: [
+    { id: "f1", name: "notes.txt", findings_count: 0 },
+    { id: "f2", name: "form.pdf", findings_count: 2 }] };
+const SPANS = [
+  { occurrence_id: "o1", start: 11, end: 21, entity: "PERSON", type_name: "Person", category: "pi",
+    detectors: ["gliner2/2.1.0"], validation: "label_nearby", score: 0.94, decision: "redact", needs_review: false },
+  { occurrence_id: "o2", start: 32, end: 42, entity: "PAYMENT_CARD", type_name: "Payment card number",
+    category: "pfi", detectors: ["gliner2/2.1.0"], validation: "review_band", score: 0.58, decision: "keep",
+    needs_review: true },
+];
+const TEXT = "Full name: Asha Verma\nServices: Debit card";
+const SHAPED = "XXXX XXXX: XXXX XXXXX\nXXXXXXXX: XXXXX XXXX";
+const doc = (original: boolean): FileDocument => ({ file_id: "f2", name: "form.pdf", original,
+  sections: [{ locus: "pdf/page/1/form", text: original ? TEXT : SHAPED, spans: SPANS as FileDocument["sections"][0]["spans"] }],
+  unplaced: [], unavailable_reason: null });
+
+function renderPage(role: "viewer" | "reviewer" = "reviewer") {
+  return render(<AsRole role={role}><MemoryRouter initialEntries={["/scans/s1/detections"]}><Routes>
+    <Route path="/scans/:id/detections" element={<DetectionReview />} />
+  </Routes></MemoryRouter></AsRole>);
+}
+
+const routes = () => mockFetch({
+  "GET /v1/upload-scans/s1": SCAN,
+  "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
+});
+
+// web W33 (K20)
+describe("Detection Review", () => {
+  it("opens the first file with detections, as shapes with labels, the original hidden", async () => {
+    const fetchMock = routes();
+    renderPage();
+    const labels = (await screen.findByRole("heading", { name: "Detections" })).closest("section")!;
+    expect(labels.textContent).toContain("XXXX XXXX: [PERSON] 94%");
+    expect(labels.textContent).toContain("[PAYMENT CARD NUMBER] 58%");
+    expect(screen.getByText("The original is hidden")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("Asha");
+    expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/document")))
+      .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
+    const table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(within(table).getByText("NEEDS REVIEW")).toBeTruthy();
+    expect(within(table).getByText("Label nearby")).toBeTruthy();
+  });
+
+  // web K6: the original, for a reviewer who asks; fetched once, not polled
+  it("shows the original next to the labels when a reviewer asks", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({
+      "GET /v1/upload-scans/s1": SCAN,
+      "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
+    });
+    renderPage();
+    await screen.findByText("The original is hidden");
+    fetchMock.mockImplementation(async (url: string) => new Response(JSON.stringify(
+      String(url).includes("/document") ? doc(String(url).includes("original=true")) : SCAN), { status: 200 }));
+    await user.click(screen.getByRole("button", { name: /Show Original/ }));
+    const original = (await screen.findByRole("heading", { name: "Original" })).closest("section")!;
+    await waitFor(() => expect(original.textContent).toContain("Full name: Asha Verma"));
+    expect(original.textContent).toContain("recorded on the scan's activity");
+    const labels = screen.getByRole("heading", { name: "Detections" }).closest("section")!;
+    expect(labels.textContent).toContain("Full name: [PERSON] 94%");
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("original=true"))).toHaveLength(1);
+  });
+
+  it("highlights a detection on both sides and in the table when one is selected", async () => {
+    const user = userEvent.setup();
+    routes();
+    renderPage();
+    const pick = await screen.findByRole("button", { name: "Person, 94% confidence" });
+    await user.click(pick);
+    expect(pick.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: "Person" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("lights up the outer detection when one inside it is selected", async () => {
+    const user = userEvent.setup();
+    const first = { ...SPANS[0], occurrence_id: "o3", start: 11, end: 15, entity: "FIRST_NAME", type_name: "First name" };
+    mockFetch({ "GET /v1/upload-scans/s1": SCAN, "GET /v1/upload-scans/s1/files/f2/document": () => ({
+      ...doc(false), sections: [{ locus: "pdf/page/1/form", text: SHAPED, spans: [SPANS[0], first, SPANS[1]] }] }) });
+    renderPage();
+    const table = await screen.findByRole("table");
+    await user.click(within(table).getByRole("button", { name: "First name" }));
+    expect(screen.getByRole("button", { name: "Person, 94% confidence" }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // Review of PR #9: after Hide Original, the original text is gone at once, never left on
+  // screen while (or because) the shapes are slow to come
+  it("hides the original at once, even while the shapes are still coming", async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    const fetchMock = vi.fn(async (url: string) => {
+      if (!String(url).includes("/document")) return new Response(JSON.stringify(SCAN), { status: 200 });
+      if (String(url).includes("original=true")) return new Response(JSON.stringify(doc(true)), { status: 200 });
+      await new Promise<void>((resolve) => { release = resolve; });  // shapes: slow
+      return new Response(JSON.stringify(doc(false)), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await screen.findByText("Reading the file…");
+    release();
+    await user.click(await screen.findByRole("button", { name: /Show Original/ }));
+    await waitFor(() => expect(document.body.textContent).toContain("Asha Verma"));
+    await user.click(screen.getByRole("button", { name: /Hide Original/ }));
+    expect(document.body.textContent).not.toContain("Asha Verma");  // before the shapes arrive
+    release();
+  });
+
+  // Review of PR #9: a file id from a link is used only if it is one of this scan's files
+  it("never requests a file that isn't one of the scan's", async () => {
+    const fetchMock = routes();
+    render(<AsRole role="reviewer"><MemoryRouter
+        initialEntries={["/scans/s1/detections?file=f2%2Fdocument%3Foriginal%3Dtrue%23"]}><Routes>
+      <Route path="/scans/:id/detections" element={<DetectionReview />} />
+    </Routes></MemoryRouter></AsRole>);
+    await screen.findByRole("heading", { name: "Detections" });
+    expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/files/")))
+      .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
+  });
+
+  it("names every category in the legend, health as health", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1": SCAN, "GET /v1/upload-scans/s1/files/f2/document": () => ({
+      ...doc(false), sections: [{ locus: "pdf/page/1/form", text: SHAPED,
+        spans: [{ ...SPANS[0], category: "phi", type_name: "Medical record number" }] }] }) });
+    renderPage();
+    const legend = await screen.findByRole("list", { name: "Legend" });
+    await waitFor(() => expect(legend.textContent).toContain("Health information"));
+    expect(legend.textContent).not.toContain("Personal information");
+  });
+
+  // Review of PR #9: a refused original goes back to the shapes and says why; the toggle and
+  // the labelled pane never disappear
+  it("goes back to the shapes when the original can't be shown", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": SCAN });
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!String(url).includes("/document")) return new Response(JSON.stringify(SCAN), { status: 200 });
+      if (String(url).includes("original=true")) {
+        return new Response(JSON.stringify({ detail: "role_required" }), { status: 403 });
+      }
+      return new Response(JSON.stringify(doc(false)), { status: 200 });
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /Show Original/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("The original couldn't be shown");
+    expect(await screen.findByRole("button", { name: /Show Original/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Detections" })).toBeTruthy();
+  });
+
+  // web K6, K18: viewers never see the original
+  it("offers no Show Original to a viewer", async () => {
+    routes();
+    renderPage("viewer");
+    await screen.findByText("The original is hidden");
+    expect(screen.queryByRole("button", { name: /Show Original/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Start Redaction Job" })).toBeNull();
+  });
+
+  it("says why a file can't be shown", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1": SCAN, "GET /v1/upload-scans/s1/files/f2/document":
+      { ...doc(false), sections: [], unavailable_reason: "format_not_viewable" } });
+    renderPage();
+    expect((await screen.findByRole("status")).textContent).toContain("can't be shown as text yet");
+  });
+});

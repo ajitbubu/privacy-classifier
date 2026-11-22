@@ -62,6 +62,7 @@ from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import ApprovalStale, Store, StoreError, UploadedFile
+from ..transform.document import file_document
 from ..transform.preview import PreviewLimits, build_preview
 from ..transform.redact import (
     KEYED_STYLES,
@@ -176,6 +177,7 @@ REVIEWER_WRITES = frozenset({
     ("DELETE", _UPLOAD + "/{scan_id}/decisions/types/{entity}"),
     ("PUT", _UPLOAD + "/{scan_id}/decisions/findings/{occurrence_id}"),
     ("POST", _UPLOAD + "/{scan_id}/approve"),
+    ("PUT", _UPLOAD + "/{scan_id}/redaction-style"),  # web W32
     ("PUT", "/v1/findings/{finding_id}/suppression"),
     ("DELETE", "/v1/findings/{finding_id}/suppression"),
 })
@@ -457,7 +459,8 @@ def _scan(up: Uploads, scan_id: str) -> dict[str, Any]:
 
 
 _SCAN_FIELDS = ("id", "name", "state", "control", "created_by", "created_ms", "started_ms",
-                "finished_ms", "expires_ms", "files_total", "files_state", "error_code", "config")
+                "finished_ms", "expires_ms", "files_total", "files_state", "error_code", "config",
+                "active_ms", "segment_started_ms")  # PRD P3, P8: active time (web W5)
 _FILE_FIELDS = ("id", "ordinal", "extension", "size_bytes", "stage", "coverage",
                 "coverage_reasons", "error_code", "findings_count", "started_ms", "finished_ms")
 
@@ -512,6 +515,16 @@ class ScanConfig(BaseModel):
     mode: Literal["strict", "balanced"] = "balanced"
     style: str = "label"
     style_options: StyleOptionsBody = Field(default_factory=StyleOptionsBody)
+    # Review of PR #9: data type -> the style it is written with when redacted (a saved
+    # policy's per-type styles). How it is written, never whether (store.effective_style).
+    type_styles: dict[str, str] = Field(default_factory=dict)
+
+
+def _check_type_styles(type_styles: dict[str, str], up: "Uploads | None" = None) -> None:
+    for entity, style in type_styles.items():
+        if not is_data_type(entity):
+            raise HTTPException(422, "unknown_data_type")
+        _check_style(style, up)
 
 
 class Control(BaseModel):
@@ -563,13 +576,13 @@ def get_health(request: Request) -> Any:
 def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depends(authenticate),
                              up: Uploads = Depends(uploads)) -> Any:
     """"Delete Scan Files Now" (ui eng D23): only when idle; 409 scan_busy while the
-    scan is running or pausing or a redaction is queued or running. A reviewer
+    scan is running, pausing or stopping, or a redaction is queued or running. A reviewer
     may discard a draft (cancelling an upload); after that it needs an admin."""
     scan = up.store.get_scan(scan_id)
     if scan is not None and scan["state"] != "draft" and actor_role(request, actor) == "reviewer":
         raise HTTPException(403, "role_required")
     try:
-        delete_scan_files(up.store, up.storage, scan_id, "user_request")
+        delete_scan_files(up.store, up.storage, scan_id, "user_request", actor)
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
@@ -577,7 +590,9 @@ def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depend
 
 @app.get("/v1/upload-scans/{scan_id}", dependencies=[Depends(authenticate)], response_model=None)
 def get_upload_scan(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
-    return _scan_view(_scan(up, scan_id), up.store.list_scan_files(scan_id))
+    view = _scan_view(_scan(up, scan_id), up.store.list_scan_files(scan_id))
+    view["events"] = up.store.scan_events(scan_id)  # PRD S7, V7: the timeline, with who and when
+    return view
 
 
 @app.put("/v1/upload-scans/{scan_id}/files", status_code=201,
@@ -691,14 +706,17 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
     _check_style(body.style)  # gap T43: fpe is refused by name
     if body.style not in STYLES:
         raise HTTPException(422, "unknown_style")
+    _check_type_styles(body.type_styles)
 
 
 # PRD S1
-@app.post("/v1/upload-scans/{scan_id}/start", dependencies=[Depends(authenticate)], response_model=None)
-def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uploads)) -> Any:
+@app.post("/v1/upload-scans/{scan_id}/start", response_model=None)
+def start_upload_scan(scan_id: str, body: ScanConfig, actor: str = Depends(authenticate),
+                      up: Uploads = Depends(uploads)) -> Any:
     custom = {row["entity"]: row for row in up.store.list_custom_types()}
     _check_scan_config(body, set(custom))
     _check_style(body.style, up)
+    _check_type_styles(body.type_styles, up)
     config = body.model_dump()
     # The definitions of the custom types this scan uses are copied into its
     # configuration: deleting or re-adding one later cannot change what this
@@ -708,16 +726,17 @@ def start_upload_scan(scan_id: str, body: ScanConfig, up: Uploads = Depends(uplo
         config["custom_types"] = chosen
     config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     try:
-        up.store.queue_scan(scan_id, config, config_hash)
+        up.store.queue_scan(scan_id, config, config_hash, actor)  # PRD S7
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
 
 
-@app.post("/v1/upload-scans/{scan_id}/control", dependencies=[Depends(authenticate)], response_model=None)
-def control_upload_scan(scan_id: str, body: Control, up: Uploads = Depends(uploads)) -> Any:
+@app.post("/v1/upload-scans/{scan_id}/control", response_model=None)
+def control_upload_scan(scan_id: str, body: Control, actor: str = Depends(authenticate),
+                        up: Uploads = Depends(uploads)) -> Any:
     try:
-        up.store.request_control(scan_id, body.action)
+        up.store.request_control(scan_id, body.action, actor)  # PRD S7
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id))
@@ -750,8 +769,9 @@ class Rescan(BaseModel):
 
 
 # PRD C10: re-scan without uploading again
-@app.post("/v1/upload-scans/{scan_id}/rescan", dependencies=[Depends(authenticate)], response_model=None)
-def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads)) -> Any:
+@app.post("/v1/upload-scans/{scan_id}/rescan", response_model=None)
+def rescan_upload_scan(scan_id: str, body: Rescan, actor: str = Depends(authenticate),
+                       up: Uploads = Depends(uploads)) -> Any:
     """Scan the same files again, e.g. "Scan Again with Strict Off" (ui design 2A).
     Decisions carry over to findings at the same position. With only, the
     files already scanned keep their results, so the settings cannot change."""
@@ -762,7 +782,7 @@ def rescan_upload_scan(scan_id: str, body: Rescan, up: Uploads = Depends(uploads
     config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
     try:
         up.store.requeue_scan(scan_id, config, config_hash,
-                              only_not_scanned=body.only is not None)
+                              only_not_scanned=body.only is not None, actor=actor)  # PRD S7
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id))
@@ -841,8 +861,33 @@ def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
     chosen = _style(scan, style)
     _check_style(chosen, up)
     return build_preview(up.store, up.storage, scan_id, page, chosen,
-                         PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
-                         up.redactions.pseudonym_key)
+                         PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+
+
+# web W33 (K6, K20): a file's text with its detections. Shapes by default; the original
+# only for a named reviewer or admin who asks, recorded on the scan's timeline (who and
+# when, never the text).
+@app.get("/v1/upload-scans/{scan_id}/files/{scan_file_id}/document", response_model=None)
+def get_file_document(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
+                      style: str | None = None, actor: str = Depends(authenticate),
+                      up: Uploads = Depends(uploads)) -> Any:
+    scan = _scan(up, scan_id)
+    chosen = _style(scan, style)  # web W34: the redaction job's style, as Preview takes it
+    file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
+    if file is None:
+        raise HTTPException(404, "file_not_found")
+    if original:
+        named_actor(actor)
+        role = actor_role(request, actor)
+        if role is not None and ROLES.index(role) < ROLES.index("reviewer"):
+            raise HTTPException(403, "role_required")
+    settings = request.app.state.settings
+    document = file_document(up.store, up.storage, scan, file, original,
+                             PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
+                             chosen)
+    if original and document["sections"]:  # only when some original text was shown
+        up.store.record_event(scan_id, "original_viewed", actor)
+    return document
 
 
 class TypeDecision(BaseModel):
@@ -907,6 +952,27 @@ def put_finding_decision(scan_id: str, occurrence_id: str, body: FindingDecision
         raise HTTPException(422 if exc.code == "keep_reason_required" else 409,
                             exc.code) from None
     return {"occurrence_id": occurrence_id, "decision": body.decision}
+
+
+class RedactionStyleBody(BaseModel):
+    style: str
+    style_options: StyleOptionsBody = Field(default_factory=StyleOptionsBody)
+    type_styles: dict[str, str] = Field(default_factory=dict)  # review of PR #9
+
+
+# web W32 (K19): detection and redaction are separate; the redaction job sets the style
+@app.put("/v1/upload-scans/{scan_id}/redaction-style", response_model=None)
+def put_redaction_style(scan_id: str, body: RedactionStyleBody, actor: str = Depends(named_actor),
+                        up: Uploads = Depends(uploads)) -> Any:
+    _scan(up, scan_id)
+    _check_style(body.style, up)
+    _check_type_styles(body.type_styles, up)
+    try:
+        up.store.set_redaction_style(scan_id, body.style, body.style_options.model_dump(),
+                                     body.type_styles, actor)
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+    return _scan_view(up.store.get_scan(scan_id))
 
 
 class Approval(BaseModel):
@@ -1164,6 +1230,9 @@ class PolicyBody(ScanConfig):
     name: str = Field(min_length=1, max_length=100)
     data_types: list[str] = Field(min_length=1)  # always the full selection
     overrides: dict[str, str] = Field(default_factory=dict)  # data type -> style
+    # A policy's per-type styles are its `overrides`; a scan started from it sends them
+    # as type_styles. Not stored twice.
+    type_styles: dict[str, str] = Field(default_factory=dict, exclude=True)
 
 
 def _policy_view(row: dict[str, Any]) -> dict[str, Any]:

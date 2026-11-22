@@ -18,6 +18,8 @@ import { api, ApiError } from "../api/client";
 import type { Preview, PreviewRow, Scan, Style } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
+import { Steps } from "../components/Steps";
+import { RedactionSideBySide } from "./RedactionSideBySide";
 import { errorCopy } from "../copy/errors";
 import { Button, Checkbox, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
@@ -54,6 +56,8 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const limits = usePoll(api.limits, null);
   const styles = availableStyles(limits.data);
   const readOnly = !useCan()("reviewer");
+  // web W34: the side-by-side view reloads after every decision change
+  const [version, setVersion] = useState(0);
   const [checked, setChecked] = useState(false);
   const [saving, setSaving] = useState(false);
   const [stale, setStale] = useState<string[] | null>(null);
@@ -64,6 +68,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
     try {
       await work();
       setChecked(false);  // what was checked has changed
+      setVersion((v) => v + 1);
       await preview.refresh();
     } catch (caught) {
       const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
@@ -96,7 +101,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
         <div className="page-header-text">
           <nav aria-label="Breadcrumb" className="breadcrumb">
             <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
-            <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Preview
+            <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Redaction Job
           </nav>
           <h1 className="page-title">Redaction Preview</h1>
           <p className="page-lede">Check exactly how your files will look before we write the redacted copies.
@@ -107,6 +112,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
         </Button>
       </header>
 
+      <Steps current={2} scanId={scan.id} flow="redaction" />
       <RoleBanner need="reviewer" what="Changing a decision or approving a redaction" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {preview.error && !data && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}</p>}
@@ -123,6 +129,9 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
 
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
+          <RedactionSideBySide scan={scan} style={style} version={version} readOnly={readOnly}
+                               canSeeOriginal={!readOnly}
+                               onSet={(occurrence, body) => void act(() => api.setFindingDecision(scan.id, occurrence, body))} />
           <DecisionsTable data={data} styles={styles} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
                           onClear={(entity) => act(() => api.clearTypeDecision(scan.id, entity))} />
           <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly}
@@ -282,7 +291,12 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
               <TableCell>{r.type_name}</TableCell>
               <TableCell className="ex">{r.masked ?? <span className="muted">{UNAVAILABLE[r.unavailable_reason ?? ""] ?? "—"}</span>}</TableCell>
               <TableCell className="ex">
-                {r.decision === "keep" ? <span className="muted">Kept as is</span> : (r.after ?? <span className="muted">—</span>)}
+                {r.output === "removed" ? <span className="muted">Left out of the copy (form field)</span>
+                  : r.decision === "keep" ? <span className="muted">Kept as is</span>
+                  : (r.after ?? <span className="muted">—</span>)}
+                {r.output === "boxes" && r.decision === "redact" && r.after && (
+                  <span className="muted" style={{ display: "block", fontSize: 12 }}>A black box: PDF pages become images</span>
+                )}
                 {r.partly_redacted && (
                   <span className="partly">Partly redacted: overlaps a redacted finding</span>
                 )}

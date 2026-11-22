@@ -415,6 +415,8 @@ ROUTES_NEEDING_A_KEY = [
     ("PUT", "/v1/upload-scans/s/decisions/types/EMAIL"),
     ("DELETE", "/v1/upload-scans/s/decisions/types/EMAIL"),
     ("PUT", "/v1/upload-scans/s/decisions/findings/o"), ("POST", "/v1/upload-scans/s/approve"),
+    ("PUT", "/v1/upload-scans/s/redaction-style"),  # web W32
+    ("GET", "/v1/upload-scans/s/files/f/document"),  # web W33
     ("GET", "/v1/catalog"), ("GET", "/v1/limits"), ("POST", "/v1/scans"),
     ("PUT", "/v1/findings/x/suppression"), ("DELETE", "/v1/findings/x/suppression"),
     ("GET", "/v1/sources/share/suppressions"), ("POST", "/v1/lookup"),

@@ -24,6 +24,8 @@ export const SCAN_STATES = {
   waiting_for_worker: { variant: "secondary", icon: Clock, label: "Waiting for a worker" },
   running: { variant: "info", icon: CirclePlay, label: "Running" },
   pausing: { variant: "warning", icon: Hourglass, label: "Pausing" },
+  // web K3: Stop finishes the file in hand first.
+  stopping: { variant: "warning", icon: Hourglass, label: "Stopping" },
   paused: { variant: "warning", icon: CirclePause, label: "Paused" },
   // Neutral, like coverage: a finished scan says nothing about the data being
   // safe, least of all when it found nothing (CLAUDE.md, ui design 2A).

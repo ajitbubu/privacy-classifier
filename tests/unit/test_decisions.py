@@ -360,3 +360,20 @@ def test_kept_for_review_stays_in_the_copy_and_is_reported_as_such(env):  # noqa
     [file] = svc.outputs(scan_id)["files"]
     body = b"".join(svc.open_output(scan_id, file["scan_file_id"])[1]).decode()
     assert "98765 43210" in body and "alex.morgan@example.com" not in body
+
+
+# web W35: a number-type span without a digit is kept until a person decides, like a
+# review-band finding
+def test_a_span_without_digits_starts_as_keep(env):  # noqa: F811
+    import sqlalchemy as sa
+
+    from pii_app.resolution.resolve import NO_DIGITS
+    from pii_app.store.store import occurrences
+
+    store, storage = env
+    scan_id = _scanned(store, storage, [PHONE_AND_EMAIL])
+    phones = [r["occurrence_id"] for r in store.resolve_decisions(scan_id) if r["entity"] == "PHONE"]
+    with store.engine.begin() as conn:
+        conn.execute(sa.update(occurrences).where(occurrences.c.id.in_(phones)).values(validation=NO_DIGITS))
+    assert {(r["entity"], r["decision"], r["provenance"]) for r in store.resolve_decisions(scan_id)} == {
+        ("PHONE", "keep", "default:needs_review"), ("EMAIL", "redact", "default")}

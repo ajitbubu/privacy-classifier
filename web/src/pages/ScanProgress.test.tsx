@@ -72,17 +72,29 @@ describe("Scan in Progress", () => {
     expect(screen.getByText("Speed").nextSibling?.textContent).toBe("1.0");
   });
 
-  it("uses the approved pausing and paused copy", async () => {
+  // web K2 (PRD S2): Pausing finishes the file in hand, and says so.
+  it("says Pausing finishes the current file", async () => {
     renderPage(scan("pausing", [file(0, "done"), file(1, "extracting")]));
-    expect(await screen.findByText("Pausing: finishing the current batch (a few seconds)")).toBeTruthy();
+    const banner = await screen.findByText("Finishing the current file.");
+    expect(banner.parentElement!.textContent).toContain(
+      "The scan will pause as soon as file-1.txt is done. Nothing will be lost.");
     expect((screen.getByRole("button", { name: /Pausing/ }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("says which file Resume restarts", async () => {
+  // web K3 (PRD S4): Stopping is shown while the file in hand finishes; no Stop button meanwhile.
+  it("shows Stopping while the current file finishes", async () => {
+    renderPage(scan("stopping", [file(0, "done"), file(1, "detecting")]));
+    const banner = await screen.findByText("Finishing the current file.");
+    expect(banner.parentElement!.textContent).toContain("The scan will stop as soon as file-1.txt is done.");
+    expect((screen.getByRole("button", { name: /Stopping/ }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  // web K2: nothing was cut off, so Resume simply continues.
+  it("says Resume continues with the next file", async () => {
     const fetchMock = renderPage(scan("paused", [file(0, "done"), file(1, "queued")]),
                                  { "POST /v1/upload-scans/s1/control": scan("queued", []) });
-    const banner = await screen.findByText(/Resume will restart/);
-    expect(banner.textContent).toContain("file-1.txt from the beginning; its partial results are discarded");
+    expect((await screen.findByText(/Resume continues with the next file/)).textContent).not.toContain("restart");
     await userEvent.setup().click(screen.getByRole("button", { name: "Resume" }));
     const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/control"))!;
     expect(JSON.parse(call[1]!.body as string)).toEqual({ action: "resume" });
@@ -91,8 +103,26 @@ describe("Scan in Progress", () => {
   it("names the in-flight file in the Stop dialog", async () => {
     renderPage(scan("running", [file(0, "done"), file(1, "detecting")]));
     await userEvent.setup().click(await screen.findByRole("button", { name: "Stop" }));
-    expect(screen.getByRole("dialog").textContent).toContain(
-      "file-1.txt will be marked Not Scanned. 1 completed file keeps its results.");
+    expect(screen.getByRole("dialog").textContent).toContain(  // web K3
+      "We'll finish file-1.txt, then stop. Files not yet scanned won't be scanned; you can scan " +
+      "them later with the same settings. 1 completed file keeps its results.");
+  });
+
+  // PRD S7, V7: every control action on the timeline, with who asked and when.
+  it("lists who started, paused and resumed the scan", async () => {
+    renderPage(scan("running", [file(0, "done"), file(1, "extracting")], { events: [
+      { action: "started", actor: "priya", at_ms: t0 },
+      { action: "pause_requested", actor: "arjun", at_ms: t0 + 60_000 },
+      { action: "paused", actor: null, at_ms: t0 + 90_000 },
+      { action: "resumed", actor: "arjun", at_ms: t0 + 120_000 },
+    ] }));
+    const activity = (await screen.findByRole("heading", { name: "Activity" })).closest("section")!;
+    const items = [...activity.querySelectorAll("li")].map((li) => li.textContent ?? "");
+    const labels = ["Scan created", "Scan started", "Pause requested", "Paused", "Resumed"];
+    expect(items).toHaveLength(labels.length);
+    labels.forEach((label, i) => expect(items[i].startsWith(label)).toBe(true));
+    expect(items[2]).toContain("arjun · ");
+    expect(items[3]).not.toContain(" · ");  // the scan itself paused: no actor
   });
 
   // PRD S9, R10
@@ -142,11 +172,12 @@ describe("Scan in Progress", () => {
 });
 
 describe("Stop while paused", () => {
-  it("says the remaining files are marked Not Scanned", async () => {
+  it("says the remaining files won't be scanned", async () => {
     renderPage(scan("paused", [file(0, "done"), file(1, "queued"), file(2, "queued")]));
     await userEvent.setup().click(await screen.findByRole("button", { name: "Stop" }));
     expect(screen.getByRole("dialog").textContent).toContain(
-      "The 2 files not yet scanned will be marked Not Scanned. 1 completed file keeps its results.");
+      "The 2 files not yet scanned won't be scanned; you can scan them later with the same settings. " +
+      "1 completed file keeps its results.");
   });
 
   // PRD P9

@@ -5,8 +5,9 @@
  * a character that stays visible in the real output.
  *
  * gap T26b: Hash and Pseudonymize depend on the value and a key the browser never has,
- * so their examples are illustrative codes (EXAMPLE_HASH), not what the file will hold;
- * Preview shows the real output. Generalize shows a typical coarser value per type.
+ * so their examples are illustrative codes (EXAMPLE_HASH), not what the file will hold.
+ * Generalize shows a typical coarser value per type. web K1: examples are shapes (every
+ * character masked) and Preview shows these styles as their label, never output made from a value.
  */
 import type { DataType, Limits, Style, StyleOptions } from "./api/types";
 
@@ -62,7 +63,7 @@ export const STYLE_HOW: Record<Style, { short: string; how: string }> = {
   generalize: { short: "Keeps a coarser value: the year, an age range, an area.",
                 how: "Dates keep only the year, ages become a ten-year range, postal codes keep their " +
                      "first three characters and IP addresses their network. Other data types get " +
-                     "their label. Preview shows what each value becomes." },
+                     "their label. Preview shows the label; the redacted copy holds the coarser value." },
   pseudonymize: { short: "The label with a code that is the same for the same value everywhere.",
                   how: "Each value becomes its label with a 12-character code, for example " +
                        "[PERSON 7F3A9C21B04D]. The same value gets the same code in every file and scan, " +
@@ -92,9 +93,10 @@ const GENERALIZED_EXAMPLE: Record<string, string> = {
 };
 
 /** The backend's partial rule, applied to a masked example: "·" = kept. Characters
- *  are kept only when at least as many are masked as stay visible. */
+ *  are kept only when at least as many are masked as stay visible. web K1: an example is a
+ *  shape, so a kept position is always shown as "·", never as a character. */
 function partialShape(example: string, options: StyleOptions): string {
-  const isChar = (ch: string) => ch === "*" || /[\p{L}\p{N}]/u.test(ch);
+  const isChar = (ch: string) => ch === "*" || ch === "X" || /[\p{L}\p{N}]/u.test(ch);
   const total = [...example].filter(isChar).length;
   const keep = total >= 2 * options.partial_keep ? options.partial_keep : 0;
   let seen = 0;
@@ -102,7 +104,7 @@ function partialShape(example: string, options: StyleOptions): string {
     if (!isChar(ch)) return ch;
     seen += 1;
     const visible = options.partial_side === "start" ? seen <= keep : seen > total - keep;
-    return visible ? (ch === "*" ? "·" : ch) : "*";
+    return visible ? "·" : "*";
   }).join("");
 }
 

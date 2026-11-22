@@ -162,3 +162,16 @@ def test_a_normalization_change_makes_the_next_run_rescan():
         assert jobs.scan_config_hash(Pipeline(), settings) != before
     finally:
         jobs.NORMALIZATION_VERSION = original
+
+
+# web W31 (review of PR #9): what extraction reads is part of the scan configuration, so a
+# scheduled source rescans unchanged files when it changes (PDF form values were skipped)
+def test_the_extraction_version_is_part_of_the_scan_configuration(monkeypatch):
+    from pii_app.jobs import jobs as jobs_mod
+    from pii_app.pipeline import Pipeline
+    from pii_app.settings import Settings
+
+    settings = Settings(provider="none")
+    before = jobs_mod.scan_config_hash(Pipeline(), settings)
+    monkeypatch.setattr(jobs_mod, "EXTRACTION_VERSION", jobs_mod.EXTRACTION_VERSION + 1)
+    assert jobs_mod.scan_config_hash(Pipeline(), settings) != before

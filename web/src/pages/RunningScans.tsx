@@ -16,6 +16,7 @@ import { errorCopy } from "../copy/errors";
 import { Button, EmptyState, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDuration } from "../format";
+import { activeMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
@@ -23,7 +24,7 @@ import { ScanStateBadge, SCAN_STATES } from "../status/badges";
 type Tab = "active" | "completed" | "stopped" | "failed";
 // PRD V1: tabs by state
 const TABS: { id: Tab; label: string; states: ScanState[] }[] = [
-  { id: "active", label: "Active", states: ["draft", "queued", "running", "pausing", "paused"] },
+  { id: "active", label: "Active", states: ["draft", "queued", "running", "pausing", "stopping", "paused"] },
   { id: "completed", label: "Completed", states: ["completed"] },
   { id: "stopped", label: "Stopped", states: ["stopped"] },
   { id: "failed", label: "Failed", states: ["failed"] },
@@ -56,13 +57,6 @@ export function displayState(scan: Scan, workerOk: boolean, now: number):
   return scan.state;
 }
 
-function timeLeft(scan: Scan, now: number): string {
-  const done = scan.progress?.files_finished ?? 0;
-  if (scan.state === "paused") return "Paused";
-  if (scan.state !== "running" || !scan.started_ms || done === 0) return "—";
-  const perFile = (now - scan.started_ms) / done;
-  return `About ${formatDuration(perFile * (scan.files_total - done))}`;
-}
 
 export function RunningScans() {
   const announce = useAnnounce();
@@ -97,8 +91,13 @@ export function RunningScans() {
   async function control(scan: Scan, action: "pause" | "resume" | "stop") {
     setActionError(null);
     try {
-      await api.control(scan.id, action);
-      announce({ pause: "Scan pausing", resume: "Scan resumed", stop: "Scan stopped" }[action]);
+      const after = await api.control(scan.id, action);
+      // Say what happened: a queued scan is cancelled and a paused one stops at once; only a
+      // running one is still stopping (review of PR #9).
+      announce(action === "stop"
+        ? { stopped: scan.state === "queued" ? "Scan cancelled" : "Scan stopped" }[after.state as string]
+          ?? "Scan stopping"
+        : { pause: "Scan pausing", resume: "Scan resumed" }[action]);
       await refresh();
     } catch (caught) {
       const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
@@ -203,8 +202,8 @@ export function RunningScans() {
                 const pct = scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0;
                 const canStop = ["queued", "running", "pausing", "paused"].includes(scan.state);
                 const stopLabel = scan.state === "queued" ? "Cancel" : "Stop";
-                const elapsed = scan.started_ms
-                  ? formatDuration((scan.finished_ms ?? now) - scan.started_ms) : "—";
+                // PRD P3: active time, without pauses (web W5)
+                const elapsed = scan.started_ms ? formatDuration(activeMs(scan, now)) : "—";
                 return (
                   <TableRow key={scan.id}>
                     <TableCell style={{ paddingLeft: 20 }}>
@@ -230,7 +229,7 @@ export function RunningScans() {
                       {(scan.progress?.findings ?? 0).toLocaleString()}
                     </TableCell>
                     <TableCell>{elapsed}</TableCell>
-                    <TableCell style={{ whiteSpace: "normal", minWidth: 120 }}>{timeLeft(scan, now)}</TableCell>
+                    <TableCell style={{ whiteSpace: "normal", minWidth: 120 }}>{timeLeft(scan, finished, now)}</TableCell>
                     <TableCell>{scan.created_by}</TableCell>
                     <TableCell style={{ paddingRight: 20 }}>
                       <div role="group" aria-label={`Controls for ${scan.name}`}
@@ -283,10 +282,13 @@ export function StopDialog({ scan, onClose, onConfirm, currentFile }: {
   const kept = scan?.progress?.files_finished ?? 0;
   const queued = scan?.state === "queued";
   const remaining = scan ? scan.files_total - kept : 0;
-  // While paused nothing is in flight: every file not yet scanned is affected.
-  const affected = scan?.state === "paused"
-    ? `The ${remaining} ${remaining === 1 ? "file" : "files"} not yet scanned will be marked Not Scanned.`
-    : `${currentFile ?? "The file being scanned now"} will be marked Not Scanned.`;
+  // web K3 (PRD S4): the file in hand is finished first; only files not yet started are left.
+  const inHand = scan?.state === "paused" ? null : (currentFile ?? "the file in progress");
+  const affected = inHand
+    ? `We'll finish ${inHand}, then stop. Files not yet scanned won't be scanned; you can scan ` +
+      "them later with the same settings."
+    : `The ${remaining} ${remaining === 1 ? "file" : "files"} not yet scanned won't be scanned; you ` +
+      "can scan them later with the same settings.";
   return (
     <AccessibleDialog
       open={scan !== null} onClose={onClose}
@@ -294,7 +296,8 @@ export function StopDialog({ scan, onClose, onConfirm, currentFile }: {
       description={queued
         ? "Nothing has been scanned yet. The uploaded files stay until you delete them or they expire."
         : `${affected} ${kept} completed ` +
-          `${kept === 1 ? "file keeps its" : "files keep their"} results. A stopped scan can't be resumed.`}
+          `${kept === 1 ? "file keeps its" : "files keep their"} results. Nothing is redacted until ` +
+          "you approve it."}
       footer={
         <>
           <Button variant="outline" data-autofocus onClick={onClose}>

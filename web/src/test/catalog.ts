@@ -6,13 +6,13 @@ export const CATALOG: Catalog = {
   categories: [{ id: "pi", name: "Personal Information" }, { id: "pfi", name: "Financial Information" }],
   data_types: [
     { id: "PERSON", category: "pi", name: "Person", description: "A person's name.",
-      masked_example: "R**** S*****", label: "PERSON" },
+      masked_example: "XXXXX XXXXXX", label: "PERSON" },
     { id: "PHONE", category: "pi", name: "Phone number", description: "Phone numbers.",
-      masked_example: "+91 ***** *3210", label: "PHONE NUMBER" },
+      masked_example: "+XX XXXXX XXXXX", label: "PHONE NUMBER" },
     { id: "EMAIL", category: "pi", name: "Email address", description: "Emails.",
-      masked_example: "r****@e******.com", label: "EMAIL ADDRESS" },
+      masked_example: "XXXXX@XXXXXXX.XXX", label: "EMAIL ADDRESS" },
     { id: "BANK_ACCOUNT", category: "pfi", name: "Bank account number", description: "Accounts.",
-      masked_example: "********7302", label: "BANK ACCOUNT NUMBER" },
+      masked_example: "XXXXXXXXXXXX", label: "BANK ACCOUNT NUMBER" },
   ],
   packs: [
     { id: "GDPR", label: "GDPR", data_type_ids: ["PERSON", "PHONE", "EMAIL"] },

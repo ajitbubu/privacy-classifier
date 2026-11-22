@@ -24,7 +24,7 @@
   --res-not-border: 1px dashed var(--gray-700);
 }
 
-body { background: var(--ucm-page); }
+body { background: var(--muted); }  /* web W6: the canvas App Shell */
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -40,18 +40,20 @@ body { background: var(--ucm-page); }
 .card { box-sizing: border-box; background: var(--card); border-radius: var(--radius-card);
   box-shadow: var(--ring-hairline), var(--shadow-sm); }
 
-/* Shell: rail + page, as in the canvas (Main.dc.html, Rail.dc.html). */
+/* Shell: rail + page, as in the canvas (Main.dc.html, Rail.dc.html; web W6). */
 .shell { box-sizing: border-box; min-height: 100vh; padding: 16px; display: flex;
   flex-wrap: wrap; align-items: stretch; gap: 16px; font-family: var(--font-sans);
   color: var(--foreground); }
 .shell-main { flex: 999 1 560px; min-width: 0; max-width: 1280px; display: flex;
-  flex-direction: column; padding: 8px 8px 32px; }
+  flex-direction: column; padding: 0 0 32px; }
 
 /* The rail is the design system's Sidebar (108px, navy). Only what the canvas
    overrides, plus what the component leaves out: a visible focus ring, and the
    stacked layout below 768px. `.rail` raises specificity over the component's
    own CSS, which loads later. */
-.rail.dsg-sidebar { align-self: stretch; }
+/* position: relative, so the rail's own scroller (a top bar below 768px) holds its
+   visually hidden text; otherwise that text widens the page on a phone. */
+.rail.dsg-sidebar { align-self: stretch; position: relative; }
 .rail .dsg-sidebar-item { box-sizing: border-box; min-height: 44px; justify-content: center; }
 .rail .dsg-sidebar-item[aria-current="page"] { color: var(--sidebar-active); }
 .rail .dsg-sidebar-item:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
@@ -86,27 +88,42 @@ body { background: var(--ucm-page); }
 .signin-wait { padding: 24px; }
 
 /* Page header (all screens). */
-.page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
+/* web W6: every canvas draws the page header as a card. */
+.page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 20px 24px; background: var(--card); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }
 .page-header-text { display: flex; flex-direction: column; gap: 6px; flex: 1 1 420px; min-width: 0; }
-.page-title { margin: 0; font-size: 30px; line-height: 1.1; font-weight: 700; }
+.page-title { margin: 0; font-size: 24px; line-height: 1.2; font-weight: 700; }
 .page-lede { margin: 0; font-size: 14px; color: var(--muted-foreground); }
 .breadcrumb { font-size: 12px; color: var(--muted-foreground); }
 
-/* Step indicator. */
-.steps { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 8px 12px;
-  align-items: center; font-size: 14px; }
-.step { display: flex; align-items: center; gap: 8px; color: var(--muted-foreground); }
-.step-line { width: 32px; height: 1px; background: var(--border); margin-right: 4px; }
-.step-dot { display: inline-flex; width: 28px; height: 28px; box-sizing: border-box; border-radius: 999px;
-  align-items: center; justify-content: center; border: 1px solid var(--border);
-  background: var(--card); font-size: 13px; }
-.step--current { color: var(--foreground); font-weight: 600; }
-.step--current .step-dot { background: var(--primary); color: #fff; border-color: var(--primary); }
-.step--done .step-dot { background: var(--success); color: #fff; border-color: var(--success); }
+/* Step indicator (web W6: canvas Main.dc.html stepper card). */
+.steps-card { background: var(--card); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); padding: 16px 24px; }
+/* One column per step, however many the flow has (web W32: three). */
+.steps { margin: 0; padding: 0; list-style: none; display: grid;
+  grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.step { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* Narrow: the dot sits above its text, so labels wrap instead of being cut off. */
+@media (max-width: 640px) { .step { flex-direction: column; align-items: flex-start; gap: 6px; } }
+.step-dot { display: flex; width: 32px; height: 32px; flex: none; align-items: center; justify-content: center;
+  border-radius: 999px; font-weight: 600; font-size: 13px; background: var(--muted);
+  color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.step-text { display: flex; flex-direction: column; min-width: 0; }
+.step-of { font-size: 12px; color: var(--muted-foreground); }
+.step-label { font-size: 14px; font-weight: 500; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.step--current .step-dot { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
+.step--current .step-label { font-weight: 600; color: var(--foreground); }
+.step--done .step-dot { background: var(--accent); color: var(--accent-foreground); box-shadow: none; }
+.step--done .step-label { color: var(--primary); text-decoration: underline; text-underline-offset: 4px; }
 
 /* Shared bits from the artboards. */
-.tabs44.dsg-tabslist { height: auto; gap: 8px; }
-.tabs44 .dsg-tab { height: 44px; padding: 0 6px; font-size: 15px; }
+.tabs44.dsg-tabslist { height: auto; gap: 8px; flex-wrap: wrap; }  /* never wider than a phone */
+.tabs44 .dsg-tab { height: auto; min-height: 44px; padding: 0 6px; font-size: 15px;
+  white-space: normal; overflow-wrap: anywhere; max-width: 100%; }  /* a long file name wraps */
+/* A table's scroller holds everything in it, visually hidden text included: an
+   absolutely positioned .sr-only cell would otherwise widen the page on a phone. */
+.dsg-table-container { position: relative; }
 .h44 .dsg-select-trigger { height: 44px; min-width: 170px; }
 .cnt { display: inline-flex; min-width: 22px; height: 20px; padding: 0 6px; box-sizing: border-box;
   align-items: center; justify-content: center; border-radius: 999px; background: var(--muted);
@@ -195,7 +212,7 @@ body { background: var(--ucm-page); }
 .cat-chip { width: 14px; height: 14px; border-radius: 4px; flex-shrink: 0; }
 .cat-title { margin: 0; font-size: 16px; font-weight: 600; }
 .all-switch { display: inline-flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 500; cursor: pointer; }
-.trows { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); column-gap: 24px; }
+.trows { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); column-gap: 24px; }
 .trow { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
 
 .trow .dsg-switch { margin-top: 2px; flex-shrink: 0; }
@@ -228,7 +245,7 @@ body { background: var(--ucm-page); }
   display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .style-opts legend { font-weight: 600; padding: 0 6px; }
 .style-opts label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
-.style-opts p { margin: 0; font-size: 13px; }
+.style-opts p { margin: 4px 0 0; font-size: 13px; }  /* help text clear of the control above */
 .compare { margin: 0; display: flex; flex-direction: column; }
 .compare-row { display: grid; grid-template-columns: minmax(110px, 160px) 1fr; gap: 12px; padding: 10px 12px;
   border-radius: 8px; }
@@ -279,7 +296,7 @@ body { background: var(--ucm-page); }
 .cfg dd { margin: 0; font-weight: 500; }
 
 /* Shell banner and offline state (design 2B). */
-.page { display: flex; flex-direction: column; gap: 20px; }
+.page { display: flex; flex-direction: column; gap: 16px; }
 .page--offline { opacity: .6; }
 .system-banner { align-items: center; margin-bottom: 20px; }
 .system-banner code { font-family: var(--font-mono); background: color-mix(in oklch, var(--warning) 12%, transparent);
@@ -367,3 +384,90 @@ a.dsg-btn:hover { text-decoration: none; }
 /* /dev/components */
 .dev-row { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 16px 28px; }
 .dev-row li { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
+
+/* Detection Review (web W33; design canvas "Side-by-Side Detection & Redaction Review"). */
+.header-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.dv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 8px 20px; }
+.dv-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; font-size: 12px;
+  color: var(--muted-foreground); }
+.dv-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.dv-swatch { width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; }
+.dv-swatch--review { border: 1.5px dashed #9A3412; }
+.dv-panes { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
+.dv-pane { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.dv-pane-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 16px 20px; border-bottom: 1px solid var(--border); min-height: 76px; box-sizing: border-box; }
+.dv-sub { font-size: 12px; }
+.dv-count { color: var(--foreground); }
+.dv-note { margin: 16px 20px 0; }
+.dv-body { display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 20px; }
+.dv-section { display: flex; flex-direction: column; gap: 6px; }
+.dv-section-title { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+  color: var(--muted-foreground); }
+.dv-text { font-family: Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.9; padding: 12px 14px;
+  border-radius: 12px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 560px; overflow-y: auto;
+  /* web W37: holds the values' absolutely positioned .sr-only text, which would otherwise
+     escape the scroller and make the page as tall as the whole document */
+  position: relative; }
+/* One colour per data category (review of PR #9: health and the rest are not shown as PI).
+   --dv-line marks the value; --dv-ink is text and the redacted chip, 4.5:1 on white. */
+.dv-cat-pi { --dv-tint: rgba(8, 109, 232, .12); --dv-line: #086DE8; --dv-ink: #0B4FA8; }
+.dv-cat-phi { --dv-tint: rgba(15, 118, 110, .12); --dv-line: #0F766E; --dv-ink: #115E59; }
+.dv-cat-pfi { --dv-tint: rgba(194, 65, 12, .12); --dv-line: #C2410C; --dv-ink: #9A3412; }
+.dv-cat-sens { --dv-tint: rgba(124, 58, 237, .12); --dv-line: #7C3AED; --dv-ink: #5B21B6; }
+.dv-cat-oid { --dv-tint: rgba(71, 85, 105, .14); --dv-line: #475569; --dv-ink: #334155; }
+.dv-cat-cred { --dv-tint: rgba(185, 28, 28, .12); --dv-line: #B91C1C; --dv-ink: #991B1B; }
+.dv-cat-custom { --dv-tint: rgba(162, 28, 175, .12); --dv-line: #A21CAF; --dv-ink: #86198F; }
+.dv-hit { font: inherit; cursor: pointer; padding: 1px 4px; margin: 0 1px; border: 0; border-radius: 4px;
+  background: var(--dv-tint, rgba(8, 109, 232, .12)); border-bottom: 2px solid var(--dv-line, #086DE8);
+  color: inherit; }
+.dv-hit--labels { color: var(--dv-ink, #0B4FA8); font-weight: 600; }
+.dv-hit--review { border: 1.5px dashed #9A3412; }
+.dv-hit--on { box-shadow: 0 0 0 2px #086DE8, 0 0 0 4px rgba(8, 109, 232, .2); }
+.dv-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.dv-conf { font-family: var(--font-sans, Inter, sans-serif); font-size: 11px; }
+.dv-swatch[class*="dv-cat-"] { background: var(--dv-tint); border-bottom: 2px solid var(--dv-line); }
+.dv-locked { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 48px 32px; text-align: center; }
+.dv-locked h3 { margin: 0; font-size: 16px; }
+.dv-locked p { margin: 0; max-width: 380px; }
+.dv-lock { display: flex; align-items: center; justify-content: center; width: 48px; height: 48px;
+  border-radius: 999px; background: var(--muted); color: var(--muted-foreground); }
+.dv-table { overflow-x: auto; position: relative; }
+.dv-table table { width: 100%; min-width: 760px; border-collapse: collapse; font-size: 13px; }
+.dv-table th { padding: 10px 12px; text-align: left; font-size: 12px; font-weight: 500; text-transform: uppercase;
+  letter-spacing: .03em; color: var(--muted-foreground); }
+.dv-table td { padding: 10px 12px; border-top: 1px solid var(--border); }
+.dv-table th:first-child, .dv-table td:first-child { padding-left: 20px; }
+.dv-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.dv-row--on td { background: var(--highlight, #EDF2F8); }
+.dv-row-pick { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: inherit;
+  cursor: pointer; text-align: left; min-height: 32px; }
+
+/* Redaction job, side by side (web W34; design canvas Redaction artboard). */
+.rv { display: flex; flex-direction: column; gap: 16px; }
+.rv .dv-pane { flex: 1 1 340px; }
+.dv-hit.rv-out { color: #fff; background: var(--dv-ink, #0B4FA8); border-bottom: 0; font-weight: 600; }
+.dv-hit.rv-kept { background: transparent; border: 1.5px dashed #64748B; }
+.rv-detail { flex: 0 1 320px; min-width: 260px; display: flex; flex-direction: column; gap: 16px; padding: 20px;
+  box-sizing: border-box; align-self: flex-start; }
+.rv-detail-title { margin: 2px 0 0; font-size: 18px; font-weight: 600; }
+.rv-dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; font-size: 13px; }
+.rv-dl dt { color: var(--muted-foreground); }
+.rv-dl dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+.rv-review { margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(194, 65, 12, .1); color: #9A3412;
+  font-size: 12px; font-weight: 500; }
+.rv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dv-hit.rv-box { color: #0D1120; background: #0D1120; border-bottom: 0; }
+/* Forced colours drop backgrounds and shadows: keep the box solid and the selection visible. */
+@media (forced-colors: active) {
+  .dv-hit.rv-box { forced-color-adjust: none; }
+  .dv-hit--on { outline: 2px solid Highlight; outline-offset: 1px; }
+}
+.rv-removed { margin: 0; padding: 12px 14px; border-radius: 12px; border: 1.5px dashed var(--border);
+  color: var(--muted-foreground); font-size: 13px; }
+.rv-foot { margin: 0; font-size: 12px; }
+.rv-unplaced { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+dd.note { margin: 0; font-weight: 400; }  /* the note under a figure, in its own dd */

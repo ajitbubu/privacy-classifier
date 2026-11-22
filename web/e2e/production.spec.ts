@@ -47,11 +47,12 @@ test("sign in, upload, scan, approve and download the redacted copy over https",
   await expect(page.getByText("Uploaded", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
-  await page.getByRole("button", { name: /^Continue/ }).first().click();
-  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
-  await page.getByRole("link", { name: "Review and Approve" }).first().click();
+  // web W32 (K19): redaction is its own job, started from the results
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
+  await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
   const text = await page.locator("body").innerText();
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);

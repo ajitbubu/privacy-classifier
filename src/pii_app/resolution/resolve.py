@@ -32,6 +32,11 @@ BY_COLUMN = "model_candidate_accepted_by_column"
 BY_VERIFIER = "model_candidate_accepted_by_verifier"
 BY_POLICY = "model_candidate_accepted_by_policy"
 BY_ADJUDICATOR = "model_candidate_accepted_by_adjudicator"  # gap T49
+# web W35: a model span labelled as a number (a card, an account) with no digit in it. Not
+# settled by any step here (repetition, policy...): a person decides, as for REVIEW.
+NO_DIGITS = "model_candidate_no_digits_needs_review"
+# Validation codes whose findings are kept until a reviewer decides (store._resolve).
+NEEDS_PERSON = frozenset({REVIEW, NO_DIGITS})
 
 CONTEXT_WORDS = 10      # either side of the span
 CONTEXT_CHARS = 200     # and no further than this

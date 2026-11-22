@@ -1,84 +1,109 @@
 /**
  * Redaction Style (RedactionStyle.dc.html) with ui design 1A and 7B: the styles
  * the server can write (gap T26b adds Generalize, Pseudonymize and Hash)
- * with examples from the catalog, a per-type override table, and "Start
- * Detection" — redaction itself happens later, after Preview and approval.
+ * with examples from the catalog and a per-type override table.
+ *
+ * web W32 (K19): detection and redaction are separate. This is the first step
+ * of a finished scan's redaction job: the style is saved with the scan, then
+ * Review and Approve (Preview) shows exactly what will be written.
  *
  * Style Options (PRD X3, X5, X7): asterisk character and length, label
- * brackets and case, partial-mask count and side. One set per scan, sent with
- * Start Detection; every example on the page is built with them (X8).
+ * brackets and case, partial-mask count and side. One set per scan; every
+ * example on the page is built with them (X8).
  * A data type's label can have its own text (X4), in the Style by Data Type
  * table. Labels can be numbered per value (X6): the same value has the same
  * number everywhere in the scan, so a reader can still follow who is who.
  */
-import { ArrowLeft, Check, Play } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Catalog, Style, StyleOptions } from "../api/types";
+import type { Catalog, Scan, Style, StyleOptions } from "../api/types";
 import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
-import { clearSetup, loadSetup, saveSetup, scanConfig, type Setup } from "../setup";
-import { availableStyles, cleanLabelText, exampleTypes, sample, STYLE_HOW, STYLE_NAMES } from "../styleSamples";
+import { RoleBanner, useCan } from "../session/SessionGate";
+import { packTypes, sentOptions, type Setup, typeStyles } from "../setup";
+import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS, exampleTypes, sample, STYLE_HOW,
+         STYLE_NAMES } from "../styleSamples";
+
+/** The job starts from the style the scan carries (the default, or a policy's), for the
+ *  data types the scan found: those are the only ones the job can redact. */
+export function setupFromScan(catalog: Catalog, scan: Scan, found?: string[]): Setup {
+  const config = scan.config;
+  const pack = config.pack ?? catalog.packs[0]?.id ?? "";
+  const selected = found?.length ? found : config.data_types ?? packTypes(catalog, pack);
+  // The job's per-type styles so far (review of PR #9: they were not shown, then kept).
+  const overrides = Object.fromEntries(Object.entries(config.type_styles ?? {})
+    .filter(([entity]) => selected.includes(entity))) as Record<string, Style>;
+  return { pack, selected, mode: config.mode ?? "balanced",
+           style: config.style ?? "label", overrides,
+           options: { ...DEFAULT_STYLE_OPTIONS, ...config.style_options } };
+}
 
 // PRD X1, X8: default style and live example
 export function RedactionStyle() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const announce = useAnnounce();
+  const can = useCan();
   const catalog = usePoll(api.catalog, null);
   const scan = usePoll(() => api.getScan(id), null, [id]);
+  const results = usePoll(() => api.results(id), null, [id]);
   // gap T26b: hash and pseudonymize only where the server has their key.
   const limits = usePoll(api.limits, null);
   const [setup, setSetup] = useState<Setup | null>(null);
-  const [starting, setStarting] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
   useEffect(() => {
-    if (catalog.data && !setup) setSetup(loadSetup(id, catalog.data));
-  }, [catalog.data, id, setup]);
-  useEffect(() => { if (setup) saveSetup(id, setup); }, [id, setup]);
+    if (catalog.data && scan.data && results.data && !setup) {
+      const found = results.data.by_type.filter((t) => t.detected > 0).map((t) => t.entity);
+      setSetup(setupFromScan(catalog.data, scan.data, found));
+    }
+  }, [catalog.data, scan.data, results.data, setup]);
 
-  const error = catalog.error ?? scan.error;
+  const error = catalog.error ?? scan.error ?? results.error;
   if (error) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
-  if (!catalog.data || !setup || !scan.data) return <p className="muted" aria-busy="true">Loading…</p>;
-  if (scan.data.state !== "draft") {
-    return <p role="alert">This scan has already started. <Link to={`/scans/${id}`}>See its progress</Link>.</p>;
+  if (!catalog.data || !scan.data || !setup) return <p className="muted" aria-busy="true">Loading…</p>;
+  const finished = ["completed", "stopped"].includes(scan.data.state) && scan.data.files_state === "present";
+  if (!finished) {
+    return <p role="alert">A redaction job starts once detection has finished and the files are still
+      kept. <Link to={`/scans/${id}`}>See the scan</Link>.</p>;
   }
 
-  async function start(catalogData: Catalog, current: Setup) {
-    setStarting(true);
+  async function save(current: Setup) {
+    setSaving(true);
     setProblem(null);
     try {
-      for (const [entity, style] of Object.entries(current.overrides)) {
-        if (current.selected.includes(entity)) {
-          await api.setTypeDecision(id, entity, { decision: "redact", style });
-        }
-      }
-      await api.startScan(id, scanConfig(catalogData, current));
-      clearSetup(id);
-      announce("Detection started");
-      navigate(`/scans/${id}`);
+      // One call: the style, its options and each type's style, stored together. A type's
+      // style never redacts a kept or needs-review finding (review of PR #9).
+      await api.setRedactionStyle(id, current.style, sentOptions(current), typeStyles(current));
+      announce("Redaction style saved");
+      navigate(`/scans/${id}/preview`);
     } catch (caught) {
-      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
-      setProblem(`${copy.title} ${copy.fix}`);
-      setStarting(false);
+      const code = caught instanceof ApiError ? caught.code : "unexpected_error";
+      const copy = errorCopy(code);
+      setProblem(code === "named_actor_required" ? "This needs your own sign-in, not a shared key."
+                                                 : `${copy.title} ${copy.fix}`.trim());
+      setSaving(false);
     }
   }
 
-  return <StyleForm catalog={catalog.data} setup={setup} starting={starting} problem={problem}
+  return <StyleForm catalog={catalog.data} setup={setup} starting={saving} problem={problem} scanId={id}
+                    scanName={scan.data.name} canSave={can("reviewer")}
                     styles={availableStyles(limits.data)}
-                    onChange={setSetup} onBack={() => navigate(`/scans/${id}/configure`)}
-                    onStart={() => void start(catalog.data!, setup)} />;
+                    onChange={setSetup} onBack={() => navigate(`/scans/${id}/results`)}
+                    onStart={() => void save(setup)} />;
 }
 
 export function StyleForm({ catalog, setup, starting, problem, onChange, onBack, onStart,
-                           styles = availableStyles(null) }: {
+                           styles = availableStyles(null), scanId, scanName = "Scan", canSave = true }: {
   catalog: Catalog; setup: Setup; starting: boolean; problem: string | null; styles?: Style[];
+  scanId?: string; scanName?: string; canSave?: boolean;
   onChange: (next: Setup) => void; onBack: () => void; onStart: () => void;
 }) {
   const examples = exampleTypes(catalog.data_types, setup.selected);
@@ -106,8 +131,8 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
   };
 
   const startButton = (
-    <Button variant="default" size="xl" disabled={starting} onClick={onStart}>
-      <Play aria-hidden="true" />{starting ? "Starting…" : "Start Detection"}
+    <Button variant="default" size="xl" disabled={starting || !canSave} onClick={onStart}>
+      {starting ? "Saving…" : "Continue to Review"}<ArrowRight aria-hidden="true" />
     </Button>
   );
   return (
@@ -115,16 +140,19 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
       <header className="page-header">
         <div className="page-header-text">
           <nav aria-label="Breadcrumb" className="breadcrumb">
-            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>New Scan
+            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
+            {scanId ? <Link to={`/scans/${scanId}/results`}>{scanName}</Link> : scanName}
+            <span aria-hidden="true"> / </span>Redaction Job
           </nav>
           <h1 className="page-title">Redaction Style</h1>
-          <p className="page-lede">Choose how found data is hidden in your redacted files. Detection
-            runs first; you'll review the findings and approve before anything is redacted.</p>
+          <p className="page-lede">Choose how found data is hidden in the redacted copies. Nothing is
+            redacted until you review the findings and approve.</p>
         </div>
         {startButton}
       </header>
 
-      <Steps current={3} />
+      <Steps current={1} scanId={scanId} flow="redaction" />
+      {!canSave && <RoleBanner need="reviewer" what="Choosing the redaction style" />}
 
       <section aria-labelledby="style-title" className="card section-pad">
         <div className="section-head">
@@ -151,7 +179,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
       <section aria-labelledby="opt-title" className="card section-pad">
         <div className="section-head">
           <h2 id="opt-title" className="section-title">Style Options</h2>
-          <p className="muted section-lede">These apply to the whole scan, wherever a style is used.
+          <p className="muted section-lede">These apply to the whole redaction job, wherever a style is used.
             The examples on this page update as you change them.</p>
         </div>
         <div className="style-opts">
@@ -279,7 +307,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
       </section>
 
       <div className="card footer-bar">
-        <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back to Configure</Button>
+        <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back to Results</Button>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           {problem && <span role="alert" className="inline-error">{problem}</span>}
           {startButton}

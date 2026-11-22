@@ -1,0 +1,131 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import "../ds";
+import type { FileDocument, Scan } from "../api/types";
+import { mockFetch } from "../test/mockApi";
+import { RedactionSideBySide } from "./RedactionSideBySide";
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+const SCAN = { id: "s1", name: "Form review", state: "completed", files_state: "present", files_total: 1,
+  config: { pack: "GDPR", style: "label" },
+  files: [{ id: "f2", name: "form.pdf", findings_count: 2 }] } as unknown as Scan;
+const TEXT = "Full name: Asha Verma\nServices: Debit card";
+const SHAPED = "XXXX XXXX: XXXX XXXXX\nXXXXXXXX: XXXXX XXXX";
+const span = (extra: object) => ({ detectors: ["gliner2/2.1.0"], validation: "model_candidate", category: "pi",
+  needs_review: false, reason: null, ...extra });
+const SPANS = [
+  span({ occurrence_id: "o1", start: 11, end: 21, entity: "PERSON", type_name: "Person", score: 0.94,
+         decision: "redact", style: "label", after: "[PERSON]" }),
+  span({ occurrence_id: "o2", start: 32, end: 42, entity: "PAYMENT_CARD", type_name: "Payment card number",
+         category: "pfi", score: 0.58, decision: "keep", style: null, after: null, needs_review: true }),
+];
+// What the writer redacts (the server merges these): Person; the kept card is not one.
+const REDACTIONS = [{ start: 11, end: 21, entity: "PERSON", after: "[PERSON]", occurrence_ids: ["o1"] }];
+const doc = (original: boolean, output = "text") => ({ file_id: "f2", name: "form.pdf", original, unplaced: [],
+  unavailable_reason: null,
+  sections: [{ locus: "pdf/page/1/form", text: original ? TEXT : SHAPED, spans: SPANS, output,
+               redactions: REDACTIONS }] }) as unknown as FileDocument;
+
+function show(onSet = vi.fn(), readOnly = false) {
+  render(<RedactionSideBySide scan={SCAN} style="label" version={0} readOnly={readOnly} canSeeOriginal={!readOnly}
+                              onSet={onSet} />);
+  return onSet;
+}
+
+// web W34 (K21)
+describe("Redaction job, side by side", () => {
+  it("shows what the copy will contain next to the original, and the selected detection's detail", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    show();
+    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    expect(redacted.textContent).toContain("XXXX XXXX: [PERSON]");
+    expect(redacted.textContent).toContain("XXXXX XXXX");  // kept: unchanged (as shapes until shown)
+    const detail = screen.getByRole("complementary");
+    // The detection that needs review is selected first.
+    expect(within(detail).getByRole("heading", { name: "Payment card number" })).toBeTruthy();
+    expect(detail.textContent).toContain("58%");
+    expect(detail.textContent).toContain("Unchanged (kept)");
+    expect(detail.textContent).toContain("wasn't sure");
+    expect(document.body.textContent).not.toContain("Asha");
+  });
+
+  it("asks for the original once, and keeps it while decisions change", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    show();
+    await screen.findByRole("heading", { name: "Redacted" });
+    fetchMock.mockImplementation(async (url: string) =>
+      new Response(JSON.stringify(doc(String(url).includes("original=true"))), { status: 200 }));
+    await user.click(screen.getByRole("button", { name: /Show Original/ }));
+    const original = screen.getByRole("heading", { name: "Original" }).closest("section")!;
+    await waitFor(() => expect(original.textContent).toContain("Full name: Asha Verma"));
+    const redacted = screen.getByRole("heading", { name: "Redacted" }).closest("section")!;
+    expect(redacted.textContent).toContain("Full name: [PERSON]");
+    expect(redacted.textContent).toContain("Debit card");  // kept, so the copy keeps it
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("original=true"))).toHaveLength(1);
+    expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("style=label");
+  });
+
+  it("redacts a kept detection, or keeps one with a reason", async () => {
+    const user = userEvent.setup();
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    const onSet = show();
+    const detail = await screen.findByRole("complementary");
+    await user.click(within(detail).getByRole("button", { name: "Redact" }));
+    expect(onSet).toHaveBeenCalledWith("o2", { decision: "redact" });
+
+    await user.click(screen.getByRole("button", { name: "Person, written as [PERSON]" }));
+    await user.click(within(detail).getByRole("button", { name: "Keep…" }));
+    await user.type(within(detail).getByLabelText(/Reason for keeping/), "Public figure");
+    await user.click(within(detail).getByRole("button", { name: "Save" }));
+    expect(onSet).toHaveBeenCalledWith("o1", { decision: "keep", reason: "Public figure" });
+  });
+
+  // web W34: a PDF copy is page images (black boxes) and leaves its form fields out
+  it("shows a PDF's black boxes and left-out form fields as the copy has them", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({
+      ...doc(false), sections: [
+        { locus: "pdf/page/1", text: SHAPED, spans: SPANS, output: "boxes",
+          redactions: [{ ...REDACTIONS[0], after: "█".repeat(10) }] },
+        { locus: "pdf/page/1/form", text: SHAPED, spans: SPANS, output: "removed", redactions: [] }] }) });
+    show();
+    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    expect(within(redacted).getByRole("button", { name: "Person, covered by a black box" })).toBeTruthy();
+    expect(redacted.textContent).not.toContain("[PERSON]");
+    expect(redacted.textContent).toContain("Left out of the copy");
+    expect(redacted.textContent).toContain("every redacted value is a black box");
+  });
+
+  // Review of PR #9: the redacted side is what the writer writes: a redacted detection inside
+  // a kept one is redacted (the server's merged redactions), and unplaced ones are listed
+  it("redacts what the writer redacts, inside a kept detection too, and lists unplaced ones", async () => {
+    const user = userEvent.setup();
+    const outer = { ...SPANS[0], occurrence_id: "outer", decision: "keep", style: null, after: null };
+    const inner = { ...SPANS[0], occurrence_id: "inner", start: 11, end: 15, entity: "FIRST_NAME",
+                    type_name: "First name", after: "[FIRST NAME]" };
+    const lost = { ...SPANS[0], occurrence_id: "lost", locus: "pdf/page/2", type_name: "Email address" };
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({ ...doc(false), unplaced: [lost],
+      sections: [{ locus: "pdf/page/1/form", text: SHAPED, spans: [outer, inner], output: "text",
+                   redactions: [{ start: 11, end: 15, entity: "FIRST_NAME", after: "[FIRST NAME]",
+                                  occurrence_ids: ["inner"] }] }] }) });
+    show();
+    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    expect(redacted.textContent).toContain("XXXX XXXX: [FIRST NAME] XXXXX");
+    const list = screen.getByRole("heading", { name: /Not Shown in the Text \(1\)/ }).closest("section")!;
+    await user.click(within(list).getByRole("button", { name: "Email address" }));
+    const detail = screen.getByRole("complementary");
+    expect(within(detail).getByRole("heading", { name: "Email address" })).toBeTruthy();
+    expect(detail.textContent).toContain("Not shown in the text");
+  });
+
+  it("gives a viewer no original and no decisions", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    show(vi.fn(), true);
+    const detail = await screen.findByRole("complementary");
+    expect(screen.queryByRole("button", { name: /Show Original/ })).toBeNull();
+    expect(within(detail).queryByRole("button", { name: /Redact|Keep/ })).toBeNull();
+  });
+});

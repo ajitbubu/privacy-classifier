@@ -23,7 +23,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ### Detection core (src/pii_app/)
 - extract/core.py: bytes -> canonical document segments (TXT/MD/LOG/CSV/PDF/DOCX/XLSX/
-  images + OCR); streaming extraction in batches for large files
+  images + OCR); streaming extraction in batches for large files; a PDF's filled-in form
+  values are their own segment per page (pdf/page/N/form, "Label: value"; web W31)
 - extract/structured.py: JSON/JSONL/YAML/XML/EML -> "key: value" segments with
   path-pattern field spans (customers/*/email); Parquet (`columnar` extra: pyarrow), Avro
   (`columnar`: fastavro; blocks are measured before decoding) and Outlook MSG (`msg` extra: olefile; extract-msg is GPL, not used)
@@ -104,6 +105,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   A finding that needs review starts as Keep (store._resolve, provenance
   default:needs_review); Preview marks it and offers Redact; results say kept_needs_review
 - transform/preview.py: masked previews, computed on request, never stored
+- transform/document.py: a file's text with its detections for the detection viewer (web W33):
+  shapes by default; the original only for a reviewer who asks, recorded as `original_viewed`;
+  with the redaction job's style, what the copy writes for each detection (web W34)
 - transform/redaction_service.py: approve (refused if anything changed since preview)
   and run redaction; each output is re-scanned and verified
 - transform/redact.py: per-format writers (WRITERS is the source for /v1/limits); four styles
@@ -178,7 +182,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ### Other
 - web/: React 19 + Vite UI (pages: Upload, Configure, ScanProgress,
-  ScanResults, RedactionStyle, RedactionPreview); vitest + Playwright e2e
+  ScanResults, DetectionReview, RedactionStyle, RedactionPreview; detection and redaction are
+  separate flows, web W32); vitest + Playwright e2e
 - data/gold/rules/: the rules corpus, gold and baseline; data/gold/model/: names, addresses,
   dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
   to measure false positives; config/: eval_gates.yaml and example label, training and verifier

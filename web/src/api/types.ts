@@ -2,7 +2,8 @@
 // names are already masked and findings carry masked strings only.
 
 export type ScanState =
-  | "draft" | "queued" | "running" | "pausing" | "paused" | "completed" | "stopped" | "failed";
+  | "draft" | "queued" | "running" | "pausing" | "stopping" | "paused" | "completed" | "stopped"
+  | "failed";  // web K3: stopping
 export type Coverage = "scanned" | "partial" | "failed" | "not_scanned";
 // gap T26b: hash, pseudonymize and generalize (backend: redact.STYLES).
 // gap T26c: tokenize (a vault token, reversible only through the vault).
@@ -44,6 +45,8 @@ export interface StyleOptions {
 export interface ScanConfig {
   pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced"; style?: Style;
   style_options?: StyleOptions;
+  /** Review of PR #9: how each data type is written when redacted (never whether). */
+  type_styles?: Record<string, Style>;
 }
 
 export interface Scan {
@@ -51,8 +54,19 @@ export interface Scan {
   created_ms: number; started_ms: number | null; finished_ms: number | null; expires_ms: number;
   files_total: number; files_state: "present" | "deleting" | "deleted";
   error_code: string | null; config: ScanConfig; files?: ScanFile[];
+  /** PRD P3, P8: active scanning time so far and the start of the running segment, if any. */
+  active_ms?: number; segment_started_ms?: number | null;
   /** List view only: finished files and findings in them (only ever rise). */
   progress?: { files_finished: number; findings: number };
+  /** PRD S7, V7: the timeline, oldest first (the scan's own view only). */
+  events?: ScanEvent[];
+}
+/** PRD S7: one control action or outcome. actor is null when the scan itself changed state. */
+export interface ScanEvent {
+  action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
+    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
+    | "redaction_style_set" | "files_deleted";
+  actor: string | null; at_ms: number;
 }
 
 export interface DataType {
@@ -101,6 +115,8 @@ export interface PreviewRow {
   masked: string | null; after: string | null; unavailable_reason: string | null;
   decision: "redact" | "keep"; style: Style | null; reason: string | null; provenance: string;
   partly_redacted: boolean;
+  /** web W36: how the copy writes it: the style's output, a black box (PDF pages), or not at all. */
+  output?: "text" | "boxes" | "removed";
 }
 export interface Preview {
   page: number; page_size: number; total: number; style: Style;
@@ -135,4 +151,29 @@ export interface Results {
          finished_ms: number | null; files_done: number; files_total: number } | null;
   files_state: "present" | "deleting" | "deleted"; files_deleted_ms: number | null;
   expires_ms: number; from_snapshot: boolean;
+}
+
+/** web W33 (K20): a detection in a file's text. Offsets are into its section's text. */
+export interface DocumentSpan {
+  occurrence_id: string; start: number; end: number; entity: string; type_name: string;
+  category: string; detectors: string[]; validation: string; score: number | null;
+  decision: "redact" | "keep"; needs_review: boolean;
+  /** web W34: the redaction job's style for it (null: kept), what the copy writes, and why kept. */
+  style?: Style | null; after?: string | null; reason?: string | null;
+}
+
+export interface DocumentRedaction {
+  start: number; end: number; entity: string; after: string | null; occurrence_ids: string[];
+}
+
+/** web W33: a file's text with its detections; shapes unless `original` (a reviewer asked). */
+export interface FileDocument {
+  file_id: string; name: string; original: boolean;
+  /** web W34: how the copy writes a section: each value's style output ("text"), a black box
+   *  whatever the style ("boxes": a PDF's pages become images), or not at all ("removed"). */
+  sections: { locus: string; text: string; spans: DocumentSpan[]; output?: "text" | "boxes" | "removed";
+                /** Review of PR #9: what the writer redacts, merged as it merges (kept ones ignored). */
+                redactions?: DocumentRedaction[] }[];
+  unplaced: (DocumentSpan & { locus: string })[];
+  unavailable_reason: string | null;
 }

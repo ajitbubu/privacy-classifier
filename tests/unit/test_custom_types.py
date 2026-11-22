@@ -43,7 +43,7 @@ def test_add_list_and_delete_a_custom_type(client):  # noqa: F811
     assert catalog["categories"][-1] == {"id": "custom", "name": "Custom"}
     [listed] = [t for t in catalog["data_types"] if t["category"] == "custom"]
     assert listed == {"id": "CUSTOM_EMPLOYEE_CODE", "category": "custom", "name": "Employee code",
-                      "description": "Staff numbers from HR.", "masked_example": "********",
+                      "description": "Staff numbers from HR.", "masked_example": "XXXXXXXX",  # web K1
                       "label": "EMPLOYEE CODE", "custom_type_id": body["id"]}
     # A custom type belongs to no pack: a person switches it on.
     assert not any("CUSTOM_EMPLOYEE_CODE" in pack["data_type_ids"] for pack in catalog["packs"])

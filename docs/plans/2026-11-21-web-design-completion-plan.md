@@ -1,0 +1,295 @@
+# Web UI design completion plan
+
+**Date:** 2026-11-21. **Branch:** `feat/ui-design-completion`. **Cite as:** `web K<n>` (decisions),
+`web W<n>` (tasks) — see docs/specs/README.md.
+
+The web UI was built from the 14 Nov "Upload to Redaction" canvas as adjusted by the upload/UI
+eng and design review (docs/plans/2026-11-14-upload-ui-eng-review.md, cited `ui`). The handed-over
+designs below were never implemented. This plan implements them, and closes every PRD requirement
+that is Partial (27) or Not built (10) in docs/specs/prd-upload-scan-redaction.md, except where a
+decision below keeps a deliberate departure.
+
+## Sources
+
+| Canvas | Link | Version read | Boards used |
+|---|---|---|---|
+| AI Data Discovery — Upload to Redaction (current) | https://claude.ai/artifact/1kckusjZYSFaDbV8yTHiT7 | 1795291993-4007 | 00a Overview, 00b Sources, 00c/00d Add Source drawer, 01 Upload, 02 Configure, 03 Redaction Style, 04 Scan in Progress + 04b-e states, 05 Running Scans, 06 Scan Results, 06b Redacted Log, 07 Redaction Preview, Components, StateBadge |
+| AI Data Discovery — Product Design | https://claude.ai/artifact/VuwiRUSvfW7r2oNXp9fBt7 | 1795292014-61a9 | 3 Findings, 4 Policy Editor, 5 Redaction Job (its Overview and Sources are superseded by the canvas above) |
+| AI Data Discovery — Upload to Redaction (as built) | https://claude.ai/artifact/MWm3LUbMM6vQjXi44enSc2 | 1795292016-40d7 | what the current pages follow; reference only |
+
+Reports has no canvas; its page reuses the Results layout (web W21).
+
+## Decisions
+
+Decided by the user on 2026-11-21:
+
+- **K1 — Masked shape everywhere.** The UI never shows a character of a value. Where a value is
+  represented, it is its *shape*: every letter and digit replaced with `X`, separators kept, capped at
+  64 characters (`XXXX XXXX XXXX XXXX`, `XXXXX XXXXX`). This applies to Results, the Redacted Log,
+  Findings, Preview and the Configure examples. It supersedes ui eng D4 (partial reveal: last 4 digits,
+  first letters) and sets PRD R5's "masked preview".
+- **K2 — Pause finishes the file in hand.** The state shows Pausing until that file is done; nothing is
+  thrown away (PRD S2 as written). Supersedes ui eng D16. The worker keeps its lease by heartbeat while
+  it finishes.
+- **K3 — Stop also finishes the file in hand.** A Stopping state is shown meanwhile; the file's results
+  are kept and the scan is then Stopped (PRD S4). The remaining files can be scanned with the same
+  settings (`Scan Remaining N Files`, the existing re-queue).
+- **K4 — Uploads: the design's set.** ZIP (unpacked in the isolated child, with depth, member-count,
+  total-size and compression-ratio limits), PPTX, HTML, RTF, XLS, BMP/GIF/WEBP; resumable chunked upload;
+  2 GB per file and 20 GB per upload where the format streams. Legacy DOC/PPT, PST and DICOM are
+  refused with a reason.
+- **K5 — Sources are added from the UI** for the five connectors that exist (folder, PostgreSQL, S3,
+  SFTP, SharePoint). Credentials are entered in the browser, stored encrypted under their own key
+  (never the storage or HMAC key), write-only (the browser only learns "set, by whom, when"),
+  admin-only, and every change is audited without values. A security review gates the release.
+- **K6 — Preview shows the page in context** for reviewers and admins only, computed on request,
+  never stored, each view audit-logged without values. Viewers keep the findings table.
+- **K7 — Allow and deny lists hold keyed fingerprints only** (the HMAC already used for findings), per
+  data type. The value is never stored or shown; entries list by data type, who added them and when.
+
+Defaults taken in this plan (each keeps an approved review decision; the user may override):
+
+- **K8 — Shapes are computed at scan time** where the fingerprint is made and stored in
+  `occurrences.shape`; never in the public scan result, logs or the results snapshot. A test fails if
+  a stored shape contains a letter or digit other than `X`. (The Redacted Log pages through every value
+  with filters; computing shapes on request would mean re-extracting each file on every page.)
+- **K9 — Broad stays not offered** (ui eng D9; docs/eval/broad-level.md). PRD C7 stays Partial.
+- **K10 — Completed stays grey, not green** (ui design 2A: a finished scan must not look safe).
+- **K11 — Built review decisions the canvas leaves out are kept:** the capability badge ("can be
+  redacted", ui design 1B), the Label Text column (PRD X4), "Start Detection" (ui design 1A),
+  Undo / Modified / Reset to Pack (ui design 7C), the retention card, File Coverage and the
+  redaction-progress banner on Results (ui design 1C, 2D), and the Decisions table, Keep with a
+  reason and the "something changed" dialog in Preview (ui eng D17, D27; ui design 3B).
+- **K12 — PCI DSS and GLBA packs wait for legal-reviewed rules** (PRD C1 stays Partial until then).
+  The Overview lists only packs that exist.
+- **K13 — Connectors that do not exist are shown as not available,** never as connected. SharePoint
+  stays client credentials (no delegated sign-in); there is no scanning agent.
+- **K14 — One approver.** The Redaction Job design's second approver and Send Back are a later task.
+- **K15 — Overview never adds counts of different units.** Upload scans count occurrences; scheduled
+  sources count values per location. The Overview shows each with its own label.
+- **K16 — Hotspot risk:** High when a source has unredacted findings of a RESTRICTED type, Medium
+  for CONFIDENTIAL, Low otherwise.
+- **K17 — "Keep the first letter of names" is not adopted** (it writes real characters into the
+  redacted copy). The fixed asterisk length becomes 8, as drawn (PRD X3).
+- **K18 — Roles (PRD S8):** the PRD's "analyst" is the reviewer role. Reviewers and admins control
+  scans; viewers only view. Added: a reviewer controls only scans they started, an admin any.
+
+Asked by the user later on 2026-11-21 (after testing a filled PDF form):
+
+- **K19 — Detection and redaction are separate.** A scan only detects: Upload, Configure Detection,
+  Scan, then the results. Redaction is its own job, started from a finished scan's results: choose the
+  style, preview, approve, run. The New Scan stepper has three steps; the Redaction Style step moves
+  into the redaction job. The style a scan already carries stays its starting point.
+- **K20 — Detection viewer, side by side:** each file's extracted text with every detection marked
+  by its label (type, confidence, decision) on one side, and the original text on the other. The
+  original is K6's page context: reviewers and admins only, on request, never stored, audit-logged
+  without values. Viewers see the labelled side, with values as shapes (K1).
+- **K21 — Redaction job, side by side:** the original next to the redacted output (the output is
+  what the writer will produce, built from the approved decisions), with the detection detail of
+  each finding beside it (type, confidence, validation, decision, style). The original side follows
+  K20's rule.
+
+Decided by the user in the review of PR #9 (2026-11-21):
+
+- **K22 — A per-type style is how a type is written, never whether it is redacted.** It lives in
+  the scan configuration (`type_styles`, beside the default style and its options), set at Start
+  Detection from a saved policy and by the redaction job. A finding's style is its own decision's,
+  else its type's, else the default (store.effective_style). A kept or needs-review finding stays
+  kept. (It used to save a 'redact' type rule, which redacted needs-review findings.)
+- **K23 — A system stop ends the file in hand at once.** A person's Pause and Stop still finish
+  it (K2, K3), but the retention sweep's stop (`stop_now`) interrupts it, so originals never
+  outlive their retention while a large file finishes; that file is then not scanned.
+
+## Tasks
+
+Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and those rows.
+
+### Phase 0 — foundations
+
+- [x] **W1** Spec: this plan, the `web` prefix, PRD notes for K1-K3 and K18, ui plan ledger notes that
+  D4 and D16 are superseded. (done 2026-11-21)
+- [x] **W2** Value-free shapes (K1, K8): `shape()`, migration `occurrences.shape`, Preview and catalog
+  examples switched to shapes, tests. (R5, part) Done 2026-11-21: audit/shape.py masks every
+  character except whitespace and the separators `-./:@_,+()#'` (an allowlist, so combining marks
+  and other scripts' digits are masked too), secrets as a fixed 8 dots, cut at 64. Set where the
+  value is fingerprinted, on StoredFinding only; migration 0017 `occurrences.shape`. Preview's Before
+  column is the shape, and its After column is built from the shape: hash, pseudonymize and generalize
+  show their label (their output comes from the value), partial shows kept positions as "·" in the
+  style samples. Preview no longer needs the pseudonym key. All 79 catalog examples are shapes.
+- [x] **W3** Pause and Stop finish the file (K2, K3): worker, store, Stopping state, tests. (S2, S4)
+  Done 2026-11-21: the worker's control tick only heartbeats, so the child is never cut off; the
+  checkpoint before the next file releases the scan as paused or stopped. Stop on a running or
+  pausing scan sets `stopping` (store IN_FLIGHT = running, pausing, stopping: takeover, delete and
+  retention treat it as in flight). The web shows a Stopping badge and button, "Finishing the
+  current file" banners, Resume "continues with the next file", and the stop dialog's new copy.
+  PRD S2 is Built.
+- [x] **W4** Scan events: migration `scan_events`, the actor and time of every start, pause, resume,
+  stop, rescan and finish; returned with the scan. (S7, V7) Done 2026-11-21: migration 0018; the
+  start, control and rescan routes pass the signed-in actor; the worker's release records paused,
+  stopped, completed or failed with no actor; a stop of a queued scan is `cancelled`, of a paused one
+  `stopped` at once. GET scan returns `events`; Scan in Progress lists them (scans from before keep
+  their start and end lines). PRD S7 Built.
+- [x] **W5** Active time: `scans.active_ms`; paused time not counted; "Estimating" until 5% or 30 s.
+  (P3, P4, P8) Done 2026-11-21: migration 0019 `active_ms`, `segment_started_ms` (set when a worker
+  takes the scan, added in at release; a dead worker's segment is not counted; a full rescan restarts
+  at 0, the remaining files add on). web/src/status/time.ts: active time, the estimate, files per
+  minute, shared by Scan in Progress and Running Scans. Also: scan events now order by an
+  auto-increment id, so two in the same millisecond keep their order (migration 0018, unreleased).
+  PRD P3, P4, P8 Built.
+
+### Phase 1 — the current screens, redrawn
+
+- [x] **W6** Shared shell: "Step N of 4" stepper with links on finished steps, sidebar. Done
+  2026-11-21: the stepper is a card (32px dots: primary current, accent done, muted to come;
+  finished steps link to their page); every page header is a card with a 24px title, on the
+  canvas's muted background with 16px gaps. The rail already is the design system's Sidebar; its
+  sections are enabled as their pages land (W21-W28).
+- [ ] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
+  meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
+  (U4, U9)
+- [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
+  shown, search and filter data types, sticky summary bar. (C5)
+- [ ] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+- [ ] **W10** Scan in Progress: stat cards, time block, stopped panel, files table with type and stage
+  filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7)
+- [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
+  2-second refresh, owner rule (K18). (V5, V6, P7, S8)
+- [ ] **W12** Results: tabs, unique values next to occurrences, "% masked", partial label, file type
+  column. (R2, R4, R10)
+- [ ] **W13** Redacted Log tab: one row per value (type, masked output, shape, file and location,
+  style, time, approver), filters, CSV export, any count opens the log filtered; reviewer+ and
+  audited. (R5, R9, X10)
+- [ ] **W14** Not Redacted reasons "report only" and "dismissed"; what remained after verification,
+  every residual by type and location. (R6, R7)
+- [ ] **W15** Preview: samples by page or message, compare styles without changing the approval, page
+  context for reviewers (K6), approval copy.
+- [ ] **W16** Per-file progress and the OCR stage; retry a failed file. (P5, P6, P9)
+- [ ] **W17** Auto-stop a scan paused 7 days, with a notice; in-app notice when a scan ends; PDF
+  summary report. (S6, P10, R8)
+
+### Phase 2 — ingestion
+
+- [ ] **W18** New formats: PPTX, HTML, RTF, XLS, BMP/GIF/WEBP; type read from content. (U2, U3)
+- [ ] **W19** ZIP archives, unpacked in the isolated child with limits; member rows. (U7)
+- [ ] **W20** Resumable chunked upload; 2 GB / 20 GB where the format streams; file-count limit.
+  (U5, U6)
+
+### Phase 3 — new sections
+
+- [ ] **W21** Reports page: inventory reports of sources and uploads, downloads.
+- [ ] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
+- [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
+  jobs listed read-only.
+- [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
+  allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
+  before release.
+- [ ] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
+  fingerprint (K7), export.
+- [ ] **W26** Overview: one aggregate endpoint replacing the mock; active-scan count. (V4)
+- [ ] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
+  per-source policy (after W23).
+- [ ] **W28** Redaction jobs across scans.
+- [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
+- [ ] **W30** Scan again with a different configuration, without uploading again. (C10)
+
+### Phase 4 — detection and redaction apart (K19-K21)
+
+- [x] **W31** PDF form values are scanned: each page's filled-in text and choice fields become a
+  segment `pdf/page/N/form` of "Label: value" lines (the labels are context, never findings); check
+  boxes and radio buttons hold no text. Pages read with OCR already include the drawn values. The
+  redacted PDF already leaves form fields out. Done 2026-11-21: extract/core.py `pdf_form_lines`
+  (tooltip name, else the dotted full name), both the whole-file and streaming paths.
+- [x] **W32** The scan flow detects only (K19): three steps; Results offers "Start Redaction Job";
+  the redaction job page holds the style, preview, approval and run. Done 2026-11-21: Configure starts
+  detection; `PUT /v1/upload-scans/{id}/redaction-style` (reviewer, finished scans with files, not
+  while a redaction runs) stores the style and options in the scan's configuration, so an approval
+  previewed before a change is stale ("config"). `/scans/:id/redaction` is the job's first step (the
+  types the scan found, starting from the scan's style); Preview is step 2 and Results' redaction
+  section step 3; `/scans/:id/style` redirects there. Design pass: one primary action at each end of
+  Results, the detection configuration no longer names a style, steppers size to their steps and
+  wrap at 375 px, and no page scrolls sideways on a phone (hidden text in scrollers, the type grid,
+  tab rows).
+- [x] **W33** Detection viewer (K20): API for a file's text with detections (shapes for viewers, the
+  original on request for reviewers, audited); side-by-side page from Results. Done 2026-11-21:
+  `GET /v1/upload-scans/{id}/files/{file}/document` (transform/document.py) reads the text again in
+  Preview's isolated child (the redaction source maps; a PDF's page text and form fields through the
+  scanner's extraction, OCR pages not shown); by default the whole text as its shape
+  (`shape_text`, one character for one), `?original=true` for a named reviewer or admin, recorded
+  as the scan event `original_viewed` (who and when). Each detection: offsets, type, category,
+  detectors, score, validation, resolved decision, needs review; a detection whose place is not
+  found is listed, never dropped. `/scans/:id/detections` (DetectionReview.tsx): file tabs, Original
+  (hidden until a reviewer asks) next to Detections (labels with confidence), and the table; a
+  selection is lit on both sides and in the table. Linked from Results (header, file names).
+  Design canvas: https://claude.ai/artifact/9c5vzvQ78TvbzxuRdeiurJ
+- [x] **W34** Redaction job viewer (K21): original next to redacted text, built on request from the
+  approved decisions, never stored; detection detail per finding. Done 2026-11-21: the document
+  endpoint takes the job's `style` and gives each detection its effective style and `after` (the
+  same output as Preview's After column, `preview.after_text`, built from the shape), and each
+  section its `output`: "text", or for a PDF "boxes" (pages become images, every style a black
+  box) and "removed" (form fields are not drawn). Review and Approve gains "Side by Side"
+  (RedactionSideBySide.tsx): file tabs, Original | Redacted | Detection detail (category, where,
+  found by, confidence, why, style, what the copy writes) with Redact / Keep (reason). The
+  original is fetched once per file when a reviewer asks and kept while decisions change, so a
+  decision does not record another view.
+- [x] **W35** Found testing a filled bank form: the model scored "Debit card" (a product on the
+  form) as a card number above its threshold, so it was redacted by default. A model span of an
+  entity written with digits (card, bank account, routing number, card security code and expiry,
+  phone) that has no digit is now `model_candidate_no_digits_needs_review` (resolve.NO_DIGITS): no
+  resolution step settles it (the RESTRICTED policy would have), and it starts as Keep, needs
+  review (store: resolve.NEEDS_PERSON). Kept, never dropped. GLiNER2Detector 2.2.0. Done 2026-11-21.
+- [x] **W36** Preview reads PDFs (it said "isn't available for this file type" while the side-by-side
+  view showed them): its own child path (`kind="pdf"`, preview.pdf_texts; span_values for tokens
+  is unchanged), and each row says how the copy writes it (`output`): a PDF page value is a black
+  box whatever the style, a form field is left out. Done 2026-11-21.
+- [x] **W37** Fixes from the review of PR #9 (2026-11-21):
+  - **Form fields:** a /Parent chain that loops fails the file (`pdf_form_invalid`, depth 32) instead of hanging. Only text and choice fields are read, so a signature's binary value is skipped. Values are read on OCR pages too.
+  - **Rescans:** `EXTRACTION_VERSION` is in the scheduled-scan hash, so sources rescan.
+  - **Viewers:**
+    - Preview and the document view keep only text whose segment digest matches the scan; any other is unavailable or unplaced.
+    - The document gives each section the writer's merged redactions, and After is full length.
+    - The web slices by code point.
+    - Hide Original never shows a stale answer, and usePoll keeps only the latest.
+    - A link's file id is checked and encoded.
+    - Unplaced findings are listed in the job.
+  - **Styles:** per-type styles live in the configuration (K22).
+  - **Retention:** the sweep's stop interrupts the file (K23), and a second Stop is a no-op.
+  - **Queries:** a file's findings come from one joined query.
+  - **Timeline:** the style choice and file deletion are recorded, and retention is named as the actor.
+  - **Smaller fixes:** queued-rescan elapsed time, category colours and legend, screen-reader text, the PDF box drawn solid, long tab names wrap, valid description lists, stop announcements, stale comments, and PRD V1.
+  - **After a re-review of the fixes:**
+    - The worker stops a scan that expires while it runs, because with one worker the sweep runs only between scans (K23).
+    - Byte-string and stream form values are decoded, not dropped.
+    - A failed Show Original goes back to the shapes.
+    - A repeated system stop or a retried delete records once (files_deleted is recorded when the objects are gone).
+    - original_viewed is recorded only when original text was shown.
+
+## PRD coverage
+
+| PRD | Status today | Task | | PRD | Status today | Task |
+|---|---|---|---|---|---|---|
+| U2 | Partial | W18 | | P10 | Not built | W17 |
+| U3 | Partial | W18 | | S2 | Partial | W3 |
+| U4 | Partial | W7 | | S6 | Not built | W17 |
+| U5 | Partial | W20 | | S7 | Not built | W4 |
+| U6 | Not built | W20 | | S8 | Partial | W11 (K18) |
+| U7 | Not built | W19 | | V4 | Partial | W26 |
+| U9 | Partial | W7 | | V5 | Partial | W11 |
+| C1 | Partial | W29 (K12, legal) | | V6 | Not built | W11 |
+| C5 | Not built | W8 | | V7 | Partial | W4, W10 |
+| C7 | Partial | stays (K9) | | R2 | Not built | W12 |
+| C10 | Partial | W30 | | R4 | Partial | W12 |
+| P1 | Partial | W10 | | R5 | Partial | W2, W13 |
+| P3 | Partial | W5 | | R6 | Partial | W14 |
+| P4 | Not built | W5 | | R7 | Partial | W14 |
+| P5 | Partial | W16 | | R8 | Partial | W17 |
+| P6 | Partial | W16 | | R9 | Not built | W13 |
+| P7 | Partial | W11 | | R10 | Partial | W12 |
+| P8 | Partial | W5 | | X10 | Partial | W13 |
+| P9 | Partial | W16 | | | | |
+
+## Migrations (in order)
+
+`occurrences.shape` (W2), `scan_events` (W4), `scans.active_ms` (W5), file progress columns (W16),
+`redaction_files.residuals` and the dismiss decision (W14), archive members (W19), upload sessions
+(W20), run requests and the source registry (W22-W23), source credentials and source events (W24),
+finding status and fingerprint lists (W25, W27).

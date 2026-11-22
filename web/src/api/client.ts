@@ -7,8 +7,8 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, Health, Limits, NewCustomType, Policy, Preview, Redactions, Results, Scan,
-  ScanConfig, ScanFile, Session, Style,
+  Catalog, CustomType, FileDocument, Health, Limits, NewCustomType, Policy, Preview, Redactions, Results, Scan,
+  ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -86,6 +86,19 @@ export const api = {
   setFindingDecision: (id: string, occurrence: string,
                        body: { decision: "redact" | "keep" | null; style?: Style | null; reason?: string | null }) =>
     request("PUT", `/v1/upload-scans/${id}/decisions/findings/${occurrence}`, body),
+  // web W33 (K6, K20): shapes by default; the original (reviewer, recorded) on request
+  fileDocument: (id: string, fileId: string, original = false, style?: Style) => {
+    const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(style ? { style } : {}) });
+    const qs = query.toString();
+    // Encoded: a file id read from a link must not rewrite the path or its query (review of PR #9).
+    return request<FileDocument>("GET",
+      `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/document` +
+      (qs ? `?${qs}` : ""));
+  },
+  // web W32 (K19): the redaction job chooses the style after detection
+  setRedactionStyle: (id: string, style: Style, style_options: StyleOptions,
+                      type_styles: Record<string, Style> = {}) =>
+    request<Scan>("PUT", `/v1/upload-scans/${id}/redaction-style`, { style, style_options, type_styles }),
   approve: (id: string, style: Style, hashes: Record<string, string>) =>
     request<{ run_id: string; state: string }>("POST", `/v1/upload-scans/${id}/approve`,
                                                { style, hashes, confirm: true }),
