@@ -17,6 +17,8 @@ describe("scan timing (web W5)", () => {
     expect(activeMs(scan({ state: "paused", active_ms: 60_000 }), NOW)).toBe(60_000);
     // A scan from before active time was recorded: the wall clock, as before.
     expect(activeMs(scan({ state: "completed", finished_ms: 61_000 }), NOW)).toBe(60_000);
+    // Review of PR #9: a full rescan waiting in the queue has not scanned yet.
+    expect(activeMs(scan({ state: "queued", active_ms: 0, started_ms: 1_000 }), NOW)).toBe(0);
   });
 
   // PRD P4: "Estimating…" until 5% of the files and 30 s of active time

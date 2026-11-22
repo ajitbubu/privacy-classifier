@@ -26,7 +26,7 @@ import { errorCopy } from "../copy/errors";
 import { Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
-import { packTypes, sentOptions, type Setup } from "../setup";
+import { packTypes, sentOptions, type Setup, typeStyles } from "../setup";
 import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS, exampleTypes, sample, STYLE_HOW,
          STYLE_NAMES } from "../styleSamples";
 
@@ -36,8 +36,11 @@ export function setupFromScan(catalog: Catalog, scan: Scan, found?: string[]): S
   const config = scan.config;
   const pack = config.pack ?? catalog.packs[0]?.id ?? "";
   const selected = found?.length ? found : config.data_types ?? packTypes(catalog, pack);
+  // The job's per-type styles so far (review of PR #9: they were not shown, then kept).
+  const overrides = Object.fromEntries(Object.entries(config.type_styles ?? {})
+    .filter(([entity]) => selected.includes(entity))) as Record<string, Style>;
   return { pack, selected, mode: config.mode ?? "balanced",
-           style: config.style ?? "label", overrides: {},
+           style: config.style ?? "label", overrides,
            options: { ...DEFAULT_STYLE_OPTIONS, ...config.style_options } };
 }
 
@@ -76,10 +79,9 @@ export function RedactionStyle() {
     setSaving(true);
     setProblem(null);
     try {
-      await api.setRedactionStyle(id, current.style, sentOptions(current));
-      for (const [entity, style] of Object.entries(current.overrides)) {
-        await api.setTypeDecision(id, entity, { decision: "redact", style });
-      }
+      // One call: the style, its options and each type's style, stored together. A type's
+      // style never redacts a kept or needs-review finding (review of PR #9).
+      await api.setRedactionStyle(id, current.style, sentOptions(current), typeStyles(current));
       announce("Redaction style saved");
       navigate(`/scans/${id}/preview`);
     } catch (caught) {

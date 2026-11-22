@@ -201,16 +201,16 @@ export function ScanProgress() {
               <div style={{ width: `${pct}%` }} />
             </div>
             <dl className="figures">
-              <div><dt>Files Done</dt><dd className="num">{finished.length}</dd><span className="muted">of {scan.files_total}</span></div>
-              <div><dt>Findings So Far</dt><dd className="num">{findings.toLocaleString()}</dd><span className="muted">in finished files</span></div>
-              <div><dt>Files Failed</dt><dd className="num">{failed}</dd><span className="muted">couldn't be read</span></div>
-              <div><dt>Speed</dt><dd className="num">{perMinute ? perMinute.toFixed(1) : "—"}</dd><span className="muted">files per minute</span></div>
+              <div><dt>Files Done</dt><dd className="num">{finished.length}</dd><dd className="muted note">of {scan.files_total}</dd></div>
+              <div><dt>Findings So Far</dt><dd className="num">{findings.toLocaleString()}</dd><dd className="muted note">in finished files</dd></div>
+              <div><dt>Files Failed</dt><dd className="num">{failed}</dd><dd className="muted note">couldn't be read</dd></div>
+              <div><dt>Speed</dt><dd className="num">{perMinute ? perMinute.toFixed(1) : "—"}</dd><dd className="muted note">files per minute</dd></div>
             </dl>
             <dl className="meta">
               <div><dt>Started</dt><dd>{scan.started_ms ? formatDateTime(scan.started_ms) : "Not yet"}</dd></div>
               <div><dt>Elapsed</dt><dd>{scan.started_ms ? formatDuration(elapsedMs) : "—"}</dd>
-                <span className="muted">{scan.state === "paused" ? "Clock stopped while paused"
-                                                                  : "Active scanning time"}</span></div>
+                <dd className="muted note">{scan.state === "paused" ? "Clock stopped while paused"
+                                                                    : "Active scanning time"}</dd></div>
               <div><dt>Estimated Time Left</dt><dd>{left}</dd></div>
             </dl>
           </section>
@@ -312,6 +312,7 @@ const EVENT_LABELS: Record<ScanEvent["action"], string> = {
   completed: "Scan finished", failed: "Scan failed", rescan: "Scanned again",
   rescan_remaining: "Scanning the remaining files",
   original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
+  redaction_style_set: "Redaction style chosen", files_deleted: "Scan files deleted",
 };
 
 /** The Activity list: created, then every recorded action with who and when. A scan from

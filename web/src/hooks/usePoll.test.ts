@@ -10,6 +10,19 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 describe("usePoll", () => {
+  // Review of PR #9: a slow answer to an older request (the original text, asked for before
+  // Hide Original) must never replace the newer one
+  it("keeps only the latest request's answer", async () => {
+    const answers: Record<string, (value: string) => void> = {};
+    const { result, rerender } = renderHook(({ mode }) => usePoll(
+      () => new Promise<string>((resolve) => { answers[mode] = resolve; }), null, [mode]),
+      { initialProps: { mode: "original" } });
+    rerender({ mode: "shapes" });
+    await act(async () => { answers.shapes("shapes"); });
+    await act(async () => { answers.original("original"); });  // late
+    expect(result.current.data).toBe("shapes");
+  });
+
   it("skips a tick while the previous request is still running", async () => {
     let finish: (value: number) => void = () => {};
     const load = vi.fn(() => new Promise<number>((resolve) => { finish = resolve; }));

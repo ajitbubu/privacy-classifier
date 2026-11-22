@@ -102,8 +102,11 @@ describe("Redaction Style (redaction job, step 1)", () => {
       style: "blackout",
       style_options: { asterisk_char: "*", asterisk_fixed: false, label_brackets: "square",
                        label_case: "upper", partial_keep: 4, partial_side: "end",
-                       label_text: { PHONE: "TEL" }, label_numbered: false } });
+                       label_text: { PHONE: "TEL" }, label_numbered: false },
+      type_styles: {} });
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/start"))).toBe(false);
+    // Review of PR #9: a style never becomes a decision to redact.
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/decisions/"))).toBe(false);
   });
 
   it("shows why the style could not be saved", async () => {

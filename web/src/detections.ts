@@ -7,18 +7,23 @@ import type { DocumentSpan } from "./api/types";
 
 export type Piece = { text: string; span: DocumentSpan | null };
 
-/** The text as plain pieces and detections. Spans arrive sorted by start (longest first); a
- *  span inside one already drawn is not drawn again (it stays in the table). */
-export function pieces(text: string, spans: DocumentSpan[]): Piece[] {
-  const out: Piece[] = [];
+/** The text as plain pieces and detections. Offsets are the server's (Python): code points,
+ *  not JavaScript's UTF-16 units, so the text is sliced by code point; otherwise anything
+ *  after an emoji would be cut in the wrong place (review of PR #9). Spans arrive sorted by
+ *  start (longest first); one that starts inside one already drawn is not drawn again (it
+ *  stays in the table; the redacted view uses the writer's merged redactions instead). */
+export function pieces<S extends { start: number; end: number }>(text: string, spans: S[]):
+    { text: string; span: S | null }[] {
+  const chars = Array.from(text);
+  const out: { text: string; span: S | null }[] = [];
   let at = 0;
   for (const span of spans) {
-    if (span.start < at || span.end > text.length || span.end <= span.start) continue;
-    if (span.start > at) out.push({ text: text.slice(at, span.start), span: null });
-    out.push({ text: text.slice(span.start, span.end), span });
+    if (span.start < at || span.end > chars.length || span.end <= span.start) continue;
+    if (span.start > at) out.push({ text: chars.slice(at, span.start).join(""), span: null });
+    out.push({ text: chars.slice(span.start, span.end).join(""), span });
     at = span.end;
   }
-  if (at < text.length) out.push({ text: text.slice(at), span: null });
+  if (at < chars.length) out.push({ text: chars.slice(at).join(""), span: null });
   return out;
 }
 

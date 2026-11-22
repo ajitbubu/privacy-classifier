@@ -18,6 +18,13 @@ describe("detection viewer helpers", () => {
     expect(out.map((p) => p.text).join("")).toBe(text);
   });
 
+  // Review of PR #9: the server's offsets count code points; an emoji is one, not two
+  it("counts code points, as the server does, so nothing after an emoji is cut wrong", () => {
+    const text = "😀 Email: a@b.co";
+    const out = pieces(text, [span(9, 15)]);  // Python: text.index("a@b") == 9
+    expect(out.map((p) => p.text)).toEqual(["😀 Email: ", "a@b.co"]);
+  });
+
   it("draws a detection inside another once, and skips one past the end", () => {
     const out = pieces("Asha Verma here", [span(0, 10), span(0, 4), span(5, 30)]);
     expect(out.map((p) => p.text)).toEqual(["Asha Verma", " here"]);

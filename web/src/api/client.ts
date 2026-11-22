@@ -90,12 +90,15 @@ export const api = {
   fileDocument: (id: string, fileId: string, original = false, style?: Style) => {
     const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(style ? { style } : {}) });
     const qs = query.toString();
-    return request<FileDocument>("GET", `/v1/upload-scans/${id}/files/${fileId}/document` +
+    // Encoded: a file id read from a link must not rewrite the path or its query (review of PR #9).
+    return request<FileDocument>("GET",
+      `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/document` +
       (qs ? `?${qs}` : ""));
   },
   // web W32 (K19): the redaction job chooses the style after detection
-  setRedactionStyle: (id: string, style: Style, style_options: StyleOptions) =>
-    request<Scan>("PUT", `/v1/upload-scans/${id}/redaction-style`, { style, style_options }),
+  setRedactionStyle: (id: string, style: Style, style_options: StyleOptions,
+                      type_styles: Record<string, Style> = {}) =>
+    request<Scan>("PUT", `/v1/upload-scans/${id}/redaction-style`, { style, style_options, type_styles }),
   approve: (id: string, style: Style, hashes: Record<string, string>) =>
     request<{ run_id: string; state: string }>("POST", `/v1/upload-scans/${id}/approve`,
                                                { style, hashes, confirm: true }),

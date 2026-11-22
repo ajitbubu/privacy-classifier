@@ -17,14 +17,23 @@ export function usePoll<T>(load: () => Promise<T>, intervalMs: number | null,
   const loader = useRef(load);
   loader.current = load;
   const inFlight = useRef(0);
+  // Review of PR #9: only the latest request's answer is kept, so a slow answer to an older
+  // request (an original text asked for before "Hide Original") never replaces a newer one.
+  const latest = useRef(0);
 
   const refresh = useCallback(async () => {
     inFlight.current += 1;
+    const mine = ++latest.current;
     try {
-      setData(await loader.current());
-      setError(null);
+      const value = await loader.current();
+      if (mine === latest.current) {
+        setData(value);
+        setError(null);
+      }
     } catch (caught) {
-      setError(caught instanceof ApiError ? caught : new ApiError(0, "unexpected_error"));
+      if (mine === latest.current) {
+        setError(caught instanceof ApiError ? caught : new ApiError(0, "unexpected_error"));
+      }
     } finally {
       inFlight.current -= 1;
       setLoading(false);

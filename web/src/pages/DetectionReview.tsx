@@ -9,7 +9,7 @@
  * A detection is selected from either side or the table, and is highlighted in all three.
  */
 import { ArrowLeft, Eye, EyeOff, Info, Lock } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api/client";
@@ -30,23 +30,41 @@ const UNAVAILABLE: Record<string, string> = {
 
 const label = (span: DocumentSpan) => `[${span.type_name.toUpperCase()}]`;
 
+export const CATEGORY_NAMES: Record<string, string> = {
+  pi: "Personal information", phi: "Health information", pfi: "Financial information",
+  sens: "Sensitive category", oid: "Online identifier", cred: "Credential", custom: "Custom",
+};
+
 export function DetectionReview() {
   const { id = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const can = useCan();
   const scan = usePoll(() => api.getScan(id), null, [id]);
   const files = scan.data?.files ?? [];
-  const fileId = params.get("file") ?? files.find((f) => f.findings_count > 0)?.id ?? files[0]?.id ?? "";
+  // Only one of this scan's files: an id from a link is never put in a request unchecked.
+  const wanted = params.get("file");
+  const fileId = files.find((f) => f.id === wanted)?.id
+    ?? files.find((f) => f.findings_count > 0)?.id ?? files[0]?.id ?? "";
   const [original, setOriginal] = useState(false);
   // Fetched once per file and mode, never polled: each original view is recorded.
   const doc = usePoll<FileDocument | null>(
     () => (fileId ? api.fileDocument(id, fileId, original) : Promise.resolve(null)), null,
     [id, fileId, original]);
   const [selected, setSelected] = useState<string | null>(null);
+  // Review of PR #9: when the original can't be had (refused, offline), go back to the
+  // shapes and say why, so neither pane nor the toggle disappears.
+  const [originalProblem, setOriginalProblem] = useState<string | null>(null);
+  useEffect(() => {
+    if (original && doc.error) {
+      setOriginalProblem(errorCopy(doc.error.code).title);
+      setOriginal(false);
+    }
+  }, [original, doc.error]);
 
   if (scan.error) return <p role="alert" className="inline-error">{errorCopy(scan.error.code).title}</p>;
   if (!scan.data) return <p className="muted" aria-busy="true">Loading…</p>;
-  const data = doc.data && doc.data.file_id === fileId ? doc.data : null;
+  // The answer for this file AND this mode: after Hide Original, never the original's text.
+  const data = doc.data && doc.data.file_id === fileId && doc.data.original === original ? doc.data : null;
   const shown = original && data?.original === true;
   const spans = data ? [...data.sections.flatMap((s) => s.spans), ...data.unplaced] : [];
   const review = spans.filter((s) => s.needs_review).length;
@@ -72,13 +90,16 @@ export function DetectionReview() {
           <button key={index} type="button" onClick={() => pick(piece.span!)}
                   aria-pressed={isOn(piece.span, section.locus)}
                   aria-label={side === "labels"
-                    ? `${piece.span.type_name}${piece.span.score != null ? `, ${confidence(piece.span.score)} confidence` : ", found by a rule"}`
-                    : `Detection: ${piece.span.type_name}`}
+                    ? `${piece.span.type_name}${piece.span.score != null ? `, ${confidence(piece.span.score)} confidence` : ", found by a rule"}` +
+                      (piece.span.needs_review ? ", needs review" : "")
+                    : undefined}
                   className={`dv-hit dv-hit--${side} dv-cat-${piece.span.category}` +
                              (piece.span.needs_review ? " dv-hit--review" : "") +
                              (isOn(piece.span, section.locus) ? " dv-hit--on" : "")}>
             {side === "labels" ? <>{label(piece.span)}{piece.span.score != null &&
-              <span className="dv-conf"> {confidence(piece.span.score)}</span>}</> : piece.text}
+              <span className="dv-conf"> {confidence(piece.span.score)}</span>}</>
+              : <>{piece.text}<span className="sr-only"> ({piece.span.type_name}
+                  {piece.span.needs_review ? ", needs review" : ""})</span></>}
           </button>
         ) : <span key={index}>{piece.text}</span>)}
       </div>
@@ -116,13 +137,17 @@ export function DetectionReview() {
           ))}
         </TabsList>
         <ul className="dv-legend" aria-label="Legend">
-          <li><span aria-hidden="true" className="dv-swatch dv-cat-pi" />Personal information</li>
-          <li><span aria-hidden="true" className="dv-swatch dv-cat-pfi" />Financial information</li>
-          <li><span aria-hidden="true" className="dv-swatch dv-swatch--review" />Needs review</li>
+          {/* Every category this file has, each in its own colour (review of PR #9) */}
+          {[...new Set(spans.map((s) => s.category))].sort().map((category) => (
+            <li key={category}><span aria-hidden="true" className={`dv-swatch dv-cat-${category}`} />
+              {CATEGORY_NAMES[category] ?? category}</li>
+          ))}
+          {review > 0 && <li><span aria-hidden="true" className="dv-swatch dv-swatch--review" />Needs review</li>}
         </ul>
       </section>
 
-      {doc.error && <p role="alert" className="inline-error">{errorCopy(doc.error.code).title}</p>}
+      {originalProblem && <p role="alert" className="inline-error">The original couldn't be shown: {originalProblem}</p>}
+      {doc.error && !original && <p role="alert" className="inline-error">{errorCopy(doc.error.code).title}</p>}
       {data?.unavailable_reason && (
         <p role="status" className="card section-pad" style={{ margin: 0 }}>
           {UNAVAILABLE[data.unavailable_reason] ?? errorCopy(data.unavailable_reason).title}
@@ -139,7 +164,7 @@ export function DetectionReview() {
                 <span className="muted dv-sub">The text as read from the file</span>
               </div>
               {can("reviewer") && (
-                <Button variant="outline" onClick={() => setOriginal(!original)}>
+                <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(!original); }}>
                   {original ? <><EyeOff aria-hidden="true" />Hide Original</> : <><Eye aria-hidden="true" />Show Original</>}
                 </Button>
               )}

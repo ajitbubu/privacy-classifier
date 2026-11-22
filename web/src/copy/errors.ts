@@ -74,6 +74,7 @@ const TABLE: Record<string, ErrorCopy> = {
   text_must_be_utf8: { title: "This text file isn't UTF-8.", fix: "Save it as UTF-8, then scan again." },
   binary_text_not_supported: { title: "This text file contains binary data.", fix: "Check the file type, then upload it again." },
   image_signature_mismatch: { title: "This image's contents don't match its file type.", fix: "Save it with the right extension." },
+  pdf_form_invalid: { title: "This PDF's form is damaged.", fix: "Open it in a PDF reader, save a fresh copy (or print it to PDF), then scan again." },
   pdf_page_limit: { title: "This PDF has too many pages.", fix: "Split it into smaller PDFs, then scan again." },
   extracted_text_limit: { title: "This file has more text than one scan can read.", fix: "Split it into smaller files." },
   spreadsheet_cell_limit: { title: "This spreadsheet has too many cells.", fix: "Split it into smaller sheets." },

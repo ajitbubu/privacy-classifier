@@ -15,6 +15,7 @@ No character of a value leaves this module; the After column is the style's outp
 
 import bisect
 import csv
+import hmac
 import io
 import itertools
 import logging
@@ -25,7 +26,7 @@ from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
 
-from ..audit.shape import shape
+from ..audit.shape import shape, shape_text
 from ..extract.core import (
     MAX_BYTES,
     _decode_text,
@@ -38,8 +39,8 @@ from ..extract.core import (
 from ..extract.isolation import run_isolated, set_memory_limit
 from ..policy.catalog import DATA_TYPES
 from ..schema import ScanError
-from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
-from ..store.store import NEEDS_REVIEW, Store, StoreError
+from ..store.storage import EncryptedStorage, ObjectAccess, StorageError, segment_digest
+from ..store.store import NEEDS_REVIEW, Store, StoreError, effective_style
 from .redact import (
     STYLES,
     VAULT_STYLES,
@@ -132,6 +133,25 @@ def pdf_texts(data: bytes) -> dict[str, str]:
     """web W36: a PDF's page text and form fields as the scan read them (no OCR: a page the
     scan read with OCR has no text here, and its findings say the source is unavailable)."""
     return {s.anchor.path: s.text for s in extract(data, "file.pdf", ocr=False).segments}
+
+
+def scanned_texts(storage: EncryptedStorage, file: dict[str, Any],
+                  texts: dict[str, str]) -> dict[str, str]:
+    """Review of PR #9: only the texts that are the text the scan read. A file whose
+    segments the scan recorded keyed digests of (PDFs, images: scan_files.segment_digests)
+    keeps a locus only when its digest matches: read again without OCR, a page the scan
+    read with OCR (or with forced OCR) gives other text under the same locus, and the
+    scan's offsets would land on the wrong words. A file from before digests keeps all."""
+    digests = file.get("segment_digests")
+    if digests is None:
+        return texts
+    try:
+        check_key = storage.access(file["storage_key"]).segment_check_key()
+    except StorageError:
+        return {}
+    return {locus: text for locus, text in texts.items()
+            if (recorded := digests.get(locus)) is not None
+            and hmac.compare_digest(recorded, segment_digest(check_key, locus, text))}
 
 
 def _locus(locus: str) -> str:
@@ -379,7 +399,8 @@ def _sources(storage: EncryptedStorage, scan: dict[str, Any], files: dict[str, A
             except StorageError:
                 sources[file_id] = "source_unavailable"
             continue
-        sources[file_id] = _Mapped(parsed) if parsed is not None else "format_not_previewable"
+        sources[file_id] = (_Mapped(scanned_texts(storage, file, parsed)) if parsed is not None
+                            else "format_not_previewable")
     return sources
 
 
@@ -392,16 +413,20 @@ def after_text(value: str, entity: str, effective: str | None, options: StyleOpt
     None for a finding that is kept."""
     if effective is None:
         return None
-    return mask(shape(value, entity), entity, effective if effective in SHAPE_STYLES else "label",
+    # The whole value's shape, one character for one, so a length-dependent style writes
+    # as many characters as the copy will (the display shape stops at 64; review of PR #9).
+    # A secret keeps its fixed shape: its length is never shown (web K1).
+    shaped = shape(value, entity) if entity == "SECRET" else shape_text(value)
+    return mask(shaped, entity, effective if effective in SHAPE_STYLES else "label",
                 options, label_number, b"", PREVIEW_TOKEN if effective in VAULT_STYLES else "")
 
 
 def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partly: set[str], style: str,
-          options: StyleOptions) -> list[dict[str, Any]]:
+          options: StyleOptions, config: dict[str, Any]) -> list[dict[str, Any]]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
-        effective = None if r["decision"] == "keep" else (r["style"] or style)
+        effective = effective_style(r["decision"], r["style"], r["entity"], config, style)
         output = section_output(files[r["scan_file_id"]]["extension"], _locus(r["locus"]))
         masked = after = None
         unavailable = source if isinstance(source, str) else None
@@ -447,7 +472,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     with ExitStack() as stack:
         sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
         out_rows = _rows(rows, sources, files, partly, style,
-                         style_options(scan["config"].get("style_options")))
+                         style_options(scan["config"].get("style_options")), scan["config"])
 
     types: dict[str, dict[str, Any]] = {}
     for r in resolved:

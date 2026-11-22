@@ -227,7 +227,8 @@ scans = sa.Table(
     sa.Column("name", sa.String(200), nullable=False),
     # draft | queued | running | pausing | stopping | paused | completed | stopped | failed
     sa.Column("state", sa.String(20), nullable=False),
-    # Pending control request the worker acts on between batches: pause | stop
+    # Pending control request the worker acts on between files (web K2, K3): pause | stop,
+    # or stop_now (STOP_NOW: a system stop, which ends the file in hand at once)
     sa.Column("control", sa.String(10), nullable=True),
     # Detection + style configuration, read and written whole (pack provenance inside).
     sa.Column("config", sa.JSON, nullable=False),
@@ -258,7 +259,8 @@ scans = sa.Table(
 # (the worker finished a file and paused, stopped, completed or failed). No values.
 SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requested", "stopped",
                "cancelled", "completed", "failed", "rescan", "rescan_remaining",
-               "original_viewed")  # web W33 (K6, K20): who saw a file's original text, and when
+               "original_viewed",  # web W33 (K6, K20): who saw a file's original text, and when
+               "redaction_style_set", "files_deleted")  # review of PR #9: who chose, who deleted
 scan_events = sa.Table(
     "scan_events", metadata,
     # Insertion order: two events in the same millisecond keep the order they happened in.
@@ -588,6 +590,9 @@ _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
 STOPPED_REASON = {"code": "scan_stopped", "locus": None, "detail": None}
 # States in which a worker holds the scan (web K3 adds stopping).
 IN_FLIGHT = ("running", "pausing", "stopping")
+# The control flag of a stop by the system (the retention sweep): the worker ends the file
+# in hand at once rather than finishing it, as it does for a person's stop (web K23).
+STOP_NOW = "stop_now"
 # A scan whose worker stopped this many times (heartbeat went stale or the lease
 # was lost) is failed, not tried again: the same error would recur forever.
 MAX_SCAN_ATTEMPTS = 3
@@ -615,6 +620,17 @@ def canonical_position(anchor_path: str, start: int, end: int) -> tuple[str, int
 # not touch are not "no longer listed", and it does not count towards the
 # periodic full rescan.
 CHANGES_STATUSES = ("changes", "changes_partial")
+
+def effective_style(decision: str, style: str | None, entity: str, config: dict[str, Any],
+                    default_style: str) -> str | None:
+    """The style a redacted finding is written with: its own decision's (a finding's or its
+    type rule's), else its data type's in the scan configuration (`type_styles`: how a
+    type is written, never whether it is redacted; web K22), else the default.
+    None for a finding that is kept."""
+    if decision == "keep":
+        return None
+    return style or (config.get("type_styles") or {}).get(entity) or default_style
+
 
 DECISION_FIELDS = ("decision", "decision_style", "decision_reason", "decided_by", "decided_ms")
 
@@ -1556,24 +1572,33 @@ class Store:
         "resume": {"paused": ("queued", None)},
         # web K3: a running scan shows Stopping until the file in hand is finished.
         "stop": {"queued": ("stopped", None), "paused": ("stopped", None),
-                 "running": ("stopping", "stop"), "pausing": ("stopping", "stop")},
+                 "running": ("stopping", "stop"), "pausing": ("stopping", "stop"),
+                 "stopping": ("stopping", "stop")},
     }
 
     # PRD S4: stop keeps results so far
-    def request_control(self, scan_id: str, action: str, actor: str | None = None) -> str:
+    def request_control(self, scan_id: str, action: str, actor: str | None = None,
+                        now: bool = False) -> str:
         """Apply a user's Pause / Resume / Stop. A running scan only gets a flag;
         the worker acts on it at its next checkpoint. Returns the new state.
-        PRD S7: recorded with the actor."""
+        PRD S7: recorded with the actor. now (a stop by the system, e.g. retention):
+        the worker ends the file in hand at once (STOP_NOW) instead of finishing it.
+        A second Stop of a stopping scan changes nothing (it may make it STOP_NOW)."""
         if action not in self._CONTROL:
             raise StoreError("invalid_action")
         with self.engine.begin() as conn:
-            scan = conn.execute(sa.select(scans.c.state).where(scans.c.id == scan_id)).first()
+            scan = conn.execute(sa.select(scans.c.state, scans.c.control)
+                                .where(scans.c.id == scan_id)).first()
             if scan is None:
                 raise StoreError("scan_not_found")
             target = self._CONTROL[action].get(str(scan.state))
             if target is None:
                 raise StoreError("invalid_transition")
             state, control = target
+            if now and control == "stop":
+                control = STOP_NOW
+            if scan.state == "stopping" and (not now or scan.control == STOP_NOW):
+                return "stopping"  # already stopping (so): nothing changes, nothing recorded
             updated = conn.execute(
                 scans.update().where(scans.c.id == scan_id)
                 .where(scans.c.state == scan.state)
@@ -1615,15 +1640,18 @@ class Store:
         approval see them), plus what found each and how sure it was. No values."""
         with self._read() as conn:
             resolved = [r for r in self._resolve(conn, scan_id) if r["scan_file_id"] == scan_file_id]
-            ids = [r["occurrence_id"] for r in resolved]
+            # One query for the file's current run, never an IN list of every id (a dense
+            # file can pass the database's bind-parameter limit; review of PR #9).
             extra = {row.id: row for row in conn.execute(
                 sa.select(occurrences.c.id, occurrences.c.detectors, occurrences.c.validation,
                           findings.c.score)
                 .join(findings, findings.c.id == occurrences.c.finding_id)
-                .where(occurrences.c.id.in_(ids)))} if ids else {}
-        return [{**r, "detectors": extra[r["occurrence_id"]].detectors,
-                 "validation": extra[r["occurrence_id"]].validation,
-                 "score": extra[r["occurrence_id"]].score} for r in resolved]
+                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                .where(occurrences.c.scan_file_id == scan_file_id)
+                .where(occurrences.c.run_id == scan_files.c.run_id))}
+        # An occurrence a rescan replaced between the two reads is left out, not a failure.
+        return [{**r, "detectors": row.detectors, "validation": row.validation, "score": row.score}
+                for r in resolved if (row := extra.get(r["occurrence_id"])) is not None]
 
     def scan_events(self, scan_id: str) -> list[dict[str, Any]]:
         """PRD V7: the scan's timeline, oldest first."""
@@ -1904,7 +1932,8 @@ class Store:
             ))
             return int(count or 0)
 
-    # PRD S3, P8: resume rescans the cut-off file; start and end times kept
+    # PRD S3, P8: start and end times kept; a file a system stop or a dead worker cut off
+    # is not scanned (stopped) or queued again (paused)
     def release_scan(self, lease: Lease, scan_id: str, state: str,
                      error_code: str | None = None) -> None:
         """End the worker's hold on a scan: paused, stopped, completed or failed.
@@ -1996,7 +2025,9 @@ class Store:
             self._event(conn, scan_id, "rescan_remaining" if only_not_scanned else "rescan",
                         actor)  # PRD S7
 
-    def set_redaction_style(self, scan_id: str, style: str, style_options: dict[str, Any]) -> None:
+    def set_redaction_style(self, scan_id: str, style: str, style_options: dict[str, Any],
+                            type_styles: dict[str, str] | None = None,
+                            actor: str | None = None) -> None:
         """web W32 (K19): a finished scan's redaction job chooses its style after
         detection. Stored in the scan's configuration, so its config hash changes
         and an approval previewed with other options is stale ("Preview again").
@@ -2012,10 +2043,12 @@ class Store:
                                 .where(redaction_runs.c.state.in_(("queued", "running")))).first()
             if busy is not None:
                 raise StoreError("redaction_in_progress")
-            config = {**row.config, "style": style, "style_options": style_options}
+            config = {**row.config, "style": style, "style_options": style_options,
+                      "type_styles": type_styles or {}}
             conn.execute(scans.update().where(scans.c.id == scan_id).values(
                 config=config,
                 config_hash=hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()))
+            self._event(conn, scan_id, "redaction_style_set", actor)  # PRD S7
 
     def set_type_decision(self, scan_id: str, entity: str, decision: str, style: str | None,
                           reason: str | None, actor: str) -> None:
@@ -2232,7 +2265,8 @@ class Store:
                 raise ApprovalStale(changed)
             rows = [dict(approval_id=approval_id, occurrence_id=r["occurrence_id"],
                          decision=r["decision"],
-                         style=None if r["decision"] == "keep" else (r["style"] or default_style),
+                         style=effective_style(r["decision"], r["style"], r["entity"],
+                                               scan.config, default_style),
                          reason=r["reason"], provenance=r["provenance"],
                          label_number=r["label_number"])
                     for r in resolved]
@@ -2486,13 +2520,16 @@ class Store:
             raise
         return lease
 
-    def finish_delete(self, lease: Lease, scan_id: str, snapshot: dict[str, Any] | None = None) -> None:
+    def finish_delete(self, lease: Lease, scan_id: str, snapshot: dict[str, Any] | None = None,
+                      actor: str | None = None) -> None:
         """After the stored objects are gone: drop occurrence positions and the
         approval items that point at them, unlink outputs, mark files deleted.
         Approvals and run records stay as the audit trail; `snapshot` (the
         results counts taken just before) keeps Scan Results' numbers."""
         with self.engine.begin() as conn:
             self._fence(conn, lease)
+            # PRD S7: once the objects are gone, so a retried delete is recorded once.
+            self._event(conn, scan_id, "files_deleted", actor)
             file_ids = sa.select(scan_files.c.id).where(scan_files.c.scan_id == scan_id)
             occurrence_ids = sa.select(occurrences.c.id).where(
                 occurrences.c.scan_file_id.in_(file_ids))

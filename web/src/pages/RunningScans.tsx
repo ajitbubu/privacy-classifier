@@ -91,8 +91,13 @@ export function RunningScans() {
   async function control(scan: Scan, action: "pause" | "resume" | "stop") {
     setActionError(null);
     try {
-      await api.control(scan.id, action);
-      announce({ pause: "Scan pausing", resume: "Scan resumed", stop: "Scan stopping" }[action]);
+      const after = await api.control(scan.id, action);
+      // Say what happened: a queued scan is cancelled and a paused one stops at once; only a
+      // running one is still stopping (review of PR #9).
+      announce(action === "stop"
+        ? { stopped: scan.state === "queued" ? "Scan cancelled" : "Scan stopped" }[after.state as string]
+          ?? "Scan stopping"
+        : { pause: "Scan pausing", resume: "Scan resumed" }[action]);
       await refresh();
     } catch (caught) {
       const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");

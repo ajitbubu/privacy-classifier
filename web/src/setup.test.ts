@@ -17,8 +17,11 @@ describe("scan setup", () => {
     const changed = { ...setup, selected: ["PERSON", "EMAIL", "BANK_ACCOUNT"] };
     expect(modification(CATALOG, changed)).toEqual({ off: 1, on: 1 });
     expect(scanConfig(CATALOG, changed)).toEqual({ pack: "GDPR", mode: "balanced", style: "label",
-                                                   style_options: DEFAULT_STYLE_OPTIONS,
+                                                   style_options: DEFAULT_STYLE_OPTIONS, type_styles: {},
                                                    data_types: ["BANK_ACCOUNT", "EMAIL", "PERSON"] });
+    // Review of PR #9: per-type styles go with the configuration, for types that are on.
+    const styled = { ...changed, overrides: { EMAIL: "partial" as const, PHONE: "blackout" as const } };
+    expect(scanConfig(CATALOG, styled).type_styles).toEqual({ EMAIL: "partial" });
   });
 
   it("saves the selection, settings and only the styles of types that are on", () => {

@@ -21,7 +21,7 @@ SWEEP_SECONDS = 300
 
 
 def delete_scan_files(store: Store, storage: EncryptedStorage, scan_id: str,
-                      reason: str) -> None:
+                      reason: str, actor: str | None = None) -> None:
     lease = store.begin_delete(scan_id, STALE_AFTER_MS)
     # Counts survive deletion (ui design 2D): take them while the rows exist
     # (finish_delete is what removes them, so a retry still has them).
@@ -31,8 +31,12 @@ def delete_scan_files(store: Store, storage: EncryptedStorage, scan_id: str,
     except Exception:
         store.finish_run(lease, "failed", {}, error_code="delete_failed")
         raise
-    store.finish_delete(lease, scan_id, snapshot)
+    store.finish_delete(lease, scan_id, snapshot, actor)  # PRD S7: who deleted
     log.info("scan files deleted", extra={"scan_id": scan_id, "reason": reason})
+
+
+# Who the scan's timeline names for a stop by the retention sweep (PRD S7).
+RETENTION_ACTOR = "retention sweep"
 
 
 # PRD U8: deleted after the retention period
@@ -43,14 +47,16 @@ def sweep(store: Store, storage: EncryptedStorage) -> dict[str, int]:
     for scan in store.expired_scans():
         if scan["state"] in ("queued", *IN_FLIGHT):
             try:
-                state = store.request_control(scan["id"], "stop")
+                # A system stop: the file in hand is ended at once (review of PR #9), so
+                # originals never outlive their retention while a large file finishes.
+                state = store.request_control(scan["id"], "stop", RETENTION_ACTOR, now=True)
             except StoreError:
                 state = None  # finished meanwhile; next sweep deletes it
             if state != "stopped":  # a running scan stops at its next checkpoint
                 counts["stopping"] += 1
                 continue
         try:
-            delete_scan_files(store, storage, scan["id"], "retention_expired")
+            delete_scan_files(store, storage, scan["id"], "retention_expired", RETENTION_ACTOR)
             counts["deleted"] += 1
         except StoreError:
             counts["busy"] += 1  # e.g. a redaction run; retried next sweep

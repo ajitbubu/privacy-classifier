@@ -120,6 +120,48 @@ def slow_then_extract_child(conn, source, extension, settings, memory_mb):
     worker._extract_child(conn, source, extension, settings, memory_mb)
 
 
+def sleepy_child(conn, source, extension, settings, memory_mb):
+    """A file that would take thirty seconds: only an interrupt ends it in time."""
+    time.sleep(30)
+
+
+# Review of PR #9: a stop by the system (the retention sweep) ends the file in hand at once,
+# so expired originals never wait for a large file; a person's stop still finishes it (K3)
+def test_a_system_stop_ends_the_file_in_hand_at_once(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    worker = make_worker(store, storage, child_target=sleepy_child)
+    running = threading.Thread(target=worker.run_once)
+    started = time.monotonic()
+    running.start()
+    time.sleep(1.5)  # the first file's child is in its thirty-second sleep
+    assert store.request_control(scan_id, "stop", "retention sweep", now=True) == "stopping"
+    running.join(20)
+    assert not running.is_alive() and time.monotonic() - started < 20
+    assert store.get_scan(scan_id)["state"] == "stopped"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["not_scanned", "not_scanned"]
+
+
+# web K23 (review of PR #9): with one worker the retention sweep runs only between scans, so
+# the worker stops a scan that expires while it works, ending the file in hand
+def test_a_scan_that_expires_while_it_runs_is_stopped_at_once(env):
+    import sqlalchemy as sa
+
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    with store.engine.begin() as conn:
+        conn.execute(sa.update(store_mod.scans).where(store_mod.scans.c.id == scan_id)
+                     .values(expires_ms=store.clock() + 1_500))  # expires during the first file
+    worker = make_worker(store, storage, child_target=sleepy_child)
+    running = threading.Thread(target=worker.run_once)
+    started = time.monotonic()
+    running.start()
+    running.join(20)
+    assert not running.is_alive() and time.monotonic() - started < 20
+    assert store.get_scan(scan_id)["state"] == "stopped"
+    assert [f["stage"] for f in store.list_scan_files(scan_id)] == ["not_scanned", "not_scanned"]
+
+
 # PRD S2, S3; web K2: a pause waits for the file in hand to finish, superseding the cut-off
 # of ui eng D16, and the worker keeps its lease meanwhile.
 def test_pause_finishes_the_file_in_hand_and_resume_scans_the_rest(env):
@@ -154,6 +196,31 @@ def test_control_transitions(env):
         store.request_control(scan_id, "resume")
     with pytest.raises(StoreError):
         store.request_control(scan_id, "explode")
+
+
+# web K2, K3 (review of PR #9): the in-flight states' transitions. A worker holds the scan;
+# pausing and stopping wait for it, and a second Stop of a stopping scan changes nothing.
+def test_in_flight_control_transitions(env):
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    store.claim_next_scan({}, 60_000)
+    with pytest.raises(StoreError):
+        store.request_control(scan_id, "resume")  # running
+    assert store.request_control(scan_id, "pause") == "pausing"
+    for action in ("pause", "resume"):
+        with pytest.raises(StoreError):
+            store.request_control(scan_id, action)  # pausing
+    assert store.request_control(scan_id, "stop", "alex") == "stopping"  # stop wins over pause
+    assert store.scan_control(scan_id) == "stop"
+    events = len(store.scan_events(scan_id))
+    assert store.request_control(scan_id, "stop", "alex") == "stopping"  # a no-op, not a 409
+    assert len(store.scan_events(scan_id)) == events  # and not recorded twice
+    for action in ("pause", "resume"):
+        with pytest.raises(StoreError):
+            store.request_control(scan_id, action)  # stopping
+    with pytest.raises(StoreError) as error:
+        store.begin_delete(scan_id, 60_000)  # files stay while it is in flight
+    assert error.value.code == "scan_busy"
 
 
 def test_draft_rules(env):

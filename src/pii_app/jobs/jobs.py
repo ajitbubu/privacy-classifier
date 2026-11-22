@@ -35,7 +35,7 @@ from ..audit.normalize import NORMALIZATION_VERSION
 from ..connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
 from ..connectors.fs import FsConnector
 from ..detectors.merge import MERGE_VERSION
-from ..extract.core import extract_documents
+from ..extract.core import EXTRACTION_VERSION, extract_documents
 from ..extract.properties import READERS as CREATED_READERS
 from ..extract.properties import created_ms
 from ..pipeline import Pipeline
@@ -390,6 +390,8 @@ def scan_config_hash(pipeline: Pipeline, settings: Settings) -> str:
         "ocr": settings.ocr,
         "ocr_lang": settings.ocr_lang,
         "force_pdf_ocr": settings.force_pdf_ocr,
+        # web W31 (review of PR #9): what extraction reads; a new version rescans everything.
+        "extraction_version": EXTRACTION_VERSION,
     }
     # Added only for non-default engines so existing Tesseract hashes (and the
     # skip-unchanged state built on them) stay valid.

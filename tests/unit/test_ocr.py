@@ -136,6 +136,7 @@ def test_engine_change_forces_rescan_but_default_hash_is_unchanged():
     import json
 
     from pii_app.audit.normalize import NORMALIZATION_VERSION
+    from pii_app.extract.core import EXTRACTION_VERSION
     from pii_app.policy.policy import POLICY_VERSION
 
     pipeline = Pipeline()
@@ -145,12 +146,15 @@ def test_engine_change_forces_rescan_but_default_hash_is_unchanged():
     assert tesseract != paddle
 
     # Default settings hash exactly as before the engine option existed, so
-    # upgrading does not force a rescan of every unchanged asset.
+    # upgrading does not force a rescan of every unchanged asset. The extraction
+    # version is the exception, on purpose: what extraction reads changed (web W31,
+    # PDF form values), so every source rescans once (review of PR #9).
     before = {
         "detectors": [getattr(d, "name", type(d).__name__) for d in pipeline.detectors],
         "model_reference": None, "policy_version": POLICY_VERSION,
         "normalization_version": NORMALIZATION_VERSION,
         "ocr": True, "ocr_lang": "eng", "force_pdf_ocr": False,
+        "extraction_version": EXTRACTION_VERSION,
     }
     assert tesseract == hashlib.sha256(json.dumps(before, sort_keys=True).encode()).hexdigest()
 

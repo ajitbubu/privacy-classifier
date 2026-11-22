@@ -89,3 +89,15 @@ def test_the_api_records_the_signed_in_actor_and_returns_the_timeline(client):  
     assert [(e["action"], e["actor"]) for e in events] == [
         ("started", "alex"), ("completed", None), ("rescan", "alex")]
     assert all(isinstance(e["at_ms"], int) for e in events)
+
+
+# Review of PR #9: choosing the redaction style and deleting the files are on the timeline,
+# with who did it
+def test_the_redaction_style_and_file_deletion_are_recorded(client):  # noqa: F811
+    scan_id = scanned(client)
+    assert client.put(f"/v1/upload-scans/{scan_id}/redaction-style", json={"style": "blackout"},
+                      headers=NAMED).status_code == 200
+    assert client.delete(f"/v1/upload-scans/{scan_id}/files", headers=NAMED).status_code == 200
+    events = client.get(f"/v1/upload-scans/{scan_id}", headers=NAMED).json()["events"]
+    assert [(e["action"], e["actor"]) for e in events][-2:] == [
+        ("redaction_style_set", "alex"), ("files_deleted", "alex")]

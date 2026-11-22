@@ -86,11 +86,17 @@ export function policyFromSetup(name: string, setup: Setup) {
            style: setup.style, style_options: sentOptions(setup), overrides };
 }
 
+/** Per-type styles for the data types that are on (review of PR #9: sent as type_styles, how
+ *  a type is written when redacted, never a decision to redact it). */
+export function typeStyles(setup: Setup): Record<string, Style> {
+  return Object.fromEntries(Object.entries(setup.overrides).filter(([entity]) => setup.selected.includes(entity)));
+}
+
 /** The config Start Detection sends: data_types only when it differs from the pack. */
 export function scanConfig(catalog: Catalog, setup: Setup) {
   const { off, on } = modification(catalog, setup);
   return { pack: setup.pack, mode: setup.mode, style: setup.style, style_options: sentOptions(setup),
-           data_types: off || on ? [...setup.selected].sort() : null };
+           type_styles: typeStyles(setup), data_types: off || on ? [...setup.selected].sort() : null };
 }
 
 export const CATEGORY_SHORT: Record<string, string> = {

@@ -74,3 +74,42 @@ def test_the_style_is_set_only_on_a_finished_scan_with_no_redaction_running(clie
 # web W32: setting the style is an audited reviewer action, like a decision
 def test_setting_the_style_needs_a_reviewer():
     assert api.required_role("PUT", "/v1/upload-scans/{scan_id}/redaction-style") == "reviewer"
+
+
+# Review of PR #9: a per-type style changes how a redacted finding is written, never whether
+# it is redacted (a style once saved a 'redact' type rule, which redacted needs-review
+# findings and replaced a reviewer's Keep)
+def test_a_type_style_writes_redacted_findings_and_never_redacts_a_kept_one(client):  # noqa: F811
+    scan_id = detected(client)
+    client.put(f"/v1/upload-scans/{scan_id}/decisions/types/PHONE",
+               json={"decision": "keep", "reason": "Helpline"}, headers=NAMED)
+    seen = preview(client, scan_id)
+    response = client.put(style_url(scan_id), json={
+        "style": "label", "type_styles": {"EMAIL": "blackout", "PHONE": "asterisks"}}, headers=NAMED)
+    assert response.status_code == 200
+    assert response.json()["config"]["type_styles"] == {"EMAIL": "blackout", "PHONE": "asterisks"}
+    stale = client.post(f"/v1/upload-scans/{scan_id}/approve",
+                        json={"style": "label", "hashes": seen["hashes"], "confirm": True}, headers=NAMED)
+    assert stale.json()["detail"]["changed"] == ["config"]  # a new style: preview again
+
+    rows = {r["entity"]: r for r in preview(client, scan_id)["rows"]}
+    assert (rows["EMAIL"]["decision"], rows["EMAIL"]["style"]) == ("redact", "blackout")
+    assert (rows["PHONE"]["decision"], rows["PHONE"]["style"]) == ("keep", None)  # still kept
+    _seen, body = redacted_text(client, scan_id, "label")
+    assert body.startswith("Name: Alex Morgan\nEmail: ████") and body.endswith("Phone: +91 98765 43210\n")
+
+
+def test_type_styles_are_checked(client):  # noqa: F811
+    scan_id = detected(client)
+    for bad, code in (({"NOT_A_TYPE": "label"}, "unknown_data_type"), ({"EMAIL": "shout"}, "unknown_style")):
+        response = client.put(style_url(scan_id), json={"style": "label", "type_styles": bad}, headers=NAMED)
+        assert (response.status_code, response.json()["detail"]) == (422, code)
+
+
+# Review of PR #9: a saved policy's per-type styles reach the scan as type styles at start
+def test_type_styles_sent_at_start_write_the_copy(client):  # noqa: F811
+    scan_id, started = start_with(client, {"pack": "GDPR", "type_styles": {"EMAIL": "asterisks"}})
+    assert started.json()["config"]["type_styles"] == {"EMAIL": "asterisks"}
+    run_worker()
+    _seen, body = redacted_text(client, scan_id, "label")
+    assert body == "Name: Alex Morgan\nEmail: " + "*" * len("alex.morgan@example.com") + "\nPhone: [PHONE NUMBER]\n"

@@ -7,9 +7,9 @@ from test_worker import EMAIL_TEXT, make_scan, make_worker
 
 from pii_app.pipeline import Pipeline
 from pii_app.store import store as store_mod
-from pii_app.store.retention import delete_scan_files, sweep
+from pii_app.store.retention import RETENTION_ACTOR, delete_scan_files, sweep
 from pii_app.store.storage import EncryptedStorage
-from pii_app.store.store import Store, StoreError
+from pii_app.store.store import STOP_NOW, Store, StoreError
 from pii_app.transform.redaction_service import RedactionService
 
 DAY_MS = 86_400_000
@@ -224,8 +224,16 @@ def test_sweep_stops_a_running_expired_scan_first(env):
     store.claim_next_scan({}, 60_000)
     now["ms"] += 8 * DAY_MS
     assert sweep(store, storage)["stopping"] == 1
-    assert store.scan_control(scan_id) == "stop"
+    # Review of PR #9: a system stop, so the worker ends the file in hand at once.
+    assert store.scan_control(scan_id) == STOP_NOW
     assert store.get_scan(scan_id)["files_state"] == "present"
+    # A later sweep, still stopping: nothing changes and nothing fails.
+    assert sweep(store, storage)["stopping"] == 1
+    assert (store.get_scan(scan_id)["state"], store.scan_control(scan_id)) == ("stopping", STOP_NOW)
+    # Recorded once, with the sweep as the actor; a repeat changes nothing and records nothing.
+    assert [(e["action"], e["actor"]) for e in store.scan_events(scan_id)][-1] == (
+        "stop_requested", RETENTION_ACTOR)
+    assert sum(e["action"] == "stop_requested" for e in store.scan_events(scan_id)) == 1
 
 
 # Decided 2026-11-14 (PR #1 review): upload names are masked by pattern rules only,

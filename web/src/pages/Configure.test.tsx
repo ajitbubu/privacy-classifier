@@ -278,8 +278,10 @@ describe("Configure Detection page", () => {
     expect(await screen.findByText("Progress page")).toBeTruthy();
     const body = (path: string) => JSON.parse(
       fetchMock.mock.calls.find(([u]) => String(u).endsWith(path))![1]!.body as string);
-    expect(body("/decisions/types/PHONE")).toEqual({ decision: "redact", style: "partial" });
-    expect(body("/start")).toMatchObject({ pack: "GDPR", mode: "strict", style: "blackout", data_types: null });
+    // Review of PR #9: a policy's per-type styles go with the configuration, never as decisions.
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/decisions/"))).toBe(false);
+    expect(body("/start")).toMatchObject({ pack: "GDPR", mode: "strict", style: "blackout", data_types: null,
+                                           type_styles: { PHONE: "partial" } });
     await waitFor(() => expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull());
   });
 });

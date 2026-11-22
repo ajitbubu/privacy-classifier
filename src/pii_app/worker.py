@@ -57,7 +57,7 @@ from .schema import Document, ScanError
 from .settings import Settings, load_settings
 from .store import retention
 from .store.storage import EncryptedStorage, ObjectAccess, StorageError, load_key, segment_digest
-from .store.store import AssetRecord, LeaseLost, Store
+from .store.store import STOP_NOW, AssetRecord, LeaseLost, Store
 from .transform.redact import BOXED, RedactionError, removal_inventory
 from .transform.redaction_service import RedactionService
 from .transform.vault import build_vault
@@ -70,9 +70,9 @@ STALE_AFTER_MS = 120_000
 
 @dataclass(frozen=True)
 class ChildResult:
-    status: str  # ok | failed
+    status: str  # ok | failed | interrupted
     removals: list[str] | None = None  # parts a redacted copy will drop (ui eng D15)
-    code: str | None = None  # failure code
+    code: str | None = None  # failure code, or the control action that interrupted
 
 
 def _extract_child(conn: Any, source: ObjectAccess, extension: str, settings: Settings,
@@ -182,17 +182,26 @@ class ScanWorker:
             log.warning("scan superseded: lease lost", extra={"scan_id": scan["id"]})
         return True
 
+    def _expired(self) -> bool:
+        """web K23: the scan in hand is past its retention. With one worker the retention
+        sweep only runs between scans, so the worker stops an expired scan itself, at once."""
+        return self._expires_ms is not None and self.store.clock() >= self._expires_ms
+
     def _process(self, scan: dict[str, Any], lease: Any) -> None:
         scan_id = scan["id"]
+        self._expires_ms: int | None = scan.get("expires_ms")
         for file in self.store.list_scan_files(scan_id):
             if file["stage"] != "queued":
                 continue
-            action = self.store.scan_control(scan_id)
+            action = self.store.scan_control(scan_id) or ("stop" if self._expired() else None)
             if action:
                 self._release_for(lease, scan_id, action)
                 return
             self.store.set_file_stage(lease, file["id"], "extracting")
-            self._scan_file(lease, scan_id, file, scan.get("config") or {})
+            result = self._scan_file(lease, scan_id, file, scan.get("config") or {})
+            if result.status == "interrupted":  # a system stop (STOP_NOW): no file is finished
+                self._release_for(lease, scan_id, "stop")
+                return
             self.heartbeat()
         # Every file is finished; a pause or stop that arrived after the last
         # checkpoint has nothing left to act on.
@@ -207,8 +216,9 @@ class ScanWorker:
     def _scan_file(self, lease: Any, scan_id: str, file: dict[str, Any], config: dict[str, Any]) -> ChildResult:
         """Extract in the child and detect here, one batch at a time: each batch
         is saved before the next is read. A pause or stop waits for the file to
-        finish (web K2, K3; PRD S2, S4) and is honoured at the next checkpoint.
-        Records the outcome."""
+        finish (web K2, K3; PRD S2, S4) and is honoured at the next checkpoint; a system
+        stop (the retention sweep, STOP_NOW) ends the file at once, which is then not
+        scanned. Records the outcome, unless interrupted."""
         asset_base = dict(locator=f"upload/{file['ordinal']}", asset_digest=file["content_sha256"],
                           scan_config_hash=self.config_hash, metadata={})
         # Until the file finishes its asset row claims nothing about it.
@@ -251,8 +261,11 @@ class ScanWorker:
             self.store.add_file_batch(lease, file["id"], pending, stored)
 
         def tick() -> str | None:
-            # web K2, K3: a pause or stop never cuts the file off; keep the lease fresh
-            # (a large file can outlast STALE_AFTER_MS) so no other worker takes it over.
+            # web K2, K3: a person's pause or stop never cuts the file off; only a system
+            # stop does (web K23: retention must not wait hours for a large file).
+            if self.store.scan_control(scan_id) == STOP_NOW or self._expired():
+                return "stop"
+            # Keep the lease fresh (a large file can outlast STALE_AFTER_MS).
             self.store.heartbeat(lease)
             return None
 
@@ -268,6 +281,8 @@ class ScanWorker:
             status, payload = "failed", safe_code(exc.code)
         except StorageError as exc:  # the original is missing or damaged
             status, payload = "failed", exc.code
+        if status == "interrupted":
+            return ChildResult("interrupted", code=payload)
         if status == "failed":
             code = {"crashed": "extraction_crashed",
                     "time_limit": "file_time_limit"}.get(payload, payload)

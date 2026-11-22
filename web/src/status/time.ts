@@ -16,7 +16,11 @@ export const ESTIMATE_AFTER_MS = 30_000;
 export function activeMs(scan: Scan, now: number): number {
   const active = scan.active_ms ?? 0;
   if (scan.segment_started_ms) return active + Math.max(0, now - scan.segment_started_ms);
-  if (!active && scan.started_ms) return (scan.finished_ms ?? now) - scan.started_ms;  // before W5
+  // A scan from before W5 has no active time: the wall clock. Not a queued one: a full rescan
+  // waiting to start has active time 0 and its first run's start (review of PR #9).
+  if (!active && scan.started_ms && scan.state !== "queued") {
+    return (scan.finished_ms ?? now) - scan.started_ms;
+  }
   return active;
 }
 

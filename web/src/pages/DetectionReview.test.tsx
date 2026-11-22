@@ -98,6 +98,69 @@ describe("Detection Review", () => {
     expect(screen.getByRole("button", { name: "Person, 94% confidence" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  // Review of PR #9: after Hide Original, the original text is gone at once, never left on
+  // screen while (or because) the shapes are slow to come
+  it("hides the original at once, even while the shapes are still coming", async () => {
+    const user = userEvent.setup();
+    let release: () => void = () => {};
+    const fetchMock = vi.fn(async (url: string) => {
+      if (!String(url).includes("/document")) return new Response(JSON.stringify(SCAN), { status: 200 });
+      if (String(url).includes("original=true")) return new Response(JSON.stringify(doc(true)), { status: 200 });
+      await new Promise<void>((resolve) => { release = resolve; });  // shapes: slow
+      return new Response(JSON.stringify(doc(false)), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    renderPage();
+    await screen.findByText("Reading the file…");
+    release();
+    await user.click(await screen.findByRole("button", { name: /Show Original/ }));
+    await waitFor(() => expect(document.body.textContent).toContain("Asha Verma"));
+    await user.click(screen.getByRole("button", { name: /Hide Original/ }));
+    expect(document.body.textContent).not.toContain("Asha Verma");  // before the shapes arrive
+    release();
+  });
+
+  // Review of PR #9: a file id from a link is used only if it is one of this scan's files
+  it("never requests a file that isn't one of the scan's", async () => {
+    const fetchMock = routes();
+    render(<AsRole role="reviewer"><MemoryRouter
+        initialEntries={["/scans/s1/detections?file=f2%2Fdocument%3Foriginal%3Dtrue%23"]}><Routes>
+      <Route path="/scans/:id/detections" element={<DetectionReview />} />
+    </Routes></MemoryRouter></AsRole>);
+    await screen.findByRole("heading", { name: "Detections" });
+    expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/files/")))
+      .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
+  });
+
+  it("names every category in the legend, health as health", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1": SCAN, "GET /v1/upload-scans/s1/files/f2/document": () => ({
+      ...doc(false), sections: [{ locus: "pdf/page/1/form", text: SHAPED,
+        spans: [{ ...SPANS[0], category: "phi", type_name: "Medical record number" }] }] }) });
+    renderPage();
+    const legend = await screen.findByRole("list", { name: "Legend" });
+    await waitFor(() => expect(legend.textContent).toContain("Health information"));
+    expect(legend.textContent).not.toContain("Personal information");
+  });
+
+  // Review of PR #9: a refused original goes back to the shapes and says why; the toggle and
+  // the labelled pane never disappear
+  it("goes back to the shapes when the original can't be shown", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": SCAN });
+    fetchMock.mockImplementation(async (url: string) => {
+      if (!String(url).includes("/document")) return new Response(JSON.stringify(SCAN), { status: 200 });
+      if (String(url).includes("original=true")) {
+        return new Response(JSON.stringify({ detail: "role_required" }), { status: 403 });
+      }
+      return new Response(JSON.stringify(doc(false)), { status: 200 });
+    });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: /Show Original/ }));
+    expect((await screen.findByRole("alert")).textContent).toContain("The original couldn't be shown");
+    expect(await screen.findByRole("button", { name: /Show Original/ })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Detections" })).toBeTruthy();
+  });
+
   // web K6, K18: viewers never see the original
   it("offers no Show Original to a viewer", async () => {
     routes();

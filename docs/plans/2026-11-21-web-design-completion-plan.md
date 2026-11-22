@@ -89,6 +89,17 @@ Asked by the user later on 2026-11-21 (after testing a filled PDF form):
   each finding beside it (type, confidence, validation, decision, style). The original side follows
   K20's rule.
 
+Decided by the user in the review of PR #9 (2026-11-21):
+
+- **K22 — A per-type style is how a type is written, never whether it is redacted.** It lives in
+  the scan configuration (`type_styles`, beside the default style and its options), set at Start
+  Detection from a saved policy and by the redaction job. A finding's style is its own decision's,
+  else its type's, else the default (store.effective_style). A kept or needs-review finding stays
+  kept. (It used to save a 'redact' type rule, which redacted needs-review findings.)
+- **K23 — A system stop ends the file in hand at once.** A person's Pause and Stop still finish
+  it (K2, K3), but the retention sweep's stop (`stop_now`) interrupts it, so originals never
+  outlive their retention while a large file finishes; that file is then not scanned.
+
 ## Tasks
 
 Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and those rows.
@@ -230,6 +241,27 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   view showed them): its own child path (`kind="pdf"`, preview.pdf_texts; span_values for tokens
   is unchanged), and each row says how the copy writes it (`output`): a PDF page value is a black
   box whatever the style, a form field is left out. Done 2026-11-21.
+- [x] **W37** Fixes from the review of PR #9 (2026-11-21):
+  - **Form fields:** a /Parent chain that loops fails the file (`pdf_form_invalid`, depth 32) instead of hanging. Only text and choice fields are read, so a signature's binary value is skipped. Values are read on OCR pages too.
+  - **Rescans:** `EXTRACTION_VERSION` is in the scheduled-scan hash, so sources rescan.
+  - **Viewers:**
+    - Preview and the document view keep only text whose segment digest matches the scan; any other is unavailable or unplaced.
+    - The document gives each section the writer's merged redactions, and After is full length.
+    - The web slices by code point.
+    - Hide Original never shows a stale answer, and usePoll keeps only the latest.
+    - A link's file id is checked and encoded.
+    - Unplaced findings are listed in the job.
+  - **Styles:** per-type styles live in the configuration (K22).
+  - **Retention:** the sweep's stop interrupts the file (K23), and a second Stop is a no-op.
+  - **Queries:** a file's findings come from one joined query.
+  - **Timeline:** the style choice and file deletion are recorded, and retention is named as the actor.
+  - **Smaller fixes:** queued-rescan elapsed time, category colours and legend, screen-reader text, the PDF box drawn solid, long tab names wrap, valid description lists, stop announcements, stale comments, and PRD V1.
+  - **After a re-review of the fixes:**
+    - The worker stops a scan that expires while it runs, because with one worker the sweep runs only between scans (K23).
+    - Byte-string and stream form values are decoded, not dropped.
+    - A failed Show Original goes back to the shapes.
+    - A repeated system stop or a retried delete records once (files_deleted is recorded when the objects are gone).
+    - original_viewed is recorded only when original text was shown.
 
 ## PRD coverage
 

@@ -22,9 +22,12 @@ const SPANS = [
   span({ occurrence_id: "o2", start: 32, end: 42, entity: "PAYMENT_CARD", type_name: "Payment card number",
          category: "pfi", score: 0.58, decision: "keep", style: null, after: null, needs_review: true }),
 ];
+// What the writer redacts (the server merges these): Person; the kept card is not one.
+const REDACTIONS = [{ start: 11, end: 21, entity: "PERSON", after: "[PERSON]", occurrence_ids: ["o1"] }];
 const doc = (original: boolean, output = "text") => ({ file_id: "f2", name: "form.pdf", original, unplaced: [],
   unavailable_reason: null,
-  sections: [{ locus: "pdf/page/1/form", text: original ? TEXT : SHAPED, spans: SPANS, output }] }) as unknown as FileDocument;
+  sections: [{ locus: "pdf/page/1/form", text: original ? TEXT : SHAPED, spans: SPANS, output,
+               redactions: REDACTIONS }] }) as unknown as FileDocument;
 
 function show(onSet = vi.fn(), readOnly = false) {
   render(<RedactionSideBySide scan={SCAN} style="label" version={0} readOnly={readOnly} canSeeOriginal={!readOnly}
@@ -85,14 +88,37 @@ describe("Redaction job, side by side", () => {
   it("shows a PDF's black boxes and left-out form fields as the copy has them", async () => {
     mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({
       ...doc(false), sections: [
-        { locus: "pdf/page/1", text: SHAPED, spans: SPANS, output: "boxes" },
-        { locus: "pdf/page/1/form", text: SHAPED, spans: SPANS, output: "removed" }] }) });
+        { locus: "pdf/page/1", text: SHAPED, spans: SPANS, output: "boxes",
+          redactions: [{ ...REDACTIONS[0], after: "█".repeat(10) }] },
+        { locus: "pdf/page/1/form", text: SHAPED, spans: SPANS, output: "removed", redactions: [] }] }) });
     show();
     const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
     expect(within(redacted).getByRole("button", { name: "Person, covered by a black box" })).toBeTruthy();
     expect(redacted.textContent).not.toContain("[PERSON]");
     expect(redacted.textContent).toContain("Left out of the copy");
     expect(redacted.textContent).toContain("every redacted value is a black box");
+  });
+
+  // Review of PR #9: the redacted side is what the writer writes: a redacted detection inside
+  // a kept one is redacted (the server's merged redactions), and unplaced ones are listed
+  it("redacts what the writer redacts, inside a kept detection too, and lists unplaced ones", async () => {
+    const user = userEvent.setup();
+    const outer = { ...SPANS[0], occurrence_id: "outer", decision: "keep", style: null, after: null };
+    const inner = { ...SPANS[0], occurrence_id: "inner", start: 11, end: 15, entity: "FIRST_NAME",
+                    type_name: "First name", after: "[FIRST NAME]" };
+    const lost = { ...SPANS[0], occurrence_id: "lost", locus: "pdf/page/2", type_name: "Email address" };
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({ ...doc(false), unplaced: [lost],
+      sections: [{ locus: "pdf/page/1/form", text: SHAPED, spans: [outer, inner], output: "text",
+                   redactions: [{ start: 11, end: 15, entity: "FIRST_NAME", after: "[FIRST NAME]",
+                                  occurrence_ids: ["inner"] }] }] }) });
+    show();
+    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    expect(redacted.textContent).toContain("XXXX XXXX: [FIRST NAME] XXXXX");
+    const list = screen.getByRole("heading", { name: /Not Shown in the Text \(1\)/ }).closest("section")!;
+    await user.click(within(list).getByRole("button", { name: "Email address" }));
+    const detail = screen.getByRole("complementary");
+    expect(within(detail).getByRole("heading", { name: "Email address" })).toBeTruthy();
+    expect(detail.textContent).toContain("Not shown in the text");
   });
 
   it("gives a viewer no original and no decisions", async () => {

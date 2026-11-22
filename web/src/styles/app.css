@@ -119,7 +119,8 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
 
 /* Shared bits from the artboards. */
 .tabs44.dsg-tabslist { height: auto; gap: 8px; flex-wrap: wrap; }  /* never wider than a phone */
-.tabs44 .dsg-tab { height: 44px; padding: 0 6px; font-size: 15px; }
+.tabs44 .dsg-tab { height: auto; min-height: 44px; padding: 0 6px; font-size: 15px;
+  white-space: normal; overflow-wrap: anywhere; max-width: 100%; }  /* a long file name wraps */
 /* A table's scroller holds everything in it, visually hidden text included: an
    absolutely positioned .sr-only cell would otherwise widen the page on a phone. */
 .dsg-table-container { position: relative; }
@@ -407,17 +408,24 @@ a.dsg-btn:hover { text-decoration: none; }
 .dv-text { font-family: Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.9; padding: 12px 14px;
   border-radius: 12px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
   max-height: 560px; overflow-y: auto; }
+/* One colour per data category (review of PR #9: health and the rest are not shown as PI).
+   --dv-line marks the value; --dv-ink is text and the redacted chip, 4.5:1 on white. */
+.dv-cat-pi { --dv-tint: rgba(8, 109, 232, .12); --dv-line: #086DE8; --dv-ink: #0B4FA8; }
+.dv-cat-phi { --dv-tint: rgba(15, 118, 110, .12); --dv-line: #0F766E; --dv-ink: #115E59; }
+.dv-cat-pfi { --dv-tint: rgba(194, 65, 12, .12); --dv-line: #C2410C; --dv-ink: #9A3412; }
+.dv-cat-sens { --dv-tint: rgba(124, 58, 237, .12); --dv-line: #7C3AED; --dv-ink: #5B21B6; }
+.dv-cat-oid { --dv-tint: rgba(71, 85, 105, .14); --dv-line: #475569; --dv-ink: #334155; }
+.dv-cat-cred { --dv-tint: rgba(185, 28, 28, .12); --dv-line: #B91C1C; --dv-ink: #991B1B; }
+.dv-cat-custom { --dv-tint: rgba(162, 28, 175, .12); --dv-line: #A21CAF; --dv-ink: #86198F; }
 .dv-hit { font: inherit; cursor: pointer; padding: 1px 4px; margin: 0 1px; border: 0; border-radius: 4px;
-  background: rgba(8, 109, 232, .12); border-bottom: 2px solid #086DE8; color: inherit; }
-.dv-hit.dv-cat-pfi { background: rgba(194, 65, 12, .12); border-bottom-color: #C2410C; }
-.dv-hit--labels { color: #0B4FA8; font-weight: 600; }
-.dv-hit--labels.dv-cat-pfi { color: #9A3412; }
+  background: var(--dv-tint, rgba(8, 109, 232, .12)); border-bottom: 2px solid var(--dv-line, #086DE8);
+  color: inherit; }
+.dv-hit--labels { color: var(--dv-ink, #0B4FA8); font-weight: 600; }
 .dv-hit--review { border: 1.5px dashed #9A3412; }
 .dv-hit--on { box-shadow: 0 0 0 2px #086DE8, 0 0 0 4px rgba(8, 109, 232, .2); }
 .dv-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .dv-conf { font-family: var(--font-sans, Inter, sans-serif); font-size: 11px; }
-.dv-swatch.dv-cat-pi { background: rgba(8, 109, 232, .14); border-bottom: 2px solid #086DE8; }
-.dv-swatch.dv-cat-pfi { background: rgba(194, 65, 12, .14); border-bottom: 2px solid #C2410C; }
+.dv-swatch[class*="dv-cat-"] { background: var(--dv-tint); border-bottom: 2px solid var(--dv-line); }
 .dv-locked { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
   padding: 48px 32px; text-align: center; }
 .dv-locked h3 { margin: 0; font-size: 16px; }
@@ -438,8 +446,7 @@ a.dsg-btn:hover { text-decoration: none; }
 /* Redaction job, side by side (web W34; design canvas Redaction artboard). */
 .rv { display: flex; flex-direction: column; gap: 16px; }
 .rv .dv-pane { flex: 1 1 340px; }
-.dv-hit.rv-out { color: #fff; background: #0B4FA8; border-bottom: 0; font-weight: 600; }
-.dv-hit.rv-out.dv-cat-pfi { background: #9A3412; }
+.dv-hit.rv-out { color: #fff; background: var(--dv-ink, #0B4FA8); border-bottom: 0; font-weight: 600; }
 .dv-hit.rv-kept { background: transparent; border: 1.5px dashed #64748B; }
 .rv-detail { flex: 0 1 320px; min-width: 260px; display: flex; flex-direction: column; gap: 16px; padding: 20px;
   box-sizing: border-box; align-self: flex-start; }
@@ -450,8 +457,14 @@ a.dsg-btn:hover { text-decoration: none; }
 .rv-review { margin: 0; padding: 8px 10px; border-radius: 8px; background: rgba(194, 65, 12, .1); color: #9A3412;
   font-size: 12px; font-weight: 500; }
 .rv-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.dv-hit.rv-box { color: transparent; background: #0D1120; border-bottom: 0; text-shadow: none; }
-.dv-hit.rv-box.dv-hit--on { color: transparent; }
+.dv-hit.rv-box { color: #0D1120; background: #0D1120; border-bottom: 0; }
+/* Forced colours drop backgrounds and shadows: keep the box solid and the selection visible. */
+@media (forced-colors: active) {
+  .dv-hit.rv-box { forced-color-adjust: none; }
+  .dv-hit--on { outline: 2px solid Highlight; outline-offset: 1px; }
+}
 .rv-removed { margin: 0; padding: 12px 14px; border-radius: 12px; border: 1.5px dashed var(--border);
   color: var(--muted-foreground); font-size: 13px; }
 .rv-foot { margin: 0; font-size: 12px; }
+.rv-unplaced { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+dd.note { margin: 0; font-weight: 400; }  /* the note under a figure, in its own dd */

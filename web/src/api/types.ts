@@ -45,6 +45,8 @@ export interface StyleOptions {
 export interface ScanConfig {
   pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced"; style?: Style;
   style_options?: StyleOptions;
+  /** Review of PR #9: how each data type is written when redacted (never whether). */
+  type_styles?: Record<string, Style>;
 }
 
 export interface Scan {
@@ -62,7 +64,8 @@ export interface Scan {
 /** PRD S7: one control action or outcome. actor is null when the scan itself changed state. */
 export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
-    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed";
+    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
+    | "redaction_style_set" | "files_deleted";
   actor: string | null; at_ms: number;
 }
 
@@ -159,12 +162,18 @@ export interface DocumentSpan {
   style?: Style | null; after?: string | null; reason?: string | null;
 }
 
+export interface DocumentRedaction {
+  start: number; end: number; entity: string; after: string | null; occurrence_ids: string[];
+}
+
 /** web W33: a file's text with its detections; shapes unless `original` (a reviewer asked). */
 export interface FileDocument {
   file_id: string; name: string; original: boolean;
   /** web W34: how the copy writes a section: each value's style output ("text"), a black box
    *  whatever the style ("boxes": a PDF's pages become images), or not at all ("removed"). */
-  sections: { locus: string; text: string; spans: DocumentSpan[]; output?: "text" | "boxes" | "removed" }[];
+  sections: { locus: string; text: string; spans: DocumentSpan[]; output?: "text" | "boxes" | "removed";
+                /** Review of PR #9: what the writer redacts, merged as it merges (kept ones ignored). */
+                redactions?: DocumentRedaction[] }[];
   unplaced: (DocumentSpan & { locus: string })[];
   unavailable_reason: string | null;
 }

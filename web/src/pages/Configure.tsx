@@ -81,12 +81,8 @@ export function Configure() {
     setStarting(true);
     setStartProblem(null);
     try {
-      // A policy's own styles per type become the scan's rules, as before (PRD X2).
-      for (const [entity, style] of Object.entries(chosen.overrides)) {
-        if (chosen.selected.includes(entity)) {
-          await api.setTypeDecision(id, entity, { decision: "redact", style });
-        }
-      }
+      // A policy's own styles per type go with the configuration (PRD X2): how each type is
+      // written when redacted, never a decision to redact it (review of PR #9).
       await api.startScan(id, scanConfig(catalogData, chosen));
       clearSetup(id);
       announce("Detection started");

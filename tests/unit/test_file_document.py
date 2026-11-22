@@ -150,3 +150,89 @@ def test_each_detection_carries_what_the_copy_will_write(client):  # noqa: F811
 def test_an_unknown_style_is_refused(client):  # noqa: F811
     scan_id = scanned(client)
     assert document(client, scan_id, style="shout").status_code == 422
+
+
+# Review of PR #9: a page the scan read differently (OCR, forced OCR) gives other text when
+# read again without OCR; the scan's offsets would mark the wrong words. Only text whose
+# keyed digest matches the scan's is shown; the rest of its detections are listed unplaced.
+def test_text_the_scan_did_not_read_is_left_out_and_its_detections_listed(client):  # noqa: F811
+    import sqlalchemy as sa
+    from test_redact_pdf import build, text_stream
+
+    from pii_app.store.store import scan_files
+
+    data = build([text_stream([f"Contact: {EMAIL}"])])
+    scan_id = scanned(client, files=(("page.pdf", data),))
+    store = api.app.state.uploads.store
+    with store.engine.begin() as conn:  # as if the scan had read this page with OCR
+        conn.execute(sa.update(scan_files).where(scan_files.c.scan_id == scan_id)
+                     .values(segment_digests={"pdf/page/1": "0" * 64}))
+    body = document(client, scan_id, original="true").json()
+    assert body["sections"] == []
+    assert [(s["entity"], s["locus"]) for s in body["unplaced"]] == [("EMAIL", "pdf/page/1")]
+    assert ("original_viewed", "alex") not in events(client, scan_id)  # nothing was shown
+    rows = client.get(f"/v1/upload-scans/{scan_id}/preview", headers=NAMED).json()["rows"]
+    assert [(r["entity"], r["unavailable_reason"]) for r in rows] == [("EMAIL", "source_unavailable")]
+
+
+# Review of PR #9: the redacted view shows what the writer writes. Kept detections are
+# ignored (a redacted one inside a kept one is still redacted); overlapping redacted ones
+# become their union with the strictest style (redact.merge_spans)
+def test_redactions_merge_as_the_writer_merges_them():
+    from pii_app.transform.document import _redactions
+    from pii_app.transform.redact import style_options
+
+    text = "Contact Asha Verma today"
+    span = lambda o, a, b, entity, decision, style: {  # noqa: E731
+        "occurrence_id": o, "start": a, "end": b, "entity": entity, "decision": decision,
+        "style": style, "label_number": None}
+    spans = [span("person", 8, 18, "PERSON", "keep", None),
+             span("first", 8, 12, "FIRST_NAME", "redact", "label"),
+             span("last", 11, 18, "LAST_NAME", "redact", "blackout")]
+    [merged] = _redactions(text, "text", spans, "text", style_options(None))
+    assert (merged["start"], merged["end"], merged["entity"]) == (8, 18, "LAST_NAME")  # blackout is stricter
+    assert merged["after"] == "█" * 10 and merged["occurrence_ids"] == ["first", "last"]
+    assert _redactions(text, "pdf/page/1/form", spans, "removed", style_options(None)) == []
+    [boxed] = _redactions(text, "pdf/page/1", spans, "boxes", style_options(None))
+    assert boxed["after"] == "█" * 10
+
+
+# Review of PR #9: After is as long as the value, past the 64 characters a shape shows
+def test_after_is_as_long_as_the_value():
+    from pii_app.transform.preview import after_text
+    from pii_app.transform.redact import mask, style_options
+
+    value = "Flat 12, " + "Long Street " * 8
+    assert len(value) > 64
+    options = style_options(None)
+    assert after_text(value, "ADDRESS", "asterisks", options, None) == mask(value, "ADDRESS", "asterisks", options)
+    assert after_text(value, "ADDRESS", "blackout", options, None) == mask(value, "ADDRESS", "blackout", options)
+    assert after_text("s3cr3t-token-value", "SECRET", "asterisks", options, None) == "*" * 8  # web K1
+
+
+# Review of PR #9: the shared key is nobody in particular, so it never gets the original
+def test_the_shared_key_cannot_see_the_original(client):  # noqa: F811
+    scan_id = scanned(client)
+    api.app.dependency_overrides[api.authenticate] = lambda: api.SHARED_KEY_ACTOR
+    try:
+        refused = document(client, scan_id, original="true")
+        assert (refused.status_code, refused.json()["detail"]) == (403, "named_actor_required")
+        assert document(client, scan_id).status_code == 200  # shapes are fine
+    finally:
+        api.app.dependency_overrides.pop(api.authenticate)
+    assert "original_viewed" not in [action for action, _ in events(client, scan_id)]
+
+
+# Review of PR #9: a file too large, or a text too long, says so; nothing is cut
+@pytest.mark.parametrize(("limit", "value", "reason"), [
+    ("MAX_BYTES", 10, "file_too_large_to_view"),
+    ("MAX_VIEW_CHARS", 10, "document_too_long_to_view"),
+])
+def test_a_file_too_big_to_view_says_so(client, monkeypatch, limit, value, reason):  # noqa: F811
+    from pii_app.transform import document as document_mod
+
+    scan_id = scanned(client)
+    monkeypatch.setattr(document_mod, limit, value)
+    body = document(client, scan_id, original="true").json()
+    assert (body["sections"], body["unavailable_reason"]) == ([], reason)
+    assert "original_viewed" not in [action for action, _ in events(client, scan_id)]

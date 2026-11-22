@@ -515,6 +515,16 @@ class ScanConfig(BaseModel):
     mode: Literal["strict", "balanced"] = "balanced"
     style: str = "label"
     style_options: StyleOptionsBody = Field(default_factory=StyleOptionsBody)
+    # Review of PR #9: data type -> the style it is written with when redacted (a saved
+    # policy's per-type styles). How it is written, never whether (store.effective_style).
+    type_styles: dict[str, str] = Field(default_factory=dict)
+
+
+def _check_type_styles(type_styles: dict[str, str], up: "Uploads | None" = None) -> None:
+    for entity, style in type_styles.items():
+        if not is_data_type(entity):
+            raise HTTPException(422, "unknown_data_type")
+        _check_style(style, up)
 
 
 class Control(BaseModel):
@@ -572,7 +582,7 @@ def delete_upload_scan_files(scan_id: str, request: Request, actor: str = Depend
     if scan is not None and scan["state"] != "draft" and actor_role(request, actor) == "reviewer":
         raise HTTPException(403, "role_required")
     try:
-        delete_scan_files(up.store, up.storage, scan_id, "user_request")
+        delete_scan_files(up.store, up.storage, scan_id, "user_request", actor)
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
@@ -696,6 +706,7 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
     _check_style(body.style)  # gap T43: fpe is refused by name
     if body.style not in STYLES:
         raise HTTPException(422, "unknown_style")
+    _check_type_styles(body.type_styles)
 
 
 # PRD S1
@@ -705,6 +716,7 @@ def start_upload_scan(scan_id: str, body: ScanConfig, actor: str = Depends(authe
     custom = {row["entity"]: row for row in up.store.list_custom_types()}
     _check_scan_config(body, set(custom))
     _check_style(body.style, up)
+    _check_type_styles(body.type_styles, up)
     config = body.model_dump()
     # The definitions of the custom types this scan uses are copied into its
     # configuration: deleting or re-adding one later cannot change what this
@@ -873,7 +885,7 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
     document = file_document(up.store, up.storage, scan, file, original,
                              PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
                              chosen)
-    if original and document["unavailable_reason"] is None:
+    if original and document["sections"]:  # only when some original text was shown
         up.store.record_event(scan_id, "original_viewed", actor)
     return document
 
@@ -945,6 +957,7 @@ def put_finding_decision(scan_id: str, occurrence_id: str, body: FindingDecision
 class RedactionStyleBody(BaseModel):
     style: str
     style_options: StyleOptionsBody = Field(default_factory=StyleOptionsBody)
+    type_styles: dict[str, str] = Field(default_factory=dict)  # review of PR #9
 
 
 # web W32 (K19): detection and redaction are separate; the redaction job sets the style
@@ -953,8 +966,10 @@ def put_redaction_style(scan_id: str, body: RedactionStyleBody, actor: str = Dep
                         up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     _check_style(body.style, up)
+    _check_type_styles(body.type_styles, up)
     try:
-        up.store.set_redaction_style(scan_id, body.style, body.style_options.model_dump())
+        up.store.set_redaction_style(scan_id, body.style, body.style_options.model_dump(),
+                                     body.type_styles, actor)
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id))
@@ -1215,6 +1230,9 @@ class PolicyBody(ScanConfig):
     name: str = Field(min_length=1, max_length=100)
     data_types: list[str] = Field(min_length=1)  # always the full selection
     overrides: dict[str, str] = Field(default_factory=dict)  # data type -> style
+    # A policy's per-type styles are its `overrides`; a scan started from it sends them
+    # as type_styles. Not stored twice.
+    type_styles: dict[str, str] = Field(default_factory=dict, exclude=True)
 
 
 def _policy_view(row: dict[str, Any]) -> dict[str, Any]:

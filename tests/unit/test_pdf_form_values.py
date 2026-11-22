@@ -100,14 +100,49 @@ def test_a_streamed_pdf_has_the_form_values_too(monkeypatch):
     assert [segments[1].text[a:b] for a, b in segments[1].label_spans] == LABELS
 
 
-# web W31: OCR reads the values as drawn on the page; they are not read twice
-def test_a_page_read_with_ocr_has_no_separate_form_segment(monkeypatch):
+# web W31 (review of PR #9): a page read with OCR still has its stored form values read: a
+# value need not be drawn (a hidden field, a stale appearance), so OCR alone can miss it
+def test_a_page_read_with_ocr_still_has_its_form_values(monkeypatch):
     def ocr_pages(reader, source, **_):
-        yield 0, f"Full name Asha Verma {EMAIL}", "pdf_ocr", "Page 1: OCR used.", None
+        yield 0, "Savings account opening form", "pdf_ocr", "Page 1: OCR used.", None
 
     monkeypatch.setattr(extract_mod, "pdf_pages", ocr_pages)
     document = extract(form_pdf(page_text=b""), "form.pdf", ocr=True)
-    assert [s.method for s in document.segments] == ["pdf_ocr"]
+    assert [s.method for s in document.segments] == ["pdf_ocr", "pdf_form"]
+    assert document.segments[1].text == FORM_TEXT
+
+
+# Review of PR #9: a /Parent chain that loops hung extraction for good (the scheduler and
+# POST /v1/scans parse in-process). It now fails the file explicitly.
+def test_a_form_field_whose_parents_loop_fails_the_file_explicitly():
+    from pii_app.schema import ScanError
+
+    looping = [b"<< /Type /Annot /Subtype /Widget /Rect [72 600 300 620] /Parent 101 0 R >>",
+               b"<< /T (p) /FT /Tx /V (x) /Parent 100 0 R >>"]
+    data = build([text_stream(["Form"])], extra=looping, page_dict=b"/Annots [100 0 R]")
+    with pytest.raises(ScanError) as error:
+        extract(data, "form.pdf", ocr=False)
+    assert error.value.code == "pdf_form_invalid"
+
+
+# Review of PR #9: a value pypdf cannot decode as PDF text (raw UTF-8 from a non-conformant
+# producer: "í" is C3 AD, and AD is undefined) is decoded here, never dropped
+def test_a_byte_string_value_is_decoded_not_dropped():
+    value = "María maria@example.com".encode()
+    widget = [b"<< /Type /Annot /Subtype /Widget /Rect [72 600 300 620] /FT /Tx /T (name) /V <"
+              + value.hex().encode() + b"> >>"]
+    data = build([text_stream(["Form"])], extra=widget, page_dict=b"/Annots [100 0 R]")
+    [_page, form] = extract(data, "form.pdf", ocr=False).segments
+    assert form.text == "name: María maria@example.com"
+
+
+# Review of PR #9: a signature field's value is a dictionary of binary data, not text; it
+# was scanned as tens of thousands of characters of escaped bytes
+def test_a_signature_field_gives_no_text():
+    signed = [b"<< /Type /Annot /Subtype /Widget /Rect [72 600 300 620] /FT /Sig /T (sig) /V 101 0 R >>",
+              b"<< /Type /Sig /Filter /Adobe.PPKLite /Contents <" + b"00" * 4096 + b"> >>"]
+    data = build([text_stream(["Signed form"])], extra=signed, page_dict=b"/Annots [100 0 R]")
+    assert [s.anchor.path for s in extract(data, "form.pdf", ocr=False).segments] == ["pdf/page/1"]
 
 
 # web W31: the redacted copy is page images without form fields, so a finding in a
