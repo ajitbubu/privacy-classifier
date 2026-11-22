@@ -2,6 +2,11 @@
  *  reason says how to fix it). Unknown codes still show their code. */
 const REASONS: Record<string, { text: string; fix: string }> = {
   kept_by_reviewer: { text: "Kept by reviewer", fix: "Change the decision in Preview to redact it." },
+  // web W25: a scheduled source is scanned and reported, never changed in place.
+  report_only_source: { text: "Sources are scanned and reported, never changed",
+                        fix: "Fix it in the source, or mark it Not Sensitive if it isn't personal data." },
+  marked_not_sensitive: { text: "Marked Not Sensitive by a reviewer",
+                          fix: "Undo the mark if it is personal data after all." },
   // gap T33
   kept_needs_review: { text: "Kept: needs review, and nobody chose Redact",
                        fix: "Open Preview, choose Redact for the ones that are personal data, and approve again." },

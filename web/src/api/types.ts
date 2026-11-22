@@ -206,3 +206,36 @@ export interface Overview {
   attention: AttentionItem[];
   truncated: boolean;
 }
+
+/** web W25: findings across uploads (items) or across sources (values); never mixed (K15). */
+export type FindingScope = "uploads" | "sources";
+export type FindingStatus = "awaiting" | "not_redacted" | "redacted" | "open" | "not_sensitive";
+export type FindingTab = "needs_action" | "all" | FindingStatus;
+
+export interface FindingRow {
+  id: string; kind: "upload" | "source"; entity: string; type_name: string; category: OverviewCategory;
+  /** web K1: the value's shape, every character masked; a source's is its type's example. */
+  shape: string | null; shape_is_example: boolean; score: number | null; validation: string;
+  detectors: string[]; status: FindingStatus; reason: string | null; style: Style | null;
+  source_id: string; source_name: string; source_kind: string; location: string; locus: string;
+  file_id: string | null; found_ms: number; packs: string[];
+  suppression?: { actor: string; reason: string; created_ms: number } | null;
+}
+
+export interface FindingsPage {
+  scope: FindingScope; unit: "items" | "values";
+  status_counts: Partial<Record<FindingStatus, number>>;
+  category_counts: ({ id: OverviewCategory } & Partial<Record<FindingStatus, number>>)[];
+  sources: { id: string; name: string }[];
+  packs: { id: string; label: string }[];
+  total: number; offset: number; limit: number; rows: FindingRow[]; truncated: boolean;
+}
+
+export interface FindingQuery {
+  scope: FindingScope; status: FindingTab; category?: string; pack?: string; source?: string;
+  q?: string; offset?: number;
+}
+
+export interface FindingDetail extends FindingRow {
+  history: { what: string; actor: string | null; at_ms: number }[];
+}

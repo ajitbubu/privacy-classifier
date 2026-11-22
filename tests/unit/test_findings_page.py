@@ -1,0 +1,114 @@
+"""The Findings page's data (web W25): upload items and source values are listed and counted
+apart (web K15); each upload item has the outcome Scan Results gives it; a source value is
+open until a reviewer marks it Not Sensitive; rows carry shapes, never values (web K1); the
+CSV export cannot run as a spreadsheet formula. Invented values."""
+
+import json
+
+from test_decisions import PHONE_AND_EMAIL
+from test_overview import redact_all, scanned, scheduled
+from test_worker import EMAIL_TEXT, env  # noqa: F401  (fixture)
+
+from pii_app.api.findings import export_csv, finding_detail, list_findings
+
+VALUES = ("alex.morgan", "98765", "asha.rao", "hunter2")
+
+
+def test_upload_items_awaiting_then_redacted(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT])
+    page = list_findings(store, "uploads")
+    assert page["unit"] == "items" and page["total"] == 3
+    assert page["status_counts"] == {"awaiting": 3, "not_redacted": 0, "redacted": 0}
+    row = page["rows"][0]
+    assert row["kind"] == "upload" and row["source_id"] == scan_id
+    assert row["source_name"] == "Q3 records" and row["status"] == "awaiting"
+    assert row["shape"] and not row["shape_is_example"]
+    assert set(row["shape"]) <= set("X9 .@+-,()•")  # web K1: every character masked
+    assert "GDPR" in row["packs"]
+
+    redact_all(store, storage, scan_id)
+    assert list_findings(store, "uploads")["total"] == 0  # nothing needs action now
+    done = list_findings(store, "uploads", status="redacted")
+    assert done["total"] == 3 and {r["style"] for r in done["rows"]} == {"label"}
+
+
+def test_a_kept_item_says_why(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    store.set_type_decision(scan_id, "PHONE", "keep", None, "Helpline", "alex")
+    redact_all(store, storage, scan_id)
+    [kept] = list_findings(store, "uploads", status="not_redacted")["rows"]
+    assert kept["entity"] == "PHONE" and kept["reason"] == "kept_by_reviewer"
+
+
+def test_sources_are_their_own_scope_and_can_be_marked_not_sensitive(env, tmp_path):  # noqa: F811
+    store, storage = env
+    scanned(store, storage, [EMAIL_TEXT])
+    source_id = scheduled(store, tmp_path)
+    page = list_findings(store, "sources")
+    # web K15: values in sources, never mixed with the upload item.
+    assert page["unit"] == "values" and all(r["kind"] == "source" for r in page["rows"])
+    assert page["status_counts"]["open"] == page["total"] >= 2
+    secret = next(r for r in page["rows"] if r["entity"] == "SECRET")
+    assert secret["reason"] == "report_only_source" and secret["shape_is_example"]
+    assert secret["source_id"] == source_id and secret["source_kind"] == "fs"
+
+    store.suppress_finding(secret["id"], "test credential", "alex")
+    after = list_findings(store, "sources")
+    assert after["total"] == page["total"] - 1
+    [marked] = list_findings(store, "sources", status="not_sensitive")["rows"]
+    assert marked["suppression"]["actor"] == "alex"
+    detail = finding_detail(store, "sources", secret["id"])
+    assert [e["what"] for e in detail["history"]] == ["found", "marked_not_sensitive"]
+    assert finding_detail(store, "uploads", secret["id"]) is None  # not an upload item
+
+
+def test_filters_and_their_counts(env, tmp_path):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL])
+    other = scanned(store, storage, [EMAIL_TEXT])
+    assert list_findings(store, "uploads", source=other)["total"] == 1
+    assert list_findings(store, "uploads", query="phone")["total"] == 1
+    assert list_findings(store, "uploads", category="cred")["total"] == 0
+    assert list_findings(store, "uploads", pack="HIPAA")["total"] >= 1
+    page = list_findings(store, "uploads", category="pi")
+    # Category buttons count with every other filter, not their own.
+    assert {c["id"] for c in page["category_counts"]} == {"pi"}
+    assert {s["id"] for s in page["sources"]} == {scan_id, other}
+    paged = list_findings(store, "uploads", offset=1, limit=1)
+    assert paged["total"] == 3 and len(paged["rows"]) == 1
+
+
+def test_upload_detail_has_its_decisions(env):  # noqa: F811
+    store, storage = env
+    scanned(store, storage, [PHONE_AND_EMAIL])
+    row = next(r for r in list_findings(store, "uploads")["rows"] if r["entity"] == "EMAIL")
+    store.set_occurrence_decision(row["id"], "keep", None, "Shared inbox", "alex")
+    detail = finding_detail(store, "uploads", row["id"])
+    assert [e["what"] for e in detail["history"]] == ["found", "decision_keep"]
+    assert detail["history"][1]["actor"] == "alex"
+    assert "Shared inbox" not in json.dumps(detail)  # the free-text reason stays in the scan
+
+
+def test_no_value_in_rows_or_export(env, tmp_path):  # noqa: F811
+    store, storage = env
+    scanned(store, storage, [PHONE_AND_EMAIL])
+    scheduled(store, tmp_path)
+    text = json.dumps([list_findings(store, s, status="all") for s in ("uploads", "sources")])
+    text += export_csv(store, "uploads", "all", None, None, None, "")
+    text += export_csv(store, "sources", "all", None, None, None, "")
+    for value in VALUES:
+        assert value not in text
+
+
+def test_export_neutralises_formulas(env, monkeypatch):  # noqa: F811
+    store, _ = env
+    row = {"status": "awaiting", "reason": None, "entity": "EMAIL", "category": "pi",
+           "shape": "XXXX", "shape_is_example": False, "score": None, "source_name": "=cmd|1",
+           "location": "+evil.txt", "locus": "@x", "found_ms": 1, "packs": ["GDPR"],
+           "source_id": "s", "type_name": "Email", "kind": "upload"}
+    monkeypatch.setattr("pii_app.api.findings.all_rows", lambda store, scope: ([row], False))
+    [header, line] = export_csv(store, "uploads", "all", None, None, None, "").splitlines()
+    assert header.startswith("scope,status,reason,data_type")
+    assert "'=cmd|1" in line and "'+evil.txt" in line and "'@x" in line

@@ -20,7 +20,7 @@ const ITEMS: Item[] = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
   { key: "sources", label: "Sources", icon: Database },
   { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans" },
-  { key: "findings", label: "Findings", icon: FileSearch },
+  { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },
   { key: "policies", label: "Policies", icon: ShieldCheck },
   { key: "redaction", label: "Redaction", icon: EyeOff },
   { key: "reports", label: "Reports", icon: FileText },

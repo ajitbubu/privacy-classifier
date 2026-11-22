@@ -69,7 +69,8 @@ export function attentionCopy(item: AttentionItem): { title: string; fix: string
                fix: [item.items ? `${plural(item.items, "item")} in uploads not redacted` : "",
                      item.values ? `${plural(item.values, "value")} in connected sources` : ""]
                  .filter(Boolean).join(", ") + ". Review them and rotate them.",
-               cta: "Review" };
+               cta: "Review",
+               to: `/findings?${item.items ? "" : "scope=sources&"}category=cred` };
   }
 }
 

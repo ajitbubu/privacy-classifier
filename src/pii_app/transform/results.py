@@ -26,6 +26,24 @@ from ..store.store import Store, StoreError
 PENDING = {"queued", "running"}
 
 
+def outcome_of(run: dict[str, Any] | None, scan_file_id: str, decision: str | None,
+               for_review: int) -> tuple[str, str | None]:
+    """One current finding's outcome and reason code, given the scan's current redaction run
+    (store.current_run) and the decision that run's approval made for it (None: not covered).
+    Shared by Scan Results and Findings (web W25)."""
+    if run is None or decision is None:  # no approval covers it
+        return "awaiting", None
+    file = run["files"].get(scan_file_id)
+    if file is None or file["status"] in PENDING:
+        return "awaiting", None
+    if decision == "keep":
+        # gap T33: kept because nobody confirmed it, not because a reviewer chose to.
+        return "not_redacted", "kept_needs_review" if for_review else "kept_by_reviewer"
+    if file["status"] == "verified":
+        return "redacted", None
+    return "not_redacted", file["reason_code"] or file["status"]
+
+
 # PRD R1, R3, R4, R5, R6, X10: results counts
 def summarize(store: Store, scan_id: str) -> dict[str, Any]:
     scan = store.get_scan(scan_id)
@@ -38,17 +56,7 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
 
     def outcome(scan_file_id: str, decision: str | None,
                 for_review: int) -> tuple[str, str | None]:
-        if run is None or decision is None:  # no approval covers it
-            return "awaiting", None
-        file = run["files"].get(scan_file_id)
-        if file is None or file["status"] in PENDING:
-            return "awaiting", None
-        if decision == "keep":
-            # gap T33: kept because nobody confirmed it, not because a reviewer chose to.
-            return "not_redacted", "kept_needs_review" if for_review else "kept_by_reviewer"
-        if file["status"] == "verified":
-            return "redacted", None
-        return "not_redacted", file["reason_code"] or file["status"]
+        return outcome_of(run, scan_file_id, decision, for_review)
 
     def empty() -> dict[str, Any]:
         return {"detected": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0}

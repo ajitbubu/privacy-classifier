@@ -183,8 +183,17 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 - [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
   allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
   before release.
-- [ ] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
-  fingerprint (K7), export.
+- [~] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
+  fingerprint (K7), export. Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 04 Findings):
+  GET /v1/findings (api/findings.py), /v1/findings/export (CSV, formulas neutralised) and
+  /v1/findings/{scope}/{id} (with history). Uploads and connected sources are two scopes, never
+  one list or count (K15): upload items are awaiting, not redacted (with the Scan Results reason)
+  or redacted (results.outcome_of, shared); source values are open (scans never change a source)
+  or marked Not Sensitive (the existing suppression). Shapes only (K1); a source value has no
+  stored shape, so its row shows the type's example shape and says so. Filters: category, status,
+  pack, upload or source, search. Left: the allow list by fingerprint (K7), the canvas's Owner
+  field (no assignment model) and its "In context" text (the detail links to the detection
+  viewer, which shows it with the K6 rules).
 - [x] **W26** Overview: one aggregate endpoint replacing the mock; active-scan count. (V4)
   Done 2026-11-21 from canvas "AI Data Discovery — Overview, Sources, Findings, Reports"
   (https://claude.ai/artifact/6NRRUQq91XS6ZETLhCWQZL, 01 Overview): GET /v1/overview?weeks=N

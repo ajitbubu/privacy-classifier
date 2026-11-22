@@ -536,3 +536,56 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .ov-reg-bar { display: flex; align-items: center; gap: 10px; }
 .ov-reg-pct { font-weight: 700; width: 52px; text-align: right; }
 .ov-strong { color: var(--foreground); }
+
+/* Findings (canvas "AI Data Discovery", 04 Findings; web W25). */
+.mono { font-family: var(--font-mono); letter-spacing: .02em; }
+.st { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13px; }
+.st::before { content: ""; width: 8px; height: 8px; border-radius: 999px; flex: none; }
+.st--not_redacted, .st--open { color: var(--destructive); }
+.st--not_redacted::before, .st--open::before { background: var(--destructive); }
+.st--awaiting { color: oklch(0.48 0.17 48); }
+.st--awaiting::before { background: var(--warning); }
+.st--redacted, .st--not_sensitive { color: var(--muted-foreground); }
+.st--redacted::before, .st--not_sensitive::before { background: var(--gray-400); }
+.fd-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.fd-cat { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 12px 14px;
+  border: 0; border-radius: 12px; background: var(--card); box-shadow: inset 0 0 0 1px var(--border);
+  font: inherit; color: var(--foreground); text-align: left; cursor: pointer; min-height: 44px; }
+.fd-cat:hover { background: var(--muted); }
+.fd-cat[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--primary); background: color-mix(in oklch, var(--primary) 6%, var(--card)); }
+.fd-cat:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.fd-cat-count { font-size: 20px; font-weight: 700; }
+.fd-bar { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
+.fd-bar .dsg-tabslist { overflow-x: auto; position: relative; }
+.fd-bar .dsg-tabslist button { white-space: nowrap; }
+.fd-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fd-filters .dsg-input { height: 44px; min-width: 260px; }
+.fd-split { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.fd-list { flex: 2 1 620px; min-width: 0; padding: 20px 0 12px; display: flex; flex-direction: column; gap: 12px; }
+.fd-detail { flex: 1 1 300px; min-width: 0; padding: 20px; display: flex; flex-direction: column; gap: 16px;
+  position: sticky; top: 16px; }
+.fd-detail--empty { min-height: 160px; justify-content: center; }
+.fd-row-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 0;
+  min-height: 44px; border: 0; background: none; font: inherit; color: var(--foreground); text-align: left; cursor: pointer; }
+.fd-row-btn:hover .mono { color: var(--primary); text-decoration: underline; }
+.fd-row-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
+.fd-row--current { background: color-mix(in oklch, var(--primary) 6%, transparent); }
+.fd-row-btn .cchip-dot { display: inline-block; }
+.fd-loc { max-width: 220px; overflow-wrap: anywhere; }
+.fd-list td:last-child { white-space: nowrap; }
+.fd-pages { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.fd-pages p { margin: 0; }
+.fd-empty { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 32px 20px; }
+.fd-head { display: flex; flex-direction: column; gap: 6px; }
+.fd-shape { margin: 0; font-size: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.fd-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.fd-reason { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: 12px;
+  background: color-mix(in oklch, var(--warning) 10%, var(--card)); }
+.fd-facts { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
+.fd-facts dt { color: var(--muted-foreground); }
+.fd-facts dd { margin: 0; display: flex; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.fd-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fd-form { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.fd-history { margin: 6px 0 0; padding: 0 0 0 18px; display: flex; flex-direction: column; gap: 8px; }
+.fd-history li { display: flex; flex-direction: column; gap: 2px; }
+.tabs44 button { white-space: nowrap; }

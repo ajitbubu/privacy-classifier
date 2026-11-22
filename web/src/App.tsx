@@ -4,6 +4,7 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 import { AnnouncerProvider } from "./components/Announcer";
 import { Configure } from "./pages/Configure";
 import { DetectionReview } from "./pages/DetectionReview";
+import { Findings } from "./pages/Findings";
 import { Overview } from "./pages/Overview";
 import { Placeholder } from "./pages/Placeholder";
 import { RedactionPreview } from "./pages/RedactionPreview";
@@ -18,6 +19,7 @@ import { AppShell } from "./shell/AppShell";
 /** Routes for the 7 designed screens, in the order a scan moves through them. */
 export const ROUTES = {
   overview: "/",  // web W26
+  findings: "/findings",  // web W25
   runningScans: "/scans",
   upload: "/scans/new",
   configure: "/scans/:id/configure",
@@ -44,6 +46,7 @@ export function App() {
       <AppShell>
         <Routes>
           <Route path={ROUTES.overview} element={<Overview />} />
+          <Route path={ROUTES.findings} element={<Findings />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />

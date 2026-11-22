@@ -1,0 +1,394 @@
+/**
+ * Findings (canvas "AI Data Discovery", 04 Findings; web W25): every sensitive item found,
+ * filtered by category, status, pack, upload or source, with a detail panel.
+ *
+ * Uploads and connected sources are two scopes, never one list (web K15): an upload counts
+ * items, each awaiting, not redacted or redacted; a source counts values, which a scan
+ * reports and never changes in place, open until a reviewer marks one Not Sensitive.
+ * Values are shown as shapes, every character masked (web K1).
+ */
+import { CircleAlert, Clock, Download, EyeOff, Search } from "lucide-react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+
+import { api, ApiError } from "../api/client";
+import type {
+  FindingDetail, FindingQuery, FindingRow, FindingScope, FindingStatus, FindingTab, OverviewCategory,
+} from "../api/types";
+import { CATEGORY_SHORT } from "../categories";
+import { useAnnounce } from "../components/Announcer";
+import { errorCopy } from "../copy/errors";
+import { reasonCopy } from "../copy/reasons";
+import { confidence, foundBy } from "../detections";
+import { Badge, Button, EmptyState, Input, Select, StatCard, Table, TableBody, TableCell, TableHead,
+         TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
+import { formatDateTime } from "../format";
+import { usePoll } from "../hooks/usePoll";
+import { RoleBanner, useCan } from "../session/SessionGate";
+
+const PAGE = 50;
+const format = (n: number) => n.toLocaleString("en-US");
+
+export const STATUS_LABEL: Record<FindingStatus, string> = {
+  awaiting: "Awaiting review", not_redacted: "Not redacted", redacted: "Redacted",
+  open: "Not redacted", not_sensitive: "Marked not sensitive",
+};
+const TABS: Record<FindingScope, { id: FindingTab; label: string }[]> = {
+  uploads: [
+    { id: "needs_action", label: "Needs Action" }, { id: "awaiting", label: "Awaiting Review" },
+    { id: "not_redacted", label: "Not Redacted" }, { id: "redacted", label: "Redacted" },
+    { id: "all", label: "All" },
+  ],
+  sources: [
+    { id: "needs_action", label: "Needs Action" }, { id: "not_sensitive", label: "Not Sensitive" },
+    { id: "all", label: "All" },
+  ],
+};
+const NEEDS: Record<FindingScope, FindingStatus[]> = {
+  uploads: ["awaiting", "not_redacted"], sources: ["open"],
+};
+const HISTORY: Record<string, string> = {
+  found: "Found", decision_redact: "Set to Redact", decision_keep: "Set to Keep",
+  decision_cleared: "Decision cleared", marked_not_sensitive: "Marked not sensitive",
+  mark_lifted: "Not-sensitive mark removed",
+};
+
+export function tabCount(scope: FindingScope, tab: FindingTab,
+                         counts: Partial<Record<FindingStatus, number>>): number {
+  const sum = (list: FindingStatus[]) => list.reduce((n, s) => n + (counts[s] ?? 0), 0);
+  if (tab === "needs_action") return sum(NEEDS[scope]);
+  if (tab === "all") return sum(Object.keys(counts) as FindingStatus[]);
+  return counts[tab] ?? 0;
+}
+
+function Shape({ row }: { row: FindingRow }) {
+  return (
+    <span className="mono" title={row.shape_is_example ? "Example shape of this data type. Source values aren't kept." : undefined}>
+      {row.shape ?? "—"}
+      {row.shape_is_example && <span className="sr-only"> (example shape of the data type)</span>}
+    </span>
+  );
+}
+
+function Chip({ category }: { category: OverviewCategory }) {
+  return <span className={`cchip cchip--${category}`}><span className="cchip-dot" aria-hidden="true" />{CATEGORY_SHORT[category]}</span>;
+}
+
+function NotSensitiveForm({ finding, onDone }: { finding: FindingDetail; onDone: () => void }) {
+  const announce = useAnnounce();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+    if (!reason) { setError("Say why it isn't personal data."); return; }
+    setBusy(true);
+    try {
+      await api.markNotSensitive(finding.id, reason);
+      announce("Marked not sensitive.");
+      onDone();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setError(`${copy.title} ${copy.fix}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form className="fd-form" onSubmit={submit}>
+      <label className="field-label" htmlFor="ns-reason">Why it isn't personal data</label>
+      <Input id="ns-reason" name="reason" maxLength={500} autoComplete="off" />
+      {error && <p role="alert" className="inline-error">{error}</p>}
+      <Button type="submit" variant="outline" size="xl" disabled={busy}>Mark Not Sensitive</Button>
+    </form>
+  );
+}
+
+function Detail({ scope, id, onChanged }: { scope: FindingScope; id: string; onChanged: () => void }) {
+  const { data, error, refresh } = usePoll(() => api.finding(scope, id), null, [scope, id]);
+  const canReview = useCan()("reviewer");
+  const announce = useAnnounce();
+  const [undoError, setUndoError] = useState<string | null>(null);
+  if (error && !data) {
+    return <aside className="card fd-detail" aria-label="Finding detail"><p role="alert" className="inline-error">{errorCopy(error.code).title}</p></aside>;
+  }
+  if (!data) return <aside className="card fd-detail" aria-label="Finding detail" aria-busy="true" />;
+  const reason = data.reason ? reasonCopy(data.reason) : null;
+  const score = confidence(data.score);
+  async function undo() {
+    try {
+      await api.undoNotSensitive(data!.id);
+      announce("Not-sensitive mark removed.");
+      onChanged();
+      void refresh();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setUndoError(`${copy.title} ${copy.fix}`);
+    }
+  }
+  return (
+    <aside className="card fd-detail" aria-labelledby="det-title">
+      <div className="fd-head">
+        <span className="cell-sub">Finding detail</span>
+        <h2 id="det-title" className="fd-shape"><Shape row={data} /></h2>
+        <div className="fd-tags">
+          <Chip category={data.category} />
+          <span className="cell-strong">{data.type_name}</span>
+          <span className={`st st--${data.status}`}>{STATUS_LABEL[data.status]}</span>
+        </div>
+      </div>
+      {reason && (
+        <div className="fd-reason">
+          <span className="cell-strong">{reason.text}</span>
+          <span className="cell-sub">{reason.fix}</span>
+        </div>
+      )}
+      <dl className="fd-facts">
+        <dt>{data.kind === "upload" ? "Upload" : "Source"}</dt><dd>{data.source_name}</dd>
+        <dt>Location</dt><dd>{data.location}{data.locus ? <span className="cell-sub"> · {data.locus}</span> : null}</dd>
+        <dt>Found by</dt>
+        <dd>{foundBy(data.detectors)}{score && <span className="cell-sub"> · score {score}, not calibrated</span>}</dd>
+        <dt>Packs</dt>
+        <dd>{data.packs.length ? data.packs.map((p) => <Badge key={p} variant="outline">{p}</Badge>) : "None"}</dd>
+        <dt>{data.kind === "upload" ? "Scanned" : "First found"}</dt><dd>{formatDateTime(data.found_ms)}</dd>
+      </dl>
+      <div className="fd-actions">
+        {data.kind === "upload" && (
+          <>
+            <Button variant="default" size="xl" as={Link}
+                    to={`/scans/${data.source_id}/detections${data.file_id ? `?file=${encodeURIComponent(data.file_id)}` : ""}`}>
+              Review in File
+            </Button>
+            <Button variant="outline" size="xl" as={Link} to={`/scans/${data.source_id}/results`}>Scan Results</Button>
+          </>
+        )}
+        {data.kind === "source" && canReview && data.status === "open" && (
+          <NotSensitiveForm finding={data} onDone={() => { onChanged(); void refresh(); }} />
+        )}
+        {data.kind === "source" && canReview && data.status === "not_sensitive" && (
+          <Button variant="outline" size="xl" onClick={() => void undo()}>Undo Not Sensitive</Button>
+        )}
+        {undoError && <p role="alert" className="inline-error">{undoError}</p>}
+      </div>
+      {data.suppression && (
+        <p className="cell-sub">Marked by {data.suppression.actor}: “{data.suppression.reason}”</p>
+      )}
+      <div>
+        <span className="field-label">History</span>
+        <ol className="fd-history">
+          {data.history.map((e, i) => (
+            <li key={i}>
+              <span className="cell-strong">{HISTORY[e.what] ?? e.what}</span>
+              <span className="cell-sub">{formatDateTime(e.at_ms)}{e.actor ? ` · ${e.actor}` : ""}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </aside>
+  );
+}
+
+export function Findings() {
+  // A link may open the page filtered: /findings?scope=sources&category=cred (Overview).
+  const [params] = useSearchParams();
+  const [scope, setScope] = useState<FindingScope>(params.get("scope") === "sources" ? "sources" : "uploads");
+  const [tab, setTab] = useState<FindingTab>("needs_action");
+  const [category, setCategory] = useState<string | undefined>(params.get("category") ?? undefined);
+  const [pack, setPack] = useState<string | undefined>();
+  const [source, setSource] = useState<string | undefined>();
+  const [q, setQ] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [selected, setSelected] = useState<string | null>(null);
+  const query: FindingQuery = { scope, status: tab, category, pack, source, q: q.trim() || undefined, offset };
+  const { data, error, refresh } = usePoll(() => api.findings(query), 30_000, [JSON.stringify(query)]);
+
+  // A filter change starts again at the first page.
+  useEffect(() => { setOffset(0); }, [scope, tab, category, pack, source, q]);
+  const firstScope = useRef(scope);
+  useEffect(() => {
+    if (scope === firstScope.current) return;  // not on the first render: keep a linked filter
+    firstScope.current = scope;
+    setSelected(null); setTab("needs_action"); setSource(undefined); setCategory(undefined);
+  }, [scope]);
+
+  const counts = data?.status_counts ?? {};
+  const unit = scope === "uploads" ? "items" : "values";
+  const found = Object.values(counts).reduce((n, c) => n + (c ?? 0), 0);
+  const rows = data?.rows ?? [];
+  const filtered = Boolean(category || pack || source || q.trim());
+  const clear = () => { setCategory(undefined); setPack(undefined); setSource(undefined); setQ(""); setTab("all"); };
+
+  return (
+    <>
+      <header className="page-header">
+        <div className="page-header-text">
+          <h1 className="page-title">Findings</h1>
+          <p className="page-lede">Every sensitive item found in your uploads and sources. Values are always shown masked.</p>
+        </div>
+        <div className="header-actions">
+          <Button variant="outline" size="xl" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>
+            <Download aria-hidden="true" />Export CSV
+          </Button>
+        </div>
+      </header>
+
+      <RoleBanner need="reviewer" what="Marking a finding not sensitive" />
+
+      <TabsList variant="line" className="tabs44" aria-label="Where the findings are">
+        <TabsTrigger active={scope === "uploads"} onSelect={() => setScope("uploads")}>Uploads</TabsTrigger>
+        <TabsTrigger active={scope === "sources"} onSelect={() => setScope("sources")}>Connected Sources</TabsTrigger>
+      </TabsList>
+
+      {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
+      {data?.truncated && <p className="page-lede">Too many findings to list them all here; the newest are shown. Narrow the filters, or export a report.</p>}
+
+      <section aria-label="Totals" className="kpis" aria-busy={!data}>
+        <StatCard label="Found" tone="violet" icon={<Search aria-hidden="true" />} value={data ? format(found) : "—"}
+                  hint={<span className="kpi-hint">{unit}{filtered ? " matching the filters" : ""}</span>} />
+        {scope === "uploads" ? (
+          <>
+            <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />} value={data ? format(counts.redacted ?? 0) : "—"}
+                      hint={<span className="kpi-hint">verified in the redacted copy</span>} />
+            <StatCard label="Not Redacted" icon={<CircleAlert aria-hidden="true" />} iconStyle={{ background: "var(--destructive)" }}
+                      value={data ? format(counts.not_redacted ?? 0) : "—"} hint={<span className="kpi-hint">each has a reason</span>} />
+            <StatCard label="Awaiting Review" tone="amber" icon={<Clock aria-hidden="true" />} value={data ? format(counts.awaiting ?? 0) : "—"}
+                      hint={<span className="kpi-hint">needs a decision</span>} />
+          </>
+        ) : (
+          <>
+            <StatCard label="Not Redacted" icon={<CircleAlert aria-hidden="true" />} iconStyle={{ background: "var(--destructive)" }}
+                      value={data ? format(counts.open ?? 0) : "—"} hint={<span className="kpi-hint">sources are never changed in place</span>} />
+            <StatCard label="Not Sensitive" tone="blue" icon={<EyeOff aria-hidden="true" />} value={data ? format(counts.not_sensitive ?? 0) : "—"}
+                      hint={<span className="kpi-hint">marked by a reviewer</span>} />
+          </>
+        )}
+      </section>
+
+      {data && data.category_counts.length > 0 && (
+        <section aria-labelledby="cat-title" className="card section-pad">
+          <div className="section-bar">
+            <div>
+              <h2 id="cat-title" className="section-title">Needs action by category</h2>
+              <p className="page-lede">Choose a category to list only its findings. Choose it again to show every category.</p>
+            </div>
+          </div>
+          <div className="fd-cats">
+            {data.category_counts.map((c) => {
+              const open = NEEDS[scope].reduce((n, s) => n + (c[s] ?? 0), 0);
+              return (
+                <button key={c.id} type="button" className="fd-cat" aria-pressed={category === c.id}
+                        onClick={() => setCategory(category === c.id ? undefined : c.id)}>
+                  <Chip category={c.id} />
+                  <span className="num fd-cat-count">{format(open)}</span>
+                  <span className="num cell-sub">
+                    {scope === "uploads"
+                      ? `${format(c.not_redacted ?? 0)} not redacted · ${format(c.awaiting ?? 0)} awaiting`
+                      : `${format(c.not_sensitive ?? 0)} marked not sensitive`}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      <div className="fd-bar">
+        <TabsList variant="line" className="tabs44" aria-label="Finding status">
+          {TABS[scope].map((t) => (
+            <TabsTrigger key={t.id} active={tab === t.id} onSelect={() => setTab(t.id)}>
+              {t.label} <span className="cnt">{format(tabCount(scope, t.id, counts))}</span>
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <div className="fd-filters">
+          <label className="sr-only" htmlFor="fd-search">Search findings</label>
+          <Input id="fd-search" type="search" value={q} placeholder="Search by file, upload, source or data type"
+                 onChange={(e: { target: HTMLInputElement }) => setQ(e.target.value)} />
+          <Select size="lg" value={pack ?? "all"} aria-label="Pack"
+                  options={[{ value: "all", label: "All packs" }, ...(data?.packs ?? []).map((p) => ({ value: p.id, label: p.label }))]}
+                  onValueChange={(v: string) => setPack(v === "all" ? undefined : v)} />
+          <Select size="lg" value={source ?? "all"} aria-label={scope === "uploads" ? "Upload" : "Source"}
+                  options={[{ value: "all", label: scope === "uploads" ? "All uploads" : "All sources" },
+                            ...(data?.sources ?? []).map((s) => ({ value: s.id, label: s.name }))]}
+                  onValueChange={(v: string) => setSource(v === "all" ? undefined : v)} />
+        </div>
+      </div>
+
+      <div className="fd-split">
+        <section aria-labelledby="list-title" className="card fd-list" aria-busy={!data}>
+          <div className="section-bar section-pad-x">
+            <h2 id="list-title" className="section-title">
+              {TABS[scope].find((t) => t.id === tab)?.label} · {data ? format(data.total) : "…"} {unit}
+            </h2>
+          </div>
+          {data && rows.length === 0 ? (
+            <div className="fd-empty">
+              <EmptyState title="No findings match these filters"
+                          description={found === 0 && !filtered
+                            ? (scope === "uploads" ? "No upload scan has found anything yet. Zero found doesn't mean the files hold no personal data: check each scan's coverage."
+                                                   : "No connected source has reported anything yet. Zero found doesn't mean a source holds no personal data: check its coverage in the report.")
+                            : "Choose another category, pack or source, or show all statuses."} />
+              {(filtered || tab !== "all") && <Button variant="outline" size="xl" onClick={clear}>Clear Filters</Button>}
+            </div>
+          ) : (
+            <>
+              <div className="table-scroll">
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="cell-first">Value and Data Type</TableHead>
+                      <TableHead>Where</TableHead>
+                      <TableHead className="num">Score</TableHead>
+                      <TableHead className="cell-last">Status and Found</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.map((r) => (
+                      <TableRow key={r.id} className={selected === r.id ? "fd-row--current" : undefined}>
+                        <TableCell className="cell-first">
+                          <button type="button" className="fd-row-btn" aria-current={selected === r.id || undefined}
+                                  aria-label={`Open finding: ${r.type_name} in ${r.location}`} onClick={() => setSelected(r.id)}>
+                            <Shape row={r} />
+                            <span className="cell-sub"><span className={`cchip-dot cchip--${r.category}`} aria-hidden="true" /> {r.type_name} · {CATEGORY_SHORT[r.category]}</span>
+                          </button>
+                        </TableCell>
+                        <TableCell>
+                          <span className="cell-stack"><span className="cell-strong">{r.source_name}</span><span className="cell-sub fd-loc">{r.location}</span></span>
+                        </TableCell>
+                        <TableCell className="num">{confidence(r.score) ?? <span className="cell-sub">Rule</span>}</TableCell>
+                        <TableCell className="cell-last">
+                          <span className="cell-stack">
+                            <span className={`st st--${r.status}`}>{STATUS_LABEL[r.status]}</span>
+                            <span className="cell-sub">{formatDateTime(r.found_ms)}</span>
+                          </span>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+              {data && (
+                <nav className="fd-pages section-pad-x" aria-label="Pages">
+                  <p className="num cell-sub">
+                    Showing <strong>{format(data.total ? data.offset + 1 : 0)}–{format(data.offset + rows.length)}</strong> of <strong>{format(data.total)}</strong>
+                  </p>
+                  <span className="header-actions">
+                    <Button variant="outline" size="xl" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - PAGE))}>Previous</Button>
+                    <Button variant="outline" size="xl" disabled={offset + PAGE >= data.total} onClick={() => setOffset(offset + PAGE)}>Next</Button>
+                  </span>
+                </nav>
+              )}
+            </>
+          )}
+        </section>
+        {selected ? (
+          <Detail key={`${scope}:${selected}`} scope={scope} id={selected} onChanged={() => void refresh()} />
+        ) : (
+          <aside className="card fd-detail fd-detail--empty" aria-label="Finding detail">
+            <p className="page-lede">Choose a finding to see where it is, why it isn't redacted and what to do about it.</p>
+          </aside>
+        )}
+      </div>
+    </>
+  );
+}

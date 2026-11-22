@@ -1154,6 +1154,77 @@ class Store:
                  "latest_run": latest[r.id], "assets_scanned": scanned.get(r.id, 0),
                  "findings": by_source.get(r.id, [])} for r in rows]
 
+    # web W25: the Findings page's rows for scheduled sources
+    def source_findings(self) -> list[dict[str, Any]]:
+        """Every finding of a scheduled source that its latest read found (assets the latest
+        listing no longer names left out), with the source, the masked locator, when it was
+        first seen and any reviewer's Not Sensitive mark. Identity and counts only."""
+        listing = ("completed", "partial")
+        seen, listed, first = runs.alias("seen"), runs.alias("listed"), runs.alias("first")
+        latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
+                          .where(listed.c.source_id == assets.c.source_id)
+                          .where(listed.c.status.in_(listing)).scalar_subquery())
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(findings.c.id, findings.c.entity, findings.c.score,
+                          findings.c.structural_path, findings.c.validation,
+                          findings.c.detectors, assets.c.locator, assets.c.coverage,
+                          sources.c.id.label("source_id"), sources.c.name.label("source_name"),
+                          sources.c.kind.label("source_kind"),
+                          first.c.started_ms.label("first_seen_ms"),
+                          suppressions.c.actor.label("suppressed_by"),
+                          suppressions.c.reason.label("suppressed_reason"),
+                          suppressions.c.created_ms.label("suppressed_ms"))
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .join(sources, sources.c.id == assets.c.source_id)
+                .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                .join(first, first.c.id == findings.c.first_seen_run_id)
+                .outerjoin(suppressions, suppressions.c.finding_id == findings.c.id)
+                .where(sources.c.kind != "upload")
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .order_by(first.c.started_ms.desc(), assets.c.locator, findings.c.structural_path,
+                          findings.c.entity)).all()
+        return [dict(r._mapping) for r in rows]
+
+    # web W25: the Findings page's rows for one upload scan
+    def upload_occurrences(self, scan_id: str, approval_id: str | None) -> list[dict[str, Any]]:
+        """A scan's current occurrences with their file, shape, score and the decision the
+        given approval made for each (None when it doesn't cover it), as outcome_counts
+        counts them. Positions and shapes only; never a value."""
+        for_review = sa.case((approval_items.c.provenance == NEEDS_REVIEW, 1), else_=0)
+        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
+            approval_items.c.approval_id == approval_id)
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(occurrences.c.id, occurrences.c.scan_file_id, occurrences.c.entity,
+                          occurrences.c.shape, occurrences.c.locus, occurrences.c.detectors,
+                          occurrences.c.validation, findings.c.score,
+                          scan_files.c.display_name.label("file_name"),
+                          scan_files.c.finished_ms.label("file_finished_ms"),
+                          approval_items.c.decision.label("approved_decision"),
+                          approval_items.c.style.label("approved_style"),
+                          for_review.label("for_review"))
+                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                .join(findings, findings.c.id == occurrences.c.finding_id)
+                .outerjoin(approval_items, item)
+                .where(scan_files.c.scan_id == scan_id)
+                .where(occurrences.c.run_id == scan_files.c.run_id)
+                .order_by(scan_files.c.ordinal, occurrences.c.locus,
+                          occurrences.c.locus_start)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def occurrence_decisions(self, scan_id: str, occurrence_id: str) -> list[dict[str, Any]]:
+        """web W25: every decision set or cleared on one finding, oldest first (no values)."""
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(decision_events.c.action, decision_events.c.decision,
+                          decision_events.c.actor, decision_events.c.created_ms)
+                .where(decision_events.c.scan_id == scan_id)
+                .where(decision_events.c.occurrence_id == occurrence_id)
+                .order_by(decision_events.c.id)).all()
+        return [dict(r._mapping) for r in rows]
+
     def new_findings(self, run_id: str) -> list[Any]:
         """Findings first seen in a run and not suppressed, counted per asset,
         entity and label: what a new_findings alert reports when it is sent."""

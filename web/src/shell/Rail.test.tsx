@@ -35,8 +35,8 @@ describe("Rail", () => {
 
   it("shows the items without a page yet without pretending they are links", () => {
     render(<MemoryRouter><Rail activeCount={0} /></MemoryRouter>);
-    expect(screen.getAllByRole("link")).toHaveLength(2);
-    for (const label of ["Sources", "Findings", "Policies", "Redaction", "Reports"]) {
+    expect(screen.getAllByRole("link")).toHaveLength(3);
+    for (const label of ["Sources", "Policies", "Redaction", "Reports"]) {
       const item = screen.getByText(label).closest("[aria-disabled='true']");
       expect(item).not.toBeNull();
       expect(item!.textContent).toContain("not available in this release");

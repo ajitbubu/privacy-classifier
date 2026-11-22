@@ -77,6 +77,7 @@ from ..transform.redact import (
 from ..transform.redaction_service import MAX_REDACT_BYTES, RedactionService
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
+from .findings import export_csv, finding_detail, list_findings
 from .overview import overview as build_overview
 
 scan_gate = threading.Lock()
@@ -560,6 +561,44 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
 def get_overview(weeks: int = Query(default=8, ge=1, le=26),
                  up: Uploads = Depends(uploads)) -> Any:
     return build_overview(up.store, int(time.time() * 1000), weeks)
+
+
+FindingScope = Literal["uploads", "sources"]
+FindingStatus = Literal["needs_action", "all", "awaiting", "not_redacted", "redacted", "open",
+                        "not_sensitive"]
+
+
+# web W25: findings across uploads, or across scheduled sources (never mixed: web K15)
+@app.get("/v1/findings", dependencies=[Depends(authenticate)], response_model=None)
+def get_findings(scope: FindingScope = "uploads", status: FindingStatus = "needs_action",
+                 category: str | None = Query(default=None, max_length=20),
+                 pack: str | None = Query(default=None, max_length=40),
+                 source: str | None = Query(default=None, max_length=64),
+                 q: str = Query(default="", max_length=200),
+                 offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200),
+                 up: Uploads = Depends(uploads)) -> Any:
+    return list_findings(up.store, scope, status, category, pack, source, q, offset, limit)
+
+
+@app.get("/v1/findings/export", dependencies=[Depends(authenticate)], response_model=None)
+def get_findings_export(scope: FindingScope = "uploads", status: FindingStatus = "all",
+                        category: str | None = Query(default=None, max_length=20),
+                        pack: str | None = Query(default=None, max_length=40),
+                        source: str | None = Query(default=None, max_length=64),
+                        q: str = Query(default="", max_length=200),
+                        up: Uploads = Depends(uploads)) -> Response:
+    body = export_csv(up.store, scope, status, category, pack, source, q)
+    return Response(body, media_type="text/csv; charset=utf-8", headers={
+        "Content-Disposition": f'attachment; filename="findings-{scope}.csv"'})
+
+
+@app.get("/v1/findings/{scope}/{finding_id}", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_finding(scope: FindingScope, finding_id: str, up: Uploads = Depends(uploads)) -> Any:
+    detail = finding_detail(up.store, scope, finding_id)
+    if detail is None:
+        raise HTTPException(404, "finding_not_found")
+    return detail
 
 
 WORKER_STALE_MS = 30_000  # the UI banner shows after this long without a heartbeat
