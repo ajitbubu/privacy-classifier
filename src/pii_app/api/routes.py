@@ -280,8 +280,8 @@ async def private_responses(request: Request, call_next: Callable[[Request], Awa
     return response
 
 
-# Routes a browser writes to: the upload scans, and signing in and out.
-UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types")
+# Routes a browser writes to: the upload scans, and signing in and out; reports (web W21).
+UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types", "/v1/reports")
 
 
 @app.middleware("http")

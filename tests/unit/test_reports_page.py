@@ -118,3 +118,7 @@ def test_routes_make_list_and_download(monkeypatch, tmp_path):
         assert client.post("/v1/reports", json={"kind": "record", "scan_id": "x"},
                            headers=AUTH).status_code == 404
         assert client.get("/v1/reports/nope/download", headers=AUTH).status_code == 404
+        # The API's own CSRF check (second layer behind the proxy): a browser write needs it.
+        bare = {k: v for k, v in AUTH.items() if k.lower() != "x-pii-csrf"}
+        refused = client.post("/v1/reports", json={"kind": "risk"}, headers=bare)
+        assert refused.status_code == 403 and refused.json()["detail"] == "csrf_header_required"
