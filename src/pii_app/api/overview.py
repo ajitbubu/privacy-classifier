@@ -1,0 +1,185 @@
+"""The Overview page's figures in one read (web W26, PRD V4).
+
+Two kinds of count are kept apart and labelled (web K15):
+
+- uploads count *items*: occurrences in uploaded files, each with one outcome
+  (redacted, not redacted or awaiting; transform/results.py);
+- scheduled sources count *values*: one per value and location in a source's
+  latest read (store.scheduled_sources), which a scan never redacts in place.
+
+A number of one kind is never added to a number of the other. Only counts,
+names and fixed codes are returned; no value, masked or otherwise.
+"""
+
+from collections import Counter
+from typing import Any
+
+from ..policy.catalog import CATEGORIES, CUSTOM_CATEGORY, DATA_TYPES, PACK_LABELS, pack_entities
+from ..policy.policy import FRAMEWORKS, classify
+from ..store.store import Store, StoreError
+from ..transform.results import results
+
+WEEK_MS = 7 * 24 * 3600 * 1000
+IN_FLIGHT = ("queued", "running", "pausing", "stopping", "paused")
+MAX_SCANS = 500     # newest upload scans counted; "truncated" says when older ones were left out
+MAX_HOTSPOTS = 5
+MAX_ACTIVE = 4
+RISK = {"RESTRICTED": "high", "CONFIDENTIAL": "medium"}  # web K16; anything else: low
+RANK = {"high": 0, "medium": 1, "low": 2}
+
+
+def category_of(entity: str) -> str:
+    return DATA_TYPES[entity][0] if entity in DATA_TYPES else CUSTOM_CATEGORY[0]
+
+
+def _risk(tiers: set[str]) -> str:
+    return min((RISK.get(t, "low") for t in tiers), key=RANK.__getitem__, default="low")
+
+
+def _top(counts: Counter[str]) -> str | None:
+    return max(counts, key=lambda c: (counts[c], c)) if counts else None
+
+
+# web W26 (PRD V4): one aggregate endpoint replacing the mock
+def overview(store: Store, now_ms: int, weeks: int) -> dict[str, Any]:
+    packs = {fw: set(pack_entities(fw)) for fw in PACK_LABELS if fw in FRAMEWORKS}
+    week_start = now_ms - weeks * WEEK_MS
+    found_by_week, redacted_by_week = [0] * weeks, [0] * weeks
+
+    def week_of(ms: int | None) -> int | None:
+        if ms is None or ms < week_start or ms > now_ms:
+            return None
+        return min(weeks - 1, (ms - week_start) // WEEK_MS)
+
+    category_ids = [c for c, _ in CATEGORIES] + [CUSTOM_CATEGORY[0]]
+    categories = {c: {"found": 0, "redacted": 0, "source_values": 0} for c in category_ids}
+    regulations = {fw: {"found": 0, "redacted": 0, "upload_scans": 0, "sources": 0}
+                   for fw in packs}
+    totals = {"found": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0, "files": 0}
+    awaiting_scans: list[dict[str, Any]] = []
+    failed_scans: list[dict[str, Any]] = []
+    secrets = {"items": 0, "values": 0}
+    hotspots: list[dict[str, Any]] = []
+    active: list[dict[str, Any]] = []
+
+    scans = store.list_scans(limit=MAX_SCANS + 1)
+    truncated = len(scans) > MAX_SCANS
+    scans = scans[:MAX_SCANS]
+    progress = store.scan_progress([s["id"] for s in scans])
+    for scan in scans:
+        files_done = progress.get(scan["id"], {}).get("files_finished", 0)
+        if scan["state"] in IN_FLIGHT:
+            active.append({"id": scan["id"], "name": scan["name"], "state": scan["state"],
+                           "files_finished": files_done, "files_total": scan["files_total"]})
+        if scan["state"] == "failed":
+            failed_scans.append({"id": scan["id"], "name": scan["name"]})
+        if scan["state"] == "draft":
+            continue
+        try:
+            view = results(store, scan["id"])
+        except StoreError:  # deleted between the list and this read
+            continue
+        totals["files"] += view["coverage"]["scanned"] + view["coverage"]["partial"]
+        for key, total_key in (("detected", "found"), ("redacted", "redacted"),
+                               ("not_redacted", "not_redacted"), ("awaiting", "awaiting")):
+            totals[total_key] += view["totals"][key]
+        week = week_of(scan["finished_ms"] or scan["started_ms"])
+        if week is not None:
+            found_by_week[week] += view["totals"]["detected"]
+        run = view["run"]
+        week = week_of(run["finished_ms"]) if run else None
+        if week is not None:
+            redacted_by_week[week] += view["totals"]["redacted"]
+        if scan["state"] == "completed" and view["totals"]["awaiting"]:
+            awaiting_scans.append({"id": scan["id"], "name": scan["name"],
+                                   "count": view["totals"]["awaiting"]})
+        open_by_category: Counter[str] = Counter()
+        tiers: set[str] = set()
+        in_pack: set[str] = set()
+        for row in view["by_type"]:
+            entity, found, redacted = row["entity"], row["detected"], row["redacted"]
+            bucket = categories[category_of(entity)]
+            bucket["found"] += found
+            bucket["redacted"] += redacted
+            if entity == "SECRET":
+                secrets["items"] += found - redacted
+            for fw, members in packs.items():
+                if entity in members:
+                    regulations[fw]["found"] += found
+                    regulations[fw]["redacted"] += redacted
+                    in_pack.add(fw)
+            if found > redacted:
+                open_by_category[category_of(entity)] += found - redacted
+                tiers.add(classify(entity)[0])
+        for fw in in_pack:
+            regulations[fw]["upload_scans"] += 1
+        if open_by_category:
+            hotspots.append({"kind": "upload", "id": scan["id"], "name": scan["name"],
+                             "source_kind": "upload", "unit": "items",
+                             "unredacted": sum(open_by_category.values()),
+                             "top_category": _top(open_by_category), "risk": _risk(tiers)})
+
+    sources = store.scheduled_sources()
+    failing = []
+    source_values = 0
+    source_assets = 0
+    for source in sources:
+        source_assets += source["assets_scanned"]
+        run = source["latest_run"]
+        if run and run["status"] == "failed":
+            failing.append({"id": source["id"], "name": source["name"],
+                            "error_code": run["error_code"]})
+        by_category: Counter[str] = Counter()
+        tiers = set()
+        in_pack = set()
+        for row in source["findings"]:
+            category = category_of(row["entity"])
+            by_category[category] += row["count"]
+            categories[category]["source_values"] += row["count"]
+            tiers.add(row["tier"])
+            if row["entity"] == "SECRET":
+                secrets["values"] += row["count"]
+            in_pack |= {fw for fw, members in packs.items() if row["entity"] in members}
+        for fw in in_pack:
+            regulations[fw]["sources"] += 1
+        values = sum(by_category.values())
+        source_values += values
+        if values:
+            hotspots.append({"kind": "source", "id": source["id"], "name": source["name"],
+                             "source_kind": source["kind"], "unit": "values",
+                             "unredacted": values, "top_category": _top(by_category),
+                             "risk": _risk(tiers)})
+
+    attention: list[dict[str, Any]] = []
+    if awaiting_scans:
+        first = max(awaiting_scans, key=lambda s: s["count"])
+        attention.append({"kind": "awaiting_review", "tone": "warning",
+                          "count": sum(s["count"] for s in awaiting_scans),
+                          "scans": len(awaiting_scans), "scan_id": first["id"],
+                          "scan_name": first["name"]})
+    for source in failing:
+        attention.append({"kind": "source_failed", "tone": "destructive",
+                          "source_id": source["id"], "source_name": source["name"],
+                          "error_code": source["error_code"]})
+    for scan in failed_scans[:3]:
+        attention.append({"kind": "scan_failed", "tone": "destructive",
+                          "scan_id": scan["id"], "scan_name": scan["name"]})
+    if secrets["items"] or secrets["values"]:
+        attention.append({"kind": "secrets", "tone": "warning", **secrets})
+
+    hotspots.sort(key=lambda h: (RANK[h["risk"]], -h["unredacted"], h["name"]))
+    return {
+        "generated_ms": now_ms,
+        "weeks": [{"start_ms": week_start + i * WEEK_MS, "found": found_by_week[i],
+                   "redacted": redacted_by_week[i]} for i in range(weeks)],
+        "uploads": totals,
+        "sources": {"connected": len(sources), "failing": len(failing),
+                    "assets_scanned": source_assets, "values": source_values},
+        "categories": [{"id": c, **categories[c]} for c in category_ids
+                       if c != CUSTOM_CATEGORY[0] or any(categories[c].values())],
+        "regulations": [{"id": fw, "label": PACK_LABELS[fw], **regulations[fw]} for fw in packs],
+        "hotspots": hotspots[:MAX_HOTSPOTS],
+        "active_scans": {"count": len(active), "scans": active[:MAX_ACTIVE]},
+        "attention": attention,
+        "truncated": truncated,
+    }

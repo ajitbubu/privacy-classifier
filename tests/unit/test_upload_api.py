@@ -424,6 +424,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/lookups"), ("GET", "/v1/session"), ("DELETE", "/v1/session"),
     ("GET", "/v1/policies"), ("POST", "/v1/policies"), ("DELETE", "/v1/policies/p"),
     ("GET", "/v1/custom-types"), ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/c"),
+    ("GET", "/v1/overview"),  # web W26
 ]
 # Signing in is the one route that takes no key header or cookie: the key is its body.
 PUBLIC_ROUTES = [("POST", "/v1/session")]

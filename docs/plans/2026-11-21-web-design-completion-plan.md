@@ -185,7 +185,16 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   before release.
 - [ ] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
   fingerprint (K7), export.
-- [ ] **W26** Overview: one aggregate endpoint replacing the mock; active-scan count. (V4)
+- [x] **W26** Overview: one aggregate endpoint replacing the mock; active-scan count. (V4)
+  Done 2026-11-21 from canvas "AI Data Discovery — Overview, Sources, Findings, Reports"
+  (https://claude.ai/artifact/6NRRUQq91XS6ZETLhCWQZL, 01 Overview): GET /v1/overview?weeks=N
+  (api/overview.py; store.scheduled_sources). Uploads count items and sources count values, each
+  labelled and never summed (K15): "Found in Uploads" with "N values more in sources"; the weekly
+  chart, categories and regulation tiles are upload items. Hotspots rank uploads and sources by
+  K16 risk, each with its unit. Attention: items awaiting review, sources whose latest run failed,
+  failed scans, secrets not redacted. The greeting uses the signed-in name; the period select
+  offers 4, 8 or 12 weeks (the canvas's 7 days does not fill a weekly chart); links go only to
+  pages that exist (Sources, Findings and Policies come with W22, W25, W27).
 - [ ] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
   per-source policy (after W23).
 - [ ] **W28** Redaction jobs across scans.
@@ -272,7 +281,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | U4 | Partial | W7 | | S6 | Not built | W17 |
 | U5 | Partial | W20 | | S7 | Not built | W4 |
 | U6 | Not built | W20 | | S8 | Partial | W11 (K18) |
-| U7 | Not built | W19 | | V4 | Partial | W26 |
+| U7 | Not built | W19 | | V4 | Built | W26 |
 | U9 | Partial | W7 | | V5 | Partial | W11 |
 | C1 | Partial | W29 (K12, legal) | | V6 | Not built | W11 |
 | C5 | Not built | W8 | | V7 | Partial | W4, W10 |

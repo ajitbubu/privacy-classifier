@@ -1102,6 +1102,58 @@ class Store:
                 .where(seen.c.started_ms < latest)
             ).scalars())
 
+    # web W26 (PRD V4): the Overview's figures for scheduled sources
+    def scheduled_sources(self) -> list[dict[str, Any]]:
+        """Every source a scan job owns (not an upload's), with its latest run (status,
+        error code, times), how many assets it has read, and the values its latest read
+        found per data type and tier, without suppressed ones and without assets the
+        latest listing no longer names. Counts only: values per location (web K15)."""
+        listing = ("completed", "partial")
+        seen = runs.alias("seen")
+        listed = runs.alias("listed")
+        latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
+                          .where(listed.c.source_id == assets.c.source_id)
+                          .where(listed.c.status.in_(listing)).scalar_subquery())
+        with self._read() as conn:
+            rows = conn.execute(sa.select(sources).where(sources.c.kind != "upload")
+                                .order_by(sources.c.name)).all()
+            ids = [r.id for r in rows]
+            if not ids:
+                return []
+            scanned_rows: Any = conn.execute(
+                sa.select(assets.c.source_id, sa.func.count())
+                .where(assets.c.source_id.in_(ids))
+                .where(assets.c.last_scanned_run_id.is_not(None))
+                .group_by(assets.c.source_id)).all()
+            scanned = {str(k): int(v) for k, v in scanned_rows}
+            counts: Any = conn.execute(
+                sa.select(assets.c.source_id, findings.c.entity, findings.c.internal_label,
+                          sa.func.count())
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                .where(assets.c.source_id.in_(ids))
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+                .group_by(assets.c.source_id, findings.c.entity,
+                          findings.c.internal_label)).all()
+            latest: dict[str, dict[str, Any] | None] = {}
+            for source_id in ids:
+                run = conn.execute(
+                    sa.select(runs.c.status, runs.c.error_code, runs.c.started_ms,
+                              runs.c.finished_ms)
+                    .where(runs.c.source_id == source_id)
+                    .where(runs.c.status != "skipped_locked")
+                    .order_by(runs.c.started_ms.desc()).limit(1)).first()
+                latest[source_id] = dict(run._mapping) if run else None
+        by_source: dict[str, list[dict[str, Any]]] = {}
+        for source_id, entity, tier, count in counts:
+            by_source.setdefault(source_id, []).append(
+                {"entity": entity, "tier": tier, "count": int(count)})
+        return [{"id": r.id, "name": r.name, "kind": r.kind, "created_ms": r.created_ms,
+                 "latest_run": latest[r.id], "assets_scanned": scanned.get(r.id, 0),
+                 "findings": by_source.get(r.id, [])} for r in rows]
+
     def new_findings(self, run_id: str) -> list[Any]:
         """Findings first seen in a run and not suppressed, counted per asset,
         entity and label: what a new_findings alert reports when it is sent."""

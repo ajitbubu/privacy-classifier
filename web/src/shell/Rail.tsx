@@ -17,7 +17,7 @@ import { useSession } from "../session/SessionGate";
 interface Item { key: string; label: string; icon: LucideIcon; to?: string }
 
 const ITEMS: Item[] = [
-  { key: "overview", label: "Overview", icon: LayoutDashboard },
+  { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
   { key: "sources", label: "Sources", icon: Database },
   { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans" },
   { key: "findings", label: "Findings", icon: FileSearch },

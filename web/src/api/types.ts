@@ -177,3 +177,32 @@ export interface FileDocument {
   unplaced: (DocumentSpan & { locus: string })[];
   unavailable_reason: string | null;
 }
+
+/** web W26 (PRD V4): the Overview in one read. Uploads count items, scheduled sources count
+ *  values (one per value and location); the two are never added together (web K15). */
+export type OverviewCategory = "pi" | "phi" | "pfi" | "sens" | "oid" | "cred" | "custom";
+export type Risk = "high" | "medium" | "low";
+export type AttentionItem =
+  | { kind: "awaiting_review"; tone: "warning"; count: number; scans: number; scan_id: string;
+      scan_name: string }
+  | { kind: "source_failed"; tone: "destructive"; source_id: string; source_name: string;
+      error_code: string | null }
+  | { kind: "scan_failed"; tone: "destructive"; scan_id: string; scan_name: string }
+  | { kind: "secrets"; tone: "warning"; items: number; values: number };
+
+export interface Overview {
+  generated_ms: number;
+  weeks: { start_ms: number; found: number; redacted: number }[];
+  uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
+  sources: { connected: number; failing: number; assets_scanned: number; values: number };
+  categories: { id: OverviewCategory; found: number; redacted: number; source_values: number }[];
+  regulations: { id: string; label: string; found: number; redacted: number; upload_scans: number;
+                 sources: number }[];
+  hotspots: { kind: "upload" | "source"; id: string; name: string; source_kind: string;
+              unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
+              risk: Risk }[];
+  active_scans: { count: number; scans: { id: string; name: string; state: ScanState;
+                                          files_finished: number; files_total: number }[] };
+  attention: AttentionItem[];
+  truncated: boolean;
+}

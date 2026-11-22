@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, Health, Limits, NewCustomType, Policy, Preview, Redactions, Results, Scan,
+  Catalog, CustomType, FileDocument, Health, Limits, NewCustomType, Overview, Policy, Preview, Redactions, Results, Scan,
   ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
@@ -62,6 +62,8 @@ export const api = {
     request<Policy>("POST", "/v1/policies", policy),
   deletePolicy: (id: string) => request<null>("DELETE", `/v1/policies/${id}`),
   health: () => request<Health>("GET", "/v1/health"),
+  // web W26 (PRD V4)
+  overview: (weeks: number) => request<Overview>("GET", `/v1/overview?weeks=${weeks}`),
   catalog: () => request<Catalog>("GET", "/v1/catalog"),
   limits: () => request<Limits>("GET", "/v1/limits"),
   // truncated: the API lists the newest 200 scans only.

@@ -1,12 +1,14 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { OVERVIEW } from "../mocks/overview";
-import { WeeklyBarChart } from "./WeeklyBarChart";
+import { niceMax, WeeklyBarChart } from "./WeeklyBarChart";
+
+const WEEKS = [[142, 128], [168, 155], [151, 146], [190, 176], [205, 190], [176, 168], [214, 199],
+               [174, 170]].map(([found, redacted], i) => ({ label: `W${i + 1}`, found, redacted }));
 
 describe("WeeklyBarChart", () => {
   it("is one image whose label lists every week's values", () => {
-    render(<WeeklyBarChart weeks={OVERVIEW.weeks} max={OVERVIEW.weeksMax} />);
+    render(<WeeklyBarChart weeks={WEEKS} max={250} unit="thousands" />);
     const chart = screen.getByRole("img");
     const label = chart.getAttribute("aria-label")!;
     expect(label.startsWith("Weekly found and redacted, thousands: week 1 142 found, 128 redacted;")).toBe(true);
@@ -29,9 +31,17 @@ describe("WeeklyBarChart", () => {
   });
 
   it("names the two series in words, not only by colour", () => {
-    render(<WeeklyBarChart weeks={OVERVIEW.weeks} max={250} />);
+    render(<WeeklyBarChart weeks={WEEKS} max={250} />);
     expect(screen.getByText("Found")).toBeTruthy();
     expect(screen.getByText("Redacted")).toBeTruthy();
+  });
+
+  // web W26: the axis tops out at a round number, and an empty period has no axis to scale.
+  it("picks a round axis top at or above the largest bar", () => {
+    expect(niceMax(WEEKS)).toBe(500);
+    expect(niceMax([{ label: "W1", found: 3, redacted: 3 }])).toBe(5);
+    expect(niceMax([{ label: "W1", found: 1200, redacted: 0 }])).toBe(2000);
+    expect(niceMax([{ label: "W1", found: 0, redacted: 0 }])).toBe(0);
   });
 
   it("draws an empty period as flat bars, not NaN", () => {

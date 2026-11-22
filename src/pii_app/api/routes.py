@@ -77,6 +77,7 @@ from ..transform.redact import (
 from ..transform.redaction_service import MAX_REDACT_BYTES, RedactionService
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
+from .overview import overview as build_overview
 
 scan_gate = threading.Lock()
 
@@ -552,6 +553,13 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
     return {"scans": [{**_scan_view(scan), "progress": progress.get(scan["id"], empty)}
                       for scan in scans],
             "truncated": truncated}
+
+
+# web W26 (PRD V4): the Overview page in one read
+@app.get("/v1/overview", dependencies=[Depends(authenticate)], response_model=None)
+def get_overview(weeks: int = Query(default=8, ge=1, le=26),
+                 up: Uploads = Depends(uploads)) -> Any:
+    return build_overview(up.store, int(time.time() * 1000), weeks)
 
 
 WORKER_STALE_MS = 30_000  # the UI banner shows after this long without a heartbeat
