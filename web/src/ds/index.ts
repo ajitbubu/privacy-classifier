@@ -24,7 +24,8 @@ const ns = (globalThis as unknown as Record<string, Namespace>)[NAMESPACE];
 /** Components this app uses; tests check every one exists. */
 export const USED = [
   "Badge", "Button", "Card", "Checkbox", "Dialog", "DialogContent", "DialogDescription",
-  "DialogFooter", "DialogHeader", "DialogTitle", "EmptyState", "Input", "Label", "RadioGroup",
+  "DialogFooter", "DialogHeader", "DialogTitle", "Drawer", "DrawerBody", "DrawerDescription",
+  "DrawerFooter", "DrawerHeader", "DrawerTitle", "EmptyState", "Input", "Label", "RadioGroup",
   "RadioGroupItem", "Select", "Separator", "Sidebar", "Skeleton", "StatCard", "Switch", "Table",
   "TableBody",
   "TableCell", "TableHead", "TableHeader", "TableRow", "TabsList", "TabsTrigger", "Textarea",
@@ -53,6 +54,12 @@ export const DialogDescription = pick("DialogDescription");
 export const DialogFooter = pick("DialogFooter");
 export const DialogHeader = pick("DialogHeader");
 export const DialogTitle = pick("DialogTitle");
+export const Drawer = pick("Drawer");
+export const DrawerBody = pick("DrawerBody");
+export const DrawerDescription = pick("DrawerDescription");
+export const DrawerFooter = pick("DrawerFooter");
+export const DrawerHeader = pick("DrawerHeader");
+export const DrawerTitle = pick("DrawerTitle");
 export const EmptyState = pick("EmptyState");
 export const Input = pick("Input");
 export const Label = pick("Label");

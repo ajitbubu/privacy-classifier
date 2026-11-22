@@ -650,18 +650,59 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .pol-cats li { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 
 /* Sources (canvas "AI Data Discovery", 02 Sources; web W22). */
-.src-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; height: 100%;
-  box-sizing: border-box; padding: 16px; border: 0; border-radius: 12px; background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--border); font: inherit; color: var(--foreground); text-align: left;
-  cursor: pointer; min-height: 44px; }
-.src-card:hover { background: var(--muted); }
+/* The Add Source panel (canvas 02b): a drawer from the right, 640px, its body scrolling. */
+.dsg-drawer.ad-drawer[data-side=right] { width: 640px; max-width: calc(100% - 16px); }
+.ad-drawer .dsg-drawer-header { padding: 24px 24px 0; gap: 8px; }
+.ad-drawer .dsg-drawer-title { font-size: 20px; font-weight: 600; margin: 0; }
+.ad-drawer .dsg-drawer-body { padding: 20px 24px; gap: 16px; }
+.ad-drawer .dsg-drawer-footer { flex-direction: row; flex-wrap: wrap; justify-content: space-between; align-items: center;
+  gap: 12px; padding: 16px 24px; border-top: 1px solid var(--border); }
+.ad-drawer-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ad-drawer-heading { display: flex; flex-direction: column; gap: 4px; }
+.ad-eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted-foreground); }
+.ad-steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.ad-step { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.ad-step::before { content: ""; height: 4px; border-radius: 999px; background: var(--gray-200, #E3E6ED); }
+.ad-step--on { font-weight: 600; color: var(--primary); }
+.ad-step--on::before { background: var(--primary); }
+.ad-foot-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ad-foot-hint { flex: 1 1 240px; font-size: 12px; color: var(--muted-foreground); }
+/* Sources (canvas 02a). */
+.src-interim { display: flex; align-items: flex-start; gap: 12px; padding: 14px 18px; line-height: 1.5;
+  background: var(--highlight); box-shadow: inset 0 0 0 1px var(--dsg-action-border, var(--border)); }
+.src-interim svg { flex: none; width: 20px; height: 20px; color: var(--primary); margin-top: 2px; }
+.src-table-card { padding-bottom: 20px; }
+.src-search { width: 260px; max-width: 100%; }
+.src-status { gap: 4px; }
+.src-problem { max-width: 240px; white-space: normal; font-size: 12px; line-height: 1.4; color: var(--destructive); }
+.src-packs { display: flex; flex-wrap: wrap; gap: 4px; max-width: 200px; }
+.src-packs .dsg-badge { height: 22px; font-size: 11px; font-weight: 600; border-radius: 6px; }
+.src-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.src-connect { gap: 14px; }
+.src-tiles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.src-card { display: flex; flex-direction: row; align-items: center; gap: 12px; width: 100%; height: 100%; min-height: 72px;
+  box-sizing: border-box; padding: 14px 16px; border: 0; border-radius: 14px; background: var(--card); text-align: left;
+  font: inherit; color: inherit; cursor: pointer; box-shadow: inset 0 0 0 1px var(--border); }
+.src-card:hover { background: var(--highlight); box-shadow: inset 0 0 0 1px var(--dsg-action-border, var(--border)); }
 .src-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.src-icon { display: flex; width: 40px; height: 40px; flex: none; align-items: center; justify-content: center;
+  border-radius: 10px; background: var(--accent); color: var(--accent-foreground); }
+.src-icon svg { width: 20px; height: 20px; }
+.src-group { display: flex; flex-direction: column; gap: 8px; }
+.src-group-title { margin: 0; font-size: 14px; font-weight: 600; }
 .src-pick { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-/* The DS dialog is a grid with one auto column: without this, a child as wide as its longest
-   unwrapped line (a job file) widens the column past the panel and everything spills out. */
-.dsg-dialog-content > * { min-width: 0; }
-.src-yaml { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--muted); font-family: var(--font-mono);
-  font-size: 12px; line-height: 1.55; white-space: pre; overflow-x: auto; }
-.src-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
-.src-steps code, .src-card code { font-family: var(--font-mono); font-size: 12px; }
-.src-problem { max-width: 280px; white-space: normal; }
+.src-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px;
+  box-shadow: inset 0 0 0 1px var(--border); }
+.src-row-text { flex: 1; min-width: 0; }
+.src-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px;
+  line-height: 1.5; background: var(--highlight); box-shadow: inset 0 0 0 1px var(--dsg-action-border, var(--border)); }
+.src-note svg { flex: none; width: 18px; height: 18px; color: var(--primary); margin-top: 1px; }
+.src-job { display: flex; flex-direction: column; gap: 8px; }
+.src-job-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.src-yaml { margin: 0; padding: 14px 16px; border-radius: 12px; background: #0D1120; color: #E6EAF2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6;
+  white-space: pre; overflow-x: auto; }
+.src-yaml-c { color: #9AA4B8; }
+.src-next { display: flex; flex-direction: column; gap: 8px; }
+.src-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
+.src-steps code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; overflow-wrap: anywhere; }

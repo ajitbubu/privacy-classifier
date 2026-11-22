@@ -3,15 +3,18 @@
  * requires: focus moves into the dialog (to the safest action), Tab stays
  * inside, Escape closes, and focus returns to whatever opened it.
  */
+import { X } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef } from "react";
 
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
-         DialogTitle } from "../ds";
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader,
+         DialogTitle, Drawer, DrawerBody, DrawerDescription, DrawerFooter, DrawerHeader,
+         DrawerTitle } from "../ds";
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), ' +
                   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function AccessibleDialog({ open, onClose, title, description, children, footer }: {
+export function AccessibleDialog({ open, onClose, title, description, children, footer,
+                                  drawer = false, eyebrow, steps }: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -19,6 +22,13 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   children?: ReactNode;
   /** Actions; the element marked data-autofocus gets focus first. */
   footer: ReactNode;
+  /** A panel from the right that scrolls inside, with a Close button in its header (the
+   *  canvas's Add Source panel), instead of a centred dialog. */
+  drawer?: boolean;
+  /** Drawer only: "Step 1 of 2" above the title. */
+  eyebrow?: string;
+  /** Drawer only: each step's label, and which is current, shown under the description. */
+  steps?: { label: string; current: boolean }[];
 }) {
   const titleId = useId();
   const descriptionId = useId();
@@ -58,6 +68,34 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   }, [open, onClose]);
 
   if (!open) return null;
+  if (drawer) {
+    return (
+      <Drawer open side="right" onOpenChange={(next: boolean) => { if (!next) onClose(); }}
+              ref={panel} aria-labelledby={titleId} className="ad-drawer"
+              aria-describedby={description ? descriptionId : undefined}>
+        <DrawerHeader>
+          <div className="ad-drawer-top">
+            <div className="ad-drawer-heading">
+              {eyebrow && <span className="ad-eyebrow">{eyebrow}</span>}
+              <DrawerTitle id={titleId}>{title}</DrawerTitle>
+            </div>
+            <Button variant="ghost" size="icon" aria-label="Close" onClick={onClose}><X aria-hidden="true" /></Button>
+          </div>
+          {description && <DrawerDescription id={descriptionId}>{description}</DrawerDescription>}
+          {steps && (
+            <ol className="ad-steps" aria-label="Steps">
+              {steps.map((step) => (
+                <li key={step.label} aria-current={step.current ? "step" : undefined}
+                    className={step.current ? "ad-step ad-step--on" : "ad-step"}>{step.label}</li>
+              ))}
+            </ol>
+          )}
+        </DrawerHeader>
+        <DrawerBody>{children}</DrawerBody>
+        <DrawerFooter>{footer}</DrawerFooter>
+      </Drawer>
+    );
+  }
   return (
     <Dialog open onOpenChange={(next: boolean) => { if (!next) onClose(); }}>
       <DialogContent ref={panel} showCloseButton={false} aria-labelledby={titleId}
