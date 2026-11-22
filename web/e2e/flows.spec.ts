@@ -268,6 +268,32 @@ test("8. review detections side by side", async ({ page }) => {
   await shot(page, "17-detections-original");
 });
 
+// web W37: the screen-reader text after each value is absolutely positioned; inside a viewer
+// that scrolls without being positioned it escaped the box and made the page as tall as the
+// whole document, a blank area below the card. The page ends with the layout.
+async function pageEndsWithLayout(page: Page) {
+  expect(await page.evaluate(() => document.documentElement.scrollHeight
+    - (document.querySelector<HTMLElement>(".shell")?.offsetHeight ?? 0))).toBeLessThanOrEqual(1);
+}
+
+test("8a. a long file's viewers do not stretch the page", async ({ page }) => {
+  const long = Array.from({ length: 400 }, (_, n) => `Line ${n + 1} of the meeting notes.`).join("\n")
+    + "\nWrite to alex.morgan@example.com about the minutes.\n";
+  await uploadAndConfigure(page, [file("long-notes.txt", long)]);
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await page.getByRole("link", { name: "Review Detections", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
+  await expect(page.locator(".dv-hit").first()).toBeAttached();
+  await pageEndsWithLayout(page);
+
+  await page.goBack();
+  await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
+  await page.getByRole("button", { name: /Continue to Review/ }).first().click();
+  await expect(page.getByRole("region", { name: "Redacted", exact: true })).toContainText("[EMAIL ADDRESS]");
+  await pageEndsWithLayout(page);
+});
+
 // web W34 (K21): the redaction job's review, original next to what the copy will contain
 test("9. redaction job: original next to redacted, with the detection's detail", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);

@@ -407,7 +407,10 @@ a.dsg-btn:hover { text-decoration: none; }
   color: var(--muted-foreground); }
 .dv-text { font-family: Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.9; padding: 12px 14px;
   border-radius: 12px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: 560px; overflow-y: auto; }
+  max-height: 560px; overflow-y: auto;
+  /* web W37: holds the values' absolutely positioned .sr-only text, which would otherwise
+     escape the scroller and make the page as tall as the whole document */
+  position: relative; }
 /* One colour per data category (review of PR #9: health and the rest are not shown as PI).
    --dv-line marks the value; --dv-ink is text and the redacted chip, 4.5:1 on white. */
 .dv-cat-pi { --dv-tint: rgba(8, 109, 232, .12); --dv-line: #086DE8; --dv-ink: #0B4FA8; }
