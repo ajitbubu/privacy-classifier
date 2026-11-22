@@ -652,6 +652,9 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .src-card:hover { background: var(--muted); }
 .src-card:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .src-pick { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+/* The DS dialog is a grid with one auto column: without this, a child as wide as its longest
+   unwrapped line (a job file) widens the column past the panel and everything spills out. */
+.dsg-dialog-content > * { min-width: 0; }
 .src-yaml { margin: 0; padding: 12px 14px; border-radius: 10px; background: var(--muted); font-family: var(--font-mono);
   font-size: 12px; line-height: 1.55; white-space: pre; overflow-x: auto; }
 .src-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }

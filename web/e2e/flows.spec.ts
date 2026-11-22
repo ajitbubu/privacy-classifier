@@ -356,6 +356,17 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
     await noRawValues(page);
     await shot(page, name);
   }
+  // Each connector's job file stays inside its dialog: its long lines scroll, never widen
+  // the panel (the dialog grid's column grew to the longest line and the content spilled out).
+  await rail.getByRole("link", { name: /^Sources/ }).click();
+  for (const connector of ["Folder or file share", "PostgreSQL", "Amazon S3", "SFTP", "SharePoint Online"]) {
+    await page.getByRole("region", { name: /Connect Another Source/ }).getByRole("button", { name: new RegExp(connector) }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog.locator("pre")).toBeVisible();
+    expect(await dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
+      el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length)).toBe(0);
+    await dialog.getByRole("button", { name: "Close" }).click();
+  }
   // Findings lists the scan's items as shapes.
   await rail.getByRole("link", { name: "Findings" }).click();
   await expect(page.getByRole("table")).toContainText("Email address");
