@@ -140,7 +140,10 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
 .scan-name:hover { color: var(--primary); }
 .bar { flex: 1; height: 8px; border-radius: 999px; background: var(--gray-200); overflow: hidden; }
 .bar > div { height: 100%; background: var(--primary); }
-.bar--paused > div { background: var(--warning); }
+.bar--paused > div, .bar--pausing > div { background: var(--warning); }
+.bar--queued > div { background: var(--gray-400); }
+.bar--stopped > div { background: var(--gray-500, var(--gray-400)); }
+.bar--failed > div { background: var(--destructive); }
 .num { font-variant-numeric: tabular-nums; }
 .muted { color: var(--muted-foreground); }
 .field { display: flex; flex-direction: column; gap: 6px; }
@@ -660,14 +663,30 @@ a.ov-reg { text-decoration: none; color: inherit; }
   .fd-list th:nth-child(2), .fd-list td:nth-child(2), .fd-list th:nth-child(3), .fd-list td:nth-child(3) { display: none; }
 }
 .tabs44 .dsg-tab { white-space: nowrap; flex-shrink: 0; }
+.tabs44.dsg-tabslist { justify-content: flex-start; flex-wrap: nowrap; overflow-x: auto; position: relative; }
 
 /* Scans (canvas "AI Data Discovery", 03 Scans): the scheduled sources. */
 .h44-input.dsg-input, .field .dsg-input { height: 44px; }
-.sched-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
-.sched-row { flex-wrap: wrap; gap: 16px; }
-.sched-name { flex: 0 1 220px; }
-.sched-when { flex: 1 1 260px; }
+/* Scheduled scans (canvas 03): two columns of rows on rules, no boxes. */
+.sched-list { list-style: none; margin: 0; padding: 0; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); gap: 0 24px; }
+.sched-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px 0;
+  border-top: 1px solid var(--border); }
+.sched-when { font-size: 13px; color: var(--muted-foreground); }
 .sched-packs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; flex: 0 1 320px; }
+/* The Scans panel (canvas 03): tabs, filters and list in one card. */
+.sc-panel { padding: 16px 0 20px; display: flex; flex-direction: column; gap: 16px; }
+.sc-tabs { padding: 0 20px; border-bottom: 1px solid var(--border); }
+.sc-filters { padding: 0 20px; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.sc-search { width: 260px; max-width: 100%; }
+.sc-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 32px 20px; text-align: center; }
+.sc-state { gap: 4px; }
+.sc-problem { max-width: 220px; white-space: normal; font-size: 12px; line-height: 1.4; color: var(--destructive); }
+.sc-progress { display: flex; align-items: center; gap: 10px; min-width: 160px; }
+.sc-pct { min-width: 36px; text-align: right; font-weight: 600; }
+.sc-time-main { font-weight: 500; }
+.sc-controls { display: flex; justify-content: flex-end; gap: 6px; }
+.sc-stop { color: var(--destructive); }
 
 /* Reports (canvas "AI Data Discovery", 07 Reports, 07b Create a Report; web W21). */
 .rp-templates { list-style: none; margin: 0; padding: 0; display: grid;

@@ -176,7 +176,7 @@ describe("Running Scans", () => {
       renderPage();
       const table = await screen.findByRole("table", { name: "Active scans" });
       expect(await within(table).findByText(CATALOG.packs[0].label)).toBeTruthy();
-      await userEvent.setup().type(screen.getByLabelText("Search"), "pay");
+      await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search scans" }), "pay");
       expect(within(table).getAllByRole("row")).toHaveLength(2);  // header + Payroll
       expect(within(table).queryByText("Claims")).toBeNull();
     });
@@ -186,7 +186,7 @@ describe("Running Scans", () => {
       renderPage();
       const card = await screen.findByRole("region", { name: "Scheduled Scans" });
       expect(await within(card).findByText("branch-share")).toBeTruthy();
-      expect(within(card).getByText("Every day")).toBeTruthy();
+      expect(card.textContent).toContain("Every day");
       expect(within(card).getByText(/Last run failed/)).toBeTruthy();
       expect(within(card).getByText("GDPR")).toBeTruthy();
     });
