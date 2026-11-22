@@ -491,6 +491,8 @@ dd.note { margin: 0; font-weight: 400; }  /* the note under a figure, in its own
 .section-bar > div { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .section-pad-x { padding-left: 20px; padding-right: 20px; }
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+/* Three totals (Findings, Redaction) fill the row instead of leaving a fourth slot empty. */
+.kpis:has(> :last-child:nth-child(3)) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .kpis .dsg-statcard { height: 100%; box-sizing: border-box; }
 /* The DS StatCard sets padding: 16px, but .dsg-card (padding: 20px 0) loads after it and
    wins, so the icon sat on the card's edge and long captions ran past it. */
