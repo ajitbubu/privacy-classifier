@@ -328,6 +328,55 @@ def test_one_upload_has_a_total_size_limit(client, monkeypatch):
     assert after == before
 
 
+# web W7 (PRD U4): the person may continue to Configure while files still upload. A file in
+# flight holds its room in the upload's size limit and keeps the scan from starting; one that
+# fails or goes silent holds nothing.
+def test_a_scan_waits_for_its_uploads_and_counts_their_room(client, monkeypatch):
+    store = api.app.state.uploads.store
+    clock = {"now": 1_800_000_000_000}
+    monkeypatch.setattr(store, "clock", lambda: clock["now"])
+    monkeypatch.setattr(store_mod, "UPLOAD_MAX_BYTES", len(CONTENT) * 3)
+    scan_id = new_scan(client)
+    in_flight = store.reserve_upload(scan_id, len(CONTENT))  # a second file, still sending
+    start = lambda: client.post(f"/v1/upload-scans/{scan_id}/start", json={"pack": "GDPR"},  # noqa: E731
+                                headers=AUTH)
+    refused = start()
+    assert (refused.status_code, refused.json()["detail"]) == (409, "uploads_in_progress")
+    # Its room is held: a third file fits, a fourth would not.
+    assert upload(client, scan_id).status_code == 201
+    over = upload(client, scan_id)
+    assert (over.status_code, over.json()["detail"]) == (413, "upload_size_limit")
+
+    clock["now"] += store_mod.UPLOAD_RESERVATION_TTL_MS - 1_000
+    store.touch_upload(in_flight)  # still sending: renewed
+    clock["now"] += store_mod.UPLOAD_RESERVATION_TTL_MS - 1_000
+    assert start().json()["detail"] == "uploads_in_progress"
+    clock["now"] += 2_000  # silent past its time: given up, it holds nothing
+    assert upload(client, scan_id).status_code == 201
+    assert start().status_code == 200
+
+    # An upload that fails releases its room at once.
+    scan_id = client.post("/v1/upload-scans", json={"name": "Q4"}, headers=AUTH).json()["id"]
+    short = upload(client, scan_id, body=CONTENT, **{"Content-Length": str(len(CONTENT) + 5)})
+    assert short.status_code == 400
+    with store.engine.connect() as conn:
+        held = conn.execute(store_mod.sa.select(store_mod.upload_reservations)
+                            .where(store_mod.upload_reservations.c.scan_id == scan_id)).all()
+    assert held == []
+
+
+# PRD U9 (web W7): the upload is named by the person, and renamed later.
+def test_an_upload_is_named_and_renamed(client):
+    scan_id = new_scan(client)
+    renamed = client.patch(f"/v1/upload-scans/{scan_id}", json={"name": "  Branch KYC files "},
+                           headers=AUTH)
+    assert (renamed.status_code, renamed.json()["name"]) == (200, "Branch KYC files")
+    assert client.get(f"/v1/upload-scans/{scan_id}", headers=AUTH).json()["name"] == "Branch KYC files"
+    assert client.patch(f"/v1/upload-scans/{scan_id}", json={"name": ""}, headers=AUTH).status_code == 422
+    missing = client.patch("/v1/upload-scans/nope", json={"name": "x"}, headers=AUTH)
+    assert (missing.status_code, missing.json()["detail"]) == (404, "scan_not_found")
+
+
 # Regression: the list stopped at 200 scans with no signal, so older scans (some
 # still holding files) silently vanished from the Scans screen. Found by /review
 # on 2026-11-14 (PR #1).
@@ -405,6 +454,7 @@ def test_upload_does_its_blocking_work_off_the_event_loop(client, monkeypatch):
 # checked for 401. Every upload-scan route must refuse a request without a key.
 ROUTES_NEEDING_A_KEY = [
     ("POST", "/v1/upload-scans"), ("GET", "/v1/upload-scans"), ("GET", "/v1/health"),
+    ("PATCH", "/v1/upload-scans/s"),  # PRD U9, web W7
     ("DELETE", "/v1/upload-scans/s/files"), ("GET", "/v1/upload-scans/s"),
     ("PUT", "/v1/upload-scans/s/files"), ("DELETE", "/v1/upload-scans/s/files/f"),
     ("POST", "/v1/upload-scans/s/start"), ("POST", "/v1/upload-scans/s/control"),

@@ -453,6 +453,18 @@ reports = sa.Table(
     sa.Index("ix_reports_created", "created_ms"),
 )
 
+# web W7 (migration 0021): a file still streaming into a draft scan. Renewed as its bytes
+# arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
+upload_reservations = sa.Table(
+    "upload_reservations", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("scan_id", sa.String(36), nullable=False),
+    sa.Column("size_bytes", sa.BigInteger, nullable=False),
+    sa.Column("touched_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_upload_reservations_scan", "scan_id"),
+)
+UPLOAD_RESERVATION_TTL_MS = 120_000  # an upload silent this long is given up
+
 workers = sa.Table(
     "workers", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -1622,9 +1634,58 @@ class Store:
             ))
         return scan_id
 
-    def add_scan_file(self, scan_id: str, upload: "UploadedFile") -> str:
-        """Attach one stored upload to a draft scan. display_name must already be
-        masked by the caller; it is shown in the UI, never logged."""
+    def _upload_bytes(self, conn: sa.Connection, scan_id: str, now: int,
+                      except_reservation: str | None = None) -> int:
+        """Bytes a draft scan holds: its stored files and its live uploads (web W7)."""
+        stored = conn.execute(
+            sa.select(sa.func.coalesce(sa.func.sum(scan_files.c.size_bytes), 0))
+            .where(scan_files.c.scan_id == scan_id)).scalar() or 0
+        live = sa.select(sa.func.coalesce(sa.func.sum(upload_reservations.c.size_bytes), 0)) \
+            .where(upload_reservations.c.scan_id == scan_id) \
+            .where(upload_reservations.c.touched_ms > now - UPLOAD_RESERVATION_TTL_MS)
+        if except_reservation is not None:
+            live = live.where(upload_reservations.c.id != except_reservation)
+        return int(stored) + int(conn.execute(live).scalar() or 0)
+
+    # web W7: an upload in progress holds its room, and keeps the scan from starting
+    def reserve_upload(self, scan_id: str, size_bytes: int) -> str:
+        """Hold room for one file about to stream into a draft scan. Refused when the scan
+        is not a draft, or when the file would take the upload over UPLOAD_MAX_BYTES with
+        the files stored and the uploads still running."""
+        reservation_id, now = str(uuid.uuid4()), self.clock()
+        with self.engine.begin() as conn:
+            scan = conn.execute(sa.select(scans.c.state, scans.c.files_state)
+                                .where(scans.c.id == scan_id).with_for_update()).first()
+            if scan is None:
+                raise StoreError("scan_not_found")
+            if scan.state != "draft" or scan.files_state != "present":
+                raise StoreError("scan_not_draft")
+            conn.execute(upload_reservations.delete().where(
+                upload_reservations.c.touched_ms <= now - UPLOAD_RESERVATION_TTL_MS))
+            if self._upload_bytes(conn, scan_id, now) + size_bytes > UPLOAD_MAX_BYTES:
+                raise StoreError("upload_size_limit")
+            conn.execute(upload_reservations.insert().values(
+                id=reservation_id, scan_id=scan_id, size_bytes=size_bytes, touched_ms=now))
+        return reservation_id
+
+    def touch_upload(self, reservation_id: str) -> None:
+        """The upload is still sending (web W7)."""
+        with self.engine.begin() as conn:
+            conn.execute(upload_reservations.update()
+                         .where(upload_reservations.c.id == reservation_id)
+                         .values(touched_ms=self.clock()))
+
+    def release_upload(self, reservation_id: str) -> None:
+        """The upload ended without a stored file (web W7)."""
+        with self.engine.begin() as conn:
+            conn.execute(upload_reservations.delete()
+                         .where(upload_reservations.c.id == reservation_id))
+
+    def add_scan_file(self, scan_id: str, upload: "UploadedFile",
+                      reservation_id: str | None = None) -> str:
+        """Attach one stored upload to a draft scan, ending its reservation (web W7) in
+        the same transaction. display_name must already be masked by the caller; it is
+        shown in the UI, never logged."""
         file_id = str(uuid.uuid4())
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
@@ -1634,10 +1695,11 @@ class Store:
                 raise StoreError("scan_not_found")
             if scan.state != "draft" or scan.files_state != "present":
                 raise StoreError("scan_not_draft")
-            used = conn.execute(
-                sa.select(sa.func.coalesce(sa.func.sum(scan_files.c.size_bytes), 0))
-                .where(scan_files.c.scan_id == scan_id)).scalar()
-            if (used or 0) + upload.size_bytes > UPLOAD_MAX_BYTES:
+            if reservation_id is not None:
+                conn.execute(upload_reservations.delete()
+                             .where(upload_reservations.c.id == reservation_id))
+            if (self._upload_bytes(conn, scan_id, self.clock(), reservation_id)
+                    + upload.size_bytes > UPLOAD_MAX_BYTES):
                 raise StoreError("upload_size_limit")
             # Next position after the highest so far: files can be removed from a
             # draft, so the count is not a free position.
@@ -1654,6 +1716,13 @@ class Store:
             conn.execute(scans.update().where(scans.c.id == scan_id)
                          .values(files_total=scan.files_total + 1))
         return file_id
+
+    # PRD U9: the person names the upload
+    def rename_scan(self, scan_id: str, name: str) -> None:
+        with self.engine.begin() as conn:
+            if conn.execute(scans.update().where(scans.c.id == scan_id)
+                            .values(name=name)).rowcount != 1:
+                raise StoreError("scan_not_found")
 
     def remove_draft_file(self, scan_id: str, scan_file_id: str) -> str:
         """Take one file out of a draft scan (Upload's Remove). Returns its storage
@@ -1679,15 +1748,25 @@ class Store:
     def queue_scan(self, scan_id: str, config: dict[str, Any], config_hash: str,
                    actor: str | None = None) -> None:
         with self.engine.begin() as conn:
+            # Locked as reserve_upload locks it (web W7): an upload cannot slip in between
+            # the check for live uploads below and the start.
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
                                           scans.c.files_state)
-                                .where(scans.c.id == scan_id)).first()
+                                .where(scans.c.id == scan_id).with_for_update()).first()
             if scan is None:
                 raise StoreError("scan_not_found")
             if scan.state != "draft" or scan.files_state != "present":
                 raise StoreError("invalid_transition")
             if scan.files_total == 0:
                 raise StoreError("scan_has_no_files")
+            # web W7: a file still uploading would be left out of the scan, or refused
+            # once it is stored; the scan waits for it
+            if conn.execute(sa.select(upload_reservations.c.id)
+                            .where(upload_reservations.c.scan_id == scan_id)
+                            .where(upload_reservations.c.touched_ms
+                                   > self.clock() - UPLOAD_RESERVATION_TTL_MS)
+                            .limit(1)).first() is not None:
+                raise StoreError("uploads_in_progress")
             conn.execute(scans.update().where(scans.c.id == scan_id).values(
                 state="queued", config=config, config_hash=config_hash))
             self._event(conn, scan_id, "started", actor)  # PRD S7

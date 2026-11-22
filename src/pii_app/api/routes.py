@@ -171,6 +171,7 @@ ADMIN_READS = frozenset({"/v1/lookups"})
 REVIEWER_WRITES = frozenset({
     ("POST", "/v1/scans"),
     ("POST", _UPLOAD),
+    ("PATCH", _UPLOAD + "/{scan_id}"),  # PRD U9: naming the upload
     ("PUT", _UPLOAD + "/{scan_id}/files"),
     ("DELETE", _UPLOAD + "/{scan_id}/files/{scan_file_id}"),
     # Cancelling a draft. The handler asks for admin once the scan has started.
@@ -702,6 +703,17 @@ def get_upload_scan(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     return view
 
 
+# PRD U9 (web W7): the person names the upload; the name is theirs, shown in the UI
+@app.patch("/v1/upload-scans/{scan_id}", response_model=None)
+def rename_upload_scan(scan_id: str, body: NewScan, actor: str = Depends(authenticate),
+                       up: Uploads = Depends(uploads)) -> Any:
+    try:
+        up.store.rename_scan(scan_id, body.name.strip())
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+    return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
+
+
 @app.put("/v1/upload-scans/{scan_id}/files", status_code=201,
          dependencies=[Depends(authenticate)], response_model=None)
 async def upload_file(scan_id: str, request: Request,
@@ -718,10 +730,21 @@ async def upload_file(scan_id: str, request: Request,
         raise HTTPException(413, "file_size_limit")
     # Store calls, encryption, writes and fsync are blocking: they run in the
     # threadpool so one large upload doesn't stall every other request.
-    await run_in_threadpool(_admit_upload, up, scan_id, content_length)
+    reservation = await run_in_threadpool(_admit_upload, up, scan_id, content_length)
+    try:
+        return await _receive_upload(request, up, scan_id, name, extension, content_length,
+                                     reservation)
+    except BaseException:
+        # web W7: an upload that ends without a stored file holds nothing
+        await run_in_threadpool(up.store.release_upload, reservation)
+        raise
 
+
+async def _receive_upload(request: Request, up: Uploads, scan_id: str, name: str,
+                          extension: str, content_length: int, reservation: str) -> Any:
     received = 0
     pending = bytearray()
+    touched = time.monotonic()
     try:
         writer = up.storage.writer(scan_id)
         await run_in_threadpool(writer.__enter__)
@@ -737,6 +760,9 @@ async def upload_file(scan_id: str, request: Request,
                 if len(pending) >= UPLOAD_WRITE_BYTES:
                     await run_in_threadpool(writer.write, bytes(pending))
                     pending.clear()
+                    if time.monotonic() - touched > UPLOAD_TOUCH_S:  # web W7: still sending
+                        await run_in_threadpool(up.store.touch_upload, reservation)
+                        touched = time.monotonic()
             if received != content_length:
                 raise HTTPException(400, "incomplete_upload")
             if pending:
@@ -753,31 +779,37 @@ async def upload_file(scan_id: str, request: Request,
         if exc.errno == errno.ENOSPC:
             raise HTTPException(507, "storage_full") from None
         raise HTTPException(500, "upload_failed") from None
-    return await run_in_threadpool(_register_upload, up, scan_id, name, extension, writer.result)
+    return await run_in_threadpool(_register_upload, up, scan_id, name, extension, writer.result,
+                                   reservation)
 
 
 UPLOAD_WRITE_BYTES = 1024 * 1024  # bytes handed to the threadpool per write
+UPLOAD_TOUCH_S = 30.0  # web W7: renew an upload's reservation this often (its TTL is 120 s)
 
 
-def _admit_upload(up: Uploads, scan_id: str, content_length: int) -> None:
+def _admit_upload(up: Uploads, scan_id: str, content_length: int) -> str:
+    """Hold room for the file (web W7); returns the reservation."""
     if _scan(up, scan_id)["state"] != "draft":
         raise HTTPException(409, "scan_not_draft")
-    used = sum(f["size_bytes"] for f in up.store.list_scan_files(scan_id))
-    if used + content_length > UPLOAD_MAX_BYTES:
-        raise HTTPException(413, "upload_size_limit")
     if shutil.disk_usage(up.storage.root).free < content_length + FREE_DISK_MARGIN:
         raise HTTPException(507, "storage_full")
+    try:
+        return up.store.reserve_upload(scan_id, content_length)
+    except StoreError as exc:
+        if exc.code == "upload_size_limit":  # with the files stored and those still uploading
+            raise HTTPException(413, exc.code) from None
+        raise _http_error(exc.code) from None
 
 
 def _register_upload(up: Uploads, scan_id: str, name: str, extension: str,
-                     stored: Any) -> dict[str, Any]:
+                     stored: Any, reservation: str) -> dict[str, Any]:
     # Mask the stem only: "a@example.com.txt" is itself an email address, and
     # masking it whole would drop the extension the download needs.
     display_name = mask_locator(name[:-len(extension)], up.keyring.fingerprint) + extension
     try:
         file_id = up.store.add_scan_file(scan_id, UploadedFile(
             display_name=display_name, extension=extension, size_bytes=stored.size_bytes,
-            content_sha256=stored.sha256, storage_key=stored.storage_key))
+            content_sha256=stored.sha256, storage_key=stored.storage_key), reservation)
     except StoreError as exc:
         up.storage.delete(stored.storage_key)  # nothing points at it
         if exc.code == "upload_size_limit":  # a concurrent upload took the room
