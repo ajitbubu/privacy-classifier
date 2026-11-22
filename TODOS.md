@@ -284,13 +284,13 @@
   is deleted (`vault_token_conflict`). Uploads (`redaction_service._with_tokens`) still call
   `tokenize` before their writer and re-scan, so a refused upload file can leave rows until
   PII_VAULT_RETENTION_DAYS; not changed here.
-- [ ] **The transform step drops copies of tables the source stops listing (P3).**
-  `transform/sql_copy.py` `_drop_orphans` drops a target copy registered to the job once the
-  source no longer lists that table: after an include/exclude edit, or a schema whose
-  listing comes back empty after a privilege change (an empty listing of the whole source is
-  already guarded). Ownership comes from the registry table in the target, which anyone who
-  can write there can change. A failure in this step fails the whole transform after the
-  tables were written. Only copies are affected, never the source.
+- [x] **The transform step drops copies of tables the source stops listing (P3).** Done
+  2026-11-21: a run where one of the job's schemas holds no table or view at all (before
+  include/exclude; as after a lost privilege) drops nothing and counts the kept copies
+  (`tables_kept_unlisted`); a failed drop is counted (`drop_failures`) and no longer fails a
+  run whose tables were written. Kept by design (gap T52e): an include/exclude edit drops the
+  copies of tables no longer selected. The registry table stays trusted, now stated in
+  sql_copy.py: give the target connection rights in the target schema only.
 - [ ] **An "ISBN:" label skips the card rules for 978/979 numbers (P3, theoretical).**
   `detectors/detect.py` (isbn13, gap T52b): a Luhn-valid 13-digit number starting 978 or 979
   with an ISBN label before it is not reported as PAYMENT_CARD. Real card numbers in that

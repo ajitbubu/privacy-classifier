@@ -421,3 +421,58 @@ def test_a_refused_table_keeps_its_last_copy(env, monkeypatch):
     assert summary["tables_dropped"] == 0
     names, owners = _target_tables(env)
     assert "contacts" in names and owners["contacts"] == "copyjob"
+
+
+# Regression (gap T52e; /review of PR #8, TODOS: transform drops copies): a schema of the
+# job that holds nothing at all (as after a lost privilege) dropped the copies of its tables;
+# now no copy is dropped that run, and the kept ones are counted.
+def test_a_schema_that_lists_nothing_drops_no_copy(env):
+    transform_job(_job(env), Pipeline(), _settings(env))
+    empty = "temp"  # SQLite's temporary schema: there, and empty
+    if env["schema"]:
+        empty = f"empty_{uuid.uuid4().hex[:8]}"
+        engine = sa.create_engine(env["source"])
+        with engine.begin() as conn:
+            conn.execute(sa.schema.CreateSchema(empty))
+        engine.dispose()
+    try:
+        both = _job(env)
+        both.source.schemas = ["public" if env["schema"] else "main", empty]
+        both.source.include = ["*tickets", "*recent"]  # contacts is no longer selected
+        summary = transform_job(both, Pipeline(), _settings(env))
+        assert summary["tables_written"] == 1, summary
+        assert summary["tables_dropped"] == 0 and summary["tables_kept_unlisted"] == 1
+        names, owners = _target_tables(env)
+        assert "contacts" in names and owners["contacts"] == "copyjob"
+
+        nothing = _job(env)
+        nothing.source.include = ["no_such_table"]  # the whole source lists nothing
+        summary = transform_job(nothing, Pipeline(), _settings(env))
+        assert summary["tables_dropped"] == 0 and summary["tables_kept_unlisted"] == 2
+    finally:
+        if env["schema"]:
+            engine = sa.create_engine(env["source"])
+            with engine.begin() as conn:
+                conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{empty}" CASCADE'))
+            engine.dispose()
+
+
+# Regression (gap T52e; /review of PR #8): a failed drop failed the whole transform after its
+# tables were written; now it is counted and the run's summary still comes back.
+def test_a_failed_drop_is_counted_not_fatal(env, monkeypatch):
+    transform_job(_job(env), Pipeline(), _settings(env))
+    real = sa.Table.drop
+
+    def fail_contacts(self, *args, **kwargs):
+        if self.name == "contacts":
+            raise sa.exc.OperationalError("DROP", {}, Exception("locked"))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(sa.Table, "drop", fail_contacts)
+    fewer = _job(env)
+    fewer.source.include = ["tickets", "recent"]
+    summary = transform_job(fewer, Pipeline(), _settings(env))
+    assert summary["tables_written"] == 1 and summary["drop_failures"] == 1
+    assert summary["tables_dropped"] == 0
+    names, owners = _target_tables(env)
+    assert "contacts" in names and owners["contacts"] == "copyjob"  # kept whole, as it was
