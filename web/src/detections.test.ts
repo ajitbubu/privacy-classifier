@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentSpan } from "./api/types";
-import { confidence, foundBy, pieces, sectionTitle, why } from "./detections";
+import { confidence, foundBy, lines, pieces, sectionTitle, why } from "./detections";
 
 const span = (start: number, end: number, extra: Partial<DocumentSpan> = {}): DocumentSpan => ({
   occurrence_id: `o${start}`, start, end, entity: "EMAIL", type_name: "Email address", category: "pi",
@@ -28,6 +28,21 @@ describe("detection viewer helpers", () => {
   it("draws a detection inside another once, and skips one past the end", () => {
     const out = pieces("Asha Verma here", [span(0, 10), span(0, 4), span(5, 30)]);
     expect(out.map((p) => p.text)).toEqual(["Asha Verma", " here"]);
+  });
+
+  // web W38: line by line, so the two columns can be laid out row for row
+  it("splits pieces into lines, a detection over a line break on each line it covers", () => {
+    const text = "Name: Asha\nVerma\n\nEnd";
+    const out = lines(pieces(text, [span(6, 16)]));
+    expect(out.map((line) => line.map((p) => [p.text, p.span ? "hit" : null, p.first]))).toEqual([
+      [["Name: ", null, true], ["Asha", "hit", true]],
+      [["Verma", "hit", false]],
+      [],
+      [["End", null, false]],  // the plain piece "\n\nEnd" goes on; only a detection uses `first`
+    ]);
+    expect(out.length).toBe(text.split("\n").length);
+    // The same text with other spans has the same lines, so the columns line up.
+    expect(lines(pieces(text, [])).length).toBe(out.length);
   });
 
   it("names sections, finders, confidence and reasons", () => {

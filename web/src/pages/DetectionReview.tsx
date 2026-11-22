@@ -14,9 +14,10 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { DocumentSpan, FileDocument } from "../api/types";
+import { SideBySide, type SideRow } from "../components/SideBySide";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, pieces, sectionTitle, why } from "../detections";
+import { confidence, foundBy, lines, pieces, sectionTitle, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
 
@@ -82,29 +83,38 @@ export function DetectionReview() {
   };
   const finished = ["completed", "stopped"].includes(scan.data.state) && scan.data.files_state === "present";
 
-  const text = (side: "original" | "labels") => data?.sections.map((section) => (
-    <div key={section.locus} className="dv-section">
-      <span className="dv-section-title">{sectionTitle(section.locus)}</span>
-      <div className="dv-text">
-        {pieces(section.text, section.spans).map((piece, index) => piece.span ? (
-          <button key={index} type="button" onClick={() => pick(piece.span!)}
-                  aria-pressed={isOn(piece.span, section.locus)}
-                  aria-label={side === "labels"
-                    ? `${piece.span.type_name}${piece.span.score != null ? `, ${confidence(piece.span.score)} confidence` : ", found by a rule"}` +
-                      (piece.span.needs_review ? ", needs review" : "")
-                    : undefined}
-                  className={`dv-hit dv-hit--${side} dv-cat-${piece.span.category}` +
-                             (piece.span.needs_review ? " dv-hit--review" : "") +
-                             (isOn(piece.span, section.locus) ? " dv-hit--on" : "")}>
-            {side === "labels" ? <>{label(piece.span)}{piece.span.score != null &&
-              <span className="dv-conf"> {confidence(piece.span.score)}</span>}</>
-              : <>{piece.text}<span className="sr-only"> ({piece.span.type_name}
-                  {piece.span.needs_review ? ", needs review" : ""})</span></>}
-          </button>
-        ) : <span key={index}>{piece.text}</span>)}
-      </div>
-    </div>
-  ));
+  // One fragment of a line (web W38). A detection over a line break is drawn on each line it
+  // covers; its button (and, on the labels side, its label) is where it starts.
+  const fragment = (side: "original" | "labels", locus: string, index: number,
+                    piece: { text: string; span: DocumentSpan | null; first: boolean }) => {
+    const span = piece.span;
+    if (!span) return <span key={index}>{piece.text}</span>;
+    const className = `dv-hit dv-hit--${side} dv-cat-${span.category}` +
+      (span.needs_review ? " dv-hit--review" : "") + (isOn(span, locus) ? " dv-hit--on" : "");
+    if (!piece.first) return side === "labels" ? null : <span key={index} className={className}>{piece.text}</span>;
+    return (
+      <button key={index} type="button" onClick={() => pick(span)} aria-pressed={isOn(span, locus)}
+              aria-label={side === "labels"
+                ? `${span.type_name}${span.score != null ? `, ${confidence(span.score)} confidence` : ", found by a rule"}` +
+                  (span.needs_review ? ", needs review" : "")
+                : undefined}
+              className={className}>
+        {side === "labels" ? <>{label(span)}{span.score != null &&
+          <span className="dv-conf"> {confidence(span.score)}</span>}</>
+          : <>{piece.text}<span className="sr-only"> ({span.type_name}
+              {span.needs_review ? ", needs review" : ""})</span></>}
+      </button>
+    );
+  };
+  const rows: SideRow[] = (data?.sections ?? []).flatMap((section) => {
+    const title = <span className="dv-section-title">{sectionTitle(section.locus)}</span>;
+    return [{ key: `${section.locus}#title`, kind: "title" as const, left: title, right: title },
+      ...lines(pieces(section.text, section.spans)).map((line, n) => ({
+        key: `${section.locus}#${n}`, kind: "line" as const,
+        left: line.map((piece, index) => fragment("original", section.locus, index, piece)),
+        right: line.map((piece, index) => fragment("labels", section.locus, index, piece)),
+      }))];
+  });
 
   return (
     <>
@@ -156,53 +166,40 @@ export function DetectionReview() {
       {!data && !doc.error && <p className="muted" aria-busy="true">Reading the file…</p>}
 
       {data && !data.unavailable_reason && (
-        <div className="dv-panes">
-          <section aria-labelledby="dv-orig" className="card dv-pane">
-            <div className="dv-pane-head">
-              <div>
-                <h2 id="dv-orig" className="section-title">Original</h2>
-                <span className="muted dv-sub">The text as read from the file</span>
-              </div>
-              {can("reviewer") && (
-                <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(!original); }}>
-                  {original ? <><EyeOff aria-hidden="true" />Hide Original</> : <><Eye aria-hidden="true" />Show Original</>}
-                </Button>
-              )}
-            </div>
-            {shown ? (
-              <>
-                <p role="status" className="banner banner-info dv-note">
-                  <Info aria-hidden="true" />
-                  <span>Shown because you asked, as a reviewer. This view was recorded on the scan's
-                    activity (who and when, never the text). Nothing here is stored.</span>
-                </p>
-                <div className="dv-body">{text("original")}</div>
-              </>
-            ) : (
-              <div className="dv-locked">
-                <span className="dv-lock" aria-hidden="true"><Lock /></span>
-                <h3>The original is hidden</h3>
-                <p className="muted">Reviewers and admins can show it next to the detections. Each time
-                  it's shown, who and when is recorded, never the text. Everyone else sees the
-                  labelled side, with the text as shapes.</p>
-                <RoleBanner need="reviewer" what="Showing the original text" />
-              </div>
-            )}
-          </section>
-
-          <section aria-labelledby="dv-lab" className="card dv-pane">
-            <div className="dv-pane-head">
-              <div>
-                <h2 id="dv-lab" className="section-title">Detections</h2>
-                <span className="muted dv-sub">{shown ? "Each value replaced by its label"
-                                                     : "Labels in place; the rest of the text as shapes"}</span>
-              </div>
+        <SideBySide selection={selected} rows={rows}
+          left={{
+            id: "dv-orig", title: "Original", sub: "The text as read from the file",
+            action: can("reviewer") && (
+              <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(!original); }}>
+                {original ? <><EyeOff aria-hidden="true" />Hide Original</> : <><Eye aria-hidden="true" />Show Original</>}
+              </Button>
+            ),
+            note: shown && (
+              <p role="status" className="banner banner-info">
+                <Info aria-hidden="true" />
+                <span>Shown because you asked, as a reviewer. This view was recorded on the scan's
+                  activity (who and when, never the text). Nothing here is stored.</span>
+              </p>
+            ),
+          }}
+          right={{
+            id: "dv-lab", title: "Detections",
+            sub: shown ? "Each value replaced by its label" : "Labels in place; the rest of the text as shapes",
+            action: (
               <span className="muted"><strong className="dv-count">{spans.length} {spans.length === 1 ? "detection" : "detections"}</strong>
                 {review > 0 && ` · ${review} needs review`}</span>
+            ),
+          }}
+          cover={shown ? undefined : (
+            <div className="dv-locked">
+              <span className="dv-lock" aria-hidden="true"><Lock /></span>
+              <h3>The original is hidden</h3>
+              <p className="muted">Reviewers and admins can show it next to the detections. Each time
+                it's shown, who and when is recorded, never the text. Everyone else sees the
+                labelled side, with the text as shapes.</p>
+              <RoleBanner need="reviewer" what="Showing the original text" />
             </div>
-            <div className="dv-body">{text("labels")}</div>
-          </section>
-        </div>
+          )} />
       )}
 
       {data && !data.unavailable_reason && spans.length > 0 && (

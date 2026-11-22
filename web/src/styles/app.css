@@ -395,19 +395,37 @@ a.dsg-btn:hover { text-decoration: none; }
 .dv-swatch { width: 14px; height: 14px; border-radius: 3px; box-sizing: border-box; }
 .dv-swatch--review { border: 1.5px dashed #9A3412; }
 .dv-panes { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
-.dv-pane { flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-.dv-pane-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px;
-  padding: 16px 20px; border-bottom: 1px solid var(--border); min-height: 76px; box-sizing: border-box; }
 .dv-sub { font-size: 12px; }
 .dv-count { color: var(--foreground); }
-.dv-note { margin: 16px 20px 0; }
-.dv-body { display: flex; flex-direction: column; gap: 16px; padding: 16px 20px 20px; }
-.dv-section { display: flex; flex-direction: column; gap: 6px; }
 .dv-section-title { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
   color: var(--muted-foreground); }
-.dv-text { font-family: Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.9; padding: 12px 14px;
-  border-radius: 12px; background: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere;
-  max-height: 560px; overflow-y: auto; }
+/* web W38: the two columns on one grid, line for line, in one scroll; the taller cell of a row
+   sets its height, so a line on the left stays level with the same line on the right. */
+/* Rows are min-content: with a max-height, auto rows would stop at the cells' min-height once
+   the text is taller than the box, and a wrapped line would run over the next one. */
+.sbs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: min-content;
+  align-content: start;
+  max-height: max(420px, calc(100dvh - 96px)); overflow: auto; overscroll-behavior: contain; padding-bottom: 16px; }
+.sbs-col { display: contents; }
+.sbs-col > * { grid-column: 1; grid-row: var(--r); min-width: 0; box-sizing: border-box; }
+.sbs-col--right > * { grid-column: 2; border-left: 1px solid var(--border); }
+.sbs-head { position: sticky; top: 0; z-index: 2; background: var(--card); display: flex; flex-wrap: wrap;
+  justify-content: space-between; align-items: center; gap: 12px; padding: 16px 20px; min-height: 76px;
+  border-bottom: 1px solid var(--border); }
+.sbs-note { padding: 16px 20px 0; }
+.sbs-title { padding: 18px 20px 6px; }
+.sbs-line { padding: 0 20px; font-family: Consolas, ui-monospace, monospace; font-size: 13px; line-height: 1.9;
+  white-space: pre-wrap; overflow-wrap: anywhere; min-height: calc(13px * 1.9); }
+.sbs-cover { display: flex; flex-direction: column; }
+.sbs-cover > .dv-locked { position: sticky; top: 76px; flex: none; }
+.dv-panes > .sbs { flex: 1 1 640px; min-width: 0; }
+@media (max-width: 760px) {  /* a phone: each column whole, one after the other */
+  .sbs { display: block; max-height: none; overflow: visible; }
+  .sbs-col { display: block; }
+  .sbs-head { position: static; }
+  .sbs-col--right > * { border-left: 0; }
+  .sbs-col--right > .sbs-head { border-top: 1px solid var(--border); }
+}
 /* One colour per data category (review of PR #9: health and the rest are not shown as PI).
    --dv-line marks the value; --dv-ink is text and the redacted chip, 4.5:1 on white. */
 .dv-cat-pi { --dv-tint: rgba(8, 109, 232, .12); --dv-line: #086DE8; --dv-ink: #0B4FA8; }
@@ -445,11 +463,10 @@ a.dsg-btn:hover { text-decoration: none; }
 
 /* Redaction job, side by side (web W34; design canvas Redaction artboard). */
 .rv { display: flex; flex-direction: column; gap: 16px; }
-.rv .dv-pane { flex: 1 1 340px; }
 .dv-hit.rv-out { color: #fff; background: var(--dv-ink, #0B4FA8); border-bottom: 0; font-weight: 600; }
 .dv-hit.rv-kept { background: transparent; border: 1.5px dashed #64748B; }
 .rv-detail { flex: 0 1 320px; min-width: 260px; display: flex; flex-direction: column; gap: 16px; padding: 20px;
-  box-sizing: border-box; align-self: flex-start; }
+  box-sizing: border-box; align-self: flex-start; position: sticky; top: 16px; }
 .rv-detail-title { margin: 2px 0 0; font-size: 18px; font-weight: 600; }
 .rv-dl { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; font-size: 13px; }
 .rv-dl dt { color: var(--muted-foreground); }
@@ -463,7 +480,7 @@ a.dsg-btn:hover { text-decoration: none; }
   .dv-hit.rv-box { forced-color-adjust: none; }
   .dv-hit--on { outline: 2px solid Highlight; outline-offset: 1px; }
 }
-.rv-removed { margin: 0; padding: 12px 14px; border-radius: 12px; border: 1.5px dashed var(--border);
+.rv-removed { margin: 4px 0; padding: 12px 14px; border-radius: 12px; border: 1.5px dashed var(--border);
   color: var(--muted-foreground); font-size: 13px; }
 .rv-foot { margin: 0; font-size: 12px; }
 .rv-unplaced { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }

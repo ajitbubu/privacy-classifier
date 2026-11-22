@@ -311,6 +311,19 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     - A failed Show Original goes back to the shapes.
     - A repeated system stop or a retried delete records once (files_deleted is recorded when the objects are gone).
     - original_viewed is recorded only when original text was shown.
+- [x] **W38** The whole document side by side, line for line (asked 2026-11-22; extends W33 and W34). Each
+  section used to be its own box that stopped at 560 px and scrolled alone, and the two sides
+  scrolled apart. Now:
+  - **One grid for both screens** (components/SideBySide.tsx, used by Detection Review and the redaction job's
+    side by side). The whole text is in one scroll, and each line sits in a row with the same line of
+    the other side, so the taller of the two sets its height.
+  - **Detections over a line break** (detections.lines) are drawn on every line they cover. Their label, or
+    what the copy writes, appears once, where they start.
+  - **Removed form fields:** in a PDF copy, the "left out" note spans all of the section's lines.
+  - **Picking from the table** brings the detection into view.
+  - **On a phone**, the two sides stack, each one whole.
+  - **No change to what is shown:** shapes stay shapes until a reviewer asks for the original. The text
+    view still can't show scanned pages, and images aren't shown either.
 
 ## PRD coverage
 
