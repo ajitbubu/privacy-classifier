@@ -192,6 +192,38 @@ class SharePointSource(_Strict):
         return self
 
 
+def _salesforce_default_include() -> list[str]:
+    from ..connectors.salesforce import DEFAULT_INCLUDE
+
+    return list(DEFAULT_INCLUDE)
+
+
+class SalesforceSource(_Strict):
+    """A Salesforce org's records via the REST API (connectors/salesforce.py; gap T54). The
+    Connected App's client secret lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["salesforce"]
+    login_url: str  # the org's My Domain: https://example.my.salesforce.com
+    client_id: str = Field(min_length=1, max_length=255)
+    client_secret_secret: str
+    include: list[str] = Field(default_factory=_salesforce_default_include)  # object API names
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    api_version: str = Field(default="64.0", pattern=r"^[1-9][0-9]\.0$")
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.login_url, "salesforce_endpoint_not_https")
+        except SourceError:
+            raise ValueError("login_url must be https") from None
+        return self
+
+
 class WebhookAlert(_Strict):
     kind: Literal["webhook"]
     url_secret: str  # path to a mounted secret file holding the URL
@@ -260,8 +292,8 @@ class TransformConfig(_Strict):
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-    source: FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource = Field(
-        discriminator="kind")
+    source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
+             | SalesforceSource) = Field(discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
@@ -390,6 +422,15 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             site_path=source.site_path, drive=source.drive, folder=source.folder,
             include=source.include, exclude=source.exclude, graph_url=source.graph_url,
             authority=source.authority)
+    if source.kind == "salesforce":  # gap T54
+        from ..connectors.salesforce import SalesforceConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return SalesforceConnector(
+            login_url=source.login_url, client_id=source.client_id,
+            client_secret_secret=source.client_secret_secret, include=source.include,
+            exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
+            api_version=source.api_version, mask=mask)
     connector = FsConnector(source.root, source.include, source.exclude,
                             record_patterns=[rule.include for rule in source.copybooks],
                             max_file_bytes=source.max_file_bytes)
