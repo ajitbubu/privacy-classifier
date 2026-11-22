@@ -56,20 +56,27 @@ describe("Redaction", () => {
     expect(document.body.textContent).not.toMatch(/\bclean\b|\bsafe\b/i);
   });
 
-  it("names the style each category was masked with", async () => {
-    mockFetch({ "GET /v1/redaction": data() });
+  // canvas 06a: the styles a redaction job can use, each shown on an example, and each
+  // job's style
+  it("lists the masking styles to choose from, and each job's style", async () => {
+    mockFetch({ "GET /v1/redaction": data(),
+                "GET /v1/upload-scans": { scans: [{ id: "s1", state: "completed", config: { style: "label" } }], truncated: false } });
     renderPage();
-    const table = await screen.findByRole("table", { name: "Styles by category" });
-    expect(within(table).getByText("Label")).toBeTruthy();
-    expect(within(table).getByText("Also Black Out (2)")).toBeTruthy();
+    const styles = (await screen.findByRole("heading", { name: "Masking Styles" })).closest("section")!;
+    expect(styles.textContent).toContain("Label");
+    expect(styles.textContent).toContain("Black Out");
+    expect(within(styles).getByRole("link", { name: "Start Redaction Job" }).getAttribute("href")).toBe("/scans");
+    const table = await screen.findByRole("table", { name: "Redaction jobs" });
+    await within(table).findByText(/Style:/);
+    expect(within(table).getAllByRole("row")[1].textContent).toContain("Style: Label");
   });
 
   it("says when nothing has been redacted or is waiting", async () => {
     mockFetch({ "GET /v1/redaction": data({ styles: [], waiting: [], jobs: [],
       totals: { redacted: 0, awaiting: 0, files_written: 0, files_not_redacted: 0 } }) });
     renderPage();
-    expect(await screen.findByText("Nothing has been redacted yet.")).toBeTruthy();
-    expect(screen.getByText("Nothing is waiting.")).toBeTruthy();
+    expect(await screen.findByText("Nothing is waiting.")).toBeTruthy();
+    expect(screen.getByText("No redaction job yet. Start one from a finished scan's results.")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /^Review \d/ })).toBeNull();
   });
 });

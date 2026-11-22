@@ -707,10 +707,6 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .rp-fmt--on.dsg-btn { box-shadow: inset 0 0 0 2px var(--primary); color: var(--primary); }
 
 /* Redaction (canvas "AI Data Discovery", 06 Redaction; web W28). */
-.rd-how { max-width: 360px; white-space: normal; }
-.rd-wait { flex-wrap: wrap; gap: 16px; }
-.rd-count { font-size: 20px; font-weight: 700; min-width: 72px; }
-.rd-what { flex: 1 1 220px; align-items: flex-start; }
 
 /* Policies (canvas "AI Data Discovery", 05 Policies; web W27). */
 .pol-about { margin: 0; line-height: 1.5; }
@@ -786,3 +782,22 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .src-next { display: flex; flex-direction: column; gap: 8px; }
 .src-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.5; }
 .src-steps code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+
+/* Redaction (canvas 06a). */
+.rd-styles-card { gap: 14px; }
+.rd-styles { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.rd-style { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 14px; box-shadow: inset 0 0 0 1px var(--border); }
+.rd-sample { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted-foreground); }
+.rd-out { display: inline-flex; align-items: center; min-height: 28px; padding: 0 8px; border-radius: 6px; font-family: var(--font-mono);
+  color: var(--foreground); background: var(--muted); box-shadow: inset 0 0 0 1px var(--border); overflow-wrap: anywhere; }
+.rd-desc { font-size: 13px; line-height: 1.5; color: var(--muted-foreground); }
+.rd-waiting { flex: 1 1 420px; min-width: 0; }
+.rd-jobs { flex: 2 1 640px; min-width: 0; }
+.rd-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rd-wait { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
+.rd-what { flex: 1; min-width: 0; }
+.rd-sub { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.rd-count { display: flex; align-items: center; justify-content: center; min-width: 72px; height: 44px; flex: none;
+  border-radius: 10px; background: #FEF0DF; color: #5C3300; font-size: 14px; font-weight: 700; }
+.rd-sum { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.pol-cats .cchip { justify-self: start; }
