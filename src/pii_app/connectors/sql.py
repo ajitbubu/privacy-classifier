@@ -115,6 +115,38 @@ def _text(value: object) -> str:
     return str(value)
 
 
+def rows_result(columns: list[tuple[str, str]], rows: list[tuple[Any, ...]], total: int,
+                estimated: bool, whole: str, extra: dict[str, Any], *, mask: Callable[[str], str],
+                retention_rules: list[Any], now_ms: int
+                ) -> tuple[list[Document], str, dict[str, Any]]:
+    """(documents, coverage, extra metadata) for the rows read from one table: columns is
+    each textual column's (name, declared type), in row order. Shared by every table
+    connector (this one, connectors/db2i.py), so a table reads the same whatever holds it."""
+    raw_header = [name for name, _ in columns]
+    # Column names become finding paths, which are stored and shown: mask a
+    # name that holds personal data, as locators are.
+    header = [mask(name) for name in raw_header]
+    nulls = sum(1 for row in rows for value in row if value is None)
+    if retention_rules:
+        from ..policy.retention_policy import column_counts
+
+        extra["retention_rows"] = column_counts(retention_rules, raw_header, rows, now_ms)
+    table_rows = [header] + [[_text(value) for value in row] for row in rows]
+    documents = list(_batched(table_segments(table_rows, "sql"), "sql", []))
+    if estimated:  # never "full": the total is only an estimate
+        coverage = f"sampled:{len(rows)}/~{total}"
+    else:
+        coverage = whole if len(rows) >= total else f"sampled:{len(rows)}/{total}"
+    # gap T46: what the column classifier reads besides the findings; not stored.
+    extra["column_profile"] = {
+        masked: {"type": declared,
+                 "non_null": sum(1 for row in rows if row[index] is not None),
+                 "name_entities": name_candidates(name)}
+        for index, (masked, (name, declared)) in enumerate(zip(header, columns))}
+    return documents, coverage, {**extra, "rows_total": total, "rows_total_estimated": estimated,
+                                 "rows_read": len(rows), "null_cells": nulls}
+
+
 class SqlConnector:
     kind = "sql"
     resample = True  # never skipped as unchanged (gap O1)
@@ -274,30 +306,9 @@ class SqlConnector:
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
 
-        raw_header = [c.name for c in textual]
-        # Column names become finding paths, which are stored and shown: mask a
-        # name that holds personal data, as locators are.
-        header = [self.mask(name) for name in raw_header]
-        nulls = sum(1 for row in rows for value in row if value is None)
-        if self.retention_rules:
-            from ..policy.retention_policy import column_counts
-
-            extra["retention_rows"] = column_counts(self.retention_rules, raw_header, rows,
-                                                    self.now_ms)
-        table_rows = [header] + [[_text(value) for value in row] for row in rows]
-        documents = list(_batched(table_segments(table_rows, "sql"), "sql", []))
-        if estimated:  # never "full": the total is only an estimate
-            coverage = f"sampled:{len(rows)}/~{total}"
-        else:
-            coverage = whole if len(rows) >= total else f"sampled:{len(rows)}/{total}"
-        # gap T46: what the column classifier reads besides the findings; not stored.
-        extra["column_profile"] = {
-            masked: {"type": type(column.type).__name__.upper(),
-                     "non_null": sum(1 for row in rows if row[index] is not None),
-                     "name_entities": name_candidates(column.name)}
-            for index, (masked, column) in enumerate(zip(header, textual))}
-        return documents, coverage, {**extra, "rows_total": total, "rows_total_estimated": estimated,
-                                     "rows_read": len(rows), "null_cells": nulls}
+        columns = [(c.name, type(c.type).__name__.upper()) for c in textual]
+        return rows_result(columns, rows, total, estimated, whole, extra, mask=self.mask,
+                           retention_rules=self.retention_rules, now_ms=self.now_ms)
 
     def _random_rows(self, table: sa.Table, columns: list[Any], total: int, estimated: bool,
                      dialect: str) -> Any:
