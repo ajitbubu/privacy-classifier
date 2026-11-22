@@ -64,7 +64,7 @@ describe("Findings", () => {
     await userEvent.setup().click(await screen.findByRole("tab", { name: "Connected Sources" }));
     await waitFor(() => expect(String(fetchMock.mock.lastCall![0])).toContain("scope=sources"));
     expect(await screen.findByRole("tab", { name: /Not Sensitive 1/ })).toBeTruthy();
-    expect(screen.getByText(/· 1 values/)).toBeTruthy();
+    expect(document.querySelector(".fd-pages")!.textContent).toContain("of 1 values");
     expect(screen.getByText("(example shape of the data type)", { exact: false })).toBeTruthy();
   });
 
@@ -106,7 +106,7 @@ describe("Findings", () => {
     await userEvent.setup().click(buttons[2]);
     const detail = await screen.findByRole("complementary", { name: /XXXXX/ });
     expect(within(detail).getByText("Kept by reviewer")).toBeTruthy();
-    expect(within(detail).getByText(/score 71%, not calibrated/)).toBeTruthy();
+    expect(detail.textContent).toContain("71% · a model score, not calibrated");
     expect(within(detail).getByText("Set to Keep")).toBeTruthy();
     expect(within(detail).getByRole("link", { name: "Review in File" }).getAttribute("href"))
       .toBe("/scans/scan-1/detections?file=file-1");
@@ -158,6 +158,17 @@ describe("Findings", () => {
     renderPage();
     const link = await screen.findByRole("link", { name: "Export CSV" });
     expect(link.getAttribute("href")).toBe("/api/v1/findings/export?scope=uploads&status=needs_action");
+  });
+
+  // canvas 04a: the first finding is open until another is chosen; an item no approval
+  // covers says why it isn't redacted yet
+  it("opens the first finding, and says why an awaiting item isn't redacted", async () => {
+    mockFetch({ "GET /v1/findings": page(), "GET /v1/findings/uploads/o1": { ...row("o1"), history: [] } });
+    renderPage();
+    const detail = await screen.findByRole("complementary", { name: /XXXXX/ });
+    expect(detail.textContent).toContain("Waiting for a reviewer to approve its redaction");
+    expect(within(detail).getByRole("link", { name: "Review and Redact" }).getAttribute("href")).toBe("/scans/scan-1/redaction");
+    expect(screen.getAllByRole("button", { name: /Open finding/ })[0].getAttribute("aria-current")).toBe("true");
   });
 
   it("counts tabs from the status counts", () => {
