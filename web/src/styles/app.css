@@ -492,6 +492,9 @@ dd.note { margin: 0; font-weight: 400; }  /* the note under a figure, in its own
 .section-pad-x { padding-left: 20px; padding-right: 20px; }
 .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
 .kpis .dsg-statcard { height: 100%; box-sizing: border-box; }
+/* The DS StatCard sets padding: 16px, but .dsg-card (padding: 20px 0) loads after it and
+   wins, so the icon sat on the card's edge and long captions ran past it. */
+.dsg-card.dsg-statcard { padding: 16px; }
 @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .kpis { grid-template-columns: minmax(0, 1fr); } }
 .kpi-hint { font-size: 13px; font-weight: 500; color: var(--muted-foreground); }
