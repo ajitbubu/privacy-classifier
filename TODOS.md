@@ -281,19 +281,32 @@
 
 ## From /review of PR #8, 2026-11-20 (deferred by decision; the other findings were fixed on the branch)
 
-- [ ] **Folder tokenize writes vault rows before the copy is accepted (P3).**
-  `transform/folder.py` `_with_tokens` stores each tokenize value in the vault before the writer
-  and the re-scan run, so a file refused after that leaves rows no copy refers to, until
-  PII_VAULT_RETENTION_DAYS expires them. Deleting them on refusal is not safe as is: another
-  copy may hold the same token (one token per value).
-- [ ] **The transform step drops copies of tables the source stops listing (P3).**
-  `transform/sql_copy.py` `_drop_orphans` drops a target copy registered to the job once the
-  source no longer lists that table: after an include/exclude edit, or a schema whose
-  listing comes back empty after a privilege change (an empty listing of the whole source is
-  already guarded). Ownership comes from the registry table in the target, which anyone who
-  can write there can change. A failure in this step fails the whole transform after the
-  tables were written. Only copies are affected, never the source.
-- [ ] **An "ISBN:" label skips the card rules for 978/979 numbers (P3, theoretical).**
-  `detectors/detect.py` (isbn13, gap T52b): a Luhn-valid 13-digit number starting 978 or 979
-  with an ISBN label before it is not reported as PAYMENT_CARD. Real card numbers in that
-  range are rare; keeping a card finding beside the ISBN skip would close it.
+- [x] **Folder tokenize writes vault rows before the copy is accepted (P3).** Done 2026-11-21:
+  a folder copy's tokens are chosen in a `vault.TokenBatch` (reads only) and written in one
+  transaction after the copy is written, so a refused file leaves no rows. If the vault changed
+  in between (erased, swept, or another token for the value), nothing is written and the copy
+  is deleted (`vault_token_conflict`). Uploads too, done 2026-11-22: `redaction_service`
+  chooses an upload file's tokens in a batch and commits it only after the copy is written and
+  re-scanned (both writers); a refused file leaves no rows, a conflict deletes the copy
+  (`not_redacted`, `vault_token_conflict`). Hardened 2026-11-22 (/review of PR #10): folder
+  copies save their tokens just before the copy is written (an interrupted write leaves rows
+  that expire, never a copy with unsaved tokens) and a file with no token never touches the
+  vault; commit reads a batch's rows in one query, writes them in lookup order (no deadlock
+  between batches), treats a renewal whose row went meanwhile as a conflict, and refuses new
+  values when an erasure of their data type was audited since the batch began
+  (`vault_value_erased`, never retried); a conflict is retried once; `Vault.tokenize` is gone (the batch is the only writer).
+- [x] **The transform step drops copies of tables the source stops listing (P3).** Done
+  2026-11-21: a run where one of the job's schemas holds no table or view at all (before
+  include/exclude; mistyped or dropped, or on some databases a lost privilege) drops nothing
+  and counts the kept copies (`tables_kept_unlisted`); a failed drop is counted
+  (`drop_failures`) and no longer fails a run whose tables were written; since /review of
+  PR #10 it makes the transform partial (`ok` false, exit 1). Kept by design (gap T52e): an include/exclude edit drops the
+  copies of tables no longer selected. The registry table stays trusted, now stated in
+  sql_copy.py: give the target connection rights in the target schema only.
+- [x] **An "ISBN:" label skips the card rules for 978/979 numbers (P3, theoretical).**
+  Closed 2026-11-21 without a rule change: `isbn13` takes exactly 13 digits starting 978 or 979,
+  a length and range no card scheme issues (13-digit card numbers are Visa, starting 4; Troy's
+  979 range is 16 digits). Keeping a card finding beside the skip would bring back the ISBN
+  false positive gap T52b removed. tests/unit/test_followups.py now pins the narrowness: a
+  labelled number of any card's shape (16 or 19 digits from 978/979, a 13-digit Visa) is still
+  a card candidate.

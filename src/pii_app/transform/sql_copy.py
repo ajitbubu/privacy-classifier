@@ -18,7 +18,14 @@ Rules:
   table is dropped and written again in one transaction, so a reader sees the old copy or
   the new one, never neither. Any other existing table is refused.
 - A copy of a table the source no longer lists (deleted, renamed, no longer selected) is
-  dropped with its registry row after the run (gap T52e); only this job's copies.
+  dropped with its registry row after the run (gap T52e); only this job's copies. Nothing is
+  dropped in a run where the source lists no table, or where one of the job's schemas holds
+  no table or view at all (a mistyped or dropped schema, or, on a database whose catalogue
+  shows only what the connection may read, one it lost the right to): those copies are kept
+  and counted (tables_kept_unlisted). A drop that fails is counted (drop_failures): the run
+  keeps the tables it wrote and is reported partial, not failed (/review of PR #8, #10).
+- The REGISTRY table is trusted: anyone who can write it can make the job replace or drop a
+  table it names. Give the target connection rights in the target schema only.
 - Source and target must not be the same schema of the same database.
 - Views are not copied. Binary columns cannot be scanned: they are created in the copy and
   left empty (NULL), and the summary counts them.
@@ -263,31 +270,40 @@ def _write(target: sa.Engine, schema: str | None, name: str, table: sa.Table,
     return outcome
 
 
-def _drop_orphans(target: sa.Engine, schema: str | None, listed: set[str], job_name: str) -> int:
+def _drop_orphans(target: sa.Engine, schema: str | None, listed: set[str], job_name: str,
+                  drop: bool) -> Counter[str]:
     """gap T52e: drop this job's copies of tables the source no longer lists (deleted, renamed
     or no longer selected), with their registry rows. Only tables the registry names as this
-    job's; a table listed but refused this run keeps its last copy. A source that lists no
-    table at all (a mistyped schema looks the same) drops nothing. Returns how many."""
-    if not listed:
-        return 0
+    job's; a table listed but refused this run keeps its last copy. With drop False (the
+    source or one of its schemas listed nothing) they are only counted. Never raises: the
+    run's tables are written by now (/review of PR #8). Counts tables_dropped,
+    tables_kept_unlisted and drop_failures."""
     registry = _registry(schema)
-    dropped = 0
+    counts: Counter[str] = Counter()
     try:
         with target.connect() as conn:
             if not sa.inspect(conn).has_table(REGISTRY, schema=schema):
-                return 0
+                return counts
             owned: list[str] = list(conn.execute(sa.select(registry.c.table_name)
                                       .where(registry.c.job == job_name)).scalars())
-        for name in sorted(set(owned) - listed):
+    except sa.exc.SQLAlchemyError:
+        counts["drop_failures"] += 1
+        return counts
+    for name in sorted(set(owned) - listed):
+        if not drop:
+            counts["tables_kept_unlisted"] += 1
+            continue
+        try:
             with target.begin() as conn:  # one table at a time: the rest stay as they are
                 if sa.inspect(conn).has_table(name, schema=schema):
                     sa.Table(name, sa.MetaData(), schema=schema).drop(conn)
                 conn.execute(registry.delete().where(registry.c.table_name == name)
                              .where(registry.c.job == job_name))
-            dropped += 1
-    except sa.exc.SQLAlchemyError:
-        raise TransformError("target_write_failed") from None
-    return dropped
+        except sa.exc.SQLAlchemyError:
+            counts["drop_failures"] += 1
+            continue
+        counts["tables_dropped"] += 1
+    return counts
 
 
 def transform_job(job: Any, pipeline: Pipeline, settings: Any) -> dict[str, Any]:
@@ -337,8 +353,16 @@ def transform_job(job: Any, pipeline: Pipeline, settings: Any) -> dict[str, Any]
                     raise TransformError("target_schema_not_created") from None
             schema = config.target_schema if target.dialect.name == "postgresql" else None
             try:
+                inspector = sa.inspect(engine)
                 views = {(ref_schema, view) for ref_schema in (source.schemas or [None])
-                         for view in sa.inspect(engine).get_view_names(schema=ref_schema)}
+                         for view in inspector.get_view_names(schema=ref_schema)}
+                # Before include/exclude: a schema with nothing at all in it may be mistyped or
+                # dropped, or (where the catalogue shows only what the connection may read)
+                # one it lost the right to, not one emptied on purpose. PostgreSQL's catalogue
+                # lists tables whatever the rights; there a lost right is a read refusal.
+                empty_schema = any(not inspector.get_table_names(schema=ref_schema)
+                                   and not inspector.get_view_names(schema=ref_schema)
+                                   for ref_schema in (source.schemas or []))
                 refs = list(connector.list_assets())
             except (SourceError, sa.exc.SQLAlchemyError):
                 raise TransformError("sql_catalog_unreadable") from None
@@ -376,10 +400,11 @@ def transform_job(job: Any, pipeline: Pipeline, settings: Any) -> dict[str, Any]
                 totals["binary_columns_emptied"] += len(counts["binary"])
             listed = {ref.locator[len(s) + 1:] if (s := ref.metadata.get("schema")) else ref.locator
                       for ref in refs}
-            totals["tables_dropped"] = _drop_orphans(target, schema, listed, job.name)
+            totals.update(_drop_orphans(target, schema, listed, job.name,
+                                        drop=bool(listed) and not empty_schema))
         finally:
             target.dispose()
     finally:
         connector.close()
-    return {**{name: totals[name] for name in ('tables_written', 'tables_replaced', 'views_skipped', 'tables_dropped', 'rows_written', 'cells_transformed', 'findings_allowed', 'columns_as_text', 'binary_columns_emptied')},
+    return {**{name: totals[name] for name in ('tables_written', 'tables_replaced', 'views_skipped', 'tables_dropped', 'tables_kept_unlisted', 'drop_failures', 'rows_written', 'cells_transformed', 'findings_allowed', 'columns_as_text', 'binary_columns_emptied')},
             "tables_refused": dict(refused), "entities": dict(sorted(entities.items()))}

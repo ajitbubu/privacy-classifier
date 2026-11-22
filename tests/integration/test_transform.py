@@ -421,3 +421,101 @@ def test_a_refused_table_keeps_its_last_copy(env, monkeypatch):
     assert summary["tables_dropped"] == 0
     names, owners = _target_tables(env)
     assert "contacts" in names and owners["contacts"] == "copyjob"
+
+
+# Regression (gap T52e; /review of PR #8, TODOS: transform drops copies): a schema of the
+# job that holds nothing at all (as after a lost privilege) dropped the copies of its tables;
+# now no copy is dropped that run, and the kept ones are counted.
+def test_a_schema_that_lists_nothing_drops_no_copy(env):
+    transform_job(_job(env), Pipeline(), _settings(env))
+    empty = "temp"  # SQLite's temporary schema: there, and empty
+    if env["schema"]:
+        empty = f"empty_{uuid.uuid4().hex[:8]}"
+        engine = sa.create_engine(env["source"])
+        with engine.begin() as conn:
+            conn.execute(sa.schema.CreateSchema(empty))
+        engine.dispose()
+    try:
+        both = _job(env)
+        both.source.schemas = ["public" if env["schema"] else "main", empty]
+        both.source.include = ["*tickets", "*recent"]  # contacts is no longer selected
+        summary = transform_job(both, Pipeline(), _settings(env))
+        assert summary["tables_written"] == 1, summary
+        assert summary["tables_dropped"] == 0 and summary["tables_kept_unlisted"] == 1
+        names, owners = _target_tables(env)
+        assert "contacts" in names and owners["contacts"] == "copyjob"
+
+        nothing = _job(env)
+        nothing.source.include = ["no_such_table"]  # the whole source lists nothing
+        summary = transform_job(nothing, Pipeline(), _settings(env))
+        assert summary["tables_dropped"] == 0 and summary["tables_kept_unlisted"] == 2
+    finally:
+        if env["schema"]:
+            engine = sa.create_engine(env["source"])
+            with engine.begin() as conn:
+                conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{empty}" CASCADE'))
+            engine.dispose()
+
+
+# Regression (gap T52e; /review of PR #8): a failed drop failed the whole transform after its
+# tables were written; now it is counted and the run's summary still comes back.
+def test_a_failed_drop_is_counted_not_fatal(env, monkeypatch):
+    transform_job(_job(env), Pipeline(), _settings(env))
+    real = sa.Table.drop
+
+    def fail_contacts(self, *args, **kwargs):
+        if self.name == "contacts":
+            raise sa.exc.OperationalError("DROP", {}, Exception("locked"))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(sa.Table, "drop", fail_contacts)
+    fewer = _job(env)
+    fewer.source.include = ["tickets", "recent"]
+    summary = transform_job(fewer, Pipeline(), _settings(env))
+    assert summary["tables_written"] == 1 and summary["drop_failures"] == 1
+    assert summary["tables_dropped"] == 0
+    names, owners = _target_tables(env)
+    assert "contacts" in names and owners["contacts"] == "copyjob"  # kept whole, as it was
+
+
+# /review of PR #10: a registry that cannot be read is a failed drop too, never a lost run;
+# and a failed drop makes the transform partial: ok false after a scheduled run, exit 1 from
+# the command, the written tables and the summary kept.
+def test_a_failed_drop_is_reported_partial(env, monkeypatch, capsys):
+    from pii_app import cli
+    from pii_app.transform import sql_copy
+
+    transform_job(_job(env), Pipeline(), _settings(env))
+    real = sql_copy._drop_orphans
+
+    def missing(schema):  # reading it fails as a lost table or privilege would
+        return sa.Table("no_such_registry", sa.MetaData(), sa.Column("table_name", sa.String),
+                        sa.Column("job", sa.String), schema=schema)
+
+    def unreadable_registry(*args, **kwargs):
+        with monkeypatch.context() as patch:
+            patch.setattr(sql_copy, "_registry", missing)
+            return real(*args, **kwargs)
+
+    monkeypatch.setattr(sql_copy, "_drop_orphans", unreadable_registry)
+    fewer = _job(env)
+    fewer.source.include = ["tickets", "recent"]
+    summary = transform_job(fewer, Pipeline(), _settings(env))
+    assert summary["tables_written"] == 1 and summary["drop_failures"] == 1
+    assert summary["tables_dropped"] == 0 and "contacts" in _target_tables(env)[0]
+
+    scheduled = _job(env, after_each_run=True)
+    scheduled.source.include = ["tickets", "recent"]
+    outcome = _run(env, scheduled, _settings(env))
+    assert outcome.summary["transform"]["ok"] is False
+    assert outcome.summary["transform"]["drop_failures"] == 1
+
+    path = env["tmp"] / "job.yaml"
+    path.write_text(json.dumps(fewer.model_dump()))
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_OCR", "off")
+    monkeypatch.delenv("PII_PSEUDONYM_KEY_FILE", raising=False)
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "transform", "--job", str(path)])
+    with pytest.raises(SystemExit) as done:
+        cli.main()
+    assert done.value.code == 1 and json.loads(capsys.readouterr().out)["drop_failures"] == 1
