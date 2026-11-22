@@ -51,6 +51,9 @@ class Settings:
     vault_url: str | None = None
     vault_retention_days: int | None = None
     retention_days: int = 7
+    # gap T59: the folders the web UI's folder picker may show (and folder sources read);
+    # empty: any folder the server process can read.
+    scan_roots: tuple[str, ...] = ()
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
     file_memory_mb: int = 2048
@@ -149,6 +152,11 @@ def load_settings() -> Settings:
             raise ValueError(f"{env} must be a whole number, at least 1")
         limits[field] = int(raw)
 
+    roots = tuple(os.path.normpath(root) for root in
+                  os.getenv("PII_SCAN_ROOTS", "").split(os.pathsep) if root.strip())
+    if any(not os.path.isabs(root) for root in roots):
+        raise ValueError("PII_SCAN_ROOTS must list absolute paths")
+
     return Settings(
         provider=provider,
         model_path=model_path,
@@ -175,5 +183,6 @@ def load_settings() -> Settings:
         vault_url=vault["PII_VAULT_URL"],
         vault_retention_days=int(days) if days else None,
         retention_days=int(retention),
+        scan_roots=roots,
         **limits,
     )

@@ -84,6 +84,18 @@ const TABLE: Record<string, ErrorCopy> = {
   macro_content_not_supported: { title: "Files with macros aren't scanned.", fix: "Save a copy without macros." },
   embedded_objects_not_supported: { title: "Files with embedded objects aren't scanned.", fix: "Save a copy without them." },
   files_already_deleted: { title: "These files were already deleted.", fix: "Counts and the report stay." },
+  // gap T59: folders on the scanning machine
+  folder_path_invalid: { title: "That isn't a folder path this scanner accepts.",
+                         fix: "Choose the folder from the list instead of typing it." },
+  folder_is_link: { title: "That folder is a link, and links aren't followed.",
+                    fix: "Choose the folder the link points to." },
+  folder_not_found: { title: "That folder isn't there any more.", fix: "Go up a level and choose again." },
+  folder_not_readable: { title: "The scanner isn't allowed to read that folder.",
+                         fix: "Give the scanner's account read access, or choose another folder." },
+  folder_outside_roots: { title: "That folder is outside the ones this server allows.",
+                          fix: "Choose a folder under the allowed ones, or ask your admin to change PII_SCAN_ROOTS." },
+  source_name_taken: { title: "A source already has that name.", fix: "Choose another name." },
+  folder_source_not_found: { title: "That folder source was removed.", fix: "Reload the page." },
 };
 
 export function errorCopy(code: string): ErrorCopy {

@@ -429,6 +429,8 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/findings/uploads/x"), ("GET", "/v1/sources"),  # web W22
     ("GET", "/v1/reports"), ("POST", "/v1/reports"), ("GET", "/v1/reports/r/download"),  # web W21
     ("GET", "/v1/redaction"),  # web W28
+    ("GET", "/v1/folders"), ("GET", "/v1/folder-sources"), ("POST", "/v1/folder-sources"),
+    ("POST", "/v1/folder-sources/n/scan"), ("DELETE", "/v1/folder-sources/n"),  # gap T59
 ]
 # Signing in is the one route that takes no key header or cookie: the key is its body.
 PUBLIC_ROUTES = [("POST", "/v1/session")]
@@ -444,7 +446,8 @@ def test_every_route_needs_a_key(client, method, path):
 def test_the_route_list_covers_every_v1_route():
     """A new route must be added to ROUTES_NEEDING_A_KEY (or this fails)."""
     names = {"{scan_id}": "s", "{scan_file_id}": "f", "{entity}": "EMAIL", "{occurrence_id}": "o",
-             "{finding_id}": "x", "{scope}": "uploads", "{source}": "share", "{policy_id}": "p", "{custom_type_id}": "c", "{report_id}": "r"}
+             "{finding_id}": "x", "{scope}": "uploads", "{source}": "share", "{policy_id}": "p", "{custom_type_id}": "c", "{report_id}": "r",
+             "{name}": "n"}
     routes = set()
     for route in api.app.routes:
         if not route.path.startswith("/v1/"):

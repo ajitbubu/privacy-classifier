@@ -263,6 +263,22 @@ with the API's own settings (`PII_STORE_URL`, `PII_DATA_DIR`, `PII_STORAGE_KEY_F
 
 `scripts/start-local` (Vite on 127.0.0.1) stays the way to develop the UI.
 
+### Scanning a folder in place
+
+An admin can scan a folder on the machine the scanner runs on without uploading it or
+writing a job file (gap T59): `GET /v1/folders?path=...` lists a folder's subfolders (names
+only) and how many supported files it holds; `POST /v1/folder-sources` (name, path, an
+optional `interval_minutes` of 15 or more, `scan_now`) saves it, and the worker reads it in
+place, as a `kind: fs` job does: read-only, links never followed, unchanged files skipped
+on later runs. `POST /v1/folder-sources/{name}/scan` asks for a scan now. Results show
+under Sources and Findings. The worker runs a folder scan only when no upload scan or
+redaction is waiting, and does not interrupt one that has started.
+
+- The picker can show the name of any folder the server process can read (a container sees
+  only its mounted volumes). `PII_SCAN_ROOTS` (absolute paths separated by `:`) limits it,
+  and folder sources, to the folders under them.
+- Browsing and folder sources are an admin's only.
+
 ## Model settings
 
 | Variable | Values |
@@ -302,4 +318,6 @@ env as the model) before promoting a different provider.
 - A thread is not a parser sandbox; untrusted production files belong in
   isolated, resource-limited workers.
 - Never commit `models/`, uploads, scan outputs, or real documents.
+- An admin can list the names of folders the server process can read (folder sources,
+  gap T59); set `PII_SCAN_ROOTS` to narrow it.
 - See `CLAUDE.md` for the full rule set applied to development.

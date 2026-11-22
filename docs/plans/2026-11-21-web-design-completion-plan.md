@@ -195,6 +195,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   secret-file name). Shown as the Scans page's Scheduled Scans card (canvas 03 Scans, which
   also adds the totals, search, pack filter and Pack column to Scans). Left: Run Now (the
   run-request queue) and the canvas's on/off switch (schedules live in job files until W23).
+  For folder sources, Run Now and sources kept in the database come with requirements-gap plan
+  T59 (2026-11-22): a folder on the scanning machine chosen in the UI, run by the upload worker.
 - [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
 - [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,

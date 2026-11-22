@@ -99,7 +99,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   (deploy/proxy/) or in uvicorn (docs/plans/2026-11-17-tls-ui-serving-plan.md;
   docs/runbooks/upload-server.md)
 - worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
-  honours pause/stop, then runs queued redactions and the retention sweep
+  honours pause/stop, then runs queued redactions and the retention sweep; when neither had
+  work, one requested or due folder source (jobs/folders.py, gap T59)
+- jobs/folders.py: folders on the scanning machine chosen in the web UI (gap T59): the
+  admin-only folder picker (GET /v1/folders: subfolder names and supported-file counts, no
+  links, PII_SCAN_ROOTS narrows it) and folder sources (/v1/folder-sources, store table
+  folder_sources) read in place by the worker with jobs.run_job, uploads first
 - extract/isolation.py: child process with time/memory limits for untrusted parsing
 - transform/results.py: results totals (detected = redacted + not redacted + awaiting)
   A finding that needs review starts as Keep (store._resolve, provenance

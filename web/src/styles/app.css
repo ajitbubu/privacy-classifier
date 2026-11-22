@@ -837,6 +837,19 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .src-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px;
   line-height: 1.5; background: var(--highlight); box-shadow: inset 0 0 0 1px var(--dsg-action-border, var(--border)); }
 .src-note svg { flex: none; width: 18px; height: 18px; color: var(--primary); margin-top: 1px; }
+/* gap T59: Scan a Folder, one level of the scanning machine's folders at a time */
+.src-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fs-current { display: flex; flex-direction: column; gap: 4px; }
+.fs-path { overflow-wrap: anywhere; }
+.fs-nav { display: flex; flex-wrap: wrap; gap: 8px; }
+.fs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px;
+  max-height: 320px; overflow-y: auto; }
+.fs-item { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; padding: 10px 12px;
+  border: 0; border-radius: 10px; background: var(--card); text-align: left; font: inherit; color: inherit;
+  cursor: pointer; box-shadow: inset 0 0 0 1px var(--border); overflow-wrap: anywhere; }
+.fs-item:hover { background: var(--highlight); }
+.fs-item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.fs-item svg { flex: none; width: 18px; height: 18px; color: var(--primary); }
 .src-job { display: flex; flex-direction: column; gap: 8px; }
 .src-job-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .src-yaml { margin: 0; padding: 14px 16px; border-radius: 12px; background: #0D1120; color: #E6EAF2;
