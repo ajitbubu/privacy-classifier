@@ -25,6 +25,25 @@ a worker without the vault leaves the file unredacted (`vault_unavailable`). Ima
 get black boxes, so no token is made for them. Scheduled SQL copies (`privacy-scan transform`)
 refuse tokenize.
 
+A copy's tokens reach the vault only once the copy has passed its re-scan, all in one
+transaction: a refused file leaves no rows. Folder copies (`privacy-scan redact`) save them
+just before the copy is written, so a write that fails or is interrupted can leave rows (they
+expire), never a copy whose tokens were not saved; uploads save them once the stored copy is
+verified. If the vault changed in between (another process stored a value under another
+token, a row was erased or swept), the file is made once more with the vault's tokens as
+they are; refused again, no copy is kept and the file is reported as `vault_token_conflict`
+(counted, for folder copies). Approve or run again for that file.
+
+An erasure (`privacy-scan vault erase`) is never undone by a file that was being copied when
+it ran. An erasure waits for any copy saving its tokens at that moment, and a file whose
+tokens were chosen before an erasure of a value of the same data type adds no values of that
+type: no copy is kept and the file is not retried (`vault_value_erased`). This holds per
+file, from when that file's tokens are chosen: in an upload or folder run already under way,
+files that reach the vault after the erasure are tokenized as usual, and store the erased
+value again if they hold it. The audit keeps the data type, not the value, so an erasure
+refuses new values of that type in every file in flight. Erase the value from the sources
+too, and run or approve again only what still should be copied.
+
 ## Who may detokenize
 
 A permission on a named key in `PII_API_KEYS_FILE`, separate from roles: no role, admin

@@ -107,6 +107,27 @@ class SqlSource(_Strict):
     sample_rows: int = Field(default=1000, ge=1, le=100_000)
 
 
+class Db2iSource(_Strict):
+    """An IBM i database, DB2 for i (connectors/db2i.py; `ibmi` extra; gap T53), through
+    JTOpen. The password lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["db2i"]
+    # A host name or IPv4 address only: it goes into the JDBC URL, where ";" or "/" would
+    # add connection properties.
+    host: str = Field(pattern=r"^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$")
+    user: str = Field(min_length=1, max_length=128)
+    password_secret: str
+    # As the catalogue stores them: IBM i names are upper case unless created quoted.
+    libraries: list[Annotated[str, Field(pattern=r"^[A-Z0-9_#$@]{1,128}$")]] = Field(
+        min_length=1)
+    include: list[str] = Field(default_factory=lambda: ["*"])  # table or LIBRARY.table patterns
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    tls: bool = True
+    driver_jar: str = "/opt/jtopen/jt400.jar"  # connectors/db2i.py DEFAULT_JAR
+
+
 class S3Source(_Strict):
     """An S3 bucket or S3-compatible store (connectors/s3.py; `s3` extra)."""
 
@@ -239,7 +260,7 @@ class TransformConfig(_Strict):
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-    source: FsSource | SqlSource | S3Source | SftpSource | SharePointSource = Field(
+    source: FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource = Field(
         discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -338,6 +359,14 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
         return SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
                             exclude=source.exclude, mode=source.mode,
                             sample_rows=source.sample_rows, mask=mask)
+    if source.kind == "db2i":  # gap T53
+        from ..connectors.db2i import Db2iConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return Db2iConnector(source.host, source.user, source.password_secret, source.libraries,
+                             include=source.include, exclude=source.exclude, mode=source.mode,
+                             sample_rows=source.sample_rows, tls=source.tls,
+                             driver_jar=source.driver_jar, mask=mask)
     if source.kind == "s3":
         from ..connectors.s3 import S3Connector
 
@@ -611,7 +640,8 @@ def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> di
     except Exception as exc:  # never the message or a traceback: they can hold values
         log.error("transform failed", extra={"error_type": type(exc).__name__})
         return {"ok": False, "error": "transform_failed"}
-    return {"ok": not result["tables_refused"], **result}
+    # /review of PR #10: a failed drop of an old copy is partial too, not success
+    return {"ok": not result["tables_refused"] and not result["drop_failures"], **result}
 
 
 def _finish(store: Store, source_id: str, job: Job, sinks: list[Any], claim_ttl_ms: int,

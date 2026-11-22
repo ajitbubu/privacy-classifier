@@ -283,6 +283,132 @@ def test_a_value_left_where_no_mask_was_reported_is_refused(share, tmp_path, mon
                          include=["notes.txt"])["files_written"] == 1
 
 
+def _vault_settings(tmp_path):
+    return Settings(provider="none", ocr=False, vault_key_file=_key(tmp_path / "v.key"),
+                    vault_url=f"sqlite:///{tmp_path / 'vault.db'}", vault_retention_days=30)
+
+
+def _vault_rows(settings) -> int:
+    import sqlalchemy as sa
+
+    from pii_app.transform.vault import build_vault, tokens
+
+    vault = build_vault(settings)
+    try:
+        with vault.engine.connect() as conn:
+            return conn.execute(sa.select(sa.func.count()).select_from(tokens)).scalar()
+    finally:
+        vault.close()
+
+
+TOKENIZE = "version: 1\ndefault_action: tokenize\n"
+
+
+# Regression (gap T45, gap T26c; /review of PR #8, TODOS: folder tokenize): a file refused
+# after its tokens were chosen left vault rows no copy refers to; now it leaves none.
+def test_a_refused_file_leaves_nothing_in_the_vault(share, tmp_path, monkeypatch):
+    from pii_app.transform.redact import Redacted
+
+    settings = _vault_settings(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setitem(folder.WRITERS, ".txt", lambda data, spans: Redacted(data, len(spans),
+                                                                          placed=[]))
+        summary = redact_folder(share, tmp_path / "out", Pipeline(), settings,
+                                _policy(tmp_path, TOKENIZE), include=["notes.txt"])
+    assert summary["files_refused"] == {"approved_value_left": 1}
+    assert _vault_rows(settings) == 0
+    summary = redact_folder(share, tmp_path / "out2", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["notes.txt"])
+    assert summary["files_written"] == 1 and _vault_rows(settings) == 2  # email and phone
+
+
+# Same regression: when the vault no longer agrees with a copy's tokens, the file is redone
+# once (/review of PR #10: another run may have saved a value first); refused twice, no copy
+# is written and the file is counted as refused.
+def test_a_copy_whose_tokens_the_vault_refuses_is_not_written(share, tmp_path, monkeypatch):
+    from pii_app.transform.vault import TokenBatch, VaultError
+
+    real, refusals = TokenBatch.commit, []
+
+    def commit(self, origin):
+        if refusals:
+            raise VaultError(refusals.pop(0))
+        return real(self, origin)
+
+    settings = _vault_settings(tmp_path)
+    monkeypatch.setattr(TokenBatch, "commit", commit)
+    refusals[:] = ["vault_token_conflict"] * 4
+    summary = redact_folder(share, tmp_path / "out", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["notes.txt", "hr/people.csv"])
+    assert summary["files_refused"] == {"vault_token_conflict": 2} and not refusals
+    assert summary["files_written"] == 0 and _tree(tmp_path / "out") == {}
+    assert _vault_rows(settings) == 0
+    refusals[:] = ["vault_token_conflict"]  # refused once: redone, written
+    summary = redact_folder(share, tmp_path / "out2", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["notes.txt"])
+    assert summary["files_written"] == 1 and _vault_rows(settings) == 2
+    refusals[:] = ["vault_value_erased"] * 2  # an erasure meanwhile: never redone
+    summary = redact_folder(share, tmp_path / "out3", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["notes.txt"])
+    assert summary["files_refused"] == {"vault_value_erased": 1} and len(refusals) == 1
+
+
+# /review of PR #10: a write that fails partway (a full disk) leaves no part of a copy.
+def test_a_write_that_fails_partway_leaves_nothing(tmp_path, monkeypatch):
+    class Full:
+        def __init__(self, handle, mode):
+            os.close(handle)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def write(self, data):
+            raise OSError(28, "No space left on device")
+
+    root = tmp_path / "out"
+    root.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "fdopen", Full)
+        with pytest.raises(OSError):
+            folder._write(root, "hr/notes.txt", b"copy")
+    assert _tree(root) == {}
+
+
+# /review of PR #10: tokens are saved before the copy is written, so an interrupted write can
+# leave rows that expire but never a copy whose tokens were never saved; and a file with no
+# token does not need the vault at all.
+def test_tokens_are_saved_before_the_copy_and_only_when_there_are_some(share, tmp_path,
+                                                                        monkeypatch):
+    from pii_app.transform.vault import Vault, VaultError
+
+    settings = _vault_settings(tmp_path)
+    real_write, rows_at_write = folder._write, []
+
+    def write(root, relative, data):
+        rows_at_write.append(_vault_rows(settings))
+        raise KeyboardInterrupt  # killed between the commit and the copy
+
+    monkeypatch.setattr(folder, "_write", write)
+    with pytest.raises(KeyboardInterrupt):
+        redact_folder(share, tmp_path / "out", Pipeline(), settings,
+                      _policy(tmp_path, TOKENIZE), include=["notes.txt"])
+    assert rows_at_write == [2] and _tree(tmp_path / "out") == {}
+
+    def down(self, conn):
+        raise VaultError("vault_unavailable")
+
+    monkeypatch.setattr(folder, "_write", real_write)
+    monkeypatch.setattr(Vault, "_check_key", down)
+    (share / "clean.txt").write_text("Nothing personal in here.\n")
+    summary = redact_folder(share, tmp_path / "out2", Pipeline(), settings,
+                            _policy(tmp_path, TOKENIZE), include=["clean.txt", "notes.txt"])
+    assert summary["files_written"] == 1  # the vault is down: only the file with no token
+    assert summary["files_refused"] == {"vault_unavailable": 1}
+
+
 def _email(*attachments: tuple[str, bytes]) -> bytes:
     from email.message import EmailMessage
 

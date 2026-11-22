@@ -7,6 +7,7 @@
 #   docker build --build-arg EXTRAS="postgres" -t ... .           # rules only, no torch
 #   docker build --build-arg EXTRAS="gliner2 postgres s3 sftp" ...  # + S3 and SFTP sources
 #   ... add "columnar msg" for Parquet, Avro and Outlook .msg files
+#   ... add "ibmi" for DB2 for i sources (gap T53): also a Java runtime and JTOpen
 # SQL (SQLite, PostgreSQL) and SharePoint sources need no extra.
 #
 # EXTRAS is a space-separated list of the extras in pyproject.toml. The model itself is
@@ -39,9 +40,26 @@ RUN uv sync --frozen --no-dev --no-editable \
       $(for extra in ${EXTRAS}; do printf -- '--extra %s ' "${extra}"; done)
 
 FROM ${PYTHON_IMAGE}
+ARG EXTRAS="gliner2 postgres"
+# gap T53: with "ibmi" in EXTRAS, a headless Java runtime and JTOpen, the open-source DB2 for
+# i JDBC driver, at a pinned version whose SHA-256 is checked here, with its licence beside
+# it (deploy/third_party/jtopen). Not in the default image. Scanning never downloads.
+ARG JTOPEN_VERSION=21.0.7
+ARG JTOPEN_SHA256=d2c06bba78d20b4733a3fabc9fe6ccabac337f7298bea95c6766108fa0b420f8
+COPY deploy/third_party/jtopen /tmp/jtopen
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tesseract-ocr-hin \
- && rm -rf /var/lib/apt/lists/*
+ && case " ${EXTRAS} " in *" ibmi "*) \
+      apt-get install -y --no-install-recommends default-jre-headless curl ca-certificates \
+      && install -d -m 0755 /opt/jtopen \
+      && curl -fsSL -o /opt/jtopen/jt400.jar \
+         "https://repo1.maven.org/maven2/net/sf/jt400/jt400/${JTOPEN_VERSION}/jt400-${JTOPEN_VERSION}.jar" \
+      && echo "${JTOPEN_SHA256}  /opt/jtopen/jt400.jar" | sha256sum -c - \
+      && install -m 0644 /tmp/jtopen/LICENSE /tmp/jtopen/NOTICE /opt/jtopen/ \
+      && chmod 0644 /opt/jtopen/jt400.jar \
+      && apt-get purge -y curl && apt-get autoremove -y ;; \
+    esac \
+ && rm -rf /tmp/jtopen /var/lib/apt/lists/*
 # A fixed numeric id, so Kubernetes can check runAsNonRoot and volumes can be owned by it.
 RUN useradd --uid 10001 --user-group --no-create-home --home-dir /nonexistent scanner \
  && install -d -o 10001 -g 10001 -m 0700 /var/lib/pii /var/lib/pii/data
