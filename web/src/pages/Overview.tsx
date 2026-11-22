@@ -15,7 +15,7 @@ import { api } from "../api/client";
 import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types";
 import { CATEGORY_LABELS, CATEGORY_SHORT } from "../categories";
 import { CountTile, redactedShare } from "../components/CountTile";
-import { niceMax, WeeklyBarChart } from "../components/WeeklyBarChart";
+import { niceMax, WeeklyBarChart, WeeklyLegend } from "../components/WeeklyBarChart";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow } from "../ds";
@@ -117,12 +117,12 @@ export function Overview() {
                   hint={data && (data.sources.failing
                     ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
                     : <span className="kpi-hint">Scheduled scan jobs</span>)} />
-        <StatCard label="Files Scanned" tone="green" icon={<FileCheck aria-hidden="true" />}
+        <StatCard label="Files and Tables Scanned" tone="green" icon={<FileCheck aria-hidden="true" />}
                   value={data ? format(data.uploads.files + data.sources.assets_scanned) : "—"}
                   hint={data && <span className="kpi-hint">{format(data.uploads.files)} uploaded · {format(data.sources.assets_scanned)} in sources</span>} />
         <StatCard label="Found in Uploads" tone="violet" icon={<Search aria-hidden="true" />}
                   value={uploads ? format(uploads.found) : "—"}
-                  hint={data && <span className="kpi-hint">{plural(data.sources.values, "value")} more in sources</span>} />
+                  hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
         <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />}
                   value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
                   hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
@@ -130,7 +130,7 @@ export function Overview() {
 
       {data && (
         <section aria-labelledby="att-title" className="card section-pad ov-attention">
-          <div className="section-bar">
+          <div className="section-bar section-bar--center">
             <h2 id="att-title" className="section-title">Needs Your Attention</h2>
             {data.attention.length > 0 && <Badge variant="destructive">{data.attention.length}</Badge>}
           </div>
@@ -167,12 +167,13 @@ export function Overview() {
           <div className="section-bar">
             <div>
               <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
-              <p className="page-lede">Items in uploaded files: found in the week a scan finished, redacted in the week its redaction job finished.</p>
+              <p className="page-lede">Items in uploaded files, last {weeks} weeks. Found when a scan finished; redacted when its redaction finished.</p>
             </div>
+            <WeeklyLegend />
           </div>
           {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
         </section>
-        <section aria-labelledby="cat-title" className="card section-pad ov-narrow">
+        <section aria-labelledby="cat-title" className="card section-pad ov-narrow ov-cats">
           <div>
             <h2 id="cat-title" className="section-title">Sensitive Data by Category</h2>
             <p className="page-lede">Items in uploads. Light bar is everything found; solid bar is what's redacted.</p>
@@ -190,11 +191,12 @@ export function Overview() {
 
       <div className="ov-row">
         <section aria-labelledby="hot-title" className="card ov-narrow ov-table-card">
-          <div className="section-bar section-pad-x">
+          <div className="section-bar section-bar--center section-pad-x">
             <div>
               <h2 id="hot-title" className="section-title">Risk Hotspots</h2>
               <p className="page-lede">Uploads and sources with the most sensitive data not redacted.</p>
             </div>
+            <Button variant="link" as={Link} to="/findings">View All</Button>
           </div>
           {data && data.hotspots.length === 0 ? (
             <p className="page-lede section-pad-x">Nothing found is waiting to be redacted.</p>
@@ -215,8 +217,8 @@ export function Overview() {
                       <TableCell className="cell-first">
                         <span className="cell-stack">
                           {h.kind === "upload"
-                            ? <Link className="cell-strong" to={`/scans/${h.id}/results`}>{h.name}</Link>
-                            : <Link className="cell-strong" to={`/findings?scope=sources&source=${encodeURIComponent(h.id)}`}>{h.name}</Link>}
+                            ? <Link className="scan-name" to={`/scans/${h.id}/results`}>{h.name}</Link>
+                            : <Link className="scan-name" to={`/findings?scope=sources&source=${encodeURIComponent(h.id)}`}>{h.name}</Link>}
                           <span className="cell-sub">{SOURCE_KINDS[h.source_kind] ?? h.source_kind}</span>
                         </span>
                       </TableCell>
@@ -239,8 +241,8 @@ export function Overview() {
           )}
         </section>
 
-        <section aria-labelledby="act-title" className="card section-pad ov-wide">
-          <div className="section-bar">
+        <section aria-labelledby="act-title" className="card section-pad ov-wide ov-active">
+          <div className="section-bar section-bar--center">
             <h2 id="act-title" className="section-title">Active Scans</h2>
             <Button variant="link" as={Link} to="/scans">
               View All{data && data.active_scans.count > 0 ? ` ${data.active_scans.count}` : ""}
@@ -275,13 +277,14 @@ export function Overview() {
             <h2 id="reg-title" className="section-title">Redaction by Regulation Pack</h2>
             <p className="page-lede">How much of the upload data each pack's data types cover is redacted. A pack names data types; it doesn't establish that the regulation applies. One upload or source can count under several packs, so these don't add up.</p>
           </div>
+          <Button variant="link" as={Link} to="/policies">Manage Policies</Button>
         </div>
         <div className="ov-regs">
           {data?.regulations.map((g) => {
             const share = g.found > 0 ? Math.min(100, (g.redacted / g.found) * 100) : 0;
             const holders = g.upload_scans + g.sources;
             return (
-              <div key={g.id} className="ov-reg">
+              <Link key={g.id} className="row-link ov-reg" to="/policies" aria-label={`${g.label}: ${redactedShare(g.found, g.redacted)} of upload items redacted. Open Policies.`}>
                 <span className="ov-reg-head">
                   <span className="cell-strong">{g.label}</span>
                   <Badge variant="secondary">{plural(g.upload_scans, "upload")} · {plural(g.sources, "source")}</Badge>
@@ -295,7 +298,7 @@ export function Overview() {
                   {holders === 0 ? "Nothing of this pack found yet"
                     : <>{plural(g.found, "item")} in uploads · <strong className="ov-strong">{format(g.found - g.redacted)}</strong> need action</>}
                 </span>
-              </div>
+              </Link>
             );
           })}
         </div>

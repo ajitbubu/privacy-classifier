@@ -22,7 +22,7 @@ describe("Overview", () => {
     const kpis = await screen.findByRole("region", { name: "Key numbers" });
     await within(kpis).findByText("Found in Uploads");
     expect(kpis.textContent).toContain("12");
-    expect(kpis.textContent).toContain("31 values more in sources");
+    expect(kpis.textContent).toContain("31 values in sources, counted apart");  // web K15: never "more"
     expect(kpis.textContent).toContain("75%");  // 9 of 12 upload items
     expect(kpis.textContent).toContain("1 needs attention");
     expect(kpis.textContent).toContain("5 uploaded · 40 in sources");

@@ -5,7 +5,7 @@
  * screen-reader users. The Scans badge is the real number of active scans.
  */
 import {
-  Database, EyeOff, FileSearch, FileText, LayoutDashboard, ScanSearch, ShieldCheck,
+  Database, EyeOff, FileChartColumn, FileSearch, LayoutDashboard, ScanSearch, ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
 import type { MouseEvent } from "react";
@@ -23,7 +23,7 @@ const ITEMS: Item[] = [
   { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },
   { key: "policies", label: "Policies", icon: ShieldCheck, to: "/policies" },
   { key: "redaction", label: "Redaction", icon: EyeOff, to: "/redaction" },
-  { key: "reports", label: "Reports", icon: FileText, to: "/reports" },
+  { key: "reports", label: "Reports", icon: FileChartColumn, to: "/reports" },
 ];
 
 const isCurrent = (to: string, path: string) => (to === "/" ? path === "/" : path.startsWith(to));

@@ -373,27 +373,29 @@ a.dsg-btn:hover { text-decoration: none; }
 }
 
 /* Weekly Bar Chart (Overview.dc.html "Findings Over Time"). */
-.wchart { margin: 0; display: flex; flex-direction: column; gap: 10px; }
-.wchart svg { display: block; width: 100%; height: auto; }
+/* The weekly chart as the canvas draws it: an HTML grid, a 40px axis then one column per week. */
+.wchart { display: grid; gap: 0 10px; height: 240px; }
+.wchart-axis { display: flex; flex-direction: column; justify-content: space-between; height: 200px; font-size: 11px;
+  text-align: right; color: var(--muted-foreground); transform: translateY(-7px); }
+.wchart-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.wchart-bars { display: flex; align-items: flex-end; justify-content: center; gap: 4px; height: 200px;
+  border-bottom: 1px solid var(--border); }
+.wchart-found, .wchart-red { display: block; width: 40%; max-width: 22px; border-radius: 4px 4px 0 0; }
+.wchart-found { background: var(--brand-blue-100); box-shadow: inset 0 0 0 1px var(--brand-blue-400); }
+.wchart-red { background: var(--primary); }
+.wchart-label { font-size: 12px; text-align: center; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wchart-legend { display: flex; gap: 16px; font-size: 13px; }
 .wchart-legend > span { display: inline-flex; align-items: center; gap: 6px; }
 .wchart-key { width: 12px; height: 12px; border-radius: 3px; }
 .wchart-key--found { background: var(--brand-blue-100); box-shadow: inset 0 0 0 1px var(--brand-blue-400); }
 .wchart-key--red { background: var(--primary); }
-.wchart-found { fill: var(--brand-blue-100); stroke: var(--brand-blue-400); stroke-width: 1; }
-.wchart-red { fill: var(--primary); }
-.wchart-base { stroke: var(--border); stroke-width: 1; }
-.wchart-axis { font-size: 11px; fill: var(--muted-foreground); }
-.wchart-label { font-size: 12px; fill: var(--muted-foreground); }
-/* The drawing scales with its width; keep its text readable when it is small. */
-@media (max-width: 767px) { .wchart-axis, .wchart-label { font-size: 17px; } }
 
 /* /dev/components */
 .dev-row { margin: 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 16px 28px; }
 .dev-row li { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; }
 
 /* Detection Review (web W33; design canvas "Side-by-Side Detection & Redaction Review"). */
-.header-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .dv-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
   padding: 8px 20px; }
 .dv-legend { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 0; list-style: none; font-size: 12px;
@@ -531,7 +533,7 @@ a.row-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; 
 .ov-narrow { flex: 1 1 460px; min-width: 0; }
 .ov-total { margin: 0; padding-top: 6px; border-top: 1px solid var(--border); font-size: 13px;
   color: var(--muted-foreground); }
-.ov-table-card { padding: 20px 0 8px; display: flex; flex-direction: column; gap: 12px; }
+.ov-table-card { padding: 20px 0; display: flex; flex-direction: column; gap: 12px; }
 .table-scroll { overflow-x: auto; position: relative; }
 .cell-first { padding-left: 20px !important; }
 .cell-last { padding-right: 20px !important; }
@@ -558,7 +560,13 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .ov-bar--paused > span, .ov-bar--pausing > span { background: var(--warning); }
 .ov-bar--queued > span { background: var(--gray-400); }
 .ov-pct { width: 40px; text-align: right; font-weight: 600; }
-.ov-regs { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+.ov-regs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+.section-bar--center { align-items: center; }
+.ov-attention { gap: 8px; }
+.ov-cats { gap: 12px; }
+.ov-active { gap: 10px; }
+.ov-table-card td.cell-first { white-space: normal; min-width: 160px; }
+a.ov-reg { text-decoration: none; color: inherit; }
 .ov-reg { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 12px;
   box-shadow: inset 0 0 0 1px var(--border); }
 .ov-reg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
