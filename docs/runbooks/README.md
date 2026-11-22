@@ -20,6 +20,7 @@ code and its tests, not from a deployed stack.
 | You need to rotate the fingerprint key, or see `Key error:` | [key-rotation.md](key-rotation.md) |
 | `Store error:` (exit code 3) | [migration-failure.md](migration-failure.md) |
 | Setting up tokenize, giving someone the detokenize permission, an erasure request, or `vault_*` codes | [vault.md](vault.md) |
+| Scanning an IBM i system (DB2 for i), or `db2i_*` and `java_runtime_missing` codes | [db2-for-i.md](db2-for-i.md) |
 
 ## Exit codes of `privacy-scan run`
 

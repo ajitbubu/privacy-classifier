@@ -12,5 +12,6 @@
 !web/public
 !web/src
 !scripts/check-bundle.mjs
+!deploy/third_party
 src/**/__pycache__
 src/*.egg-info
