@@ -28,8 +28,9 @@ refuse tokenize.
 Folder copies (`privacy-scan redact`) write a file's tokens to the vault only after its copy
 is written: a refused file leaves no rows. If the vault changed in between (the value was
 erased, or another process stored it under another token), the copy is deleted and counted
-as `vault_token_conflict`; run the command again for that file. Uploads still store tokens
-as each file is redacted.
+as `vault_token_conflict`; run the command again for that file. Uploads do the same once a
+file's copy is written and re-scanned: a refused file leaves no rows, and a conflict deletes
+the copy and reports the file as not redacted (`vault_token_conflict`); redact it again.
 
 ## Who may detokenize
 

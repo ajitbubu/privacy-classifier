@@ -280,7 +280,59 @@ def test_a_redaction_run_tokenizes_through_the_vault(env, tmp_path, monkeypatch)
     assert (file["status"], file["reason_code"]) == ("not_redacted", "vault_unavailable")
 
 
-NAMED = {"X-API-Key": API_KEY, "X-PII-CSRF": "1"}
+def _stored(storage) -> set[str]:
+    return {p.name for p in storage.root.rglob("*") if p.is_file()}
+
+
+# gap T26c (TODOS: upload tokenize): an upload's tokens are written to the vault only once its
+# copy is verified, on the in-memory and the streaming writer alike. A refused copy leaves no
+# row; a copy whose tokens the vault no longer agrees with is deleted.
+@pytest.mark.parametrize("streaming", [False, True])
+def test_an_upload_writes_vault_rows_only_for_a_verified_copy(env, tmp_path, monkeypatch,  # noqa: F811
+                                                              streaming):
+    from pii_app.transform import redaction_service
+
+    if streaming:
+        monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    store, storage = env
+    vault = Vault(f"sqlite:///{tmp_path / 'vault.db'}", VKEY, 30)
+    service = RedactionService(store, storage, Pipeline(), vault=vault)
+    real = RedactionService._verify_stored
+
+    def run(verify):
+        scan_id = scanned(store, storage, [f"Write to {EMAIL}.\n".encode()])
+        approve(service, store, scan_id, style="tokenize")
+        before = _stored(storage)
+        monkeypatch.setattr(RedactionService, "_verify_stored", verify)
+        service.run_once()
+        [file] = service.outputs(scan_id)["files"]
+        return (file["status"], file["reason_code"]), _stored(storage) - before
+
+    # The re-scan refuses the copy: nothing reaches the vault.
+    outcome, kept = run(lambda *a, **k: ("not_redacted", "residual_detection"))
+    assert outcome == ("not_redacted", "residual_detection") and not kept
+    assert _rows(vault) == 0
+
+    # The vault already holds the value; it is erased between the token being chosen and the
+    # copy being verified: the erasure stands and the copy holding its token is deleted.
+    vault.tokenize("EMAIL", EMAIL, "scan:earlier")
+
+    def erased_meanwhile(self, *args, **kwargs):
+        vault.erase("EMAIL", EMAIL, "dpo", "erasure request 9")
+        return real(self, *args, **kwargs)
+
+    outcome, kept = run(erased_meanwhile)
+    assert outcome == ("not_redacted", "vault_token_conflict") and not kept
+    assert _rows(vault) == 0
+
+    # Verified: the copy is kept and its token is in the vault.
+    outcome, kept = run(real)
+    assert outcome == ("verified", None) and len(kept) == 1
+    assert _rows(vault) == 1
+    vault.close()
+
+
+NAMED ={"X-API-Key": API_KEY, "X-PII-CSRF": "1"}
 DPO_KEY = "d" * 40
 
 

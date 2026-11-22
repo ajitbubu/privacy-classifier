@@ -281,9 +281,10 @@
   a folder copy's tokens are chosen in a `vault.TokenBatch` (reads only) and written in one
   transaction after the copy is written, so a refused file leaves no rows. If the vault changed
   in between (erased, swept, or another token for the value), nothing is written and the copy
-  is deleted (`vault_token_conflict`). Uploads (`redaction_service._with_tokens`) still call
-  `tokenize` before their writer and re-scan, so a refused upload file can leave rows until
-  PII_VAULT_RETENTION_DAYS; not changed here.
+  is deleted (`vault_token_conflict`). Uploads too, done 2026-11-22: `redaction_service`
+  chooses an upload file's tokens in a batch and commits it only after the copy is written and
+  re-scanned (both writers); a refused file leaves no rows, a conflict deletes the copy
+  (`not_redacted`, `vault_token_conflict`).
 - [x] **The transform step drops copies of tables the source stops listing (P3).** Done
   2026-11-21: a run where one of the job's schemas holds no table or view at all (before
   include/exclude; as after a lost privilege) drops nothing and counts the kept copies

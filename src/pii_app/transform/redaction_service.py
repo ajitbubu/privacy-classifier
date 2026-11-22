@@ -52,7 +52,7 @@ from .redact import (
     verify_plain_stream,
 )
 from .redact_image import IMAGE_FORMATS
-from .vault import Vault, VaultError
+from .vault import TokenBatch, Vault, VaultError
 
 log = logging.getLogger(__name__)
 
@@ -220,31 +220,47 @@ class RedactionService:
 
     # --- running ------------------------------------------------------------------
 
-    def _with_tokens(self, scan_id: str, file: dict[str, Any], spans: list[Span]) -> list[Span]:
+    def _with_tokens(self, file: dict[str, Any], spans: list[Span]
+                     ) -> tuple[list[Span], TokenBatch | None]:
         """gap T26c: give each tokenize span its vault token. The values are read here, in
         the parent, through Preview's isolated child; the writer child gets tokens only,
-        never the vault or its key. Images and PDFs get black boxes: no token is made."""
+        never the vault or its key. Images and PDFs get black boxes: no token is made.
+        The tokens are chosen in a batch and written to the vault only once the copy is
+        verified (_accepted): a refused file leaves no vault rows (TODOS: upload tokenize)."""
         wanted = [index for index, span in enumerate(spans) if span.style in VAULT_STYLES]
         if not wanted or file["extension"] in BOXED:
-            return spans
+            return spans, None
         if self.vault is None:
             raise RedactionError("vault_unavailable")
         from .preview import PreviewLimits, span_values
 
         values = span_values(self.storage, file, [spans[index] for index in wanted],
                              PreviewLimits(self.timeout_s, self.memory_mb))
-        spans = list(spans)
+        spans, batch = list(spans), self.vault.batch()
         try:
             for index, value in zip(wanted, values, strict=True):
                 if value is None:
                     raise RedactionError("vault_value_unavailable")
-                token = self.vault.tokenize(spans[index].entity, value, f"scan:{scan_id}")
+                token = batch.token(spans[index].entity, value)
                 spans[index] = spans[index]._replace(token=token)
         except VaultError:
             raise RedactionError("vault_unavailable") from None
         finally:
             del values
-        return spans
+        return spans, batch
+
+    def _accepted(self, scan_id: str, key: str, batch: TokenBatch | None) -> str | None:
+        """gap T26c: write a verified copy's tokens to the vault. On a refusal the copy is
+        deleted and its code returned: a copy whose tokens the vault no longer holds (erased,
+        swept, or another token for the value since) is never kept (vault_token_conflict)."""
+        if batch is None:
+            return None
+        try:
+            batch.commit(f"scan:{scan_id}")
+        except VaultError as exc:
+            self.storage.delete(key)
+            return exc.code
+        return None
 
     def run_once(self) -> bool:
         """Process one claimable run. Returns False when there was none."""
@@ -297,8 +313,8 @@ class RedactionService:
                                           file["coverage_reasons"] or []]):
             return "not_redacted", "file_not_fully_scanned", None  # ui eng D15
         try:
-            spans = self._with_tokens(scan_id, file,
-                                      merge_spans(file["items"], self.pseudonym_key or b""))
+            spans, batch = self._with_tokens(
+                file, merge_spans(file["items"], self.pseudonym_key or b""))
         except RedactionError as exc:
             return "not_redacted", exc.code, None
         expected = None
@@ -334,6 +350,9 @@ class RedactionService:
         if status != "verified":
             self.storage.delete(key)
             return status, reason, None
+        refused = self._accepted(scan_id, key, batch)
+        if refused:
+            return "not_redacted", refused, None
         if not spans:
             return "verified", "nothing_to_redact", key
         # PRD X9: a style that is not possible in a file type is replaced by the
@@ -357,8 +376,8 @@ class RedactionService:
         if digest.hexdigest() != file["content_sha256"]:
             return "failed", "source_changed", None
         try:
-            spans = self._with_tokens(scan_id, file,
-                                      merge_spans(file["items"], self.pseudonym_key or b""))
+            spans, batch = self._with_tokens(
+                file, merge_spans(file["items"], self.pseudonym_key or b""))
         except RedactionError as exc:
             return "not_redacted", exc.code, None
 
@@ -395,6 +414,9 @@ class RedactionService:
             status, payload = self._verify_stored(scan_id, state["key"], file["extension"],
                                                   state["masked"], keep_claim)
             if status == "verified":
+                refused = self._accepted(scan_id, state["key"], batch)
+                if refused:
+                    return "not_redacted", refused, None
                 return "verified", None if spans else "nothing_to_redact", state["key"]
             self.storage.delete(state["key"])
             return status, payload, None
