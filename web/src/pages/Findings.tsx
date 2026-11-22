@@ -192,7 +192,9 @@ export function Findings() {
   // A link may open the page filtered: /findings?scope=sources&category=cred (Overview).
   const [params] = useSearchParams();
   const [scope, setScope] = useState<FindingScope>(params.get("scope") === "sources" ? "sources" : "uploads");
-  const [tab, setTab] = useState<FindingTab>("needs_action");
+  const linkedStatus = params.get("status");
+  const [tab, setTab] = useState<FindingTab>(
+    TABS.uploads.concat(TABS.sources).some((t) => t.id === linkedStatus) ? linkedStatus as FindingTab : "needs_action");
   const [category, setCategory] = useState<string | undefined>(params.get("category") ?? undefined);
   const [pack, setPack] = useState<string | undefined>();
   const [source, setSource] = useState<string | undefined>();

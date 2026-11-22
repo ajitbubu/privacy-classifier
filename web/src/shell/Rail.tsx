@@ -22,7 +22,7 @@ const ITEMS: Item[] = [
   { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans" },
   { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },
   { key: "policies", label: "Policies", icon: ShieldCheck },
-  { key: "redaction", label: "Redaction", icon: EyeOff },
+  { key: "redaction", label: "Redaction", icon: EyeOff, to: "/redaction" },
   { key: "reports", label: "Reports", icon: FileText, to: "/reports" },
 ];
 

@@ -222,7 +222,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   pages that exist (Sources, Findings and Policies come with W22, W25, W27).
 - [ ] **W27** Policies: saved policies listed, edited and versioned; allow and deny lists (K7);
   per-source policy (after W23).
-- [ ] **W28** Redaction jobs across scans.
+- [x] **W28** Redaction jobs across scans. Done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL,
+  06 Redaction): GET /v1/redaction (api/redaction_overview.py, from each scan's results): every
+  scan's current redaction job with items redacted, copies written and files not redacted with
+  their reasons; upload items waiting for approval by category (Review opens Findings filtered);
+  the style each category was masked with most. A passed check reads "Every copy checked", never
+  "verified clean". Not drawn: the canvas's global masking rules and regulation overrides (styles
+  are chosen per job and per type, K22) and the second approver (K14).
 - [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
 - [ ] **W30** Scan again with a different configuration, without uploading again. (C10)
 

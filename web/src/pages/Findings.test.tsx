@@ -77,6 +77,14 @@ describe("Findings", () => {
     await waitFor(() => expect(String(fetchMock.mock.lastCall![0])).toContain("category=pi"));
   });
 
+  it("opens a status tab from a link (Redaction's Review)", async () => {
+    const fetchMock = mockFetch({ "GET /v1/findings": page() });
+    renderPage("/findings?status=awaiting&category=phi");
+    await screen.findByRole("table");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("status=awaiting");
+    expect(String(fetchMock.mock.calls[0][0])).toContain("category=phi");
+  });
+
   it("opens the page already filtered from a link", async () => {
     const fetchMock = mockFetch({ "GET /v1/findings": page() });
     renderPage("/findings?scope=sources&category=cred");

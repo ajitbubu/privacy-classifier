@@ -8,7 +8,7 @@
  */
 import type {
   Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, Health, Limits,
-  NewCustomType, NewReport, Overview, Policy, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
+  NewCustomType, NewReport, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
   ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
@@ -78,6 +78,8 @@ export const api = {
   reports: () => request<{ reports: ReportMeta[] }>("GET", "/v1/reports"),
   createReport: (body: NewReport) => request<ReportMeta>("POST", "/v1/reports", body),
   reportDownloadUrl: (id: string) => `${API_BASE}/v1/reports/${encodeURIComponent(id)}/download`,
+  // web W28
+  redaction: () => request<RedactionOverview>("GET", "/v1/redaction"),
   // web W22
   sources: () => request<{ sources: SourceView[] }>("GET", "/v1/sources"),
   // web W25

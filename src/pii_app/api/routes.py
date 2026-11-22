@@ -79,6 +79,7 @@ from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from .findings import export_csv, finding_detail, list_findings
 from .overview import overview as build_overview
+from .redaction_overview import redaction_overview
 from .reports import ReportError, build_report
 from .sources import list_sources
 
@@ -614,6 +615,12 @@ def download_saved_report(report_id: str, up: Uploads = Depends(uploads)) -> Res
         "Content-Disposition": f'attachment; filename="report-{report_id}.{report["format"]}"',
         "X-Content-Type-Options": "nosniff",
         "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+
+
+# web W28: redaction jobs across scans, what waits for approval, how categories were masked
+@app.get("/v1/redaction", dependencies=[Depends(authenticate)], response_model=None)
+def get_redaction(up: Uploads = Depends(uploads)) -> Any:
+    return redaction_overview(up.store)
 
 
 FindingScope = Literal["uploads", "sources"]

@@ -262,3 +262,15 @@ export interface ReportMeta {
 export interface NewReport {
   kind: ReportKind; format: "csv" | "html"; pack?: string; scan_id?: string; examples: boolean;
 }
+
+/** web W28: redaction jobs across scans (upload items only; sources are never redacted in place). */
+export interface RedactionOverview {
+  totals: { redacted: number; awaiting: number; files_written: number; files_not_redacted: number };
+  styles: { category: OverviewCategory; style: Style; items: number; by_style: { style: Style; items: number }[] }[];
+  waiting: { category: OverviewCategory; count: number; packs: string[]; oldest_ms: number; scans: number;
+             scan_id: string }[];
+  jobs: { scan_id: string; scan_name: string; run_id: string; state: string; approved_by: string;
+          approved_ms: number; finished_ms: number | null; items_redacted: number; files_total: number;
+          files_done: number; files_written: number; files_not_redacted: number;
+          reasons: { reason: string; files: number }[]; downloadable: boolean; files_state: string }[];
+}
