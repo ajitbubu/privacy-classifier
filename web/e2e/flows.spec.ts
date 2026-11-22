@@ -144,15 +144,15 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
   };
   await page.getByRole("radio", { name: /^Asterisks/ }).check({ force: true });
   await choose("Asterisk character", /^#/);
-  await choose("Asterisk length", "Always 5 characters");
+  await choose("Asterisk length", "Fixed (8 characters)");  // web K17, W9
   // The live examples follow the options (PRD X8).
   const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
-  await expect(compare.locator(".compare-row--on dd")).toHaveText(/^#####(, #####)*$/);
+  await expect(compare.locator(".compare-row--on dd")).toHaveText(/^########(, ########)*$/);
   await shot(page, "12-style-options");
 
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
-  await expect(page.getByText("#####").first()).toBeVisible();
+  await expect(page.getByText("########").first()).toBeVisible();
   await noRawValues(page);
   await page.getByRole("checkbox").click();
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
@@ -160,7 +160,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
 
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
-  expect(body).toBe("Name: Alex Morgan\nEmail: #####\nPhone: #####\n");
+  expect(body).toBe("Name: Alex Morgan\nEmail: ########\nPhone: ########\n");
 });
 
 test("5. save the choices as a policy, start another scan from it, delete it", async ({ page }) => {

@@ -13,6 +13,9 @@
  * A data type's label can have its own text (X4), in the Style by Data Type
  * table. Labels can be numbered per value (X6): the same value has the same
  * number everywhere in the scan, so a reader can still follow who is who.
+ * web W9: only the options of the styles in use are shown (the default and any per-type style);
+ * a live example beside them shows before and after, and how each style looks; a fixed-length
+ * mask is 8 characters (K17).
  */
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -130,6 +133,13 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
     onChange({ ...setup, overrides });
   };
 
+  // web W9: the options of the styles in use, the default first
+  const inUse = [setup.style, ...Object.values(setup.overrides)];
+  const withOptions = (["asterisks", "label", "partial"] as Style[])
+    .filter((style) => inUse.includes(style))
+    .sort((a, b) => Number(b === setup.style) - Number(a === setup.style));
+  const optionsTitle = withOptions.length === 1 ? `${STYLE_NAMES[withOptions[0]]} Options` : "Style Options";
+
   const startButton = (
     <Button variant="default" size="xl" disabled={starting || !canSave} onClick={onStart}>
       {starting ? "Saving…" : "Continue to Review"}<ArrowRight aria-hidden="true" />
@@ -154,6 +164,8 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
       <Steps current={1} scanId={scanId} flow="redaction" />
       {!canSave && <RoleBanner need="reviewer" what="Choosing the redaction style" />}
 
+      <div className="style-layout">
+      <div className="style-main">
       <section aria-labelledby="style-title" className="card section-pad">
         <div className="section-head">
           <h2 id="style-title" className="section-title">Default Style</h2>
@@ -178,11 +190,16 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
 
       <section aria-labelledby="opt-title" className="card section-pad">
         <div className="section-head">
-          <h2 id="opt-title" className="section-title">Style Options</h2>
-          <p className="muted section-lede">These apply to the whole redaction job, wherever a style is used.
-            The examples on this page update as you change them.</p>
+          <h2 id="opt-title" className="section-title">{optionsTitle}</h2>
+          <p className="muted section-lede">
+            {withOptions.length
+              ? "These apply wherever the style is used in this redaction job. The live example updates as you change them."
+              : `${STYLE_NAMES[setup.style]} has no options.`}
+          </p>
         </div>
+        {withOptions.length > 0 && (
         <div className="style-opts">
+          {withOptions.includes("asterisks") && (
           <fieldset>
             <legend>Asterisks</legend>
             <label>Character
@@ -195,9 +212,11 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
                       value={options.asterisk_fixed ? "fixed" : "same"}
                       onValueChange={(v: string) => setOption("asterisk_fixed", v === "fixed")}
                       options={[{ value: "same", label: "Same as the value" },
-                                { value: "fixed", label: "Always 5 characters" }]} /></label>
+                                { value: "fixed", label: "Fixed (8 characters)" }]} /></label>
             <p className="muted">A fixed length doesn't reveal how long the value was.</p>
           </fieldset>
+          )}
+          {withOptions.includes("label") && (
           <fieldset>
             <legend>Label</legend>
             <label>Brackets
@@ -219,6 +238,8 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
             <p className="muted">Numbered: the same value gets the same number everywhere in the
               scan, so a reader can still follow who is who.</p>
           </fieldset>
+          )}
+          {withOptions.includes("partial") && (
           <fieldset>
             <legend>Partial Mask</legend>
             <label>Characters kept
@@ -231,26 +252,42 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
                       options={[{ value: "end", label: "The end" }, { value: "start", label: "The start" }]} /></label>
             <p className="muted">Kept only when at least as many characters are masked.</p>
           </fieldset>
+          )}
         </div>
+        )}
       </section>
+      </div>
 
+      {/* web W9: before and after, live, and every style side by side */}
       {examples.length > 0 && (
-        <section aria-labelledby="compare-title" className="card section-pad">
-          <div className="section-head">
-            <h2 id="compare-title" className="section-title">How Each Style Looks</h2>
-            <p className="muted section-lede">Built from masked examples of {examples.map((t) => t.name.toLowerCase()).join(", ")}.
-              {setup.style === "partial" && " · marks a character that stays visible."}</p>
+        <aside aria-labelledby="live-title" className="card section-pad live-example">
+          <div className="live-head">
+            <h2 id="live-title" className="section-title">Live Example</h2>
+            <span className="style-badge">{STYLE_NAMES[setup.style]}</span>
           </div>
-          <dl className="compare">
-            {styles.map((s) => (
-              <div key={s} className={s === setup.style ? "compare-row compare-row--on" : "compare-row"}>
-                <dt>{STYLE_NAMES[s]}{s === setup.style && <span className="sr-only"> (selected)</span>}</dt>
-                <dd className="ex">{sentence(s)}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
+          <div className="live-pair">
+            <span className="muted live-label">Before</span>
+            <span className="ex">{examples.map((t) => t.masked_example).join(", ")}</span>
+            <span className="muted live-label">After</span>
+            <span className="ex" aria-live="polite">{sentence(setup.style)}</span>
+          </div>
+          <section aria-labelledby="compare-title" className="live-compare">
+            <h3 id="compare-title" className="cat-title">How Each Style Looks</h3>
+            <dl className="compare">
+              {styles.map((s) => (
+                <div key={s} className={s === setup.style ? "compare-row compare-row--on" : "compare-row"}>
+                  <dt>{STYLE_NAMES[s]}{s === setup.style && <span className="sr-only"> (selected)</span>}</dt>
+                  <dd className="ex">{sentence(s)}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            Built from masked examples of {examples.map((t) => t.name.toLowerCase()).join(", ")}: your
+            files are not shown here.{setup.style === "partial" && " · marks a character that stays visible."}</p>
+        </aside>
       )}
+      </div>
 
       <section aria-labelledby="ovr-title" className="card" style={{ padding: "20px 0 8px", display: "flex",
                                                                    flexDirection: "column", gap: 12 }}>

@@ -158,7 +158,7 @@ The user chooses how a redacted value looks. There is one default style for the 
 |----|----|----|----|----|
 | X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | Also generalize, pseudonymize and hash (gap T26a, T26b), the last two only with the server's pseudonym key; and tokenize, only with the vault (gap T26c) |
 | X2 | Per data type override, for example names as labels and card numbers as partial mask | Must | Built | Sent as per-type decisions with a style |
-| X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is always 5; it becomes 8 as drawn in the current design (web K17, W9) |
+| X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is 8, as drawn (web K17, W9; it was 5) |
 | X4 | Label text comes from the data type name and is editable: \[FIRST NAME\], \[LAST NAME\], \[AADHAAR\], \[MRN\] | Must | Built | |
 | X5 | Label options: bracket style (\[ \], \< \>, {{ }}), upper or title case | Should | Built | |
 | X6 | Numbered labels: the same value gets the same number everywhere in the scan (\[PERSON 1\], \[PERSON 2\]), so a reader can still follow who is who | Should | Built | Numbered per data type; off by default |
