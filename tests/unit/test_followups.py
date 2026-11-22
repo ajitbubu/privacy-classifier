@@ -21,6 +21,13 @@ def _entities(text: str) -> list[str]:
     (f"Reference {LUHN_ISBN}", True),           # no label: still a card candidate
     ("ISBN 4111 1111 1111 1111", True),         # a label, but not an ISBN-13
     ("Card 4111 1111 1111 1111", True),
+    # gap T52b (/review of PR #8, TODOS: "ISBN:" label): the skip is only for exactly 13
+    # digits starting 978 or 979, a length and range no card scheme issues (13-digit cards
+    # are Visa, starting 4). A labelled number of any card's shape stays a card candidate.
+    ("ISBN: 9792 0000 0000 0003", True),        # 16 digits from 979 (Troy cards are 9792...)
+    ("ISBN 9780 0000 0000 0007", True),         # 16 digits from 978
+    ("ISBN-13: 9790000000000000007", True),     # 19 digits
+    ("ISBN: 4000000000006", True),              # a 13-digit Visa shape
 ])
 def test_a_labelled_isbn_is_not_a_card(text, card):
     assert ("PAYMENT_CARD" in _entities(text)) is card

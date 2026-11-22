@@ -42,14 +42,39 @@ def test_the_image_runs_as_a_fixed_non_root_user_and_holds_no_model_or_secret():
         "web/package.json web/package-lock.json ./",
         "web/tsconfig.json web/vite.config.ts web/index.html ./",
         "web/public ./public", "web/src ./src", "scripts/check-bundle.mjs /src/scripts/",
-        "pyproject.toml uv.lock ./", "src ./src"]
+        "pyproject.toml uv.lock ./", "src ./src",
+        # gap T53: JTOpen's licence and notice (two text files), kept only with EXTRAS ibmi
+        "deploy/third_party/jtopen /tmp/jtopen"]
     ignore = [line for line in (ROOT / ".dockerignore").read_text().splitlines()
               if line and not line.startswith("#")]
     assert ignore[0] == "*"  # everything is left out unless listed
     assert [line for line in ignore if line.startswith("!")] == [
         "!pyproject.toml", "!uv.lock", "!src", "!web/package.json", "!web/package-lock.json",
         "!web/tsconfig.json", "!web/vite.config.ts", "!web/index.html", "!web/public",
-        "!web/src", "!scripts/check-bundle.mjs"]
+        "!web/src", "!scripts/check-bundle.mjs", "!deploy/third_party"]
+    assert sorted(p.name for p in (ROOT / "deploy/third_party").rglob("*") if p.is_file()) == [
+        "LICENSE", "NOTICE"]
+
+
+# gap T53: Java and JTOpen only with EXTRAS ibmi; the jar pinned and checked during the build.
+def test_jtopen_is_pinned_checked_and_only_in_an_ibmi_image():
+    runtime = re.split(r"^FROM ", (ROOT / "Dockerfile").read_text(), flags=re.M)[-1]
+    sha = re.search(r"^ARG JTOPEN_SHA256=([0-9a-f]{64})$", runtime, re.M)
+    version = re.search(r"^ARG JTOPEN_VERSION=(\d+\.\d+\.\d+)$", runtime, re.M)
+    assert sha and version
+    branch = runtime.split('*" ibmi "*)', 1)[1].split(";;", 1)[0]
+    assert "default-jre-headless" in branch and "jt400-${JTOPEN_VERSION}.jar" in branch
+    assert 'echo "${JTOPEN_SHA256}  /opt/jtopen/jt400.jar" | sha256sum -c -' in branch
+    assert "java" not in runtime.split('case " ${EXTRAS} " in', 1)[0].split("RUN apt-get", 1)[1]
+    notice = (ROOT / "deploy/third_party/jtopen/NOTICE").read_text()
+    assert sha.group(1) in notice and f"Version:  {version.group(1)}" in notice
+    licence = (ROOT / "deploy/third_party/jtopen/LICENSE").read_text()
+    assert licence.startswith("IBM Public License Version 1.0")
+    assert "jury trial in any resulting litigation." in licence
+    from pii_app.connectors.db2i import DEFAULT_JAR
+    from pii_app.jobs.jobs import Db2iSource
+
+    assert DEFAULT_JAR == "/opt/jtopen/jt400.jar" == Db2iSource.model_fields["driver_jar"].default
 
 
 def test_the_image_holds_the_built_ui_and_no_node():

@@ -44,6 +44,15 @@ class Clock:
         return self.now
 
 
+def tokenize(vault, entity, value, origin="test"):
+    """One token made and saved, as a copy saves its own (gap T26c): the batch is the vault's
+    only writer since /review of PR #10."""
+    batch = vault.batch()
+    token = batch.token(entity, value)
+    batch.commit(origin)
+    return token
+
+
 @pytest.fixture
 def vault(tmp_path):
     clock = Clock()
@@ -55,17 +64,19 @@ def vault(tmp_path):
 
 # gap T26c
 def test_one_random_token_per_value_and_nothing_readable_in_the_database(vault, tmp_path):
-    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    token = tokenize(vault, "EMAIL", EMAIL, "scan:1")
     assert token.startswith(TOKEN_PREFIX) and len(token) == len(TOKEN_PREFIX) + 26
-    assert vault.tokenize("EMAIL", "Asha.Rao@Example.ORG", "scan:2") == token  # normalized
-    assert vault.tokenize("EMAIL", "sam.lee@example.net", "scan:1") != token
-    assert vault.tokenize("PERSON", EMAIL, "scan:1") != token  # the data type is part of it
-    raw = (tmp_path / "vault.db").read_bytes()
-    assert b"asha" not in raw.lower() and b"rao" not in raw.lower()
+    assert tokenize(vault, "EMAIL", "Asha.Rao@Example.ORG", "scan:2") == token  # normalized
+    assert tokenize(vault, "EMAIL", "sam.lee@example.net", "scan:1") != token
+    assert tokenize(vault, "PERSON", EMAIL, "scan:1") != token  # the data type is part of it
+    # The database and its write-ahead log (/review of PR #10: WAL). The whole local part, not
+    # "rao" alone: random base32 tokens hold "RAO" about once in 300 runs.
+    raw = b"".join(path.read_bytes() for path in tmp_path.glob("vault.db*"))
+    assert b"asha.rao" not in raw.lower() and b"example.org" not in raw.lower()
     # Another vault key is refused for every use: it would mint a second token for the same
     # value and read none of the rows (/review of PR #8; it used to do both).
     other = Vault(f"sqlite:///{tmp_path / 'vault.db'}", bytes(range(1, 33)), 30)
-    for use in (lambda: other.tokenize("EMAIL", EMAIL, "scan:3"),
+    for use in (lambda: tokenize(other, "EMAIL", EMAIL, "scan:3"),
                 lambda: other.detokenize(token, "alex", "support case 12"),
                 lambda: other.erase("EMAIL", EMAIL, "alex", "request 7")):
         with pytest.raises(VaultError, match="vault_key_mismatch"):
@@ -77,7 +88,7 @@ def test_one_random_token_per_value_and_nothing_readable_in_the_database(vault, 
 
 # gap T26c
 def test_detokenize_is_audited_before_it_answers_whatever_the_result(vault):
-    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    token = tokenize(vault, "EMAIL", EMAIL, "scan:1")
     assert vault.detokenize(token, "alex", "support case 12") == EMAIL
     for bad, code in (("tok_NOPE", "token_not_found"), ("not-a-token", "token_not_found")):
         with pytest.raises(VaultError, match=code):
@@ -96,7 +107,7 @@ def test_detokenize_is_audited_before_it_answers_whatever_the_result(vault):
 
 # gap T26c
 def test_detokenize_is_rate_limited_per_caller(vault):
-    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    token = tokenize(vault, "EMAIL", EMAIL, "scan:1")
     for _ in range(vault_mod.RATE_LIMIT):
         vault.detokenize(token, "alex", "batch")
     with pytest.raises(VaultError, match="rate_limited"):
@@ -108,9 +119,9 @@ def test_detokenize_is_rate_limited_per_caller(vault):
 
 # gap T26c
 def test_rows_expire_after_their_last_use_and_erasure_removes_a_value(vault):
-    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    token = tokenize(vault, "EMAIL", EMAIL, "scan:1")
     vault.clock.now += 20 * 86_400
-    assert vault.tokenize("EMAIL", EMAIL, "scan:2") == token  # used again: renewed
+    assert tokenize(vault, "EMAIL", EMAIL, "scan:2") == token  # used again: renewed
     vault.clock.now += 20 * 86_400
     assert vault.sweep() == 0 and vault.detokenize(token, "alex", "still there") == EMAIL
     vault.clock.now += 11 * 86_400
@@ -118,17 +129,183 @@ def test_rows_expire_after_their_last_use_and_erasure_removes_a_value(vault):
         vault.detokenize(token, "alex", "gone")
     assert vault.sweep() == 1
 
-    kept = vault.tokenize("EMAIL", EMAIL, "scan:3")
+    kept = tokenize(vault, "EMAIL", EMAIL, "scan:3")
     assert vault.erase("EMAIL", "ASHA.RAO@example.org", "dpo", "erasure request 7") == 1
     with pytest.raises(VaultError, match="token_not_found"):
         vault.detokenize(kept, "alex", "after erasure")
     assert vault.erase("EMAIL", EMAIL, "dpo", "again") == 0
 
 
+def _rows(vault) -> int:
+    with vault.engine.connect() as conn:
+        return conn.execute(sa.select(sa.func.count()).select_from(vault_mod.tokens)).scalar()
+
+
+# gap T26c (/review of PR #8, TODOS: folder tokenize): a batch writes nothing until commit,
+# keeps one token per value, and refuses to commit when the vault changed underneath it.
+def test_a_token_batch_writes_only_on_commit(vault):
+    known = tokenize(vault, "EMAIL", EMAIL, "scan:1")
+    vault.clock.now += 20 * 86_400
+    batch = vault.batch()
+    assert batch.token("EMAIL", "ASHA.RAO@example.org") == known  # the vault's token
+    new = batch.token("EMAIL", "sam.lee@example.net")
+    assert new.startswith(TOKEN_PREFIX) and batch.token("EMAIL", "sam.lee@example.net") == new
+    assert _rows(vault) == 1  # nothing written yet
+    batch.commit("cli:redact")
+    assert _rows(vault) == 2
+    assert vault.detokenize(new, "alex", "check") == "sam.lee@example.net"
+    vault.clock.now += 20 * 86_400  # the known row was renewed by the commit
+    assert vault.sweep() == 0 and vault.detokenize(known, "alex", "renewed") == EMAIL
+
+    # A batch never committed leaves nothing.
+    vault.batch().token("EMAIL", "ravi@example.com")
+    assert _rows(vault) == 2
+
+    # The vault changed after the tokens were chosen: nothing is written.
+    erased = vault.batch()
+    erased.token("EMAIL", EMAIL)
+    erased.token("EMAIL", "lee@example.com")
+    vault.erase("EMAIL", EMAIL, "dpo", "erasure request 8")
+    with pytest.raises(VaultError, match="vault_value_erased"):
+        erased.commit("cli:redact")  # an erasure is never undone by a late copy
+    assert _rows(vault) == 1
+    raced = vault.batch()
+    raced.token("EMAIL", "kim@example.com")
+    tokenize(vault, "EMAIL", "kim@example.com", "scan:2")  # another process, another token
+    with pytest.raises(VaultError, match="vault_token_conflict"):
+        raced.commit("cli:redact")
+    assert _rows(vault) == 2
+
+
+# gap T26c (/review of PR #10): a copy that began before an erasure cannot put the erased value
+# back, whether another process had stored it meanwhile or it was never stored at all.
+def test_a_batch_never_restores_a_value_erased_while_it_was_open(vault):
+    late = vault.batch()
+    late.token("EMAIL", EMAIL)  # new to the vault: sealed, not yet stored
+    tokenize(vault, "EMAIL", EMAIL, "scan:other")  # another process stores it...
+    assert vault.erase("EMAIL", EMAIL, "dpo", "erasure request 9") == 1  # ...and it is erased
+    with pytest.raises(VaultError, match="vault_value_erased"):
+        late.commit("scan:1")
+    assert _rows(vault) == 0
+
+    never = vault.batch()
+    never.token("EMAIL", "lee@example.com")
+    assert vault.erase("EMAIL", "lee@example.com", "dpo", "erasure request 10") == 0
+    with pytest.raises(VaultError, match="vault_value_erased"):
+        never.commit("scan:1")  # the erasure was audited after the batch began
+    assert _rows(vault) == 0
+
+    other_type = vault.batch()
+    other_type.token("PERSON", "Asha Rao")
+    vault.erase("EMAIL", "kim@example.com", "dpo", "erasure request 11")
+    other_type.commit("scan:1")  # an erasure of another data type does not stop it
+    after = vault.batch()
+    after.token("EMAIL", "lee@example.com")  # begun after the erasure: an ordinary new value
+    after.commit("scan:2")
+    assert _rows(vault) == 2
+
+
+# gap T26c (/review of PR #10): an erasure or a sweep from another process waits for a batch's
+# commit in progress and never runs inside it, so it cannot slip between the commit's read
+# and its writes (on SQLite the vault's transactions take the write lock at BEGIN; on
+# PostgreSQL the key row's exclusive lock does the same). Here the other process gives up.
+def test_an_erase_or_a_sweep_never_runs_inside_a_commit(vault, tmp_path):
+    other = Vault(f"sqlite:///{tmp_path / 'vault.db'}", VKEY, 30, busy_timeout_ms=50)
+    batch = vault.batch()
+    batch.token("EMAIL", EMAIL)
+    refused = []
+
+    def interleave(conn, clause, *args):
+        if isinstance(clause, sa.sql.dml.Insert) and not refused:
+            for attempt in (lambda: other.erase("EMAIL", EMAIL, "dpo", "erasure request 12"),
+                            other.sweep):
+                with pytest.raises(VaultError, match="vault_unavailable"):
+                    attempt()
+                refused.append(attempt)
+
+    stop = _on(vault, "before_execute", interleave)
+    try:
+        batch.commit("scan:1")
+    finally:
+        stop()
+    assert len(refused) == 2 and _rows(vault) == 1
+    assert other.erase("EMAIL", EMAIL, "dpo", "erasure request 12") == 1  # after: it runs
+    other.close()
+
+
+def _on(vault, event, listener):
+    sa.event.listen(vault.engine, event, listener)
+    return lambda: sa.event.remove(vault.engine, event, listener)
+
+
+# gap T26c (/review of PR #10): a renewal whose row went between the read and the write (an
+# erasure or a sweep in another transaction) is a conflict, never a silent success; so is an
+# insert that another writer beat.
+def test_commit_refuses_a_row_gone_or_taken_meanwhile(vault):
+    known = tokenize(vault, "EMAIL", EMAIL)
+    batch = vault.batch()
+    assert batch.token("EMAIL", EMAIL) == known
+
+    def erase_first(conn, clause, *args):
+        if isinstance(clause, sa.sql.dml.Update):
+            conn.execute(vault_mod.tokens.delete())
+
+    stop = _on(vault, "before_execute", erase_first)
+    try:
+        with pytest.raises(VaultError, match="vault_token_conflict"):
+            batch.commit("scan:1")
+    finally:
+        stop()
+    assert _rows(vault) == 1  # rolled back with the rest
+
+    racing = vault.batch()
+    racing.token("EMAIL", "kim@example.com")
+
+    def taken(conn, clause, *args):
+        if isinstance(clause, sa.sql.dml.Insert):
+            raise sa.exc.IntegrityError("INSERT", {}, Exception("unique"))
+
+    stop = _on(vault, "before_execute", taken)
+    try:
+        with pytest.raises(VaultError, match="vault_token_conflict"):
+            racing.commit("scan:1")
+    finally:
+        stop()
+    assert _rows(vault) == 1
+
+
+# gap T26c (/review of PR #10): one read for the whole batch, and rows written in the order of
+# their lookup, whatever order the file named them in, so two batches cannot deadlock.
+def test_commit_reads_once_and_writes_in_lookup_order(vault):
+    values = [f"user{n}@example.org" for n in range(6)]
+    for value in values[::2]:
+        tokenize(vault, "EMAIL", value)
+    batch = vault.batch()
+    held = {}
+    for value in reversed(values):
+        held[batch.token("EMAIL", value)] = vault._lookup("EMAIL", value)
+    seen = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        seen.append((statement.split()[0], [p for p in parameters if p in held or
+                                              p in held.values()]))
+
+    stop = _on(vault, "before_cursor_execute", record)
+    try:
+        batch.commit("scan:1")
+    finally:
+        stop()
+    reads = [s for s, _ in seen if s == "SELECT" and _]
+    written = [held.get(params[0], params[0]) for s, params in seen
+               if s in ("INSERT", "UPDATE") and params]
+    assert len(reads) == 1 and written == sorted(held.values())
+    assert _rows(vault) == 6
+
+
 # gap T26c: nothing about a value or a token is logged, and the objects never print keys.
 def test_nothing_is_logged_or_printed(vault, caplog):
     caplog.set_level(logging.DEBUG)
-    token = vault.tokenize("EMAIL", EMAIL, "scan:1")
+    token = tokenize(vault, "EMAIL", EMAIL, "scan:1")
     vault.detokenize(token, "alex", "case")
     assert EMAIL not in caplog.text and token not in caplog.text
     assert repr(vault) == "Vault(<hidden>)" and repr(VaultKey(VKEY)) == "VaultKey(<hidden>)"
@@ -239,6 +416,95 @@ def test_a_redaction_run_tokenizes_through_the_vault(env, tmp_path, monkeypatch)
     assert (file["status"], file["reason_code"]) == ("not_redacted", "vault_unavailable")
 
 
+def _stored(storage) -> set[str]:
+    return {p.name for p in storage.root.rglob("*") if p.is_file()}
+
+
+# gap T26c (TODOS: upload tokenize): an upload's tokens are written to the vault only once its
+# copy is verified, on the in-memory and the streaming writer alike. A refused copy leaves no
+# row; a copy whose tokens the vault no longer agrees with is deleted.
+@pytest.mark.parametrize("streaming", [False, True])
+def test_an_upload_writes_vault_rows_only_for_a_verified_copy(env, tmp_path, monkeypatch,  # noqa: F811
+                                                              streaming):
+    from pii_app.transform import redaction_service
+
+    if streaming:
+        monkeypatch.setattr(redaction_service, "MAX_REDACT_BYTES", 10)
+    store, storage = env
+    vault = Vault(f"sqlite:///{tmp_path / 'vault.db'}", VKEY, 30)
+    service = RedactionService(store, storage, Pipeline(), vault=vault)
+    real = RedactionService._verify_stored
+
+    def run(verify):
+        scan_id = scanned(store, storage, [f"Write to {EMAIL}.\n".encode()])
+        approve(service, store, scan_id, style="tokenize")
+        before = _stored(storage)
+        monkeypatch.setattr(RedactionService, "_verify_stored", verify)
+        service.run_once()
+        [file] = service.outputs(scan_id)["files"]
+        return (file["status"], file["reason_code"]), _stored(storage) - before
+
+    # The re-scan refuses the copy: nothing reaches the vault.
+    outcome, kept = run(lambda *a, **k: ("not_redacted", "residual_detection"))
+    assert outcome == ("not_redacted", "residual_detection") and not kept
+    assert _rows(vault) == 0
+
+    # The vault already holds the value; it is erased between the token being chosen and the
+    # copy being verified: the erasure stands and the copy holding its token is deleted.
+    tokenize(vault, "EMAIL", EMAIL, "scan:earlier")
+
+    def erased_meanwhile(self, *args, **kwargs):
+        vault.erase("EMAIL", EMAIL, "dpo", "erasure request 9")
+        return real(self, *args, **kwargs)
+
+    outcome, kept = run(erased_meanwhile)
+    assert outcome == ("not_redacted", "vault_value_erased") and not kept
+    assert _rows(vault) == 0
+
+    # Verified: the copy is kept and its token is in the vault.
+    outcome, kept = run(real)
+    assert outcome == ("verified", None) and len(kept) == 1
+    assert _rows(vault) == 1
+    vault.close()
+
+
+# gap T26c (/review of PR #10): when another run saved a value first, the file is redone once
+# with the vault's token and kept; a second refusal is reported. A vault failure other than a
+# conflict reads as vault_unavailable, as when the tokens were chosen.
+def test_an_upload_is_redone_once_after_a_token_conflict(env, tmp_path, monkeypatch):  # noqa: F811
+    store, storage = env
+    vault = Vault(f"sqlite:///{tmp_path / 'vault.db'}", VKEY, 30)
+    service = RedactionService(store, storage, Pipeline(), vault=vault)
+    real = vault_mod.TokenBatch.commit
+    failures: list[str] = []
+
+    def commit(self, origin):
+        if failures:
+            raise VaultError(failures.pop(0))
+        return real(self, origin)
+
+    monkeypatch.setattr(vault_mod.TokenBatch, "commit", commit)
+
+    def run(*codes):
+        failures[:] = list(codes)
+        scan_id = scanned(store, storage, [f"Write to {EMAIL}.\n".encode()])
+        approve(service, store, scan_id, style="tokenize")
+        before = _stored(storage)
+        service.run_once()
+        [file] = service.outputs(scan_id)["files"]
+        return (file["status"], file["reason_code"]), _stored(storage) - before
+
+    outcome, kept = run("vault_token_conflict")
+    assert outcome == ("verified", None) and len(kept) == 1 and _rows(vault) == 1
+    outcome, kept = run("vault_token_conflict", "vault_token_conflict")
+    assert outcome == ("not_redacted", "vault_token_conflict") and not kept
+    outcome, kept = run("vault_key_mismatch")
+    assert outcome == ("not_redacted", "vault_unavailable") and not kept
+    outcome, kept = run("vault_value_erased", "vault_value_erased")  # never redone
+    assert outcome == ("not_redacted", "vault_value_erased") and not kept and len(failures) == 1
+    vault.close()
+
+
 NAMED = {"X-API-Key": API_KEY, "X-PII-CSRF": "1"}
 DPO_KEY = "d" * 40
 
@@ -286,7 +552,7 @@ def test_the_api_offers_tokenize_and_detokenize_only_with_the_permission(monkeyp
         preview = client.get(f"/v1/upload-scans/{scan_id}/preview", headers=NAMED).json()
         assert preview["rows"][0]["after"] == "[EMAIL ADDRESS tok_…]"  # no token made yet
         vault = api.app.state.uploads.redactions.vault
-        token = vault.tokenize("EMAIL", EMAIL, "test")
+        token = tokenize(vault, "EMAIL", EMAIL, "test")
 
         body = {"token": token, "reason": "support case 12"}
         admin = client.post("/v1/detokenize", json=body, headers=NAMED)
@@ -346,7 +612,7 @@ def test_the_commands_detokenize_sweep_and_erase(tmp_path, monkeypatch, capsys):
                         "PII_VAULT_URL": url, "PII_VAULT_RETENTION_DAYS": "30"}.items():
         monkeypatch.setenv(name, value)
     vault = Vault(url, VKEY, 30)
-    token = vault.tokenize("EMAIL", EMAIL, "test")
+    token = tokenize(vault, "EMAIL", EMAIL, "test")
 
     def run(*argv, stdin=""):
         monkeypatch.setattr(sys, "argv", ["privacy-scan", *argv])
@@ -373,7 +639,7 @@ NEW_KEY = bytes(range(32, 64))
 
 # gap T52d: rotation keeps every token and value, under the new key only.
 def test_rotation_reencrypts_every_row_and_keeps_the_tokens(vault, tmp_path):
-    tokens_before = {vault.tokenize("EMAIL", f"user{n}@example.org", "test") for n in range(3)}
+    tokens_before = {tokenize(vault, "EMAIL", f"user{n}@example.org", "test") for n in range(3)}
     with vault.engine.connect() as conn:
         before = {row.token: (row.ciphertext, row.lookup)
                   for row in conn.execute(sa.select(vault_mod.tokens))}
@@ -389,7 +655,7 @@ def test_rotation_reencrypts_every_row_and_keeps_the_tokens(vault, tmp_path):
         assert all(after[t][0] != before[t][0] and after[t][1] != before[t][1]
                    and after[t][2] == key_id for t in after)
         for n in range(3):  # the same value finds its old token through the new index
-            token = rotated.tokenize("EMAIL", f"user{n}@example.org", "test")
+            token = tokenize(rotated, "EMAIL", f"user{n}@example.org", "test")
             assert token in tokens_before
             assert rotated.detokenize(token, "alex", "check") == f"user{n}@example.org"
         # The old key reads nothing any more: refused before any row is read.
@@ -405,7 +671,7 @@ def test_rotation_reencrypts_every_row_and_keeps_the_tokens(vault, tmp_path):
 
 # gap T52d: refused, changing nothing.
 def test_rotation_refusals(vault, tmp_path):
-    token = vault.tokenize("EMAIL", EMAIL, "test")
+    token = tokenize(vault, "EMAIL", EMAIL, "test")
     with pytest.raises(VaultError, match="vault_key_unchanged"):
         vault.rotate(VKEY, "cli:alex", "again")
     with pytest.raises(VaultError, match="reason_required"):
@@ -431,7 +697,7 @@ def test_the_rotate_command(tmp_path, monkeypatch, capsys):
                         "PII_VAULT_URL": url, "PII_VAULT_RETENTION_DAYS": "30"}.items():
         monkeypatch.setenv(name, value)
     vault = Vault(url, VKEY, 30)
-    token = vault.tokenize("EMAIL", EMAIL, "test")
+    token = tokenize(vault, "EMAIL", EMAIL, "test")
     vault.close()
 
     def run():
@@ -474,13 +740,13 @@ def test_a_vault_url_without_its_key_or_retention_is_refused(tmp_path):
 def test_a_process_on_the_old_key_is_refused_after_a_rotation(vault, tmp_path, monkeypatch):
     monkeypatch.setattr(vault_mod, "ROTATE_PAGE", 2)
     url = f"sqlite:///{tmp_path / 'vault.db'}"
-    tokens_before = [vault.tokenize("EMAIL", f"user{n}@example.org", "test") for n in range(5)]
+    tokens_before = [tokenize(vault, "EMAIL", f"user{n}@example.org", "test") for n in range(5)]
     stale = Vault(url, VKEY, 30)  # e.g. the worker, still running
     rotator = Vault(url, VKEY, 30)
     assert rotator.rotate(NEW_KEY, "cli:alex", "yearly")[0] == 5
     rotator.close()
     with pytest.raises(VaultError, match="vault_key_mismatch"):
-        stale.tokenize("EMAIL", "new.person@example.org", "scan:9")
+        tokenize(stale, "EMAIL", "new.person@example.org", "scan:9")
     with pytest.raises(VaultError, match="vault_key_mismatch"):
         stale.erase("EMAIL", "user1@example.org", "alex", "request 7")
     stale.close()
@@ -496,13 +762,13 @@ def test_a_process_on_the_old_key_is_refused_after_a_rotation(vault, tmp_path, m
 
     old = tmp_path / "old.db"  # rows written before vault_meta existed
     first = Vault(f"sqlite:///{old}", VKEY, 30)
-    token = first.tokenize("EMAIL", EMAIL, "test")
+    token = tokenize(first, "EMAIL", EMAIL, "test")
     with first.engine.begin() as conn:
         conn.execute(vault_mod.meta.delete())
     first.close()
     wrong = Vault(f"sqlite:///{old}", NEW_KEY, 30)
     with pytest.raises(VaultError, match="vault_key_mismatch"):
-        wrong.tokenize("EMAIL", EMAIL, "test")
+        tokenize(wrong, "EMAIL", EMAIL, "test")
     wrong.close()
     again = Vault(f"sqlite:///{old}", VKEY, 30)
     assert again.detokenize(token, "alex", "check") == EMAIL

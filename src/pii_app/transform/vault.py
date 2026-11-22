@@ -27,7 +27,7 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import sqlalchemy as sa
 from cryptography.exceptions import InvalidTag
@@ -45,6 +45,7 @@ DAY_MS = 86_400_000
 RATE_LIMIT = 30  # detokenize calls per caller
 RATE_WINDOW_S = 3600.0
 TOKEN_PREFIX = "tok_"
+_IN_CHUNK = 500  # lookups per IN (...) query, under every database's parameter limit
 
 metadata = sa.MetaData()
 tokens = sa.Table(
@@ -101,9 +102,28 @@ def _identity(entity: str, value: str) -> str:
         return " ".join(value.split())
 
 
+def _serialized_sqlite(engine: sa.Engine, busy_timeout_ms: int) -> None:
+    """/review of PR #10: on SQLite every vault transaction is a real one that takes the
+    write lock at BEGIN (as the store does), so a commit's reads, an erase, a sweep and a
+    rotation never interleave: pysqlite's default would run the reads outside the
+    transaction. PostgreSQL gets the same order from the key row's lock (_active_key)."""
+
+    @sa.event.listens_for(engine, "connect")
+    def _on_connect(dbapi_connection: Any, _record: Any) -> None:
+        dbapi_connection.isolation_level = None  # SQLAlchemy emits BEGIN below
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.execute(f"PRAGMA busy_timeout={int(busy_timeout_ms)}")
+        cursor.close()
+
+    @sa.event.listens_for(engine, "begin")
+    def _on_begin(connection: Any) -> None:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
 class Vault:
     def __init__(self, url: str, key: bytes, retention_days: int,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, busy_timeout_ms: int = 30_000):
         if retention_days < 1:
             raise VaultError("vault_retention_required")
         self._key = bytes(key)  # gap T52d: to tell a rotation's new key from this one
@@ -115,6 +135,8 @@ class Vault:
         self._calls: dict[str, deque[float]] = {}
         try:
             self.engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+            if self.engine.dialect.name == "sqlite":
+                _serialized_sqlite(self.engine, busy_timeout_ms)
             metadata.create_all(self.engine)
             self._record_key()
         except (ImportError, sa.exc.NoSuchModuleError):
@@ -133,8 +155,9 @@ class Vault:
 
     def _active_key(self, conn: sa.Connection, lock: bool = False) -> str:
         """The key id the vault's rows are under, read with a row lock: shared for a use,
-        exclusive for a rotation, so neither commits across the other (PostgreSQL; SQLite
-        has one writer at a time)."""
+        exclusive for a rotation, an erasure or a sweep, so none of those commits across a
+        batch's commit or another use (PostgreSQL; on SQLite every transaction takes the
+        write lock at BEGIN: _serialized_sqlite)."""
         query = sa.select(meta.c.value).where(meta.c.name == "key_id")
         found = conn.execute(query.with_for_update(read=not lock)).scalar_one_or_none()
         if found is None:
@@ -153,42 +176,25 @@ class Vault:
         except sa.exc.IntegrityError:
             pass
 
-    def _check_key(self, conn: sa.Connection) -> None:
-        if self._active_key(conn) != self.key_id:
+    def _check_key(self, conn: sa.Connection, exclusive: bool = False) -> None:
+        if self._active_key(conn, lock=exclusive) != self.key_id:
             raise VaultError("vault_key_mismatch")
 
     def _lookup(self, entity: str, value: str) -> str:
         message = f"{entity}\x00{_identity(entity, value)}".encode("utf-8")
         return hmac.new(self._index, message, hashlib.sha256).hexdigest()
 
-    def tokenize(self, entity: str, value: str, origin: str) -> str:
-        """The token for this value, made on first use. Each use renews the row's expiry."""
-        lookup, now = self._lookup(entity, value), self._now_ms()
-        expires = now + self.retention_ms
-        try:
-            with self.engine.begin() as conn:
-                self._check_key(conn)
-                found = conn.execute(sa.select(tokens.c.token).where(tokens.c.lookup == lookup)
-                                     ).scalar_one_or_none()
-                if found is not None:
-                    conn.execute(tokens.update().where(tokens.c.token == found)
-                                 .values(expires_ms=expires))
-                    return found
-                token = TOKEN_PREFIX + base64.b32encode(secrets.token_bytes(16)).decode().rstrip("=")
-                nonce = secrets.token_bytes(12)
-                ciphertext = self._encrypt.encrypt(nonce, value.encode("utf-8"),
+    def _seal(self, entity: str, value: str) -> tuple[str, bytes, bytes]:
+        """A new random token, and the value encrypted under it: (token, nonce, ciphertext)."""
+        token = TOKEN_PREFIX + base64.b32encode(secrets.token_bytes(16)).decode().rstrip("=")
+        nonce = secrets.token_bytes(12)
+        return token, nonce, self._encrypt.encrypt(nonce, value.encode("utf-8"),
                                                    f"{token}|{entity}".encode())
-                conn.execute(tokens.insert().values(
-                    token=token, entity=entity, lookup=lookup, nonce=nonce,
-                    ciphertext=ciphertext, key_id=self.key_id, origin=origin[:200],
-                    created_ms=now, expires_ms=expires))
-                return token
-        except sa.exc.IntegrityError:  # another writer made it first
-            with self.engine.connect() as conn:
-                return conn.execute(sa.select(tokens.c.token)
-                                    .where(tokens.c.lookup == lookup)).scalar_one()
-        except sa.exc.SQLAlchemyError:
-            raise VaultError("vault_unavailable") from None
+
+    def batch(self) -> "TokenBatch":
+        """The only way to make tokens: a copy's tokens, written only when the copy is
+        accepted (TokenBatch; /review of PR #10 removed the write-at-once tokenize)."""
+        return TokenBatch(self)
 
     def _record(self, conn: sa.Connection, actor: str, action: str, token: str | None, entity: str | None,
                 reason: str, result: str) -> None:
@@ -253,7 +259,10 @@ class Vault:
         lookup = self._lookup(entity, value)
         try:
             with self.engine.begin() as conn:
-                self._check_key(conn)  # with another key the lookup would find nothing
+                # with another key the lookup would find nothing; exclusive (/review of PR #10):
+                # an erasure waits for a batch's commit in progress, and one that starts after
+                # it sees this erasure in the audit (vault_value_erased)
+                self._check_key(conn, exclusive=True)
                 deleted = conn.execute(tokens.delete().where(tokens.c.lookup == lookup)).rowcount
                 self._record(conn, actor, "erase", None, entity, reason,
                              "erased" if deleted else "not_found")
@@ -317,8 +326,111 @@ class Vault:
         """Delete rows past their expiry; returns how many."""
         try:
             with self.engine.begin() as conn:
+                self._active_key(conn, lock=True)  # never across a batch's commit (deadlock)
                 return conn.execute(tokens.delete()
                                     .where(tokens.c.expires_ms <= self._now_ms())).rowcount
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+
+
+class _Reserved(NamedTuple):
+    token: str
+    entity: str
+    nonce: bytes | None  # None: the token was in the vault when reserved
+    ciphertext: bytes | None
+
+
+class TokenBatch:
+    """The tokens of one copy, kept in memory until the copy is accepted, then written in one
+    transaction (/review of PR #8, TODOS: folder tokenize). A copy refused after its tokens
+    were chosen leaves nothing in the vault. Deleting rows on refusal instead is not safe: by
+    then another process may have been given the same token (one token per value).
+
+    token() reads only: the value's token when the vault has one, else a new one, sealed now
+    and stored by commit(). The same value gets the same token within the batch. commit()
+    renews the rows already there and adds the new ones; if the vault changed in between (the
+    row was erased or swept, or another process added the value under another token) nothing
+    is written and it raises vault_token_conflict, so the copy holding these tokens must go.
+
+    /review of PR #10: commit() refuses to add a value when an erase of its data type was
+    audited after the batch's first token() (vault_value_erased), so a copy that started
+    before an erasure cannot put the erased value back. It is never retried on its own:
+    someone approves the copy again, knowing. The audit holds the data type, not the value,
+    so an erase of another value of that type refuses too. It locks rows in
+    sorted order, so two batches sharing values cannot deadlock, and a renewal that finds its
+    row gone (erased or swept since the read) is a conflict, never a silent success."""
+
+    def __init__(self, vault: Vault):
+        self._vault = vault
+        self._held: dict[str, _Reserved] = {}  # by lookup
+        self._audit_mark: int | None = None  # the newest audit row when the batch began
+
+    def __len__(self) -> int:
+        return len(self._held)
+
+    def token(self, entity: str, value: str) -> str:
+        vault, lookup = self._vault, self._vault._lookup(entity, value)
+        if lookup in self._held:
+            return self._held[lookup].token
+        try:
+            with vault.engine.connect() as conn:
+                vault._check_key(conn)
+                if self._audit_mark is None:
+                    self._audit_mark = conn.execute(sa.select(sa.func.max(audit.c.id))
+                                                    ).scalar_one_or_none() or 0
+                found = conn.execute(sa.select(tokens.c.token).where(tokens.c.lookup == lookup)
+                                     ).scalar_one_or_none()
+        except sa.exc.SQLAlchemyError:
+            raise VaultError("vault_unavailable") from None
+        if found is not None:
+            self._held[lookup] = _Reserved(found, entity, None, None)
+        else:
+            token, nonce, ciphertext = vault._seal(entity, value)
+            self._held[lookup] = _Reserved(token, entity, nonce, ciphertext)
+        return self._held[lookup].token
+
+    def commit(self, origin: str) -> None:
+        """Write the batch in one transaction, or nothing (vault_value_erased,
+        vault_token_conflict, vault_unavailable, vault_key_mismatch). An empty batch does not touch the vault."""
+        if not self._held:
+            return
+        vault, now = self._vault, self._vault._now_ms()
+        expires = now + vault.retention_ms
+        lookups = sorted(self._held)
+        try:
+            with vault.engine.begin() as conn:
+                vault._check_key(conn)
+                found: dict[str, str] = {}
+                for start in range(0, len(lookups), _IN_CHUNK):  # one read, not one per value
+                    found.update((row.lookup, row.token) for row in conn.execute(
+                        sa.select(tokens.c.lookup, tokens.c.token)
+                        .where(tokens.c.lookup.in_(lookups[start:start + _IN_CHUNK]))))
+                absent = [lookup for lookup in lookups if lookup not in found]
+                if absent and conn.execute(
+                        sa.select(audit.c.id).where(audit.c.id > (self._audit_mark or 0))
+                        .where(audit.c.action == "erase")
+                        .where(audit.c.entity.in_({self._held[lookup].entity
+                                                   for lookup in absent}))
+                        .limit(1)).first() is not None:
+                    raise VaultError("vault_value_erased")  # an erasure since the batch began
+                if any(found.get(lookup, item.token) != item.token
+                       or (lookup not in found and item.ciphertext is None)
+                       for lookup, item in self._held.items()):
+                    raise VaultError("vault_token_conflict")  # swept or raced
+                for lookup in lookups:  # sorted: the same lock order in every batch
+                    item = self._held[lookup]
+                    if lookup in found:
+                        renewed = conn.execute(tokens.update().where(tokens.c.token == item.token)
+                                               .values(expires_ms=expires)).rowcount
+                        if renewed != 1:  # gone since the read
+                            raise VaultError("vault_token_conflict")
+                    else:
+                        conn.execute(tokens.insert().values(
+                            token=item.token, entity=item.entity, lookup=lookup,
+                            nonce=item.nonce, ciphertext=item.ciphertext, key_id=vault.key_id,
+                            origin=origin[:200], created_ms=now, expires_ms=expires))
+        except sa.exc.IntegrityError:  # another writer added the value at the same moment
+            raise VaultError("vault_token_conflict") from None
         except sa.exc.SQLAlchemyError:
             raise VaultError("vault_unavailable") from None
 
