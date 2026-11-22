@@ -56,6 +56,11 @@ export const CONNECTORS: Connector[] = [
     examples: "A site's document library, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<site-name>", "  kind: sharepoint\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  site_hostname: <tenant>.sharepoint.com\n  site_path: sites/<site>\n  drive: Documents") },
+  // gap T54
+  { kind: "salesforce", name: "Salesforce", group: "databases", icon: Cloud,
+    examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
+    auth: "A Connected App with the client credentials flow, run as a read-only user",
+    template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
 ];
 
 const GROUPS: { id: Group; label: string; desc: string }[] = [
@@ -65,7 +70,7 @@ const GROUPS: { id: Group; label: string; desc: string }[] = [
 ];
 
 export const NOT_AVAILABLE = ["MySQL", "SQL Server", "Oracle", "SharePoint Server (on-premises)",
-                              "OneDrive", "Google Drive", "Microsoft 365 Mail", "Salesforce"];
+                              "OneDrive", "Google Drive", "Microsoft 365 Mail"];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
 

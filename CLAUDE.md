@@ -148,6 +148,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
+  - salesforce.py (gap T54): records through the REST API, Connected App client credentials;
+    one asset per object read as a table (sql.rows_result); sampled = newest by
+    LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to
+    the login host; needs internet (no air gap). Files (ContentVersion) not yet (T54b)
+  - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried)
 - transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
   copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
   target outside the source; never in place; counts only
@@ -299,7 +304,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph,
-  a JDBC-shaped fake for DB2 for i);
+  a JDBC-shaped fake for DB2 for i, a fake Salesforce org; real-service tests are T58);
   MySQL, SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
   not supported
 - Policy versioning with legal review
