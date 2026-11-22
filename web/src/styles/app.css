@@ -417,7 +417,10 @@ a.dsg-btn:hover { text-decoration: none; }
    the text is taller than the box, and a wrapped line would run over the next one. */
 .sbs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-auto-rows: min-content;
   align-content: start;
-  max-height: max(420px, calc(100dvh - 96px)); overflow: auto; overscroll-behavior: contain; padding-bottom: 16px; }
+  max-height: max(420px, calc(100dvh - 96px)); overflow: auto; overscroll-behavior: contain; padding-bottom: 16px;
+  /* web W37: holds the values' absolutely positioned .sr-only text, which would otherwise
+     escape the scroller and make the page as tall as the whole document */
+  position: relative; }
 .sbs-col { display: contents; }
 .sbs-col > * { grid-column: 1; grid-row: var(--r); min-width: 0; box-sizing: border-box; }
 .sbs-col--right > * { grid-column: 2; border-left: 1px solid var(--border); }
