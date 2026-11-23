@@ -15,7 +15,7 @@ from test_worker import env, make_scan  # noqa: F401  (fixture)
 
 import pii_app.api.routes as api
 from pii_app.audit.keys import KeyRing
-from pii_app.jobs import folders
+from pii_app.jobs import folders, saved
 from pii_app.jobs.folders import FolderError, FolderScans, browse, check_folder
 from pii_app.jobs.jobs import RunnerConfig
 from pii_app.pipeline import Pipeline
@@ -215,7 +215,7 @@ def test_the_worker_runs_a_folder_source_only_when_no_upload_waits(env, share): 
 def test_the_heartbeat_goes_on_during_a_folder_scan(env, share, monkeypatch):  # noqa: F811
     store, storage = env
     beats = []
-    monkeypatch.setattr(folders, "run_job", lambda *a, **k: time.sleep(0.2))
+    monkeypatch.setattr(saved, "run_job", lambda *a, **k: time.sleep(0.2))
     store.add_folder_source("share", str(share), None, "alex", scan_now=True)
     scans = FolderScans(store, Pipeline(), KEYRING, SETTINGS, lambda: beats.append(1),
                         config=CONFIG, heartbeat_seconds=0.02)
@@ -227,7 +227,7 @@ def test_the_heartbeat_goes_on_during_a_folder_scan(env, share, monkeypatch):  #
 def test_a_folder_that_became_a_link_is_not_run(env, share, tmp_path, monkeypatch):  # noqa: F811
     store, storage = env
     ran = []
-    monkeypatch.setattr(folders, "run_job", lambda *a, **k: ran.append(1))
+    monkeypatch.setattr(saved, "run_job", lambda *a, **k: ran.append(1))
     store.add_folder_source("hr", str(share / "HR"), None, "alex", scan_now=True)
     (share / "HR").rename(tmp_path / "moved")
     (share / "HR").symlink_to(tmp_path / "moved")

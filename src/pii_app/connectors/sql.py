@@ -45,14 +45,13 @@ import fnmatch
 import re
 import warnings
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
 
 from ..extract.core import MAX_CELLS, _batched, table_segments
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError
+from .base import AssetReadError, AssetRef, SourceError, read_secret
 
 STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
@@ -195,10 +194,7 @@ class SqlConnector:
     def engine(self) -> sa.Engine:
         if self._engine is not None:
             return self._engine
-        try:
-            url = Path(self.url_secret).read_text(encoding="utf-8").strip()
-        except OSError:
-            raise SourceError("sql_url_secret_unreadable") from None
+        url = read_secret(self.url_secret, "sql_url_secret_unreadable")  # a file, or memory
         try:
             parsed = mysql_driver(sa.engine.make_url(url))
         except sa.exc.ArgumentError:
