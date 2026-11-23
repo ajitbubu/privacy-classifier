@@ -5,16 +5,14 @@ goes, so the Scans page can show progress. A reviewer's Pause or Stop is a reque
 run (who and when); the runner reads it between files and ends the run paused or stopped.
 Who asked for the run, when someone did. No name of a file, no value.
 
-Revision ID: 0024
+Revision ID: 0025
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0024"
-# 0021 until web W7 (0022) and the source credentials (0023) are merged: the one-line
-# down_revision then moves to the newest of them, so the chain stays one line.
-down_revision = "0021"
+revision = "0025"
+down_revision = "0024"  # after web W7's upload reservations (0024, PR #13)
 branch_labels = None
 depends_on = None
 

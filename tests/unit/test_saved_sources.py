@@ -1,0 +1,455 @@
+"""Sources added in the web UI with their credentials (web W24): the forms, URLs built on the
+server, credentials encrypted and write-only, a change of where they go needing them again,
+the host allowlist, in-memory secrets, Test Connection, the API's roles and events, and the
+worker running a saved source. Connectors are faked here; tests/integration/
+test_saved_sources_servers.py runs against real servers. Invented values only."""
+
+import json
+import os
+import time
+
+import pytest
+import sqlalchemy as sa
+from test_folder_sources import KEYS, _client, as_, share  # noqa: F401  (fixture)
+
+from pii_app.audit.keys import KeyConfigError, KeyRing, SourceKey, load_source_key
+from pii_app.connectors.base import AssetRef, SourceError, read_secret, secrets_in_memory
+from pii_app.jobs import saved
+from pii_app.jobs.jobs import RunnerConfig
+from pii_app.pipeline import Pipeline
+from pii_app.settings import Settings
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store
+
+KEY = SourceKey(bytes(range(32)))
+PASSWORD = "pw-Not-Real/with:odd@chars"
+SQL = {"engine": "postgresql", "host": "db.internal", "port": 5432, "database": "crm",
+       "username": "scanner"}
+SETTINGS = Settings(provider="none", ocr=False)
+KEYRING = KeyRing("k1", {"k1": b"k" * 32})
+CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)
+
+
+# --- forms -------------------------------------------------------------------------------
+
+# web W24: every connector has a form; secrets are only ever credentials, never shown back.
+def test_every_kind_has_a_form_and_secrets_are_credentials_only():
+    kinds = {k["kind"]: k for k in saved.form_schema()["kinds"]}
+    assert set(kinds) == {"fs", "sql", "mongodb", "s3", "sftp", "sharepoint", "salesforce",
+                          "gdrive", "db2i"}
+    for kind in kinds.values():
+        assert all(f["type"] != "secret" for f in kind["fields"])
+        assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])
+    sql = {f["name"]: f for f in kinds["sql"]["fields"]}
+    assert sql["engine"]["options"] == ["postgresql", "mysql", "mariadb"]  # never sqlite
+    assert sql["host"]["host"] and sql["host"]["bound"] and not sql["database"]["bound"]
+    assert [f["name"] for f in kinds["sql"]["fields"]][-1] == "exclude"  # reading options last
+
+
+# web W24: separate fields; a URL, a path, an option or an unknown field is refused.
+@pytest.mark.parametrize("change", [
+    {"host": "db.internal/other"}, {"host": "user@db.internal"}, {"host": "db.internal:5432"},
+    {"engine": "sqlite"}, {"database": "crm?sslmode=disable"}, {"url": "postgresql://x"},
+    {"tls": "maybe"},
+])
+def test_a_sql_form_refuses_anything_but_its_fields(change):
+    with pytest.raises(saved.SavedSourceError) as error:
+        saved.parse("sql", {**SQL, **change}, {"password": PASSWORD})
+    assert error.value.code == "source_settings_invalid"
+    assert PASSWORD not in str(error.value)
+
+
+def test_credentials_are_checked_and_never_echoed():
+    for kind, bad in [("sql", {}), ("sql", {"password": PASSWORD, "extra": "x"}),
+                      ("sftp", {}), ("fs", {"password": PASSWORD})]:
+        settings = {"fs": {"root": "/srv"}, "sftp": {"host": "h", "username": "u"}}.get(kind, SQL)
+        with pytest.raises(saved.SavedSourceError) as error:
+            saved.parse(kind, settings, bad)
+        assert error.value.code == "source_credentials_invalid"
+        assert PASSWORD not in repr(error.value)
+    with pytest.raises(saved.SavedSourceError, match="source_kind_unknown"):
+        saved.parse("bogus", {}, None)
+
+
+# web W24: the URL is built here, quoted, with TLS options from the form only.
+@pytest.mark.parametrize("engine, tls, expect", [
+    ("postgresql", "verify", {"sslmode": "verify-full", "sslrootcert": "system"}),
+    ("postgresql", "require", {"sslmode": "require"}),
+    ("postgresql", "off", {"sslmode": "disable"}),
+    ("mysql", "require", {"ssl_check_hostname": "false"}),
+    ("mariadb", "off", {"ssl_disabled": "true"}),
+])
+def test_the_sql_url_is_built_on_the_server(engine, tls, expect):
+    form, creds = saved.parse("sql", {**SQL, "engine": engine, "tls": tls}, {"password": PASSWORD})
+    url = sa.engine.make_url(saved.sql_url(form, creds["password"]))
+    assert url.password == PASSWORD and url.host == "db.internal" and url.database == "crm"
+    assert url.drivername == {"postgresql": "postgresql+psycopg"}.get(engine, f"{engine}+pymysql")
+    assert {k: v for k, v in url.query.items() if k != "connect_timeout"} == expect
+
+
+def test_mysql_verify_checks_the_certificate_and_host(monkeypatch, tmp_path):
+    bundle = tmp_path / "ca.pem"
+    bundle.write_text("-----BEGIN CERTIFICATE-----\n")
+    monkeypatch.setattr(saved, "_system_ca", lambda: str(bundle))
+    form, _ = saved.parse("sql", {**SQL, "engine": "mysql"}, None)
+    query = sa.engine.make_url(saved.sql_url(form, PASSWORD)).query
+    assert query == {"ssl_ca": str(bundle), "ssl_check_hostname": "true"}
+
+
+def test_the_mongodb_url_is_built_on_the_server():
+    form, _ = saved.parse("mongodb", {"host": "m1.internal", "port": 27017, "username": "a@b",
+                                      "replica_set": "rs0"}, None)
+    assert saved.mongo_url(form, "p:w/@") == (
+        "mongodb://a%40b:p%3Aw%2F%40@m1.internal:27017/?authSource=admin&replicaSet=rs0&tls=true")
+    srv, _ = saved.parse("mongodb", {"scheme": "mongodb+srv", "host": "c.example.net",
+                                     "port": 27017, "username": "u", "tls": "off"}, None)
+    assert saved.mongo_url(srv, "p") == "mongodb+srv://u:p@c.example.net/?authSource=admin&tls=false"
+
+
+# --- credentials -------------------------------------------------------------------------
+
+# web W24: AES-GCM under the source key, bound to the source's name and kind.
+def test_credentials_are_sealed_for_one_source():
+    blob = saved.seal(KEY, "crm", "sql", {"password": PASSWORD})
+    assert PASSWORD.encode() not in blob and saved.unseal(KEY, "crm", "sql", blob) == {
+        "password": PASSWORD}
+    for name, kind, key in [("other", "sql", KEY), ("crm", "mongodb", KEY),
+                            ("crm", "sql", SourceKey(b"\x01" * 32))]:
+        with pytest.raises(saved.SavedSourceError, match="source_credentials_unreadable"):
+            saved.unseal(key, name, kind, blob)
+    with pytest.raises(saved.SavedSourceError, match="source_key_not_configured"):
+        saved.seal(None, "crm", "sql", {"password": PASSWORD})
+    assert saved.seal(KEY, "crm", "sql", {"password": PASSWORD}) != blob  # a new nonce
+
+
+def test_the_source_key_is_its_own_file(tmp_path):
+    assert load_source_key(None) is None
+    path = tmp_path / "source.key"
+    path.write_bytes(bytes(range(32)))
+    path.chmod(0o600)
+    key = load_source_key(str(path))
+    assert key == bytes(range(32)) and "00010203" not in repr(key) + str(key)
+    path.chmod(0o644)
+    with pytest.raises(KeyConfigError, match="source_key_insecure"):
+        load_source_key(str(path))
+
+
+# web W24: changing where credentials go needs them again; anything else does not.
+def test_a_change_of_destination_needs_the_credentials_again():
+    before, _ = saved.parse("sql", SQL, None)
+    for change in ({"host": "evil.example"}, {"port": 6543}, {"username": "root"},
+                   {"tls": "off"}, {"engine": "mysql"}):
+        after, _ = saved.parse("sql", {**SQL, **change}, None)
+        with pytest.raises(saved.SavedSourceError, match="source_credentials_required"):
+            saved.check_change("sql", before, after, new_credentials=False)
+        saved.check_change("sql", before, after, new_credentials=True)
+    after, _ = saved.parse("sql", {**SQL, "database": "hr", "mode": "full"}, None)
+    saved.check_change("sql", before, after, new_credentials=False)
+    assert saved.bound_fields("sftp") == {"host", "port", "username", "host_key"}
+    assert saved.bound_fields("salesforce") == {"login_url", "client_id"}
+
+
+# web W24: PII_SOURCE_HOSTS limits the hosts a form names (URLs by their host).
+def test_the_host_allowlist():
+    allowed = ("*.internal", "10.0.4.*", "acme.my.salesforce.com")
+    saved.check_hosts("sql", {"host": "db.internal"}, allowed)
+    saved.check_hosts("sql", {"host": "10.0.4.7"}, allowed)
+    saved.check_hosts("salesforce", {"login_url": "https://ACME.my.salesforce.com"}, allowed)
+    for kind, settings in [("sql", {"host": "db.example.com"}), ("sql", {"host": "10.0.5.1"}),
+                           ("s3", {"endpoint_url": "https://minio.example.com"}),
+                           ("salesforce", {"login_url": "https://evil.my.salesforce.com"})]:
+        with pytest.raises(saved.SavedSourceError, match="source_host_not_allowed"):
+            saved.check_hosts(kind, settings, allowed)
+    saved.check_hosts("sql", {"host": "anything.example"}, ())  # unset: any host
+
+
+# --- in-memory secrets ---------------------------------------------------------------------
+
+# web W24: a reference resolves only while held, and never falls back to a file of its name.
+def test_a_memory_secret_lives_only_for_its_block(tmp_path, monkeypatch):
+    with secrets_in_memory({"url": "postgresql://u:p@h/d"}) as refs:
+        ref = refs["url"]
+        assert read_secret(ref, "code") == "postgresql://u:p@h/d"
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ref).write_text("from a file")
+    with pytest.raises(SourceError) as error:
+        read_secret(ref, "sql_url_secret_unreadable")
+    assert error.value.code == "sql_url_secret_unreadable"
+
+
+# --- Test Connection ----------------------------------------------------------------------
+
+class FakeConnector:
+    """Remembers what its secret reference held while it was being used."""
+
+    seen: list[str] = []
+
+    def __init__(self, job, fail=None, items=3):
+        self.job, self.fail, self.items, self.closed = job, fail, items, False
+
+    def list_assets(self):
+        FakeConnector.seen.append(read_secret(self.job.source.url_secret, "sql_url_secret_unreadable"))
+        if self.fail:
+            raise self.fail
+        for n in range(self.items):
+            yield AssetRef(locator=f"t{n}", filename=f"t{n}.sqltable", digest="d", metadata={})
+
+    def probe(self, ref):
+        pass
+
+    def read(self, ref):
+        raise AssertionError("probe is used")
+
+    def close(self):
+        self.closed = True
+
+
+def _fake(monkeypatch, **kw):
+    made = []
+
+    def build(job, keyring=None):
+        made.append(FakeConnector(job, **kw))
+        return made[-1]
+
+    FakeConnector.seen = []
+    monkeypatch.setattr(saved, "build_connector", build)
+    return made
+
+
+def test_test_connection_counts_and_reads_one_item(monkeypatch):
+    made = _fake(monkeypatch)
+    form, creds = saved.parse("sql", SQL, {"password": PASSWORD})
+    result = saved.test_draft("sql", form, creds, SETTINGS, None)
+    assert result == {"ok": True, "assets": 3, "more": False, "code": None}
+    assert sa.engine.make_url(FakeConnector.seen[0]).password == PASSWORD and made[0].closed
+    assert made[0].job.source.url_secret.startswith("memory:")
+    with pytest.raises(SourceError):  # gone once the test is over
+        read_secret(made[0].job.source.url_secret, "x")
+    monkeypatch.setattr(saved, "TEST_LIST_LIMIT", 2)
+    assert saved.test_draft("sql", form, creds, SETTINGS, None)["more"] is True
+
+
+def test_a_failed_test_gives_a_code_never_the_message(monkeypatch):
+    form, creds = saved.parse("sql", SQL, {"password": PASSWORD})
+    _fake(monkeypatch, fail=SourceError("sql_connect_failed"))
+    assert saved.test_draft("sql", form, creds, SETTINGS, None) == {
+        "ok": False, "code": "sql_connect_failed"}
+    _fake(monkeypatch, fail=RuntimeError(f"could not connect with {PASSWORD}"))
+    result = saved.test_draft("sql", form, creds, SETTINGS, None)
+    assert result == {"ok": False, "code": "source_test_failed"}
+    limited = Settings(provider="none", ocr=False, source_hosts=("*.corp.example",))
+    with pytest.raises(saved.SavedSourceError, match="source_host_not_allowed"):
+        saved.test_draft("sql", form, creds, limited, None)
+
+
+# web W24: an SFTP host key is shown to confirm, never trusted on first use.
+def test_an_unconfirmed_sftp_host_key_is_shown_not_trusted(monkeypatch):
+    monkeypatch.setattr(saved, "sftp_host_key",
+                        lambda host, port: ("ssh-ed25519 AAAAC3Nza", "SHA256:abc"))
+    made = _fake(monkeypatch)
+    form, creds = saved.parse("sftp", {"host": "files.internal", "username": "u"},
+                              {"password": PASSWORD})
+    assert saved.test_draft("sftp", form, creds, SETTINGS, None) == {
+        "ok": False, "code": "sftp_host_key_unconfirmed", "host_key": "ssh-ed25519 AAAAC3Nza",
+        "fingerprint": "SHA256:abc"}
+    assert made == []  # nothing was sent but the handshake
+
+
+# --- the API ---------------------------------------------------------------------------------
+
+def _source_client(monkeypatch, tmp_path, key=True, hosts=None):
+    if key:
+        path = tmp_path / "source.key"
+        path.write_bytes(bytes(range(32)))
+        path.chmod(0o600)
+        monkeypatch.setenv("PII_SOURCE_KEY_FILE", str(path))
+    else:
+        monkeypatch.delenv("PII_SOURCE_KEY_FILE", raising=False)
+    if hosts is None:
+        monkeypatch.delenv("PII_SOURCE_HOSTS", raising=False)
+    else:
+        monkeypatch.setenv("PII_SOURCE_HOSTS", hosts)
+    return _client(monkeypatch, tmp_path)
+
+
+def _body(**kw):
+    return {"name": "crm-db", "kind": "sql", "settings": SQL,
+            "credentials": {"password": PASSWORD}, "interval_minutes": 1440, **kw}
+
+
+# web W24: an admin saves a source with its credentials; they are never returned, stored
+# only encrypted, and every action is an event without a value.
+def test_an_admin_saves_a_source_and_its_credentials_stay_hidden(monkeypatch, tmp_path):
+    _fake(monkeypatch)
+    with _source_client(monkeypatch, tmp_path) as client:
+        forms = client.get("/v1/source-forms", headers=as_("admin")).json()
+        assert forms["key_configured"] is True and forms["hosts_limited"] is False
+        tested = client.post("/v1/source-tests", headers=as_("admin"),
+                             json={"kind": "sql", "settings": SQL,
+                                   "credentials": {"password": PASSWORD}})
+        assert tested.json() == {"ok": True, "assets": 3, "more": False, "code": None}
+        created = client.post("/v1/saved-sources", headers=as_("admin"), json=_body())
+        assert created.status_code == 201, created.text
+        listed = client.get("/v1/saved-sources", headers=as_("admin")).json()["saved_sources"]
+        [view] = listed
+        assert view["credentials"]["set"] is True and view["credentials"]["set_by"] == "admin-person"
+        assert view["settings"]["host"] == "db.internal"
+        text = created.text + json.dumps(listed)
+        assert PASSWORD not in text and "password" not in json.dumps(view["settings"])
+        retest = client.post("/v1/saved-sources/crm-db/test", headers=as_("admin"), json={})
+        assert retest.json()["ok"] is True
+        assert sa.engine.make_url(FakeConnector.seen[-1]).password == PASSWORD
+        events = client.get("/v1/saved-sources/crm-db/events", headers=as_("admin")).json()["events"]
+        assert [e["action"] for e in events][::-1] == ["created", "tested"]
+        assert PASSWORD not in json.dumps(events)
+        engine = sa.create_engine(os.environ["PII_STORE_URL"])
+        with engine.connect() as conn:
+            raw = json.dumps([list(map(str, row)) for row in conn.execute(
+                sa.select(store_mod.folder_sources, store_mod.source_events.c.outcome)
+                .select_from(store_mod.folder_sources.outerjoin(
+                    store_mod.source_events, sa.true())))])
+        engine.dispose()
+        assert PASSWORD not in raw  # stored encrypted only
+        assert client.delete("/v1/saved-sources/crm-db", headers=as_("admin")).status_code == 204
+        assert client.get("/v1/saved-sources", headers=as_("admin")).json()["saved_sources"] == []
+
+
+# web W24: a stored password never goes to a new host, by a change or by a test.
+def test_a_new_destination_needs_the_credentials_again(monkeypatch, tmp_path):
+    _fake(monkeypatch)
+    with _source_client(monkeypatch, tmp_path) as client:
+        client.post("/v1/saved-sources", headers=as_("admin"), json=_body())
+        moved = {**SQL, "host": "evil.example"}
+        change = client.put("/v1/saved-sources/crm-db", headers=as_("admin"),
+                            json={"settings": moved})
+        assert (change.status_code, change.json()["detail"]) == (422, "source_credentials_required")
+        FakeConnector.seen = []
+        test = client.post("/v1/saved-sources/crm-db/test", headers=as_("admin"),
+                           json={"settings": moved})
+        assert test.json() == {"ok": False, "code": "source_credentials_required"}
+        assert FakeConnector.seen == []
+        same_place = client.put("/v1/saved-sources/crm-db", headers=as_("admin"),
+                                json={"settings": {**SQL, "database": "hr"}})
+        assert same_place.status_code == 200 and same_place.json()["credentials"]["set"] is True
+        new = client.put("/v1/saved-sources/crm-db", headers=as_("admin"),
+                         json={"settings": moved, "credentials": {"password": "other-pw"}})
+        assert new.status_code == 200 and new.json()["settings"]["host"] == "evil.example"
+        events = client.get("/v1/saved-sources/crm-db/events", headers=as_("admin")).json()
+        assert "credentials_set" in [e["action"] for e in events["events"]]
+
+
+@pytest.mark.parametrize("body, status, code", [
+    (_body(credentials=None), 422, "source_credentials_missing"),
+    (_body(kind="nosuch"), 422, "source_kind_unknown"),
+    (_body(settings={**SQL, "host": "db.example.com"}), 422, "source_host_not_allowed"),
+    (_body(kind="sftp", settings={"host": "files.internal", "username": "u"}), 422,
+     "sftp_host_key_unconfirmed"),
+])
+def test_refused_sources_have_their_code(monkeypatch, tmp_path, body, status, code):
+    with _source_client(monkeypatch, tmp_path, hosts="*.internal") as client:
+        reply = client.post("/v1/saved-sources", headers=as_("admin"), json=body)
+        assert (reply.status_code, reply.json()["detail"]) == (status, code)
+        assert client.get("/v1/saved-sources", headers=as_("admin")).json()["saved_sources"] == []
+
+
+def test_without_the_source_key_credentials_are_refused(monkeypatch, tmp_path):
+    with _source_client(monkeypatch, tmp_path, key=False) as client:
+        assert client.get("/v1/source-forms", headers=as_("admin")).json()["key_configured"] is False
+        reply = client.post("/v1/saved-sources", headers=as_("admin"), json=_body())
+        assert (reply.status_code, reply.json()["detail"]) == (503, "source_key_not_configured")
+
+
+# web W24: admins only; writes need the UI's CSRF header; names stay unique across kinds.
+def test_only_an_admin_manages_saved_sources(monkeypatch, tmp_path, share):  # noqa: F811
+    with _source_client(monkeypatch, tmp_path) as client:
+        for role in ("viewer", "reviewer"):
+            for method, path, body in [
+                ("get", "/v1/source-forms", None), ("get", "/v1/saved-sources", None),
+                ("post", "/v1/saved-sources", _body()), ("post", "/v1/source-tests",
+                                                          {"kind": "sql", "settings": SQL}),
+                ("put", "/v1/saved-sources/crm-db", {"settings": SQL}),
+                ("post", "/v1/saved-sources/crm-db/test", {}),
+                ("post", "/v1/saved-sources/crm-db/scan", None),
+                ("delete", "/v1/saved-sources/crm-db", None),
+                ("get", "/v1/saved-sources/crm-db/events", None)]:
+                kwargs = {"headers": as_(role)} | ({"json": body} if body is not None else {})
+                assert getattr(client, method)(path, **kwargs).status_code == 403, (role, path)
+        bare = client.post("/v1/saved-sources", json=_body(), headers={"X-API-Key": KEYS["admin"]})
+        assert (bare.status_code, bare.json()["detail"]) == (403, "csrf_header_required")
+        folder = client.post("/v1/saved-sources", headers=as_("admin"), json={
+            "name": "crm-db", "kind": "fs", "settings": {"root": str(share)}})
+        assert folder.status_code == 201 and folder.json()["settings"]["root"] == str(share)
+        taken = client.post("/v1/saved-sources", headers=as_("admin"), json=_body())
+        assert (taken.status_code, taken.json()["detail"]) == (409, "source_name_taken")
+        assert client.post("/v1/saved-sources/nope/scan", headers=as_("admin")).status_code == 404
+
+
+# --- the worker ------------------------------------------------------------------------------
+
+def _store(tmp_path):
+    store_url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(store_url)
+    return Store(store_url)
+
+
+# web W24: the worker runs a saved source with its credentials held in memory for the run.
+def test_the_worker_runs_a_saved_source_with_memory_credentials(tmp_path, monkeypatch):
+    store = _store(tmp_path)
+    form, creds = saved.parse("sql", SQL, {"password": PASSWORD})
+    store.add_saved_source("crm-db", "sql", None, "alex", True, settings=form,
+                           credentials=saved.seal(KEY, "crm-db", "sql", creds))
+    seen = []
+
+    def run_job(job, **kw):
+        seen.append((job.name, read_secret(job.source.url_secret, "x")))
+
+    monkeypatch.setattr(saved, "run_job", run_job)
+    scans = saved.SavedScans(store, Pipeline(), KEYRING, SETTINGS, lambda: None,
+                             config=CONFIG, source_key=KEY)
+    assert scans.run_once() is True
+    [(name, url)] = seen
+    assert name == "crm-db" and sa.engine.make_url(url).password == PASSWORD
+    assert scans.run_once() is False  # claimed once
+    store.close()
+
+
+@pytest.mark.parametrize("key, settings, code", [
+    (None, SETTINGS, "source_key_not_configured"),
+    (SourceKey(b"\x02" * 32), SETTINGS, "source_credentials_unreadable"),
+    (KEY, Settings(provider="none", ocr=False, source_hosts=("*.corp.example",)),
+     "source_host_not_allowed"),
+])
+def test_a_saved_source_the_worker_cannot_run_is_an_event(tmp_path, monkeypatch, key, settings,
+                                                          code):
+    store = _store(tmp_path)
+    form, creds = saved.parse("sql", SQL, {"password": PASSWORD})
+    store.add_saved_source("crm-db", "sql", None, "alex", True, settings=form,
+                           credentials=saved.seal(KEY, "crm-db", "sql", creds))
+    ran = []
+    monkeypatch.setattr(saved, "run_job", lambda *a, **k: ran.append(1))
+    assert saved.SavedScans(store, Pipeline(), KEYRING, settings, lambda: None, config=CONFIG,
+                            source_key=key).run_once() is True
+    assert ran == []
+    [event] = [e for e in store.source_events("crm-db") if e["action"] == "run_refused"]
+    assert (event["outcome"], event["actor"]) == (code, "worker")
+    store.close()
+
+
+def test_saved_sources_never_list_credentials_and_folders_stay_folders(tmp_path):
+    store = _store(tmp_path)
+    store.add_folder_source("share", "/srv/share", None, "alex", scan_now=False)
+    store.add_saved_source("crm-db", "sql", 60, "alex", False, settings={"host": "h"},
+                           credentials=b"\x01sealed")
+    assert [r["name"] for r in store.folder_sources()] == ["share"]
+    rows = {r["name"]: r for r in store.saved_sources()}
+    assert "credentials" not in rows["crm-db"] and rows["crm-db"]["credentials_set"] is True
+    assert rows["share"]["credentials_set"] is False
+    assert store.saved_source("crm-db")["credentials"] == b"\x01sealed"
+    before = time.time()
+    assert store.update_saved_source("crm-db", settings={"host": "h"}, interval_minutes=None,
+                                     actor="sam", credentials=b"\x01new")
+    row = store.saved_source("crm-db")
+    assert row["credentials"] == b"\x01new" and row["credentials_set_by"] == "sam"
+    assert row["credentials_set_ms"] >= int(before * 1000) - 1000
+    assert not store.update_saved_source("nope", settings={}, interval_minutes=None, actor="x")
+    store.close()

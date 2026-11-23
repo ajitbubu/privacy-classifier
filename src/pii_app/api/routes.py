@@ -12,7 +12,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any, Literal, cast
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, unquote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
@@ -31,6 +31,7 @@ from ..audit.keys import (
     load_api_roles,
     load_keyring,
     load_pseudonym_key,
+    load_source_key,
 )
 from ..audit.lookup import lookup, sources_awaiting_rescan
 from ..connectors.base import mask_locator
@@ -47,6 +48,7 @@ from ..extract.core import (
     max_file_bytes,
     validate_filename,
 )
+from ..jobs import saved as saved_sources
 from ..jobs.folders import FolderError, browse, check_folder
 from ..jobs.report import write_scan_report
 from ..pipeline import Pipeline
@@ -168,12 +170,15 @@ def _session(request: Request) -> Any:
 # otherwise. Signing in and out is open to every role.
 _UPLOAD = "/v1/upload-scans"
 # gap T59: the folder picker shows the scanning machine's folders, and a folder source its path
-ADMIN_READS = frozenset({"/v1/lookups", "/v1/folders", "/v1/folder-sources"})
+# web W24: sources saved with credentials, their forms and events are an admin's too
+ADMIN_READS = frozenset({"/v1/lookups", "/v1/folders", "/v1/folder-sources", "/v1/source-forms",
+                         "/v1/saved-sources", "/v1/saved-sources/{name}/events"})
 # PRD S8: who may control a scan
 REVIEWER_WRITES = frozenset({
     ("POST", "/v1/scans"),
     ("POST", "/v1/source-runs/{run_id}/control"),  # web W41: as an upload scan's controls
     ("POST", _UPLOAD),
+    ("PATCH", _UPLOAD + "/{scan_id}"),  # PRD U9: naming the upload
     ("PUT", _UPLOAD + "/{scan_id}/files"),
     ("DELETE", _UPLOAD + "/{scan_id}/files/{scan_file_id}"),
     # Cancelling a draft. The handler asks for admin once the scan has started.
@@ -258,6 +263,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.store = Store(store_url) if store_url else None
     ring_file = os.getenv("PII_HMAC_KEYRING")
     app.state.keyring = load_keyring(ring_file) if ring_file else None
+    app.state.source_key = load_source_key(settings.source_key_file)  # web W24
     app.state.uploads = _build_uploads(settings, app.state.pipeline, app.state.store,
                                        app.state.keyring)
     yield
@@ -285,7 +291,7 @@ async def private_responses(request: Request, call_next: Callable[[Request], Awa
 
 # Routes a browser writes to: the upload scans, and signing in and out; reports (web W21).
 UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types", "/v1/reports",
-             "/v1/folder-sources",  # gap T59
+             "/v1/folder-sources", "/v1/saved-sources", "/v1/source-tests",  # gap T59, web W24
              "/v1/source-runs")  # web W41
 
 
@@ -631,10 +637,10 @@ def scan_folder_source(name: str, actor: str = Depends(authenticate),
     return {"requested": True}
 
 
-@app.delete("/v1/folder-sources/{name}", status_code=204, response_model=None,
-            dependencies=[Depends(authenticate)])
-def delete_folder_source(name: str, up: Uploads = Depends(uploads)) -> Response:
-    if not up.store.delete_folder_source(name):
+@app.delete("/v1/folder-sources/{name}", status_code=204, response_model=None)
+def delete_folder_source(name: str, actor: str = Depends(authenticate),
+                         up: Uploads = Depends(uploads)) -> Response:
+    if not up.store.delete_folder_source(name, actor):
         raise HTTPException(404, "folder_source_not_found")
     return Response(status_code=204)
 
@@ -661,6 +667,212 @@ def control_source_run(run_id: str, body: RunControl, actor: str = Depends(authe
         code = str(exc)
         raise HTTPException(404 if code == "run_not_found" else 409, code) from None
     return {"state": state}
+
+
+# web W24 (decided 2026-11-22): sources of every kind added in the web UI, with their
+# credentials. Admin only (ADMIN_READS; writes default to admin), with the UI's CSRF header.
+# Credentials are write-only: no route returns them. Every change, test, run request and
+# delete is in source_events. Codes only, never a value, host or path.
+SourceName = Annotated[str, Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")]
+
+
+class SourceTestBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(max_length=20)
+    settings: dict[str, Any]
+    credentials: dict[str, Any] | None = None
+
+
+class SavedSourceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: SourceName
+    kind: str = Field(max_length=20)
+    settings: dict[str, Any]
+    credentials: dict[str, Any] | None = None
+    interval_minutes: int | None = Field(default=None, ge=15, le=10080)
+    scan_now: bool = False
+
+
+class SavedSourceChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    settings: dict[str, Any]
+    credentials: dict[str, Any] | None = None  # None: keep the stored ones
+    interval_minutes: int | None = Field(default=None, ge=15, le=10080)
+
+
+class SavedSourceTest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    settings: dict[str, Any] | None = None  # an edit not yet saved; None: the stored one
+    credentials: dict[str, Any] | None = None
+
+
+_SOURCE_STATUS = {"source_name_taken": 409, "saved_source_not_found": 404,
+                  "source_key_not_configured": 503}
+
+
+def _source_error(code: str) -> HTTPException:
+    return HTTPException(_SOURCE_STATUS.get(code, 422), code)
+
+
+def _saved_view(row: dict[str, Any]) -> dict[str, Any]:
+    settings = dict(row["settings"] or {})
+    if row["kind"] == "fs":
+        settings.setdefault("root", row["root"])
+    return {"name": row["name"], "kind": row["kind"], "settings": settings,
+            "interval_minutes": row["interval_minutes"], "created_by": row["created_by"],
+            "created_ms": row["created_ms"], "scan_requested": row["requested_ms"] is not None,
+            "credentials": {"set": row["credentials_set"], "set_by": row["credentials_set_by"],
+                            "set_ms": row["credentials_set_ms"]}}
+
+
+def _checked_form(request: Request, kind: str, settings: dict[str, Any],
+                  credentials: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, str] | None]:
+    config = request.app.state.settings
+    form, values = saved_sources.parse(kind, settings, credentials)
+    saved_sources.check_hosts(kind, form, config.source_hosts)
+    if kind == "fs":
+        try:
+            form["root"] = check_folder(form["root"], config.scan_roots)
+        except FolderError as exc:
+            raise saved_sources.SavedSourceError(exc.code) from None
+    return form, values
+
+
+@app.get("/v1/source-forms", dependencies=[Depends(authenticate)], response_model=None)
+def get_source_forms(request: Request) -> Any:
+    return {**saved_sources.form_schema(),
+            "key_configured": request.app.state.source_key is not None,
+            "hosts_limited": bool(request.app.state.settings.source_hosts)}
+
+
+@app.get("/v1/saved-sources", dependencies=[Depends(authenticate)], response_model=None)
+def get_saved_sources(up: Uploads = Depends(uploads)) -> Any:
+    return {"saved_sources": [_saved_view(row) for row in up.store.saved_sources()]}
+
+
+@app.post("/v1/source-tests", response_model=None)
+def test_source(body: SourceTestBody, request: Request, actor: str = Depends(authenticate),
+                up: Uploads = Depends(uploads)) -> Any:
+    """Test Connection for a form not yet saved."""
+    try:
+        form, values = _checked_form(request, body.kind, body.settings, body.credentials)
+        if saved_sources.FORMS[body.kind][1] is not None and not values \
+                and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
+            raise saved_sources.SavedSourceError("source_credentials_missing")
+        result = saved_sources.test_draft(body.kind, form, values or {},
+                                          request.app.state.settings, request.app.state.keyring)
+    except saved_sources.SavedSourceError as exc:
+        result = {"ok": False, "code": exc.code}
+    up.store.record_source_event("(new)", body.kind[:20], "tested",
+                                 "ok" if result["ok"] else result["code"], actor)
+    return result
+
+
+@app.post("/v1/saved-sources", status_code=201, response_model=None)
+def create_saved_source(body: SavedSourceBody, request: Request,
+                        actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    try:
+        form, values = _checked_form(request, body.kind, body.settings, body.credentials)
+        needs = saved_sources.FORMS[body.kind][1] is not None
+        if needs and not values and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
+            raise saved_sources.SavedSourceError("source_credentials_missing")
+        if body.kind == "sftp" and not form["host_key"]:
+            raise saved_sources.SavedSourceError("sftp_host_key_unconfirmed")
+        blob = (saved_sources.seal(request.app.state.source_key, body.name, body.kind, values)
+                if values else None)
+        row = up.store.add_saved_source(
+            body.name, body.kind, body.interval_minutes, actor, body.scan_now,
+            root=form["root"] if body.kind == "fs" else None, settings=form, credentials=blob)
+    except saved_sources.SavedSourceError as exc:
+        raise _source_error(exc.code) from None
+    except StoreError as exc:
+        if exc.code == "source_name_taken":
+            raise _source_error(exc.code) from None
+        raise
+    return _saved_view({**row, "credentials_set": blob is not None})
+
+
+def _stored(up: Uploads, name: str) -> dict[str, Any]:
+    row = up.store.saved_source(name)
+    if row is None:
+        raise _source_error("saved_source_not_found")
+    return row
+
+
+@app.put("/v1/saved-sources/{name}", response_model=None)
+def change_saved_source(name: str, body: SavedSourceChange, request: Request,
+                        actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    row = _stored(up, name)
+    kind = row["kind"]
+    try:
+        form, values = _checked_form(request, kind, body.settings, body.credentials)
+        before = dict(row["settings"] or {})
+        saved_sources.check_change(kind, before, form, values is not None)
+        if kind == "sftp" and not form["host_key"]:
+            raise saved_sources.SavedSourceError("sftp_host_key_unconfirmed")
+        blob = (saved_sources.seal(request.app.state.source_key, name, kind, values)
+                if values else None)
+    except saved_sources.SavedSourceError as exc:
+        raise _source_error(exc.code) from None
+    up.store.update_saved_source(name, settings=form, interval_minutes=body.interval_minutes,
+                                 actor=actor, credentials=blob,
+                                 root=form["root"] if kind == "fs" else None)
+    return _saved_view(next(r for r in up.store.saved_sources() if r["name"] == name))
+
+
+@app.post("/v1/saved-sources/{name}/test", response_model=None)
+def test_saved_source(name: str, body: SavedSourceTest, request: Request,
+                      actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    """Test Connection for a saved source, or for an edit of it before it is saved: the
+    stored credentials go only where they went before (check_change)."""
+    row = _stored(up, name)
+    kind, config = row["kind"], request.app.state.settings
+    try:
+        if body.settings is None and body.credentials is None:
+            result = saved_sources.test_connection(
+                saved_sources.prepared(row, request.app.state.source_key, config),
+                request.app.state.keyring)
+        else:
+            form, values = _checked_form(request, kind, body.settings or dict(row["settings"] or {}),
+                                         body.credentials)
+            saved_sources.check_change(kind, dict(row["settings"] or {}), form, values is not None)
+            if values is None:
+                values = (saved_sources.unseal(request.app.state.source_key, name, kind,
+                                               row["credentials"])
+                          if row["credentials"] is not None else {})
+            result = saved_sources.test_draft(kind, form, values, config,
+                                              request.app.state.keyring)
+    except saved_sources.SavedSourceError as exc:
+        result = {"ok": False, "code": exc.code}
+    up.store.record_source_event(name, kind, "tested",
+                                 "ok" if result["ok"] else result["code"], actor)
+    return result
+
+
+@app.post("/v1/saved-sources/{name}/scan", status_code=202, response_model=None)
+def scan_saved_source(name: str, actor: str = Depends(authenticate),
+                      up: Uploads = Depends(uploads)) -> Any:
+    if not up.store.request_folder_scan(name, actor):
+        raise _source_error("saved_source_not_found")
+    return {"requested": True}
+
+
+@app.delete("/v1/saved-sources/{name}", status_code=204, response_model=None)
+def delete_saved_source(name: str, actor: str = Depends(authenticate),
+                        up: Uploads = Depends(uploads)) -> Response:
+    if not up.store.delete_folder_source(name, actor):
+        raise _source_error("saved_source_not_found")
+    return Response(status_code=204)
+
+
+@app.get("/v1/saved-sources/{name}/events", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_saved_source_events(name: str, up: Uploads = Depends(uploads)) -> Any:
+    return {"events": up.store.source_events(name)}
 
 
 class ReportBody(BaseModel):
@@ -792,6 +1004,17 @@ def get_upload_scan(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     return view
 
 
+# PRD U9 (web W7): the person names the upload; the name is theirs, shown in the UI
+@app.patch("/v1/upload-scans/{scan_id}", response_model=None)
+def rename_upload_scan(scan_id: str, body: NewScan, actor: str = Depends(authenticate),
+                       up: Uploads = Depends(uploads)) -> Any:
+    try:
+        up.store.rename_scan(scan_id, body.name.strip())
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+    return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
+
+
 @app.put("/v1/upload-scans/{scan_id}/files", status_code=201,
          dependencies=[Depends(authenticate)], response_model=None)
 async def upload_file(scan_id: str, request: Request,
@@ -808,10 +1031,21 @@ async def upload_file(scan_id: str, request: Request,
         raise HTTPException(413, "file_size_limit")
     # Store calls, encryption, writes and fsync are blocking: they run in the
     # threadpool so one large upload doesn't stall every other request.
-    await run_in_threadpool(_admit_upload, up, scan_id, content_length)
+    reservation = await run_in_threadpool(_admit_upload, up, scan_id, content_length)
+    try:
+        return await _receive_upload(request, up, scan_id, name, extension, content_length,
+                                     reservation)
+    except BaseException:
+        # web W7: an upload that ends without a stored file holds nothing
+        await run_in_threadpool(up.store.release_upload, reservation)
+        raise
 
+
+async def _receive_upload(request: Request, up: Uploads, scan_id: str, name: str,
+                          extension: str, content_length: int, reservation: str) -> Any:
     received = 0
     pending = bytearray()
+    touched = time.monotonic()
     try:
         writer = up.storage.writer(scan_id)
         await run_in_threadpool(writer.__enter__)
@@ -827,6 +1061,9 @@ async def upload_file(scan_id: str, request: Request,
                 if len(pending) >= UPLOAD_WRITE_BYTES:
                     await run_in_threadpool(writer.write, bytes(pending))
                     pending.clear()
+                    if time.monotonic() - touched > UPLOAD_TOUCH_S:  # web W7: still sending
+                        await run_in_threadpool(up.store.touch_upload, reservation)
+                        touched = time.monotonic()
             if received != content_length:
                 raise HTTPException(400, "incomplete_upload")
             if pending:
@@ -843,31 +1080,37 @@ async def upload_file(scan_id: str, request: Request,
         if exc.errno == errno.ENOSPC:
             raise HTTPException(507, "storage_full") from None
         raise HTTPException(500, "upload_failed") from None
-    return await run_in_threadpool(_register_upload, up, scan_id, name, extension, writer.result)
+    return await run_in_threadpool(_register_upload, up, scan_id, name, extension, writer.result,
+                                   reservation)
 
 
 UPLOAD_WRITE_BYTES = 1024 * 1024  # bytes handed to the threadpool per write
+UPLOAD_TOUCH_S = 30.0  # web W7: renew an upload's reservation this often (its TTL is 120 s)
 
 
-def _admit_upload(up: Uploads, scan_id: str, content_length: int) -> None:
+def _admit_upload(up: Uploads, scan_id: str, content_length: int) -> str:
+    """Hold room for the file (web W7); returns the reservation."""
     if _scan(up, scan_id)["state"] != "draft":
         raise HTTPException(409, "scan_not_draft")
-    used = sum(f["size_bytes"] for f in up.store.list_scan_files(scan_id))
-    if used + content_length > UPLOAD_MAX_BYTES:
-        raise HTTPException(413, "upload_size_limit")
     if shutil.disk_usage(up.storage.root).free < content_length + FREE_DISK_MARGIN:
         raise HTTPException(507, "storage_full")
+    try:
+        return up.store.reserve_upload(scan_id, content_length)
+    except StoreError as exc:
+        if exc.code == "upload_size_limit":  # with the files stored and those still uploading
+            raise HTTPException(413, exc.code) from None
+        raise _http_error(exc.code) from None
 
 
 def _register_upload(up: Uploads, scan_id: str, name: str, extension: str,
-                     stored: Any) -> dict[str, Any]:
+                     stored: Any, reservation: str) -> dict[str, Any]:
     # Mask the stem only: "a@example.com.txt" is itself an email address, and
     # masking it whole would drop the extension the download needs.
     display_name = mask_locator(name[:-len(extension)], up.keyring.fingerprint) + extension
     try:
         file_id = up.store.add_scan_file(scan_id, UploadedFile(
             display_name=display_name, extension=extension, size_bytes=stored.size_bytes,
-            content_sha256=stored.sha256, storage_key=stored.storage_key))
+            content_sha256=stored.sha256, storage_key=stored.storage_key), reservation)
     except StoreError as exc:
         up.storage.delete(stored.storage_key)  # nothing points at it
         if exc.code == "upload_size_limit":  # a concurrent upload took the room

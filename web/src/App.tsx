@@ -19,6 +19,7 @@ import { RunningScans } from "./pages/RunningScans";
 import { Upload } from "./pages/Upload";
 import { SessionGate } from "./session/SessionGate";
 import { AppShell } from "./shell/AppShell";
+import { UploadsProvider } from "./upload-queue/UploadQueue";
 
 /** Routes for the 7 designed screens, in the order a scan moves through them. */
 export const ROUTES = {
@@ -51,6 +52,7 @@ export function App() {
   return (
     <AnnouncerProvider>
       <SessionGate>
+      <UploadsProvider>
       <AppShell>
         <Routes>
           <Route path={ROUTES.overview} element={<Overview />} />
@@ -75,6 +77,7 @@ export function App() {
           <Route path="*" element={<Placeholder title="Page not found" />} />
         </Routes>
       </AppShell>
+      </UploadsProvider>
       </SessionGate>
     </AnnouncerProvider>
   );

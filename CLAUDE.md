@@ -100,11 +100,18 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   docs/runbooks/upload-server.md)
 - worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
   honours pause/stop, then runs queued redactions and the retention sweep; when neither had
-  work, one requested or due folder source (jobs/folders.py, gap T59)
+  work, one requested or due saved source (jobs/saved.py; gap T59, web W24)
 - jobs/folders.py: folders on the scanning machine chosen in the web UI (gap T59): the
   admin-only folder picker (GET /v1/folders: subfolder names and supported-file counts, no
   links, PII_SCAN_ROOTS narrows it) and folder sources (/v1/folder-sources, store table
   folder_sources) read in place by the worker with jobs.run_job, uploads first
+- jobs/saved.py: sources of every kind added in the web UI with their credentials (web W24):
+  one pydantic form per kind (/v1/source-forms), database URLs built on the server,
+  credentials AES-GCM under PII_SOURCE_KEY_FILE (their own key) bound to the source's name
+  and kind, write-only, decrypted only into memory (connectors/base.secrets_in_memory); a
+  change of where they go needs them again; PII_SOURCE_HOSTS limits hosts; Test Connection
+  (jobs.probe_source, SFTP host keys confirmed, never trusted on first use); SavedScans runs
+  them in the worker; store table folder_sources (migration 0023) and source_events
 - extract/isolation.py: child process with time/memory limits for untrusted parsing
 - transform/results.py: results totals (detected = redacted + not redacted + awaiting)
   A finding that needs review starts as Keep (store._resolve, provenance
@@ -245,7 +252,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,
   PII_API_KEYS_FILE; PII_UI_API_KEY is optional and skips the sign-in page;
-  PII_PSEUDONYM_KEY_FILE is optional: without it the hash and pseudonymize styles are refused)
+  PII_PSEUDONYM_KEY_FILE is optional: without it the hash and pseudonymize styles are refused;
+  PII_SOURCE_KEY_FILE is optional: without it sources with credentials cannot be saved in the UI)
 - Web: cd web && npm test | npm run build | npm run check:bundle | npm run e2e
 - Image: deploy/smoke.sh (builds it; checks non-root and a scan with no network)
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)

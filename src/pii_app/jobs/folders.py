@@ -11,23 +11,12 @@ it holds, never a file's name or content.
 - Errors are fixed codes (FolderError); paths are never logged.
 """
 
-import copy
-import dataclasses
-import logging
 import os
-import threading
-from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..audit.keys import KeyRing
 from ..extract.core import ALLOWED
-from ..pipeline import Pipeline
-from ..settings import Settings
-from ..store.store import Store
-from .jobs import Job, JobConfigError, RunnerConfig, run_job
-
-log = logging.getLogger(__name__)
+from .jobs import Job
 
 MAX_FOLDERS = 500  # subfolders shown at once; the rest are counted as not shown
 MAX_ENTRIES = 20_000  # entries looked at in one folder: a huge folder is not walked whole
@@ -102,57 +91,11 @@ def folder_job(source: dict[str, Any]) -> Job:
                                "source": {"kind": "fs", "root": source["root"]}})
 
 
-class FolderScans:
-    """The upload worker's folder-source step: claim one requested or due folder source and
-    run it. The worker calls it only when no upload scan or redaction is waiting (uploads
-    first); a run in progress is not interrupted, and the worker's heartbeat goes on."""
+def __getattr__(name: str) -> Any:
+    """FolderScans is jobs/saved.SavedScans since web W24 (it runs saved sources of every
+    kind, folder sources among them)."""
+    if name == "FolderScans":
+        from .saved import SavedScans
 
-    def __init__(self, store: Store, pipeline: Pipeline, keyring: KeyRing, settings: Settings,
-                 heartbeat: Callable[[], None], config: RunnerConfig | None = None,
-                 heartbeat_seconds: float = 10.0):
-        self.store, self.pipeline, self.keyring, self.settings = store, pipeline, keyring, settings
-        self.heartbeat, self.heartbeat_seconds = heartbeat, heartbeat_seconds
-        self.config = config or RunnerConfig.from_env()
-        self._with_ocr: Pipeline | None = None
-
-    def _pipeline(self) -> Pipeline:
-        """The worker's pipeline with the configured OCR engine: a folder scan extracts in
-        this process, while an upload's child process builds its own. Built at first use."""
-        if self._with_ocr is None:
-            scoped = copy.copy(self.pipeline)
-            if scoped.ocr_engine is None and self.settings.ocr:
-                from ..providers import build_ocr_engine
-
-                scoped.ocr_engine = build_ocr_engine(self.settings)
-            self._with_ocr = scoped
-        return self._with_ocr
-
-    def _beat(self, stop: threading.Event) -> None:
-        while not stop.wait(self.heartbeat_seconds):
-            try:
-                self.heartbeat()
-            except Exception as exc:  # never the message: the run goes on regardless
-                log.warning("worker heartbeat failed", extra={"error": type(exc).__name__})
-
-    def run_once(self) -> bool:
-        """Run one claimed folder source. Returns False when none was requested or due."""
-        source = self.store.claim_folder_scan()
-        if source is None:
-            return False
-        stop = threading.Event()
-        beat = threading.Thread(target=self._beat, args=(stop,), daemon=True)
-        beat.start()
-        try:
-            # Checked again: the folder may have become a link, or PII_SCAN_ROOTS changed.
-            check_folder(source["root"], self.settings.scan_roots)
-            # web W41: gives way to a queued upload between files; says who asked for it
-            run_job(folder_job(source), store=self.store, pipeline=self._pipeline(),
-                    keyring=self.keyring, settings=self.settings,
-                    config=dataclasses.replace(self.config, yield_to_uploads=True),
-                    started_by=source.get("requested_by"))
-        except (FolderError, JobConfigError) as exc:
-            log.warning("folder source not run", extra={"code": exc.code})
-        finally:
-            stop.set()
-            beat.join()
-        return True
+        return SavedScans
+    raise AttributeError(name)

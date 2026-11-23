@@ -158,6 +158,17 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
   align-items: center; justify-content: center; gap: 14px; padding: 32px 20px; text-align: center;
   transition: background-color 200ms; }
 .drop:hover { border-color: var(--primary); background: var(--highlight); }
+/* web W7: the upload's name, the size meter and the files that were not added */
+.upload-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.upload-name > input { flex: 1 1 280px; max-width: 440px; min-height: 44px; }
+.files-head { padding: 0 20px; display: flex; flex-wrap: wrap; align-items: flex-end;
+  justify-content: space-between; gap: 12px 24px; }
+.size-meter { flex: 0 1 280px; min-width: 200px; display: flex; flex-direction: column; gap: 6px; }
+.not-added { margin: 4px 20px 12px; padding: 12px 16px; display: flex; align-items: flex-start; gap: 12px;
+  border: 1px solid color-mix(in oklch, var(--destructive) 35%, transparent); border-radius: 12px;
+  background: color-mix(in oklch, var(--destructive) 6%, var(--card)); font-size: 14px; }
+.not-added > svg { flex: none; width: 20px; height: 20px; margin-top: 2px; color: var(--destructive); }
+.not-added li { overflow-wrap: anywhere; }
 .drop-icon { display: inline-flex; width: 64px; height: 64px; border-radius: 999px; align-items: center;
   justify-content: center; background: var(--accent); color: var(--accent-foreground); }
 .drop-icon svg { width: 32px; height: 32px; }
@@ -796,6 +807,17 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .src-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px;
   line-height: 1.5; background: var(--highlight); box-shadow: inset 0 0 0 1px var(--dsg-action-border, var(--border)); }
 .src-note svg { flex: none; width: 18px; height: 18px; color: var(--primary); margin-top: 1px; }
+/* web W24: connect a source with its credentials (SourceForm.tsx) */
+.sf-group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sf-group > legend { display: flex; align-items: center; gap: 6px; padding: 0; margin-bottom: 4px; }
+.sf-icon { width: 14px; height: 14px; flex: none; }
+.sf-textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 10px; font-size: 12px;
+  border: 1px solid var(--border); background: var(--background); color: var(--foreground); resize: vertical; }
+.sf-ok svg { color: var(--success, var(--primary)); }
+.sf-warn { background: color-mix(in oklch, var(--warning) 12%, transparent); }
+.sf-warn svg { color: oklch(0.48 0.17 48); }
+.sf-pinned { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.src-waiting { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 /* gap T59: Scan a Folder, one level of the scanning machine's folders at a time */
 .src-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .fs-current { display: flex; flex-direction: column; gap: 4px; }

@@ -26,6 +26,7 @@ import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, Select, Switch } from "../ds";
 import { usePoll } from "../hooks/usePoll";
+import { useUploadsIfAny } from "../upload-queue/UploadQueue";
 import { CATEGORY_SHORT, clearSetup, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
          scanConfig, setupFromPolicy, type Setup } from "../setup";
 
@@ -56,6 +57,9 @@ export function Configure() {
   const [starting, setStarting] = useState(false);
   const [startProblem, setStartProblem] = useState<string | null>(null);
   const announce = useAnnounce();
+  // web W7: files of this scan still uploading (the person continued while they finish)
+  const uploads = useUploadsIfAny();
+  const uploading = uploads?.scanId === id ? uploads.inFlight : 0;
 
   useEffect(() => {
     if (catalog.data && !setup) setSetup(loadSetup(id, catalog.data));
@@ -84,6 +88,7 @@ export function Configure() {
       // A policy's own styles per type go with the configuration (PRD X2): how each type is
       // written when redacted, never a decision to redact it (review of PR #9).
       await api.startScan(id, scanConfig(catalogData, chosen));
+      if (uploads?.scanId === id) uploads.finish();  // web W7: this upload is now a scan
       clearSetup(id);
       announce("Detection started");
       navigate(`/scans/${id}`);
@@ -129,17 +134,19 @@ export function Configure() {
                         }}
                         undo={undo} onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
                         onBack={() => navigate("/scans/new")}
-                        starting={starting} startProblem={startProblem}
+                        starting={starting} startProblem={startProblem} uploading={uploading}
                         onContinue={() => void start(catalog.data!, current)} />;
 }
 
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
-                                starting = false, startProblem = null,
+                                starting = false, startProblem = null, uploading = 0,
                                 policies = [], onSavePolicy, onDeletePolicy,
                                 customTypes = [], onAddCustomType, onDeleteCustomType, scanId }: {
   catalog: Catalog; setup: Setup; files: number; undo: Setup | null; scanId?: string;
   onChange: (next: Setup, undoTo?: Setup) => void; onBack: () => void; onContinue: () => void;
   starting?: boolean; startProblem?: string | null;
+  /** web W7: files still uploading; detection starts once they have. */
+  uploading?: number;
   policies?: Policy[];
   /** Both return a problem to show, or null when done. */
   onSavePolicy?: (name: string) => Promise<string | null>;
@@ -228,7 +235,8 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   // PRD C4: summary line
   const summary = `${chosen.size} of ${catalog.data_types.length} data types on`;
   const startButton = (
-    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting} onClick={onContinue}>
+    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting || uploading > 0}
+            onClick={onContinue}>
       <Play aria-hidden="true" />{starting ? "Starting…" : "Start Detection"}
     </Button>
   );
@@ -482,6 +490,12 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           {chosen.size === 0 && <span className="inline-error" role="alert">Turn on at least one data type.</span>}
           {startProblem && <span role="alert" className="inline-error">{startProblem}</span>}
+          {uploading > 0 && (
+            <span className="muted" role="status">
+              {uploading === 1 ? "1 file is" : `${uploading.toLocaleString()} files are`} still uploading.
+              Detection can start once {uploading === 1 ? "it has" : "they have"}.
+            </span>
+          )}
           {startButton}
         </div>
       </div>
