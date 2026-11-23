@@ -1,14 +1,16 @@
 """SQL connector (gap T10: sampling A1, metadata-only A9, gap O1, O2). Synthetic data only.
 
-Runs on SQLite always; on PostgreSQL, MySQL and MariaDB too when PII_TEST_POSTGRES_URL,
-PII_TEST_MYSQL_URL and PII_TEST_MARIADB_URL are set (gap T57; e.g. mysql:8.4 and mariadb:11 in
-Docker, mysql+pymysql://root:pw@127.0.0.1:33061/piitest).
+Runs on SQLite always; on PostgreSQL, MySQL, MariaDB and Oracle too when PII_TEST_POSTGRES_URL,
+PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL and PII_TEST_ORACLE_URL are set (gap T57; e.g. mysql:8.4
+and mariadb:11 in Docker, mysql+pymysql://root:pw@127.0.0.1:33061/piitest; gap T61: Oracle Free
+23ai in Docker, oracle+oracledb://piitest:pw@127.0.0.1:15210/?service_name=FREEPDB1).
 """
 
 import json
 import os
 import secrets
 import sqlite3
+import time
 import uuid
 import warnings
 
@@ -16,6 +18,7 @@ import pytest
 import sqlalchemy as sa
 
 from pii_app.audit.keys import load_keyring
+from pii_app.connectors.base import SourceError
 from pii_app.connectors.sql import SqlConnector, name_candidates
 from pii_app.jobs.diff import finding_status
 from pii_app.jobs.jobs import Job, JobConfigError, RunnerConfig, load_job, run_job
@@ -27,6 +30,24 @@ from pii_app.store.store import Store
 SETTINGS = Settings(provider="none", ocr=False)
 CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_seconds=300)
 EVIL = 'x"; DROP TABLE customers; --'
+EVIL_ORACLE = "x'; DROP TABLE customers; --"  # gap T61: an Oracle quoted name holds no '"'
+
+
+def is_oracle(url: str) -> bool:
+    return url.startswith("oracle")
+
+
+def settle(url: str) -> None:
+    """gap T61: an Oracle read-only transaction refuses a table whose definition changed in the
+    last few seconds (ORA-01466); a scan reads it on its next run. The tests wait instead."""
+    if is_oracle(url):
+        time.sleep(4)
+
+
+def quoted(url: str, name: str) -> str:
+    """A lower-case name as the tables here were created: on Oracle (gap T61) SQLAlchemy writes
+    it unquoted, so the database holds it in upper case."""
+    return name if is_oracle(url) else f'"{name}"'
 
 
 def admin_engine(url: str) -> sa.Engine:
@@ -39,11 +60,12 @@ def admin_engine(url: str) -> sa.Engine:
 
 
 SERVERS = {"postgres": "PII_TEST_POSTGRES_URL", "mysql": "PII_TEST_MYSQL_URL",
-           "mariadb": "PII_TEST_MARIADB_URL"}
+           "mariadb": "PII_TEST_MARIADB_URL", "oracle": "PII_TEST_ORACLE_URL"}
 
 
 def make_db(url: str, rows: int = 300):
     engine = admin_engine(url)
+    evil = EVIL_ORACLE if is_oracle(url) else EVIL
     meta = sa.MetaData()
     customers = sa.Table(
         "customers", meta,
@@ -51,7 +73,7 @@ def make_db(url: str, rows: int = 300):
         sa.Column("email", sa.String(100)),
         sa.Column("phone", sa.String(20)),
         sa.Column("photo", sa.LargeBinary),
-        sa.Column(EVIL, sa.String(50)),
+        sa.Column(evil, sa.String(50)),
     )
     sa.Table("settings", meta, sa.Column("key", sa.String(20)), sa.Column("value", sa.String(20)))
     sa.Table("kyc", meta, sa.Column("id", sa.Integer, primary_key=True),
@@ -62,14 +84,15 @@ def make_db(url: str, rows: int = 300):
     with engine.begin() as conn:
         conn.execute(customers.insert(), [
             {"id": i, "email": f"user{i}@example.com", "phone": None if i % 10 == 0 else "555-123-4567",
-             "photo": b"\x89PNG", EVIL: "plain"} for i in range(1, rows + 1)])
+             "photo": b"\x89PNG", evil: "plain"} for i in range(1, rows + 1)])
         conn.execute(sa.text("INSERT INTO settings VALUES ('theme', 'dark')"))
         conn.execute(sa.text("INSERT INTO kyc (id, aadhaar_no, \"customerEmail\") "
                              "VALUES (1, 'not read', 'not read either')"))
     engine.dispose()
+    settle(url)
 
 
-@pytest.fixture(params=["sqlite", "postgres", "mysql", "mariadb"])
+@pytest.fixture(params=["sqlite", "postgres", "mysql", "mariadb", "oracle"])
 def db_url(request, tmp_path):
     if request.param == "sqlite":
         url = f"sqlite:///{tmp_path / 'source.db'}"
@@ -83,8 +106,8 @@ def db_url(request, tmp_path):
     engine = admin_engine(url)  # the CI database is shared with the store tests
     with engine.begin() as conn:
         for name in ("customers", "settings", "kyc", "broken"):
-            conn.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"' if name == "broken"
-                                 else f'DROP TABLE IF EXISTS "{name}"'))
+            conn.execute(sa.text(f"DROP VIEW IF EXISTS {quoted(url, name)}" if name == "broken"
+                                 else f"DROP TABLE IF EXISTS {quoted(url, name)}"))
     engine.dispose()
 
 
@@ -306,9 +329,11 @@ def test_new_column_and_new_entity_raise_one_drift_alert(env, db_url):
 
     engine = admin_engine(db_url)
     with engine.begin() as conn:
-        conn.execute(sa.text("ALTER TABLE settings ADD COLUMN contact VARCHAR(100)"))
+        add = "ADD" if is_oracle(db_url) else "ADD COLUMN"
+        conn.execute(sa.text(f"ALTER TABLE settings {add} contact VARCHAR(100)"))
         conn.execute(sa.text("UPDATE settings SET contact = 'ops@example.com'"))
     engine.dispose()
+    settle(db_url)
 
     second = run(env, j)
     assert second.summary["schema_drift"] == {"tables_changed": 1, "new_tables": 0}
@@ -324,9 +349,10 @@ def test_dropped_column_and_new_table_are_reported(env, db_url):
     run(env, j)
     engine = admin_engine(db_url)
     with engine.begin() as conn:
-        conn.execute(sa.text('ALTER TABLE settings DROP COLUMN "value"'))
+        conn.execute(sa.text(f"ALTER TABLE settings DROP COLUMN {quoted(db_url, 'value')}"))
         conn.execute(sa.text("CREATE TABLE extra (note VARCHAR(20))"))
     engine.dispose()
+    settle(db_url)
     second = run(env, j)
     assert second.summary["schema_drift"] == {"tables_changed": 1, "new_tables": 1}
     [event] = drift_events(env, j)
@@ -352,8 +378,10 @@ def test_metadata_only_drift_uses_column_names(env, db_url):
     run(env, j)
     engine = admin_engine(db_url)
     with engine.begin() as conn:
-        conn.execute(sa.text("ALTER TABLE settings ADD COLUMN aadhaar_no VARCHAR(20)"))
+        add = "ADD" if is_oracle(db_url) else "ADD COLUMN"
+        conn.execute(sa.text(f"ALTER TABLE settings {add} aadhaar_no VARCHAR(20)"))
     engine.dispose()
+    settle(db_url)
     run(env, j)
     [event] = drift_events(env, j)
     assert event["tables"][0]["new_entities_by_column"] == {"aadhaar_no": ["IN_AADHAAR"]}
@@ -368,6 +396,7 @@ def test_column_named_after_a_value_is_masked_in_finding_paths(env, db_url):
         conn.execute(sa.text('CREATE TABLE odd ("ravi@example.com" VARCHAR(50))'))
         conn.execute(sa.text("INSERT INTO odd VALUES ('asha@example.com')"))
     engine.dispose()
+    settle(db_url)
     try:
         j = job(env, include=["odd"])
         run(env, j)
@@ -557,8 +586,8 @@ def test_a_mysql_url_without_a_driver_uses_pymysql(env, db_url):
 # gap T57: a column whose values are bytes though its type is not a binary one (MySQL's spatial
 # types; a made-up type on SQLite) is skipped as a binary column is, never read as text.
 def test_a_column_that_holds_bytes_is_skipped(env, db_url):
-    if db_url.startswith("postgresql"):
-        pytest.skip("PostgreSQL's geometric types are read as text")
+    if db_url.startswith(("postgresql", "oracle")):
+        pytest.skip("PostgreSQL's geometric types are read as text; Oracle has no POINT")
     engine = admin_engine(db_url)
     with engine.begin() as conn:
         if db_url.startswith("sqlite"):
@@ -606,3 +635,100 @@ def test_mysql_driver_names_pymysql_only_when_none_is_named():
     assert name("mariadb://u:p@h/d") == "mariadb+pymysql"
     assert name("mysql+mysqldb://u:p@h/d") == "mysql+mysqldb"  # one named is kept
     assert name("postgresql+psycopg://u:p@h/d") == "postgresql+psycopg"
+    assert name("oracle://u:p@h/?service_name=s") == "oracle+oracledb"  # gap T61
+
+
+# --- Oracle (gap T61) ---------------------------------------------------------------------
+
+
+def _oracle_only(db_url):
+    if not is_oracle(db_url):
+        pytest.skip("Oracle only")
+
+
+# gap T61: ALL_TABLES.NUM_ROWS, and random rows from a DBMS_RANDOM filter, never count(*) or a
+# sort of the whole table.
+def test_large_oracle_table_is_estimated_not_counted_or_sorted(env, db_url, monkeypatch):
+    import pii_app.connectors.sql as sql_mod
+
+    _oracle_only(db_url)
+    engine = admin_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("BEGIN DBMS_STATS.GATHER_TABLE_STATS(USER, 'CUSTOMERS'); END;"))
+    engine.dispose()
+    monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
+    connector = SqlConnector(env["secret"], sample_rows=50)
+    ref = next(r for r in connector.list_assets() if r.locator == "customers")
+    seen = _statements(connector)
+    documents, coverage, extra = connector.scan(ref)
+    connector.close()
+    assert not any("count(" in s for s in seen)
+    random_reads = [s for s in seen if "order by dbms_random.value" in s]
+    assert random_reads and all("where dbms_random.value <" in s for s in random_reads)
+    assert extra["rows_total_estimated"] is True and extra["rows_total"] == 300
+    assert coverage == f"sampled:{extra['rows_read']}/~300"
+    assert 25 <= extra["rows_read"] <= 50
+    assert "user300@example.com" in "\n".join(s.text for d in documents for s in d.segments)
+
+
+# gap T61: every transaction starts read-only (Oracle has no read-only session), and each round
+# trip has a time limit.
+def test_oracle_transactions_are_read_only_and_time_out(env, db_url):
+    _oracle_only(db_url)
+    connector = SqlConnector(env["secret"])
+    with connector.engine().connect() as conn:
+        assert conn.connection.dbapi_connection.call_timeout == 60_000
+        for _ in range(2):  # a new transaction after a rollback is read-only too
+            with pytest.raises(sa.exc.SQLAlchemyError):
+                conn.execute(sa.text("DELETE FROM settings"))
+            conn.rollback()
+    connector.close()
+    engine = admin_engine(db_url)
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM settings")).scalar_one() == 1
+    engine.dispose()
+
+
+# gap T61: a URL that names no driver uses python-oracledb; `protocol=tcps` is honoured (SQLAlchemy's
+# own descriptor would say TCP), so against a server without TLS the connection fails.
+def test_an_oracle_url_without_a_driver_uses_oracledb_and_tcps_is_kept(env, db_url):
+    _oracle_only(db_url)
+    plain = env["tmp"] / "plain.url"
+    plain.write_text(db_url.replace("oracle+oracledb://", "oracle://"))
+    connector = SqlConnector(str(plain), include=["settings"])
+    assert connector.engine().driver == "oracledb"
+    assert [r.locator for r in connector.list_assets()] == ["settings"]
+    connector.close()
+    tls = env["tmp"] / "tls.url"
+    tls.write_text(db_url + "&protocol=tcps")
+    with pytest.raises(SourceError) as error:
+        SqlConnector(str(tls)).engine()
+    assert error.value.code == "sql_connect_failed"
+
+
+@pytest.mark.parametrize("url,expect", [
+    ("oracle+oracledb://u:p@db.internal:1522/?service_name=ORCLPDB1&protocol=tcps",
+     "(PROTOCOL=tcps)(HOST=db.internal)(PORT=1522))(CONNECT_DATA=(SERVICE_NAME=ORCLPDB1))"
+     "(SECURITY=(SSL_SERVER_DN_MATCH=ON))"),
+    ("oracle+oracledb://u:p@db.internal/ORCL", "(PROTOCOL=tcp)(HOST=db.internal)(PORT=1521))"
+     "(CONNECT_DATA=(SID=ORCL))"),
+])
+def test_the_oracle_descriptor_is_built_with_its_tls(url, expect):
+    pytest.importorskip("oracledb")
+    from pii_app.connectors.sql import oracle_dsn
+
+    assert expect in oracle_dsn(sa.engine.make_url(url))
+
+
+@pytest.mark.parametrize("url", [
+    "oracle+oracledb://u:p@tns_alias",                                  # TLS unknown
+    "oracle+oracledb://u:p@h/?service_name=s&protocol=ssl",
+    "oracle+oracledb://u:p@h/?service_name=s&ssl_server_dn_match=no",
+    "oracle+oracledb://u:p@h/SID?service_name=s",
+])
+def test_an_oracle_url_whose_encryption_is_unknown_is_refused(url):
+    from pii_app.connectors.sql import oracle_dsn
+
+    with pytest.raises(SourceError) as error:
+        oracle_dsn(sa.engine.make_url(url))
+    assert error.value.code == "sql_url_invalid"

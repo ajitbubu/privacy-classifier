@@ -153,7 +153,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     and MariaDB from information_schema, with a RAND() filter) | full |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped (and columns whose
-    values are bytes: spatial types); MySQL and MariaDB through PyMySQL (`mysql` extra; gap T57)
+    values are bytes: spatial types); MySQL and MariaDB through PyMySQL (`mysql` extra; gap T57);
+    Oracle through python-oracledb thin (`oracle` extra; gap T61): sql.oracle_dsn builds the
+    descriptor (SQLAlchemy drops protocol=tcps), each transaction SET TRANSACTION READ ONLY
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
   - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
     JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
@@ -235,7 +237,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -339,6 +341,6 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   a JDBC-shaped fake for DB2 for i, a fake Salesforce org, a fake Drive API; real-service tests
   are T58; MongoDB, MySQL and MariaDB run against real servers with PII_TEST_MONGODB_URL,
   PII_TEST_MYSQL_URL and PII_TEST_MARIADB_URL);
-  SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
+  a SQL Server driver is not bundled; SharePoint Server (on-premises) is
   not supported
 - Policy versioning with legal review

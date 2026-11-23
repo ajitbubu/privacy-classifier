@@ -241,6 +241,10 @@ def test_refusals_before_anything_is_written(env, tmp_path):
     with pytest.raises(TransformError, match="target_url_secret_unreadable"):
         transform_job(_job(env, target_url_secret=str(env["tmp"] / "missing.url")), Pipeline(),
                       _settings(env))
+    oracle = env["tmp"] / "oracle.url"  # gap T61: Oracle is a source only
+    oracle.write_text("oracle://u:p@db.internal/?service_name=s")
+    with pytest.raises(TransformError, match="target_engine_unsupported"):
+        transform_job(_job(env, target_url_secret=str(oracle)), Pipeline(), _settings(env))
     engine = admin_engine(env["target"])
     names = sa.inspect(engine).get_table_names(schema=env["schema"]) if (
         env["schema"] is None or sa.inspect(engine).has_schema(env["schema"])) else []

@@ -41,7 +41,7 @@ def test_every_kind_has_a_form_and_secrets_are_credentials_only():
         assert all(f["type"] != "secret" for f in kind["fields"])
         assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])
     sql = {f["name"]: f for f in kinds["sql"]["fields"]}
-    assert sql["engine"]["options"] == ["postgresql", "mysql", "mariadb"]  # never sqlite
+    assert sql["engine"]["options"] == ["postgresql", "mysql", "mariadb", "oracle"]  # never sqlite
     assert sql["host"]["host"] and sql["host"]["bound"] and not sql["database"]["bound"]
     assert [f["name"] for f in kinds["sql"]["fields"]][-1] == "exclude"  # reading options last
 
@@ -85,6 +85,23 @@ def test_the_sql_url_is_built_on_the_server(engine, tls, expect):
     assert url.password == PASSWORD and url.host == "db.internal" and url.database == "crm"
     assert url.drivername == {"postgresql": "postgresql+psycopg"}.get(engine, f"{engine}+pymysql")
     assert {k: v for k, v in url.query.items() if k != "connect_timeout"} == expect
+
+
+# gap T61: on Oracle the database name is the service name; TLS is tcps, and "require" turns off
+# only the check of the server's name (python-oracledb still checks the certificate's authority).
+@pytest.mark.parametrize("tls, protocol, match", [
+    ("verify", "tcps", "true"), ("require", "tcps", "false"), ("off", "tcp", "false")])
+def test_the_oracle_url_is_built_on_the_server(tls, protocol, match):
+    from pii_app.connectors.sql import oracle_dsn
+
+    form, creds = saved.parse("sql", {**SQL, "engine": "oracle", "port": None, "tls": tls},
+                              {"password": PASSWORD})
+    url = sa.engine.make_url(saved.sql_url(form, creds["password"]))
+    assert url.drivername == "oracle+oracledb" and url.password == PASSWORD
+    assert url.database is None and dict(url.query) == {
+        "service_name": "crm", "protocol": protocol, "ssl_server_dn_match": match}
+    pytest.importorskip("oracledb")
+    assert f"(PROTOCOL={protocol})(HOST=db.internal)(PORT=1521)" in oracle_dsn(url)
 
 
 def test_mysql_verify_checks_the_certificate_and_host(monkeypatch, tmp_path):
