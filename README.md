@@ -30,7 +30,7 @@ src/pii_app/
   api/           authenticated REST API (FastAPI; `pii_app.api:app`)
   store/         store, encrypted storage, migrations, upload retention
   jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
-  connectors/    folder, SQL, DB2 for i, S3, SFTP, SharePoint, Salesforce
+  connectors/    folder, SQL, DB2 for i, S3, SFTP, SharePoint, Salesforce, Google Drive
   train/         training data, LoRA fine-tuning, verifier training, review export
   eval/          span and value evaluation, gates, score calibration
 tests/

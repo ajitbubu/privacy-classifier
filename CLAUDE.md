@@ -157,6 +157,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     one asset per object read as a table (sql.rows_result); sampled = newest by
     LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to
     the login host; needs internet (no air gap). Files (ContentVersion) not yet (T54b)
+  - gdrive.py (gap T55): Google Drive files via the Drive API v3; a service account's JWT
+    signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
+    drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
+    types and shortcuts skipped; md5/version change token; needs internet (no air gap)
   - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried)
 - transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
   copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
@@ -309,7 +313,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph,
-  a JDBC-shaped fake for DB2 for i, a fake Salesforce org; real-service tests are T58);
+  a JDBC-shaped fake for DB2 for i, a fake Salesforce org, a fake Drive API; real-service tests
+  are T58);
   MySQL, SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
   not supported
 - Policy versioning with legal review
