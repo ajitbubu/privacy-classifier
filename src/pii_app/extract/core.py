@@ -29,6 +29,7 @@ ALLOWED = {
     ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
     ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (gap T19b)
     ".pptx", ".html", ".htm", ".rtf", ".xls", ".bmp", ".gif", ".webp",  # web W18 (PRD U2)
+    ".zip",  # web W19 (PRD U7): read member by member (extract_documents, extract_stream)
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -437,6 +438,8 @@ def extract(
     ocr_engine: Any = None,
 ) -> Document:
     suffix = validate_filename(filename)
+    if suffix == ".zip":  # web W19: one document per member, never one for the whole archive
+        raise ScanError("unsupported_file_type")
 
     if not data:
         raise ScanError("empty_file")
@@ -544,7 +547,7 @@ def extract(
                 add(body, f"{kind}_body", f"{kind}/body/{index}")
             for index, (name, payload) in enumerate(attachments, start=1):
                 attached = Path(name).suffix.lower()
-                if attached not in ALLOWED or attached in (".eml", ".msg") or not payload:
+                if attached not in ALLOWED or attached in (".eml", ".msg", ".zip") or not payload:
                     notes.append(f"Email attachment {index}: type not scanned.")
                     skipped.append(Skip(code="attachment_type_not_scanned",
                                         locus=f"{kind}/attachment/{index}"))
@@ -934,6 +937,12 @@ def extract_stream(fileobj: Any, filename: str, size: int, *, ocr: bool = True,
     bounded documents. Other types keep the MAX_BYTES limit. A large file that
     yields no text fails with no_text_extracted, as a small one does."""
     suffix = validate_filename(filename)
+    if suffix == ".zip":  # web W19: member by member from the seekable file, any size allowed
+        if size > STREAM_MAX_BYTES:
+            raise ScanError("file_size_limit")
+        yield from _archive(fileobj, size, ocr=ocr, force_pdf_ocr=force_pdf_ocr,
+                            ocr_lang=ocr_lang, ocr_engine=ocr_engine)
+        return
     if size <= MAX_BYTES:
         yield from extract_documents(fileobj.read(), filename, ocr=ocr,
                                      force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
@@ -959,6 +968,33 @@ def extract_stream(fileobj: Any, filename: str, size: int, *, ocr: bool = True,
         raise ScanError("document_parse_failed") from exc
     if not produced:  # never let an unreadable large file look like a clean one
         raise ScanError("no_text_extracted")
+
+
+def _archive(source: Any, size: int, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
+             ocr_engine: Any) -> Iterator[Document]:
+    """web W19 (PRD U7): an archive's members, each read as its own type."""
+    from .archive import NOTE, zip_documents
+    from .formats import check_signature
+
+    if not size:
+        raise ScanError("empty_file")
+    if isinstance(source, bytes):
+        head = source[:1024]
+    else:
+        head = source.read(1024)
+        source.seek(0)
+    check_signature(".zip", head)
+
+    def read_member(data: bytes, name: str) -> Iterator[Document]:
+        return extract_documents(data, name, ocr=ocr, force_pdf_ocr=force_pdf_ocr,
+                                 ocr_lang=ocr_lang, ocr_engine=ocr_engine)
+
+    first = True
+    for document in zip_documents(source, read_member=read_member, max_bytes=MAX_BYTES):
+        if first:
+            document = document.model_copy(update={"warnings": [*document.warnings, NOTE]})
+            first = False
+        yield document
 
 
 def _stream_large(fileobj: Any, suffix: str, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
@@ -1109,6 +1145,10 @@ def extract_documents(
     single-document limit. Chunks overlap, so the same value can be found twice;
     findings are de-duplicated by identity when stored."""
     suffix = validate_filename(filename)
+    if suffix == ".zip":  # web W19
+        yield from _archive(data, len(data), ocr=ocr, force_pdf_ocr=force_pdf_ocr,
+                            ocr_lang=ocr_lang, ocr_engine=ocr_engine)
+        return
     if suffix not in CHUNKED:
         yield extract(data, filename, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
                       ocr_engine=ocr_engine)

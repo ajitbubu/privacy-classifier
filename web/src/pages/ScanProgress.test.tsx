@@ -43,6 +43,33 @@ function renderPage(body: Scan, extra: Record<string, unknown> = {}) {
 }
 
 describe("Scan in Progress", () => {
+  // web W19 (PRD U7): an archive's files, one row each, with how each went and its findings
+  it("shows the files inside an archive on request", async () => {
+    const zip: ScanFile = { ...file(0, "done", 3), name: "bundle.zip", extension: ".zip", coverage: "partial",
+      coverage_reasons: [{ code: "archive_member_not_scanned", locus: "zip/3", detail: "member_type_not_scanned" }],
+      members: [
+        { locus: "zip/1", name: "team/notes.txt", extension: ".txt", size: 25, status: "scanned", code: null, findings: 2 },
+        { locus: "zip/2", name: "data/staff.csv", extension: ".csv", size: 40, status: "scanned", code: null, findings: 1 },
+        { locus: "zip/3", name: "tools/setup.exe", extension: ".exe", size: 17, status: "skipped", code: "member_type_not_scanned" },
+      ] };
+    renderPage(scan("completed", [zip], { finished_ms: t0 + 120_000 }));
+    const user = userEvent.setup();
+    const table = await screen.findByRole("table", { name: "Files" });
+    expect(within(table).queryByText("team/notes.txt")).toBeNull();
+    const toggle = within(table).getByRole("button", { name: /Show 3 files inside/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    await user.click(toggle);
+    const rows = within(table).getAllByRole("row").slice(2).map((r) => r.textContent);
+    expect(rows[0]).toContain("team/notes.txt");
+    expect(rows[0]).toContain("Scanned");
+    expect(rows[0]).toContain("2");
+    expect(rows[2]).toContain("tools/setup.exe");
+    expect(rows[2]).toContain("Skipped");
+    expect(rows[2]).toContain("This type of file isn't scanned.");
+    await user.click(within(table).getByRole("button", { name: /Hide 3 files inside/ }));
+    expect(within(table).queryByText("team/notes.txt")).toBeNull();
+  });
+
   // PRD P1, P2, P5, P6
   it("counts finished files only and shows the in-flight file separately", async () => {
     renderPage(scan("running", [file(0, "done", 5), file(1, "failed"), file(2, "detecting"), file(3, "queued")]));

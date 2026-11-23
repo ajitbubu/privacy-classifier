@@ -20,6 +20,14 @@ export interface ScanFile {
   findings_count: number; started_ms: number | null; finished_ms: number | null;
   /** web W16 (PRD P6): how far through the file the scan has got, while it runs. */
   progress_done?: number | null; progress_total?: number | null; progress_unit?: "pages" | "bytes" | null;
+  /** web W19 (PRD U7): an archive's files, each with how it went. */
+  members?: ArchiveMember[] | null;
+}
+
+/** web W19: one file inside an uploaded archive. */
+export interface ArchiveMember {
+  locus: string; name: string; extension: string; size: number;
+  status: "scanned" | "skipped" | "failed"; code: string | null; findings?: number;
 }
 
 /** A saved policy (PRD C8): a named selection of data types and settings. */

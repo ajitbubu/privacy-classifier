@@ -35,6 +35,7 @@ const TYPE_NAMES: Record<string, string> = {
   // web W18
   ".pptx": "PowerPoint deck", ".html": "Web page", ".htm": "Web page", ".rtf": "Rich text",
   ".xls": "Excel 97-2003 workbook", ".bmp": "Image (BMP)", ".gif": "Image (GIF)", ".webp": "Image (WEBP)",
+  ".zip": "ZIP archive",  // web W19
 };
 const typeName = (ext: string) => TYPE_NAMES[ext] ?? (ext ? ext.slice(1).toUpperCase() : "Unknown");
 

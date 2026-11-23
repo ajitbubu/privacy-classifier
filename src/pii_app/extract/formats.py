@@ -61,7 +61,7 @@ EXPECTED: dict[str, str | None] = {
     ".pdf": "pdf", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".tif": "tiff",
     ".tiff": "tiff", ".gif": "gif", ".bmp": "bmp", ".webp": "webp",
     ".docx": "zip", ".xlsx": "zip", ".pptx": "zip", ".xls": "ole", ".msg": "ole",
-    ".rtf": "rtf", ".parquet": "parquet", ".avro": "avro",
+    ".rtf": "rtf", ".parquet": "parquet", ".avro": "avro", ".zip": "zip",
     ".txt": None, ".md": None, ".log": None, ".csv": None, ".json": None, ".jsonl": None,
     ".xml": None, ".yaml": None, ".yml": None, ".eml": None, ".html": None, ".htm": None,
 }
