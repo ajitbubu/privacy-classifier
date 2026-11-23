@@ -1,4 +1,6 @@
+import ipaddress
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -89,6 +91,29 @@ def _device() -> str:
     return device
 
 
+def source_hosts(raw: str) -> tuple[str, ...]:
+    """web W24 (/cso of W24): PII_SOURCE_HOSTS, comma-separated. Each entry is an IP range
+    (an address or CIDR: 10.0.4.0/24, 10.0.4.7, fd00::/8), kept normalized, or a host name
+    pattern (db.internal, *.corp.example). A wildcard that looks like an IP (10.0.4.*) is
+    refused: as a name pattern it would also match a name such as 10.0.4.x.example, which
+    resolves wherever its owner says."""
+    entries = []
+    for entry in (part.strip().lower() for part in raw.split(",")):
+        if not entry:
+            continue
+        try:
+            entries.append(str(ipaddress.ip_network(entry, strict=False)))
+            continue
+        except ValueError:
+            pass
+        if re.fullmatch(r"[0-9.*:/\[\]]+", entry) and re.search(r"[0-9]", entry):
+            raise ValueError(f"PII_SOURCE_HOSTS: write IP ranges as CIDR (10.0.4.0/24), not {entry}")
+        if not re.fullmatch(r"[a-z0-9*][a-z0-9*.-]*", entry):
+            raise ValueError("PII_SOURCE_HOSTS: an entry is neither an IP range nor a host name pattern")
+        entries.append(entry)
+    return tuple(entries)
+
+
 def load_settings() -> Settings:
     provider = os.getenv("PII_NER_PROVIDER", "gliner2").strip().lower()
 
@@ -160,9 +185,7 @@ def load_settings() -> Settings:
                   os.getenv("PII_SCAN_ROOTS", "").split(os.pathsep) if root.strip())
     if any(not os.path.isabs(root) for root in roots):
         raise ValueError("PII_SCAN_ROOTS must list absolute paths")
-    # web W24: host names or patterns (db.internal, *.corp.example, 10.0.4.*), comma-separated
-    hosts = tuple(host.strip().lower() for host in os.getenv("PII_SOURCE_HOSTS", "").split(",")
-                  if host.strip())
+    hosts = source_hosts(os.getenv("PII_SOURCE_HOSTS", ""))
 
     return Settings(
         provider=provider,

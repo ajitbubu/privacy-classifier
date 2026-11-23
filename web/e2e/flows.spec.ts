@@ -175,15 +175,15 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
   };
   await page.getByRole("radio", { name: /^Asterisks/ }).check({ force: true });
   await choose("Asterisk character", /^#/);
-  await choose("Asterisk length", "Always 5 characters");
+  await choose("Asterisk length", "Fixed (8 characters)");  // web K17, W9
   // The live examples follow the options (PRD X8).
   const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
-  await expect(compare.locator(".compare-row--on dd")).toHaveText(/^#####(, #####)*$/);
+  await expect(compare.locator(".compare-row--on dd")).toHaveText(/^########(, ########)*$/);
   await shot(page, "12-style-options");
 
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
-  await expect(page.getByText("#####").first()).toBeVisible();
+  await expect(page.getByText("########").first()).toBeVisible();
   await noRawValues(page);
   await page.getByRole("checkbox").click();
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
@@ -191,7 +191,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
 
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
-  expect(body).toBe("Name: Alex Morgan\nEmail: #####\nPhone: #####\n");
+  expect(body).toBe("Name: Alex Morgan\nEmail: ########\nPhone: ########\n");
 });
 
 test("5. save the choices as a policy, start another scan from it, delete it", async ({ page }) => {
@@ -416,16 +416,30 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
     await noRawValues(page);
     await shot(page, name);
   }
-  // Each connector's job file stays inside its dialog: its long lines scroll, never widen
-  // the panel (the dialog grid's column grew to the longest line and the content spilled out).
+  // Each connector's dialog stays inside the panel: a job file's long lines scroll, never widen
+  // it (the dialog grid's column grew to the longest line and the content spilled out). For an
+  // administrator a connector opens its form (web W24), a folder the folder picker; the job
+  // file is one click away.
   await rail.getByRole("link", { name: /^Sources/ }).click();
+  const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
+    el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
   for (const connector of ["Folder or file share", "PostgreSQL", "Amazon S3", "SFTP", "SharePoint Online"]) {
     await page.getByRole("region", { name: /Connect Another Source/ }).getByRole("button", { name: new RegExp(connector) }).click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.locator("pre")).toBeVisible();
-    expect(await dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
-      el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length)).toBe(0);
-    await dialog.getByRole("button", { name: "Close" }).click();
+    if (connector === "Folder or file share") {
+      const picker = page.getByRole("dialog", { name: "Scan a Folder on This Server" });
+      await expect(picker).toBeVisible();
+      expect(await fits(picker)).toBe(0);
+      await picker.getByRole("button", { name: "Close" }).click();
+      continue;
+    }
+    const form = page.getByRole("dialog", { name: /^Connect / });
+    await expect(form.getByRole("button", { name: "Test Connection" })).toBeEnabled();
+    expect(await fits(form)).toBe(0);
+    await form.getByRole("button", { name: "Use a Job File Instead" }).click();
+    const jobFile = page.getByRole("dialog", { name: /With a Job File/ });
+    await expect(jobFile.locator("pre")).toBeVisible();
+    expect(await fits(jobFile)).toBe(0);
+    await jobFile.getByRole("button", { name: "Close" }).click();
   }
   // Findings lists the scan's items as shapes.
   await rail.getByRole("link", { name: "Findings" }).click();

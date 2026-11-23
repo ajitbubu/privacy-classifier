@@ -47,7 +47,7 @@ describe("style samples", () => {
   it("mirror the backend's style options", () => {
     // Each line matches redact.mask(...) with the same options in tests/unit/test_redact.py.
     expect(sample("asterisks", person, { ...D, asterisk_char: "X" })).toBe("X".repeat(12));
-    expect(sample("asterisks", person, { ...D, asterisk_char: "#", asterisk_fixed: true })).toBe("#####");
+    expect(sample("asterisks", person, { ...D, asterisk_char: "#", asterisk_fixed: true })).toBe("########");  // web K17
     expect(sample("label", phone, { ...D, label_brackets: "angle" })).toBe("<PHONE NUMBER>");
     expect(sample("label", phone, { ...D, label_brackets: "curly", label_case: "title" }))
       .toBe("{{Phone Number}}");

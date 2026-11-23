@@ -9,7 +9,7 @@ import type { Scan } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { HEALTH_OK, mockFetch } from "../test/mockApi";
 import { AsRole } from "../test/asRole";
-import { RunningScans, scheduleText } from "./RunningScans";
+import { finishedByWeek, RunningScans, scheduleText } from "./RunningScans";
 import { CATALOG } from "../test/catalog";
 
 const now = Date.now();
@@ -197,5 +197,43 @@ describe("Running Scans", () => {
       expect(scheduleText({ interval_minutes: 2880, hint: null, watch: false })).toBe("Every 2 days");
       expect(scheduleText({ interval_minutes: 45, hint: "Nightly at 1:00", watch: false })).toBe("Nightly at 1:00");
     });
+  });
+
+  // web W39: completed scans per week for the Finished tile and the weekly chart
+  it("counts finished scans by week, this week last", () => {
+    const week = 7 * 86_400_000;
+    const scans = [scan("a", "completed", { finished_ms: now - 1000 }),
+                   scan("b", "completed", { finished_ms: now - week - 1000 }),
+                   scan("c", "completed", { finished_ms: now - 3 * week - 1000 }),
+                   scan("d", "completed", { finished_ms: now - 9 * week }),  // too old
+                   scan("e", "failed", { finished_ms: now - 1000 })];  // only completed scans
+    expect(finishedByWeek(scans, now)).toEqual([0, 0, 0, 0, 1, 0, 1, 1]);
+  });
+
+  it("counts a finish ahead of the clock in this week, and stops at exactly 8 weeks back", () => {
+    const week = 7 * 86_400_000;
+    const scans = [scan("a", "completed", { finished_ms: now + 60_000 }),  // server clock ahead
+                   scan("b", "completed", { finished_ms: now - 8 * week + 1 }),  // oldest bar
+                   scan("c", "completed", { finished_ms: now - 8 * week }),  // one past it
+                   scan("d", "completed", { finished_ms: null })];
+    expect(finishedByWeek(scans, now)).toEqual([1, 0, 0, 0, 0, 0, 0, 1]);
+  });
+
+  it("draws no weekly chart when the scan list fails to load", async () => {
+    mockFetch({ "GET /v1/upload-scans": () => new Response(JSON.stringify({ detail: "unexpected_error" }), { status: 500 }),
+                "GET /v1/health": HEALTH_OK, "GET /v1/sources": { sources: [] } });
+    renderPage();
+    await screen.findAllByRole("alert");
+    expect(screen.getByRole("heading", { name: "Scans Finished by Week" })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: /Scans finished by week/ })).toBeNull();
+  });
+
+  it("shows scans finished by week beside the scheduled scans", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "completed", { finished_ms: now - 1000 })] },
+                "GET /v1/health": HEALTH_OK, "GET /v1/sources": { sources: [] } });
+    renderPage();
+    expect(await screen.findByRole("img", { name: "Scans finished by week, oldest first: 0, 0, 0, 0, 0, 0, 0, 1" }))
+      .toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Scheduled Scans" })).toBeTruthy();
   });
 });

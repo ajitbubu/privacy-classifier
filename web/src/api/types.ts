@@ -228,6 +228,8 @@ export interface FindingsPage {
   scope: FindingScope; unit: "items" | "values";
   status_counts: Partial<Record<FindingStatus, number>>;
   category_counts: ({ id: OverviewCategory } & Partial<Record<FindingStatus, number>>)[];
+  /** web W39: the data types needing the most action, under the page's filters. */
+  type_counts?: { entity: string; name: string; category: OverviewCategory; count: number }[];
   sources: { id: string; name: string }[];
   packs: { id: string; label: string }[];
   total: number; offset: number; limit: number; rows: FindingRow[]; truncated: boolean;

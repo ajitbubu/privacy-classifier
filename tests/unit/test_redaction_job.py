@@ -31,9 +31,9 @@ def test_the_redaction_job_sets_the_style_after_detection(client):  # noqa: F811
     assert config["pack"] == "GDPR"  # the detection settings are kept
 
     seen = preview(client, scan_id)  # the job's style is the preview's default
-    assert {row["after"] for row in seen["rows"]} == {"#####"}
+    assert {row["after"] for row in seen["rows"]} == {"########"}  # web K17: 8
     _seen, body = redacted_text(client, scan_id, "asterisks")
-    assert body == "Name: Alex Morgan\nEmail: #####\nPhone: #####\n"
+    assert body == "Name: Alex Morgan\nEmail: ########\nPhone: ########\n"
 
 
 # web W32: options changed after a preview make its approval stale

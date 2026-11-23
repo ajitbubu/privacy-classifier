@@ -283,6 +283,22 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
 .style-opts legend { font-weight: 600; padding: 0 6px; }
 .style-opts label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 .style-opts p { margin: 4px 0 0; font-size: 13px; }  /* help text clear of the control above */
+/* web W9: the style and its options beside a live example (the example sticks while they scroll) */
+.style-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 420px); gap: 16px;
+  align-items: start; }
+.style-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.live-example { position: sticky; top: 16px; }
+.live-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.style-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; background: var(--accent); color: var(--accent-foreground); }
+.live-pair { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 12px; align-items: baseline;
+  padding: 12px 14px; border-radius: 12px; background: var(--muted); overflow-wrap: anywhere; }
+.live-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.live-compare { display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 1100px) {  /* one column: the example after the options, not beside them */
+  .style-layout { grid-template-columns: minmax(0, 1fr); }
+  .live-example { position: static; }
+}
 .compare { margin: 0; display: flex; flex-direction: column; }
 .compare-row { display: grid; grid-template-columns: minmax(110px, 160px) 1fr; gap: 12px; padding: 10px 12px;
   border-radius: 8px; }
@@ -606,6 +622,47 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .ov-reg-bar { display: flex; align-items: center; gap: 10px; }
 .ov-reg-pct { font-weight: 700; width: 52px; text-align: right; }
 .ov-strong { color: var(--foreground); }
+
+/* web W39: Scorecard layout (Overview, Scans, Findings). */
+.score-tile { box-sizing: border-box; height: 100%; padding: 18px 20px; display: grid;
+  grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 4px 12px; }
+.score-label { grid-column: 1 / -1; font-size: 13px; font-weight: 500; color: var(--muted-foreground); }
+.score-value { font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; }
+.score-hint { grid-column: 1 / -1; }
+.sparkline { align-self: center; overflow: visible; }
+.sparkline--primary polyline { stroke: var(--primary); }
+.sparkline--tint polyline { stroke: var(--brand-blue-400); }
+.sparkline--muted polyline { stroke: var(--gray-500, #64748b); }
+.score-trend { grid-column: 1 / -1; font-size: 12px; color: var(--muted-foreground); }
+.score-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+@media (max-width: 1000px) { .score-grid { grid-template-columns: minmax(0, 1fr); } }
+.score-span { grid-column: 1 / -1; }
+.period-seg label { min-height: 44px; }
+/* Finished scans stay grey (K10); this week's bar is the darker grey. A zero week has no bar. */
+.week-bars { display: flex; align-items: stretch; gap: 12px; height: 140px; padding-top: 8px;
+  border-bottom: 1px solid var(--border); }
+.week-col { flex: 1; min-width: 8px; display: flex; flex-direction: column; justify-content: flex-end;
+  align-items: stretch; gap: 4px; }
+.week-n { font-size: 12px; text-align: center; color: var(--muted-foreground); }
+.week-bar { display: block; border-radius: 4px 4px 0 0; background: var(--gray-400); }
+.week-col--now .week-bar { background: var(--gray-700); }
+.week-col--now .week-n { color: var(--foreground); font-weight: 600; }
+.type-bars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.type-bars li { display: grid; grid-template-columns: minmax(120px, 200px) minmax(0, 1fr) 64px; align-items: center;
+  gap: 12px; font-size: 14px; }
+.type-bars .num { text-align: right; }
+.type-fill { display: block; height: 100%; border-radius: 999px; }
+/* Regulation packs as rows: name and holders, the bar, then what needs action. */
+.ov-regs--rows { display: flex; flex-direction: column; gap: 0; }
+.ov-regs--rows .ov-reg { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr) minmax(160px, 300px);
+  align-items: center; gap: 16px; padding: 12px 8px; border-radius: 8px; box-shadow: none;
+  border-top: 1px solid var(--border); }
+.ov-regs--rows .ov-reg:first-child { border-top: 0; }
+.ov-regs--rows .ov-reg:hover { background: var(--muted); }
+.ov-regs--rows .ov-reg-head { flex-direction: column; align-items: flex-start; gap: 4px; }
+@media (max-width: 760px) {
+  .ov-regs--rows .ov-reg { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+}
 
 /* Findings (canvas "AI Data Discovery", 04 Findings; web W25). */
 .mono { font-family: var(--font-mono); letter-spacing: .02em; }
