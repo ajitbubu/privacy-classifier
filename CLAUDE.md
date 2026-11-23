@@ -178,6 +178,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     download redirect is followed without the token; needs internet (no air gap)
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
+  - m365mail.py (gap T63): the listed mailboxes only, via Graph Mail.Read (an application
+    access policy narrows the app); each message whole as MIME, scanned as an .eml (bodies and
+    attachments by type); change key skips; error codes m365mail_*
   - salesforce.py (gap T54): records through the REST API, Connected App client credentials;
     one asset per object read as a table (sql.rows_result); sampled = newest by
     LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to

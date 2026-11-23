@@ -36,7 +36,7 @@ CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_s
 def test_every_kind_has_a_form_and_secrets_are_credentials_only():
     kinds = {k["kind"]: k for k in saved.form_schema()["kinds"]}
     assert set(kinds) == {"fs", "sql", "mongodb", "s3", "sftp", "sharepoint", "salesforce",
-                          "gdrive", "db2i", "onedrive"}
+                          "gdrive", "db2i", "onedrive", "m365mail"}
     for kind in kinds.values():
         assert all(f["type"] != "secret" for f in kind["fields"])
         assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])
@@ -748,3 +748,21 @@ def test_the_api_saves_a_source_by_reference(monkeypatch, tmp_path):
             name="other", settings={**settings, "secret_refs": {"password": "env:HOME"}},
             credentials=None))
         assert refused.status_code == 422 and refused.json()["detail"] == "source_secret_ref_not_allowed"
+
+
+# gap T63: Microsoft 365 Mail names its mailboxes; the secret is only the client secret.
+def test_a_mail_source_names_its_mailboxes():
+    form, creds = saved.parse("m365mail", {"tenant_id": "contoso.onmicrosoft.com", "client_id": "app-1",
+                                           "mailboxes": ["hr@contoso.example"], "since_days": 90},
+                              {"client_secret": "s3cret"})
+    source, secrets = saved._source("m365mail", form, creds)
+    assert source == {"kind": "m365mail", "tenant_id": "contoso.onmicrosoft.com", "client_id": "app-1",
+                      "mailboxes": ["hr@contoso.example"], "since_days": 90}
+    assert secrets == {"client_secret_secret": "s3cret"}
+    fields = {f["name"]: f for k in saved.form_schema()["kinds"] if k["kind"] == "m365mail"
+              for f in k["fields"]}
+    assert fields["mailboxes"]["section"] == "connection" and fields["since_days"]["section"] == "scan"
+    for bad in ({"mailboxes": []}, {"mailboxes": ["a b@c"]}, {"since_days": 0}):
+        with pytest.raises(saved.SavedSourceError):
+            saved.parse("m365mail", {"tenant_id": "t", "client_id": "c",
+                                     "mailboxes": ["hr@contoso.example"], **bad}, None)

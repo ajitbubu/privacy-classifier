@@ -12,7 +12,7 @@
  * gap T59: a folder on the scanning machine needs no job file: an administrator picks it
  * (Scan a Folder) and the worker reads it in place, now and optionally on an interval.
  */
-import { CircleCheck, Cloud, Copy, Database, Download, Folder, FolderOpen, FolderUp, Lock, Server, X } from "lucide-react";
+import { CircleCheck, Cloud, Copy, Database, Download, Folder, FolderOpen, FolderUp, Lock, Mail, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -33,7 +33,7 @@ const format = (n: number) => n.toLocaleString("en-US");
 
 type Group = "files" | "databases" | "cloud";
 /** web W42: the catalog's category chip. */
-export type Category = "Files" | "Database" | "Storage" | "Content" | "CRM";
+export type Category = "Files" | "Database" | "Storage" | "Content" | "CRM" | "Email";
 export interface Connector {
   kind: string; name: string; examples: string; auth: string; template: string; group: Group;
   icon: ComponentType<{ "aria-hidden"?: boolean | "true" }>;
@@ -79,6 +79,11 @@ export const CONNECTORS: Connector[] = [
     examples: "One user's OneDrive for Business, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<user>-onedrive", "  kind: onedrive\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  user: <user>@<tenant>.com") },
+  // gap T63
+  { kind: "m365mail", category: "Email", name: "Microsoft 365 Mail", group: "cloud", icon: Mail,
+    examples: "The mailboxes you list: each message, its bodies and its attachments",
+    auth: "An app registration with Mail.Read, narrowed to those mailboxes",
+    template: JOB("<mailboxes-name>", "  kind: m365mail\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  mailboxes: [<hr>@<tenant>.com]") },
   // gap T56
   { kind: "mongodb", category: "Database",
     name: "MongoDB", group: "databases", icon: Database,
@@ -99,8 +104,7 @@ export const CONNECTORS: Connector[] = [
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
 ];
 
-export const NOT_AVAILABLE = ["SharePoint Server (on-premises)",
-                              "Microsoft 365 Mail"];
+export const NOT_AVAILABLE = ["SharePoint Server (on-premises)"];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
 

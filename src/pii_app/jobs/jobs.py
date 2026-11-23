@@ -228,6 +228,34 @@ def _salesforce_default_include() -> list[str]:
     return list(DEFAULT_INCLUDE)
 
 
+class M365MailSource(_Strict):
+    """The listed mailboxes of Microsoft 365 via Microsoft Graph (connectors/m365mail.py; gap T63):
+    every message, bodies and attachments. Only these mailboxes are read."""
+
+    kind: Literal["m365mail"]
+    tenant_id: str = Field(min_length=1, max_length=100)
+    client_id: str = Field(min_length=1, max_length=100)
+    client_secret_secret: str
+    refresh_token_secret: str | None = None
+    mailboxes: list[Annotated[str, Field(pattern=r"^[^\s/?#]{1,320}$")]] = Field(
+        min_length=1, max_length=500)
+    since_days: int | None = Field(default=None, ge=1, le=3650)  # received in the last N days
+    graph_url: str = "https://graph.microsoft.com/v1.0"
+    authority: str = "https://login.microsoftonline.com"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.graph_url, "m365mail_endpoint_not_https")
+            check_endpoint(self.authority, "m365mail_endpoint_not_https")
+        except SourceError:
+            raise ValueError("graph_url and authority must be https") from None
+        return self
+
+
 class SalesforceSource(_Strict):
     """A Salesforce org's records via the REST API (connectors/salesforce.py; gap T54). The
     Connected App's client secret lives in a mounted secret file, never in the job file."""
@@ -374,7 +402,8 @@ class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
-             | OneDriveSource | SalesforceSource | GoogleDriveSource | MongoSource) = Field(
+             | OneDriveSource | M365MailSource | SalesforceSource | GoogleDriveSource
+             | MongoSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -544,6 +573,14 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             folder=source.folder, refresh_token_secret=source.refresh_token_secret,
             include=source.include, exclude=source.exclude,
             graph_url=source.graph_url, authority=source.authority)
+    if source.kind == "m365mail":  # gap T63
+        from ..connectors.m365mail import M365MailConnector
+
+        return M365MailConnector(
+            tenant_id=source.tenant_id, client_id=source.client_id,
+            client_secret_secret=source.client_secret_secret,
+            refresh_token_secret=source.refresh_token_secret, mailboxes=source.mailboxes,
+            since_days=source.since_days, graph_url=source.graph_url, authority=source.authority)
     if source.kind == "salesforce":  # gap T54
         from ..connectors.salesforce import SalesforceConnector
 
