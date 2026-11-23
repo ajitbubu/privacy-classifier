@@ -79,6 +79,7 @@ from ..transform.redact import (
     RedactionError,
     redactable_extensions,
 )
+from ..transform.redacted_log import log_csv, redacted_log
 from ..transform.redaction_service import MAX_REDACT_BYTES, RedactionService
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
@@ -1388,6 +1389,50 @@ def download_report(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     write_scan_report(results(up.store, scan_id), out)
     return Response(out.getvalue(), media_type="text/csv; charset=utf-8",
                     headers=_attachment(f"scan-report-{scan_id[:8]}.csv"))
+
+
+def _reviewer(request: Request, actor: str) -> None:
+    """A named reviewer or admin: what they see is recorded under their name."""
+    named_actor(actor)
+    role = actor_role(request, actor)
+    if role is not None and ROLES.index(role) < ROLES.index("reviewer"):
+        raise HTTPException(403, "role_required")
+
+
+_LogEntity = Query(default=None, max_length=100)
+_LogFile = Query(default=None, max_length=36)
+_LogStyle = Query(default=None, max_length=20)
+
+
+# web W13 (PRD R5, R9, X10): the Redacted Log, one row per redacted value (shape, place,
+# style, masked output where the style allows it; never a value). A reviewer's, and each
+# first page or download is on the scan's timeline (who and when).
+@app.get("/v1/upload-scans/{scan_id}/redacted-log", response_model=None)
+def get_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEntity,
+                     file_id: str | None = _LogFile, style: str | None = _LogStyle,
+                     offset: int = Query(default=0, ge=0),
+                     limit: int = Query(default=50, ge=1, le=200),
+                     actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    _scan(up, scan_id)
+    _reviewer(request, actor)
+    log = redacted_log(up.store, scan_id, entity=entity, file_id=file_id, style=style,
+                       offset=offset, limit=limit)
+    if offset == 0:  # paging through the same view is not a new view
+        up.store.record_event(scan_id, "redacted_log_viewed", actor)
+    return log
+
+
+@app.get("/v1/upload-scans/{scan_id}/redacted-log.csv", response_model=None)
+def download_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEntity,
+                          file_id: str | None = _LogFile, style: str | None = _LogStyle,
+                          actor: str = Depends(authenticate),
+                          up: Uploads = Depends(uploads)) -> Any:
+    _scan(up, scan_id)
+    _reviewer(request, actor)
+    body = log_csv(up.store, scan_id, entity=entity, file_id=file_id, style=style)
+    up.store.record_event(scan_id, "redacted_log_exported", actor)
+    return Response(body, media_type="text/csv; charset=utf-8",
+                    headers=_attachment(f"redacted-log-{scan_id[:8]}.csv"))
 
 
 class Rescan(BaseModel):

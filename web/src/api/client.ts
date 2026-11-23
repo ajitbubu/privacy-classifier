@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, Overview, Policy, Preview, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, Overview, Policy, Preview, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -49,8 +49,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   return payload as T;
 }
 
-/** The query string of a findings request: only the filters that are set. */
-export function findingParams(query: FindingQuery): string {
+/** The query string of a findings (or Redacted Log) request: only the filters that are set. */
+export function findingParams(query: FindingQuery | RedactedLogQuery): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== "" && value !== null) params.set(key, String(value));
@@ -182,6 +182,11 @@ export const api = {
   fileDownloadUrl: (id: string, fileId: string) =>
     `${API_BASE}/v1/upload-scans/${id}/redactions/files/${fileId}`,
   reportUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/report`,
+  // web W13 (PRD R5): a reviewer's, recorded by the API; filters as on screen
+  redactedLog: (id: string, query: RedactedLogQuery) =>
+    request<RedactedLog>("GET", `/v1/upload-scans/${encodeURIComponent(id)}/redacted-log?${findingParams(query)}`),
+  redactedLogCsvUrl: (id: string, query: RedactedLogQuery) =>
+    `${API_BASE}/v1/upload-scans/${encodeURIComponent(id)}/redacted-log.csv?${findingParams({ ...query, offset: undefined })}`,
   archiveUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/redactions/archive`,
 };
 

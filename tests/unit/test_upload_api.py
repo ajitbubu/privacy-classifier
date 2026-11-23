@@ -461,6 +461,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/upload-scans/s/results"), ("POST", "/v1/upload-scans/s/rescan"),
     ("POST", "/v1/upload-scans/s/files/f/retry"),  # web W16
     ("GET", "/v1/upload-scans/s/report"),
+    ("GET", "/v1/upload-scans/s/redacted-log"), ("GET", "/v1/upload-scans/s/redacted-log.csv"),  # web W13
     ("GET", "/v1/upload-scans/s/redactions"), ("GET", "/v1/upload-scans/s/redactions/files/f"),
     ("GET", "/v1/upload-scans/s/redactions/archive"), ("GET", "/v1/upload-scans/s/preview"),
     ("PUT", "/v1/upload-scans/s/decisions/types/EMAIL"),
