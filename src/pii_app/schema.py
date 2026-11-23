@@ -39,10 +39,23 @@ class Skip(BaseModel):
     detail: str | None = None  # e.g. the attachment's own failure code
 
 
+class ArchiveMember(BaseModel):
+    """web W19 (PRD U7): one file inside an archive, for its row: where it is (zip/3, or
+    zip/3/zip/1 when nested), its name inside the archive, type, size and how it went."""
+
+    locus: str
+    name: str
+    extension: str
+    size: int
+    status: str  # scanned | skipped | failed
+    code: str | None = None
+
+
 class Document(BaseModel):
     segments: list[Segment]
     warnings: list[str] = Field(default_factory=list)
     skipped: list[Skip] = Field(default_factory=list)
+    member: ArchiveMember | None = None  # web W19: the archive member this document came from
 
 
 def resolved_by(validation: str) -> str | None:

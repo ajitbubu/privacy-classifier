@@ -286,6 +286,7 @@ class ScanWorker:
         pending = AssetRecord(coverage="partial", tier="UNDETERMINED", **asset_base)
         labels: list[str] = []
         skipped: list[dict[str, Any]] = []
+        members: list[dict[str, Any]] = []  # web W19: an archive's files, for their rows
         # Images and PDFs: what redaction will read again must match (redact_image.py).
         digests: dict[str, str] | None = {} if file["extension"] in BOXED else None
         check_key = b""
@@ -337,6 +338,8 @@ class ScanWorker:
                 stored.extend(pipeline.scan_document_split(document, self.keyring.fingerprint))
                 # Parts extraction could not read make the file Partly Scanned (ui eng D25).
                 skipped.extend(raw.get("skipped", []))
+                if raw.get("member"):
+                    members.append(dict(raw["member"]))
             stored = keep_selected(stored, config, evidence)
             labels.extend(item.internal_label for item in stored)
             self.store.add_file_batch(lease, file["id"], pending, stored)
@@ -380,7 +383,7 @@ class ScanWorker:
             AssetRecord(coverage="partial" if skipped else "full", tier=tier_for(labels),
                         **asset_base),
             coverage="partial" if skipped else "scanned", coverage_reasons=skipped,
-            removals=payload.get("removals"), segment_digests=digests)
+            removals=payload.get("removals"), segment_digests=digests, members=members or None)
         return ChildResult("ok", removals=payload.get("removals"))
 
 

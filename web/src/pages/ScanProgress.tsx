@@ -7,8 +7,8 @@
  * web W16 (PRD P5, P6, P9): a file read with OCR says so; the file being scanned shows how far
  * through it the scan is (pages, or a large text file's bytes); a failed file has Retry.
  */
-import { CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, RotateCcw, Square, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, RotateCcw, Square, TriangleAlert } from "lucide-react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
@@ -49,6 +49,11 @@ export function fileProgress(f: ScanFile): { text: string; pct: number } | null 
 }
 const ACTIVE = new Set(["queued", "running", "pausing", "stopping"]);
 
+/** web W19: how an archive's file went. */
+const MEMBER_LABEL: Record<"scanned" | "skipped" | "failed", string> = {
+  scanned: "Scanned", skipped: "Skipped", failed: "Failed",
+};
+
 export function ScanProgress() {
   const { id = "" } = useParams();
   const announce = useAnnounce();
@@ -59,6 +64,13 @@ export function ScanProgress() {
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
+  // web W19: archives whose files are shown
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const toggle = (id: string) => setOpen((now) => {
+    const next = new Set(now);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
   const lastState = useRef<string | null>(null);
   const lastDecile = useRef<number>(-1);
 
@@ -310,7 +322,8 @@ export function ScanProgress() {
               </TableHeader>
               <TableBody>
                 {sorted.map((f) => (
-                  <TableRow key={f.id}>
+                  <Fragment key={f.id}>
+                  <TableRow>
                     <TableCell style={{ paddingLeft: 20 }}>
                       <span style={{ fontWeight: 500 }}>{f.name}</span>
                       {f.stage === "failed" && f.error_code && (
@@ -327,6 +340,14 @@ export function ScanProgress() {
                       {f.coverage === "partial" && (
                         <span className="muted" style={{ display: "block", fontSize: 12 }}>Partly scanned: {f.coverage_reasons.length} {f.coverage_reasons.length === 1 ? "part" : "parts"} skipped</span>
                       )}
+                      {/* web W19 (PRD U7): an archive's files, one row each */}
+                      {f.members && f.members.length > 0 && (
+                        <Button variant="ghost" size="sm" className="members-toggle" aria-expanded={open.has(f.id)}
+                                onClick={() => toggle(f.id)}>
+                          {open.has(f.id) ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+                          {open.has(f.id) ? "Hide" : "Show"} {f.members.length} {f.members.length === 1 ? "file" : "files"} inside
+                        </Button>
+                      )}
                     </TableCell>
                     <TableCell className="num">{formatBytes(f.size_bytes)}</TableCell>
                     <TableCell><span className={`stage stage-${f.stage}`}>{STAGE_LABEL[f.stage]}</span></TableCell>
@@ -337,6 +358,22 @@ export function ScanProgress() {
                       {f.started_ms && f.finished_ms ? formatDuration(f.finished_ms - f.started_ms) : "—"}
                     </TableCell>
                   </TableRow>
+                  {open.has(f.id) && (f.members ?? []).map((m) => (
+                    <TableRow key={`${f.id}:${m.locus}`} className="member-row">
+                      <TableCell style={{ paddingLeft: 44 }}>
+                        <span className="mono" style={{ overflowWrap: "anywhere" }}>{m.name}</span>
+                        {m.status !== "scanned" && m.code && (
+                          <span className="muted" style={{ display: "block", fontSize: 12 }}>{errorCopy(m.code).title}</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="num">{formatBytes(m.size)}</TableCell>
+                      <TableCell><span className={`stage stage-${m.status === "scanned" ? "done" : m.status === "failed" ? "failed" : "not_scanned"}`}>
+                        {MEMBER_LABEL[m.status]}</span></TableCell>
+                      <TableCell className="num" style={{ textAlign: "right" }}>{m.status === "scanned" ? m.findings ?? 0 : "—"}</TableCell>
+                      <TableCell style={{ paddingRight: 20 }} />
+                    </TableRow>
+                  ))}
+                  </Fragment>
                 ))}
               </TableBody>
             </Table>

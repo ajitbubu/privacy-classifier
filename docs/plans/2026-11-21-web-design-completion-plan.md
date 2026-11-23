@@ -202,7 +202,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   small parser of groups and control words (code pages, \uN, skipped destinations); XLS through
   xlrd (BSD); BMP, GIF and WEBP through OCR. A file's first bytes must match its extension (PRD
   U3 Built). All scan only: no redaction writer yet.
-- [ ] **W19** ZIP archives, unpacked in the isolated child with limits; member rows. (U7)
+- [x] **W19** ZIP archives, unpacked in the isolated child with limits; member rows. (U7)
+  Built 2026-11-23 (extract/archive.py, migration 0027 scan_files.members): each member read as
+  its own type, one document per member, from bytes or the seekable upload (an archive up to
+  2 GiB); places by index (zip/<n>/...), names only on the member's row; limits from K4: 5,000
+  members, 2 GiB unpacked, 250:1 per member, 2 levels of nesting, encrypted members skipped;
+  folder metadata (__MACOSX, .DS_Store) left out with a note. Each member's row: name, type,
+  size, scanned, skipped or failed with its reason, findings. Scan only (no redacted archive).
 - [ ] **W20** Resumable chunked upload; 2 GB / 20 GB where the format streams; file-count limit.
   (U5, U6)
 

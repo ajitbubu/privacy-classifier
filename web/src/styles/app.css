@@ -995,6 +995,10 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .sf-method input { accent-color: var(--primary); margin: 0; }
 .sf-method:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .field-label > .sf-icon { margin-right: 6px; vertical-align: -2px; }
+/* web W19: an archive's files, under its row */
+.members-toggle { display: inline-flex; align-items: center; gap: 4px; margin-top: 4px; font-size: 12px; }
+.members-toggle svg { width: 14px; height: 14px; }
+.member-row td { background: color-mix(in oklch, var(--muted, #f4f4f5) 40%, transparent); font-size: 13px; }
 /* web W43c: signing in to the source in the browser */
 .sf-signin { display: flex; flex-direction: column; gap: 12px; }
 .sf-signin .cell-sub .sf-icon { margin-right: 6px; vertical-align: -2px; color: var(--success, var(--primary)); }

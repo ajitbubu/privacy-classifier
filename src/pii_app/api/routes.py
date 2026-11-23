@@ -486,7 +486,8 @@ _SCAN_FIELDS = ("id", "name", "state", "control", "created_by", "created_ms", "s
                 "active_ms", "segment_started_ms")  # PRD P3, P8: active time (web W5)
 _FILE_FIELDS = ("id", "ordinal", "extension", "size_bytes", "stage", "coverage",
                 "coverage_reasons", "error_code", "findings_count", "started_ms", "finished_ms",
-                "progress_done", "progress_total", "progress_unit")  # web W16 (PRD P6)
+                "progress_done", "progress_total", "progress_unit",  # web W16 (PRD P6)
+                "members")  # web W19 (PRD U7): an archive's files
 
 
 def _file_view(file: dict[str, Any]) -> dict[str, Any]:

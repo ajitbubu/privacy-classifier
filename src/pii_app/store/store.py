@@ -318,6 +318,7 @@ scan_files = sa.Table(
     sa.Column("progress_done", sa.BigInteger, nullable=True),
     sa.Column("progress_total", sa.BigInteger, nullable=True),
     sa.Column("progress_unit", sa.String(10), nullable=True),
+    sa.Column("members", sa.JSON, nullable=True),  # web W19: an archive's members
     sa.UniqueConstraint("scan_id", "ordinal", name="uq_scan_files_ordinal"),
 )
 
@@ -2519,7 +2520,8 @@ class Store:
     def finish_scan_file(self, lease: Lease, scan_file_id: str, asset: AssetRecord,
                          coverage: str, coverage_reasons: list[dict[str, Any]],
                          removals: list[str] | None = None,
-                         segment_digests: dict[str, str] | None = None) -> int:
+                         segment_digests: dict[str, str] | None = None,
+                         members: list[dict[str, Any]] | None = None) -> int:
         """Make the batches saved by add_file_batch the file's results. Returns
         the number of occurrences."""
         now = self.clock()
@@ -2531,10 +2533,19 @@ class Store:
                 .where(occurrences.c.scan_file_id == scan_file_id)
                 .where(occurrences.c.run_id == lease.run_id)
             ).scalar()
+            if members:  # web W19: each member's findings, by its place in the archive
+                loci: list[str] = list(conn.execute(
+                    sa.select(occurrences.c.locus)
+                    .where(occurrences.c.scan_file_id == scan_file_id)
+                    .where(occurrences.c.run_id == lease.run_id)).scalars().all())
+                members = [{**m, "findings": sum(1 for locus in loci
+                                                 if locus.startswith(m["locus"] + "/"))}
+                           for m in members]
             conn.execute(scan_files.update().where(scan_files.c.id == scan_file_id).values(
                 asset_id=asset_id, run_id=lease.run_id, stage="done", coverage=coverage,
                 coverage_reasons=coverage_reasons, error_code=None, removals=removals,
                 segment_digests=segment_digests, findings_count=count, finished_ms=now,
+                members=members or None,
             ))
             return int(count or 0)
 
