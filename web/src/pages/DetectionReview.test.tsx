@@ -202,4 +202,41 @@ describe("Detection Review", () => {
     renderPage();
     expect((await screen.findByRole("status")).textContent).toContain("can't be shown as text yet");
   });
+
+  // web W40 (K6): a reviewer can show an image as its page; the table follows the page
+  it("shows an image as its page for a reviewer who asks, and only then", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const scan = { ...SCAN, files: [{ id: "f3", name: "scan.png", extension: ".png", findings_count: 1 }] };
+    const page = { file_id: "f3", name: "scan.png", page: 1, pages: 1, method: "image_ocr", width: 10, height: 10,
+      before: btoa("x"), after: btoa("x"), after_reason: null, unplaced: [], unavailable_reason: null,
+      detections: [{ ...SPANS[0], shape: "XXXX XXXXX", rects: [[0.1, 0.1, 0.5, 0.2]] }],
+      redactions: [{ entity: "PERSON", rects: [[0.1, 0.1, 0.5, 0.2]], occurrence_ids: ["o1"] }] };
+    const fetchMock = mockFetch({
+      "GET /v1/upload-scans/s1": scan,
+      "GET /v1/upload-scans/s1/files/f3/document": { ...doc(false), file_id: "f3", sections: [],
+                                                      unavailable_reason: "format_not_viewable" },
+      "GET /v1/upload-scans/s1/files/f3/pages/1": page,
+    });
+    renderPage();
+    await screen.findByRole("status");
+    const pageCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/pages/"));
+    expect(pageCalls()).toHaveLength(0);  // never without asking
+    await userEvent.click(screen.getByRole("button", { name: "Show the Page" }));
+    expect(await screen.findByRole("button", { name: "Person 94%, to redact" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /After/ })).toBeNull();  // detection only (K19)
+    expect(within(screen.getByRole("table")).getByText("Page 1 · read from the picture")).toBeTruthy();
+    expect(pageCalls()).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("Asha");
+  });
+
+  it("offers a viewer no page", async () => {
+    mockFetch({
+      "GET /v1/upload-scans/s1": { ...SCAN, files: [{ id: "f3", name: "scan.png", extension: ".png", findings_count: 1 }] },
+      "GET /v1/upload-scans/s1/files/f3/document": { ...doc(false), file_id: "f3", sections: [],
+                                                      unavailable_reason: "format_not_viewable" },
+    });
+    renderPage("viewer");
+    await screen.findByRole("status");
+    expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
+  });
 });

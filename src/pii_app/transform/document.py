@@ -95,6 +95,31 @@ def _redactions(text: str, locus: str, spans: list[dict[str, Any]], output: str,
             for m in merged]
 
 
+def file_detections(store: Store, scan: dict[str, Any], file: dict[str, Any],
+                    style: str | None) -> dict[str, list[dict[str, Any]]]:
+    """Locus -> the file's detections there: offsets, type, what found it, score, decision
+    as Preview resolves it, and the style the redaction job writes it in (web W34). No value.
+    Shared with the page view (web W40)."""
+    config = scan["config"]
+    default_style = style or config.get("style") or "label"
+    by_locus: dict[str, list[dict[str, Any]]] = {}
+    for row in store.file_findings(scan["id"], file["id"]):
+        entity = row["entity"]
+        by_locus.setdefault(_locus(row["locus"]), []).append({
+            "occurrence_id": row["occurrence_id"], "start": row["locus_start"],
+            "end": row["locus_end"], "entity": entity,
+            "type_name": DATA_TYPES.get(entity, ("", entity))[1],
+            "category": DATA_TYPES.get(entity, ("custom",))[0],
+            "detectors": row["detectors"], "validation": row["validation"],
+            "score": row["score"], "decision": row["decision"],
+            "needs_review": row["provenance"] == NEEDS_REVIEW,
+            # web W34: the redaction job's view of the same detection
+            "style": effective_style(row["decision"], row["style"], entity, config, default_style),
+            "reason": row["reason"], "label_number": row["label_number"],
+        })
+    return by_locus
+
+
 def _unavailable(file: dict[str, Any], reason: str) -> dict[str, Any]:
     return {"file_id": file["id"], "name": file["display_name"], "original": False,
             "sections": [], "unplaced": [], "unavailable_reason": reason}
@@ -128,24 +153,8 @@ def file_document(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
     if sum(len(t) for t in texts.values()) > MAX_VIEW_CHARS:
         return _unavailable(file, "document_too_long_to_view")
 
-    config = scan["config"]
-    default_style = style or config.get("style") or "label"
-    options = style_options(config.get("style_options"))
-    by_locus: dict[str, list[dict[str, Any]]] = {}
-    for row in store.file_findings(scan["id"], file["id"]):
-        entity = row["entity"]
-        by_locus.setdefault(_locus(row["locus"]), []).append({
-            "occurrence_id": row["occurrence_id"], "start": row["locus_start"],
-            "end": row["locus_end"], "entity": entity,
-            "type_name": DATA_TYPES.get(entity, ("", entity))[1],
-            "category": DATA_TYPES.get(entity, ("custom",))[0],
-            "detectors": row["detectors"], "validation": row["validation"],
-            "score": row["score"], "decision": row["decision"],
-            "needs_review": row["provenance"] == NEEDS_REVIEW,
-            # web W34: the redaction job's view of the same detection
-            "style": effective_style(row["decision"], row["style"], entity, config, default_style),
-            "reason": row["reason"], "label_number": row["label_number"],
-        })
+    options = style_options(scan["config"].get("style_options"))
+    by_locus = file_detections(store, scan, file, style)
     sections, unplaced = [], []
     for locus, text in texts.items():
         found = by_locus.pop(locus, [])

@@ -158,25 +158,38 @@ def redact_image(data: bytes, spans: "Iterable[Span]", extension: str, expected:
     return Redacted(data=output, masked=len(ordered), removals=list(IMAGE_REMOVALS))
 
 
-def _cover(frame: Image.Image, text: str, spans: "list[Span]", lang: str) -> list[Rect]:
-    """Black out the words each span touches. Returns (box drawn, word covered)."""
+def placements(frame: Image.Image, text: str, spans: "list[Span]", lang: str) -> list[list[Rect]]:
+    """For each span, (padded box, word) of every word it touches, in reading order. The
+    words Tesseract reads must be the text's words; otherwise source_map_mismatch.
+    Shared by the writer and the page view (web W40), so both place a span alike."""
     from .redact import RedactionError
 
     tokens = [(match.start(), match.end(), match.group()) for match in re.finditer(r"\S+", text)]
     words = _words(frame, lang)
     if [token for _start, _end, token in tokens] != [word for word, _box in words]:
         raise RedactionError("source_map_mismatch")
-    draw, drawn = ImageDraw.Draw(frame), []
+    placed = []
     for span in spans:
-        touched = [(box, word) for (start, end, _token), (word, box) in zip(tokens, words)
+        touched = [(_padded(box, frame.size), word)
+                   for (start, end, _token), (word, box) in zip(tokens, words)
                    if start < span.end and span.start < end]
         if not touched:
             raise RedactionError("position_unmapped")
-        for box, word in touched:
-            padded = _padded(box, frame.size)
-            # rectangle() includes its far edge; the box is half-open.
-            draw.rectangle((padded[0], padded[1], padded[2] - 1, padded[3] - 1), fill=(0, 0, 0))
-            drawn.append((padded, word))
+        placed.append(touched)
+    return placed
+
+
+def black_out(frame: Image.Image, boxes: Iterable[Rect]) -> None:
+    draw = ImageDraw.Draw(frame)
+    for box, _covered in boxes:
+        # rectangle() includes its far edge; the box is half-open.
+        draw.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), fill=(0, 0, 0))
+
+
+def _cover(frame: Image.Image, text: str, spans: "list[Span]", lang: str) -> list[Rect]:
+    """Black out the words each span touches. Returns (box drawn, word covered)."""
+    drawn = [box for touched in placements(frame, text, spans, lang) for box in touched]
+    black_out(frame, drawn)
     return drawn
 
 

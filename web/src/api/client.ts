@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing,
+  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing,
   FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, SavedSource, SourceForms,
   SourceTestResult, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
   ScanConfig, ScanFile, Session, SourceRun, Style, StyleOptions,
@@ -153,6 +153,11 @@ export const api = {
       `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/document` +
       (qs ? `?${qs}` : ""));
   },
+  // web W40 (K6): one page of an image or PDF, a reviewer's request, recorded by the API
+  filePage: (id: string, fileId: string, page: number, style?: Style) =>
+    request<FilePage>("GET",
+      `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/pages/${page}` +
+      (style ? `?${new URLSearchParams({ style })}` : "")),
   // web W32 (K19): the redaction job chooses the style after detection
   setRedactionStyle: (id: string, style: Style, style_options: StyleOptions,
                       type_styles: Record<string, Style> = {}) =>

@@ -270,6 +270,8 @@ def test_every_response_runs_only_our_scripts_and_cannot_be_framed(ui):
         assert csp == [CSP], path
         assert "script-src 'self';" in CSP and "frame-ancestors 'none'" in CSP
         assert "unsafe-eval" not in CSP and "script-src 'self' 'unsafe-inline'" not in CSP
+        # web W40: page pictures made by our script (blob:), never data: or another host
+        assert "img-src 'self' blob:;" in CSP and "data:" not in CSP
         assert response.headers.get_list("x-frame-options") == ["DENY"], path
         assert response.headers.get_list("x-content-type-options") == ["nosniff"], path
         assert response.headers.get_list("referrer-policy") == ["no-referrer"], path

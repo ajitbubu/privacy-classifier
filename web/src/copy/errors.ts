@@ -128,6 +128,24 @@ const TABLE: Record<string, ErrorCopy> = {
   mongodb_auth_failed: { title: "MongoDB refused the user or password.", fix: "Check them and the authentication database." },
   mongodb_unreachable: { title: "MongoDB didn't answer.", fix: "Check the host, port, TLS and replica set." },
   mongodb_forbidden: { title: "The user may not read a database it was given.", fix: "Grant read, or remove it from Databases." },
+
+  // web W40: why a page can't be shown as it looks
+  format_not_viewable_as_page: { title: "Only images and PDFs can be shown as pages.",
+                                 fix: "This file is shown as text instead." },
+  page_not_found: { title: "The file has no page with that number.", fix: "Go back to the first page." },
+  page_unreadable: { title: "This page couldn't be drawn.", fix: "Its findings are still in the tables below." },
+  image_unreadable: { title: "This image couldn't be read.", fix: "Its findings are still in the tables below." },
+  source_map_mismatch: { title: "The page reads differently now than when it was scanned.",
+                         fix: "Scan the file again to place its findings on the page." },
+  position_unmapped: { title: "A finding couldn't be placed on the page.",
+                       fix: "Scan the file again; its findings are still in the tables below." },
+  image_redaction_needs_tesseract: { title: "Placing findings on a picture needs the Tesseract OCR engine.",
+                                     fix: "Ask your admin to set PII_OCR_ENGINE=tesseract." },
+  pdf_grouped_pictures_not_supported: { title: "This PDF page has pictures the redacted copy can't take out.",
+                                        fix: "The redaction will refuse this file; its findings are in the tables below." },
+  source_unavailable: { title: "The file couldn't be read just now.", fix: "Try again; if it keeps failing, scan it again." },
+  files_deleted: { title: "This scan's files have been deleted.", fix: "Only the findings are kept." },
+  file_too_large_to_view: { title: "This file is too large to show here.", fix: "Its findings are in the tables below." },
 };
 
 /** A connection test's failure: its own copy when there is one, else the code to look up

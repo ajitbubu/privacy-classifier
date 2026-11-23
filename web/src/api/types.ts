@@ -198,6 +198,22 @@ export interface SourceRun {
   resumable: boolean;
 }
 
+/** web W40 (K6): one page of an image or PDF. `before` and `after` are JPEGs (base64): before
+ *  with every detected value painted out on the server, after as the copy will hold it (black
+ *  boxes, kept values painted out). Boxes are [left, top, right, bottom], fractions of the page. */
+export type PageRect = [number, number, number, number];
+export interface PageDetection extends DocumentSpan { rects: PageRect[]; shape: string }
+export interface FilePage {
+  file_id: string; name: string; page: number; pages: number | null;
+  method: "image_ocr" | "pdf_native" | "pdf_ocr" | "pdf_picture" | null;
+  width: number | null; height: number | null;
+  before: string | null; after: string | null; after_reason: string | null;
+  detections: PageDetection[];
+  redactions: { entity: string; rects: PageRect[]; occurrence_ids: string[] }[];
+  unplaced: (DocumentSpan & { locus: string })[];
+  unavailable_reason: string | null;
+}
+
 /** web W26 (PRD V4): the Overview in one read. Uploads count items, scheduled sources count
  *  values (one per value and location); the two are never added together (web K15). */
 export type OverviewCategory = "pi" | "phi" | "pfi" | "sens" | "oid" | "cred" | "custom";

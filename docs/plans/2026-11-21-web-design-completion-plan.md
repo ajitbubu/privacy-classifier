@@ -398,6 +398,37 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     from /v1/findings: per data type, how many need action, under the page's filters); the table
     and the finding detail as before.
   - Nothing else changes: the same data, the same counts kept apart (K15), finished stays grey (K10).
+- [x] **W40** Images and PDFs shown as their pages (asked 2026-11-22 with mockup 07 Redaction Preview;
+  extends W33, W34 and W38). A reviewer chooses Show the Page; each page is one request.
+  - **Before** (Detection Review and the redaction job's side by side) is the page as the file has it.
+    Every detected value is painted out on the server, so its pixels never reach the browser. The
+    browser draws the value's shape and type, and the model's score, over the spot.
+  - **After** (redaction job only) is the page as the copy will hold it, drawn as the writers draw it:
+    - a black box over each redacted value, whatever the style (PRD X9; decided 2026-11-22: show the
+      boxes the writer makes, not the mockup's labels);
+    - on a PDF page read as text, its pictures left out;
+    - a kept value painted out and marked "Left as is".
+  - **Placed, never searched for** (transform/pages.py):
+    - The page is read again as the scan read it: Tesseract for images and OCR pages, PDFium for
+      text pages.
+    - Its text must match the scan's keyed digest.
+    - Detections are placed with the writers' own code (redact_image.placements,
+      redact_pdf._native_rects).
+    - A page that reads differently is not shown (source_map_mismatch). A PDF's form values are not
+      on the page; they are listed as not shown.
+  - **The page is the original (K6):** it shows everything the scan didn't flag. So it is:
+    - for a named reviewer or admin only;
+    - built in the isolated child, never stored;
+    - served as a JPEG in the JSON answer (`no-store`) and shown from a blob: URL (CSP `img-src 'self'
+      blob:`);
+    - recorded as `original_viewed` (who and when, never the page) each time a page is shown.
+    - Viewers keep the text view with shapes.
+  - **As in the mockup:** each side has a file bar (kind, name, page n of N, how the text was read,
+    the view, the zoom); the page sits on a dark stage as a sheet; the type tag and the model's score
+    sit inside each box. Both sides zoom (100-300%) and scroll together, so a letter or A4 page is
+    readable.
+  - Text formats keep the line-by-line view. Tesseract is needed to place findings on pictures
+    (PaddleOCR gives no word boxes).
 - [x] **W41** The Scans page as mockup 05 Running Scans (asked 2026-11-22). Decided 2026-11-22:
   - **Scope:** source runs (folder sources and scheduled jobs) are listed with the upload scans and
     have their own Pause / Resume / Stop.
