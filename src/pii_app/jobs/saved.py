@@ -218,6 +218,17 @@ class SharePointForm(_Form):
     _site = field_validator("site_hostname")(_host)
 
 
+class OneDriveForm(_Form):
+    """gap T60: one user's OneDrive, with the same app registration as SharePoint Online."""
+    tenant_id: str = Field(pattern=r"^[A-Za-z0-9.-]{1,100}$", json_schema_extra=_meta("Tenant ID", bound=True))
+    client_id: str = Field(pattern=r"^[A-Za-z0-9-]{1,100}$", json_schema_extra=_meta("Client ID", bound=True))
+    user: str = Field(pattern=r"^[^\s/?#]{1,320}$", json_schema_extra=_meta(
+        "User", hint="Their sign-in name (alex@contoso.com) or object ID"))
+    folder: str = Field("", max_length=1024, json_schema_extra=_meta("Folder"))
+    include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+
 class ClientSecret(_Form):
     client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Client secret"))
 
@@ -277,6 +288,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "s3": (S3Form, S3Secrets, "Amazon S3 and compatible stores"),
     "sftp": (SftpForm, SftpSecrets, "SFTP"),
     "sharepoint": (SharePointForm, ClientSecret, "SharePoint Online"),
+    "onedrive": (OneDriveForm, ClientSecret, "OneDrive"),  # gap T60
     "salesforce": (SalesforceForm, ClientSecret, "Salesforce"),
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
@@ -533,6 +545,9 @@ def _source(kind: str, form: dict[str, Any],
         return ({"kind": "sharepoint", **{k: form[k] for k in (
             "tenant_id", "client_id", "site_hostname", "site_path", "drive", "folder")},
             **common}, {"client_secret_secret": credentials["client_secret"]})
+    if kind == "onedrive":  # gap T60
+        return ({"kind": "onedrive", **{k: form[k] for k in ("tenant_id", "client_id", "user", "folder")},
+                 **common}, {"client_secret_secret": credentials["client_secret"]})
     if kind == "salesforce":
         source = {"kind": "salesforce", "login_url": form["login_url"],
                   "client_id": form["client_id"], **common}

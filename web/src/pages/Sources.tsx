@@ -84,6 +84,16 @@ export const CONNECTORS: Connector[] = [
     examples: "A site's document library, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<site-name>", "  kind: sharepoint\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  site_hostname: <tenant>.sharepoint.com\n  site_path: sites/<site>\n  drive: Documents") },
+  // gap T60
+  { kind: "onedrive", category: "Content", access: "OAuth 2.0 · client credentials (app registration)",
+    setup: ["Register an app in Microsoft Entra ID, or use the one SharePoint Online uses.",
+             "Give it the Microsoft Graph application permission Files.Read.All, with admin consent.",
+             "Create a client secret, and note the tenant ID and client ID.",
+             "The user's sign-in name (alex@contoso.com): one OneDrive per source."],
+    name: "OneDrive", group: "cloud", icon: FolderOpen,
+    examples: "One user's OneDrive for Business, through Microsoft Graph",
+    auth: "An app registration with read access (client credentials)",
+    template: JOB("<user>-onedrive", "  kind: onedrive\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  user: <user>@<tenant>.com") },
   // gap T56
   { kind: "mongodb", category: "Database", access: "Database user · read role",
     setup: ["A user with the read role on the databases to scan, and nothing more: MongoDB has no read-only connection setting.",
@@ -111,7 +121,7 @@ export const CONNECTORS: Connector[] = [
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
 ];
 
-export const NOT_AVAILABLE = ["SQL Server", "Oracle", "SharePoint Server (on-premises)", "OneDrive",
+export const NOT_AVAILABLE = ["SQL Server", "Oracle", "SharePoint Server (on-premises)",
                               "Microsoft 365 Mail"];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));

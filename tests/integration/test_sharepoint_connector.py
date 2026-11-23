@@ -74,6 +74,9 @@ class Graph:
                 base = f"http://127.0.0.1:{outer.port}/v1.0"
                 if path == "/v1.0/sites/contoso.sharepoint.com:/sites/HR":
                     return self._json(200, {"id": "site1"})
+                # gap T60: a user's OneDrive is the same drive, found by the user
+                if path == "/v1.0/users/alex%40contoso.com/drive":
+                    return self._json(200, {"id": "d1", "driveType": "business"})
                 if path == "/v1.0/sites/site1/drives":
                     return self._json(200, {"value": [{"name": "Documents", "id": "d1"}]})
                 if path == "/v1.0/drives/d1/root/children":

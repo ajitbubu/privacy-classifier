@@ -69,6 +69,8 @@ describe("Sources", () => {
     expect(sql.textContent).toContain("payroll · Working");  // its one connection and its state
     expect(within(section).getByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ })).toBeTruthy();
     expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
+    expect(NOT_AVAILABLE).not.toContain("OneDrive"); // gap T60
+    expect(cards.find((c) => c.textContent?.includes("OneDrive"))!.textContent).toContain("Content");
     expect(section.textContent).toContain(`Not available in this release: ${NOT_AVAILABLE.join(", ")}.`);
   });
 

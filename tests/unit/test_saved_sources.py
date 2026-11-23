@@ -36,7 +36,7 @@ CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_s
 def test_every_kind_has_a_form_and_secrets_are_credentials_only():
     kinds = {k["kind"]: k for k in saved.form_schema()["kinds"]}
     assert set(kinds) == {"fs", "sql", "mongodb", "s3", "sftp", "sharepoint", "salesforce",
-                          "gdrive", "db2i"}
+                          "gdrive", "db2i", "onedrive"}
     for kind in kinds.values():
         assert all(f["type"] != "secret" for f in kind["fields"])
         assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])
@@ -104,6 +104,20 @@ def test_the_mongodb_url_is_built_on_the_server():
     srv, _ = saved.parse("mongodb", {"scheme": "mongodb+srv", "host": "c.example.net",
                                      "port": 27017, "username": "u", "tls": "off"}, None)
     assert saved.mongo_url(srv, "p") == "mongodb+srv://u:p@c.example.net/?authSource=admin&tls=false"
+
+
+# gap T60: a OneDrive source names one user; the secret is only the client secret.
+def test_a_onedrive_source_names_one_user():
+    form, credentials = saved.parse("onedrive", {"tenant_id": "contoso.onmicrosoft.com",
+                                                 "client_id": "c-1", "user": "alex@contoso.com"},
+                                    {"client_secret": "s3cret"})
+    source, secrets = saved._source("onedrive", form, credentials)
+    assert source == {"kind": "onedrive", "tenant_id": "contoso.onmicrosoft.com",
+                      "client_id": "c-1", "user": "alex@contoso.com", "folder": "",
+                      "include": ["**"], "exclude": []}
+    assert secrets == {"client_secret_secret": "s3cret"}
+    with pytest.raises(saved.SavedSourceError):
+        saved.parse("onedrive", {"tenant_id": "t", "client_id": "c", "user": "a/../b"}, None)
 
 
 # --- credentials -------------------------------------------------------------------------

@@ -1,0 +1,73 @@
+"""OneDrive connector (gap T60) against the local fake of Graph that the SharePoint tests
+use: a user's drive is found by the user, then read as a SharePoint library is.
+Synthetic data only."""
+
+import json
+import secrets
+
+import pytest
+from test_sharepoint_connector import CONFIG, SETTINGS, graph  # noqa: F401  (fixture)
+
+from pii_app.audit.keys import load_keyring
+from pii_app.connectors.base import SourceError
+from pii_app.connectors.onedrive import OneDriveConnector
+from pii_app.jobs.jobs import Job, JobConfigError, load_job, run_job
+from pii_app.pipeline import Pipeline
+from pii_app.store import store as store_mod
+from pii_app.store.store import Store
+
+
+def source(graph, **kw):  # noqa: F811
+    return {"tenant_id": "t1", "client_id": "c1", "client_secret_secret": graph.secret,
+            "user": "alex@contoso.com", "graph_url": f"http://127.0.0.1:{graph.port}/v1.0",
+            "authority": f"http://127.0.0.1:{graph.port}", **kw}
+
+
+# gap T60: the user's drive, its folders, pages and throttling, as SharePoint's
+def test_lists_a_users_onedrive(graph):  # noqa: F811
+    waits = []
+    c = OneDriveConnector(**source(graph), sleep=waits.append)
+    refs = list(c.list_assets())
+    assert sorted(r.locator for r in refs) == ["Payroll/secret.txt", "Payroll/staff.csv", "notes.txt"]
+    assert "/v1.0/users/alex%40contoso.com/drive" in graph.calls
+    assert not any(call.startswith("/v1.0/sites/") for call in graph.calls)
+    ref = next(r for r in refs if r.locator == "Payroll/staff.csv")
+    assert b"asha@example.com" in c.read(ref)
+    assert graph.auth_seen_on_download == [None]  # the token stays on Graph
+
+
+# gap T60: its own error codes
+def test_an_unknown_user_or_a_bad_secret_has_its_own_code(graph):  # noqa: F811
+    with pytest.raises(SourceError) as error:
+        list(OneDriveConnector(**source(graph, user="nobody@contoso.com"), sleep=lambda s: None).list_assets())
+    assert error.value.code == "onedrive_user_missing"
+    graph.bad_secret = True
+    with pytest.raises(SourceError) as error:
+        list(OneDriveConnector(**source(graph), sleep=lambda s: None).list_assets())
+    assert error.value.code == "onedrive_auth_failed"
+
+
+# gap T60: a job runs it; a file it may not read makes the run partial; unchanged files skip
+def test_a_job_runs_a_onedrive(graph, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", lambda s: None)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    job = Job.model_validate({"version": 1, "name": "alex-onedrive", "full_rescan_every": 1000,
+                              "source": {"kind": "onedrive", **source(graph)}})
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+    first = run_job(job, **kwargs)
+    assert first.status == "partial" and first.summary["failures"] == {"permission_denied": 1}
+    assert run_job(job, **kwargs).summary["assets"]["skipped_unchanged"] == 2
+    store.close()
+
+
+def test_plain_http_endpoints_are_refused(tmp_path):
+    path = tmp_path / "job.yaml"
+    path.write_text("version: 1\nname: o\nsource: {kind: onedrive, tenant_id: t, client_id: c, "
+                    "client_secret_secret: x, user: a@b.c, graph_url: 'http://graph.example/v1.0'}\n")
+    with pytest.raises(JobConfigError):
+        load_job(str(path))
