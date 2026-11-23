@@ -36,6 +36,7 @@ class Graph:
         self.bad_secret = False
         self.tokens_issued, self.reject_next_get, self.foreign_next_link = 0, False, False
         self.grants: list[str] = []  # web W43c
+        self.rotate_to: str | None = None  # web W43d: a new refresh token in the answer
         self.bad_json, self.no_modified = False, False
         outer = self
 
@@ -58,7 +59,10 @@ class Graph:
                 if "grant_type=refresh_token" in body and "refresh_token=rt-ok" not in body:
                     return self._json(400, {"error": "invalid_grant"})  # web W43c: revoked
                 outer.tokens_issued += 1
-                self._json(200, {"access_token": TOKEN, "expires_in": 3599})
+                answer = {"access_token": TOKEN, "expires_in": 3599}
+                if outer.rotate_to and "grant_type=refresh_token" in body:
+                    answer["refresh_token"] = outer.rotate_to
+                self._json(200, answer)
 
             def do_GET(self):
                 path = urlsplit(self.path).path

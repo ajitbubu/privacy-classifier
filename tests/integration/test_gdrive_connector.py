@@ -88,7 +88,10 @@ class Drive:
                             or form.get("client_id") != ["web-client"]:
                         return self._send(400, {"error": "invalid_grant"})
                     outer.tokens_issued += 1
-                    return self._send(200, {"access_token": TOKEN, "expires_in": 3599})
+                    answer = {"access_token": TOKEN, "expires_in": 3599}
+                    if getattr(outer, "rotate_to", None):  # web W43d
+                        answer["refresh_token"] = outer.rotate_to
+                    return self._send(200, answer)
                 if self.path != "/token" or outer.bad_key or form.get("grant_type") != [
                         "urn:ietf:params:oauth:grant-type:jwt-bearer"]:
                     return self._send(400, {"error": "invalid_grant"})
@@ -332,3 +335,17 @@ def test_a_signed_in_drive_uses_its_refresh_token(drive, tmp_path):
                 {**signed_in, "refresh_token_secret": None}):          # half a client
         with pytest.raises(ValueError):
             Job.model_validate({"version": 1, "name": "d", "source": {"kind": "gdrive", **bad}})
+
+
+# web W43d: a Google refresh token replaced by Google (rare) is written back to memory too.
+def test_a_rotated_google_token_is_written_back(drive, tmp_path):
+    from pii_app.connectors.base import read_secret, secrets_in_memory
+
+    drive.rotate_to = "rt-ok-next"
+    secret = tmp_path / "client.secret"
+    secret.write_text("cs")
+    with secrets_in_memory({"rt": "rt-ok"}) as refs:
+        signed_in = {**source(drive), "credentials_secret": None, "client_id": "web-client",
+                     "client_secret_secret": str(secret), "refresh_token_secret": refs["rt"]}
+        assert list(GoogleDriveConnector(**signed_in, sleep=lambda s: None).list_assets())
+        assert read_secret(refs["rt"], "x") == "rt-ok-next"

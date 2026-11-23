@@ -227,6 +227,14 @@ class SignIns:
                 del self._pending[state]
             return item.refresh_token, item.username
 
+    def rotate(self, state: str, *, actor: str, token: str) -> None:
+        """web W43d: a finished sign-in's refresh token, replaced by the provider when Test
+        Connection used it (Salesforce revokes the old one when rotation is on)."""
+        with self._lock:
+            item = self._mine(state, actor)
+            if item.refresh_token is not None and token:
+                item.refresh_token = token
+
     def _exchange(self, item: _Pending, code: str) -> tuple[str, str | None]:
         provider = PROVIDERS[KIND_PROVIDER[item.kind]]
         http = Http({}, self._sleep)

@@ -38,7 +38,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from ..extract.core import MAX_BYTES
-from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
+from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret, replace_secret
 from .http import Http, HttpStatus, check_endpoint
 
 SCOPE = "https://www.googleapis.com/auth/drive.readonly"
@@ -116,6 +116,8 @@ class GoogleDriveConnector:
             data = json.loads(self._http.send(urllib.request.Request(
                 self.token_url, data=body, method="POST")))
             self._token = str(data["access_token"])
+            if self.refresh_token_secret is not None and isinstance(data.get("refresh_token"), str):
+                replace_secret(self.refresh_token_secret, data["refresh_token"])  # web W43d: rotated
             lifetime = float(data.get("expires_in", 3600))
         except HttpStatus as exc:
             raise SourceError("gdrive_unreachable" if exc.status == 0

@@ -29,7 +29,7 @@ from datetime import datetime
 from typing import Any, cast
 
 from ..extract.core import MAX_BYTES
-from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
+from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret, replace_secret
 from .http import LOCAL_HOSTS, Http, check_endpoint
 from .http import HttpStatus as _Status
 
@@ -84,6 +84,8 @@ class SharePointConnector:
         try:
             data = json.loads(self._send(urllib.request.Request(url, data=body, method="POST")))
             self._token = data["access_token"]
+            if self.refresh_token_secret is not None and isinstance(data.get("refresh_token"), str):
+                replace_secret(self.refresh_token_secret, data["refresh_token"])  # web W43d: rotated
             # Fetch a new one five minutes before it expires (tokens last about an hour).
             lifetime = float(data.get("expires_in", 3600))
             self._token_until = time.monotonic() + max(lifetime - 300, 60)

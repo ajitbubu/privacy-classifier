@@ -766,3 +766,65 @@ def test_a_mail_source_names_its_mailboxes():
         with pytest.raises(saved.SavedSourceError):
             saved.parse("m365mail", {"tenant_id": "t", "client_id": "c",
                                      "mailboxes": ["hr@contoso.example"], **bad}, None)
+
+
+# --- rotated refresh tokens (web W43d) -----------------------------------------------------
+
+# web W43d: a memory reference takes the provider's new token; a mounted file is never rewritten.
+def test_a_rotated_token_is_written_back_to_memory_only(tmp_path):
+    from pii_app.connectors.base import memory_secret, replace_secret
+
+    file = tmp_path / "token"
+    file.write_text("rt-file")
+    assert replace_secret(str(file), "rt-new") is False and file.read_text() == "rt-file"
+    with secrets_in_memory({"t": "rt-1"}) as refs:
+        assert replace_secret(refs["t"], "rt-2") is True
+        assert read_secret(refs["t"], "x") == "rt-2" and memory_secret(refs["t"]) == "rt-2"
+    assert replace_secret(refs["t"], "rt-3") is False  # gone once the block ended
+
+
+# web W43d: the worker keeps the token a run was given in place of the stored one, unless the
+# stored credentials changed meanwhile (an admin signed in again): never overwritten.
+@pytest.mark.parametrize("signed_in_meanwhile", [False, True])
+def test_the_worker_keeps_a_rotated_refresh_token(tmp_path, monkeypatch, signed_in_meanwhile):
+    from pii_app.connectors.base import replace_secret
+
+    store = _store(tmp_path)
+    form, creds = saved.parse("onedrive", {"tenant_id": "t", "client_id": "c", "user": "a@b.example",
+                                           "auth_method": "sign_in"},
+                              {"client_secret": "cs", "refresh_token": "rt-1"})
+    store.add_saved_source("drive", "onedrive", None, "alex", True, settings=form,
+                           credentials=saved.seal(KEY, "drive", "onedrive", creds))
+
+    def run_job(job, **kw):  # the connector refreshed its token and got a new one
+        assert read_secret(job.source.refresh_token_secret, "x") == "rt-1"
+        replace_secret(job.source.refresh_token_secret, "rt-2")
+        if signed_in_meanwhile:
+            store.update_saved_source("drive", settings=form, interval_minutes=None, actor="alex",
+                                      credentials=saved.seal(KEY, "drive", "onedrive",
+                                                             {**creds, "refresh_token": "rt-admin"}))
+
+    monkeypatch.setattr(saved, "run_job", run_job)
+    scans = saved.SavedScans(store, Pipeline(), KEYRING, SETTINGS, lambda: None,
+                             config=CONFIG, source_key=KEY)
+    assert scans.run_once() is True
+    kept = saved.unseal(KEY, "drive", "onedrive", store.saved_source("drive")["credentials"])
+    assert kept == {"client_secret": "cs", "refresh_token": "rt-admin" if signed_in_meanwhile else "rt-2"}
+    events = [e["action"] for e in store.source_events("drive")]
+    assert ("credentials_rotated" in events) is (not signed_in_meanwhile)
+    store.close()
+
+
+# web W43d: a test that used a new sign-in gives the new token back to that sign-in.
+def test_a_pending_sign_in_takes_its_rotated_token():
+    from pii_app.jobs.oauth import SignIns
+
+    sign_ins = SignIns()
+    started = sign_ins.start(kind="salesforce", actor="a", base_url="https://acme.my.salesforce.com",
+                             client_id="k", client_secret="s", redirect_uri="https://app.example/oauth/callback",
+                             scopes=("api",))
+    sign_ins._exchange = lambda item, code: ("rt-1", None)  # type: ignore[method-assign]
+    sign_ins.finish(state=started["state"], actor="a", code="c")
+    sign_ins.rotate(started["state"], actor="a", token="rt-2")
+    assert sign_ins.take(started["state"], actor="a", kind="salesforce",
+                         base_url="https://acme.my.salesforce.com", client_id="k", use_up=True)[0] == "rt-2"

@@ -120,6 +120,21 @@ def secrets_in_memory(values: dict[str, str]) -> Iterator[dict[str, str]]:
             _MEMORY.pop(ref, None)
 
 
+def replace_secret(ref: str, value: str) -> bool:
+    """web W43d: a credential the provider replaced (a rotated refresh token), written back to
+    its in-memory reference so the saved source can keep it; a mounted secret file is never
+    rewritten. True when it was kept."""
+    if ref.startswith(MEMORY_PREFIX) and ref in _MEMORY and value:
+        _MEMORY[ref] = value
+        return True
+    return False
+
+
+def memory_secret(ref: str) -> str | None:
+    """web W43d: an in-memory reference's value now, or None."""
+    return _MEMORY.get(ref) if ref.startswith(MEMORY_PREFIX) else None
+
+
 def read_secret(path: str, code: str) -> str:
     """A credential from a mounted secret file, or held in memory (web W24); the error never
     names the file."""
