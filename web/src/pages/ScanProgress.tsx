@@ -14,7 +14,7 @@
  */
 import { ChevronDown, ChevronRight, CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, RotateCcw, Square, TriangleAlert } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
-import { RoleBanner, useCan } from "../session/SessionGate";
+import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -93,6 +93,7 @@ export function ScanProgress() {
   const { data: scan, error, refresh } = usePoll(() => api.getScan(id), interval, [id]);
   const catalog = usePoll(api.catalog, null);
   const canRun = useCan()("reviewer");
+  const mayControl = useMayControl();  // web W11 (K18): a reviewer controls only their own scans
   const [stopping, setStopping] = useState(false);
   const [pausing, setPausing] = useState(false);  // web W10 (K2): the finish-the-file dialog
   const [typeFilter, setTypeFilter] = useState("all");
@@ -181,6 +182,8 @@ export function ScanProgress() {
     { stage: "detecting", label: "Detecting" },
   ] : [];
   const at = current ? steps.findIndex((s) => s.stage === current.stage) : -1;
+  // web W11 (PRD S8; web K18): Pause, Resume and Stop are the owner's or an admin's
+  const canControl = canRun && mayControl(scan.created_by);
   const canRetry = canRun && scan.files_state === "present" && ["completed", "stopped", "failed"].includes(scan.state);
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
@@ -212,7 +215,7 @@ export function ScanProgress() {
         </div>
         <div role="group" aria-label="Scan controls" style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
           {scan.state === "running" && (
-            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => setPausing(true)}>
+            <Button variant="outline" size="xl" disabled={!canControl} onClick={() => setPausing(true)}>
               <CirclePause aria-hidden="true" />Pause
             </Button>
           )}
@@ -227,12 +230,12 @@ export function ScanProgress() {
             </Button>
           )}
           {scan.state === "paused" && (
-            <Button variant="default" size="xl" disabled={!canRun} onClick={() => void control("resume")}>
+            <Button variant="default" size="xl" disabled={!canControl} onClick={() => void control("resume")}>
               <CirclePlay aria-hidden="true" />Resume
             </Button>
           )}
           {["queued", "running", "pausing", "paused"].includes(scan.state) && (
-            <Button variant="destructive" size="xl" disabled={!canRun} onClick={() => setStopping(true)}>
+            <Button variant="destructive" size="xl" disabled={!canControl} onClick={() => setStopping(true)}>
               <Square aria-hidden="true" />{scan.state === "queued" ? "Cancel" : "Stop"}
             </Button>
           )}
@@ -250,6 +253,9 @@ export function ScanProgress() {
       </header>
 
       <RoleBanner need="reviewer" what="Pausing, stopping or continuing a scan" />
+      {canRun && !canControl && ACTIVE.has(scan.state) && (
+        <p className="muted" style={{ margin: 0 }}>Only {scan.created_by}, who started this scan, or an administrator can pause or stop it.</p>
+      )}
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {/* web K2, K3 (PRD S2, S4): the file in hand is finished, so nothing is lost. */}
       {(scan.state === "pausing" || scan.state === "stopping") && (

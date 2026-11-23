@@ -78,7 +78,7 @@ The user decides what the scan looks for before it starts, on one screen, withou
 | P4 | The estimate appears after the first 5% or 30 seconds, whichever is later; before that the screen says "Estimating" rather than showing a guess | Must | Built | Since 2026-11-21 (web W5): "Estimating…" until 5% of the files and 30 s of active time; "After you resume" while paused |
 | P5 | Current stage per file: queued, extracting text, reading image (OCR), detecting, done, failed | Must | Built | Queued, extracting text, reading image (OCR), detecting, done, failed (web W16) |
 | P6 | The file being processed now is named, with its own progress for large files | Should | Built | Named, with its stage and how far through it the scan is: pages (or frames), or a large text file's bytes (web W16) |
-| P7 | Updates reach the screen within 2 seconds without a page refresh | Should | Partial | Polling: 2 s on the scan page, 3 s on Scans |
+| P7 | Updates reach the screen within 2 seconds without a page refresh | Should | Built | web W11: both the scan page and Scans poll every 2 s (a paused scan's page every 5 s) |
 | P8 | When the scan ends, the record keeps: start time, end time, total duration, active duration (without pauses), files per minute | Must | Built | Start, end and active time are stored (web W5); total duration and files per minute are computed from them and the finished-file count |
 | P9 | A failed file shows the reason and a retry button; a failed file never fails the whole scan | Must | Built | Reason shown and the scan carries on; Retry scans the failed file again with the scan's settings, the others keep their results (web W16) |
 | P10 | Optional email or in-app notice when a scan finishes or fails | Could | Not built | |
@@ -109,7 +109,7 @@ A scan is always in exactly one of eight states, and the buttons shown depend on
 | S5 | A paused scan survives a browser close, a logout and a server restart | Must | Built | |
 | S6 | A scan paused for longer than a set period is stopped automatically, with a notice. Proposed: 7 days | Should | Not built | |
 | S7 | Every start, pause, resume and stop is recorded with user and time in the audit log and shown on the scan's timeline | Must | Built | Since 2026-11-21 (web W4): migration 0018 `scan_events`, written by start, pause, resume, stop, cancel and rescan with the signed-in actor and by the worker's outcome (paused, stopped, completed, failed); the scan's view returns them and Scan in Progress lists them |
-| S8 | Only the scan's owner, an analyst or an admin can control it; a reviewer can only view | Must | Partial | Roles are viewer < reviewer < admin: a reviewer CAN control and a viewer only views, the reverse of this wording. No owner rule. Decided 2026-11-21 (web K18): "analyst" is the reviewer role; a reviewer controls only scans they started, an admin any (web W11) |
+| S8 | Only the scan's owner, an analyst or an admin can control it; a reviewer can only view | Must | Built | Roles are viewer < reviewer < admin (web K18: "analyst" is the reviewer role; a viewer only views). web W11: a reviewer pauses, resumes or stops only the scans and source runs they started (owner_required otherwise), an admin any; a scheduled run is an admin's. A key with no role keeps what it could do before roles |
 | S9 | Results of a partial scan state clearly how much was covered, for example "312 of 1,000 files scanned" | Must | Built | Said for stopped scans, not for failed ones |
 
 ## Running scans view
@@ -122,8 +122,8 @@ One screen answers "what is scanning right now?" for the whole workspace.
 | V2 | Each row shows: name, source or upload, state, progress bar with percent, findings so far, elapsed, estimated time left, started by | Must | Built | |
 | V3 | Pause, resume and stop are available on each row without opening the scan | Must | Built | |
 | V4 | A count of active scans is shown in the main menu and on the Overview screen | Should | Built | Menu badge, and the Overview's Active Scans card (web W26) |
-| V5 | Filter by state, source, user and date; sort by start time or time left | Should | Partial | State (tabs), user and date; no source filter, no sort |
-| V6 | Select several scans and pause or stop them together | Could | Not built | |
+| V5 | Filter by state, source, user and date; sort by start time or time left | Should | Built | web W41, W11: state (tabs and a filter), source, person, period and a search; sorted newest or oldest first, or by least time left (scans without an estimate last) |
+| V6 | Select several scans and pause or stop them together | Could | Built | web W11: select scans (only those the person may control), then Pause, Resume or Stop the ones each applies to; Stop asks first; what wasn't changed is named |
 | V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Built | web W4, W10: progress by bytes, the files table with type and stage (filterable), the timeline of every action with who and when, the configuration used; finished scans open Results |
 
 ## Results

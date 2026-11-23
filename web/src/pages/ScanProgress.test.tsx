@@ -7,6 +7,7 @@ import "../ds";
 import type { Scan, ScanFile } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
+import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
 import { bytesPercent, fileProgress, ScanProgress } from "./ScanProgress";
 
@@ -323,5 +324,15 @@ describe("Stop while paused", () => {
     const activity = (await screen.findByRole("heading", { name: "Activity" })).closest("section")!;
     expect(activity.textContent).toContain("Redacted Log viewed");
     expect(activity.textContent).toContain("Redacted Log downloaded");
+  });
+
+  // web W11 (PRD S8; web K18): only the person who started a scan, or an admin, pauses or stops it
+  it("turns Pause and Stop off for a reviewer who didn't start the scan", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1": scan("running", [file(0, "detecting")]), "GET /v1/catalog": CATALOG });
+    render(<AsRole role="reviewer"><MemoryRouter initialEntries={["/scans/s1"]}><AnnouncerProvider><Routes>
+      <Route path="/scans/:id" element={<ScanProgress />} /></Routes></AnnouncerProvider></MemoryRouter></AsRole>);
+    expect((await screen.findByRole("button", { name: "Pause" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getByText("Only alex, who started this scan, or an administrator can pause or stop it.")).toBeTruthy();
   });
 });
