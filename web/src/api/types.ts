@@ -196,6 +196,7 @@ export interface SourceRun {
   reason: string | null;
   /** The worker runs this source, so Resume can ask for it again. */
   resumable: boolean;
+}
 
 /** web W40 (K6): one page of an image or PDF. `before` and `after` are JPEGs (base64): before
  *  with every detected value painted out on the server, after as the copy will hold it (black
