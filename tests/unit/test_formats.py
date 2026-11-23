@@ -1,0 +1,188 @@
+"""New document formats and the type read from the content (web W18; PRD U2, U3).
+
+Synthetic values only. tests/fixtures/staff.xls was written once with xlwt (BSD):
+sheet Staff (name, email, joined: Ravi Kumar, ravi.k@example.com, 2024-03-01) and sheet Notes
+(note: call 555-123-4567)."""
+
+import io
+import zipfile
+from pathlib import Path
+
+import pytest
+from PIL import Image
+
+from pii_app.extract import core
+from pii_app.extract.core import extract
+from pii_app.extract.formats import check_signature, html_text, rtf_text
+from pii_app.schema import ScanError
+
+FIXTURES = Path(__file__).parent.parent / "fixtures"
+
+_CT = ('<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+       '<Default Extension="xml" ContentType="application/xml"/></Types>')
+_NS = ('xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+       'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" '
+       'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"')
+_RELS = "http://schemas.openxmlformats.org/package/2006/relationships"
+_TYPE = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/"
+
+
+def _slide(*paragraphs: str) -> str:
+    body = "".join(f"<a:p><a:r><a:t>{p}</a:t></a:r></a:p>" for p in paragraphs)
+    return f'<p:sld {_NS}><p:cSld><p:spTree><p:sp><p:txBody>{body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>'
+
+
+def pptx(embedded: bool = False) -> bytes:
+    """Two slides listed in the order slide2, slide1 (the deck's order is not the file names'),
+    the first with a table cell and a line break, the second with speaker notes."""
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("[Content_Types].xml", _CT)
+        z.writestr("ppt/presentation.xml",
+                   f'<p:presentation {_NS}><p:sldIdLst><p:sldId id="256" r:id="rId2"/>'
+                   '<p:sldId id="257" r:id="rId1"/></p:sldIdLst></p:presentation>')
+        z.writestr("ppt/_rels/presentation.xml.rels",
+                   f'<Relationships xmlns="{_RELS}"><Relationship Id="rId1" Type="{_TYPE}slide" '
+                   f'Target="slides/slide1.xml"/><Relationship Id="rId2" Type="{_TYPE}slide" '
+                   'Target="slides/slide2.xml"/></Relationships>')
+        z.writestr("ppt/slides/slide2.xml",
+                   f'<p:sld {_NS}><p:cSld><p:spTree><p:sp><p:txBody>'
+                   '<a:p><a:r><a:t>Contact Asha</a:t></a:r><a:br/><a:r><a:t>asha@example.com</a:t></a:r></a:p>'
+                   '</p:txBody></p:sp><p:graphicFrame><a:graphic><a:graphicData><a:tbl><a:tr><a:tc><a:txBody>'
+                   '<a:p><a:r><a:t>Phone 555-123-4567</a:t></a:r></a:p></a:txBody></a:tc></a:tr></a:tbl>'
+                   '</a:graphicData></a:graphic></p:graphicFrame></p:spTree></p:cSld></p:sld>')
+        z.writestr("ppt/slides/slide1.xml", _slide("Quarterly plan", "  "))
+        z.writestr("ppt/slides/_rels/slide1.xml.rels",
+                   f'<Relationships xmlns="{_RELS}"><Relationship Id="rId9" Type="{_TYPE}notesSlide" '
+                   'Target="../notesSlides/notesSlide1.xml"/></Relationships>')
+        z.writestr("ppt/notesSlides/notesSlide1.xml",
+                   f'<p:notes {_NS}><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r>'
+                   '<a:t>Speaker: ravi.k@example.com</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:notes>')
+        if embedded:
+            z.writestr("ppt/embeddings/Microsoft_Excel_Worksheet.xlsx", b"PK\x03\x04 a chart's data")
+    return out.getvalue()
+
+
+# --- PowerPoint --------------------------------------------------------------------------------
+
+def test_a_deck_is_read_in_its_order_with_notes_and_tables():
+    document = extract(pptx(), "deck.pptx", ocr=False)
+    rows = [(s.anchor.path, s.anchor.page, s.text) for s in document.segments]
+    assert rows == [
+        ("pptx/slide/1/para/1", 1, "Contact Asha\nasha@example.com"),
+        ("pptx/slide/1/para/2", 1, "Phone 555-123-4567"),
+        ("pptx/slide/2/para/1", 2, "Quarterly plan"),
+        ("pptx/slide/2/notes/para/1", 2, "Speaker: ravi.k@example.com"),
+    ]
+    assert document.skipped == []
+
+
+def test_a_decks_embedded_objects_are_listed_not_refused():
+    document = extract(pptx(embedded=True), "deck.pptx", ocr=False)
+    assert [(s.code, s.locus) for s in document.skipped] == [("embedded_object_not_scanned", "pptx/embeddings")]
+    assert len(document.segments) == 4
+
+
+def test_a_deck_with_a_macro_is_refused():
+    data = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(pptx())) as source, zipfile.ZipFile(data, "w") as target:
+        for item in source.infolist():
+            target.writestr(item, source.read(item))
+        target.writestr("ppt/vbaProject.bin", b"x")
+    with pytest.raises(ScanError) as error:
+        extract(data.getvalue(), "deck.pptx", ocr=False)
+    assert error.value.code == "macro_content_not_supported"
+
+
+# --- HTML --------------------------------------------------------------------------------------
+
+def test_html_is_its_visible_text_and_telling_attributes():
+    page = (b"<html><head><title>Staff</title><style>p{color:red}</style>"
+            b"<script>var email='hidden@example.com'</script></head><body>"
+            b"<h1>Contact</h1><p>Asha &amp; Ravi: <b>asha@example.com</b></p><!-- old@example.com -->"
+            b'<img src="x.png" alt="Photo of Ravi Kumar"><input value="555-123-4567"></body></html>')
+    text = html_text(page)
+    assert text.split("\n") == ["Staff", "Contact", "Asha & Ravi: asha@example.com",
+                                "Photo of Ravi Kumar 555-123-4567"]
+    assert "hidden@" not in text and "old@" not in text and "color" not in text
+    document = extract(page, "page.html", ocr=False)
+    assert document.segments[0].anchor.path == "html/text"
+
+
+def test_html_in_a_declared_charset_is_read_and_an_unknown_one_refused():
+    page = '<meta charset="iso-8859-1"><p>Jos\xe9 P\xe9rez</p>'.encode("latin-1")
+    assert html_text(page) == "José Pérez"
+    with pytest.raises(ScanError) as error:
+        html_text(b"<p>\xe9\xe9</p>")
+    assert error.value.code == "text_must_be_utf8"
+
+
+# --- RTF ---------------------------------------------------------------------------------------
+
+RTF = (rb"{\rtf1\ansi\ansicpg1252\deff0{\fonttbl{\f0 Calibri;}}{\colortbl;\red0\green0\blue0;}"
+       rb"{\*\generator Riched20 10.0;}{\info{\author Hidden Author}}"
+       rb"\pard Jos\'e9 P\'e9rez\par Email: jose@example.com\par"
+       rb"\u8364?42 and {\field{\*\fldinst HYPERLINK secret}{\fldrslt call 555-123-4567}}\par"
+       rb" tab\tab end\line next}")
+
+
+def test_rtf_is_its_text_without_its_tables_of_fonts_or_metadata():
+    text = rtf_text(RTF)
+    assert text.split("\n") == ["José Pérez", "Email: jose@example.com", "€42 and call 555-123-4567",
+                                "tab\tend", "next"]
+    assert "Calibri" not in text and "Hidden Author" not in text and "secret" not in text
+    assert extract(RTF, "letter.rtf", ocr=False).segments[0].anchor.path == "rtf/text"
+
+
+def test_rtf_in_another_code_page():
+    assert rtf_text(rb"{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2}") == "Привет"
+
+
+# --- Excel 97-2003 ---------------------------------------------------------------------------
+
+def test_an_xls_workbook_is_read_sheet_by_sheet():
+    document = extract((FIXTURES / "staff.xls").read_bytes(), "staff.xls", ocr=False)
+    text = "\n".join(s.text for s in document.segments)
+    assert "ravi.k@example.com" in text and "2024-03-01" in text and "555-123-4567" in text
+    assert {s.anchor.path.split("/row")[0] for s in document.segments} >= {"xls/sheet/1", "xls/sheet/2"}
+
+
+# --- images ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name, fmt", [("a.bmp", "BMP"), ("a.gif", "GIF"), ("a.webp", "WEBP")])
+def test_new_image_types_are_read_with_ocr(monkeypatch, name, fmt):
+    out = io.BytesIO()
+    Image.new("RGB", (40, 20), "white").save(out, fmt)
+    monkeypatch.setattr(core, "ocr_image", lambda image, lang, engine: "Asha 555-123-4567")
+    document = extract(out.getvalue(), name, ocr=True)
+    assert [s.text for s in document.segments] == ["Asha 555-123-4567"]
+    with pytest.raises(ScanError) as error:
+        extract(out.getvalue(), "a.png", ocr=True)
+    assert error.value.code == "image_signature_mismatch"
+
+
+# --- the type, from the content (PRD U3) -------------------------------------------------------
+
+@pytest.mark.parametrize("name, data, code", [
+    ("notes.txt", b"%PDF-1.7 a PDF named as text", "file_type_mismatch"),
+    ("table.csv", b"PK\x03\x04 a zip named as CSV", "file_type_mismatch"),
+    ("old.xls", b"PK\x03\x04 an xlsx named .xls", "file_type_mismatch"),
+    ("letter.rtf", b"plain words, no RTF header", "file_type_mismatch"),
+    ("deck.pptx", b"%PDF-1.7", "invalid_pptx"),
+    ("scan.pdf", b"just text", "invalid_pdf_signature"),
+    ("photo.webp", b"GIF89a....", "image_signature_mismatch"),
+])
+def test_content_that_is_not_its_extension_is_refused(name, data, code):
+    with pytest.raises(ScanError) as error:
+        extract(data + b" " * 64, name, ocr=True)
+    assert error.value.code == code
+
+
+def test_text_that_merely_starts_like_a_format_is_still_text():
+    check_signature(".txt", b"BMW service record for Asha")  # BMP's "BM" is too weak to refuse
+    check_signature(".csv", b"PAR1,PAR2\n1,2\n")
+    assert extract(b"BMW service record", "car.txt", ocr=False).segments[0].text == "BMW service record"
+
+
+def test_the_new_types_are_accepted_for_upload():
+    assert {".pptx", ".html", ".htm", ".rtf", ".xls", ".bmp", ".gif", ".webp"} <= core.ALLOWED

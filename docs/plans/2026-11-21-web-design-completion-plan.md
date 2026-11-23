@@ -195,7 +195,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 
 ### Phase 2 — ingestion
 
-- [ ] **W18** New formats: PPTX, HTML, RTF, XLS, BMP/GIF/WEBP; type read from content. (U2, U3)
+- [x] **W18** New formats: PPTX, HTML, RTF, XLS, BMP/GIF/WEBP; type read from content. (U2, U3)
+  Built 2026-11-23 (extract/formats.py): PowerPoint slides in the deck's order with tables and
+  speaker notes (embedded objects listed as not scanned, macros refused); HTML's visible text and
+  its alt, title, placeholder and value attributes (UTF-8 or the declared charset); RTF through a
+  small parser of groups and control words (code pages, \uN, skipped destinations); XLS through
+  xlrd (BSD); BMP, GIF and WEBP through OCR. A file's first bytes must match its extension (PRD
+  U3 Built). All scan only: no redaction writer yet.
 - [ ] **W19** ZIP archives, unpacked in the isolated child with limits; member rows. (U7)
 - [ ] **W20** Resumable chunked upload; 2 GB / 20 GB where the format streams; file-count limit.
   (U5, U6)

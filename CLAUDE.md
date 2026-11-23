@@ -22,6 +22,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 `pii_app.api:app`), store/, jobs/, connectors/ and train/ (engine spec §3.1).
 
 ### Detection core (src/pii_app/)
+- extract/formats.py (web W18): PPTX, HTML, RTF and XLS readers, and check_signature (a file's
+  first bytes must match its extension, PRD U3); scan only
 - extract/core.py: bytes -> canonical document segments (TXT/MD/LOG/CSV/PDF/DOCX/XLSX/
   images + OCR); streaming extraction in batches for large files; a PDF's filled-in form
   values are their own segment per page (pdf/page/N/form, "Label: value"; web W31)
