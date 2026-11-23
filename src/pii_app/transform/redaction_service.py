@@ -179,6 +179,17 @@ _CHILD_FAILURES = {"crashed": "redaction_crashed", "time_limit": "redaction_time
                    "verification_detector_failed": "verification_detector_failed"}
 
 
+def _note_residuals(file: dict[str, Any], masked: Masked) -> None:
+    """web W14 (PRD R7): what the re-scan found in a refused copy, for its file's row; never
+    silently cut short: past MAX_RESIDUALS places, one entry counts the rest."""
+    residuals = masked.residuals
+    if masked.residuals_dropped:
+        residuals.append({"code": "residuals_not_listed", "entity": None, "locus": None,
+                          "count": masked.residuals_dropped})
+    if residuals:
+        file["residuals"] = residuals
+
+
 class RedactionService:
     def __init__(self, store: Store, storage: EncryptedStorage, pipeline: Pipeline,
                  stale_after_ms: int = STALE_AFTER_MS, settings: Settings | None = None,
@@ -287,7 +298,8 @@ class RedactionService:
                         break
                 try:
                     self.store.record_redaction_file(run["id"], generation, file["id"],
-                                                     status, reason, key)
+                                                     status, reason, key,
+                                                     file.get("residuals"))
                 except LeaseLost:
                     if key:
                         self.storage.delete(key)
@@ -301,6 +313,9 @@ class RedactionService:
     def _redact_file(self, scan_id: str, file: dict[str, Any],
                      keep_claim: Callable[[], None] = lambda: None
                      ) -> tuple[str, str | None, str | None]:
+        """One file's outcome: (status, reason code, output key). web W14 (PRD R7): when the
+        re-scan of the copy still finds something, file["residuals"] says what and where."""
+        file.pop("residuals", None)
         if file["coverage"] != "scanned" and not strips_unscanned(file):
             return "not_redacted", "file_not_fully_scanned", None
         writer = WRITERS.get(file["extension"])
@@ -353,11 +368,11 @@ class RedactionService:
             return "failed", "storage_write_failed", None
         key = out.result.storage_key
         del redacted.data
-        status, reason = self._verify_stored(
-            scan_id, key, file["extension"],
-            Masked(redacted.placed, approved_values(file["items"])), keep_claim)
+        masked = Masked(redacted.placed, approved_values(file["items"]), collect=True)
+        status, reason = self._verify_stored(scan_id, key, file["extension"], masked, keep_claim)
         if status != "verified":
             self.storage.delete(key)
+            _note_residuals(file, masked)
             return status, reason, None
         refused = self._accepted(scan_id, key, batch)
         if refused:
@@ -397,7 +412,7 @@ class RedactionService:
             # output's text included) is not trusted for the re-scan.
             if "placed" in payload:
                 state["masked"] = Masked((tuple(entry) for entry in payload["placed"]),
-                                         approved_values(file["items"]))
+                                         approved_values(file["items"]), collect=True)
 
         try:
             output = self.storage.new_access(scan_id)
@@ -428,6 +443,7 @@ class RedactionService:
                     return "not_redacted", refused, None
                 return "verified", None if spans else "nothing_to_redact", state["key"]
             self.storage.delete(state["key"])
+            _note_residuals(file, state["masked"])
             return status, payload, None
         if state["key"]:
             self.storage.delete(state["key"])
@@ -467,6 +483,8 @@ class RedactionService:
             return "failed", "verification_detector_failed"
         except StorageError as exc:
             return "not_redacted", exc.code
+        if status == "ok" and masked.residuals:  # web W14: every leftover was noted first
+            return "not_redacted", masked.residuals[0]["code"]
         if status == "ok":
             return "verified", None
         failure = _CHILD_FAILURES.get(payload)

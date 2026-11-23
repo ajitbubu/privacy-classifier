@@ -163,7 +163,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
   await page.getByRole("tab", { name: "Summary" }).click();
   await page.getByRole("link", { name: "2 Phone number not redacted: show them" }).click();
   const kept = page.locator("section", { has: page.getByRole("heading", { name: "Not Redacted: Phone number" }) });
-  await expect(kept.getByRole("row", { name: /notes\.txt.*Phone number.*1.*Kept by reviewer/ })).toBeVisible();
+  await expect(kept.getByRole("row", { name: /notes\.txt.*Phone number.*1.*Report only/ })).toBeVisible();
 
   // Download Report: the counts as CSV, no detected values.
   const report = await page.getByRole("link", { name: "Download Report" }).getAttribute("href");

@@ -7,9 +7,12 @@ redacted + awaiting holds for the totals, each data type and each file:
   awaiting      no approval covers it yet (none made, made before a re-scan
                 found it, or its file is still being redacted)
   redacted      approved Redact, and its file's redacted copy was verified
-  not_redacted  approved Keep ("kept_by_reviewer", or "kept_needs_review" when
-                it was kept only because the finding needs review), or approved
-                Redact in a file that could not be redacted (the file's reason code)
+  not_redacted  approved Keep, with where the Keep came from (web W14, PRD R6):
+                "dismissed" (a reviewer kept that one finding), "report_only" (its
+                data type is reported, not redacted) or "kept_needs_review" (kept
+                only because nobody confirmed the finding); or approved Redact in a
+                file that could not be redacted (the file's reason code). Counts
+                saved before W14 say "kept_by_reviewer" for the first two.
 
 redaction_log ("What Was Redacted") lists the decided findings per file and
 data type: how many were redacted and in which style, and how many were not,
@@ -32,11 +35,15 @@ from ..store.store import Store, StoreError
 PENDING = {"queued", "running"}
 
 
+KEPT_REASONS = {"review": "kept_needs_review", "occurrence": "dismissed", "rule": "report_only"}
+
+
 def outcome_of(run: dict[str, Any] | None, scan_file_id: str, decision: str | None,
-               for_review: int) -> tuple[str, str | None]:
+               kept: str | None) -> tuple[str, str | None]:
     """One current finding's outcome and reason code, given the scan's current redaction run
-    (store.current_run) and the decision that run's approval made for it (None: not covered).
-    Shared by Scan Results and Findings (web W25)."""
+    (store.current_run), the decision that run's approval made for it (None: not covered) and
+    where that decision came from (store.kept_because). Shared by Scan Results and Findings
+    (web W25)."""
     if run is None or decision is None:  # no approval covers it
         return "awaiting", None
     file = run["files"].get(scan_file_id)
@@ -44,7 +51,7 @@ def outcome_of(run: dict[str, Any] | None, scan_file_id: str, decision: str | No
         return "awaiting", None
     if decision == "keep":
         # gap T33: kept because nobody confirmed it, not because a reviewer chose to.
-        return "not_redacted", "kept_needs_review" if for_review else "kept_by_reviewer"
+        return "not_redacted", KEPT_REASONS.get(kept or "", "kept_by_reviewer")
     if file["status"] == "verified":
         return "redacted", None
     return "not_redacted", file["reason_code"] or file["status"]
@@ -61,8 +68,8 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
     groups = store.outcome_counts(scan_id, run["approval_id"] if run else None)
 
     def outcome(scan_file_id: str, decision: str | None,
-                for_review: int) -> tuple[str, str | None]:
-        return outcome_of(run, scan_file_id, decision, for_review)
+                kept: str | None) -> tuple[str, str | None]:
+        return outcome_of(run, scan_file_id, decision, kept)
 
     def empty() -> dict[str, Any]:
         return {"detected": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0}
@@ -71,9 +78,9 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
     by_type: dict[str, dict[str, int]] = {}
     # web W12 (PRD R2): the distinct values behind each count, by their keyed digests
     seen: dict[tuple[str, ...], set[tuple[Any, ...]]] = {}
-    for scan_file_id, entity, key_id, digest, decision, for_review in store.outcome_values(
+    for scan_file_id, entity, key_id, digest, decision, kept in store.outcome_values(
             scan_id, run["approval_id"] if run else None):
-        result, _ = outcome(scan_file_id, decision, for_review)
+        result, _ = outcome(scan_file_id, decision, kept)
         value = (entity, key_id, digest)
         for scope in (("total",), ("type", entity), ("file", scan_file_id)):
             for column in ("detected", result):
@@ -84,8 +91,8 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
                 for column in ("detected", "redacted", "not_redacted", "awaiting")}
     reasons: Counter[str] = Counter()
     log: Counter[tuple[Any, ...]] = Counter()
-    for scan_file_id, entity, decision, style, for_review, count in groups:
-        result, reason = outcome(scan_file_id, decision, for_review)
+    for scan_file_id, entity, decision, style, kept, count in groups:
+        result, reason = outcome(scan_file_id, decision, kept)
         if result != "awaiting":
             log[(scan_file_id, entity, result, style if result == "redacted" else None,
                  reason)] += count
@@ -119,6 +126,8 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
             **by_file[f["id"]],
             "outcome": rf["status"] if rf else "awaiting",
             "outcome_reason": rf["reason_code"] if rf else None,
+            # web W14 (PRD R7): what the re-scan of a refused copy still found, never a value
+            "residuals": (rf.get("residuals") or []) if rf else [],
             "downloadable": bool(rf and run is not None and rf["status"] == "verified"
                                  and rf["output_key"] and run["state"] == "completed"),
         })

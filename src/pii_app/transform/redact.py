@@ -1889,12 +1889,22 @@ def rescan(redacted: Redacted, documents: Iterable[Document],
     Masked(redacted.placed).check(documents, detect)
 
 
+MAX_RESIDUALS = 200  # web W14: distinct (code, data type, place) kept per file; the rest counted
+
+
 class Masked:
     """Masked positions of one output, looked up by locus in O(log n), so a
-    re-scan of a large file in batches stays linear (Wave 3)."""
+    re-scan of a large file in batches stays linear (Wave 3).
+
+    web W14 (PRD R7): with collect=True, check() notes every leftover (its code, data type
+    and place, never the value) in `residuals` instead of stopping at the first; the caller
+    refuses the copy when there is any."""
 
     def __init__(self, placed: Iterable[tuple[str, int, int, str]],
-                 approved: set[tuple[str, str, str]] | None = None):
+                 approved: set[tuple[str, str, str]] | None = None, collect: bool = False):
+        self._collect = collect
+        self._residuals: dict[tuple[str, str, str], int] = {}
+        self.residuals_dropped = 0
         # gap T52a: (entity, key_id, digest) of values approved for redaction and never kept.
         # A finding outside every reported mask whose fingerprint is one of them is a value
         # the writer left at a position it did not report: refused (approved_value_left).
@@ -1950,7 +1960,7 @@ class Masked:
                             (finding.entity, key_id, digest) in self._approved
                             for key_id, digest in ((fingerprint.key_id, fingerprint.digest),
                                                    *fingerprint.retired.items())):
-                        raise RedactionError("approved_value_left")
+                        self._left("approved_value_left", finding.entity, locus)
                     continue
                 # gap T38: wholly inside one masked position that holds a mask's shape in
                 # the stored copy: the detector read the mask. The text comes from this
@@ -1964,7 +1974,22 @@ class Masked:
                             (base, segment.text))
                 if not any(_mask_shaped(texts.get(locus, ()), a, b, styles)
                            for a, b, styles in self._holding(locus, start, end)):
-                    raise RedactionError("residual_detection")
+                    self._left("residual_detection", finding.entity, locus)
+
+    def _left(self, code: str, entity: str, locus: str) -> None:
+        if not self._collect:
+            raise RedactionError(code)
+        key = (code, entity, locus)
+        if key in self._residuals or len(self._residuals) < MAX_RESIDUALS:
+            self._residuals[key] = self._residuals.get(key, 0) + 1
+        else:
+            self.residuals_dropped += 1
+
+    @property
+    def residuals(self) -> list[dict[str, Any]]:
+        """What was left, in the order it was found: {code, entity, locus, count}."""
+        return [{"code": code, "entity": entity, "locus": locus, "count": count}
+                for (code, entity, locus), count in self._residuals.items()]
 
 
 def approved_values(items: Iterable[dict[str, Any]]) -> set[tuple[str, str, str]]:

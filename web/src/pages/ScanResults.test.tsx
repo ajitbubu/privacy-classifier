@@ -239,4 +239,27 @@ describe("Scan Results", () => {
       expect(screen.getByRole("tab", { name: "Not Redacted (1)" }).getAttribute("aria-selected")).toBe("true");
     });
   });
+
+  // web W14 (PRD R6, R7): why each Keep, and what the re-scan of a refused copy still found
+  it("says dismissed or report only, and lists what remained after verification", async () => {
+    const user = userEvent.setup();
+    const r = results({
+      totals: counts(4, 0, 4), by_type: [{ entity: "EMAIL", ...counts(3, 0, 3) }, { entity: "PHONE", ...counts(1, 0, 1) }],
+      not_redacted_reasons: [{ reason: "residual_detection", count: 2 }, { reason: "dismissed", count: 1 }, { reason: "report_only", count: 1 }],
+      run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0, finished_ms: t0, files_done: 2, files_total: 2 } });
+    r.files = [
+      { ...r.files[0], ...counts(2, 0, 2), outcome: "not_redacted", outcome_reason: "residual_detection",
+        residuals: [{ code: "residual_detection", entity: "EMAIL", locus: "csv/row/2", count: 2 },
+                    { code: "residuals_not_listed", entity: null, locus: null, count: 7 }] },
+      { ...r.files[1], ...counts(2, 0, 2), outcome: "verified", residuals: [] }];
+    show(r, SCAN, vi.fn(), { path: "/scans/s1/results?tab=not-redacted" });
+    expect(screen.getByText("Dismissed by a reviewer")).toBeTruthy();
+    expect(screen.getByText("Report only: its data type is reported, not redacted")).toBeTruthy();
+    const left = screen.getByRole("heading", { name: "Left After Verification" }).closest("section")!;
+    expect(within(left).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
+      "a.txtEmail addresscsv/row/22A value was still detected after masking",
+      "a.txt——7More places were still detected"]);
+    await user.click(screen.getByRole("tab", { name: "Summary" }));
+    expect(screen.queryByRole("heading", { name: "Left After Verification" })).toBeNull();
+  });
 });

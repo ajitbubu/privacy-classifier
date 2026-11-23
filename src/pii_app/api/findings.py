@@ -53,7 +53,7 @@ def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
         run = store.current_run(scan["id"])
         for occ in store.upload_occurrences(scan["id"], run["approval_id"] if run else None):
             status, reason = outcome_of(run, occ["scan_file_id"], occ["approved_decision"],
-                                        occ["for_review"])
+                                        occ["kept"])
             rows.append({
                 "id": occ["id"], "kind": "upload", "entity": occ["entity"],
                 "type_name": _type_name(occ["entity"]), "category": _category(occ["entity"]),

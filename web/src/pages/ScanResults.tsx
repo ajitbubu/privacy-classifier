@@ -18,6 +18,9 @@
  * web W13 (PRD R5, R9): What Was Redacted is the Redacted Log (RedactedLog.tsx), one row per
  * value, for a reviewer; others see the counts by file and type. A Redacted or Not Redacted
  * count opens its tab filtered to exactly those findings (?entity=, ?file=).
+ *
+ * web W14 (PRD R6, R7): a Keep says whether a reviewer dismissed that finding or its data type
+ * is report only; a copy refused after its re-scan lists what remained, by data type and place.
  */
 import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -152,6 +155,9 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const onlyFile = params.get("file");
   const notRedacted = log.filter((e) => e.result === "not_redacted"
     && (!onlyEntity || e.entity === onlyEntity) && (!onlyFile || e.file_id === onlyFile));
+  // web W14 (PRD R7): what the re-scan of each refused copy still found
+  const residuals = files.flatMap((f) => (f.residuals ?? []).map((r, index) => ({ ...r, file: f, index })))
+    .filter((r) => (!onlyEntity || r.entity === onlyEntity) && (!onlyFile || r.file.file_id === onlyFile));
   const partial = results.partial;
 
   async function remove() {
@@ -512,6 +518,32 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           </ul>
           <p className="muted" style={{ margin: 0 }}>{results.not_redacted_reasons.map((r) => r.count).join(" + ")} ={" "}
             {totals.not_redacted} occurrences not redacted.</p>
+        </section>
+      )}
+      {residuals.length > 0 && (
+        <section aria-labelledby="left-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="section-head" style={{ padding: "0 20px" }}>
+            <h2 id="left-title" className="section-title">Left After Verification</h2>
+            <p className="muted section-lede">Each redacted copy is scanned again. These copies still held personal data,
+              so they weren't kept: your files are unchanged and nothing here was written.</p>
+          </div>
+          <Table aria-labelledby="left-title">
+            <TableHeader><TableRow>
+              <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Data Type</TableHead><TableHead>Location</TableHead>
+              <TableHead style={{ textAlign: "right" }}>Times</TableHead><TableHead style={{ paddingRight: 20 }}>Found</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {residuals.map((r) => (
+                <TableRow key={`${r.file.file_id}|${r.index}`}>
+                  <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{r.file.name}</TableCell>
+                  <TableCell>{r.entity ? typeName(r.entity) : "—"}</TableCell>
+                  <TableCell><span className="mono cell-sub">{r.locus ?? "—"}</span></TableCell>
+                  <TableCell className="num" style={{ textAlign: "right" }}>{r.count}</TableCell>
+                  <TableCell style={{ whiteSpace: "normal", paddingRight: 20 }}>{reasonCopy(r.code).text}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </section>
       )}
       {(onlyEntity || onlyFile) && (

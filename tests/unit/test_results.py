@@ -53,7 +53,8 @@ def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
     summary = summarize(store, scan_id)
     assert {k: v for k, v in summary["totals"].items() if k != "unique"} == {
         "detected": 3, "redacted": 2, "not_redacted": 1, "awaiting": 0}
-    assert summary["not_redacted_reasons"] == [{"reason": "kept_by_reviewer", "count": 1}]
+    # web W14 (PRD R6): Keep for the whole data type is "report only"
+    assert summary["not_redacted_reasons"] == [{"reason": "report_only", "count": 1}]
     assert {t["entity"]: t["redacted"] for t in summary["by_type"]} == {"EMAIL": 2, "PHONE": 0}
     assert all(balanced(c) for c in [summary["totals"], *summary["by_type"], *summary["files"]])
     assert [f["downloadable"] for f in summary["files"]] == [True, True]
@@ -66,11 +67,30 @@ def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
         {"file_id": first, "entity": "EMAIL", "result": "redacted", "style": "label",
          "reason": None, "count": 1},
         {"file_id": first, "entity": "PHONE", "result": "not_redacted", "style": None,
-         "reason": "kept_by_reviewer", "count": 1},
+         "reason": "report_only", "count": 1},
         {"file_id": second, "entity": "EMAIL", "result": "redacted", "style": "label",
          "reason": None, "count": 1},
     ]
     assert "Helpline" not in str(summary)  # the reviewer's Keep reason is not in the log
+
+
+# web W14 (PRD R6): a reviewer's Keep on one finding is "dismissed", a Keep for the data type
+# "report only", and a finding nobody confirmed "kept, needs review"; each counted apart.
+def test_not_redacted_says_whether_dismissed_report_only_or_unconfirmed(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [PHONE_AND_EMAIL, EMAIL_TEXT])
+    store.set_type_decision(scan_id, "PHONE", "keep", None, "Helpline", "alex")
+    first_email = next(r for r in store.resolve_decisions(scan_id) if r["entity"] == "EMAIL")
+    store.set_occurrence_decision(first_email["occurrence_id"], "keep", None, "Test inbox", "alex")
+    approve(store, storage, scan_id).run_once()
+    summary = summarize(store, scan_id)
+    assert sorted((r["reason"], r["count"]) for r in summary["not_redacted_reasons"]) == [
+        ("dismissed", 1), ("report_only", 1)]
+    assert {(e["entity"], e["reason"]) for e in summary["redaction_log"]
+            if e["result"] == "not_redacted"} == {("EMAIL", "dismissed"), ("PHONE", "report_only")}
+    assert summary["totals"]["not_redacted"] == 2 and balanced(summary["totals"])
+    assert all(f["residuals"] == [] for f in summary["files"])  # both copies verified
+    assert "Test inbox" not in str(summary) and "Helpline" not in str(summary)
 
 
 # PRD R4, R6
