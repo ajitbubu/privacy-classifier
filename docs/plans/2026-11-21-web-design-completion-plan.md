@@ -523,7 +523,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - **W43c, interactive sign-in** (Salesforce built 2026-11-23: jobs/oauth.py, the /oauth/callback
     page, routes /v1/oauth/sign-ins; the provider returns to the app's page, not /api, because the
     proxy guard refuses cross-site requests; Microsoft for SharePoint Online and OneDrive built
-    2026-11-23, delegated Graph scopes, the user from Graph's /me; Google to follow. Not yet: a
+    2026-11-23, delegated Graph scopes, the user from Graph's /me; Google for Google Drive built
+    2026-11-23, an OAuth web client instead of a service account, access_type=offline and consent. Not yet: a
     refresh token Microsoft or Google rotates is not stored back, so a sign-in lasts as long as
     the first token does) (authorization code with PKCE, confidential client): for
     Salesforce, SharePoint Online and OneDrive (Microsoft) and Google Drive, the method "Sign in

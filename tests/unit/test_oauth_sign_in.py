@@ -321,3 +321,69 @@ def test_the_api_saves_a_signed_in_onedrive(monkeypatch, tmp_path):
         stored = saved.unseal(client.app.state.source_key, "alex-drive", "onedrive", row["credentials"])
         _, secrets = saved._source("onedrive", dict(row["settings"]), stored)
         assert secrets == {"client_secret_secret": SECRET, "refresh_token_secret": REFRESH}
+
+
+# web W43c: Google: its sign-in and token hosts differ; a refresh token needs access_type=offline
+# and consent asked; the user's email from OpenID Connect's userinfo.
+def test_a_google_sign_in(monkeypatch):
+    from pii_app.jobs import oauth
+
+    hits = []
+    real = oauth.Http.send
+
+    def send(self, request):
+        hits.append(request.full_url)
+        if request.full_url == "https://oauth2.googleapis.com/token":
+            body = parse_qs(request.data.decode())
+            assert body["grant_type"] == ["authorization_code"] and "scope" not in body
+            return json.dumps({"access_token": ACCESS, "refresh_token": REFRESH}).encode()
+        if request.full_url == "https://openidconnect.googleapis.com/v1/userinfo":
+            assert request.get_header("Authorization") == f"Bearer {ACCESS}"
+            return json.dumps({"email": "dana@example.org"}).encode()
+        return real(self, request)
+
+    monkeypatch.setattr(oauth.Http, "send", send)
+    sign_ins = SignIns()
+    started = sign_ins.start(kind="gdrive", actor="admin-person",
+                             base_url=oauth.sign_in_base("gdrive", {}), client_id="web-client",
+                             client_secret=SECRET, redirect_uri=CALLBACK,
+                             scopes=("openid", "email", "https://www.googleapis.com/auth/drive.readonly"))
+    parts = urlsplit(started["authorize_url"])
+    query = parse_qs(parts.query)
+    assert f"{parts.scheme}://{parts.netloc}{parts.path}" == "https://accounts.google.com/o/oauth2/v2/auth"
+    assert query["access_type"] == ["offline"] and query["prompt"] == ["consent select_account"]
+    done = sign_ins.finish(state=started["state"], actor="admin-person", code="good-code")
+    assert done == {"done": True, "ok": True, "username": "dana@example.org"}
+    assert hits == ["https://oauth2.googleapis.com/token",
+                    "https://openidconnect.googleapis.com/v1/userinfo"]
+
+
+# web W43c: a Drive saved with a Google sign-in: the client, not a service account key.
+def test_the_api_saves_a_drive_signed_in_with_google(monkeypatch, tmp_path):
+    from pii_app.jobs import oauth
+
+    monkeypatch.setattr(oauth.SignIns, "_exchange", lambda self, item, code: (REFRESH, "dana@example.org"))
+    settings = {"client_id": "123-web.apps.googleusercontent.com", "folder_id": "root",
+                "auth_method": "sign_in"}
+    with _source_client(monkeypatch, tmp_path) as client:
+        started = client.post("/v1/oauth/sign-ins", headers=as_("admin"), json={
+            "kind": "gdrive", "settings": settings, "credentials": {"client_secret": SECRET},
+            "redirect_uri": CALLBACK})
+        assert started.status_code == 200, started.text
+        state = started.json()["state"]
+        client.post(f"/v1/oauth/sign-ins/{state}/finish", headers=as_("admin"), json={"code": "c"})
+        created = client.post("/v1/saved-sources", headers=as_("admin"), json={
+            "name": "team-drive", "kind": "gdrive", "interval_minutes": 1440, "settings": settings,
+            "credentials": {"client_secret": SECRET, "refresh_token": f"grant:{state}"}})
+        assert created.status_code == 201, created.text
+        row = client.app.state.store.saved_source("team-drive")
+        stored = saved.unseal(client.app.state.source_key, "team-drive", "gdrive", row["credentials"])
+        source, secrets = saved._source("gdrive", dict(row["settings"]), stored)
+        assert source["client_id"] == "123-web.apps.googleusercontent.com"
+        assert secrets == {"client_secret_secret": SECRET, "refresh_token_secret": REFRESH}
+        # a service account's methods still need the key, not a client
+        refused = client.post("/v1/saved-sources", headers=as_("admin"), json={
+            "name": "sa-drive", "kind": "gdrive", "interval_minutes": 1440,
+            "settings": {"folder_id": "root", "auth_method": "service_account"},
+            "credentials": {"client_secret": SECRET}})
+        assert refused.status_code == 422

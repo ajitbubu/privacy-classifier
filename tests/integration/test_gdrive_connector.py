@@ -82,6 +82,13 @@ class Drive:
 
             def do_POST(self):  # the token endpoint
                 form = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                if self.path == "/token" and form.get("grant_type") == ["refresh_token"]:
+                    # web W43c: a person signed in with Google (an OAuth client)
+                    if form.get("refresh_token") != ["rt-ok"] or form.get("client_secret") != ["cs"] \
+                            or form.get("client_id") != ["web-client"]:
+                        return self._send(400, {"error": "invalid_grant"})
+                    outer.tokens_issued += 1
+                    return self._send(200, {"access_token": TOKEN, "expires_in": 3599})
                 if self.path != "/token" or outer.bad_key or form.get("grant_type") != [
                         "urn:ietf:params:oauth:grant-type:jwt-bearer"]:
                     return self._send(400, {"error": "invalid_grant"})
@@ -305,3 +312,23 @@ def test_a_drive_job_runs_and_skips_unchanged_files(drive, tmp_path):
         assert [d[0] for d in drive.downloads[downloads:]] == ["z1"]  # only the refused one again
     finally:
         store.close()
+
+
+# web W43c: a Drive someone signed in to with Google reads with their refresh token (no service
+# account); a revoked one fails with the auth code. A job names a key or a client, never both.
+def test_a_signed_in_drive_uses_its_refresh_token(drive, tmp_path):
+    secret, token = tmp_path / "client.secret", tmp_path / "refresh.token"
+    secret.write_text("cs")
+    token.write_text("rt-ok")
+    signed_in = {**source(drive), "credentials_secret": None, "client_id": "web-client",
+                 "client_secret_secret": str(secret), "refresh_token_secret": str(token)}
+    assert list(GoogleDriveConnector(**signed_in, sleep=lambda s: None).list_assets())
+    assert drive.claims == []  # no service-account assertion was made
+    token.write_text("rt-revoked")
+    with pytest.raises(SourceError) as error:
+        list(GoogleDriveConnector(**signed_in, sleep=lambda s: None).list_assets())
+    assert error.value.code == "gdrive_auth_failed"
+    for bad in ({**signed_in, "credentials_secret": drive.key_file},   # both
+                {**signed_in, "refresh_token_secret": None}):          # half a client
+        with pytest.raises(ValueError):
+            Job.model_validate({"version": 1, "name": "d", "source": {"kind": "gdrive", **bad}})

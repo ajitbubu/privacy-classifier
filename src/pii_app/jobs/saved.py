@@ -275,13 +275,22 @@ class GoogleDriveForm(_Form):
                                  json_schema_extra=_meta("Shared drive ID"))
     subject: str | None = Field(None, pattern=r"^[^@\s]{1,64}@[^@\s]{1,253}$", json_schema_extra=_meta(
         "Act as user", hint="Only with domain-wide delegation"))
+    # web W43c: signing in with Google: the OAuth client (a web application) of the admin's project
+    client_id: str | None = Field(None, pattern=r"^[A-Za-z0-9._-]{1,255}$", json_schema_extra=_meta(
+        "Client ID", bound=True, hint="<number>-<id>.apps.googleusercontent.com"))
     include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
     exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
 
 
 class GoogleDriveSecrets(_Form):
-    service_account_json: str = Field(min_length=2, max_length=16_384, json_schema_extra=_meta(
+    # a service account's methods need its key; signing in (web W43c) the client's secret and
+    # the refresh token the sign-in gave instead (which, METHODS says)
+    service_account_json: str | None = Field(None, min_length=2, max_length=16_384, json_schema_extra=_meta(
         "Service account key", multiline=True, hint="The JSON key file's content"))
+    client_secret: str | None = Field(None, min_length=1, max_length=1024, json_schema_extra=_meta(
+        "Client secret"))
+    refresh_token: str | None = Field(None, min_length=1, max_length=4096, json_schema_extra=_meta(
+        "Signed-in session", obtained=True))
 
 
 class Db2iForm(_Rows):
@@ -426,7 +435,17 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             "A service account with a JSON key, and the Drive API enabled in its project.",
             "A Workspace admin grants its client ID the scope "
             "https://www.googleapis.com/auth/drive.readonly (Domain-wide delegation).",
-            "The user to act as: their Drive is read as they see it."))),
+            "The user to act as: their Drive is read as they see it.")),
+        AuthMethod("sign_in", "OAuth 2.0 · sign in with Google", ("client_id",),
+                   ("client_secret", "refresh_token"), (
+            "In a Google Cloud project with the Drive API enabled, create an OAuth client ID of "
+            "type Web application.",
+            "Add the callback URL below to its Authorized redirect URIs.",
+            "On the OAuth consent screen, add the scopes below (drive.readonly is a restricted "
+            "scope: an Internal app needs no Google review).",
+            "Sign in as a user who can see the folder: scans read as them."),
+            sign_in="google",
+            scopes=("openid", "email", "https://www.googleapis.com/auth/drive.readonly"))),
     "db2i": (AuthMethod("password", "IBM i user · password", ("user",), ("password",), (
         "A user profile with *USE on the libraries to scan, and nothing more.",)),),
 }
@@ -827,9 +846,13 @@ def _source(kind: str, form: dict[str, Any],
             secret_fields["refresh_token_secret"] = credentials["refresh_token"]
         return source, secret_fields
     if kind == "gdrive":
-        return ({"kind": "gdrive", "folder_id": form["folder_id"], "drive_id": form["drive_id"],
-                 "subject": form["subject"], **common},
-                {"credentials_secret": credentials["service_account_json"]})
+        source = {"kind": "gdrive", "folder_id": form["folder_id"], "drive_id": form["drive_id"],
+                  "subject": form["subject"], **common}
+        if "refresh_token" in credentials:  # web W43c: signed in with Google
+            return ({**source, "client_id": form["client_id"]},
+                    {"client_secret_secret": credentials["client_secret"],
+                     "refresh_token_secret": credentials["refresh_token"]})
+        return source, {"credentials_secret": credentials["service_account_json"]}
     if kind == "db2i":
         return ({"kind": "db2i", "host": form["host"], "user": form["user"],
                  "libraries": form["libraries"], "tls": form["tls"], **common},
