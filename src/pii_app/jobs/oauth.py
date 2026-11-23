@@ -1,0 +1,216 @@
+"""Signing in to a source in the browser (web W43c): OAuth 2.0 authorization code with PKCE,
+for a confidential client (the admin's own app registration and its secret).
+
+The flow, for a source not yet saved or one being edited:
+1. start: the admin gives the app's ID and secret (typed or named, web W43b) and the callback
+   URL; the server keeps a pending sign-in under a random state and answers the provider's
+   sign-in URL. The browser opens it in a window of its own.
+2. The provider sends the browser back to the app's page /oauth/callback, not to /api: the
+   proxy guard refuses every cross-site request to the API, and that page then posts the code
+   and state from this origin, with the CSRF header, to finish.
+3. finish: the state must be one this admin started, unused and under ten minutes old; the
+   code is exchanged (with the PKCE verifier and the client secret, neither ever in the
+   browser) for a refresh token, held here, and the signed-in user's name is asked for.
+4. The panel learns the outcome by asking (status). On Test or Save it sends "grant:<state>"
+   as the refresh token; the server swaps in the real one (take), so the token never reaches
+   the browser. Saving uses it up; it is gone after thirty minutes either way.
+
+Held in this process's memory only: one API process (a restart loses pending sign-ins, which
+are then simply started again). The code, the verifier and the tokens are never logged or
+returned. Errors are fixed codes.
+"""
+
+import base64
+import dataclasses
+import hashlib
+import json
+import secrets
+import threading
+import time
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from typing import Any
+
+from ..connectors.base import SourceError
+from ..connectors.http import LOCAL_HOSTS, Http, HttpStatus, check_endpoint
+
+CALLBACK_PATH = "/oauth/callback"
+PENDING_SECONDS = 600   # from start to finish
+GRANT_SECONDS = 1800    # from finish to the save that uses it
+MAX_PENDING = 64
+
+
+class SignInError(Exception):
+    """A fixed code, never a value."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+@dataclasses.dataclass(frozen=True)
+class Provider:
+    authorize: str  # paths on the source's own sign-in host
+    token: str
+    userinfo: str
+
+
+PROVIDERS = {
+    "salesforce": Provider("/services/oauth2/authorize", "/services/oauth2/token",
+                           "/services/oauth2/userinfo"),
+}
+
+
+@dataclasses.dataclass
+class _Pending:
+    kind: str
+    actor: str
+    base_url: str
+    client_id: str
+    client_secret: str
+    redirect_uri: str
+    verifier: str
+    started: float
+    finished: float | None = None
+    refresh_token: str | None = None
+    username: str | None = None
+    error: str | None = None
+
+
+def check_redirect(uri: str) -> str:
+    """The callback URL: this app's /oauth/callback page, https (or plain http on this
+    machine), nothing else in it. The provider only sends a code to a URL registered with the
+    app, so this is a check of shape, not the guard."""
+    parts = urllib.parse.urlsplit(uri)
+    local = parts.scheme == "http" and parts.hostname in (*LOCAL_HOSTS, "::1")
+    if (not (parts.scheme == "https" or local) or not parts.hostname or parts.username
+            or parts.password or parts.path != CALLBACK_PATH or parts.query or parts.fragment):
+        raise SignInError("oauth_redirect_invalid")
+    return uri
+
+
+def _challenge(verifier: str) -> str:
+    digest = hashlib.sha256(verifier.encode()).digest()
+    return base64.urlsafe_b64encode(digest).decode().rstrip("=")
+
+
+class SignIns:
+    """The pending and finished sign-ins of this API process."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], None] | None = None):
+        self._clock, self._sleep = clock, sleep
+        self._lock = threading.Lock()
+        self._pending: dict[str, _Pending] = {}
+
+    def _prune(self) -> None:
+        now = self._clock()
+        for state, item in list(self._pending.items()):
+            ends = (item.finished + GRANT_SECONDS if item.finished is not None
+                    else item.started + PENDING_SECONDS)
+            if now > ends:
+                del self._pending[state]
+
+    def start(self, *, kind: str, actor: str, base_url: str, client_id: str,
+              client_secret: str, redirect_uri: str, scopes: tuple[str, ...]) -> dict[str, str]:
+        """{"state", "authorize_url"}: the provider's sign-in page for this attempt."""
+        provider = PROVIDERS.get(kind)
+        if provider is None:
+            raise SignInError("oauth_not_supported")
+        try:
+            base = check_endpoint(base_url, "oauth_endpoint_not_https")
+        except SourceError as exc:
+            raise SignInError(exc.code) from None
+        check_redirect(redirect_uri)
+        state = secrets.token_urlsafe(32)
+        verifier = secrets.token_urlsafe(48)
+        with self._lock:
+            self._prune()
+            if len(self._pending) >= MAX_PENDING:
+                raise SignInError("oauth_too_many_pending")
+            self._pending[state] = _Pending(kind, actor, base, client_id, client_secret,
+                                            redirect_uri, verifier, self._clock())
+        query = urllib.parse.urlencode({
+            "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
+            "scope": " ".join(scopes), "state": state, "code_challenge": _challenge(verifier),
+            "code_challenge_method": "S256", "prompt": "login consent"})
+        return {"state": state, "authorize_url": f"{base}{provider.authorize}?{query}"}
+
+    def _mine(self, state: str, actor: str) -> _Pending:
+        self._prune()
+        item = self._pending.get(state)
+        if item is None or not secrets.compare_digest(item.actor, actor):
+            raise SignInError("oauth_state_unknown")  # gone, expired, or another person's
+        return item
+
+    def finish(self, *, state: str, actor: str, code: str | None,
+               error: str | None = None) -> dict[str, Any]:
+        """Exchange the code; {"ok", "username"} or {"ok": False, "code"}. Once per state."""
+        with self._lock:
+            item = self._mine(state, actor)
+            if item.finished is not None:
+                raise SignInError("oauth_already_finished")
+            item.finished = self._clock()
+        if error is not None or not code:
+            item.error = "oauth_denied"  # the person declined, or the provider refused
+        else:
+            try:
+                item.refresh_token, item.username = self._exchange(item, code)
+            except SignInError as exc:
+                item.error = exc.code
+        return self.status(state, actor)
+
+    def status(self, state: str, actor: str) -> dict[str, Any]:
+        with self._lock:
+            item = self._mine(state, actor)
+            if item.finished is None:
+                return {"done": False}
+            if item.error is not None:
+                return {"done": True, "ok": False, "code": item.error}
+            return {"done": True, "ok": True, "username": item.username}
+
+    def take(self, state: str, *, actor: str, kind: str, base_url: str, client_id: str,
+             use_up: bool) -> tuple[str, str | None]:
+        """The refresh token of a finished sign-in, for the same person, kind, host and app:
+        (token, username). Saving uses it up; a test does not."""
+        with self._lock:
+            item = self._mine(state, actor)
+            if (item.refresh_token is None or item.kind != kind or item.client_id != client_id
+                    or item.base_url != base_url.rstrip("/")):
+                raise SignInError("oauth_grant_unusable")
+            if use_up:
+                del self._pending[state]
+            return item.refresh_token, item.username
+
+    def _exchange(self, item: _Pending, code: str) -> tuple[str, str | None]:
+        provider = PROVIDERS[item.kind]
+        http = Http({}, self._sleep)
+        body = urllib.parse.urlencode({
+            "grant_type": "authorization_code", "code": code, "client_id": item.client_id,
+            "client_secret": item.client_secret, "redirect_uri": item.redirect_uri,
+            "code_verifier": item.verifier}).encode()
+        request = urllib.request.Request(f"{item.base_url}{provider.token}", data=body,
+                                         headers={"Accept": "application/json"}, method="POST")
+        try:
+            data = json.loads(http.send(request))
+            access, refresh = data.get("access_token"), data.get("refresh_token")
+        except HttpStatus as exc:
+            raise SignInError("oauth_unreachable" if exc.status == 0
+                              else "oauth_exchange_failed") from None
+        except (ValueError, AttributeError):
+            raise SignInError("oauth_exchange_failed") from None
+        if not isinstance(refresh, str) or not refresh:
+            raise SignInError("oauth_no_refresh_token")  # the refresh_token scope is missing
+        username = None
+        if isinstance(access, str) and access:
+            # who signed in, from the same host: the access token goes nowhere else
+            ask = urllib.request.Request(f"{item.base_url}{provider.userinfo}", headers={
+                "Authorization": f"Bearer {access}", "Accept": "application/json"})
+            try:
+                info = json.loads(http.send(ask))
+                name = info.get("preferred_username") or info.get("email")
+                username = str(name)[:320] if name else None
+            except (HttpStatus, ValueError, AttributeError):
+                username = None  # signed in; only the name is unknown
+        return refresh, username

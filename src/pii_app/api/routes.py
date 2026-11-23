@@ -50,6 +50,7 @@ from ..extract.core import (
 )
 from ..jobs import saved as saved_sources
 from ..jobs.folders import FolderError, browse, check_folder
+from ..jobs.oauth import SignInError, SignIns
 from ..jobs.report import write_scan_report
 from ..pipeline import Pipeline
 from ..policy.catalog import DATA_TYPES, build_catalog, is_data_type
@@ -173,7 +174,8 @@ _UPLOAD = "/v1/upload-scans"
 # gap T59: the folder picker shows the scanning machine's folders, and a folder source its path
 # web W24: sources saved with credentials, their forms and events are an admin's too
 ADMIN_READS = frozenset({"/v1/lookups", "/v1/folders", "/v1/folder-sources", "/v1/source-forms",
-                         "/v1/saved-sources", "/v1/saved-sources/{name}/events"})
+                         "/v1/saved-sources", "/v1/saved-sources/{name}/events",
+                         "/v1/oauth/sign-ins/{state}"})  # web W43c
 # PRD S8: who may control a scan
 REVIEWER_WRITES = frozenset({
     ("POST", "/v1/scans"),
@@ -266,6 +268,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     ring_file = os.getenv("PII_HMAC_KEYRING")
     app.state.keyring = load_keyring(ring_file) if ring_file else None
     app.state.source_key = load_source_key(settings.source_key_file)  # web W24
+    app.state.sign_ins = SignIns()  # web W43c: this process's pending sign-ins
     app.state.uploads = _build_uploads(settings, app.state.pipeline, app.state.store,
                                        app.state.keyring)
     yield
@@ -294,7 +297,8 @@ async def private_responses(request: Request, call_next: Callable[[Request], Awa
 # Routes a browser writes to: the upload scans, and signing in and out; reports (web W21).
 UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types", "/v1/reports",
              "/v1/folder-sources", "/v1/saved-sources", "/v1/source-tests",  # gap T59, web W24
-             "/v1/source-runs")  # web W41
+             "/v1/source-runs",  # web W41
+             "/v1/oauth")  # web W43c: signing in to a source
 
 
 @app.middleware("http")
@@ -732,12 +736,28 @@ def _saved_view(row: dict[str, Any]) -> dict[str, Any]:
                             "set_ms": row["credentials_set_ms"]}}
 
 
+GRANT = "grant:"  # web W43c: a finished sign-in, by its state; swapped for its refresh token here
+
+
 def _checked_form(request: Request, kind: str, settings: dict[str, Any],
-                  credentials: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, str] | None]:
+                  credentials: dict[str, Any] | None, *, actor: str = "",
+                  use_up: bool = False) -> tuple[dict[str, Any], dict[str, str] | None]:
     config = request.app.state.settings
+    grant = None
+    token = (credentials or {}).get("refresh_token")
+    if isinstance(token, str) and token.startswith(GRANT):
+        grant = token[len(GRANT):]
+        credentials = {**(credentials or {}), "refresh_token": "from-a-sign-in"}
     form, values = saved_sources.parse(kind, settings, credentials)
     saved_sources.check_hosts(kind, form, config.source_hosts)
     saved_sources.check_refs(form.get("secret_refs") or {}, config)  # web W43b
+    if grant is not None and values is not None:
+        try:
+            values["refresh_token"], form["signed_in_as"] = request.app.state.sign_ins.take(
+                grant, actor=actor, kind=kind, base_url=str(form.get("login_url", "")),
+                client_id=str(form.get("client_id", "")), use_up=use_up)
+        except SignInError as exc:
+            raise saved_sources.SavedSourceError(exc.code) from None
     if kind == "fs":
         try:
             form["root"] = check_folder(form["root"], config.scan_roots)
@@ -757,6 +777,84 @@ def get_source_forms(request: Request) -> Any:
                             "dir": config.secret_ref_dir}}
 
 
+class SignInStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(max_length=20)
+    settings: dict[str, Any]
+    credentials: dict[str, Any] | None = None
+    redirect_uri: str = Field(max_length=2048)
+    name: str | None = Field(default=None, max_length=100)  # a saved source signing in again
+
+
+class SignInFinish(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    code: str | None = Field(default=None, max_length=4096)
+    error: str | None = Field(default=None, max_length=200)
+
+
+@app.post("/v1/oauth/sign-ins", response_model=None)
+def start_sign_in(body: SignInStart, request: Request, actor: str = Depends(authenticate),
+                  up: Uploads = Depends(uploads)) -> Any:
+    """web W43c: begin signing in to a source: its app's ID and secret are checked as the
+    app-only method's are, then the provider's sign-in URL is answered."""
+    config = request.app.state.settings
+    methods = saved_sources.METHODS.get(body.kind, ())
+    signing = next((m for m in methods if m.sign_in), None)
+    app_only = next((m for m in methods if signing and not m.sign_in
+                     and set(m.fields) == set(signing.fields)), None)
+    if signing is None or app_only is None:
+        raise _source_error("oauth_not_supported")
+    settings = {**body.settings, "auth_method": app_only.id}
+    settings["secret_refs"] = {k: v for k, v in (settings.get("secret_refs") or {}).items()
+                               if k in app_only.secrets}
+    try:
+        credentials = body.credentials
+        if body.name is not None and not credentials:  # signing in again: its stored secret
+            row = _stored(up, body.name)
+            if row["kind"] != body.kind:
+                raise saved_sources.SavedSourceError("source_kind_unknown")
+            form, _ = _checked_form(request, body.kind, settings, None)
+            saved_sources.check_change(body.kind, dict(row["settings"] or {}), form, False)
+            stored = (saved_sources.unseal(request.app.state.source_key, row["name"], row["kind"],
+                                           row["credentials"]) if row["credentials"] else {})
+            secret = stored.get("client_secret")
+        else:
+            form, values = _checked_form(request, body.kind, settings, credentials)
+            secret = (values or {}).get("client_secret")
+        secret = secret or saved_sources.resolve_refs(form.get("secret_refs") or {},
+                                                      config).get("client_secret")
+        if not secret:
+            raise saved_sources.SavedSourceError("source_credentials_missing")
+        result = request.app.state.sign_ins.start(
+            kind=body.kind, actor=actor, base_url=form["login_url"], client_id=form["client_id"],
+            client_secret=secret, redirect_uri=body.redirect_uri, scopes=signing.scopes)
+    except (saved_sources.SavedSourceError, SignInError) as exc:
+        raise _source_error(exc.code) from None
+    up.store.record_source_event(body.name or "(new)", body.kind, "sign_in_started", "ok", actor)
+    return result
+
+
+@app.post("/v1/oauth/sign-ins/{state}/finish", response_model=None)
+def finish_sign_in(state: str, body: SignInFinish, request: Request,
+                   actor: str = Depends(authenticate)) -> Any:
+    """web W43c: the provider's answer, posted by this app's /oauth/callback page."""
+    try:
+        return request.app.state.sign_ins.finish(state=state[:100], actor=actor, code=body.code,
+                                                 error=body.error)
+    except SignInError as exc:
+        raise _source_error(exc.code) from None
+
+
+@app.get("/v1/oauth/sign-ins/{state}", response_model=None)
+def sign_in_status(state: str, request: Request, actor: str = Depends(authenticate)) -> Any:
+    try:
+        return request.app.state.sign_ins.status(state[:100], actor)
+    except SignInError as exc:
+        raise _source_error(exc.code) from None
+
+
 @app.get("/v1/saved-sources", dependencies=[Depends(authenticate)], response_model=None)
 def get_saved_sources(up: Uploads = Depends(uploads)) -> Any:
     return {"saved_sources": [_saved_view(row) for row in up.store.saved_sources()]}
@@ -767,7 +865,8 @@ def test_source(body: SourceTestBody, request: Request, actor: str = Depends(aut
                 up: Uploads = Depends(uploads)) -> Any:
     """Test Connection for a form not yet saved."""
     try:
-        form, values = _checked_form(request, body.kind, body.settings, body.credentials)
+        form, values = _checked_form(request, body.kind, body.settings, body.credentials,
+                                     actor=actor)
         if saved_sources.FORMS[body.kind][1] is not None and not values \
                 and not form.get("secret_refs") \
                 and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
@@ -785,7 +884,8 @@ def test_source(body: SourceTestBody, request: Request, actor: str = Depends(aut
 def create_saved_source(body: SavedSourceBody, request: Request,
                         actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     try:
-        form, values = _checked_form(request, body.kind, body.settings, body.credentials)
+        form, values = _checked_form(request, body.kind, body.settings, body.credentials,
+                                     actor=actor, use_up=True)
         needs = saved_sources.FORMS[body.kind][1] is not None
         if needs and not values and not form.get("secret_refs") \
                 and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
@@ -806,6 +906,20 @@ def create_saved_source(body: SavedSourceBody, request: Request,
     return _saved_view({**row, "credentials_set": blob is not None})
 
 
+def _with_stored(request: Request, row: dict[str, Any],
+                 credentials: dict[str, Any] | None) -> dict[str, Any] | None:
+    """web W43c: signing in again sends only the new sign-in; the source's other stored
+    secrets (its app's client secret) come with it, unless it is going somewhere new
+    (check_change still applies to the settings sent)."""
+    token = (credentials or {}).get("refresh_token")
+    if (not isinstance(token, str) or not token.startswith(GRANT) or set(credentials or {}) != {"refresh_token"}
+            or row["credentials"] is None):
+        return credentials
+    stored = saved_sources.unseal(request.app.state.source_key, row["name"], row["kind"],
+                                  row["credentials"])
+    return {**{k: v for k, v in stored.items() if k != "refresh_token"}, "refresh_token": token}
+
+
 def _stored(up: Uploads, name: str) -> dict[str, Any]:
     row = up.store.saved_source(name)
     if row is None:
@@ -819,8 +933,13 @@ def change_saved_source(name: str, body: SavedSourceChange, request: Request,
     row = _stored(up, name)
     kind = row["kind"]
     try:
-        form, values = _checked_form(request, kind, body.settings, body.credentials)
+        credentials = _with_stored(request, row, body.credentials)
+        form, values = _checked_form(request, kind, body.settings, credentials,
+                                     actor=actor, use_up=True)
         before = dict(row["settings"] or {})
+        if "signed_in_as" not in form and before.get("signed_in_as") and values is None \
+                and saved_sources.method_of(kind, before).id == saved_sources.method_of(kind, form).id:
+            form["signed_in_as"] = before["signed_in_as"]  # web W43c: still that sign-in
         saved_sources.check_change(kind, before, form, values is not None
                                    or saved_sources.referenced_all(kind, form))
         if kind == "sftp" and not form["host_key"]:
@@ -849,7 +968,7 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
                 request.app.state.keyring)
         else:
             form, values = _checked_form(request, kind, body.settings or dict(row["settings"] or {}),
-                                         body.credentials)
+                                         _with_stored(request, row, body.credentials), actor=actor)
             saved_sources.check_change(kind, dict(row["settings"] or {}), form, values is not None
                                        or saved_sources.referenced_all(kind, form))
             if values is None:

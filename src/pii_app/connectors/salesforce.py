@@ -48,6 +48,7 @@ class SalesforceConnector:
     resample = True  # records change in place: never skipped as unchanged (gap O1)
 
     def __init__(self, *, login_url: str, client_id: str, client_secret_secret: str,
+                 refresh_token_secret: str | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  mode: str = "sampled", sample_rows: int = 1000,
                  api_version: str = API_VERSION,
@@ -55,6 +56,9 @@ class SalesforceConnector:
                  sleep: Callable[[float], None] | None = None):
         self.login_url = check_endpoint(login_url, "salesforce_endpoint_not_https")
         self.client_id, self.client_secret_secret = client_id, client_secret_secret
+        # web W43c: a person signed in (the web server flow): their refresh token, else the
+        # Connected App's own client credentials flow
+        self.refresh_token_secret = refresh_token_secret
         self.include = include if include is not None else list(DEFAULT_INCLUDE)
         self.exclude = exclude or []
         self.mode, self.sample_rows = mode, sample_rows
@@ -72,8 +76,11 @@ class SalesforceConnector:
         if self._token and self._instance:
             return self._token, self._instance
         secret = read_secret(self.client_secret_secret, "salesforce_secret_unreadable")
-        body = urllib.parse.urlencode({"grant_type": "client_credentials",
-                                       "client_id": self.client_id,
+        grant = {"grant_type": "client_credentials"}
+        if self.refresh_token_secret is not None:  # web W43c: as the person who signed in
+            grant = {"grant_type": "refresh_token", "refresh_token": read_secret(
+                self.refresh_token_secret, "salesforce_secret_unreadable")}
+        body = urllib.parse.urlencode({**grant, "client_id": self.client_id,
                                        "client_secret": secret}).encode()
         request = urllib.request.Request(f"{self.login_url}/services/oauth2/token", data=body,
                                          headers={"Accept": "application/json"}, method="POST")

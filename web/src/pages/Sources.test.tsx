@@ -455,6 +455,60 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect(dialog.textContent).toContain("Nothing typed is kept");
   });
 
+  // web W43c: a method a person signs in with shows the callback URL to register and the scopes;
+  // Sign In opens the provider's page; once the server says it finished, Test sends the grant,
+  // never a token.
+  it("signs in to Salesforce in a window of its own and tests with the grant", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const salesforce = {
+      kind: "salesforce", label: "Salesforce", credentials_optional: false,
+      fields: [
+        { ...FIELD, name: "login_url", label: "My Domain URL", type: "text", required: true, bound: true, host: true, section: "auth" },
+        { ...FIELD, name: "client_id", label: "Consumer key", type: "text", required: true, bound: true, section: "auth" },
+      ],
+      credentials: [{ ...FIELD, name: "client_secret", label: "Consumer secret", type: "secret", required: true },
+                    { ...FIELD, name: "refresh_token", label: "Signed-in session", type: "secret", obtained: true }],
+      methods: [
+        { id: "client_credentials", label: "OAuth 2.0 · client credentials flow (Connected App)", fields: ["login_url", "client_id"],
+          credentials: ["client_secret"], setup: ["A Connected App."], sign_in: null, scopes: [] },
+        { id: "web_server", label: "OAuth 2.0 · sign in (web server flow)", fields: ["login_url", "client_id"],
+          credentials: ["client_secret", "refresh_token"], setup: ["Register the callback URL."], sign_in: "salesforce",
+          scopes: ["api", "refresh_token"] },
+      ] };
+    let polls = 0;
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, salesforce] },
+      "POST /v1/oauth/sign-ins": (init: RequestInit) => { sent.push(body(init)); return { state: "st-1", authorize_url: "https://acme.my.salesforce.com/services/oauth2/authorize?x" }; },
+      "GET /v1/oauth/sign-ins/st-1": () => (++polls < 2 ? { done: false } : { done: true, ok: true, username: "integration@acme.example" }),
+      "POST /v1/source-tests": (init: RequestInit) => { sent.push(body(init)); return { ok: true, assets: 2, more: false, code: null }; },
+    });
+    const popup = { location: { href: "" }, close: vi.fn() };
+    vi.stubGlobal("open", vi.fn(() => popup));
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up Salesforce" }));
+    const dialog = await screen.findByRole("dialog", { name: "Salesforce configuration" });
+    await user.click(within(dialog).getByRole("radio", { name: "OAuth 2.0 · sign in (web server flow)" }));
+    expect((within(dialog).getByLabelText("Registered callback URL") as HTMLInputElement).value)
+      .toBe(`${window.location.origin}/oauth/callback`);
+    expect((within(dialog).getByLabelText("OAuth scopes") as HTMLInputElement).value).toBe("api refresh_token");
+    expect(within(dialog).queryByLabelText(/Signed-in session/)).toBeNull();  // never typed
+    expect(within(dialog).getByRole("button", { name: "Test Connection" }).hasAttribute("disabled")).toBe(true);
+    await user.type(within(dialog).getByLabelText(/^My Domain URL/), "https://acme.my.salesforce.com");
+    await user.type(within(dialog).getByLabelText(/^Consumer key/), "3MVG-key");
+    await user.type(within(dialog).getByLabelText(/^Consumer secret/), "secret-not-real");
+    await user.click(within(dialog).getByRole("button", { name: "Sign In with Salesforce" }));
+    expect(await within(dialog).findByText(/Signed in as integration@acme\.example/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(popup.location.href).toBe("https://acme.my.salesforce.com/services/oauth2/authorize?x");
+    expect(sent[0]).toMatchObject({ kind: "salesforce", redirect_uri: `${window.location.origin}/oauth/callback`,
+                                    credentials: { client_secret: "secret-not-real" }, settings: { auth_method: "web_server" } });
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    await within(dialog).findByText(/Connected\. Found 2 items/);
+    expect(sent[1]).toMatchObject({ credentials: { client_secret: "secret-not-real", refresh_token: "grant:st-1" } });
+    vi.unstubAllGlobals();
+  }, 15000);
+
   it("says so when the server cannot keep credentials", async () => {
     mockFetch({
       "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": { ...FORMS, key_configured: false },
