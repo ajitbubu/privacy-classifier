@@ -463,6 +463,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     - one connection's name and state, with Configure;
     - for anyone not an administrator, View Job File.
     Only connectors this release has (K13); the rest are named as not available.
+  - **What is connected** (asked 2026-11-23):
+    - a connector with connections is marked Connected (with the count), listed first, and its
+      connections are named with their state;
+    - its card leads to My Connections narrowed to that connector, with Show All to widen it again.
   - **The configuration panel** (SourceForm.tsx, from the right):
     - header: the connector's icon, "<Category> connector" and "<Name> configuration";
     - Connection Details: the connection name;
