@@ -457,7 +457,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 - [x] **W42** Sources as a connector catalog (asked 2026-11-22 with a screenshot of a catalog and a
   configuration panel; web only, extends W22 and W24).
   - **Two tabs:** Connector Catalog and My Connections (N, the sources connected or added).
-  - **The catalog's cards:** an icon tile, a category (Files, Database, Storage, Content, CRM), the
+  - **The catalog's cards** (slim, four to a row on a wide screen, asked 2026-11-23): an icon tile, a
+    category (Files, Database, Storage, Content, CRM), the
     name, what it reads, and a footer with the connector's state and one action:
     - Available, with Set Up;
     - one connection's name and state, with Configure;
