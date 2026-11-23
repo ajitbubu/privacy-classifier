@@ -284,7 +284,8 @@ redaction is waiting, and does not interrupt one that has started.
 
 The API can also save a source of any kind (a database, MongoDB, S3, SFTP, SharePoint,
 Salesforce, Google Drive, DB2 for i) with its credentials, test it, and have the worker run
-it like a folder source. The panel's forms come next (W24b); until then the routes are:
+it like a folder source. In the web UI an administrator uses Sources → Add Source: the
+connector's form, Test Connection, then Save (W24b). The routes behind it:
 `GET /v1/source-forms` (each kind's fields), `POST /v1/source-tests` (Test Connection before
 saving), `POST /v1/saved-sources`, `PUT /v1/saved-sources/{name}`,
 `POST /v1/saved-sources/{name}/test`, `.../scan`, `DELETE`, and `.../events`.

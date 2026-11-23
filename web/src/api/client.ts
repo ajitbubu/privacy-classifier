@@ -8,7 +8,8 @@
  */
 import type {
   Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing,
-  FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
+  FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, SavedSource, SourceForms,
+  SourceTestResult, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
   ScanConfig, ScanFile, Session, Style, StyleOptions,
 } from "./types";
 
@@ -86,6 +87,21 @@ export const api = {
   folders: (path: string | null) =>
     request<FolderListing>("GET", path === null ? "/v1/folders" : `/v1/folders?${new URLSearchParams({ path })}`),
   createFolderSource: (body: NewFolderSource) => request<FolderSource>("POST", "/v1/folder-sources", body),
+  // web W24: sources added here with their credentials (admin only; credentials write-only)
+  sourceForms: () => request<SourceForms>("GET", "/v1/source-forms"),
+  testSource: (body: { kind: string; settings: Record<string, unknown>; credentials: Record<string, string> | null }) =>
+    request<SourceTestResult>("POST", "/v1/source-tests", body),
+  savedSources: () => request<{ saved_sources: SavedSource[] }>("GET", "/v1/saved-sources"),
+  createSavedSource: (body: NewSavedSource) => request<SavedSource>("POST", "/v1/saved-sources", body),
+  changeSavedSource: (name: string, body: { settings: Record<string, unknown>;
+                                            credentials: Record<string, string> | null; interval_minutes: number | null }) =>
+    request<SavedSource>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}`, body),
+  testSavedSource: (name: string, body: { settings: Record<string, unknown> | null; credentials: Record<string, string> | null }) =>
+    request<SourceTestResult>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/test`, body),
+  scanSavedSource: (name: string) =>
+    request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
+  deleteSavedSource: (name: string) =>
+    request<void>("DELETE", `/v1/saved-sources/${encodeURIComponent(name)}`),
   scanFolderSource: (name: string) =>
     request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`),
   // web W25
