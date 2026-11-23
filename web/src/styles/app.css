@@ -995,6 +995,12 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .sf-method input { accent-color: var(--primary); margin: 0; }
 .sf-method:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
 .field-label > .sf-icon { margin-right: 6px; vertical-align: -2px; }
+/* web W43b: a secret typed, or named on the server */
+.sf-ref-mode { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; }
+.sf-ref-mode label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.sf-ref-mode input { accent-color: var(--primary); margin: 0; }
+.sf-ref { display: flex; flex-wrap: wrap; gap: 8px; }
+.sf-ref > input { flex: 1 1 220px; }
 .sf-scan { display: flex; flex-direction: column; gap: 12px; }
 .sf-scan > summary { cursor: pointer; font-size: 16px; font-weight: 700; }
 .sf-scan > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }

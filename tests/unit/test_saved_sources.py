@@ -607,3 +607,134 @@ def test_changing_the_method_needs_its_credentials():
     assert error.value.code == "source_credentials_required"
     saved.check_change("sftp", before, {**before, "auth_method": "password"}, True)
     saved.check_change("s3", {"bucket": "b"}, {"bucket": "b", "auth_method": "server_role"}, False)
+
+
+# --- secret references (web W43b) ----------------------------------------------------------
+
+REFS = Settings(provider="none", ocr=False, secret_ref_prefix="SCANNER_", secret_ref_dir=None)
+
+
+# web W43b: the prefix is the server's own choice, never PII_ (its own settings and key paths).
+@pytest.mark.parametrize("raw, ok", [("SCANNER_", True), ("", True), ("PII_", False),
+                                     ("PII_SRC_", False), ("scanner_", False), ("SCANNER", False)])
+def test_the_reference_prefix(raw, ok):
+    from pii_app.settings import secret_ref_prefix
+
+    if ok:
+        assert secret_ref_prefix(raw) == (raw or None)
+    else:
+        with pytest.raises(ValueError):
+            secret_ref_prefix(raw)
+
+
+def test_the_reference_folder_must_exist(monkeypatch, tmp_path):
+    from pii_app.settings import load_settings
+
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_SECRET_REF_DIR", "relative/dir")
+    with pytest.raises(ValueError, match="PII_SECRET_REF_DIR"):
+        load_settings()
+    monkeypatch.setenv("PII_SECRET_REF_DIR", str(tmp_path))
+    assert load_settings().secret_ref_dir == os.path.realpath(tmp_path)
+
+
+# web W43b: a secret named instead of typed: only the method's, never both, in a fixed shape.
+@pytest.mark.parametrize("refs, credentials", [
+    ({"password": "env:scanner_pw"}, None),             # lower case
+    ({"password": "file:../etc/passwd"}, None),         # a path
+    ({"password": "file:a/b"}, None),
+    ({"password": "vault:x"}, None),
+    ({"private_key": "env:SCANNER_KEY"}, None),         # not the method's secret
+    ({"password": "env:SCANNER_PW"}, {"password": "typed-too"}),
+])
+def test_a_reference_must_be_the_methods_and_well_formed(refs, credentials):
+    settings = {"host": "files.internal", "username": "u", "auth_method": "password",
+                "secret_refs": refs}
+    with pytest.raises(saved.SavedSourceError) as error:
+        saved.parse("sftp", settings, credentials)
+    assert error.value.code in ("source_settings_invalid", "source_credentials_invalid")
+
+
+def test_a_referenced_secret_is_kept_as_a_name():
+    form, values = saved.parse("s3", {"bucket": "scans-1", "auth_method": "access_key",
+                                      "secret_refs": {"secret_access_key": "file:s3-secret"}},
+                               {"access_key_id": "AKIAEXAMPLE0000000"})
+    assert form["secret_refs"] == {"secret_access_key": "file:s3-secret"}
+    assert values == {"access_key_id": "AKIAEXAMPLE0000000"}
+    with pytest.raises(saved.SavedSourceError):  # the typed one still follows its rules
+        saved.parse("s3", {"bucket": "scans-1", "auth_method": "access_key",
+                           "secret_refs": {"secret_access_key": "file:s3-secret"}},
+                    {"access_key_id": "short"})
+
+
+# web W43b: only what the server allows: its prefix for variables, its folder for files.
+def test_references_outside_the_servers_limits_are_refused():
+    with pytest.raises(saved.SavedSourceError, match="source_secret_ref_not_allowed"):
+        saved.check_refs({"password": "env:SCANNER_PW"}, SETTINGS)       # none allowed
+    with pytest.raises(saved.SavedSourceError, match="source_secret_ref_not_allowed"):
+        saved.check_refs({"password": "env:HOME"}, REFS)                 # another prefix
+    with pytest.raises(saved.SavedSourceError, match="source_secret_ref_not_allowed"):
+        saved.check_refs({"password": "file:pw"}, REFS)                  # no folder
+    saved.check_refs({"password": "env:SCANNER_PW"}, REFS)
+
+
+def test_references_are_read_when_used(monkeypatch, tmp_path):
+    folder = tmp_path / "secrets"
+    folder.mkdir()
+    (folder / "pw").write_text("from-a-file\n")
+    (tmp_path / "outside").write_text("not-for-sources")
+    (folder / "escape").symlink_to(tmp_path / "outside")
+    (folder / "big").write_bytes(b"x" * (saved.SECRET_REF_MAX_BYTES + 1))
+    allowed = Settings(provider="none", ocr=False, secret_ref_prefix="SCANNER_",
+                       secret_ref_dir=os.path.realpath(folder))
+    monkeypatch.setenv("SCANNER_PW", "from-the-env")
+    assert saved.resolve_refs({"a": "env:SCANNER_PW", "b": "file:pw"}, allowed) == {
+        "a": "from-the-env", "b": "from-a-file"}
+    for missing in ("env:SCANNER_NONE", "file:nope", "file:escape", "file:big"):
+        with pytest.raises(saved.SavedSourceError, match="source_secret_ref_missing"):
+            saved.resolve_refs({"a": missing}, allowed)
+
+
+# web W43b: a test or a run reads the referenced secret into memory, merged with typed ones.
+def test_a_draft_test_uses_the_referenced_secret(monkeypatch):
+    made = _fake(monkeypatch)
+    monkeypatch.setenv("SCANNER_DB_PW", PASSWORD)
+    form, creds = saved.parse("sql", {**SQL, "auth_method": "password",
+                                      "secret_refs": {"password": "env:SCANNER_DB_PW"}}, {})
+    assert creds == {}
+    assert saved.test_draft("sql", form, creds, REFS, None)["ok"] is True
+    assert sa.engine.make_url(FakeConnector.seen[-1]).password == PASSWORD and made
+
+
+# web W43b: with every secret named, nothing stored travels anywhere new: no retyping.
+def test_a_wholly_referenced_source_may_change_where_it_connects():
+    before = {**SQL, "auth_method": "password", "secret_refs": {"password": "env:SCANNER_PW"}}
+    after = {**before, "host": "db2.internal"}
+    assert saved.referenced_all("sql", after)
+    saved.check_change("sql", before, after, saved.referenced_all("sql", after))
+    assert not saved.referenced_all("sql", {**SQL, "auth_method": "password"})
+
+
+# web W43b: saved with references and no source key (nothing to encrypt); the forms say what
+# the server allows; a reference outside it is refused with its code.
+def test_the_api_saves_a_source_by_reference(monkeypatch, tmp_path):
+    _fake(monkeypatch)
+    monkeypatch.setenv("PII_SECRET_REF_PREFIX", "SCANNER_")
+    monkeypatch.setenv("SCANNER_DB_PW", PASSWORD)
+    settings = {**SQL, "auth_method": "password", "secret_refs": {"password": "env:SCANNER_DB_PW"}}
+    with _source_client(monkeypatch, tmp_path, key=False) as client:
+        forms = client.get("/v1/source-forms", headers=as_("admin")).json()
+        assert forms["secret_refs"] == {"env_prefix": "SCANNER_", "dir": None}
+        created = client.post("/v1/saved-sources", headers=as_("admin"),
+                              json=_body(settings=settings, credentials=None))
+        assert created.status_code == 201, created.text
+        view = created.json()
+        assert view["credentials"]["set"] is False
+        assert view["settings"]["secret_refs"] == {"password": "env:SCANNER_DB_PW"}
+        assert PASSWORD not in created.text
+        tested = client.post("/v1/saved-sources/crm-db/test", headers=as_("admin"), json={})
+        assert tested.json()["ok"] is True
+        refused = client.post("/v1/saved-sources", headers=as_("admin"), json=_body(
+            name="other", settings={**settings, "secret_refs": {"password": "env:HOME"}},
+            credentials=None))
+        assert refused.status_code == 422 and refused.json()["detail"] == "source_secret_ref_not_allowed"

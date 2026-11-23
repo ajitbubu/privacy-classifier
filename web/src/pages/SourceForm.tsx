@@ -18,12 +18,18 @@
  * way (SSH key or password; an access key or the server's role), the method's box with its
  * setup requirements, and that method's fields and secrets directly under it; then where to
  * connect; then What to Scan, closed. Options are shown in words.
+ *
+ * web W43b: when the server allows it, each secret is typed or named: an environment variable
+ * (with the server's prefix) or a file in its secrets folder. A name is kept with the source and
+ * read on the server when the source is tested or run; it needs no source key.
  */
 import { CheckCircle2, KeyRound, Lock, ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
-import type { SavedSource, SourceAuthMethod, SourceForm, SourceFormField, SourceTestResult } from "../api/types";
+import type {
+  SavedSource, SecretRefLimits, SourceAuthMethod, SourceForm, SourceFormField, SourceTestResult,
+} from "../api/types";
 import type { Connector } from "./Sources";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
@@ -32,6 +38,8 @@ import { Button, Checkbox, Input, Select } from "../ds";
 import { formatDateTime } from "../format";
 
 type Values = Record<string, string | boolean>;
+/** web W43b: a secret named, not typed: "env:NAME" or "file:NAME". */
+export type Refs = Record<string, { scheme: "env" | "file"; name: string }>;
 const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;  // the API's (a job name)
 const HIDDEN = new Set(["host_key"]);  // SFTP: pinned by trusting the key Test Connection shows
 export const RESCAN_CHOICES = [
@@ -77,8 +85,10 @@ export function initialMethod(form: SourceForm, existing?: SavedSource): SourceA
 
 /** The settings the API takes: lists split on commas, empty fields left to their defaults;
  *  with the sign-in method chosen (web W43a). */
-export function toSettings(form: SourceForm, values: Values, method?: string): Record<string, unknown> {
+export function toSettings(form: SourceForm, values: Values, method?: string,
+                           refs?: Record<string, string>): Record<string, unknown> {
   const out: Record<string, unknown> = method ? { auth_method: method } : {};
+  if (refs && Object.keys(refs).length) out.secret_refs = refs;
   for (const field of form.fields) {
     const raw = values[field.name];
     if (field.type === "bool") { out[field.name] = Boolean(raw); continue; }
@@ -97,11 +107,12 @@ export function toSettings(form: SourceForm, values: Values, method?: string): R
 
 /** The credentials typed for the chosen method, or null when none were (editing: keep the
  *  saved ones). */
-export function toCredentials(form: SourceForm, values: Values,
-                              method?: SourceAuthMethod): Record<string, string> | null {
+export function toCredentials(form: SourceForm, values: Values, method?: SourceAuthMethod,
+                              named: Set<string> = new Set()): Record<string, string> | null {
   const out: Record<string, string> = {};
   for (const field of form.credentials) {
     if (method && !method.credentials.includes(field.name)) continue;
+    if (named.has(field.name)) continue;  // web W43b: read on the server instead
     const text = String(values[`secret:${field.name}`] ?? "");
     if (text.trim() !== "") out[field.name] = text;
   }
@@ -139,8 +150,9 @@ function FieldInput({ field, id, value, onChange, secret }: {
                 onChange={(e: { target: { value: string } }) => onChange(e.target.value)} />;
 }
 
-export function SourceDialog({ form, connector, existing, keyConfigured, onClose, onSaved, onJobFile }: {
+export function SourceDialog({ form, connector, existing, keyConfigured, refLimits, onClose, onSaved, onJobFile }: {
   form: SourceForm; connector: Connector; existing?: SavedSource; keyConfigured: boolean;
+  refLimits?: SecretRefLimits;
   onClose: () => void; onSaved: () => void; onJobFile?: () => void;
 }) {
   const announce = useAnnounce();
@@ -161,7 +173,26 @@ export function SourceDialog({ form, connector, existing, keyConfigured, onClose
   const [method, setMethod] = useState<SourceAuthMethod>(() => initialMethod(form, existing));
   const methodSecrets = form.credentials.filter((f) => method.credentials.includes(f.name));
   const needsCredentials = methodSecrets.length > 0;
-  const blocked = needsCredentials && !keyConfigured;
+  // web W43b: secrets named on the server, by field
+  const canName = Boolean(refLimits?.env_prefix || refLimits?.dir);
+  const [refs, setRefs] = useState<Refs>(() => Object.fromEntries(
+    Object.entries((existing?.settings.secret_refs ?? {}) as Record<string, string>).map(([field, ref]) => {
+      const [scheme, ...rest] = ref.split(":");
+      return [field, { scheme: scheme === "file" ? "file" : "env", name: rest.join(":") }];
+    })));
+  const named = new Set(methodSecrets.map((f) => f.name).filter((n) => refs[n] !== undefined));
+  const typedNeeded = methodSecrets.some((f) => !named.has(f.name));
+  const blocked = typedNeeded && !keyConfigured;
+  const refsSent = () => Object.fromEntries(methodSecrets.filter((f) => named.has(f.name))
+    .map((f) => [f.name, `${refs[f.name].scheme}:${refs[f.name].name.trim()}`]));
+  function setRef(field: string, ref: { scheme: "env" | "file"; name: string } | undefined) {
+    setResult(null);
+    setRefs((now) => {
+      const next = { ...now };
+      if (ref) next[field] = ref; else delete next[field];
+      return next;
+    });
+  }
   const set = (key: string, value: string | boolean) => {
     setResult(null);
     setValues((now) => {
@@ -172,8 +203,8 @@ export function SourceDialog({ form, connector, existing, keyConfigured, onClose
       return next;
     });
   };
-  const settings = () => toSettings(form, values, method.id);
-  const credentials = () => toCredentials(form, values, method);
+  const settings = () => toSettings(form, values, method.id, refsSent());
+  const credentials = () => toCredentials(form, values, method, named);
   function choose(id: string) {
     const next = form.methods.find((m) => m.id === id);
     if (next && next.id !== method.id) { setMethod(next); setResult(null); }
@@ -307,20 +338,50 @@ export function SourceDialog({ form, connector, existing, keyConfigured, onClose
           <legend className="sr-only">Secrets</legend>
           {methodSecrets.map((field) => {
             const id = `sf-secret-${field.name}`;
+            const ref = refs[field.name];
+            const schemes = [
+              ...(refLimits?.env_prefix ? [{ value: "env", label: "Environment variable" }] : []),
+              ...(refLimits?.dir ? [{ value: "file", label: `File in ${refLimits.dir}` }] : []),
+            ];
             return (
               <div className="field" key={field.name}>
                 <label id={`${id}-label`} htmlFor={id} className="field-label">
-                  <Lock aria-hidden="true" className="sf-icon" />{field.label}</label>
-                <FieldInput field={field} id={id} value={values[`secret:${field.name}`] ?? ""} secret
-                            onChange={(v) => set(`secret:${field.name}`, v)} />
-                {field.hint && <span className="cell-sub">{field.hint}</span>}
+                  <Lock aria-hidden="true" className="sf-icon" />{field.label}{ref ? " reference" : ""}</label>
+                {canName && (
+                  <div role="radiogroup" aria-label={`How to give the ${field.label.toLowerCase()}`} className="sf-ref-mode">
+                    <label><input type="radio" name={`${id}-mode`} checked={!ref}
+                                  onChange={() => setRef(field.name, undefined)} /> Type it</label>
+                    <label><input type="radio" name={`${id}-mode`} checked={Boolean(ref)}
+                                  onChange={() => setRef(field.name, { scheme: schemes[0].value as "env" | "file", name: "" })} /> A secret on the server</label>
+                  </div>
+                )}
+                {ref ? (
+                  <span className="sf-ref">
+                    {schemes.length > 1 && (
+                      <Select size="lg" aria-label={`${field.label}: where it is`} value={ref.scheme}
+                              onValueChange={(v: string) => setRef(field.name, { ...ref, scheme: v as "env" | "file" })}
+                              options={schemes} />
+                    )}
+                    <Input id={id} className="mono" value={ref.name} autoComplete="off" spellCheck={false}
+                           placeholder={ref.scheme === "env" ? `${refLimits?.env_prefix ?? ""}…` : "file name"}
+                           onChange={(e: { target: { value: string } }) => setRef(field.name, { ...ref, name: e.target.value })} />
+                  </span>
+                ) : (
+                  <FieldInput field={field} id={id} value={values[`secret:${field.name}`] ?? ""} secret
+                              onChange={(v) => set(`secret:${field.name}`, v)} />
+                )}
+                {ref ? <span className="cell-sub">{ref.scheme === "env"
+                         ? `The variable's name; it must start with ${refLimits?.env_prefix ?? ""}. Read on the server when the source runs, never stored.`
+                         : "The file's name in that folder. Read on the server when the source runs, never stored."}</span>
+                     : field.hint && <span className="cell-sub">{field.hint}</span>}
               </div>
             );
           })}
           <p className="cell-sub">
             {existing?.credentials.set
               ? `Saved by ${existing.credentials.set_by ?? "an admin"}${existing.credentials.set_ms ? ` on ${formatDateTime(existing.credentials.set_ms)}` : ""}. Leave blank to keep them.`
-              : "Kept encrypted on the server and never shown again."}
+              : typedNeeded ? "Typed secrets are kept encrypted on the server and never shown again."
+              : "Nothing typed is kept: the server reads the named secrets when the source runs."}
           </p>
         </fieldset>
       )}

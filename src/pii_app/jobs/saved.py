@@ -41,7 +41,7 @@ from urllib.parse import quote, urlsplit
 import sqlalchemy as sa
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
 
 from ..audit.keys import KeyRing, SourceKey
 from ..connectors.base import secrets_in_memory
@@ -396,6 +396,60 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
 SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases"}
 
 
+# web W43b: a secret named instead of pasted: an environment variable or a file, by name only
+SECRET_REF = re.compile(r"^(env:[A-Z][A-Z0-9_]{0,127}|file:[A-Za-z0-9][A-Za-z0-9._-]{0,127})$")
+SECRET_REF_MAX_BYTES = 65_536
+
+
+def check_refs(refs: dict[str, str], settings: Settings) -> None:
+    """web W43b: every reference within what the server allows (PII_SECRET_REF_PREFIX for
+    variables, PII_SECRET_REF_DIR for files), else source_secret_ref_not_allowed. Checked
+    when a source is saved or tested and again before each run (the limits may change)."""
+    for ref in refs.values():
+        scheme, name = ref.split(":", 1)
+        if scheme == "env" and not (settings.secret_ref_prefix and name.startswith(settings.secret_ref_prefix)):
+            raise SavedSourceError("source_secret_ref_not_allowed")
+        if scheme == "file" and not settings.secret_ref_dir:
+            raise SavedSourceError("source_secret_ref_not_allowed")
+
+
+def resolve_refs(refs: dict[str, str], settings: Settings) -> dict[str, str]:
+    """web W43b: the referenced secrets' values, read now, held in memory only. A file must be
+    a regular file directly in PII_SECRET_REF_DIR once links are followed. Fixed codes:
+    source_secret_ref_not_allowed, source_secret_ref_missing."""
+    check_refs(refs, settings)
+    values = {}
+    for field, ref in refs.items():
+        scheme, name = ref.split(":", 1)
+        if scheme == "env":
+            value = os.environ.get(name, "")
+        else:
+            folder = os.path.realpath(settings.secret_ref_dir or "")
+            path = os.path.realpath(os.path.join(folder, name))
+            if os.path.dirname(path) != folder or not os.path.isfile(path):
+                raise SavedSourceError("source_secret_ref_missing")
+            try:
+                with open(path, "rb") as handle:
+                    data = handle.read(SECRET_REF_MAX_BYTES + 1)
+                value = data.decode("utf-8")
+            except (OSError, UnicodeDecodeError):
+                raise SavedSourceError("source_secret_ref_missing") from None
+            if len(data) > SECRET_REF_MAX_BYTES:
+                raise SavedSourceError("source_secret_ref_missing")
+            value = value.rstrip("\r\n")  # a file's last newline is not the secret's
+        if not value:
+            raise SavedSourceError("source_secret_ref_missing")
+        values[field] = value
+    return values
+
+
+def referenced_all(kind: str, form: dict[str, Any]) -> bool:
+    """web W43b: every secret the source's method needs is named, none stored: nothing saved is
+    sent anywhere new, so a change of where it connects needs nothing typed again."""
+    secrets = set(method_of(kind, form).secrets)
+    return bool(secrets) and secrets <= set(form.get("secret_refs") or {})
+
+
 def method_of(kind: str, settings: dict[str, Any]) -> AuthMethod:
     """The source's sign-in method: the one it was saved with; for a source saved before web
     W43a, the first whose own fields it has set (Google Drive's "act as user"), else the
@@ -474,7 +528,13 @@ def parse(kind: str, settings: dict[str, Any],
     form, secrets, _ = FORMS[kind]
     settings = dict(settings)
     chosen = settings.pop("auth_method", None)  # web W43a: kept with the settings
+    refs = settings.pop("secret_refs", None) or {}  # web W43b: names, never values
     method = method_of(kind, {"auth_method": chosen})
+    secret_names = set(secrets.model_fields) if secrets else set()
+    if (not isinstance(refs, dict) or not set(refs) <= secret_names
+            or not all(isinstance(r, str) and SECRET_REF.match(r) for r in refs.values())
+            or (chosen is not None and not set(refs) <= set(method.secrets))):
+        raise SavedSourceError("source_settings_invalid")
     try:
         checked = form.model_validate(settings).model_dump(mode="json")
     except ValidationError:
@@ -487,16 +547,25 @@ def parse(kind: str, settings: dict[str, Any],
         if any(checked.get(name) in (None, "") for name in method.fields):
             raise SavedSourceError("source_settings_invalid")
         checked["auth_method"] = method.id
+    if refs:
+        checked["secret_refs"] = dict(sorted(refs.items()))
     if credentials is None:
         return checked, None
     if secrets is None:
         raise SavedSourceError("source_credentials_invalid")
+    if set(credentials) & set(refs):  # web W43b: a referenced secret is not also typed
+        raise SavedSourceError("source_credentials_invalid")
+    # the typed ones checked by the form's own rules; a referenced one is checked when read
+    fields: dict[str, Any] = {n: (i.annotation, i) for n, i in secrets.model_fields.items()
+                              if n not in refs}
+    model: type[BaseModel] = secrets if not refs else create_model(
+        "Typed", __config__=ConfigDict(extra="forbid"), **fields)
     try:
-        values = {k: v for k, v in secrets.model_validate(credentials).model_dump().items()
+        values = {k: v for k, v in model.model_validate(credentials).model_dump().items()
                   if v is not None}
     except ValidationError:
         raise SavedSourceError("source_credentials_invalid") from None
-    if chosen is not None and set(values) != set(method.secrets):
+    if chosen is not None and set(values) | set(refs) != set(method.secrets):
         raise SavedSourceError("source_credentials_invalid")  # exactly what the method needs
     if kind == "sftp" and not values:
         raise SavedSourceError("source_credentials_invalid")  # a password or a key
@@ -757,6 +826,7 @@ def prepared(row: dict[str, Any], key: SourceKey | None, settings: Settings) -> 
     check_hosts(kind, form, settings.source_hosts)
     credentials = (unseal(key, row["name"], kind, row["credentials"])
                    if row["credentials"] is not None else {})
+    credentials = {**credentials, **resolve_refs(form.get("secret_refs") or {}, settings)}  # W43b
     if FORMS[kind][1] is not None and not credentials and kind not in OPTIONAL_CREDENTIALS:
         raise SavedSourceError("source_credentials_missing")
     return _Prepared(row["name"], kind, form, credentials, row["interval_minutes"])
@@ -821,6 +891,7 @@ def test_draft(kind: str, form: dict[str, Any], credentials: dict[str, str],
     """Test Connection for a form not yet saved. An SFTP server whose host key is not yet
     confirmed answers with that key and its fingerprint, and nothing else is tried."""
     check_hosts(kind, form, settings.source_hosts)
+    credentials = {**credentials, **resolve_refs(form.get("secret_refs") or {}, settings)}  # W43b
     if kind == "fs":
         try:
             form = {**form, "root": check_folder(form["root"], settings.scan_roots)}

@@ -431,6 +431,30 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect(sent[0]).toMatchObject({ credentials: { password: "pw-not-real" }, settings: { auth_method: "password" } });
   });
 
+  // web W43b: a secret named on the server instead of typed: sent as a name, never as a credential,
+  // and possible without a source key.
+  it("names a secret on the server instead of typing it", async () => {
+    const sent: Record<string, unknown>[] = [];
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, key_configured: false, secret_refs: { env_prefix: "SCANNER_", dir: "/run/secrets" } },
+      "POST /v1/source-tests": (init: RequestInit) => { sent.push(body(init)); return { ok: true, assets: 1, more: false, code: null }; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up PostgreSQL, MySQL, MariaDB or Oracle" }));
+    const dialog = await screen.findByRole("dialog", { name: "PostgreSQL, MySQL, MariaDB or Oracle configuration" });
+    expect(within(dialog).getByRole("button", { name: "Test Connection" }).hasAttribute("disabled")).toBe(true);  // no key: typing is out
+    await user.click(within(dialog).getByRole("radio", { name: "A secret on the server" }));
+    expect(within(dialog).getByRole("button", { name: "Test Connection" }).hasAttribute("disabled")).toBe(false);
+    await user.type(within(dialog).getByLabelText(/^Password reference/), "SCANNER_DB_PW");
+    expect(dialog.textContent).toContain("must start with SCANNER_");
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    await within(dialog).findByText(/Connected/);
+    expect(sent[0]).toMatchObject({ credentials: null, settings: { auth_method: "password", secret_refs: { password: "env:SCANNER_DB_PW" } } });
+    expect(dialog.textContent).toContain("Nothing typed is kept");
+  });
+
   it("says so when the server cannot keep credentials", async () => {
     mockFetch({
       "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": { ...FORMS, key_configured: false },

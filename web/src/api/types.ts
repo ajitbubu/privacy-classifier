@@ -316,7 +316,11 @@ export interface SourceForm {
   kind: string; label: string; fields: SourceFormField[]; credentials: SourceFormField[];
   credentials_optional: boolean; methods: SourceAuthMethod[];
 }
-export interface SourceForms { kinds: SourceForm[]; key_configured: boolean; hosts_limited: boolean }
+/** web W43b: what a secret may be named as instead of typed; null: not allowed. */
+export interface SecretRefLimits { env_prefix: string | null; dir: string | null }
+export interface SourceForms {
+  kinds: SourceForm[]; key_configured: boolean; hosts_limited: boolean; secret_refs?: SecretRefLimits;
+}
 export interface SourceTestResult {
   ok: boolean; code: string | null; assets?: number; more?: boolean;
   /** SFTP: the server's host key and fingerprint, shown to confirm before it is pinned. */

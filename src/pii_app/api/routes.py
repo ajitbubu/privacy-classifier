@@ -737,6 +737,7 @@ def _checked_form(request: Request, kind: str, settings: dict[str, Any],
     config = request.app.state.settings
     form, values = saved_sources.parse(kind, settings, credentials)
     saved_sources.check_hosts(kind, form, config.source_hosts)
+    saved_sources.check_refs(form.get("secret_refs") or {}, config)  # web W43b
     if kind == "fs":
         try:
             form["root"] = check_folder(form["root"], config.scan_roots)
@@ -747,9 +748,13 @@ def _checked_form(request: Request, kind: str, settings: dict[str, Any],
 
 @app.get("/v1/source-forms", dependencies=[Depends(authenticate)], response_model=None)
 def get_source_forms(request: Request) -> Any:
+    config = request.app.state.settings
     return {**saved_sources.form_schema(),
             "key_configured": request.app.state.source_key is not None,
-            "hosts_limited": bool(request.app.state.settings.source_hosts)}
+            "hosts_limited": bool(config.source_hosts),
+            # web W43b: what a secret may be named as instead of typed (None: not allowed)
+            "secret_refs": {"env_prefix": config.secret_ref_prefix,
+                            "dir": config.secret_ref_dir}}
 
 
 @app.get("/v1/saved-sources", dependencies=[Depends(authenticate)], response_model=None)
@@ -764,6 +769,7 @@ def test_source(body: SourceTestBody, request: Request, actor: str = Depends(aut
     try:
         form, values = _checked_form(request, body.kind, body.settings, body.credentials)
         if saved_sources.FORMS[body.kind][1] is not None and not values \
+                and not form.get("secret_refs") \
                 and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
             raise saved_sources.SavedSourceError("source_credentials_missing")
         result = saved_sources.test_draft(body.kind, form, values or {},
@@ -781,7 +787,8 @@ def create_saved_source(body: SavedSourceBody, request: Request,
     try:
         form, values = _checked_form(request, body.kind, body.settings, body.credentials)
         needs = saved_sources.FORMS[body.kind][1] is not None
-        if needs and not values and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
+        if needs and not values and not form.get("secret_refs") \
+                and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
             raise saved_sources.SavedSourceError("source_credentials_missing")
         if body.kind == "sftp" and not form["host_key"]:
             raise saved_sources.SavedSourceError("sftp_host_key_unconfirmed")
@@ -814,7 +821,8 @@ def change_saved_source(name: str, body: SavedSourceChange, request: Request,
     try:
         form, values = _checked_form(request, kind, body.settings, body.credentials)
         before = dict(row["settings"] or {})
-        saved_sources.check_change(kind, before, form, values is not None)
+        saved_sources.check_change(kind, before, form, values is not None
+                                   or saved_sources.referenced_all(kind, form))
         if kind == "sftp" and not form["host_key"]:
             raise saved_sources.SavedSourceError("sftp_host_key_unconfirmed")
         blob = (saved_sources.seal(request.app.state.source_key, name, kind, values)
@@ -842,7 +850,8 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
         else:
             form, values = _checked_form(request, kind, body.settings or dict(row["settings"] or {}),
                                          body.credentials)
-            saved_sources.check_change(kind, dict(row["settings"] or {}), form, values is not None)
+            saved_sources.check_change(kind, dict(row["settings"] or {}), form, values is not None
+                                       or saved_sources.referenced_all(kind, form))
             if values is None:
                 values = (saved_sources.unseal(request.app.state.source_key, name, kind,
                                                row["credentials"])

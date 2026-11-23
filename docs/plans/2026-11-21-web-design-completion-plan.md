@@ -512,7 +512,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     - options in words (PostgreSQL; Verify the certificate; Some rows), the values unchanged;
     - the chosen method is kept with the source (settings `auth_method`); its credentials are
       checked against it; a source saved before W43 gets the method its credentials imply.
-  - **W43b, secret references:** each secret is pasted (encrypted under PII_SOURCE_KEY_FILE, as
+  - **W43b, secret references** (built 2026-11-23: saved.check_refs/resolve_refs, settings
+    PII_SECRET_REF_PREFIX and PII_SECRET_REF_DIR, the panel's "A secret on the server"; a
+    reference is kept in the settings as `secret_refs`, `env:NAME` or `file:NAME`; a file must be
+    directly in the folder once links are followed, at most 64 KiB):** each secret is pasted (encrypted under PII_SOURCE_KEY_FILE, as
     W24) or "a secret on the server": an environment variable or a file the worker reads when it
     runs the source, never stored or shown. Off unless the server names what may be referenced
     (a variable prefix, a folder), because the value goes to the host the admin names: without the

@@ -259,7 +259,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,
   PII_API_KEYS_FILE; PII_UI_API_KEY is optional and skips the sign-in page;
   PII_PSEUDONYM_KEY_FILE is optional: without it the hash and pseudonymize styles are refused;
-  PII_SOURCE_KEY_FILE is optional: without it sources with credentials cannot be saved in the UI)
+  PII_SOURCE_KEY_FILE is optional: without it sources with credentials cannot be saved in the UI;
+  PII_SECRET_REF_PREFIX / PII_SECRET_REF_DIR are optional: what a source may name instead of a
+  typed secret, web W43b)
 - Web: cd web && npm test | npm run build | npm run check:bundle | npm run e2e
 - Image: deploy/smoke.sh (builds it; checks non-root and a scan with no network)
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
