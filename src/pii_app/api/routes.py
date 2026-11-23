@@ -81,6 +81,7 @@ from ..transform.redact import (
 )
 from ..transform.redacted_log import log_csv, redacted_log
 from ..transform.redaction_service import MAX_REDACT_BYTES, RedactionService
+from ..transform.report_pdf import scan_report_pdf
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from .findings import export_csv, finding_detail, list_findings
@@ -670,6 +671,13 @@ def _owner_only(request: Request, actor: str) -> bool:
     """web W11 (PRD S8; web K18): a reviewer controls only the scans they started; an admin any.
     A key with no role (or the shared key) may do what it could before roles existed."""
     return actor_role(request, actor) == "reviewer"
+
+
+def _owner_or_admin(request: Request, actor: str, scan: dict[str, Any]) -> None:
+    """web W11, W17: Pause, Resume, Stop, Rescan and Retry on an upload scan are its owner's
+    or an admin's (owner_required)."""
+    if _owner_only(request, actor) and scan["created_by"] != actor:
+        raise HTTPException(403, "owner_required")
 
 
 @app.post("/v1/source-runs/{run_id}/control", response_model=None)
@@ -1371,9 +1379,7 @@ def start_upload_scan(scan_id: str, body: ScanConfig, actor: str = Depends(authe
 @app.post("/v1/upload-scans/{scan_id}/control", response_model=None)
 def control_upload_scan(scan_id: str, body: Control, request: Request,
                         actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
-    scan = _scan(up, scan_id)
-    if _owner_only(request, actor) and scan["created_by"] != actor:  # web W11 (K18)
-        raise HTTPException(403, "owner_required")
+    _owner_or_admin(request, actor, _scan(up, scan_id))
     try:
         up.store.request_control(scan_id, body.action, actor)  # PRD S7
     except StoreError as exc:
@@ -1387,6 +1393,23 @@ def get_results(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
     awaiting (totals, per type, per file), reasons, and the redaction run."""
     _scan(up, scan_id)
     return results(up.store, scan_id)
+
+
+# web W17 (PRD P10): in-app notices: upload scans that finished, failed or were stopped after the
+# pause limit since the given time. Scan names and times only.
+@app.get("/v1/notices", dependencies=[Depends(authenticate)], response_model=None)
+def get_notices(since_ms: int = Query(default=0, ge=0), up: Uploads = Depends(uploads)) -> Any:
+    return {"notices": up.store.notices(since_ms), "now_ms": up.store.clock()}
+
+
+# web W17 (PRD R8): the summary report as PDF, the same numbers as the CSV and Scan Results
+@app.get("/v1/upload-scans/{scan_id}/report.pdf", dependencies=[Depends(authenticate)],
+         response_model=None)
+def download_report_pdf(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
+    scan = _scan(up, scan_id)
+    body = scan_report_pdf(scan, results(up.store, scan_id))
+    return Response(body, media_type="application/pdf",
+                    headers=_attachment(f"scan-report-{scan_id[:8]}.pdf"))
 
 
 # PRD R8: summary report (CSV)
@@ -1453,12 +1476,13 @@ class Rescan(BaseModel):
 
 # PRD C10: re-scan without uploading again
 @app.post("/v1/upload-scans/{scan_id}/rescan", response_model=None)
-def rescan_upload_scan(scan_id: str, body: Rescan, actor: str = Depends(authenticate),
-                       up: Uploads = Depends(uploads)) -> Any:
+def rescan_upload_scan(scan_id: str, body: Rescan, request: Request,
+                       actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     """Scan the same files again, e.g. "Scan Again with Strict Off" (ui design 2A).
     Decisions carry over to findings at the same position. With only, the
     files already scanned keep their results, so the settings cannot change."""
     scan = _scan(up, scan_id)
+    _owner_or_admin(request, actor, scan)  # web W17: as Pause and Stop (K18)
     if body.only and body.mode:
         raise HTTPException(422, "mode_not_allowed_with_only")
     config = {**scan["config"], **({"mode": body.mode} if body.mode else {})}
@@ -1474,9 +1498,9 @@ def rescan_upload_scan(scan_id: str, body: Rescan, actor: str = Depends(authenti
 # web W16 (PRD P9): scan one failed file again, with the scan's settings; the others keep
 # their results. Recorded on the scan's timeline (who and when).
 @app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/retry", response_model=None)
-def retry_scan_file(scan_id: str, scan_file_id: str, actor: str = Depends(authenticate),
-                    up: Uploads = Depends(uploads)) -> Any:
-    _scan(up, scan_id)
+def retry_scan_file(scan_id: str, scan_file_id: str, request: Request,
+                    actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    _owner_or_admin(request, actor, _scan(up, scan_id))  # web W17: as Pause and Stop (K18)
     try:
         up.store.retry_file(scan_id, scan_file_id, actor=actor)
     except StoreError as exc:

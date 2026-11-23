@@ -1064,3 +1064,10 @@ td .cell-sub { display: block; font-size: 12px; }
   border-radius: 10px; background: #FEF0DF; color: #5C3300; font-size: 14px; font-weight: 700; }
 .rd-sum { margin: 0; font-size: 13px; color: var(--muted-foreground); }
 .pol-cats .cchip { justify-self: start; }
+
+/* web W17 (PRD P10): in-app notices when a scan ends */
+.notices { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; padding: 10px 14px;
+           border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.notices ul { flex: 1; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
+.notices-icon { width: 18px; height: 18px; margin-top: 2px; color: var(--muted-foreground); flex: none; }
+.notice--failed, .notice--auto_stopped { font-weight: 500; }

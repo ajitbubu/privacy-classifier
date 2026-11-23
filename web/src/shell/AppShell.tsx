@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { api } from "../api/client";
 import { useHealth } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
+import { Notices } from "./Notices";
 import { Rail } from "./Rail";
 import { SystemBanner, systemProblem } from "./SystemBanner";
 
@@ -21,6 +22,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <Rail activeCount={active} />
       <main className="shell-main" id="main">
         <SystemBanner problem={problem} onRetry={() => { void health.refresh(); void scans.refresh(); }} />
+        <Notices />
         <div className={problem === "api_unreachable" ? "page page--offline" : "page"}
              aria-busy={problem === "api_unreachable" || undefined}>
           {children}

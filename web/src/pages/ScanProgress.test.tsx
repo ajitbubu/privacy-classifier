@@ -335,4 +335,14 @@ describe("Stop while paused", () => {
     expect((screen.getByRole("button", { name: "Stop" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("Only alex, who started this scan, or an administrator can pause or stop it.")).toBeTruthy();
   });
+
+  // web W17 (PRD S8; web K18): Retry and Scan the Other Files are the owner's too
+  it("turns Retry and Scan the Other Files off for a reviewer who didn't start the scan", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1": scan("stopped", [file(0, "failed"), file(1, "not_scanned")]),
+                "GET /v1/catalog": CATALOG });
+    render(<AsRole role="reviewer"><MemoryRouter initialEntries={["/scans/s1"]}><AnnouncerProvider><Routes>
+      <Route path="/scans/:id" element={<ScanProgress />} /></Routes></AnnouncerProvider></MemoryRouter></AsRole>);
+    expect((await screen.findByRole("button", { name: "Scan the Other 1 File" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Retry file-0.txt" })).toBeNull();
+  });
 });

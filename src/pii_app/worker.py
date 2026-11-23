@@ -210,6 +210,7 @@ class ScanWorker:
         if time.monotonic() - self._last_sweep > retention.SWEEP_SECONDS:
             self._last_sweep = time.monotonic()
             retention.sweep(self.store, self.storage)
+            retention.stop_long_paused(self.store, self.settings.pause_limit_days)  # web W17
             # gap T26c: vault rows past PII_VAULT_RETENTION_DAYS.
             vault = getattr(self.redactions, "vault", None)
             if vault is not None:

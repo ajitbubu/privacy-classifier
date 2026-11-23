@@ -55,6 +55,9 @@ describe("Scan Results", () => {
     expect(screen.queryByRole("link", { name: /Download Redacted Files/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Download Report" }).getAttribute("href"))
       .toBe("/api/v1/upload-scans/s1/report");
+    // web W17 (PRD R8): and as a PDF
+    expect(screen.getByRole("link", { name: "PDF Report" }).getAttribute("href"))
+      .toBe("/api/v1/upload-scans/s1/report.pdf");
     expect(screen.queryByRole("heading", { name: "What Was Redacted" })).toBeNull();
     expect(screen.getByRole("group", { name: "File retention" }).textContent).toContain("Files are kept until");
     expect(screen.getAllByText("Awaiting approval")).toHaveLength(2);

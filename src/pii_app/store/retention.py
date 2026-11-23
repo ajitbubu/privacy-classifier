@@ -37,6 +37,26 @@ def delete_scan_files(store: Store, storage: EncryptedStorage, scan_id: str,
 
 # Who the scan's timeline names for a stop by the retention sweep (PRD S7).
 RETENTION_ACTOR = "retention sweep"
+# web W17 (PRD S6): and for a stop after the pause limit
+PAUSE_LIMIT_ACTOR = "pause limit"
+
+
+def stop_long_paused(store: Store, limit_days: int) -> int:
+    """web W17 (PRD S6): stop every scan paused for longer than limit_days. A paused scan stops
+    at once (nothing is in hand); its files keep their results, the rest stay unscanned and can
+    be scanned later. Each gets an auto_stopped event, which is its notice. Returns how many."""
+    stopped = 0
+    for scan_id in store.long_paused_scans(store.clock() - limit_days * 86_400_000):
+        try:
+            state = store.request_control(scan_id, "stop", PAUSE_LIMIT_ACTOR)
+        except StoreError:
+            continue  # resumed or stopped meanwhile
+        if state == "stopped":
+            store.record_event(scan_id, "auto_stopped", None)
+            stopped += 1
+    if stopped:
+        log.info("paused scans stopped", extra={"count": stopped})
+    return stopped
 
 
 # PRD U8: deleted after the retention period

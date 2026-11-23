@@ -281,7 +281,8 @@ SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requeste
                "redaction_style_set", "files_deleted",  # review of PR #9: who chose, who deleted
                "file_retried",  # web W16 (PRD P9): who scanned a failed file again
                # web W13 (PRD R5): who saw or downloaded the per-value Redacted Log
-               "redacted_log_viewed", "redacted_log_exported")
+               "redacted_log_viewed", "redacted_log_exported",
+               "auto_stopped")  # web W17 (PRD S6): stopped after the pause limit
 scan_events = sa.Table(
     "scan_events", metadata,
     # Insertion order: two events in the same millisecond keep the order they happened in.
@@ -2258,6 +2259,34 @@ class Store:
             raise StoreError("invalid_event")
         conn.execute(scan_events.insert().values(
             scan_id=scan_id, action=action, actor=actor, at_ms=self.clock()))
+
+    def long_paused_scans(self, paused_before_ms: int) -> list[str]:
+        """web W17 (PRD S6): scans paused since before the given time (their last "paused"
+        event), oldest first."""
+        last = (sa.select(scan_events.c.scan_id, sa.func.max(scan_events.c.at_ms).label("at"))
+                .where(scan_events.c.action == "paused").group_by(scan_events.c.scan_id).subquery())
+        with self._read() as conn:
+            return [r.id for r in conn.execute(
+                sa.select(scans.c.id).join(last, last.c.scan_id == scans.c.id)
+                .where(scans.c.state == "paused").where(last.c.at <= paused_before_ms)
+                .order_by(last.c.at)).all()]
+
+    NOTICE_ACTIONS = ("completed", "failed", "auto_stopped")
+
+    def notices(self, since_ms: int, limit: int = 20) -> list[dict[str, Any]]:
+        """web W17 (PRD P10): upload scans that finished, failed or were stopped after the
+        pause limit since the given time, newest first: the scan's id, name, what happened
+        and when. Names are the scan's own (no file names, no values)."""
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(scan_events.c.scan_id, scans.c.name, scan_events.c.action,
+                          scan_events.c.at_ms)
+                .join(scans, scans.c.id == scan_events.c.scan_id)
+                .where(scan_events.c.action.in_(self.NOTICE_ACTIONS))
+                .where(scan_events.c.at_ms > since_ms)
+                .order_by(scan_events.c.at_ms.desc(), scan_events.c.id.desc())
+                .limit(limit)).all()
+        return [dict(r._mapping) for r in rows]
 
     def record_event(self, scan_id: str, action: str, actor: str | None) -> None:
         """An event that changes nothing else (web W33: a view of a file's original text)."""
