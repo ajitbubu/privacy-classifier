@@ -367,6 +367,25 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - **On a phone**, the two sides stack, each one whole.
   - **No change to what is shown:** shapes stay shapes until a reviewer asks for the original. The text
     view still can't show scanned pages, and images aren't shown either.
+- [x] **W39** Scorecard layout for Overview, Scans and Findings (asked 2026-11-22: "improve the
+  entire design"; direction B "Scorecard" chosen from three mockups, then carried to Scans and
+  Findings and approved; mockups in the gstack design folder, overview-dashboard-20261122 and
+  scans-findings-scorecard-20261122). The design system stays (rail, colours, Inter, cards).
+  - **Number tiles** (components/ScoreTile.tsx): label, a large number, its note, and a weekly trend
+    line only where a weekly series exists (Overview found and redacted, over the chosen period;
+    Scans finished, over 8 weeks); a tile
+    never draws a trend it has no data for. A visible caption says what the line plots and over
+    which weeks (it can differ from the number: Redacted is a share, its line is items); line
+    colours match the weekly chart. Redaction's totals use the same tiles, with no trend.
+  - **Overview:** the period as a 4 / 8 / 12 weeks switch; Needs Your Attention kept (a built
+    feature the mockup left out) as a compact list under the tiles; the weekly chart across the
+    full width (12 weeks need it), categories beside risk hotspots, then active scans;
+    regulation packs as rows of bars.
+  - **Scans:** tiles, the list panel, then scans finished by week beside Scheduled Scans.
+  - **Findings:** tiles; needs action by category beside the top data types (a new `type_counts`
+    from /v1/findings: per data type, how many need action, under the page's filters); the table
+    and the finding detail as before.
+  - Nothing else changes: the same data, the same counts kept apart (K15), finished stays grey (K10).
 
 ## PRD coverage
 
