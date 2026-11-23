@@ -24,6 +24,7 @@ code and its tests, not from a deployed stack.
 | Scanning a Salesforce org, or `salesforce_*` codes | [salesforce.md](salesforce.md) |
 | Scanning Google Drive, or `gdrive_*` codes | [google-drive.md](google-drive.md) |
 | Scanning MongoDB, or `mongodb_*` and `collection_*` codes | [mongodb.md](mongodb.md) |
+| Scanning MySQL or MariaDB, or a transformed copy to one | [mysql.md](mysql.md) |
 
 ## Exit codes of `privacy-scan run`
 

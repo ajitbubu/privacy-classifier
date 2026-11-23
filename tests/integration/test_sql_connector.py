@@ -1,6 +1,8 @@
 """SQL connector (gap T10: sampling A1, metadata-only A9, gap O1, O2). Synthetic data only.
 
-Runs on SQLite always; on PostgreSQL too when PII_TEST_POSTGRES_URL is set.
+Runs on SQLite always; on PostgreSQL, MySQL and MariaDB too when PII_TEST_POSTGRES_URL,
+PII_TEST_MYSQL_URL and PII_TEST_MARIADB_URL are set (gap T57; e.g. mysql:8.4 and mariadb:11 in
+Docker, mysql+pymysql://root:pw@127.0.0.1:33061/piitest).
 """
 
 import json
@@ -8,6 +10,7 @@ import os
 import secrets
 import sqlite3
 import uuid
+import warnings
 
 import pytest
 import sqlalchemy as sa
@@ -26,8 +29,21 @@ CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_s
 EVIL = 'x"; DROP TABLE customers; --'
 
 
+def admin_engine(url: str) -> sa.Engine:
+    """The tests' own connection. On MySQL and MariaDB (gap T57) with ANSI_QUOTES, so the raw
+    SQL here quotes names with double quotes on every engine."""
+    if url.startswith(("mysql", "mariadb")):
+        return sa.create_engine(url, connect_args={
+            "init_command": "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')"})
+    return sa.create_engine(url)
+
+
+SERVERS = {"postgres": "PII_TEST_POSTGRES_URL", "mysql": "PII_TEST_MYSQL_URL",
+           "mariadb": "PII_TEST_MARIADB_URL"}
+
+
 def make_db(url: str, rows: int = 300):
-    engine = sa.create_engine(url)
+    engine = admin_engine(url)
     meta = sa.MetaData()
     customers = sa.Table(
         "customers", meta,
@@ -53,18 +69,18 @@ def make_db(url: str, rows: int = 300):
     engine.dispose()
 
 
-@pytest.fixture(params=["sqlite", "postgres"])
+@pytest.fixture(params=["sqlite", "postgres", "mysql", "mariadb"])
 def db_url(request, tmp_path):
     if request.param == "sqlite":
         url = f"sqlite:///{tmp_path / 'source.db'}"
     else:
-        base = os.getenv("PII_TEST_POSTGRES_URL")
+        base = os.getenv(SERVERS[request.param])
         if not base:
-            pytest.skip("PII_TEST_POSTGRES_URL not set")
+            pytest.skip(f"{SERVERS[request.param]} not set")
         url = base
     make_db(url)
     yield url
-    engine = sa.create_engine(url)  # the CI database is shared with the store tests
+    engine = admin_engine(url)  # the CI database is shared with the store tests
     with engine.begin() as conn:
         for name in ("customers", "settings", "kyc", "broken"):
             conn.execute(sa.text(f'DROP VIEW IF EXISTS "{name}"' if name == "broken"
@@ -175,7 +191,7 @@ def test_binary_columns_are_skipped_and_listed(env):
 def test_hostile_column_name_is_quoted_not_executed(env, db_url):
     j = job(env, include=["customers"], sample_rows=10)
     assert run(env, j).status == "completed"
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     assert "customers" in sa.inspect(engine).get_table_names()
     engine.dispose()
 
@@ -288,7 +304,7 @@ def test_new_column_and_new_entity_raise_one_drift_alert(env, db_url):
     first = run(env, j)
     assert "schema_drift" not in first.summary and drift_events(env, j) == []
 
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     with engine.begin() as conn:
         conn.execute(sa.text("ALTER TABLE settings ADD COLUMN contact VARCHAR(100)"))
         conn.execute(sa.text("UPDATE settings SET contact = 'ops@example.com'"))
@@ -306,7 +322,7 @@ def test_new_column_and_new_entity_raise_one_drift_alert(env, db_url):
 def test_dropped_column_and_new_table_are_reported(env, db_url):
     j = drift_job(env, env["secret"], include=["settings", "extra"])
     run(env, j)
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     with engine.begin() as conn:
         conn.execute(sa.text('ALTER TABLE settings DROP COLUMN "value"'))
         conn.execute(sa.text("CREATE TABLE extra (note VARCHAR(20))"))
@@ -316,7 +332,7 @@ def test_dropped_column_and_new_table_are_reported(env, db_url):
     [event] = drift_events(env, j)
     assert event["tables"][0]["dropped_columns"] == ["value"]
     assert len(event["new_table_asset_ids"]) == 1
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     with engine.begin() as conn:
         conn.execute(sa.text("DROP TABLE extra"))
     engine.dispose()
@@ -334,7 +350,7 @@ def test_a_sample_that_misses_an_entity_does_not_flap(env):
 def test_metadata_only_drift_uses_column_names(env, db_url):
     j = drift_job(env, env["secret"], include=["settings"], mode="metadata_only")
     run(env, j)
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     with engine.begin() as conn:
         conn.execute(sa.text("ALTER TABLE settings ADD COLUMN aadhaar_no VARCHAR(20)"))
     engine.dispose()
@@ -347,7 +363,7 @@ def test_metadata_only_drift_uses_column_names(env, db_url):
 
 
 def test_column_named_after_a_value_is_masked_in_finding_paths(env, db_url):
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     with engine.begin() as conn:
         conn.execute(sa.text('CREATE TABLE odd ("ravi@example.com" VARCHAR(50))'))
         conn.execute(sa.text("INSERT INTO odd VALUES ('asha@example.com')"))
@@ -359,7 +375,7 @@ def test_column_named_after_a_value_is_masked_in_finding_paths(env, db_url):
         paths = {f.structural_path for f in env["store"].findings_for_source(source_id)}
         assert paths and all("ravi@example.com" not in p for p in paths)
     finally:
-        engine = sa.create_engine(db_url)
+        engine = admin_engine(db_url)
         with engine.begin() as conn:
             conn.execute(sa.text("DROP TABLE odd"))
         engine.dispose()
@@ -414,7 +430,7 @@ def test_large_postgres_table_is_estimated_not_counted_or_sorted(env, db_url, mo
 
     if not db_url.startswith("postgresql"):
         pytest.skip("the catalogue estimate and TABLESAMPLE are PostgreSQL only")
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     with engine.begin() as conn:
         conn.execute(sa.text("ANALYZE customers"))  # sets the estimate (300)
     engine.dispose()
@@ -439,7 +455,7 @@ def test_estimated_table_is_never_reported_as_wholly_read(env, db_url, monkeypat
 
     if not db_url.startswith("postgresql"):
         pytest.skip("PostgreSQL only")
-    engine = sa.create_engine(db_url)
+    engine = admin_engine(db_url)
     with engine.begin() as conn:
         conn.execute(sa.text("ANALYZE customers"))
     engine.dispose()
@@ -455,8 +471,10 @@ def test_small_or_unestimated_tables_are_still_counted_exactly(env, db_url, monk
     import pii_app.connectors.sql as sql_mod
 
     monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
+    if db_url.startswith(("mysql", "mariadb")):  # InnoDB always has an estimate: a small one
+        monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 1000)
     if db_url.startswith("postgresql"):
-        engine = sa.create_engine(db_url)
+        engine = admin_engine(db_url)
         with engine.begin() as conn:  # a fresh table: no estimate yet (reltuples -1)
             conn.execute(sa.text("DROP TABLE customers"))
         engine.dispose()
@@ -468,3 +486,123 @@ def test_small_or_unestimated_tables_are_still_counted_exactly(env, db_url, monk
     connector.close()
     assert any("count(" in s for s in seen)
     assert coverage == "sampled:50/300" and extra["rows_total_estimated"] is False
+
+
+# --- MySQL and MariaDB (gap T57) ----------------------------------------------------------
+
+
+def _mysql_only(db_url):
+    if not db_url.startswith(("mysql", "mariadb")):
+        pytest.skip("MySQL and MariaDB only")
+
+
+# gap T57: information_schema's estimate; random rows from a RAND() filter, never count(*) or
+# a sort of the whole table.
+def test_large_mysql_table_is_estimated_not_counted_or_sorted(env, db_url, monkeypatch):
+    import pii_app.connectors.sql as sql_mod
+
+    _mysql_only(db_url)
+    engine = admin_engine(db_url)
+    with engine.begin() as conn:
+        conn.execute(sa.text("ANALYZE TABLE customers"))
+    engine.dispose()
+    monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
+    connector = SqlConnector(env["secret"], sample_rows=50)
+    ref = next(r for r in connector.list_assets() if r.locator == "customers")
+    seen = _statements(connector)
+    documents, coverage, extra = connector.scan(ref)
+    connector.close()
+    assert not any("count(" in s for s in seen)
+    random_reads = [s for s in seen if "order by rand()" in s]
+    assert random_reads and all("where rand() <" in s for s in random_reads)
+    assert extra["rows_total_estimated"] is True and extra["rows_total"] > 100
+    assert coverage == f"sampled:{extra['rows_read']}/~{extra['rows_total']}"
+    assert 25 <= extra["rows_read"] <= 50
+    assert "user300@example.com" in "\n".join(s.text for d in documents for s in d.segments)
+
+
+# gap T57: read only for the whole session (a rollback keeps it), and statements time out.
+def test_mysql_session_is_read_only_and_times_out(env, db_url):
+    _mysql_only(db_url)
+    connector = SqlConnector(env["secret"])
+    with connector.engine().connect() as conn:
+        conn.rollback()
+        with pytest.raises(sa.exc.SQLAlchemyError):
+            conn.execute(sa.text("DELETE FROM settings"))
+        conn.rollback()
+        if "mariadb" in conn.execute(sa.text("SELECT VERSION()")).scalar_one().lower():
+            timeout = conn.execute(sa.text("SELECT @@SESSION.max_statement_time")).scalar_one()
+            assert float(timeout) == 60
+        else:
+            timeout = conn.execute(sa.text("SELECT @@SESSION.max_execution_time")).scalar_one()
+            assert int(timeout) == 60_000
+    connector.close()
+    engine = admin_engine(db_url)
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM settings")).scalar_one() == 1
+    engine.dispose()
+
+
+# gap T57: a URL that names no driver uses PyMySQL (MIT), never mysqlclient (GPL).
+def test_a_mysql_url_without_a_driver_uses_pymysql(env, db_url):
+    _mysql_only(db_url)
+    plain = env["tmp"] / "plain.url"
+    plain.write_text(db_url.replace("+pymysql", ""))
+    connector = SqlConnector(str(plain), include=["settings"])
+    assert connector.engine().driver == "pymysql"
+    assert [r.locator for r in connector.list_assets()] == ["settings"]
+    connector.close()
+
+
+# gap T57: a column whose values are bytes though its type is not a binary one (MySQL's spatial
+# types; a made-up type on SQLite) is skipped as a binary column is, never read as text.
+def test_a_column_that_holds_bytes_is_skipped(env, db_url):
+    if db_url.startswith("postgresql"):
+        pytest.skip("PostgreSQL's geometric types are read as text")
+    engine = admin_engine(db_url)
+    with engine.begin() as conn:
+        if db_url.startswith("sqlite"):
+            conn.execute(sa.text('CREATE TABLE places (id INTEGER PRIMARY KEY, email TEXT, '
+                                 'spot POINT)'))
+            conn.execute(sa.text("INSERT INTO places VALUES (1, 'ravi@example.com', X'0001')"))
+        else:
+            conn.execute(sa.text("CREATE TABLE places (id INT PRIMARY KEY, email VARCHAR(50), "
+                                 "spot POINT)"))
+            conn.execute(sa.text("INSERT INTO places VALUES (1, 'ravi@example.com', "
+                                 "ST_GeomFromText('POINT(1 1)'))"))
+        conn.execute(sa.text("CREATE TABLE spots (spot POINT)"))
+        conn.execute(sa.text("INSERT INTO spots SELECT spot FROM places"))
+    engine.dispose()
+    try:
+        connector = SqlConnector(env["secret"])
+        refs = {r.locator: r for r in connector.list_assets()}
+        with warnings.catch_warnings(record=True) as caught:  # "...of column 'spot'": a name
+            warnings.simplefilter("always")
+            documents, coverage, extra = connector.scan(refs["places"])
+        assert not [w for w in caught if "spot" in str(w.message)]
+        text = "\n".join(s.text for d in documents for s in d.segments)
+        assert coverage == "partial:binary_columns_skipped"
+        assert extra["binary_columns_skipped"] == ["spot"]
+        assert "ravi@example.com" in text and "\\x" not in text and "b'" not in text
+        assert connector.stats["binary_columns_skipped"] == 1
+        documents, coverage, extra = connector.scan(refs["spots"])  # nothing left to read
+        assert extra["binary_columns_skipped"] == ["spot"] and "\\x" not in str(documents)
+        connector.close()
+    finally:
+        engine = admin_engine(db_url)
+        with engine.begin() as conn:
+            conn.execute(sa.text("DROP TABLE places"))
+            conn.execute(sa.text("DROP TABLE spots"))
+        engine.dispose()
+
+
+def test_mysql_driver_names_pymysql_only_when_none_is_named():
+    from pii_app.connectors.sql import mysql_driver
+
+    def name(url):
+        return mysql_driver(sa.engine.make_url(url)).drivername
+
+    assert name("mysql://u:p@h/d") == "mysql+pymysql"
+    assert name("mariadb://u:p@h/d") == "mariadb+pymysql"
+    assert name("mysql+mysqldb://u:p@h/d") == "mysql+mysqldb"  # one named is kept
+    assert name("postgresql+psycopg://u:p@h/d") == "postgresql+psycopg"

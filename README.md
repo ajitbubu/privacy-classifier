@@ -30,12 +30,12 @@ src/pii_app/
   api/           authenticated REST API (FastAPI; `pii_app.api:app`)
   store/         store, encrypted storage, migrations, upload retention
   jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
-  connectors/    folder, SQL, DB2 for i, MongoDB, S3, SFTP, SharePoint, Salesforce, Google Drive
+  connectors/    folder, SQL (SQLite, PostgreSQL, MySQL, MariaDB), DB2 for i, MongoDB, S3, SFTP, SharePoint, Salesforce, Google Drive
   train/         training data, LoRA fine-tuning, verifier training, review export
   eval/          span and value evaluation, gates, score calibration
 tests/
   unit/          in-process unit/regression tests (no model needed)
-  integration/   real model, PostgreSQL, local servers, spawned processes
+  integration/   real model, PostgreSQL, MySQL, MariaDB, local servers, spawned processes
   fixtures/      synthetic extraction fixtures
 ```
 
@@ -59,7 +59,8 @@ Optional extras, added the same way (`".[dev,gliner2,postgres]"`): `train` (fine
 and the verifier), `paddle` (PaddleOCR), `postgres` (a PostgreSQL store), `watch` (file
 events for `watch: true` jobs), `s3`, `sftp`, `columnar` (Parquet, Avro), `msg`
 (Outlook MSG), `ibmi` (DB2 for i sources; also needs Java and the JTOpen jar:
-docs/runbooks/db2-for-i.md) and `mongodb` (MongoDB sources: docs/runbooks/mongodb.md).
+docs/runbooks/db2-for-i.md), `mongodb` (MongoDB sources: docs/runbooks/mongodb.md) and
+`mysql` (MySQL and MariaDB sources and transform targets: docs/runbooks/mysql.md).
 
 Reproducible install from the committed lockfile (`uv.lock`, exact versions + hashes):
 

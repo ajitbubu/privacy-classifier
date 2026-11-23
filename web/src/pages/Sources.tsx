@@ -49,10 +49,11 @@ export const CONNECTORS: Connector[] = [
   { kind: "sftp", name: "SFTP", group: "files", icon: Server, examples: "A server's folders over SSH",
     auth: "A key or password file, and the server's pinned host key",
     template: JOB("<sftp-name>", "  kind: sftp\n  host: <host>\n  username: <user>\n  known_hosts_secret: /run/secrets/<known-hosts-file>\n  key_secret: /run/secrets/<private-key-file>\n  root: .") },
-  { kind: "sql", name: "PostgreSQL", group: "databases", icon: Database,
+  // gap T57: MySQL and MariaDB through the same connector (the `mysql` extra)
+  { kind: "sql", name: "PostgreSQL, MySQL or MariaDB", group: "databases", icon: Database,
     examples: "One asset per table; sampled, full or column names only",
     auth: "A read-only database user",
-    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://...\n  include: [\"public.*\"]") },
+    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://... or mysql://...\n  include: [\"*\"]") },
   { kind: "s3", name: "Amazon S3 and compatible stores", group: "cloud", icon: Cloud,
     examples: "S3, MinIO, Ceph",
     auth: "A read-only key in a JSON file, or the default credential chain",
@@ -84,8 +85,8 @@ const GROUPS: { id: Group; label: string; desc: string }[] = [
   { id: "cloud", label: "Cloud storage", desc: "Buckets and document libraries" },
 ];
 
-export const NOT_AVAILABLE = ["MySQL", "SQL Server", "Oracle", "SharePoint Server (on-premises)",
-                              "OneDrive", "Microsoft 365 Mail"];
+export const NOT_AVAILABLE = ["SQL Server", "Oracle", "SharePoint Server (on-premises)", "OneDrive",
+                              "Microsoft 365 Mail"];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
 
