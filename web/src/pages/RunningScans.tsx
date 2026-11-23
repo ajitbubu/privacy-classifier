@@ -88,6 +88,7 @@ export function runState(run: SourceRun): { state: DisplayState; tab: Tab } {
       return { state: run.control === "pause" ? "pausing" : run.control === "stop" ? "stopping" : "running",
                tab: "active" };
     case "paused": return { state: "paused", tab: "active" };
+    case "resumed": return { state: "queued", tab: "active" };  // waiting for the worker to go on
     case "stopped": return { state: "stopped", tab: "stopped" };
     case "completed": return { state: "completed", tab: "completed" };
     case "partial": return { state: "completed_with_exceptions", tab: "completed" };
@@ -184,9 +185,11 @@ export function RunningScans() {
         pct: total ? Math.round(((run.assets_done ?? 0) / total) * 100) : 0,
         findings: run.findings_found,
         timeMain: run.status === "running" ? runTimeLeft(run, now)
-          : run.status === "paused" ? "Paused" : run.finished_ms ? formatDateTime(run.finished_ms) : "—",
-        timeSub: run.status === "running" ? `${elapsed} elapsed`
-          : run.status === "paused" ? `${elapsed} elapsed` : `Took ${elapsed.charAt(0).toLowerCase() + elapsed.slice(1)}`,
+          : run.status === "paused" ? "Paused" : run.status === "resumed" ? "Goes on next"
+          : run.finished_ms ? formatDateTime(run.finished_ms) : "—",
+        timeSub: run.status === "running" || run.status === "paused" ? `${elapsed} elapsed`
+          : run.status === "resumed" ? "From the files not yet read"
+          : `Took ${elapsed.charAt(0).toLowerCase() + elapsed.slice(1)}`,
         startedBy: run.started_by, startedMs: run.started_ms, run,
       };
     }),

@@ -182,7 +182,8 @@ export interface FileDocument {
  *  Names of the source and of who asked; counts only, never a file's name. */
 export interface SourceRun {
   id: string; source: string; kind: string;
-  status: "running" | "paused" | "stopped" | "completed" | "partial" | "failed" | "abandoned" | "superseded";
+  /** "resumed": asked for again after a pause, until the run that goes on has started. */
+  status: "running" | "paused" | "resumed" | "stopped" | "completed" | "partial" | "failed" | "abandoned" | "superseded";
   started_ms: number; finished_ms: number | null;
   assets_total: number | null; assets_done: number | null; findings_found: number | null;
   started_by: string | null;

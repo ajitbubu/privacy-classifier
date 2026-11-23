@@ -215,6 +215,15 @@ describe("Running Scans", () => {
       expect(bodies).toEqual([["r1", "pause"], ["r2", "resume"], ["r3", "stop"]]);
     });
 
+    it("shows a resumed scan as queued until it goes on", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [run("r1", "resumed")], truncated: false } }));
+      renderPage();
+      const table = await screen.findByRole("table", { name: "Active scans" });
+      expect(await within(table).findByText("Queued")).toBeTruthy();
+      expect(within(table).getByText("Goes on next")).toBeTruthy();
+      expect(within(table).queryByRole("button", { name: /share-r1/ })).toBeNull();
+    });
+
     it("says a Pause or Stop is on its way instead of offering it again", async () => {
       mockFetch(routes({ "GET /v1/source-runs": { runs: [run("r1", "running", { control: "pause" })], truncated: false } }));
       renderPage();
