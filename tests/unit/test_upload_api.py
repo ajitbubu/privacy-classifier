@@ -431,6 +431,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/redaction"),  # web W28
     ("GET", "/v1/folders"), ("GET", "/v1/folder-sources"), ("POST", "/v1/folder-sources"),
     ("POST", "/v1/folder-sources/n/scan"), ("DELETE", "/v1/folder-sources/n"),  # gap T59
+    ("GET", "/v1/source-runs"), ("POST", "/v1/source-runs/{run_id}/control"),  # web W41
 ]
 # Signing in is the one route that takes no key header or cookie: the key is its body.
 PUBLIC_ROUTES = [("POST", "/v1/session")]

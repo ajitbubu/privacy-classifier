@@ -172,6 +172,7 @@ ADMIN_READS = frozenset({"/v1/lookups", "/v1/folders", "/v1/folder-sources"})
 # PRD S8: who may control a scan
 REVIEWER_WRITES = frozenset({
     ("POST", "/v1/scans"),
+    ("POST", "/v1/source-runs/{run_id}/control"),  # web W41: as an upload scan's controls
     ("POST", _UPLOAD),
     ("PUT", _UPLOAD + "/{scan_id}/files"),
     ("DELETE", _UPLOAD + "/{scan_id}/files/{scan_file_id}"),
@@ -284,7 +285,8 @@ async def private_responses(request: Request, call_next: Callable[[Request], Awa
 
 # Routes a browser writes to: the upload scans, and signing in and out; reports (web W21).
 UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types", "/v1/reports",
-             "/v1/folder-sources")  # gap T59
+             "/v1/folder-sources",  # gap T59
+             "/v1/source-runs")  # web W41
 
 
 @app.middleware("http")
@@ -635,6 +637,30 @@ def delete_folder_source(name: str, up: Uploads = Depends(uploads)) -> Response:
     if not up.store.delete_folder_source(name):
         raise HTTPException(404, "folder_source_not_found")
     return Response(status_code=204)
+
+
+# web W41: source runs on the Scans page, with Pause / Resume / Stop. Names of sources and
+# of the people who asked; never a file's name or a value.
+@app.get("/v1/source-runs", dependencies=[Depends(authenticate)], response_model=None)
+def get_source_runs(days: int = Query(7, ge=1, le=3650), up: Uploads = Depends(uploads)) -> Any:
+    rows, truncated = up.store.source_runs(up.store.clock() - days * 86_400_000)
+    return {"runs": rows, "truncated": truncated}
+
+
+class RunControl(BaseModel):
+    action: Literal["pause", "resume", "stop"]
+
+
+@app.post("/v1/source-runs/{run_id}/control", response_model=None)
+def control_source_run(run_id: str, body: RunControl, actor: str = Depends(authenticate),
+                       up: Uploads = Depends(uploads)) -> Any:
+    named_actor(actor)  # who paused, resumed or stopped it is recorded on the run
+    try:
+        state = up.store.control_run(run_id, body.action, actor)
+    except ValueError as exc:
+        code = str(exc)
+        raise HTTPException(404 if code == "run_not_found" else 409, code) from None
+    return {"state": state}
 
 
 class ReportBody(BaseModel):

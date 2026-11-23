@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -385,6 +386,9 @@ class RunnerConfig:
     heartbeat_seconds: float = 15.0
     stale_after_seconds: float = 120.0
     claim_ttl_seconds: float = 300.0
+    # web W41: a run the upload worker makes gives way, between files, to a queued upload
+    # scan or redaction (uploads first, gap T59); it ends paused and is asked for again.
+    yield_to_uploads: bool = False
 
     @classmethod
     def from_env(cls) -> "RunnerConfig":
@@ -566,6 +570,7 @@ def run_job(
     config: RunnerConfig,
     connector: Any = None,
     only: set[str] | None = None,
+    started_by: str | None = None,
 ) -> RunOutcome:
     """One run of a job. With `only` (source-relative paths from a change
     watch), a changes run: just those files are read. It lists nothing else,
@@ -607,7 +612,7 @@ def run_job(
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
         stale_after_ms=int(config.stale_after_seconds * 1000),
-        kind=None if only is None else "changes",
+        kind=None if only is None else "changes", started_by=started_by,
     )
     if lease is None:
         log.info("run skipped: source locked", extra={"run_id": run_id})
@@ -639,9 +644,27 @@ def run_job(
             return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
                            {"error": exc.code})
 
-        for ref in refs:
+        # web W41: progress as the run goes, and a Pause or Stop read between files
+        found = 0
+        store.run_progress(lease, len(refs), 0, 0)
+        checked = 0.0
+        for done, ref in enumerate(refs):
             if heartbeat.lost.is_set():
                 raise LeaseLost()
+            if time.monotonic() - checked >= CONTROL_CHECK_SECONDS:
+                checked = time.monotonic()
+                ending = _ending(store, run_id, config)
+                if ending is not None:
+                    # The files read so far keep their results; those not reached keep their
+                    # earlier state (as for a failed run), so nothing is taken to be gone.
+                    status, reason = ending
+                    early: dict[str, Any] = {"assets": dict(counts), "failures": dict(failures),
+                                             "reason": reason}
+                    store.finish_run(lease, status, early)
+                    if reason == "uploads_first":  # asked for again: it goes on after them
+                        store.request_folder_scan(job.name, started_by)
+                    log.info("run ended early", extra={"run_id": run_id, "status": status})
+                    return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, early)
             locator = mask_locator(ref.locator, keyring.fingerprint)
             try:
                 outcome = _scan_asset(
@@ -660,6 +683,8 @@ def run_job(
                 return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
                                summary)
             counts[outcome["result"]] += 1
+            found += outcome.get("found", 0)
+            store.run_progress(lease, len(refs), done + 1, found)
             if outcome.get("failure"):
                 failures[outcome["failure"]] += 1
             for item in outcome.get("new", []):
@@ -725,6 +750,20 @@ def run_job(
             connector.close()
 
 
+CONTROL_CHECK_SECONDS = 1.0  # how often a run reads a Pause or Stop (web W41)
+
+
+def _ending(store: Store, run_id: str, config: RunnerConfig) -> tuple[str, str] | None:
+    """(status, reason) to end the run with now, or None: a reviewer's Stop or Pause on it,
+    else, for a run that gives way, a queued upload scan or redaction."""
+    asked = store.run_control(run_id)
+    if asked is not None:
+        return ("stopped" if asked[0] == "stop" else "paused"), "requested"
+    if config.yield_to_uploads and store.upload_work_waiting():
+        return "paused", "uploads_first"
+    return None
+
+
 def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> dict[str, Any]:
     """gap T27b: the transformed copy, after a completed run, still under the run's lease.
     Its outcome is part of the run's summary; a failed copy does not change what the scan
@@ -747,7 +786,7 @@ def _finish(store: Store, source_id: str, job: Job, sinks: list[Any], claim_ttl_
     delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
     pending = store.pending_event_count(source_id) if sinks else 0
     summary = {**summary, "alerts": {**delivery, "pending": pending}}
-    if status in ("partial", "failed", "changes_partial") or not summary.get(
+    if status in ("partial", "failed", "changes_partial", "paused", "stopped") or not summary.get(
             "transform", {}).get("ok", True):
         code = EXIT_PARTIAL
     elif pending:
@@ -945,6 +984,7 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
             seen.add(key)
             new.append(item)
     return {"result": "scanned", "asset_id": result["asset_id"], "new": new, "drift": drift,
+            "found": len(stored),
             "first_seen": previous is None and "column_names" in metadata,
             "retention": metadata.get("retention", [])}
 

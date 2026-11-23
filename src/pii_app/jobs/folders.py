@@ -12,6 +12,7 @@ it holds, never a file's name or content.
 """
 
 import copy
+import dataclasses
 import logging
 import os
 import threading
@@ -144,8 +145,11 @@ class FolderScans:
         try:
             # Checked again: the folder may have become a link, or PII_SCAN_ROOTS changed.
             check_folder(source["root"], self.settings.scan_roots)
+            # web W41: gives way to a queued upload between files; says who asked for it
             run_job(folder_job(source), store=self.store, pipeline=self._pipeline(),
-                    keyring=self.keyring, settings=self.settings, config=self.config)
+                    keyring=self.keyring, settings=self.settings,
+                    config=dataclasses.replace(self.config, yield_to_uploads=True),
+                    started_by=source.get("requested_by"))
         except (FolderError, JobConfigError) as exc:
             log.warning("folder source not run", extra={"code": exc.code})
         finally:

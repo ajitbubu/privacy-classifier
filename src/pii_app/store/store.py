@@ -82,6 +82,15 @@ runs = sa.Table(
     sa.Column("summary", sa.JSON, nullable=True),
     sa.Column("error_code", sa.String(100), nullable=True),
     sa.Column("kind", sa.String(20), nullable=True),  # "changes", or NULL for a full run
+    # web W41 (migration 0024): progress as the run goes, who asked for it, and a reviewer's
+    # Pause or Stop, read by the runner between files.
+    sa.Column("assets_total", sa.Integer, nullable=True),
+    sa.Column("assets_done", sa.Integer, nullable=True),
+    sa.Column("findings_found", sa.Integer, nullable=True),
+    sa.Column("started_by", sa.String(200), nullable=True),
+    sa.Column("control", sa.String(20), nullable=True),  # "pause" | "stop", while running
+    sa.Column("control_by", sa.String(200), nullable=True),
+    sa.Column("control_ms", sa.BigInteger, nullable=True),
     sa.Index("ix_runs_source_started", "source_id", "started_ms"),
 )
 
@@ -718,7 +727,7 @@ class Store:
 
     def start_run(
         self, source_id: str, job_snapshot: dict[str, Any], versions: dict[str, Any], stale_after_ms: int,
-        kind: str | None = None,
+        kind: str | None = None, started_by: str | None = None,
     ) -> tuple[str, Lease | None]:
         """Create a run and try to take the source's lease. Returns (run_id,
         lease); lease is None when a live run holds it (run is skipped_locked).
@@ -769,7 +778,7 @@ class Store:
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
-                job_snapshot=job_snapshot, versions=versions, kind=kind,
+                job_snapshot=job_snapshot, versions=versions, kind=kind, started_by=started_by,
             ))
             return run_id, Lease(source_id, run_id, generation)
 
@@ -822,6 +831,100 @@ class Store:
                 .where(runs.c.status.in_(("running", "abandoned")))
                 .values(status="superseded", finished_ms=self.clock(), error_code="lease_lost")
             )
+
+    # --- web W41: progress and controls on source runs ------------------------------
+
+    def run_progress(self, lease: Lease, total: int, done: int, found: int) -> None:
+        """How far a run has got: files listed, files read, findings those held. Fenced, so
+        a superseded run writes nothing."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
+                assets_total=total, assets_done=done, findings_found=found))
+
+    def run_control(self, run_id: str) -> tuple[str, str | None] | None:
+        """(action, who) of a Pause or Stop asked for on a running run, or None."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(runs.c.control, runs.c.control_by)
+                               .where(runs.c.id == run_id)).one_or_none()
+        return None if row is None or row.control is None else (row.control, row.control_by)
+
+    def control_run(self, run_id: str, action: str, actor: str) -> str:
+        """web W41: a reviewer's Pause, Resume or Stop on a source run. Returns the run's
+        state after it, or raises ValueError with a code.
+
+        Pause and Stop on a running run are requests the runner reads between files; the run
+        then ends paused or stopped, and the files it read keep their results. Stop on a
+        paused run ends it at once. Resume on a paused run asks for the source again (Run Now
+        for a folder source: the new run skips the files already read and unchanged); only a
+        source the worker runs can be resumed from here."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            row = conn.execute(sa.select(runs.c.status, runs.c.control, sources.c.name)
+                               .join(sources, runs.c.source_id == sources.c.id)
+                               .where(runs.c.id == run_id)).one_or_none()
+            if row is None:
+                raise ValueError("run_not_found")
+            if row.status == "running" and action in ("pause", "stop"):
+                if row.control is not None:
+                    return f"{row.control}_requested"
+                conn.execute(runs.update().where(runs.c.id == run_id)
+                             .where(runs.c.status == "running").where(runs.c.control.is_(None))
+                             .values(control=action, control_by=actor, control_ms=now))
+                return f"{action}_requested"
+            if row.status == "paused" and action == "stop":
+                conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
+                             .values(status="stopped", control="stop", control_by=actor, control_ms=now))
+                return "stopped"
+            if row.status == "paused" and action == "resume":
+                asked = conn.execute(folder_sources.update().where(folder_sources.c.name == row.name)
+                                     .values(requested_by=actor, requested_ms=now)).rowcount
+                if not asked:
+                    raise ValueError("run_not_resumable")
+                conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
+                             .values(status="resumed", control="resume", control_by=actor,
+                                     control_ms=now))
+                return "resumed"
+            raise ValueError("run_not_controllable")
+
+    def upload_work_waiting(self) -> bool:
+        """web W41: an upload scan or a redaction is queued, so a folder run gives way to it
+        between files (uploads first, gap T59)."""
+        with self._read() as conn:
+            scan = conn.execute(sa.select(scans.c.id).where(scans.c.state == "queued").limit(1)).first()
+            redaction = conn.execute(sa.select(redaction_runs.c.id)
+                                     .where(redaction_runs.c.state == "queued").limit(1)).first()
+        return scan is not None or redaction is not None
+
+    def source_runs(self, since_ms: int, limit: int = 200) -> tuple[list[dict[str, Any]], bool]:
+        """web W41: full runs of every source for the Scans page, newest first: those started
+        since `since_ms`, and every one running or paused whenever it started. No locator,
+        no value. (rows, truncated)."""
+        listed = ("running", "paused", "stopped", "completed", "partial", "failed", "abandoned",
+                  "superseded")
+        with self._read() as conn:
+            found = conn.execute(
+                sa.select(runs.c.id, runs.c.status, runs.c.started_ms, runs.c.finished_ms,
+                          runs.c.assets_total, runs.c.assets_done, runs.c.findings_found,
+                          runs.c.started_by, runs.c.control, runs.c.control_by, runs.c.error_code,
+                          runs.c.summary, sources.c.name, sources.c.kind,
+                          folder_sources.c.name.label("folder"))
+                .join(sources, runs.c.source_id == sources.c.id)
+                .outerjoin(folder_sources, folder_sources.c.name == sources.c.name)
+                .where(runs.c.status.in_(listed))
+                .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
+                .where(sa.or_(runs.c.started_ms >= since_ms, runs.c.status.in_(("running", "paused"))))
+                .order_by(runs.c.started_ms.desc()).limit(limit + 1)).all()
+        rows = [{
+            "id": r.id, "source": r.name, "kind": r.kind, "status": r.status,
+            "started_ms": r.started_ms, "finished_ms": r.finished_ms,
+            "assets_total": r.assets_total, "assets_done": r.assets_done,
+            "findings_found": r.findings_found, "started_by": r.started_by,
+            "control": r.control, "control_by": r.control_by, "error_code": r.error_code,
+            "reason": (r.summary or {}).get("reason"),
+            "resumable": r.folder is not None,  # the worker runs it, so Resume can ask again
+        } for r in found[:limit]]
+        return rows, len(found) > limit
 
     # --- assets and findings -----------------------------------------------------
 
@@ -1316,7 +1419,7 @@ class Store:
             rows = conn.execute(sa.select(folder_sources).order_by(folder_sources.c.name)).all()
         return [dict(r._mapping) for r in rows]
 
-    def request_folder_scan(self, name: str, actor: str) -> bool:
+    def request_folder_scan(self, name: str, actor: str | None) -> bool:
         """Run Now. False when there is no such folder source."""
         with self.engine.begin() as conn:
             done = conn.execute(folder_sources.update().where(folder_sources.c.name == name)

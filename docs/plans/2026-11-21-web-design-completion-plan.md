@@ -326,6 +326,31 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - **On a phone**, the two sides stack, each one whole.
   - **No change to what is shown:** shapes stay shapes until a reviewer asks for the original. The text
     view still can't show scanned pages, and images aren't shown either.
+- [ ] **W41** The Scans page as mockup 05 Running Scans (asked 2026-11-22). Decided 2026-11-22:
+  - **Scope:** source runs (folder sources and scheduled jobs) are listed with the upload scans and
+    have their own Pause / Resume / Stop.
+  - **Layout:** the page is the list only. Title "Running Scans"; no number tiles, weekly chart or
+    Scheduled Scans list. Scheduled sources stay on Sources; the W39 tiles stay on Overview and
+    Findings.
+  - [x] **Backend** (migration 0024):
+    - A run records as it goes the files it listed, how many it has read, the findings those held,
+      and who asked for it.
+    - `GET /v1/source-runs` lists the runs: source names and counts only, never a file's name.
+    - `POST /v1/source-runs/{id}/control` takes Pause, Resume or Stop from a named reviewer, who is
+      recorded on the run.
+    - The runner reads a Pause or Stop between files (jobs.run_job). The run ends paused or
+      stopped, the files it read keep their results, and those not reached keep their earlier
+      state, as after a failed run, so nothing is taken to be gone.
+    - Resume asks for a folder source again (Run Now). The new run skips the files already read and
+      unchanged, and the paused run gives it its place. A job run from the CLI can be paused or
+      stopped but not resumed here: its next scheduled run goes on.
+    - Uploads first, between files (gap T59): a folder run gives way to a queued upload scan or
+      redaction. It ends paused and is asked for again.
+  - [ ] **Web:** the list as the mockup:
+    - columns Scan (source and files), State (Running with its icon), Progress with %, Findings So
+      Far, Time (left and elapsed), Started By (initials and name), and the controls;
+    - filters: search, state, source, person, period, and Clear Filters;
+    - the Active tab's empty state.
 
 ## PRD coverage
 
