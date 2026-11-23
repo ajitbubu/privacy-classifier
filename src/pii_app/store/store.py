@@ -912,6 +912,8 @@ class Store:
                 .join(sources, runs.c.source_id == sources.c.id)
                 .outerjoin(folder_sources, folder_sources.c.name == sources.c.name)
                 .where(runs.c.status.in_(listed))
+                # An upload scan's own runs are its rows already (it owns a source of kind upload).
+                .where(sources.c.kind != "upload")
                 .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
                 .where(sa.or_(runs.c.started_ms >= since_ms, runs.c.status.in_(("running", "paused"))))
                 .order_by(runs.c.started_ms.desc()).limit(limit + 1)).all()
