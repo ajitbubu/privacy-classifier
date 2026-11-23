@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
@@ -253,6 +254,20 @@ class GoogleDriveSource(_Strict):
         return self
 
 
+class MongoSource(_Strict):
+    """MongoDB collections (connectors/mongodb.py; `mongodb` extra; gap T56). The URL holds a
+    password, so it lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["mongodb"]
+    url_secret: str
+    # Default: every database but admin, local and config (MongoDB's own names rules).
+    databases: list[Annotated[str, Field(pattern=r'^[^/\\. "$*<>:|?]{1,63}$')]] | None = None
+    include: list[str] = Field(default_factory=lambda: ["*"])  # collection or db.collection
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+
+
 class WebhookAlert(_Strict):
     kind: Literal["webhook"]
     url_secret: str  # path to a mounted secret file holding the URL
@@ -322,7 +337,7 @@ class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
-             | SalesforceSource | GoogleDriveSource) = Field(discriminator="kind")
+             | SalesforceSource | GoogleDriveSource | MongoSource) = Field(discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
@@ -371,6 +386,9 @@ class RunnerConfig:
     heartbeat_seconds: float = 15.0
     stale_after_seconds: float = 120.0
     claim_ttl_seconds: float = 300.0
+    # web W41: a run the upload worker makes gives way, between files, to a queued upload
+    # scan or redaction (uploads first, gap T59); it ends paused and is asked for again.
+    yield_to_uploads: bool = False
 
     @classmethod
     def from_env(cls) -> "RunnerConfig":
@@ -409,6 +427,33 @@ class _Heartbeat(threading.Thread):
             except LeaseLost:
                 self.lost.set()
                 return
+
+
+def probe_source(connector: Any, limit: int | None = None) -> dict[str, Any]:
+    """List the source and read its first asset, scanning and storing nothing: `sources
+    test`, and Test Connection in the web UI (web W24). Counts and fixed codes only, never a
+    name. With a limit, listing stops after that many assets ("more": True). Returns
+    {"error": code} when the source cannot be listed, else {"status": "ok" | "failed",
+    "assets", "more", "first_asset_read": None | "ok" | code}."""
+    first, count, more = None, 0, False
+    try:
+        for ref in connector.list_assets():
+            first = first or ref
+            count += 1
+            if limit is not None and count >= limit:
+                more = True
+                break
+    except SourceError as exc:
+        return {"error": exc.code}
+    read = None
+    if first is not None:
+        try:
+            getattr(connector, "probe", connector.read)(first)
+            read = "ok"
+        except AssetReadError as exc:
+            read = exc.code
+    return {"status": "ok" if read in (None, "ok") else "failed", "assets": count,
+            "more": more, "first_asset_read": read}
 
 
 def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
@@ -460,6 +505,13 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             client_secret_secret=source.client_secret_secret, include=source.include,
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
             api_version=source.api_version, mask=mask)
+    if source.kind == "mongodb":  # gap T56
+        from ..connectors.mongodb import MongoConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return MongoConnector(source.url_secret, databases=source.databases,
+                              include=source.include, exclude=source.exclude, mode=source.mode,
+                              sample_rows=source.sample_rows, mask=mask)
     if source.kind == "gdrive":  # gap T55
         from ..connectors.gdrive import GoogleDriveConnector
 
@@ -545,6 +597,7 @@ def run_job(
     config: RunnerConfig,
     connector: Any = None,
     only: set[str] | None = None,
+    started_by: str | None = None,
 ) -> RunOutcome:
     """One run of a job. With `only` (source-relative paths from a change
     watch), a changes run: just those files are read. It lists nothing else,
@@ -586,7 +639,7 @@ def run_job(
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
         stale_after_ms=int(config.stale_after_seconds * 1000),
-        kind=None if only is None else "changes",
+        kind=None if only is None else "changes", started_by=started_by,
     )
     if lease is None:
         log.info("run skipped: source locked", extra={"run_id": run_id})
@@ -618,9 +671,27 @@ def run_job(
             return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
                            {"error": exc.code})
 
-        for ref in refs:
+        # web W41: progress as the run goes, and a Pause or Stop read between files
+        found = 0
+        store.run_progress(lease, len(refs), 0, 0)
+        checked = 0.0
+        for done, ref in enumerate(refs):
             if heartbeat.lost.is_set():
                 raise LeaseLost()
+            if time.monotonic() - checked >= CONTROL_CHECK_SECONDS:
+                checked = time.monotonic()
+                ending = _ending(store, run_id, config)
+                if ending is not None:
+                    # The files read so far keep their results; those not reached keep their
+                    # earlier state (as for a failed run), so nothing is taken to be gone.
+                    status, reason = ending
+                    early: dict[str, Any] = {"assets": dict(counts), "failures": dict(failures),
+                                             "reason": reason}
+                    store.finish_run(lease, status, early)
+                    if reason == "uploads_first":  # asked for again: it goes on after them
+                        store.request_after_uploads(job.name, started_by)
+                    log.info("run ended early", extra={"run_id": run_id, "status": status})
+                    return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, early)
             locator = mask_locator(ref.locator, keyring.fingerprint)
             try:
                 outcome = _scan_asset(
@@ -639,6 +710,8 @@ def run_job(
                 return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
                                summary)
             counts[outcome["result"]] += 1
+            found += outcome.get("found", 0)
+            store.run_progress(lease, len(refs), done + 1, found)
             if outcome.get("failure"):
                 failures[outcome["failure"]] += 1
             for item in outcome.get("new", []):
@@ -704,6 +777,20 @@ def run_job(
             connector.close()
 
 
+CONTROL_CHECK_SECONDS = 1.0  # how often a run reads a Pause or Stop (web W41)
+
+
+def _ending(store: Store, run_id: str, config: RunnerConfig) -> tuple[str, str] | None:
+    """(status, reason) to end the run with now, or None: a reviewer's Stop or Pause on it,
+    else, for a run that gives way, a queued upload scan or redaction."""
+    asked = store.run_control(run_id)
+    if asked is not None:
+        return ("stopped" if asked[0] == "stop" else "paused"), "requested"
+    if config.yield_to_uploads and store.upload_work_waiting():
+        return "paused", "uploads_first"
+    return None
+
+
 def _transform_after_run(job: Job, pipeline: Pipeline, settings: Settings) -> dict[str, Any]:
     """gap T27b: the transformed copy, after a completed run, still under the run's lease.
     Its outcome is part of the run's summary; a failed copy does not change what the scan
@@ -726,7 +813,7 @@ def _finish(store: Store, source_id: str, job: Job, sinks: list[Any], claim_ttl_
     delivery = drain(store, source_id, job.name, sinks, claim_ttl_ms) if sinks else {}
     pending = store.pending_event_count(source_id) if sinks else 0
     summary = {**summary, "alerts": {**delivery, "pending": pending}}
-    if status in ("partial", "failed", "changes_partial") or not summary.get(
+    if status in ("partial", "failed", "changes_partial", "paused", "stopped") or not summary.get(
             "transform", {}).get("ok", True):
         code = EXIT_PARTIAL
     elif pending:
@@ -924,6 +1011,7 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
             seen.add(key)
             new.append(item)
     return {"result": "scanned", "asset_id": result["asset_id"], "new": new, "drift": drift,
+            "found": len(stored),
             "first_seen": previous is None and "column_names" in metadata,
             "retention": metadata.get("retention", [])}
 

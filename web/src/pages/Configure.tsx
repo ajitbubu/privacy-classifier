@@ -12,9 +12,13 @@
  * web W32 (K19): detection and redaction are separate, so this page starts
  * detection; the redaction style is chosen later, in the scan's redaction job.
  * A policy's style becomes the scan's, the job's starting point.
+ * web W8 (PRD C5): the chosen pack describes itself; each category is a group that opens and
+ * closes (closed at first, as drawn), with its count; Custom is always there, and invites the
+ * first custom type; the types can be searched and filtered (a search opens what it finds);
+ * the summary bar stays in view while the list scrolls.
  */
-import { ArrowLeft, Info, Play, Plus, RotateCcw, Save, Trash2, Undo2 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ChevronDown, Info, Play, Plus, RotateCcw, Save, Search, Trash2, Undo2 } from "lucide-react";
+import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
@@ -26,10 +30,15 @@ import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, Select, Switch } from "../ds";
 import { usePoll } from "../hooks/usePoll";
+import { useUploadsIfAny } from "../upload-queue/UploadQueue";
 import { CATEGORY_SHORT, clearSetup, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
          scanConfig, setupFromPolicy, type Setup } from "../setup";
 
 /** The checks a custom data type's matches can be put through. */
+// web W8: the Custom group's line before the first custom type exists (the catalog lists the
+// category, with this line, once there is one)
+const CUSTOM_DESCRIPTION = "Patterns and word lists you define.";
+
 const CHECKS = {
   none: "No check", luhn: "Luhn check (payment cards)", verhoeff: "Verhoeff check (Aadhaar)",
   mod36: "Mod-36 check (GSTIN)",
@@ -56,6 +65,9 @@ export function Configure() {
   const [starting, setStarting] = useState(false);
   const [startProblem, setStartProblem] = useState<string | null>(null);
   const announce = useAnnounce();
+  // web W7: files of this scan still uploading (the person continued while they finish)
+  const uploads = useUploadsIfAny();
+  const uploading = uploads?.scanId === id ? uploads.inFlight : 0;
 
   useEffect(() => {
     if (catalog.data && !setup) setSetup(loadSetup(id, catalog.data));
@@ -84,6 +96,7 @@ export function Configure() {
       // A policy's own styles per type go with the configuration (PRD X2): how each type is
       // written when redacted, never a decision to redact it (review of PR #9).
       await api.startScan(id, scanConfig(catalogData, chosen));
+      if (uploads?.scanId === id) uploads.finish();  // web W7: this upload is now a scan
       clearSetup(id);
       announce("Detection started");
       navigate(`/scans/${id}`);
@@ -129,17 +142,19 @@ export function Configure() {
                         }}
                         undo={undo} onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
                         onBack={() => navigate("/scans/new")}
-                        starting={starting} startProblem={startProblem}
+                        starting={starting} startProblem={startProblem} uploading={uploading}
                         onContinue={() => void start(catalog.data!, current)} />;
 }
 
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
-                                starting = false, startProblem = null,
+                                starting = false, startProblem = null, uploading = 0,
                                 policies = [], onSavePolicy, onDeletePolicy,
                                 customTypes = [], onAddCustomType, onDeleteCustomType, scanId }: {
   catalog: Catalog; setup: Setup; files: number; undo: Setup | null; scanId?: string;
   onChange: (next: Setup, undoTo?: Setup) => void; onBack: () => void; onContinue: () => void;
   starting?: boolean; startProblem?: string | null;
+  /** web W7: files still uploading; detection starts once they have. */
+  uploading?: number;
   policies?: Policy[];
   /** Both return a problem to show, or null when done. */
   onSavePolicy?: (name: string) => Promise<string | null>;
@@ -156,6 +171,10 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   const [check, setCheck] = useState<NewCustomType["validator"]>("none");
   const [removing, setRemoving] = useState<CustomType | null>(null);
   const [dialogProblem, setDialogProblem] = useState<string | null>(null);
+  // web W8: open groups, the search and the On / Off filter
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  const [query, setQuery] = useState("");
+  const [show, setShow] = useState<"all" | "on" | "off">("all");
   const closeDialogs = () => {
     setSaving(false); setDeleting(null); setAdding(false); setRemoving(null); setDialogProblem(null);
   };
@@ -172,6 +191,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
     if (failed) { setDialogProblem(failed); return; }
     closeDialogs();
     setCheck("none");
+    setOpen((current) => new Set(current).add("custom"));  // web W8: show where it went
     announce(`Custom data type ${name} added and switched on`);
   }
   async function deleteCustomType(custom: CustomType) {
@@ -201,10 +221,29 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   const { off, on } = modification(catalog, setup);
   const modified = off + on > 0;
   const packLabel = catalog.packs.find((p) => p.id === setup.pack)?.label ?? setup.pack;
-  const groups = catalog.categories.map((c) => ({
+  // web W8: Custom is always a group, even before the first custom type
+  const categories = catalog.categories.some((c) => c.id === "custom") ? catalog.categories
+    : [...catalog.categories, { id: "custom", name: "Custom", description: CUSTOM_DESCRIPTION }];
+  const groups = categories.map((c) => ({
     ...c, short: CATEGORY_SHORT[c.id] ?? c.name,
     types: catalog.data_types.filter((t) => t.category === c.id),
-  })).filter((g) => g.types.length > 0);
+  })).filter((g) => g.types.length > 0 || g.id === "custom");
+  // PRD C5: search by name, description or label; filter by on or off
+  const needle = query.trim().toLowerCase();
+  const filtering = needle !== "" || show !== "all";
+  const matches = (t: Catalog["data_types"][number]) =>
+    (!needle || `${t.name} ${t.description} ${t.label}`.toLowerCase().includes(needle))
+    && (show === "all" || (show === "on") === chosen.has(t.id));
+  const shown = groups.map((g) => ({ ...g, shown: g.types.filter(matches) }))
+    .filter((g) => !filtering || g.shown.length > 0);
+  const found = shown.reduce((n, g) => n + g.shown.length, 0);
+  const isOpen = (id: string) => filtering || open.has(id);
+  const flip = (id: string) => setOpen((current) => {
+    const next = new Set(current);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const pack = catalog.packs.find((p) => p.id === setup.pack);
 
   const set = (patch: Partial<Setup>) => onChange({ ...setup, ...patch });
   const toggle = (ids: string[], value: boolean) => {
@@ -228,7 +267,8 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   // PRD C4: summary line
   const summary = `${chosen.size} of ${catalog.data_types.length} data types on`;
   const startButton = (
-    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting} onClick={onContinue}>
+    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting || uploading > 0}
+            onClick={onContinue}>
       <Play aria-hidden="true" />{starting ? "Starting…" : "Start Detection"}
     </Button>
   );
@@ -266,6 +306,11 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
             </label>
           ))}
         </div>
+        {pack?.description && (
+          <p className="pack-desc"><Info aria-hidden="true" />
+            <span><strong>{pack.label}</strong> · {pack.description} Its data types are switched on
+              below; you can change any of them.</span></p>
+        )}
         <p className="muted notice"><Info aria-hidden="true" />{catalog.notice}</p>
         {policies.length > 0 && (
           <div className="policies">
@@ -294,7 +339,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
       </section>
 
       <RoleBanner need="admin" what="Saving or deleting a policy or a custom data type" />
-      <div role="status" aria-live="polite" className="card status-row">
+      <div role="status" aria-live="polite" className="card status-row status-row--sticky">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 16px" }}>
           <strong>{packLabel}{modified && " · Modified"}</strong>
           <span>{summary}</span>
@@ -328,37 +373,86 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
       </div>
 
       <section aria-labelledby="types-title" className="card section-pad">
-        <h2 id="types-title" className="section-title">Data Types</h2>
-        {groups.map((g) => {
+        <div className="types-head">
+          <h2 id="types-title" className="section-title">Data Types</h2>
+          {/* PRD C5: search and filter the data type list */}
+          <div className="types-tools">
+            <label className="search-box">
+              <Search aria-hidden="true" />
+              <Input type="search" placeholder="Search data types" aria-label="Search data types"
+                     value={query} autoComplete="off"
+                     onChange={(e: ChangeEvent<HTMLInputElement>) => setQuery(e.target.value)} />
+            </label>
+            <div role="radiogroup" aria-label="Show" className="seg">
+              {(["all", "on", "off"] as const).map((value) => (
+                <label key={value}>
+                  <input type="radio" name="types-show" className="sr-only" value={value}
+                         checked={show === value} onChange={() => setShow(value)} />
+                  <span>{value === "all" ? "All" : value === "on" ? "On" : "Off"}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+        {filtering && (
+          <p className="muted" role="status" style={{ margin: 0, fontSize: 13 }}>
+            {found === 0 ? "No data types match. Clear the search or show All."
+              : `${found} ${found === 1 ? "data type matches" : "data types match"}.`}
+          </p>
+        )}
+        {shown.map((g) => {
           const ids = g.types.map((t) => t.id);
           const count = ids.filter((t) => chosen.has(t)).length;
+          const expanded = isOpen(g.id) && g.types.length > 0;
           return (
             <section key={g.id} aria-labelledby={`grp-${g.id}`} className="cat">
               <div className="cat-head">
                 <span className={`cat-chip sw-${g.id}`} aria-hidden="true" />
-                <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ flex: "1 1 220px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
                   <h3 id={`grp-${g.id}`} className="cat-title">{g.name} <span className="muted">({g.short})</span></h3>
-                  <span className="muted" style={{ fontSize: 13 }}>{count} of {ids.length} on</span>
+                  {g.description && <span className="muted" style={{ fontSize: 13 }}>{g.description}</span>}
                 </div>
-                <label className="all-switch">
-                  <Switch checked={count === ids.length} onCheckedChange={(v: boolean) => toggle(ids, v)}
-                          aria-label={`Turn on all ${g.name} data types`} />
-                  All {g.short}
-                </label>
+                <span className={`count-badge${count ? " count-badge--on" : ""}`}>
+                  {ids.length ? `${count} of ${ids.length} on` : "None yet"}
+                </span>
+                {ids.length > 0 && (
+                  <label className="all-switch">
+                    <Switch checked={count === ids.length} onCheckedChange={(v: boolean) => toggle(ids, v)}
+                            aria-label={`Turn on all ${g.name} data types`} />
+                    All {g.short}
+                  </label>
+                )}
+                {ids.length > 0 && !filtering && (
+                  <Button variant="ghost" size="icon" className="h44 cat-toggle" aria-expanded={expanded}
+                          aria-controls={`types-${g.id}`}
+                          aria-label={`${expanded ? "Hide" : "Show"} ${g.name} data types`}
+                          onClick={() => flip(g.id)}>
+                    <ChevronDown aria-hidden="true" />
+                  </Button>
+                )}
               </div>
-              <div className="trows">
-                {g.types.map((t) => (
-                  <div key={t.id} className="trow">
-                    <Switch checked={chosen.has(t.id)} onCheckedChange={(v: boolean) => toggle([t.id], v)}
-                            aria-label={t.name} />
-                    <span className="trow-text">
-                      <span className="trow-name">{t.name}</span>
-                      <span className="muted">{t.description}</span>
-                      <span className="muted trow-ex">Example: <span className="ex">{t.masked_example}</span></span>
-                    </span>
-                  </div>
-                ))}
-              </div>
+              {expanded && (
+                <div id={`types-${g.id}`} className="trows">
+                  {g.shown.map((t) => (
+                    <div key={t.id} className="trow">
+                      <Switch checked={chosen.has(t.id)} onCheckedChange={(v: boolean) => toggle([t.id], v)}
+                              aria-label={t.name} />
+                      <span className="trow-text">
+                        <span className="trow-name">{t.name}</span>
+                        <span className="muted">{t.description}</span>
+                        <span className="muted trow-ex">Example: <span className="ex">{t.masked_example}</span></span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {g.id === "custom" && ids.length === 0 && (
+                <div className="cat-empty">
+                  <span className="muted">You haven't added any custom data types yet: a pattern your
+                    organisation treats as sensitive, such as an employee code.
+                    {onAddCustomType && " Add one under Custom Data Types below."}</span>
+                </div>
+              )}
             </section>
           );
         })}
@@ -482,6 +576,12 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           {chosen.size === 0 && <span className="inline-error" role="alert">Turn on at least one data type.</span>}
           {startProblem && <span role="alert" className="inline-error">{startProblem}</span>}
+          {uploading > 0 && (
+            <span className="muted" role="status">
+              {uploading === 1 ? "1 file is" : `${uploading.toLocaleString()} files are`} still uploading.
+              Detection can start once {uploading === 1 ? "it has" : "they have"}.
+            </span>
+          )}
           {startButton}
         </div>
       </div>

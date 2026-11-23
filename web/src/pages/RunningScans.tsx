@@ -1,28 +1,34 @@
 /**
- * Scans (RunningScans.dc.html, RunningScansEmpty.dc.html; canvas "AI Data Discovery",
- * 03 Scans): every scan, the pack it follows, how far it has got, and Pause / Resume /
- * Stop; then the scheduled sources and when they run. Counts come from finished files only,
- * so they never go down while a scan runs (ui design 3A).
+ * Running Scans (mockup 05 Running Scans; web W41; PRD V1-V5): every scan in one list, the
+ * upload scans and the runs of sources (folder sources and scheduled jobs), how far each has
+ * got, and Pause / Resume / Stop / Cancel. Counts come from finished files only, so they never
+ * go down while a scan runs (ui design 3A).
+ *
+ * A source run is paused or stopped between files: the files read keep their results, and
+ * those not reached keep their earlier state. Only a source the worker runs can be resumed
+ * from here (it is asked for again, and goes on from the files not read); a job run from the
+ * command line goes on at its next scheduled run.
  */
-import { Check, CircleAlert, CircleStop, Clock, Pause, Play, Plus, ScanSearch } from "lucide-react";
-import { useMemo, useState } from "react";
+import { CircleStop, Clock, Pause, Play, Plus, ScanSearch, X } from "lucide-react";
+import { useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Scan, ScanState } from "../api/types";
+import type { Scan, ScanState, SourceRun } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, SearchField, Select, StatCard, Table, TableBody, TableCell, TableHead,
+import { Badge, Button, SearchField, Select, Table, TableBody, TableCell, TableHead,
          TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDateTime, formatDuration } from "../format";
-import { activeMs, timeLeft } from "../status/time";
+import { aboutLeft, activeMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
 
 type Tab = "active" | "completed" | "stopped" | "failed";
+type DisplayState = keyof typeof SCAN_STATES;
 // PRD V1: tabs by state
 const TABS: { id: Tab; label: string; states: ScanState[] }[] = [
   { id: "active", label: "Active", states: ["draft", "queued", "running", "pausing", "stopping", "paused"] },
@@ -31,8 +37,8 @@ const TABS: { id: Tab; label: string; states: ScanState[] }[] = [
   { id: "failed", label: "Failed", states: ["failed"] },
 ];
 const EMPTY: Record<Tab, { title: string; description: string }> = {
-  active: { title: "No active scans", description: "Scans that are running, paused or waiting " +
-            "in the queue show up here. Finished scans are under Completed." },
+  active: { title: "No active scans",
+            description: "When you start a scan, you can follow its progress and pause or stop it here." },
   completed: { title: "No completed scans", description: "Scans that finished show up here." },
   stopped: { title: "No stopped scans", description: "Scans you stopped show up here." },
   failed: { title: "No failed scans", description: "Scans that couldn't finish show up here." },
@@ -50,11 +56,11 @@ export function scanLink(scan: Scan): string {
   return `/scans/${scan.id}`;
 }
 
-const MONTH_MS = 30 * 86_400_000;
 const SOURCE_KINDS: Record<string, string> = {
-  fs: "File share", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3", sftp: "SFTP",
-  sharepoint: "SharePoint",
+  fs: "Folder", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3", sftp: "SFTP",
+  sharepoint: "SharePoint", gdrive: "Google Drive", salesforce: "Salesforce", mongodb: "MongoDB",
 };
+const kindName = (kind: string) => SOURCE_KINDS[kind] ?? kind;
 
 /** web W22: when a scheduled source runs, in words. Only `serve` repeats a job. */
 export function scheduleText(schedule: { interval_minutes: number | null; hint: string | null;
@@ -68,61 +74,144 @@ export function scheduleText(schedule: { interval_minutes: number | null; hint: 
   return schedule.watch ? `${base}, and as files change` : base;
 }
 
-export function displayState(scan: Scan, workerOk: boolean, now: number):
-    keyof typeof SCAN_STATES {
+export function displayState(scan: Scan, workerOk: boolean, now: number): DisplayState {
   if (scan.state === "queued" && !workerOk && now - scan.created_ms > WORKER_GRACE_MS) {
     return "waiting_for_worker";
   }
   return scan.state;
 }
 
+/** web W41: a source run's state as the badges name it, and the tab it is under. */
+export function runState(run: SourceRun): { state: DisplayState; tab: Tab } {
+  switch (run.status) {
+    case "running":
+      return { state: run.control === "pause" ? "pausing" : run.control === "stop" ? "stopping" : "running",
+               tab: "active" };
+    case "paused": return { state: "paused", tab: "active" };
+    case "resumed": return { state: "queued", tab: "active" };  // waiting for the worker to go on
+    case "stopped": return { state: "stopped", tab: "stopped" };
+    case "completed": return { state: "completed", tab: "completed" };
+    case "partial": return { state: "completed_with_exceptions", tab: "completed" };
+    default: return { state: "failed", tab: "failed" };
+  }
+}
+
+/** Two letters for a person's avatar: "Priya Menon" -> "PM", "alex" -> "AL". */
+export function initials(name: string): string {
+  const words = name.split(/[\s._@-]+/).filter(Boolean);
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
+  return (words[0] ?? "?").slice(0, 2).toUpperCase();
+}
+
+/** web W41: "About 12 min" once a file is done, from the run's pace so far. */
+export function runTimeLeft(run: SourceRun, now: number): string {
+  const done = run.assets_done ?? 0;
+  const total = run.assets_total;
+  if (!total) return "Listing files…";
+  if (!done) return "Estimating…";
+  return aboutLeft(((now - run.started_ms) / done) * (total - done));
+}
+
+type Row = {
+  key: string; tab: Tab; name: string; link: string | null; sub: string; source: string;
+  state: DisplayState; note: string | null; pct: number | null; findings: number | null;
+  timeMain: string; timeSub: string; startedBy: string | null; startedMs: number;
+  scan?: Scan; run?: SourceRun;
+};
 
 export function RunningScans() {
   const announce = useAnnounce();
   const { data, error, refresh } = usePoll(api.listScans, 3000);
+  const [period, setPeriod] = useState("7");
+  const runs = usePoll(() => api.sourceRuns(period === "all" ? 3650 : Number(period)), 3000, [period]);
   const health = useHealth();
   // PRD S8
   const canRun = useCan()("reviewer");
   const [tab, setTab] = useState<Tab>("active");
   const [startedBy, setStartedBy] = useState<string | undefined>();
-  const [period, setPeriod] = useState("7");
   const [search, setSearch] = useState("");
-  const [pack, setPack] = useState<string | undefined>();
+  const [stateFilter, setStateFilter] = useState<string | undefined>();
+  const [sourceFilter, setSourceFilter] = useState<string | undefined>();
   const catalog = usePoll(api.catalog, null);
-  const sources = usePoll(api.sources, 30_000);
   const packLabel = (id: string | undefined) =>
     id === "EVERYTHING" ? "Everything" : catalog.data?.packs.find((p) => p.id === id)?.label;
   const [stopping, setStopping] = useState<Scan | null>(null);
+  const [stoppingRun, setStoppingRun] = useState<SourceRun | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const now = Date.now();
-  const scans = data?.scans ?? [];
   const workerOk = health.data?.worker === "ok";
-  const people = [...new Set(scans.map((s) => s.created_by))].sort();
   // PRD V5: filters (user and date)
-  const inPeriod = (s: Scan) => period === "all" ||
-    now - s.created_ms <= Number(period) * 86_400_000;
+  const inPeriod = (ms: number) => period === "all" || now - ms <= Number(period) * 86_400_000;
   // A draft whose files were deleted (Cancel on Upload) is gone for the user.
-  const visible = scans.filter((s) => !(s.state === "draft" && s.files_state !== "present"));
+  const scans = (data?.scans ?? []).filter((s) => !(s.state === "draft" && s.files_state !== "present"));
+
+  const all: Row[] = [
+    ...scans.map((scan): Row => {
+      const finished = scan.progress?.files_finished ?? 0;
+      const done = ["completed", "stopped", "failed"].includes(scan.state);
+      // PRD P3: active time, without pauses (web W5)
+      const took = scan.started_ms ? formatDuration(activeMs(scan, now)) : null;
+      const pack = scan.config?.pack ? packLabel(scan.config.pack) ?? scan.config.pack : null;
+      return {
+        key: `scan:${scan.id}`, tab: TABS.find((t) => t.states.includes(scan.state))?.id ?? "active",
+        name: scan.name, link: scanLink(scan),
+        sub: [`Upload`, `${scan.files_total.toLocaleString()} ${scan.files_total === 1 ? "file" : "files"}`, pack]
+          .filter(Boolean).join(" · "),
+        source: "upload", state: displayState(scan, workerOk, now),
+        note: scan.state === "failed" && scan.error_code ? errorCopy(scan.error_code).title : null,
+        pct: scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0,
+        findings: scan.state === "queued" || scan.state === "draft" ? null : scan.progress?.findings ?? 0,
+        timeMain: done && scan.finished_ms ? formatDateTime(scan.finished_ms)
+          : scan.state === "queued" ? (took ? timeLeft(scan, finished, now) : "Waiting in the queue")
+          : scan.state === "paused" ? "Paused" : timeLeft(scan, finished, now),
+        timeSub: done ? (took ? `Took ${took.charAt(0).toLowerCase() + took.slice(1)}` : "")
+          : took ? `${took} elapsed` : "Not started",
+        startedBy: scan.created_by, startedMs: scan.created_ms, scan,
+      };
+    }),
+    ...(runs.data?.runs ?? []).map((run): Row => {
+      const { state, tab: under } = runState(run);
+      const total = run.assets_total;
+      const ended = run.finished_ms ?? now;
+      const elapsed = formatDuration(ended - run.started_ms);
+      return {
+        key: `run:${run.id}`, tab: under, name: run.source, link: null,
+        sub: [kindName(run.kind), total != null ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}` : null]
+          .filter(Boolean).join(" · "),
+        source: run.kind, state,
+        note: run.reason === "uploads_first" && run.status === "paused" ? "Gave way to an upload; goes on after it"
+          : under === "failed" && run.error_code ? errorCopy(run.error_code).title : null,
+        pct: total ? Math.round(((run.assets_done ?? 0) / total) * 100) : 0,
+        findings: run.findings_found,
+        timeMain: run.status === "running" ? runTimeLeft(run, now)
+          : run.status === "paused" ? "Paused" : run.status === "resumed" ? "Goes on next"
+          : run.finished_ms ? formatDateTime(run.finished_ms) : "—",
+        timeSub: run.status === "running" || run.status === "paused" ? `${elapsed} elapsed`
+          : run.status === "resumed" ? "From the files not yet read"
+          : `Took ${elapsed.charAt(0).toLowerCase() + elapsed.slice(1)}`,
+        startedBy: run.started_by, startedMs: run.started_ms, run,
+      };
+    }),
+  ];
+
+  const people = [...new Set(all.map((r) => r.startedBy).filter((p): p is string => Boolean(p)))].sort();
   const term = search.trim().toLowerCase();
-  const filtered = visible.filter((s) => inPeriod(s) && (!startedBy || s.created_by === startedBy)
-    && (!pack || s.config?.pack === pack) && (!term || s.name.toLowerCase().includes(term)));
-  // Canvas 03 Scans: totals over every scan, whatever the filters.
-  const totals = {
-    running: visible.filter((s) => ["running", "pausing", "stopping"].includes(s.state)).length,
-    waiting: visible.filter((s) => ["paused", "queued"].includes(s.state)).length,
-    finished: visible.filter((s) => s.state === "completed" && s.finished_ms && now - s.finished_ms <= MONTH_MS).length,
-    failed: visible.filter((s) => s.state === "failed").length,
-  };
-  const packsUsed = [...new Set(visible.map((s) => s.config?.pack).filter((p): p is string => Boolean(p)))];
+  const filtered = all.filter((r) => inPeriod(r.startedMs)
+    && (!startedBy || r.startedBy === startedBy) && (!sourceFilter || r.source === sourceFilter)
+    && (!term || r.name.toLowerCase().includes(term)));
   const counts = Object.fromEntries(TABS.map((t) => [
-    t.id, filtered.filter((s) => t.states.includes(s.state)).length])) as Record<Tab, number>;
-  const narrowed = Boolean(term || pack || startedBy || period !== "7");
-  const clearFilters = () => { setStartedBy(undefined); setPeriod("7"); setSearch(""); setPack(undefined); };
-  const rows = useMemo(() => {
-    const states = TABS.find((t) => t.id === tab)!.states;
-    return filtered.filter((s) => states.includes(s.state));
-  }, [filtered, tab]);
+    t.id, filtered.filter((r) => r.tab === t.id).length])) as Record<Tab, number>;
+  const inTab = filtered.filter((r) => r.tab === tab);
+  const rows = inTab.filter((r) => !stateFilter || r.state === stateFilter)
+    .sort((a, b) => b.startedMs - a.startedMs);
+  const statesHere = [...new Set(inTab.map((r) => r.state))];
+  const sourcesSeen = [...new Set(all.map((r) => r.source))];
+  const narrowed = Boolean(term || stateFilter || sourceFilter || startedBy || period !== "7");
+  const clearFilters = () => {
+    setStartedBy(undefined); setPeriod("7"); setSearch(""); setStateFilter(undefined); setSourceFilter(undefined);
+  };
+  const chooseTab = (next: Tab) => { setTab(next); setStateFilter(undefined); };
 
   // PRD V3: controls on each row
   async function control(scan: Scan, action: "pause" | "resume" | "stop") {
@@ -142,15 +231,79 @@ export function RunningScans() {
     }
   }
 
+  // web W41: a source run's controls
+  async function controlRun(run: SourceRun, action: "pause" | "resume" | "stop") {
+    setActionError(null);
+    try {
+      const after = await api.controlSourceRun(run.id, action);
+      announce({ pause_requested: "Pausing after the file in hand", stop_requested: "Stopping after the file in hand",
+                 stopped: "Scan stopped", resumed: "Scan resumed" }[after.state] ?? "Done");
+      await runs.refresh();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setActionError(`${copy.title} ${copy.fix}`);
+    }
+  }
+
+  const controls = (row: Row) => {
+    const { scan, run } = row;
+    if (scan) {
+      const canStop = ["queued", "running", "pausing", "paused"].includes(scan.state);
+      const stopLabel = scan.state === "queued" ? "Cancel" : "Stop";
+      return (
+        <>
+          {scan.state === "running" && (
+            <Button variant="outline" aria-label={`Pause ${scan.name}`} disabled={!canRun}
+                    onClick={() => control(scan, "pause")}><Pause aria-hidden="true" />Pause</Button>
+          )}
+          {scan.state === "paused" && (
+            <Button variant="outline" aria-label={`Resume ${scan.name}`} disabled={!canRun}
+                    onClick={() => control(scan, "resume")}><Play aria-hidden="true" />Resume</Button>
+          )}
+          {canStop && (
+            <Button variant="outline" aria-label={`${stopLabel} ${scan.name}`} disabled={!canRun}
+                    onClick={() => setStopping(scan)}>
+              {stopLabel === "Cancel" ? <X aria-hidden="true" className="sc-stop" /> : <CircleStop aria-hidden="true" className="sc-stop" />}
+              {stopLabel}
+            </Button>
+          )}
+          {["completed", "stopped", "failed"].includes(scan.state) && (
+            <Button variant="outline" as={Link} to={scanLink(scan)} aria-label={`View Results: ${scan.name}`}>
+              View Results
+            </Button>
+          )}
+        </>
+      );
+    }
+    if (!run) return null;
+    const asked = run.status === "running" && run.control !== null;
+    return (
+      <>
+        {run.status === "running" && run.resumable && !asked && (
+          <Button variant="outline" aria-label={`Pause ${run.source}`} disabled={!canRun}
+                  onClick={() => controlRun(run, "pause")}><Pause aria-hidden="true" />Pause</Button>
+        )}
+        {run.status === "paused" && run.resumable && (
+          <Button variant="outline" aria-label={`Resume ${run.source}`} disabled={!canRun}
+                  onClick={() => controlRun(run, "resume")}><Play aria-hidden="true" />Resume</Button>
+        )}
+        {(run.status === "paused" || (run.status === "running" && !asked)) && (
+          <Button variant="outline" aria-label={`Stop ${run.source}`} disabled={!canRun}
+                  onClick={() => setStoppingRun(run)}><CircleStop aria-hidden="true" className="sc-stop" />Stop</Button>
+        )}
+      </>
+    );
+  };
+
+  const loading = !data || !runs.data;
   return (
     <>
       <header className="page-header">
         <div className="page-header-text">
-          <h1 className="page-title">Scans</h1>
-          <p className="page-lede">Every scan, the pack it follows, and how far it has got. Pause, resume or stop any of them.</p>
+          <h1 className="page-title">Running Scans</h1>
+          <p className="page-lede">See every scan, how far it has got, and pause, resume or stop it.</p>
         </div>
         <div className="header-actions">
-          <Button variant="outline" as={Link} to="/sources">Add a Source</Button>
           {canRun ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
@@ -161,32 +314,24 @@ export function RunningScans() {
 
       <RoleBanner need="reviewer" what="Starting, pausing or stopping a scan" />
 
-      <section aria-label="Scan totals" className="kpis" aria-busy={!data}>
-        <StatCard label="Running Now" tone="blue" icon={<ScanSearch aria-hidden="true" />} value={data ? totals.running : "—"}
-                  hint={<span className="kpi-hint">one at a time per worker</span>} />
-        <StatCard label="Paused or Queued" tone="amber" icon={<Clock aria-hidden="true" />} value={data ? totals.waiting : "—"}
-                  hint={<span className="kpi-hint">waiting to go on</span>} />
-        <StatCard label="Finished This Month" tone="green" icon={<Check aria-hidden="true" />} value={data ? totals.finished : "—"}
-                  hint={<span className="kpi-hint">last 30 days</span>} />
-        <StatCard label="Failed" tone="violet" icon={<CircleAlert aria-hidden="true" />} value={data ? totals.failed : "—"}
-                  hint={<span className={totals.failed ? "kpi-hint kpi-hint--bad" : "kpi-hint"}>{totals.failed ? "see the Failed tab" : "none"}</span>} />
-      </section>
-
       {error && !data && (
         <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>
       )}
+      {runs.error && !runs.data && (
+        <p role="alert" className="inline-error">{errorCopy(runs.error.code).title}</p>
+      )}
       {actionError && <p role="alert" className="inline-error">{actionError}</p>}
-      {data?.truncated && (
-        <p className="page-lede">Showing the newest 200 scans. Older scans aren't listed here.</p>
+      {(data?.truncated || runs.data?.truncated) && (
+        <p className="page-lede">Showing the newest 200 scans of each kind. Older ones aren't listed here.</p>
       )}
 
-      {/* Canvas 03 Scans: one panel, its tabs, filters and list together. */}
-      <section aria-labelledby="list-title" className="card sc-panel" aria-busy={!data}>
+      {/* Mockup 05: one panel, its tabs, filters and list together. */}
+      <section aria-labelledby="list-title" className="card sc-panel" aria-busy={loading}>
         <h2 id="list-title" className="sr-only">{TABS.find((t) => t.id === tab)!.label} scans</h2>
         <div className="sc-tabs">
           <TabsList variant="line" className="tabs44" aria-label="Scan lists">
             {TABS.map((t) => (
-              <TabsTrigger key={t.id} active={tab === t.id} onSelect={() => setTab(t.id)}>
+              <TabsTrigger key={t.id} active={tab === t.id} onSelect={() => chooseTab(t.id)}>
                 {t.label} <Badge variant={tab === t.id ? (t.id === "failed" ? "destructive" : "default") : "secondary"}>{counts[t.id]}</Badge>
               </TabsTrigger>
             ))}
@@ -195,30 +340,33 @@ export function RunningScans() {
         <div role="group" aria-label="Filters" className="sc-filters">
           <SearchField aria-label="Search scans" placeholder="Search scans" value={search} className="sc-search"
                        onChange={(e: { target: HTMLInputElement }) => setSearch(e.target.value)} />
-          <Select size="lg" aria-label="Pack" value={pack ?? "all"}
-                  onValueChange={(v: string) => setPack(v === "all" ? undefined : v)}
-                  options={[{ value: "all", label: "All packs" },
-                            ...packsUsed.map((p) => ({ value: p, label: packLabel(p) ?? p }))]} />
+          <Select size="lg" aria-label="State" value={stateFilter ?? "all"}
+                  onValueChange={(v: string) => setStateFilter(v === "all" ? undefined : v)}
+                  options={[{ value: "all", label: "All states" },
+                            ...statesHere.map((st) => ({ value: st, label: SCAN_STATES[st].label }))]} />
+          <Select size="lg" aria-label="Source" value={sourceFilter ?? "all"}
+                  onValueChange={(v: string) => setSourceFilter(v === "all" ? undefined : v)}
+                  options={[{ value: "all", label: "All sources" },
+                            ...sourcesSeen.map((k) => ({ value: k, label: k === "upload" ? "Uploads" : kindName(k) }))]} />
           <Select size="lg" aria-label="Started by" value={startedBy ?? "anyone"}
                   onValueChange={(v: string) => setStartedBy(v === "anyone" ? undefined : v)}
                   options={[{ value: "anyone", label: "Anyone" }, ...people.map((p) => ({ value: p, label: p }))]} />
           <Select size="lg" aria-label="Started" value={period} onValueChange={setPeriod} options={PERIODS} />
+          {narrowed && <Button variant="ghost" className="h44" onClick={clearFilters}>Clear Filters</Button>}
         </div>
-        {rows.length === 0 && data ? (
+        {rows.length === 0 && !loading ? (
           narrowed ? (
             <div className="sc-empty">
               <p className="fd-empty-title">No scans match these filters</p>
-              <p className="fd-empty-text">Change the search, pack, person or period, or clear them.</p>
+              <p className="fd-empty-text">Change the search, state, source, person or period, or clear them.</p>
               <Button variant="outline" onClick={clearFilters}>Clear Filters</Button>
             </div>
           ) : (
             <div className="sc-empty">
+              <span className="sc-empty-icon" aria-hidden="true"><ScanSearch /></span>
               <p className="fd-empty-title">{EMPTY[tab].title}</p>
               <p className="fd-empty-text">{EMPTY[tab].description}</p>
-              <div className="header-actions">
-                {tab === "active" && <Button variant="outline" onClick={() => setTab("completed")}>View Completed Scans</Button>}
-                {canRun && <Button variant="default" as={Link} to="/scans/new">Start a New Scan</Button>}
-              </div>
+              {canRun && <Button variant="default" as={Link} to="/scans/new">Start a New Scan</Button>}
             </div>
           )
         ) : (
@@ -227,146 +375,94 @@ export function RunningScans() {
               <TableHeader>
                 <TableRow>
                   <TableHead className="cell-first">Scan</TableHead>
-                  <TableHead>Pack</TableHead>
                   <TableHead>State</TableHead>
                   <TableHead>Progress</TableHead>
                   <TableHead className="num">Findings So Far</TableHead>
                   <TableHead>Time</TableHead>
+                  <TableHead>Started By</TableHead>
                   <TableHead className="cell-last"><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {!data && (
+                {loading && (
                   <TableRow><TableCell colSpan={7} className="cell-first"><span className="muted">Loading scans…</span></TableCell></TableRow>
                 )}
-                {rows.map((scan) => {
-                  const finished = scan.progress?.files_finished ?? 0;
-                  // PRD V2: row contents
-                  const pct = scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0;
-                  const canStop = ["queued", "running", "pausing", "paused"].includes(scan.state);
-                  const stopLabel = scan.state === "queued" ? "Cancel" : "Stop";
-                  const done = ["completed", "stopped", "failed"].includes(scan.state);
-                  // PRD P3: active time, without pauses (web W5)
-                  const took = scan.started_ms ? formatDuration(activeMs(scan, now)) : null;
-                  const problem = scan.state === "failed" && scan.error_code ? errorCopy(scan.error_code) : null;
-                  return (
-                    <TableRow key={scan.id}>
-                      <TableCell className="cell-first">
-                        <span className="cell-stack">
-                          <Link className="scan-name" to={scanLink(scan)}>{scan.name}</Link>
-                          <span className="cell-sub">Upload · {scan.files_total} {scan.files_total === 1 ? "file" : "files"}</span>
-                          <span className="cell-sub">Started by {scan.created_by}</span>
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        {scan.config?.pack ? <span className="reg">{packLabel(scan.config.pack) ?? scan.config.pack}</span>
-                          : scan.config?.data_types?.length ? <span className="cell-sub">Chosen data types</span>
-                          : <span className="cell-sub">—</span>}
-                      </TableCell>
-                      <TableCell>
-                        <span className="cell-stack sc-state">
-                          <ScanStateBadge state={displayState(scan, workerOk, now)} />
-                          {problem && <span className="sc-problem">{problem.title}</span>}
-                        </span>
-                      </TableCell>
-                      <TableCell>
-                        <div className="sc-progress">
-                          <div className={`bar bar--${scan.state}`} role="progressbar" aria-label={`${scan.name} progress`}
-                               aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-                            <div style={{ width: `${pct}%` }} />
-                          </div>
-                          <span className="num sc-pct">{pct}%</span>
+                {!loading && rows.map((row) => (
+                  <TableRow key={row.key}>
+                    <TableCell className="cell-first">
+                      <span className="cell-stack">
+                        {row.link ? <Link className="scan-name" to={row.link}>{row.name}</Link>
+                          : <span className="scan-name">{row.name}</span>}
+                        <span className="cell-sub">{row.sub}</span>
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <span className="cell-stack sc-state">
+                        <ScanStateBadge state={row.state} />
+                        {row.note && <span className="sc-problem">{row.note}</span>}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      <div className="sc-progress">
+                        <div className={`bar bar--${row.state}`} role="progressbar" aria-label={`${row.name} progress`}
+                             aria-valuenow={row.pct ?? 0} aria-valuemin={0} aria-valuemax={100}>
+                          <div style={{ width: `${row.pct ?? 0}%` }} />
                         </div>
-                      </TableCell>
-                      <TableCell className="num">{(scan.progress?.findings ?? 0).toLocaleString()}</TableCell>
-                      <TableCell className="sc-time">
-                        {done && scan.finished_ms ? (
-                          <span className="cell-stack">
-                            <span className="sc-time-main">{formatDateTime(scan.finished_ms)}</span>
-                            {took && <span className="cell-sub">Took {took.charAt(0).toLowerCase() + took.slice(1)}</span>}
-                          </span>
-                        ) : (
-                          <span className="cell-stack">
-                            <span className="sc-time-main">{timeLeft(scan, finished, now)}</span>
-                            <span className="cell-sub">{took ? `${took} elapsed` : "Not started"}</span>
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="cell-last">
-                        <div role="group" aria-label={`Controls for ${scan.name}`} className="sc-controls">
-                          {scan.state === "running" && (
-                            <Button variant="outline" aria-label={`Pause ${scan.name}`}
-                                    disabled={!canRun} onClick={() => control(scan, "pause")}>
-                              <Pause aria-hidden="true" />Pause
-                            </Button>
-                          )}
-                          {scan.state === "paused" && (
-                            <Button variant="outline" aria-label={`Resume ${scan.name}`}
-                                    disabled={!canRun} onClick={() => control(scan, "resume")}>
-                              <Play aria-hidden="true" />Resume
-                            </Button>
-                          )}
-                          {canStop && (
-                            <Button variant="outline" aria-label={`${stopLabel} ${scan.name}`}
-                                    disabled={!canRun} onClick={() => setStopping(scan)}>
-                              <CircleStop aria-hidden="true" className="sc-stop" />{stopLabel}
-                            </Button>
-                          )}
-                          {done && (
-                            <Button variant="outline" as={Link} to={scanLink(scan)} aria-label={`View Results: ${scan.name}`}>
-                              View Results
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
+                        <span className="num sc-pct">{row.pct ?? 0}%</span>
+                      </div>
+                    </TableCell>
+                    <TableCell className="num">{row.findings == null ? "—" : row.findings.toLocaleString()}</TableCell>
+                    <TableCell className="sc-time">
+                      <span className="cell-stack">
+                        <span className="sc-time-main">{row.timeMain}</span>
+                        {row.timeSub && <span className="cell-sub">{row.timeSub}</span>}
+                      </span>
+                    </TableCell>
+                    <TableCell>
+                      {row.startedBy ? (
+                        <span className="sc-person">
+                          <span className="sc-avatar" aria-hidden="true">{initials(row.startedBy)}</span>
+                          {row.startedBy}
+                        </span>
+                      ) : (
+                        <span className="sc-person muted"><Clock aria-hidden="true" className="sc-sched" />Schedule</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="cell-last">
+                      <div role="group" aria-label={`Controls for ${row.name}`} className="sc-controls">
+                        {controls(row)}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
               </TableBody>
             </Table>
           </div>
         )}
-        {data && rows.length > 0 && (
+        {!loading && rows.length > 0 && (
           <p className="table-note">
             Showing {rows.length} {rows.length === 1 ? "scan" : "scans"}.
-            {tab === "active" ? " Each worker runs one scan at a time; others wait in the queue." : ""}
+            {tab === "active" ? " Each worker runs one scan at a time; others wait in the queue, and uploads go first." : ""}
           </p>
         )}
       </section>
 
-      <section aria-labelledby="sched-title" className="card section-pad">
-        <div className="section-bar">
-          <div>
-            <h2 id="sched-title" className="section-title">Scheduled Scans</h2>
-            <p className="page-lede">Each connected source is scanned by its job. When it runs is set in the job file; <code>privacy-scan serve</code> runs it on its interval.</p>
-          </div>
-        </div>
-        {sources.error && !sources.data && <p role="alert" className="inline-error">{errorCopy(sources.error.code).title}</p>}
-        {sources.data && sources.data.sources.length === 0 && (
-          <p className="page-lede">No source is scheduled yet. A job file names a source and when to scan it (docs/runbooks).</p>
-        )}
-        <ul className="sched-list">
-          {sources.data?.sources.map((src) => (
-            <li key={src.id} className="sched-row">
-              <span className="cell-strong">{src.name} <span className="cell-sub">· {SOURCE_KINDS[src.kind] ?? src.kind}</span></span>
-              <span className="sched-when">
-                {scheduleText(src.schedule)} ·{" "}
-                {src.status === "never_run" ? "Not run yet"
-                  : src.status === "failing" ? <span className="kpi-hint--bad">Last run failed {formatDateTime(src.latest_run!.started_ms)}</span>
-                  : `Last run ${formatDateTime(src.latest_run!.started_ms)}`}
-                {src.next_run_ms ? ` · next ${formatDateTime(src.next_run_ms)}` : ""}
-              </span>
-              <span className="regs">
-                {src.packs.slice(0, 4).map((p) => <span key={p} className="reg">{p}</span>)}
-                {src.packs.length > 4 && <span className="cell-sub">+{src.packs.length - 4} more</span>}
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
       <StopDialog scan={stopping} onClose={() => setStopping(null)}
                   onConfirm={async (scan) => { setStopping(null); await control(scan, "stop"); }} />
+      <AccessibleDialog
+        open={stoppingRun !== null} onClose={() => setStoppingRun(null)}
+        title={`Stop this scan of ${stoppingRun?.source ?? "the source"}?`}
+        description={"The file in hand is finished first. Files read so far keep their results; the " +
+          "rest aren't read this time, and nothing that wasn't reached is taken to be gone."}
+        footer={
+          <>
+            <Button variant="outline" data-autofocus onClick={() => setStoppingRun(null)}>Keep Scanning</Button>
+            <Button variant="destructive" onClick={async () => {
+              const run = stoppingRun; setStoppingRun(null); if (run) await controlRun(run, "stop");
+            }}>Stop Scan</Button>
+          </>
+        }
+      />
     </>
   );
 }

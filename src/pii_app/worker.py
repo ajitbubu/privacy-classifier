@@ -17,8 +17,8 @@ One process, one scan at a time:
            results when the last one is in
     -> release(completed)
   then any queued redaction run (redaction_service.RedactionService)
-  then, only when neither had work: one requested or due folder source (gap T59,
-    jobs/folders.FolderScans), read in place by jobs.run_job; the heartbeat goes on
+  then, only when neither had work: one requested or due saved source (gap T59,
+    web W24: jobs/saved.SavedScans), read in place by jobs.run_job; the heartbeat goes on
   every few minutes: the retention sweep (retention.sweep)
 
 Lost lease: the run is marked superseded and the worker stops touching the scan.
@@ -36,7 +36,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from .audit.keys import KeyRing, load_keyring, load_pseudonym_key
+from .audit.keys import KeyRing, load_keyring, load_pseudonym_key, load_source_key
 from .audit.normalize import NORMALIZATION_VERSION
 from .detectors.dictionary import custom_detector
 from .detectors.merge import (
@@ -44,8 +44,8 @@ from .detectors.merge import (
 )
 from .extract.core import MAX_BYTES, extract_stream
 from .extract.isolation import run_isolated, set_memory_limit
-from .jobs.folders import FolderScans
 from .jobs.jobs import safe_code, scan_config_hash, tier_for
+from .jobs.saved import SavedScans
 from .pipeline import Pipeline
 from .policy.catalog import selected_entities
 from .policy.policy import POLICY_VERSION
@@ -126,7 +126,7 @@ class ScanWorker:
                  child_target: Callable[..., None] = _extract_child,
                  poll_seconds: float = POLL_SECONDS,
                  redactions: RedactionService | None = None,
-                 folder_scans: FolderScans | None = None):
+                 folder_scans: SavedScans | None = None):
         self.store, self.storage, self.pipeline = store, storage, pipeline
         self.redactions = redactions
         self.folder_scans = folder_scans  # gap T59
@@ -386,8 +386,9 @@ def main() -> int:
                             store, storage, pipeline, settings=settings,
                             pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file),
                             vault=build_vault(settings), keyring=keyring))  # gap T26c, T52a
-    worker.folder_scans = FolderScans(store, pipeline, keyring, settings,
-                                      heartbeat=worker.heartbeat)  # gap T59
+    worker.folder_scans = SavedScans(  # gap T59; web W24: saved sources of every kind
+        store, pipeline, keyring, settings, heartbeat=worker.heartbeat,
+        source_key=load_source_key(settings.source_key_file))
     stop = threading.Event()
     try:
         worker.serve(stop)

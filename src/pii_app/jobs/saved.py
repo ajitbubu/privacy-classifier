@@ -1,0 +1,733 @@
+"""Sources added in the web UI, with their credentials (web W24, decided 2026-11-22).
+
+A saved source is a row of store.folder_sources: its kind, its settings (the form's fields,
+never a secret) and its credentials, encrypted under PII_SOURCE_KEY_FILE. A test or a run
+decrypts them into memory, hands them to the connector as in-memory references
+(connectors/base.secrets_in_memory) and builds the same job a job file would.
+
+- One form per kind (FORMS): pydantic models, so the browser's form (form_schema) and the
+  server's checks come from one place. Databases are separate fields; the server builds
+  the URL, so no URL option or `sqlite:///` path can be slipped in.
+- Credentials are write-only: nothing here returns them. They are encrypted with AES-GCM,
+  bound to the source's name and kind, so a row's blob cannot be moved to another source.
+- A field marked bound says where the credentials go (host, port, user, endpoint, login URL,
+  tenant, client id, TLS, a pinned host key): changing one needs the credentials entered
+  again, so a stored password is never sent somewhere new (check_change).
+- Hosts named in a form must match PII_SOURCE_HOSTS when it is set (check_hosts).
+- Test Connection lists the source and reads one item (jobs.probe_source); counts and fixed
+  codes only. An SFTP server's host key is shown for the admin to confirm, never trusted
+  on first use.
+- Errors are fixed codes (SavedSourceError); values, hosts and paths are never logged.
+"""
+
+import copy
+import dataclasses
+import fnmatch
+import hashlib
+import ipaddress
+import json
+import logging
+import os
+import re
+import socket
+import ssl
+import threading
+from base64 import b64encode
+from collections.abc import Callable
+from types import UnionType
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
+from urllib.parse import quote, urlsplit
+
+import sqlalchemy as sa
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from ..audit.keys import KeyRing, SourceKey
+from ..connectors.base import secrets_in_memory
+from ..pipeline import Pipeline
+from ..settings import Settings
+from ..store.store import Store
+from .folders import FolderError, check_folder, folder_job
+from .jobs import Job, JobConfigError, RunnerConfig, build_connector, probe_source, run_job
+
+log = logging.getLogger(__name__)
+
+TEST_LIST_LIMIT = 1000  # Test Connection counts this many items at most
+_BLOB_VERSION = b"\x01"
+
+
+class SavedSourceError(Exception):
+    """A fixed code, never a value."""
+
+    def __init__(self, code: str):
+        self.code = code
+        super().__init__(code)
+
+
+# --- forms ---------------------------------------------------------------------------
+
+_HOSTNAME = re.compile(r"^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$")
+
+
+def _host(value: str) -> str:
+    """A host name or an IP address, lower case; never a URL, a port or a user."""
+    host = value.strip().lower().strip("[]")
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    if not _HOSTNAME.match(host) or ".." in host:
+        raise ValueError("not a host name")
+    return host
+
+
+def _https_url(value: str) -> str:
+    parts = urlsplit(value.strip())
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        raise ValueError("must be an https URL")
+    _host(parts.hostname)
+    return value.strip()
+
+
+def _meta(label: str, *, bound: bool = False, host: bool = False, hint: str = "",
+          multiline: bool = False) -> dict[str, Any]:
+    """A field's form metadata: its label and hint, whether it says where the credentials
+    go (bound), names a host, or takes several lines."""
+    return {"label": label, "hint": hint, "bound": bound, "host": host, "multiline": multiline}
+
+
+def _extra(info: Any) -> dict[str, Any]:
+    extra = info.json_schema_extra
+    return extra if isinstance(extra, dict) else {}
+
+
+Pattern = Annotated[str, Field(min_length=1, max_length=200)]
+Patterns = Annotated[list[Pattern], Field(max_length=100)]
+Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9_$#@][A-Za-z0-9_$#@.-]{0,127}$")]
+
+
+class _Form(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class _Rows(_Form):
+    mode: Literal["sampled", "full", "metadata_only"] = Field("sampled", json_schema_extra=_meta(
+        "What to read", hint="sampled: some rows; full: every row; metadata_only: names only"))
+    sample_rows: int = Field(1000, ge=1, le=100_000, json_schema_extra=_meta("Rows to sample"))
+
+
+class FsForm(_Form):
+    root: str = Field(min_length=1, max_length=4096, json_schema_extra=_meta("Folder"))
+    include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+
+class SqlForm(_Rows):
+    engine: Literal["postgresql", "mysql", "mariadb"] = Field(json_schema_extra=_meta("Database", bound=True))
+    host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
+    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
+    database: str = Field(pattern=r"^[^/?#@\s]{1,128}$", json_schema_extra=_meta("Database name"))
+    username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
+    tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta(
+        "TLS", bound=True, hint="verify: certificate checked against the system's authorities; "
+        "require: encrypted, certificate not checked; off: a network you control only"))
+    schemas: list[Name] | None = Field(None, max_length=50, json_schema_extra=_meta(
+        "Schemas", hint="On MySQL and MariaDB, databases; default: the database above"))
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _host = field_validator("host")(_host)
+
+
+class SqlSecrets(_Form):
+    password: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Password"))
+
+
+class MongoForm(_Rows):
+    scheme: Literal["mongodb", "mongodb+srv"] = Field("mongodb", json_schema_extra=_meta(
+        "Connection", bound=True, hint="mongodb+srv: a DNS seed list (Atlas)"))
+    host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
+    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
+    username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
+    auth_database: str = Field("admin", pattern=r'^[^/\\. "$*<>:|?]{1,63}$',
+                               json_schema_extra=_meta("Authentication database", bound=True))
+    replica_set: str | None = Field(None, pattern=r"^[A-Za-z0-9_.-]{1,64}$",
+                                    json_schema_extra=_meta("Replica set"))
+    tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta("TLS", bound=True))
+    databases: list[Annotated[str, Field(pattern=r'^[^/\\. "$*<>:|?]{1,63}$')]] | None = \
+        Field(None, max_length=50, json_schema_extra=_meta("Databases", hint="default: every one you may list"))
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _host = field_validator("host")(_host)
+
+
+class S3Form(_Form):
+    bucket: str = Field(pattern=r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", json_schema_extra=_meta("Bucket"))
+    prefix: str = Field("", max_length=1024, json_schema_extra=_meta("Prefix"))
+    region: str | None = Field(None, pattern=r"^[a-z0-9-]{1,40}$", json_schema_extra=_meta("Region", bound=True))
+    endpoint_url: str | None = Field(None, max_length=2048, json_schema_extra=_meta(
+        "Endpoint URL", bound=True, host=True, hint="Only for S3-compatible stores (MinIO, Ceph)"))
+    include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    @field_validator("endpoint_url")
+    @classmethod
+    def _endpoint(cls, value: str | None) -> str | None:
+        return None if value is None else _https_url(value)
+
+
+class S3Secrets(_Form):
+    access_key_id: str = Field(pattern=r"^[A-Za-z0-9]{16,128}$", json_schema_extra=_meta("Access key ID"))
+    secret_access_key: str = Field(min_length=16, max_length=256, json_schema_extra=_meta("Secret access key"))
+
+
+class SftpForm(_Form):
+    host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
+    port: int = Field(22, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
+    username: str = Field(min_length=1, max_length=64, json_schema_extra=_meta("User", bound=True))
+    root: str = Field(".", min_length=1, max_length=4096, json_schema_extra=_meta("Folder"))
+    host_key: str | None = Field(None, pattern=r"^(ssh-ed25519|ecdsa-sha2-nistp(256|384|521)|"
+                                 r"ssh-rsa|rsa-sha2-(256|512)) [A-Za-z0-9+/]+={0,2}$",
+                                 json_schema_extra=_meta("Host key", bound=True,
+                                         hint="Shown by Test Connection; confirm it with the "
+                                              "server's owner"))
+    include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _host = field_validator("host")(_host)
+
+
+class SftpSecrets(_Form):
+    password: str | None = Field(None, min_length=1, max_length=1024, json_schema_extra=_meta("Password"))
+    private_key: str | None = Field(None, min_length=1, max_length=16_384, json_schema_extra=_meta(
+        "Private key", multiline=True, hint="OpenSSH or PEM, without a passphrase"))
+
+
+class SharePointForm(_Form):
+    tenant_id: str = Field(pattern=r"^[A-Za-z0-9.-]{1,100}$", json_schema_extra=_meta("Tenant ID", bound=True))
+    client_id: str = Field(pattern=r"^[A-Za-z0-9-]{1,100}$", json_schema_extra=_meta("Client ID", bound=True))
+    site_hostname: str = Field(json_schema_extra=_meta("Site host", hint="contoso.sharepoint.com"))
+    site_path: str = Field("", max_length=400, json_schema_extra=_meta("Site path", hint="sites/HR"))
+    drive: str = Field("Documents", min_length=1, max_length=200, json_schema_extra=_meta("Library"))
+    folder: str = Field("", max_length=1024, json_schema_extra=_meta("Folder"))
+    include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _site = field_validator("site_hostname")(_host)
+
+
+class ClientSecret(_Form):
+    client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Client secret"))
+
+
+class SalesforceForm(_Rows):
+    login_url: str = Field(max_length=2048, json_schema_extra=_meta(
+        "My Domain URL", bound=True, host=True, hint="https://<my-domain>.my.salesforce.com"))
+    client_id: str = Field(min_length=1, max_length=255, json_schema_extra=_meta("Consumer key", bound=True))
+    include: Patterns | None = Field(None, json_schema_extra=_meta(
+        "Objects", hint="default: the common personal-data objects and custom objects"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _login = field_validator("login_url")(_https_url)
+
+
+class GoogleDriveForm(_Form):
+    folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
+    drive_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,200}$",
+                                 json_schema_extra=_meta("Shared drive ID"))
+    subject: str | None = Field(None, pattern=r"^[^@\s]{1,64}@[^@\s]{1,253}$", json_schema_extra=_meta(
+        "Act as user", hint="Only with domain-wide delegation"))
+    include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+
+class GoogleDriveSecrets(_Form):
+    service_account_json: str = Field(min_length=2, max_length=16_384, json_schema_extra=_meta(
+        "Service account key", multiline=True, hint="The JSON key file's content"))
+
+
+class Db2iForm(_Rows):
+    host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
+    user: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
+    libraries: list[Annotated[str, Field(pattern=r"^[A-Z0-9_#$@]{1,128}$")]] = Field(
+        min_length=1, max_length=50, json_schema_extra=_meta("Libraries"))
+    tls: bool = Field(True, json_schema_extra=_meta("TLS", bound=True))
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _host = field_validator("host")(_host)
+
+
+class PasswordOnly(_Form):
+    password: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Password"))
+
+
+class _None(_Form):
+    pass
+
+
+READING = {"include", "exclude", "mode", "sample_rows"}
+FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
+    # kind: (settings, credentials or None, the name shown)
+    "fs": (FsForm, None, "Folder on this server"),
+    "sql": (SqlForm, SqlSecrets, "PostgreSQL, MySQL or MariaDB"),
+    "mongodb": (MongoForm, PasswordOnly, "MongoDB"),
+    "s3": (S3Form, S3Secrets, "Amazon S3 and compatible stores"),
+    "sftp": (SftpForm, SftpSecrets, "SFTP"),
+    "sharepoint": (SharePointForm, ClientSecret, "SharePoint Online"),
+    "salesforce": (SalesforceForm, ClientSecret, "Salesforce"),
+    "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
+    "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
+}
+# S3 may run with the server's own credentials (its role, the default chain): none given.
+OPTIONAL_CREDENTIALS = {"s3"}
+
+
+def _field_view(name: str, info: Any, secret: bool) -> dict[str, Any]:
+    base = info.annotation
+    if get_origin(base) in (Union, UnionType):  # X | None: the form's field is X
+        base = next(a for a in get_args(base) if a is not type(None))
+    kind, options = "text", None
+    if get_origin(base) is Literal:
+        kind, options = "select", list(get_args(base))
+    elif base is bool:
+        kind = "bool"
+    elif base is int:
+        kind = "number"
+    elif get_origin(base) is list:
+        kind = "list"
+    extra = _extra(info)
+    default = None if info.is_required() else info.get_default(call_default_factory=True)
+    return {"name": name, "label": extra.get("label", name), "type": "secret" if secret else kind,
+            "options": options, "required": info.is_required(),
+            "default": None if secret else default, "hint": extra.get("hint", ""),
+            "bound": bool(extra.get("bound")), "host": bool(extra.get("host")),
+            "multiline": bool(extra.get("multiline"))}
+
+
+def form_schema() -> dict[str, Any]:
+    """Every kind's form for the browser: field names, labels, types, defaults; which are
+    secret (credentials), which say where they go (bound) and which name a host."""
+    kinds = []
+    for kind, (form, secrets, label) in FORMS.items():
+        kinds.append({
+            "kind": kind, "label": label,
+            # where to connect first; what to read (shared by many kinds) last
+            "fields": [_field_view(n, i, False) for n, i in sorted(
+                form.model_fields.items(), key=lambda item: item[0] in READING)],
+            "credentials": [_field_view(n, i, True)
+                            for n, i in (secrets.model_fields.items() if secrets else [])],
+            "credentials_optional": kind in OPTIONAL_CREDENTIALS,
+        })
+    return {"kinds": kinds}
+
+
+def parse(kind: str, settings: dict[str, Any],
+          credentials: dict[str, Any] | None) -> tuple[dict[str, Any], dict[str, str] | None]:
+    """The form's settings and credentials checked: (settings, credentials or None).
+    SavedSourceError: source_kind_unknown, source_settings_invalid,
+    source_credentials_invalid."""
+    if kind not in FORMS:
+        raise SavedSourceError("source_kind_unknown")
+    form, secrets, _ = FORMS[kind]
+    try:
+        checked = form.model_validate(settings).model_dump(mode="json")
+    except ValidationError:
+        raise SavedSourceError("source_settings_invalid") from None  # never the values
+    if credentials is None:
+        return checked, None
+    if secrets is None:
+        raise SavedSourceError("source_credentials_invalid")
+    try:
+        values = {k: v for k, v in secrets.model_validate(credentials).model_dump().items()
+                  if v is not None}
+    except ValidationError:
+        raise SavedSourceError("source_credentials_invalid") from None
+    if kind == "sftp" and not values:
+        raise SavedSourceError("source_credentials_invalid")  # a password or a key
+    return checked, values
+
+
+def bound_fields(kind: str) -> set[str]:
+    form = FORMS[kind][0]
+    return {name for name, info in form.model_fields.items()
+            if _extra(info).get("bound")}
+
+
+def check_change(kind: str, before: dict[str, Any], after: dict[str, Any],
+                 new_credentials: bool) -> None:
+    """A change to where the credentials go needs them entered again
+    (source_credentials_required): a stored password is never sent somewhere new."""
+    if new_credentials:
+        return
+    if any(before.get(name) != after.get(name) for name in bound_fields(kind)):
+        raise SavedSourceError("source_credentials_required")
+
+
+def hosts_of(kind: str, settings: dict[str, Any]) -> list[str]:
+    hosts = []
+    for name, info in FORMS[kind][0].model_fields.items():
+        if not _extra(info).get("host") or not settings.get(name):
+            continue
+        value = str(settings[name])
+        hosts.append(_host(urlsplit(value).hostname or "") if "://" in value else value)
+    return hosts
+
+
+def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    try:
+        return ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return None
+
+
+def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    address = ipaddress.ip_address(text.split("%", 1)[0])  # an IPv6 zone is not the address
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def host_allowed(host: str, allowed: tuple[str, ...]) -> bool:
+    """/cso of W24: an IP literal must be inside an IP range of the list; a name must match
+    a name pattern, or resolve only to addresses inside its IP ranges. A name pattern never
+    matches an IP literal, and an IP range is never compared as text, so a name such as
+    10.0.4.x.example cannot pass for an address in 10.0.4.0/24. (A name may still resolve
+    differently when the connector looks it up again a moment later: DNS rebinding is not
+    covered; see W24.)"""
+    networks = [n for n in map(_network, allowed) if n is not None]
+    patterns = [e for e in allowed if _network(e) is None]
+    try:
+        literal = _address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        return any(literal in network for network in networks)
+    if any(fnmatch.fnmatchcase(host, pattern) for pattern in patterns):
+        return True
+    if not networks:
+        return False
+    try:
+        found = {_address(str(info[4][0])) for info in socket.getaddrinfo(host, None)}
+    except (OSError, UnicodeError, ValueError):
+        return False  # not resolved: it cannot be shown to be inside a range
+    return bool(found) and all(any(a in network for network in networks) for a in found)
+
+
+def check_hosts(kind: str, settings: dict[str, Any], allowed: tuple[str, ...]) -> None:
+    """PII_SOURCE_HOSTS, when set: every host the form names must be allowed by it
+    (host_allowed), else source_host_not_allowed."""
+    if not allowed:
+        return
+    for host in hosts_of(kind, settings):
+        if not host_allowed(host, allowed):
+            raise SavedSourceError("source_host_not_allowed")
+
+
+# --- credentials -----------------------------------------------------------------------
+
+def _aad(name: str, kind: str) -> bytes:
+    return f"pii-saved-source:v1:{name}:{kind}".encode()
+
+
+def seal(key: SourceKey | None, name: str, kind: str, credentials: dict[str, str]) -> bytes:
+    """Credentials encrypted for one source (AES-GCM, bound to its name and kind)."""
+    if key is None:
+        raise SavedSourceError("source_key_not_configured")
+    nonce = os.urandom(12)
+    data = json.dumps(credentials, separators=(",", ":")).encode()
+    return _BLOB_VERSION + nonce + AESGCM(bytes(key)).encrypt(nonce, data, _aad(name, kind))
+
+
+def unseal(key: SourceKey | None, name: str, kind: str, blob: bytes) -> dict[str, str]:
+    if key is None:
+        raise SavedSourceError("source_key_not_configured")
+    if not blob.startswith(_BLOB_VERSION) or len(blob) < 29:
+        raise SavedSourceError("source_credentials_unreadable")
+    try:
+        data = AESGCM(bytes(key)).decrypt(blob[1:13], blob[13:], _aad(name, kind))
+    except InvalidTag:  # another key, or another source's credentials
+        raise SavedSourceError("source_credentials_unreadable") from None
+    values: dict[str, str] = json.loads(data)
+    return values
+
+
+# --- jobs ------------------------------------------------------------------------------
+
+def _system_ca() -> str:
+    paths = ssl.get_default_verify_paths()
+    for candidate in (paths.cafile, paths.openssl_cafile):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    raise SavedSourceError("source_tls_ca_missing")
+
+
+def sql_url(form: dict[str, Any], password: str) -> str:
+    """The SQLAlchemy URL for a SqlForm, built here (never typed): quoted by SQLAlchemy,
+    with TLS options from the form only."""
+    engine, tls = form["engine"], form["tls"]
+    query: dict[str, str] = {}
+    if engine == "postgresql":
+        query["sslmode"] = {"verify": "verify-full", "require": "require", "off": "disable"}[tls]
+        if tls == "verify":
+            query["sslrootcert"] = "system"
+        query["connect_timeout"] = "10"  # libpq has none by default: a test would hang
+        driver = "postgresql+psycopg"
+    else:  # PyMySQL: any ssl option makes TLS required, never silently dropped
+        if tls == "verify":
+            query.update(ssl_ca=_system_ca(), ssl_check_hostname="true")
+        elif tls == "require":
+            query["ssl_check_hostname"] = "false"
+        else:
+            query["ssl_disabled"] = "true"
+        driver = f"{engine}+pymysql"
+    url = sa.engine.URL.create(driver, username=form["username"], password=password,
+                               host=form["host"], port=form["port"],
+                               database=form["database"], query=query)
+    return url.render_as_string(hide_password=False)
+
+
+def mongo_url(form: dict[str, Any], password: str) -> str:
+    host = form["host"] if ":" not in form["host"] else f"[{form['host']}]"
+    if form["port"] and form["scheme"] == "mongodb":
+        host = f"{host}:{form['port']}"
+    query = [f"authSource={quote(form['auth_database'], safe='')}"]
+    if form["replica_set"]:
+        query.append(f"replicaSet={quote(form['replica_set'], safe='')}")
+    query.append({"verify": "tls=true", "require": "tls=true&tlsInsecure=true",
+                  "off": "tls=false"}[form["tls"]])
+    return (f"{form['scheme']}://{quote(form['username'], safe='')}:{quote(password, safe='')}"
+            f"@{host}/?{'&'.join(query)}")
+
+
+def _source(kind: str, form: dict[str, Any],
+            credentials: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
+    """The job's source with secret fields to fill from memory: (source, {field: value})."""
+    common = {k: form[k] for k in ("include", "exclude", "mode", "sample_rows") if k in form}
+    if kind == "fs":
+        return {"kind": "fs", "root": form["root"], **common}, {}
+    if kind == "sql":
+        return ({"kind": "sql", "schemas": form["schemas"], **common},
+                {"url_secret": sql_url(form, credentials["password"])})
+    if kind == "mongodb":
+        return ({"kind": "mongodb", "databases": form["databases"], **common},
+                {"url_secret": mongo_url(form, credentials["password"])})
+    if kind == "s3":
+        source = {"kind": "s3", "bucket": form["bucket"], "prefix": form["prefix"],
+                  "region": form["region"], "endpoint_url": form["endpoint_url"], **common}
+        return source, ({"credentials_secret": json.dumps(credentials)} if credentials else {})
+    if kind == "sftp":
+        if not form["host_key"]:
+            raise SavedSourceError("sftp_host_key_unconfirmed")
+        name = form["host"] if form["port"] == 22 else f"[{form['host']}]:{form['port']}"
+        secrets = {"known_hosts_secret": f"{name} {form['host_key']}"}
+        if "password" in credentials:
+            secrets["password_secret"] = credentials["password"]
+        if "private_key" in credentials:
+            secrets["key_secret"] = credentials["private_key"]
+        return ({"kind": "sftp", "host": form["host"], "port": form["port"],
+                 "username": form["username"], "root": form["root"], **common}, secrets)
+    if kind == "sharepoint":
+        return ({"kind": "sharepoint", **{k: form[k] for k in (
+            "tenant_id", "client_id", "site_hostname", "site_path", "drive", "folder")},
+            **common}, {"client_secret_secret": credentials["client_secret"]})
+    if kind == "salesforce":
+        source = {"kind": "salesforce", "login_url": form["login_url"],
+                  "client_id": form["client_id"], **common}
+        if form["include"] is None:
+            source.pop("include")
+        return source, {"client_secret_secret": credentials["client_secret"]}
+    if kind == "gdrive":
+        return ({"kind": "gdrive", "folder_id": form["folder_id"], "drive_id": form["drive_id"],
+                 "subject": form["subject"], **common},
+                {"credentials_secret": credentials["service_account_json"]})
+    if kind == "db2i":
+        return ({"kind": "db2i", "host": form["host"], "user": form["user"],
+                 "libraries": form["libraries"], "tls": form["tls"], **common},
+                {"password_secret": credentials["password"]})
+    raise SavedSourceError("source_kind_unknown")
+
+
+class _Prepared:
+    """A saved source's job, with its credentials held in memory while the block runs."""
+
+    def __init__(self, name: str, kind: str, form: dict[str, Any], credentials: dict[str, str],
+                 interval_minutes: int | None):
+        self.name, self.kind, self.form = name, kind, form
+        self.credentials, self.interval_minutes = credentials, interval_minutes
+
+    def __enter__(self) -> Job:
+        source, secret_values = _source(self.kind, self.form, self.credentials)
+        self._held = secrets_in_memory(secret_values)
+        refs = self._held.__enter__()
+        try:
+            return Job.model_validate({"version": 1, "name": self.name,
+                                       "interval_minutes": self.interval_minutes,
+                                       "source": {**source, **refs}})
+        except ValidationError:
+            self._held.__exit__(None, None, None)
+            raise SavedSourceError("source_settings_invalid") from None
+
+    def __exit__(self, *exc: object) -> None:
+        self._held.__exit__(None, None, None)
+
+
+def prepared(row: dict[str, Any], key: SourceKey | None, settings: Settings) -> _Prepared:
+    """A stored row's job, ready to enter: hosts and the folder checked again (the allowlist
+    or PII_SCAN_ROOTS may have changed), credentials decrypted."""
+    kind, form = row["kind"], dict(row["settings"] or {})
+    if kind == "fs":
+        form = {"include": ["**"], "exclude": [], **form, "root": row["root"]}
+        try:
+            check_folder(form["root"], settings.scan_roots)
+        except FolderError as exc:
+            raise SavedSourceError(exc.code) from None
+    check_hosts(kind, form, settings.source_hosts)
+    credentials = (unseal(key, row["name"], kind, row["credentials"])
+                   if row["credentials"] is not None else {})
+    if FORMS[kind][1] is not None and not credentials and kind not in OPTIONAL_CREDENTIALS:
+        raise SavedSourceError("source_credentials_missing")
+    return _Prepared(row["name"], kind, form, credentials, row["interval_minutes"])
+
+
+# --- Test Connection ---------------------------------------------------------------------
+
+def sftp_host_key(host: str, port: int, timeout: float = 15.0) -> tuple[str, str]:
+    """The server's host key ("type base64") and its SHA256 fingerprint, for the admin to
+    confirm. Nothing is sent but the SSH handshake."""
+    try:
+        import paramiko
+    except ImportError:
+        raise SavedSourceError("sftp_extra_missing") from None
+    transport = None
+    try:
+        transport = paramiko.Transport((host, port))
+        transport.banner_timeout = transport.handshake_timeout = timeout
+        transport.start_client(timeout=timeout)
+        key = transport.get_remote_server_key()
+    except (OSError, paramiko.SSHException, EOFError):
+        raise SavedSourceError("sftp_unreachable") from None
+    finally:
+        if transport is not None:
+            transport.close()
+    digest = b64encode(hashlib.sha256(key.asbytes()).digest()).decode().rstrip("=")
+    return f"{key.get_name()} {key.get_base64()}", f"SHA256:{digest}"
+
+
+def test_connection(job_ctx: _Prepared, keyring: KeyRing | None) -> dict[str, Any]:
+    """List the source and read one item: {"ok", "assets", "more", "code"}; counts and
+    fixed codes only."""
+    try:
+        with job_ctx as job:
+            try:
+                connector = build_connector(job, keyring)
+            except JobConfigError as exc:
+                return {"ok": False, "code": exc.code}
+            try:
+                probe = probe_source(connector, limit=TEST_LIST_LIMIT)
+            finally:
+                close = getattr(connector, "close", None)
+                if close is not None:
+                    try:
+                        close()
+                    except Exception:  # closing is best effort
+                        pass
+    except SavedSourceError as exc:
+        return {"ok": False, "code": exc.code}
+    except Exception as exc:  # a connector's own error: its message may hold a value
+        log.warning("source test failed", extra={"error": type(exc).__name__})
+        return {"ok": False, "code": "source_test_failed"}
+    if "error" in probe:
+        return {"ok": False, "code": probe["error"]}
+    read = probe["first_asset_read"]
+    return {"ok": probe["status"] == "ok", "assets": probe["assets"], "more": probe["more"],
+            "code": None if read in (None, "ok") else read}
+
+
+def test_draft(kind: str, form: dict[str, Any], credentials: dict[str, str],
+               settings: Settings, keyring: KeyRing | None) -> dict[str, Any]:
+    """Test Connection for a form not yet saved. An SFTP server whose host key is not yet
+    confirmed answers with that key and its fingerprint, and nothing else is tried."""
+    check_hosts(kind, form, settings.source_hosts)
+    if kind == "fs":
+        try:
+            form = {**form, "root": check_folder(form["root"], settings.scan_roots)}
+        except FolderError as exc:
+            return {"ok": False, "code": exc.code}
+    if kind == "sftp" and not form["host_key"]:
+        host_key, fingerprint = sftp_host_key(form["host"], form["port"])
+        return {"ok": False, "code": "sftp_host_key_unconfirmed", "host_key": host_key,
+                "fingerprint": fingerprint}
+    return test_connection(_Prepared("source-test", kind, form, credentials, None), keyring)
+
+
+# --- the worker's step -----------------------------------------------------------------
+
+class SavedScans:
+    """The upload worker's saved-source step (folder sources since gap T59, every kind
+    since web W24): claim one requested or due source and run it. The worker calls it only
+    when no upload scan or redaction is waiting (uploads first), and a run gives way to one
+    queued meanwhile, between files (web W41); the worker's heartbeat goes on."""
+
+    def __init__(self, store: Store, pipeline: Pipeline, keyring: KeyRing, settings: Settings,
+                 heartbeat: Callable[[], None], config: RunnerConfig | None = None,
+                 heartbeat_seconds: float = 10.0, source_key: SourceKey | None = None):
+        self.store, self.pipeline, self.keyring, self.settings = store, pipeline, keyring, settings
+        self.heartbeat, self.heartbeat_seconds = heartbeat, heartbeat_seconds
+        self.config = config or RunnerConfig.from_env()
+        self.source_key = source_key
+        self._with_ocr: Pipeline | None = None
+
+    def _pipeline(self) -> Pipeline:
+        """The worker's pipeline with the configured OCR engine: a source's files are
+        extracted in this process, while an upload's child process builds its own."""
+        if self._with_ocr is None:
+            scoped = copy.copy(self.pipeline)
+            if scoped.ocr_engine is None and self.settings.ocr:
+                from ..providers import build_ocr_engine
+
+                scoped.ocr_engine = build_ocr_engine(self.settings)
+            self._with_ocr = scoped
+        return self._with_ocr
+
+    def _beat(self, stop: threading.Event) -> None:
+        while not stop.wait(self.heartbeat_seconds):
+            try:
+                self.heartbeat()
+            except Exception as exc:  # never the message: the run goes on regardless
+                log.warning("worker heartbeat failed", extra={"error": type(exc).__name__})
+
+    def _config(self) -> RunnerConfig:
+        """web W41: a run the worker makes gives way, between files, to a queued upload."""
+        return dataclasses.replace(self.config, yield_to_uploads=True)
+
+    def run_once(self) -> bool:
+        """Run one claimed source. Returns False when none was requested or due."""
+        source = self.store.claim_folder_scan()
+        if source is None:
+            return False
+        stop = threading.Event()
+        beat = threading.Thread(target=self._beat, args=(stop,), daemon=True)
+        beat.start()
+        try:
+            if source["kind"] == "fs" and not source["settings"]:
+                # gap T59's folder source: checked again (a link now, or PII_SCAN_ROOTS changed)
+                check_folder(source["root"], self.settings.scan_roots)
+                run_job(folder_job(source), store=self.store, pipeline=self._pipeline(),
+                        keyring=self.keyring, settings=self.settings, config=self._config(),
+                        started_by=source.get("requested_by"))
+            else:
+                with prepared(source, self.source_key, self.settings) as job:
+                    run_job(job, store=self.store, pipeline=self._pipeline(),
+                            keyring=self.keyring, settings=self.settings, config=self._config(),
+                            started_by=source.get("requested_by"))
+        except (FolderError, JobConfigError, SavedSourceError) as exc:
+            log.warning("saved source not run", extra={"code": exc.code})
+            self.store.record_source_event(source["name"], source["kind"], "run_refused",
+                                           exc.code, "worker")
+        finally:
+            stop.set()
+            beat.join()
+        return True

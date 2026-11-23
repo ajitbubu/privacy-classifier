@@ -144,12 +144,29 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   finished steps link to their page); every page header is a card with a 24px title, on the
   canvas's muted background with 16px gaps. The rail already is the design system's Sidebar; its
   sections are enabled as their pages land (W21-W28).
-- [ ] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
+- [x] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
   meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
-  (U4, U9)
-- [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
-  shown, search and filter data types, sticky summary bar. (C5)
-- [ ] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+  (U4, U9) Done 2026-11-22: the files live in an uploads store above the pages
+  (web/src/upload-queue/UploadQueue.tsx), so uploads keep running on Configure, whose Start Detection waits
+  for them; the server holds a reservation per file still streaming (migration 0024, renewed every
+  30 s, given up after 120 s), refuses `/start` while one is live (`uploads_in_progress`) and counts
+  them in the upload's size limit; `PATCH /v1/upload-scans/{id}` renames the upload. Files the
+  server cannot take go to the Not Added panel with the reason and the fix. PRD U4 Built; U9 stays
+  Partial (no scan groups).
+- [x] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
+  shown, search and filter data types, sticky summary bar. (C5) Done 2026-11-22: the catalog gives
+  each pack a description built from the types it switches on (region, count, categories; never
+  that its law applies) and each category its line; groups start closed, as drawn, and open on
+  request or on a search; Custom is always a group (the catalog still lists the category only once
+  a custom type exists, so the Policies page and policy files are unchanged) and points to Custom
+  Data Types below rather than repeating its Add button; the summary bar is sticky. PRD C5 Built.
+- [x] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+  Done 2026-11-22: the options shown are those of the styles in use (the default and any per-type
+  style), titled after the style when there is one, and a style without options says so; a Live
+  Example beside them (sticky on a wide screen) gives before and after, from the catalog's masked
+  examples, never a value (K1), and how each style looks; a fixed-length mask is 8 characters in
+  the writer (redact.FIXED_LENGTH) and in its mirror (styleSamples.ts), so approved scans and
+  policies that use it now write 8.
 - [ ] **W10** Scan in Progress: stat cards, time block, stopped panel, files table with type and stage
   filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7)
 - [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
@@ -199,13 +216,48 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   T59 (2026-11-22): a folder on the scanning machine chosen in the UI, run by the upload worker.
 - [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
-- [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
+- [~] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
   allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
   before release.
   Until then (2026-11-21): the Sources page's Add Source drawer offers only the connectors that
   exist (K13: folder or share, PostgreSQL, S3, SFTP, SharePoint Online) and gives each one's job
   file, secrets as file paths the job names, never typed into the page, with the commands to test,
   run and serve it; the templates are valid jobs. The other connectors are named as not available.
+  Decided 2026-11-22 (user): build it now, for every connector, in steps.
+  - Every connector: folder, PostgreSQL / MySQL / MariaDB, MongoDB, S3, SFTP, SharePoint Online,
+    Salesforce, Google Drive, DB2 for i. Job-file sources stay, listed read-only.
+  - Databases are entered as separate fields (host, port, database, user, password, TLS); the
+    server builds the URL, so no URL option (`sslmode=disable`) or `sqlite:///` path can be
+    slipped in.
+  - Any host the server can reach, admins only; PII_SOURCE_HOSTS (optional, comma-separated)
+    limits the hosts a form may name, as PII_SCAN_ROOTS limits folders. W24c (/cso of W24,
+    2026-11-22): its entries are IP ranges (CIDR or an address) or host name patterns. An
+    IP literal must be inside a range; a name must match a name pattern, or resolve only to
+    addresses inside the ranges; an IP-looking wildcard (10.0.4.*) is refused at start-up,
+    because as a name pattern it also matched names such as 10.0.4.x.attacker.example.
+    DNS rebinding between the check and the connector's own lookup is not covered.
+  - Saved sources are run by the upload worker, uploads first, as folder sources are (T59).
+  Rules:
+  - Credentials are encrypted (AES-GCM) under their own key, PII_SOURCE_KEY_FILE (never the
+    storage, fingerprint, pseudonym or vault key), bound to the source's name and kind.
+    Write-only: no route returns them; the browser learns only "set, by whom, when".
+  - Decrypted only in memory for a test or a run, handed to the connector as an in-memory
+    secret reference (connectors/base.read_secret); never written to disk or logged.
+  - Changing where a source connects (host, port, user, endpoint, login URL, tenant, client id)
+    needs the credentials entered again, so a stored password is never sent to a new host.
+  - SFTP: Test Connection shows the server's host-key fingerprint; it is pinned only when the
+    admin confirms it.
+  - Test Connection lists the source and reads one item; it returns counts and fixed codes,
+    never names, values or the server's own error text.
+  - Every create, change, credential set, test, run request and delete is recorded in
+    source_events (who, when, kind, outcome code), never a value.
+  Steps: W24a backend (key, saved sources of every kind in the folder_sources table, the
+  routes, Test Connection, the worker); W24b the panel's forms; W24c the security review
+  before release.
+  W24b built 2026-11-22 (web/src/pages/SourceForm.tsx): for an admin, Add Source opens the
+  connector's form (a folder opens the folder picker), with Test Connection, a trust step for
+  an SFTP host key, the schedule and Save; Edit with credentials left blank to keep them;
+  sources added but not yet scanned are listed. Other roles get the job file, as before.
 - [~] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
   fingerprint (K7), export. Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 04 Findings):
   GET /v1/findings (api/findings.py), /v1/findings/export (CSV, formulas neutralised) and
@@ -326,6 +378,26 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - **On a phone**, the two sides stack, each one whole.
   - **No change to what is shown:** shapes stay shapes until a reviewer asks for the original. The text
     view still can't show scanned pages, and images aren't shown either.
+- [x] **W39** Scorecard layout for Overview, Scans and Findings (asked 2026-11-22: "improve the
+  entire design"; direction B "Scorecard" chosen from three mockups, then carried to Scans and
+  Findings and approved; mockups in the gstack design folder, overview-dashboard-20261122 and
+  scans-findings-scorecard-20261122). The design system stays (rail, colours, Inter, cards).
+  - **Number tiles** (components/ScoreTile.tsx): label, a large number, its note, and a weekly trend
+    line only where a weekly series exists (Overview found and redacted, over the chosen period;
+    Scans finished, over 8 weeks); a tile
+    never draws a trend it has no data for. A visible caption says what the line plots and over
+    which weeks (it can differ from the number: Redacted is a share, its line is items); line
+    colours match the weekly chart. Redaction's totals use the same tiles, with no trend.
+  - **Overview:** the period as a 4 / 8 / 12 weeks switch; Needs Your Attention kept (a built
+    feature the mockup left out) as a compact list under the tiles; the weekly chart across the
+    full width (12 weeks need it), categories beside risk hotspots, then active scans;
+    regulation packs as rows of bars.
+  - **Scans:** tiles, the list panel, then scans finished by week beside Scheduled Scans.
+    Replaced by W41: the Scans page follows mockup 05, with no tiles or chart.
+  - **Findings:** tiles; needs action by category beside the top data types (a new `type_counts`
+    from /v1/findings: per data type, how many need action, under the page's filters); the table
+    and the finding detail as before.
+  - Nothing else changes: the same data, the same counts kept apart (K15), finished stays grey (K10).
 - [x] **W40** Images and PDFs shown as their pages (asked 2026-11-22 with mockup 07 Redaction Preview;
   extends W33, W34 and W38). A reviewer chooses Show the Page; each page is one request.
   - **Before** (Detection Review and the redaction job's side by side) is the page as the file has it.
@@ -357,6 +429,31 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     readable.
   - Text formats keep the line-by-line view. Tesseract is needed to place findings on pictures
     (PaddleOCR gives no word boxes).
+- [x] **W41** The Scans page as mockup 05 Running Scans (asked 2026-11-22). Decided 2026-11-22:
+  - **Scope:** source runs (folder sources and scheduled jobs) are listed with the upload scans and
+    have their own Pause / Resume / Stop.
+  - **Layout:** the page is the list only. Title "Running Scans"; no number tiles, weekly chart or
+    Scheduled Scans list. Scheduled sources stay on Sources; the W39 tiles stay on Overview and
+    Findings.
+  - [x] **Backend** (migration 0025):
+    - A run records as it goes the files it listed, how many it has read, the findings those held,
+      and who asked for it.
+    - `GET /v1/source-runs` lists the runs: source names and counts only, never a file's name.
+    - `POST /v1/source-runs/{id}/control` takes Pause, Resume or Stop from a named reviewer, who is
+      recorded on the run.
+    - The runner reads a Pause or Stop between files (jobs.run_job). The run ends paused or
+      stopped, the files it read keep their results, and those not reached keep their earlier
+      state, as after a failed run, so nothing is taken to be gone.
+    - Resume asks for a folder source again (Run Now). The new run skips the files already read and
+      unchanged, and the paused run gives it its place. A job run from the CLI can be paused or
+      stopped but not resumed here: its next scheduled run goes on.
+    - Uploads first, between files (gap T59): a folder run gives way to a queued upload scan or
+      redaction. It ends paused and is asked for again.
+  - [x] **Web:** the list as the mockup:
+    - columns Scan (source and files), State (Running with its icon), Progress with %, Findings So
+      Far, Time (left and elapsed), Started By (initials and name), and the controls;
+    - filters: search, state, source, person, period, and Clear Filters;
+    - the Active tab's empty state.
 
 ## PRD coverage
 

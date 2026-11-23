@@ -166,7 +166,7 @@ describe("Scan in Progress", () => {
                        label_case: "title", partial_keep: 2, partial_side: "start", label_text: {}, label_numbered: false } } }));
     const config = (await screen.findByRole("heading", { name: "Configuration Used" })).closest("section")!;
     expect(config.textContent).toContain(
-      "asterisks written as #; asterisk masks always 5 characters; labels in {{ }}; " +
+      "asterisks written as #; asterisk masks always 8 characters; labels in {{ }}; " +
       "labels in Title Case; partial mask keeps 2 at the start");
   });
 });

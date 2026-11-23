@@ -40,7 +40,8 @@ def test_add_list_and_delete_a_custom_type(client):  # noqa: F811
     assert client.get("/v1/custom-types", headers=NAMED).json() == {"custom_types": [body]}
 
     catalog = client.get("/v1/catalog", headers=NAMED).json()
-    assert catalog["categories"][-1] == {"id": "custom", "name": "Custom"}
+    assert catalog["categories"][-1] == {"id": "custom", "name": "Custom",
+                                         "description": "Patterns and word lists you define."}
     [listed] = [t for t in catalog["data_types"] if t["category"] == "custom"]
     assert listed == {"id": "CUSTOM_EMPLOYEE_CODE", "category": "custom", "name": "Employee code",
                       "description": "Staff numbers from HR.", "masked_example": "XXXXXXXX",  # web K1

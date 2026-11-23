@@ -84,9 +84,11 @@ export interface CustomType {
 export type NewCustomType = Pick<CustomType, "name" | "description" | "pattern" | "label_regex" | "validator">;
 export interface Catalog {
   policy_version: string;
-  categories: { id: string; name: string }[];
+  /** description: one line per category (web W8). */
+  categories: { id: string; name: string; description?: string }[];
   data_types: DataType[];
-  packs: { id: string; label: string; data_type_ids: string[] }[];
+  /** description: what the pack switches on, from its own types (web W8). */
+  packs: { id: string; label: string; data_type_ids: string[]; description?: string }[];
   notice: string;
 }
 
@@ -178,6 +180,23 @@ export interface FileDocument {
   unavailable_reason: string | null;
 }
 
+/** web W41: a run of a source (a folder source or a scheduled job), for the Scans page.
+ *  Names of the source and of who asked; counts only, never a file's name. */
+export interface SourceRun {
+  id: string; source: string; kind: string;
+  /** "resumed": asked for again after a pause, until the run that goes on has started. */
+  status: "running" | "paused" | "resumed" | "stopped" | "completed" | "partial" | "failed" | "abandoned" | "superseded";
+  started_ms: number; finished_ms: number | null;
+  assets_total: number | null; assets_done: number | null; findings_found: number | null;
+  started_by: string | null;
+  /** A Pause or Stop asked for and not yet taken up by the runner, and who asked. */
+  control: "pause" | "stop" | null; control_by: string | null;
+  error_code: string | null;
+  /** Why a run ended early: "requested" (someone paused or stopped it) or "uploads_first". */
+  reason: string | null;
+  /** The worker runs this source, so Resume can ask for it again. */
+  resumable: boolean;
+
 /** web W40 (K6): one page of an image or PDF. `before` and `after` are JPEGs (base64): before
  *  with every detected value painted out on the server, after as the copy will hold it (black
  *  boxes, kept values painted out). Boxes are [left, top, right, bottom], fractions of the page. */
@@ -242,6 +261,8 @@ export interface FindingsPage {
   scope: FindingScope; unit: "items" | "values";
   status_counts: Partial<Record<FindingStatus, number>>;
   category_counts: ({ id: OverviewCategory } & Partial<Record<FindingStatus, number>>)[];
+  /** web W39: the data types needing the most action, under the page's filters. */
+  type_counts?: { entity: string; name: string; category: OverviewCategory; count: number }[];
   sources: { id: string; name: string }[];
   packs: { id: string; label: string }[];
   total: number; offset: number; limit: number; rows: FindingRow[]; truncated: boolean;
@@ -268,6 +289,36 @@ export interface SourceView {
   top_category: OverviewCategory | null; risk: Risk | null; packs: string[];
   /** gap T59: a folder chosen in this app (Scan Now applies), and whether a scan is asked for. */
   folder_source: boolean; scan_requested: boolean;
+  /** web W24: added in this app, of any kind (Scan Now and Edit apply). */
+  saved_source: boolean;
+}
+
+/** web W24: one field of a connector's form, as GET /v1/source-forms describes it. */
+export interface SourceFormField {
+  name: string; label: string; type: "text" | "number" | "select" | "list" | "bool" | "secret";
+  options: string[] | null; required: boolean; default: unknown; hint: string;
+  /** Says where the credentials go: changing it needs them entered again. */
+  bound: boolean; host: boolean; multiline: boolean;
+}
+export interface SourceForm {
+  kind: string; label: string; fields: SourceFormField[]; credentials: SourceFormField[];
+  credentials_optional: boolean;
+}
+export interface SourceForms { kinds: SourceForm[]; key_configured: boolean; hosts_limited: boolean }
+export interface SourceTestResult {
+  ok: boolean; code: string | null; assets?: number; more?: boolean;
+  /** SFTP: the server's host key and fingerprint, shown to confirm before it is pinned. */
+  host_key?: string; fingerprint?: string;
+}
+export interface SavedSource {
+  name: string; kind: string; settings: Record<string, unknown>; interval_minutes: number | null;
+  created_by: string; created_ms: number; scan_requested: boolean;
+  /** Write-only: whether they are set, by whom and when; never the values. */
+  credentials: { set: boolean; set_by: string | null; set_ms: number | null };
+}
+export interface NewSavedSource {
+  name: string; kind: string; settings: Record<string, unknown>;
+  credentials: Record<string, string> | null; interval_minutes: number | null; scan_now: boolean;
 }
 
 /** gap T59: one folder on the scanning machine: its subfolders and supported files here. */

@@ -82,6 +82,15 @@ runs = sa.Table(
     sa.Column("summary", sa.JSON, nullable=True),
     sa.Column("error_code", sa.String(100), nullable=True),
     sa.Column("kind", sa.String(20), nullable=True),  # "changes", or NULL for a full run
+    # web W41 (migration 0025): progress as the run goes, who asked for it, and a reviewer's
+    # Pause or Stop, read by the runner between files.
+    sa.Column("assets_total", sa.Integer, nullable=True),
+    sa.Column("assets_done", sa.Integer, nullable=True),
+    sa.Column("findings_found", sa.Integer, nullable=True),
+    sa.Column("started_by", sa.String(200), nullable=True),
+    sa.Column("control", sa.String(20), nullable=True),  # "pause" | "stop", while running
+    sa.Column("control_by", sa.String(200), nullable=True),
+    sa.Column("control_ms", sa.BigInteger, nullable=True),
     sa.Index("ix_runs_source_started", "source_id", "started_ms"),
 )
 
@@ -455,17 +464,51 @@ reports = sa.Table(
 
 # gap T59 (migration 0021): folder sources chosen in the web UI, read in place by the upload
 # worker. Their runs and findings are under `sources` (kind fs), as any job's are.
+# web W24 (migration 0023): since then a source saved in the UI of any kind: `settings` is
+# its job source without secrets, `credentials` its secrets encrypted under the source key
+# (jobs/saved.py). root is a folder source's folder, None for the other kinds.
 folder_sources = sa.Table(
     "folder_sources", metadata,
     sa.Column("name", sa.String(100), primary_key=True),
-    sa.Column("root", sa.Text, nullable=False),
+    sa.Column("root", sa.Text, nullable=True),
     sa.Column("interval_minutes", sa.Integer, nullable=True),
     sa.Column("created_by", sa.String(200), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("requested_by", sa.String(200), nullable=True),
     sa.Column("requested_ms", sa.BigInteger, nullable=True),
     sa.Column("last_attempt_ms", sa.BigInteger, nullable=True),
+    sa.Column("kind", sa.String(20), nullable=False, server_default="fs"),
+    sa.Column("settings", sa.JSON, nullable=True),
+    sa.Column("credentials", sa.LargeBinary, nullable=True),
+    sa.Column("credentials_set_by", sa.String(200), nullable=True),
+    sa.Column("credentials_set_ms", sa.BigInteger, nullable=True),
 )
+
+# web W24: who created, changed, tested, ran or deleted a saved source, and the outcome's
+# fixed code; never a setting's value or a credential.
+source_events = sa.Table(
+    "source_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("name", sa.String(100), nullable=False),
+    sa.Column("kind", sa.String(20), nullable=False),
+    sa.Column("action", sa.String(30), nullable=False),
+    sa.Column("outcome", sa.String(80), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_source_events_name", "name", "created_ms"),
+)
+
+# web W7 (migration 0024): a file still streaming into a draft scan. Renewed as its bytes
+# arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
+upload_reservations = sa.Table(
+    "upload_reservations", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("scan_id", sa.String(36), nullable=False),
+    sa.Column("size_bytes", sa.BigInteger, nullable=False),
+    sa.Column("touched_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_upload_reservations_scan", "scan_id"),
+)
+UPLOAD_RESERVATION_TTL_MS = 120_000  # an upload silent this long is given up
 
 workers = sa.Table(
     "workers", metadata,
@@ -718,7 +761,7 @@ class Store:
 
     def start_run(
         self, source_id: str, job_snapshot: dict[str, Any], versions: dict[str, Any], stale_after_ms: int,
-        kind: str | None = None,
+        kind: str | None = None, started_by: str | None = None,
     ) -> tuple[str, Lease | None]:
         """Create a run and try to take the source's lease. Returns (run_id,
         lease); lease is None when a live run holds it (run is skipped_locked).
@@ -769,7 +812,7 @@ class Store:
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
-                job_snapshot=job_snapshot, versions=versions, kind=kind,
+                job_snapshot=job_snapshot, versions=versions, kind=kind, started_by=started_by,
             ))
             return run_id, Lease(source_id, run_id, generation)
 
@@ -822,6 +865,126 @@ class Store:
                 .where(runs.c.status.in_(("running", "abandoned")))
                 .values(status="superseded", finished_ms=self.clock(), error_code="lease_lost")
             )
+
+    # --- web W41: progress and controls on source runs ------------------------------
+
+    def run_progress(self, lease: Lease, total: int, done: int, found: int) -> None:
+        """How far a run has got: files listed, files read, findings those held. Fenced, so
+        a superseded run writes nothing."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
+                assets_total=total, assets_done=done, findings_found=found))
+
+    def run_control(self, run_id: str) -> tuple[str, str | None] | None:
+        """(action, who) of a Pause or Stop asked for on a running run, or None."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(runs.c.control, runs.c.control_by)
+                               .where(runs.c.id == run_id)).one_or_none()
+        return None if row is None or row.control is None else (row.control, row.control_by)
+
+    def control_run(self, run_id: str, action: str, actor: str) -> str:
+        """web W41: a reviewer's Pause, Resume or Stop on a source run. Returns the run's
+        state after it, or raises ValueError with a code.
+
+        Pause and Stop on a running run are requests the runner reads between files; the run
+        then ends paused or stopped, and the files it read keep their results. Stop on a
+        paused run ends it at once. Resume on a paused run asks for the source again (Run Now
+        for a folder source: the new run skips the files already read and unchanged); only a
+        source the worker runs can be resumed from here."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            row = conn.execute(sa.select(runs.c.status, runs.c.control, sources.c.name)
+                               .join(sources, runs.c.source_id == sources.c.id)
+                               .where(runs.c.id == run_id)).one_or_none()
+            if row is None:
+                raise ValueError("run_not_found")
+            if row.status == "running" and action in ("pause", "stop"):
+                if row.control is not None:
+                    return f"{row.control}_requested"
+                conn.execute(runs.update().where(runs.c.id == run_id)
+                             .where(runs.c.status == "running").where(runs.c.control.is_(None))
+                             .values(control=action, control_by=actor, control_ms=now))
+                return f"{action}_requested"
+            if row.status == "paused" and action == "stop":
+                conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
+                             .values(status="stopped", control="stop", control_by=actor, control_ms=now))
+                return "stopped"
+            if row.status == "paused" and action == "resume":
+                kind = conn.execute(sa.select(folder_sources.c.kind)
+                                    .where(folder_sources.c.name == row.name)).scalar()
+                if kind is None:
+                    raise ValueError("run_not_resumable")
+                conn.execute(folder_sources.update().where(folder_sources.c.name == row.name)
+                             .values(requested_by=actor, requested_ms=now))
+                self._source_event(conn, row.name, kind, "scan_resumed", None, actor)
+                conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
+                             .values(status="resumed", control="resume", control_by=actor,
+                                     control_ms=now))
+                return "resumed"
+            raise ValueError("run_not_controllable")
+
+    def request_after_uploads(self, name: str, started_by: str | None) -> bool:
+        """web W41: a saved source's run that gave way to an upload is asked for again, for
+        whoever asked for it first; the worker records it. False for a source run from the
+        command line (it goes on at its next scheduled run)."""
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(requested_by=started_by, requested_ms=self.clock()))
+            self._source_event(conn, name, kind, "gave_way_to_uploads", None, "worker")
+        return True
+
+    def upload_work_waiting(self) -> bool:
+        """web W41: an upload scan or a redaction is queued, so a folder run gives way to it
+        between files (uploads first, gap T59)."""
+        with self._read() as conn:
+            scan = conn.execute(sa.select(scans.c.id).where(scans.c.state == "queued").limit(1)).first()
+            redaction = conn.execute(sa.select(redaction_runs.c.id)
+                                     .where(redaction_runs.c.state == "queued").limit(1)).first()
+        return scan is not None or redaction is not None
+
+    def source_runs(self, since_ms: int, limit: int = 200) -> tuple[list[dict[str, Any]], bool]:
+        """web W41: full runs of every source for the Scans page, newest first: those started
+        since `since_ms`, and every one running or paused whenever it started. No locator,
+        no value. (rows, truncated)."""
+        listed = ("running", "paused", "resumed", "stopped", "completed", "partial", "failed",
+                  "abandoned", "superseded")
+        with self._read() as conn:
+            found = conn.execute(
+                sa.select(runs.c.id, runs.c.status, runs.c.started_ms, runs.c.finished_ms,
+                          runs.c.assets_total, runs.c.assets_done, runs.c.findings_found,
+                          runs.c.started_by, runs.c.control, runs.c.control_by, runs.c.error_code,
+                          runs.c.summary, sources.c.name, sources.c.kind,
+                          folder_sources.c.name.label("folder"))
+                .join(sources, runs.c.source_id == sources.c.id)
+                .outerjoin(folder_sources, folder_sources.c.name == sources.c.name)
+                .where(runs.c.status.in_(listed))
+                # An upload scan's own runs are its rows already (it owns a source of kind upload).
+                .where(sources.c.kind != "upload")
+                .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
+                .where(sa.or_(runs.c.started_ms >= since_ms,
+                              runs.c.status.in_(("running", "paused", "resumed"))))
+                .order_by(runs.c.started_ms.desc()).limit(limit + 1)).all()
+        # A resumed run stands for the run that goes on until that one has started: then the
+        # newer run is listed, and the resumed one is not (one row per scan, not two).
+        newest: dict[str, int] = {}
+        for r in found:
+            newest[r.name] = max(newest.get(r.name, 0), r.started_ms)
+        found = [r for r in found if r.status != "resumed" or r.started_ms == newest[r.name]]
+        rows = [{
+            "id": r.id, "source": r.name, "kind": r.kind, "status": r.status,
+            "started_ms": r.started_ms, "finished_ms": r.finished_ms,
+            "assets_total": r.assets_total, "assets_done": r.assets_done,
+            "findings_found": r.findings_found, "started_by": r.started_by,
+            "control": r.control, "control_by": r.control_by, "error_code": r.error_code,
+            "reason": (r.summary or {}).get("reason"),
+            "resumable": r.folder is not None,  # the worker runs it, so Resume can ask again
+        } for r in found[:limit]]
+        return rows, len(found) > limit
 
     # --- assets and findings -----------------------------------------------------
 
@@ -1292,14 +1455,26 @@ class Store:
             row = conn.execute(sa.select(reports).where(reports.c.id == report_id)).first()
         return dict(row._mapping) if row else None
 
-    # gap T59: folder sources kept here, run by the upload worker
+    # gap T59: folder sources kept here, run by the upload worker; web W24: and sources of
+    # any kind saved in the UI, with their encrypted credentials (jobs/saved.py).
     def add_folder_source(self, name: str, root: str, interval_minutes: int | None,
                           actor: str, scan_now: bool) -> dict[str, Any]:
         """A new folder source; source_name_taken when any source (from a job file too)
         already has the name."""
+        return self.add_saved_source(name, "fs", interval_minutes, actor, scan_now, root=root)
+
+    def add_saved_source(self, name: str, kind: str, interval_minutes: int | None, actor: str,
+                         scan_now: bool, *, root: str | None = None,
+                         settings: dict[str, Any] | None = None,
+                         credentials: bytes | None = None) -> dict[str, Any]:
+        """A new saved source (web W24); source_name_taken when any source (from a job file
+        too) already has the name. Recorded in source_events."""
         now = self.clock()
-        row = {"name": name, "root": root, "interval_minutes": interval_minutes,
-               "created_by": actor, "created_ms": now,
+        row = {"name": name, "kind": kind, "root": root, "settings": settings,
+               "credentials": credentials,
+               "credentials_set_by": actor if credentials is not None else None,
+               "credentials_set_ms": now if credentials is not None else None,
+               "interval_minutes": interval_minutes, "created_by": actor, "created_ms": now,
                "requested_by": actor if scan_now else None,
                "requested_ms": now if scan_now else None, "last_attempt_ms": None}
         try:
@@ -1307,27 +1482,101 @@ class Store:
                 if conn.execute(sa.select(sources.c.id).where(sources.c.name == name)).first():
                     raise StoreError("source_name_taken")
                 conn.execute(folder_sources.insert().values(**row))
+                self._source_event(conn, name, kind, "created", None, actor)
+                if scan_now:
+                    self._source_event(conn, name, kind, "scan_requested", None, actor)
         except sa.exc.IntegrityError:
             raise StoreError("source_name_taken") from None
         return row
 
+    def update_saved_source(self, name: str, *, settings: dict[str, Any],
+                            interval_minutes: int | None, actor: str,
+                            credentials: bytes | None = None, root: str | None = None) -> bool:
+        """web W24: new settings and schedule (and a folder source's folder); new credentials
+        when given, else the stored ones are kept. False when there is no such source."""
+        values: dict[str, Any] = {"settings": settings, "interval_minutes": interval_minutes}
+        if root is not None:
+            values["root"] = root
+        if credentials is not None:
+            values.update(credentials=credentials, credentials_set_by=actor,
+                          credentials_set_ms=self.clock())
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(**values))
+            self._source_event(conn, name, kind, "changed", None, actor)
+            if credentials is not None:
+                self._source_event(conn, name, kind, "credentials_set", None, actor)
+        return True
+
     def folder_sources(self) -> list[dict[str, Any]]:
+        """Folder sources only (gap T59's list)."""
+        return [row for row in self.saved_sources() if row["kind"] == "fs"]
+
+    def saved_sources(self) -> list[dict[str, Any]]:
+        """Every saved source, without its credentials: only whether they are set, by whom
+        and when (web W24: write-only)."""
         with self._read() as conn:
             rows = conn.execute(sa.select(folder_sources).order_by(folder_sources.c.name)).all()
-        return [dict(r._mapping) for r in rows]
+        out = []
+        for row in rows:
+            item = dict(row._mapping)
+            item["credentials_set"] = item.pop("credentials") is not None
+            out.append(item)
+        return out
+
+    def saved_source(self, name: str) -> dict[str, Any] | None:
+        """One saved source with its encrypted credentials, for a test or a run only."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(folder_sources)
+                               .where(folder_sources.c.name == name)).first()
+        return dict(row._mapping) if row else None
 
     def request_folder_scan(self, name: str, actor: str) -> bool:
-        """Run Now. False when there is no such folder source."""
+        """Run Now. False when there is no such saved source."""
         with self.engine.begin() as conn:
-            done = conn.execute(folder_sources.update().where(folder_sources.c.name == name)
-                                .values(requested_by=actor, requested_ms=self.clock()))
-        return bool(done.rowcount)
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(requested_by=actor, requested_ms=self.clock()))
+            self._source_event(conn, name, kind, "scan_requested", None, actor)
+        return True
 
-    def delete_folder_source(self, name: str) -> bool:
-        """The definition only: its runs and findings stay under `sources`."""
+    def delete_folder_source(self, name: str, actor: str = "system") -> bool:
+        """The definition and its credentials only: its runs and findings stay under
+        `sources`."""
         with self.engine.begin() as conn:
-            done = conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
-        return bool(done.rowcount)
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
+            self._source_event(conn, name, kind, "deleted", None, actor)
+        return True
+
+    def record_source_event(self, name: str, kind: str, action: str, outcome: str | None,
+                            actor: str) -> None:
+        """web W24: an event that changes nothing else (a test, a run's refusal)."""
+        with self.engine.begin() as conn:
+            self._source_event(conn, name, kind, action, outcome, actor)
+
+    def _source_event(self, conn: sa.Connection, name: str, kind: str, action: str,
+                      outcome: str | None, actor: str) -> None:
+        conn.execute(source_events.insert().values(name=name, kind=kind, action=action,
+                                                   outcome=outcome, actor=actor,
+                                                   created_ms=self.clock()))
+
+    def source_events(self, name: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        query = sa.select(source_events).order_by(source_events.c.id.desc()).limit(limit)
+        if name is not None:
+            query = query.where(source_events.c.name == name)
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(query).all()]
 
     def claim_folder_scan(self) -> dict[str, Any] | None:
         """The folder source to run now, claimed: one asked for with Run Now (oldest first),
@@ -1712,9 +1961,58 @@ class Store:
             ))
         return scan_id
 
-    def add_scan_file(self, scan_id: str, upload: "UploadedFile") -> str:
-        """Attach one stored upload to a draft scan. display_name must already be
-        masked by the caller; it is shown in the UI, never logged."""
+    def _upload_bytes(self, conn: sa.Connection, scan_id: str, now: int,
+                      except_reservation: str | None = None) -> int:
+        """Bytes a draft scan holds: its stored files and its live uploads (web W7)."""
+        stored = conn.execute(
+            sa.select(sa.func.coalesce(sa.func.sum(scan_files.c.size_bytes), 0))
+            .where(scan_files.c.scan_id == scan_id)).scalar() or 0
+        live = sa.select(sa.func.coalesce(sa.func.sum(upload_reservations.c.size_bytes), 0)) \
+            .where(upload_reservations.c.scan_id == scan_id) \
+            .where(upload_reservations.c.touched_ms > now - UPLOAD_RESERVATION_TTL_MS)
+        if except_reservation is not None:
+            live = live.where(upload_reservations.c.id != except_reservation)
+        return int(stored) + int(conn.execute(live).scalar() or 0)
+
+    # web W7: an upload in progress holds its room, and keeps the scan from starting
+    def reserve_upload(self, scan_id: str, size_bytes: int) -> str:
+        """Hold room for one file about to stream into a draft scan. Refused when the scan
+        is not a draft, or when the file would take the upload over UPLOAD_MAX_BYTES with
+        the files stored and the uploads still running."""
+        reservation_id, now = str(uuid.uuid4()), self.clock()
+        with self.engine.begin() as conn:
+            scan = conn.execute(sa.select(scans.c.state, scans.c.files_state)
+                                .where(scans.c.id == scan_id).with_for_update()).first()
+            if scan is None:
+                raise StoreError("scan_not_found")
+            if scan.state != "draft" or scan.files_state != "present":
+                raise StoreError("scan_not_draft")
+            conn.execute(upload_reservations.delete().where(
+                upload_reservations.c.touched_ms <= now - UPLOAD_RESERVATION_TTL_MS))
+            if self._upload_bytes(conn, scan_id, now) + size_bytes > UPLOAD_MAX_BYTES:
+                raise StoreError("upload_size_limit")
+            conn.execute(upload_reservations.insert().values(
+                id=reservation_id, scan_id=scan_id, size_bytes=size_bytes, touched_ms=now))
+        return reservation_id
+
+    def touch_upload(self, reservation_id: str) -> None:
+        """The upload is still sending (web W7)."""
+        with self.engine.begin() as conn:
+            conn.execute(upload_reservations.update()
+                         .where(upload_reservations.c.id == reservation_id)
+                         .values(touched_ms=self.clock()))
+
+    def release_upload(self, reservation_id: str) -> None:
+        """The upload ended without a stored file (web W7)."""
+        with self.engine.begin() as conn:
+            conn.execute(upload_reservations.delete()
+                         .where(upload_reservations.c.id == reservation_id))
+
+    def add_scan_file(self, scan_id: str, upload: "UploadedFile",
+                      reservation_id: str | None = None) -> str:
+        """Attach one stored upload to a draft scan, ending its reservation (web W7) in
+        the same transaction. display_name must already be masked by the caller; it is
+        shown in the UI, never logged."""
         file_id = str(uuid.uuid4())
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
@@ -1724,10 +2022,11 @@ class Store:
                 raise StoreError("scan_not_found")
             if scan.state != "draft" or scan.files_state != "present":
                 raise StoreError("scan_not_draft")
-            used = conn.execute(
-                sa.select(sa.func.coalesce(sa.func.sum(scan_files.c.size_bytes), 0))
-                .where(scan_files.c.scan_id == scan_id)).scalar()
-            if (used or 0) + upload.size_bytes > UPLOAD_MAX_BYTES:
+            if reservation_id is not None:
+                conn.execute(upload_reservations.delete()
+                             .where(upload_reservations.c.id == reservation_id))
+            if (self._upload_bytes(conn, scan_id, self.clock(), reservation_id)
+                    + upload.size_bytes > UPLOAD_MAX_BYTES):
                 raise StoreError("upload_size_limit")
             # Next position after the highest so far: files can be removed from a
             # draft, so the count is not a free position.
@@ -1744,6 +2043,13 @@ class Store:
             conn.execute(scans.update().where(scans.c.id == scan_id)
                          .values(files_total=scan.files_total + 1))
         return file_id
+
+    # PRD U9: the person names the upload
+    def rename_scan(self, scan_id: str, name: str) -> None:
+        with self.engine.begin() as conn:
+            if conn.execute(scans.update().where(scans.c.id == scan_id)
+                            .values(name=name)).rowcount != 1:
+                raise StoreError("scan_not_found")
 
     def remove_draft_file(self, scan_id: str, scan_file_id: str) -> str:
         """Take one file out of a draft scan (Upload's Remove). Returns its storage
@@ -1769,15 +2075,25 @@ class Store:
     def queue_scan(self, scan_id: str, config: dict[str, Any], config_hash: str,
                    actor: str | None = None) -> None:
         with self.engine.begin() as conn:
+            # Locked as reserve_upload locks it (web W7): an upload cannot slip in between
+            # the check for live uploads below and the start.
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_total,
                                           scans.c.files_state)
-                                .where(scans.c.id == scan_id)).first()
+                                .where(scans.c.id == scan_id).with_for_update()).first()
             if scan is None:
                 raise StoreError("scan_not_found")
             if scan.state != "draft" or scan.files_state != "present":
                 raise StoreError("invalid_transition")
             if scan.files_total == 0:
                 raise StoreError("scan_has_no_files")
+            # web W7: a file still uploading would be left out of the scan, or refused
+            # once it is stored; the scan waits for it
+            if conn.execute(sa.select(upload_reservations.c.id)
+                            .where(upload_reservations.c.scan_id == scan_id)
+                            .where(upload_reservations.c.touched_ms
+                                   > self.clock() - UPLOAD_RESERVATION_TTL_MS)
+                            .limit(1)).first() is not None:
+                raise StoreError("uploads_in_progress")
             conn.execute(scans.update().where(scans.c.id == scan_id).values(
                 state="queued", config=config, config_hash=config_hash))
             self._event(conn, scan_id, "started", actor)  # PRD S7

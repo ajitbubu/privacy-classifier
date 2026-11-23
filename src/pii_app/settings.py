@@ -1,4 +1,6 @@
+import ipaddress
 import os
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -54,6 +56,10 @@ class Settings:
     # gap T59: the folders the web UI's folder picker may show (and folder sources read);
     # empty: any folder the server process can read.
     scan_roots: tuple[str, ...] = ()
+    # web W24: the key of credentials saved in the web UI (unset: sources that need one cannot
+    # be saved or run), and the hosts a saved source may name (empty: any host).
+    source_key_file: str | None = None
+    source_hosts: tuple[str, ...] = ()
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
     file_memory_mb: int = 2048
@@ -83,6 +89,29 @@ def _device() -> str:
     if device not in DEVICES:
         raise ValueError(f"unknown PII_DEVICE {device!r}; expected one of {list(DEVICES)}")
     return device
+
+
+def source_hosts(raw: str) -> tuple[str, ...]:
+    """web W24 (/cso of W24): PII_SOURCE_HOSTS, comma-separated. Each entry is an IP range
+    (an address or CIDR: 10.0.4.0/24, 10.0.4.7, fd00::/8), kept normalized, or a host name
+    pattern (db.internal, *.corp.example). A wildcard that looks like an IP (10.0.4.*) is
+    refused: as a name pattern it would also match a name such as 10.0.4.x.example, which
+    resolves wherever its owner says."""
+    entries = []
+    for entry in (part.strip().lower() for part in raw.split(",")):
+        if not entry:
+            continue
+        try:
+            entries.append(str(ipaddress.ip_network(entry, strict=False)))
+            continue
+        except ValueError:
+            pass
+        if re.fullmatch(r"[0-9.*:/\[\]]+", entry) and re.search(r"[0-9]", entry):
+            raise ValueError(f"PII_SOURCE_HOSTS: write IP ranges as CIDR (10.0.4.0/24), not {entry}")
+        if not re.fullmatch(r"[a-z0-9*][a-z0-9*.-]*", entry):
+            raise ValueError("PII_SOURCE_HOSTS: an entry is neither an IP range nor a host name pattern")
+        entries.append(entry)
+    return tuple(entries)
 
 
 def load_settings() -> Settings:
@@ -156,6 +185,7 @@ def load_settings() -> Settings:
                   os.getenv("PII_SCAN_ROOTS", "").split(os.pathsep) if root.strip())
     if any(not os.path.isabs(root) for root in roots):
         raise ValueError("PII_SCAN_ROOTS must list absolute paths")
+    hosts = source_hosts(os.getenv("PII_SOURCE_HOSTS", ""))
 
     return Settings(
         provider=provider,
@@ -184,5 +214,7 @@ def load_settings() -> Settings:
         vault_retention_days=int(days) if days else None,
         retention_days=int(retention),
         scan_roots=roots,
+        source_key_file=os.getenv("PII_SOURCE_KEY_FILE") or None,
+        source_hosts=hosts,
         **limits,
     )

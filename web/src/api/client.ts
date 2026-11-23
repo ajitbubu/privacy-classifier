@@ -8,8 +8,9 @@
  */
 import type {
   Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing,
-  FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
-  ScanConfig, ScanFile, Session, Style, StyleOptions,
+  FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, SavedSource, SourceForms,
+  SourceTestResult, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
+  ScanConfig, ScanFile, Session, SourceRun, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -86,6 +87,21 @@ export const api = {
   folders: (path: string | null) =>
     request<FolderListing>("GET", path === null ? "/v1/folders" : `/v1/folders?${new URLSearchParams({ path })}`),
   createFolderSource: (body: NewFolderSource) => request<FolderSource>("POST", "/v1/folder-sources", body),
+  // web W24: sources added here with their credentials (admin only; credentials write-only)
+  sourceForms: () => request<SourceForms>("GET", "/v1/source-forms"),
+  testSource: (body: { kind: string; settings: Record<string, unknown>; credentials: Record<string, string> | null }) =>
+    request<SourceTestResult>("POST", "/v1/source-tests", body),
+  savedSources: () => request<{ saved_sources: SavedSource[] }>("GET", "/v1/saved-sources"),
+  createSavedSource: (body: NewSavedSource) => request<SavedSource>("POST", "/v1/saved-sources", body),
+  changeSavedSource: (name: string, body: { settings: Record<string, unknown>;
+                                            credentials: Record<string, string> | null; interval_minutes: number | null }) =>
+    request<SavedSource>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}`, body),
+  testSavedSource: (name: string, body: { settings: Record<string, unknown> | null; credentials: Record<string, string> | null }) =>
+    request<SourceTestResult>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/test`, body),
+  scanSavedSource: (name: string) =>
+    request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
+  deleteSavedSource: (name: string) =>
+    request<void>("DELETE", `/v1/saved-sources/${encodeURIComponent(name)}`),
   scanFolderSource: (name: string) =>
     request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`),
   // web W25
@@ -103,8 +119,15 @@ export const api = {
   listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),
   getScan: (id: string) => request<Scan>("GET", `/v1/upload-scans/${id}`),
   createScan: (name: string) => request<Scan>("POST", "/v1/upload-scans", { name }),
+  // PRD U9 (web W7): the person names the upload
+  renameScan: (id: string, name: string) => request<Scan>("PATCH", `/v1/upload-scans/${id}`, { name }),
   startScan: (id: string, config: ScanConfig) =>
     request<Scan>("POST", `/v1/upload-scans/${id}/start`, config),
+  // web W41: source runs on the Scans page, and their controls (a named reviewer)
+  sourceRuns: (days = 7) =>
+    request<{ runs: SourceRun[]; truncated: boolean }>("GET", `/v1/source-runs?days=${days}`),
+  controlSourceRun: (id: string, action: "pause" | "resume" | "stop") =>
+    request<{ state: string }>("POST", `/v1/source-runs/${encodeURIComponent(id)}/control`, { action }),
   control: (id: string, action: "pause" | "resume" | "stop") =>
     request<Scan>("POST", `/v1/upload-scans/${id}/control`, { action }),
   deleteFiles: (id: string) => request<Scan>("DELETE", `/v1/upload-scans/${id}/files`),
@@ -156,10 +179,18 @@ export const api = {
 
 /** Upload one file as a raw body (never multipart), reporting progress. The
  *  name travels URL-encoded in a header, never in the URL. */
+/** signal (web W7, PRD U4): aborting cancels the upload; it rejects with upload_cancelled. */
 export function uploadFile(scanId: string, file: File,
-                           onProgress?: (fraction: number) => void): Promise<ScanFile> {
+                           onProgress?: (fraction: number) => void,
+                           signal?: AbortSignal): Promise<ScanFile> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError(0, "upload_cancelled"));
+      return;
+    }
     const xhr = new XMLHttpRequest();
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.onabort = () => reject(new ApiError(0, "upload_cancelled"));
     xhr.open("PUT", `${API_BASE}/v1/upload-scans/${scanId}/files`);
     for (const [name, value] of Object.entries(baseHeaders())) xhr.setRequestHeader(name, value);
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));

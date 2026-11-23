@@ -1,32 +1,29 @@
 /**
  * Upload Files (Main.dc.html) with ui design 1B / ui DT5: limits and accepted types
  * come from GET /v1/limits; every file row carries a capability badge; files
- * that can't be accepted are rejected before any byte is sent.
+ * that can't be accepted are not added, with the reason, before any byte is sent.
  *
- * Each accepted file goes up as its own request into encrypted storage. The
- * draft scan is created when the first file is added.
+ * web W7 (PRD U4, U9): the files live in the uploads store (upload-queue/UploadQueue.tsx), so uploads
+ * keep running after Continue to Configure. A file can be cancelled while it uploads; a
+ * folder is one row with its combined progress; the meter shows the upload's size against
+ * its limit; the person names the upload.
  */
 import { ArrowRight, CircleAlert, CloudUpload, File as FileIcon, Folder, RotateCcw, X } from "lucide-react";
-import { type DragEvent, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type DragEvent, useEffect, useRef, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { useNavigate } from "react-router-dom";
 
-import { api, ApiError, uploadFile } from "../api/client";
+import { api } from "../api/client";
 import type { Limits } from "../api/types";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
-import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
-import { extensionOf, formatBytes, formatDateTime } from "../format";
+import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { formatBytes } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { CAPABILITY, StatusBadge } from "../status/badges";
+import { type Item, maxBytesFor, useUploads } from "../upload-queue/UploadQueue";
 
-type Capability = keyof typeof CAPABILITY;
-type Status = "pending" | "uploading" | "done" | "error" | "rejected";
-
-interface Item {
-  key: number; file: File; name: string; ext: string; size: number;
-  capability: Capability; status: Status; pct: number; serverId?: string; code?: string;
-}
+export { capabilityOf, maxBytesFor } from "../upload-queue/UploadQueue";
 
 const TYPE_NAMES: Record<string, string> = {
   ".pdf": "PDF document", ".docx": "Word document", ".txt": "Text file", ".csv": "CSV table",
@@ -36,24 +33,7 @@ const TYPE_NAMES: Record<string, string> = {
   ".log": "Log file", ".parquet": "Parquet table", ".avro": "Avro records",
   ".msg": "Outlook email",
 };
-// Errors that won't go away on retry: the file itself is the problem.
-const PERMANENT = new Set(["file_size_limit", "unsupported_file_type", "invalid_filename",
-                           "empty_file"]);
-
-/** Largest file of this type the backend accepts (per-type, from /v1/limits). */
-export function maxBytesFor(ext: string, limits: Limits): number {
-  return limits.large_file_extensions.includes(ext) ? limits.max_large_file_bytes
-    : limits.max_file_bytes;
-}
-
-export function capabilityOf(name: string, size: number, limits: Limits): Capability {
-  const ext = extensionOf(name);
-  if (!limits.accepted_extensions.includes(ext)) return "not_accepted";
-  if (size > maxBytesFor(ext, limits)) return "too_large";
-  const redactable = limits.redactable_extensions.includes(ext)
-    && (size <= limits.max_redact_bytes || limits.large_redactable_extensions.includes(ext));
-  return redactable ? "scan_and_redact" : "scan_only";
-}
+const typeName = (ext: string) => TYPE_NAMES[ext] ?? (ext ? ext.slice(1).toUpperCase() : "Unknown");
 
 function capabilityNote(item: Item, limits: Limits): string | null {
   if (item.capability === "scan_only") {
@@ -64,7 +44,6 @@ function capabilityNote(item: Item, limits: Limits): string | null {
   if (item.capability === "too_large") {
     return `Max ${formatBytes(maxBytesFor(item.ext, limits))} per ${item.ext.slice(1).toUpperCase()} file.`;
   }
-  if (item.capability === "not_accepted") return "This file type can't be scanned.";
   return null;
 }
 
@@ -73,39 +52,49 @@ function listTypes(extensions: string[]): string {
   return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names.join("");
 }
 
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+
+/** One table row: a file, or every file picked from one folder. */
+type Row = { kind: "file"; item: Item } | { kind: "folder"; name: string; items: Item[] };
+
+function rowsOf(items: Item[]): Row[] {
+  const rows: Row[] = [];
+  const folders = new Map<string, Item[]>();
+  for (const item of items) {
+    if (!item.folder) { rows.push({ kind: "file", item }); continue; }
+    let group = folders.get(item.folder);
+    if (!group) {
+      group = [];
+      folders.set(item.folder, group);
+      rows.push({ kind: "folder", name: item.folder, items: group });
+    }
+    group.push(item);
+  }
+  return rows;
+}
+
+/** Bytes sent so far: stored files whole, the one uploading in part. */
+const sentOf = (items: Item[]) => items.reduce((sum, i) =>
+  sum + (i.status === "done" ? i.size : i.status === "uploading" ? (i.size * i.pct) / 100 : 0), 0);
+
+/** "2 min left" from the rate so far, once there is one worth trusting. */
+function timeLeft(items: Item[], now: number): string | null {
+  const started = Math.min(...items.map((i) => i.startedMs ?? Infinity));
+  const sent = sentOf(items);
+  const total = items.reduce((sum, i) => sum + i.size, 0);
+  const elapsed = (now - started) / 1000;
+  if (!Number.isFinite(started) || elapsed < 3 || sent <= 0 || sent >= total) return null;
+  const seconds = ((total - sent) / sent) * elapsed;
+  return seconds < 60 ? "under a minute left" : `${Math.ceil(seconds / 60)} min left`;
+}
+
 export function Upload() {
   const navigate = useNavigate();
   const { data: limits, error: limitsError } = usePoll(api.limits, null);
-  const [items, setItems] = useState<Item[]>([]);
-  const [scanId, setScanId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const uploads = useUploads();
+  const { items, notAdded, scanId, inFlight } = uploads;
   const [problem, setProblem] = useState<string | null>(null);
   const canRun = useCan()("reviewer");
-  const scanPromise = useRef<Promise<string> | null>(null);
-  const nextKey = useRef(1);
-
-  const update = (key: number, patch: Partial<Item>) =>
-    setItems((current) => current.map((i) => (i.key === key ? { ...i, ...patch } : i)));
-
-  function ensureScan(): Promise<string> {
-    scanPromise.current ??= api.createScan(`Upload ${formatDateTime(Date.now())}`)
-      .then((scan) => { setScanId(scan.id); return scan.id; })
-      .catch((caught) => { scanPromise.current = null; throw caught; });
-    return scanPromise.current;
-  }
-
-  // PRD U4: per-file progress and retry
-  async function send(item: Item) {
-    update(item.key, { status: "uploading", pct: 0, code: undefined });
-    try {
-      const id = await ensureScan();
-      const stored = await uploadFile(id, item.file, (f) => update(item.key, { pct: Math.round(f * 100) }));
-      update(item.key, { status: "done", pct: 100, serverId: stored.id, name: stored.name });
-    } catch (caught) {
-      const code = caught instanceof ApiError ? caught.code : "upload_interrupted";
-      update(item.key, { status: PERMANENT.has(code) ? "rejected" : "error", code });
-    }
-  }
 
   // Files dropped before the limits arrive wait here instead of being lost.
   const early = useRef<File[]>([]);
@@ -113,62 +102,52 @@ export function Upload() {
     if (limits && early.current.length) {
       const waiting = early.current;
       early.current = [];
-      void addFiles(waiting);
+      uploads.add(waiting, limits);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [limits]);
+  }, [limits, uploads]);
 
-  async function addFiles(list: FileList | File[]) {
-    if (!limits) {
-      early.current.push(...list);
-      return;
-    }
-    const added: Item[] = [...list].map((file) => {
-      const name = file.name.split(/[\\/]/).pop() || file.name;
-      const capability = capabilityOf(name, file.size, limits);
-      const rejected = capability === "too_large" || capability === "not_accepted";
-      return { key: nextKey.current++, file, name, ext: extensionOf(name), size: file.size,
-               capability, status: rejected ? "rejected" : "pending", pct: 0 };
-    });
-    setItems((current) => [...current, ...added]);
-    setBusy(true);
-    for (const item of added.filter((i) => i.status === "pending")) await send(item);
-    setBusy(false);
+  function addFiles(list: FileList | File[]) {
+    setProblem(null);
+    if (!limits) early.current.push(...list);
+    else uploads.add(list, limits);
   }
 
-  async function remove(item: Item) {
-    setProblem(null);
-    if (item.status === "done" && scanId && item.serverId) {
-      try {
-        await api.removeDraftFile(scanId, item.serverId);
-      } catch (caught) {
-        const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
-        setProblem(`${copy.title} ${copy.fix}`);
-        return;
-      }
-    }
-    setItems((current) => current.filter((i) => i.key !== item.key));
+  async function remove(keys: number[]) {
+    setProblem(await uploads.remove(keys));
   }
 
   async function cancel() {
-    if (scanId && items.some((i) => i.status === "done")) {
-      await api.deleteFiles(scanId).catch(() => undefined);  // expiry removes them otherwise
-    }
+    await uploads.discard();
     navigate("/scans");
+  }
+
+  // PRD U9: the name is saved before leaving for Configure
+  async function goNext() {
+    if (!scanId) return;
+    const failed = await uploads.saveName();
+    if (failed) { setProblem(failed); return; }
+    navigate(`/scans/${scanId}/configure`);
   }
 
   // PRD U1: drop files or a folder, or pick them
   function onDrop(event: DragEvent) {
     event.preventDefault();
-    if (event.dataTransfer.files.length) void addFiles(event.dataTransfer.files);
+    if (event.dataTransfer.files.length) addFiles(event.dataTransfer.files);
   }
 
+  // The time left moves with the clock, not only with progress events.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!inFlight) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [inFlight]);
+
   const done = items.filter((i) => i.status === "done");
-  const rejected = items.filter((i) => i.status === "rejected").length;
-  const inFlight = items.some((i) => i.status === "uploading" || i.status === "pending");
   const redactable = done.filter((i) => i.capability === "scan_and_redact").length;
-  const canContinue = done.length > 0 && !inFlight && scanId !== null;
-  const goNext = () => scanId && navigate(`/scans/${scanId}/configure`);
+  // web W7: continue while files finish uploading; Start Detection waits for them
+  const canContinue = scanId !== null && items.some((i) => i.status !== "error");
+  const used = items.filter((i) => i.status !== "error").reduce((sum, i) => sum + i.size, 0);
 
   if (!canRun) {
     return (
@@ -193,7 +172,7 @@ export function Upload() {
           <p className="page-lede">Add the files you want to check for personal, health and
             financial data. Nothing is scanned until you start the scan.</p>
         </div>
-        <Button variant="default" size="xl" disabled={!canContinue} onClick={goNext}>
+        <Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
           Continue to Configure<ArrowRight aria-hidden="true" />
         </Button>
       </header>
@@ -205,6 +184,15 @@ export function Upload() {
 
       <section aria-labelledby="drop-title" className="card"
                style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
+        <div className="upload-name">
+          <label htmlFor="upload-name" className="em">Upload name</label>
+          <Input id="upload-name" maxLength={200} value={uploads.name} autoComplete="off"
+                 aria-describedby="upload-name-help"
+                 onChange={(e: ChangeEvent<HTMLInputElement>) => uploads.setName(e.target.value)}
+                 onBlur={() => void uploads.saveName().then(setProblem)} />
+          <span id="upload-name-help" className="muted" style={{ fontSize: 13 }}>
+            Shown in Scans and reports.</span>
+        </div>
         <div className="drop" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
           <span className="drop-icon"><CloudUpload aria-hidden="true" /></span>
           <h2 id="drop-title" style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>
@@ -216,13 +204,13 @@ export function Upload() {
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 12 }}>
             <label className="browse">
               <input type="file" multiple className="sr-only" disabled={!limits}
-                     onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
+                     onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
               <FileIcon aria-hidden="true" />Browse Files
             </label>
             <label className="browse">
               <input type="file" multiple className="sr-only" disabled={!limits}
                      {...{ webkitdirectory: "" }}
-                     onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
+                     onChange={(e) => { if (e.target.files) addFiles(e.target.files); e.target.value = ""; }} />
               <Folder aria-hidden="true" />Browse Folder
             </label>
           </div>
@@ -239,89 +227,198 @@ export function Upload() {
         )}
       </section>
 
-      {items.length > 0 && limits && (
+      {(items.length > 0 || notAdded.length > 0) && limits && (
         <section aria-labelledby="files-title" className="card"
                  style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
-          <div style={{ padding: "0 20px", display: "flex", flexDirection: "column", gap: 2 }}>
-            <h2 id="files-title" style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Added Files</h2>
-            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-              {items.length} {items.length === 1 ? "file" : "files"}
-              {rejected > 0 && ` · ${rejected} rejected`}
-              {done.length > 0 && ` · ${redactable} of ${done.length} uploaded files can be redacted in this release`}
-            </p>
+          <div className="files-head">
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+              <h2 id="files-title" style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Added Files</h2>
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                {plural(items.length, "file")}{inFlight > 0 ? " will be scanned once uploads finish" : ""}
+                {done.length > 0 && ` · ${redactable} of ${done.length} uploaded files can be redacted in this release`}
+              </p>
+            </div>
+            {/* web W7: the upload's size against its limit */}
+            <div className="size-meter">
+              <div style={{ display: "flex", justifyContent: "space-between", gap: 12, fontSize: 13 }}>
+                <span className="muted">Upload size</span>
+                <span className="num">{formatBytes(used)} of {formatBytes(limits.max_upload_bytes)}</span>
+              </div>
+              <div className="bar" role="progressbar" aria-label="Upload size used"
+                   aria-valuenow={Math.min(100, Math.round((used / limits.max_upload_bytes) * 100))}
+                   aria-valuemin={0} aria-valuemax={100}>
+                <div style={{ width: `${Math.min(100, (used / limits.max_upload_bytes) * 100)}%` }} />
+              </div>
+            </div>
           </div>
           {problem && <p role="alert" className="inline-error" style={{ padding: "0 20px" }}>{problem}</p>}
-          <Table aria-label="Added files">
-            <TableHeader>
-              <TableRow>
-                <TableHead style={{ paddingLeft: 20 }}>File</TableHead>
-                <TableHead>Detected Type</TableHead>
-                <TableHead>Size</TableHead>
-                <TableHead>Capability</TableHead>
-                <TableHead>Upload</TableHead>
-                <TableHead><span className="sr-only">Actions</span></TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {items.map((item) => (
-                <TableRow key={item.key}
-                          className={item.status === "rejected" ? "row-rejected" : item.status === "error" ? "row-error" : ""}>
-                  <TableCell style={{ paddingLeft: 20 }}>
-                    <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                      <span className="file-icon"><FileIcon aria-hidden="true" /></span>
-                      <span style={{ fontWeight: 500 }}>{item.name}</span>
-                    </div>
-                  </TableCell>
-                  <TableCell>{TYPE_NAMES[item.ext] ?? (item.ext ? item.ext.slice(1).toUpperCase() : "Unknown")}</TableCell>
-                  <TableCell className="num">{formatBytes(item.size)}</TableCell>
-                  <TableCell style={{ whiteSpace: "normal", minWidth: 200 }}>
-                    <StatusBadge spec={CAPABILITY[item.capability]} />
-                    {capabilityNote(item, limits) && (
-                      <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>
-                        {capabilityNote(item, limits)}
-                      </span>
-                    )}
-                  </TableCell>
-                  <TableCell style={{ minWidth: 220, whiteSpace: "normal" }}>
-                    <UploadCell item={item} />
-                  </TableCell>
-                  <TableCell style={{ textAlign: "right", paddingRight: 16 }}>
-                    <div style={{ display: "inline-flex", gap: 4 }}>
-                      {item.status === "error" && (
-                        <Button variant="outline" className="h44" aria-label={`Retry upload of ${item.name}`}
-                                onClick={() => void send(item)}>
-                          <RotateCcw aria-hidden="true" />Retry
-                        </Button>
-                      )}
-                      <Button variant="ghost" size="icon" className="h44" aria-label={`Remove ${item.name}`}
-                              disabled={item.status === "uploading" || item.status === "pending"}
-                              onClick={() => void remove(item)}>
-                        <X aria-hidden="true" />
-                      </Button>
-                    </div>
-                  </TableCell>
+          {items.length > 0 && (
+            <Table aria-label="Added files">
+              <TableHeader>
+                <TableRow>
+                  <TableHead style={{ paddingLeft: 20 }}>File</TableHead>
+                  <TableHead>Detected Type</TableHead>
+                  <TableHead>Size</TableHead>
+                  <TableHead>Capability</TableHead>
+                  <TableHead>Upload</TableHead>
+                  <TableHead><span className="sr-only">Actions</span></TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
+              </TableHeader>
+              <TableBody>
+                {rowsOf(items).map((row) => row.kind === "file"
+                  ? <FileRow key={row.item.key} item={row.item} limits={limits}
+                             onRemove={(keys) => void remove(keys)} onRetry={uploads.retry} />
+                  : <FolderRow key={`folder-${row.name}`} name={row.name} items={row.items} now={now}
+                               onRemove={(keys) => void remove(keys)} onRetry={uploads.retry} />)}
+              </TableBody>
+            </Table>
+          )}
+          {notAdded.length > 0 && <NotAddedPanel files={notAdded} onDismiss={uploads.dismissNotAdded} />}
         </section>
       )}
 
       <div className="card" style={{ padding: "16px 20px", display: "flex", flexWrap: "wrap",
                                      alignItems: "center", justifyContent: "space-between", gap: 16 }}>
         <p className="muted" style={{ margin: 0, fontSize: 14, flex: "1 1 360px" }} aria-live="polite">
-          {inFlight || busy ? "Uploads are still running. You can continue when they finish."
-            : rejected > 0 ? "Rejected files won't be scanned."
+          {inFlight > 0 ? "You can continue while files finish uploading. Detection starts once they have."
+            : items.some((i) => i.status === "error") ? "Failed files can be retried, or removed."
             : done.length === 0 ? "Add at least one file to continue." : "Ready to set up detection."}
         </p>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
           <Button variant="outline" size="xl" onClick={() => void cancel()}>Cancel</Button>
-          <Button variant="default" size="xl" disabled={!canContinue} onClick={goNext}>
+          <Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
             Continue to Configure
           </Button>
         </div>
       </div>
     </>
+  );
+}
+
+interface RowProps { onRemove: (keys: number[]) => void; onRetry: (keys: number[]) => void }
+
+function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; limits: Limits }) {
+  const note = capabilityNote(item, limits);
+  const uploading = item.status === "uploading" || item.status === "pending";
+  return (
+    <TableRow className={item.status === "error" ? "row-error" : ""}>
+      <TableCell style={{ paddingLeft: 20 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="file-icon"><FileIcon aria-hidden="true" /></span>
+          <span style={{ fontWeight: 500 }}>{item.name}</span>
+        </div>
+      </TableCell>
+      <TableCell>{typeName(item.ext)}</TableCell>
+      <TableCell className="num">{formatBytes(item.size)}</TableCell>
+      <TableCell style={{ whiteSpace: "normal", minWidth: 200 }}>
+        <StatusBadge spec={CAPABILITY[item.capability]} />
+        {note && <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>{note}</span>}
+      </TableCell>
+      <TableCell style={{ minWidth: 220, whiteSpace: "normal" }}>
+        <UploadCell item={item} />
+      </TableCell>
+      <TableCell style={{ textAlign: "right", paddingRight: 16 }}>
+        <div style={{ display: "inline-flex", gap: 4 }}>
+          {item.status === "error" && (
+            <Button variant="outline" className="h44" aria-label={`Retry upload of ${item.name}`}
+                    onClick={() => onRetry([item.key])}>
+              <RotateCcw aria-hidden="true" />Retry
+            </Button>
+          )}
+          {/* PRD U4: a file can be cancelled while it uploads */}
+          <Button variant="ghost" size="icon" className="h44"
+                  aria-label={uploading ? `Cancel upload of ${item.name}` : `Remove ${item.name}`}
+                  onClick={() => onRemove([item.key])}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+function FolderRow({ name, items, now, onRemove, onRetry }: RowProps & { name: string; items: Item[]; now: number }) {
+  const total = items.reduce((sum, i) => sum + i.size, 0);
+  const failed = items.filter((i) => i.status === "error");
+  const done = items.filter((i) => i.status === "done").length;
+  const busy = items.some((i) => i.status === "pending" || i.status === "uploading");
+  const pct = total ? Math.floor((sentOf(items) / total) * 100) : 0;
+  const types = [...new Set(items.map((i) => typeName(i.ext)))];
+  const redactable = items.filter((i) => i.capability === "scan_and_redact").length;
+  const left = busy ? timeLeft(items, now) : null;
+  return (
+    <TableRow className={failed.length ? "row-error" : ""}>
+      <TableCell style={{ paddingLeft: 20 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <span className="file-icon"><Folder aria-hidden="true" /></span>
+          <span style={{ display: "flex", flexDirection: "column" }}>
+            <span style={{ fontWeight: 500 }}>{name}/</span>
+            <span className="muted" style={{ fontSize: 12 }}>Folder · {plural(items.length, "file")}</span>
+          </span>
+        </div>
+      </TableCell>
+      <TableCell style={{ whiteSpace: "normal" }}>
+        {types.length > 2 ? `${types.slice(0, 2).join(", ")} and ${types.length - 2} more` : types.join(", ")}
+      </TableCell>
+      <TableCell className="num">{formatBytes(total)}</TableCell>
+      <TableCell style={{ whiteSpace: "normal", minWidth: 200 }}>
+        {redactable} of {plural(items.length, "file")} can be redacted
+      </TableCell>
+      <TableCell style={{ minWidth: 220, whiteSpace: "normal" }}>
+        {busy ? (
+          <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+            <div className="bar" role="progressbar" aria-label={`Upload progress for ${name}`}
+                 aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+              <div style={{ width: `${pct}%` }} />
+            </div>
+            <span className="num" style={{ fontSize: 12 }}>
+              {pct}% · {done} of {plural(items.length, "file")}{left ? ` · ${left}` : ""}
+            </span>
+          </div>
+        ) : failed.length ? (
+          <>
+            <span className="warn-text">{plural(failed.length, "file")} didn't upload</span>
+            <span style={{ display: "block", fontSize: 12 }}>{errorCopy(failed[0].code ?? "upload_interrupted").fix}</span>
+          </>
+        ) : <span className="ok-text">Uploaded</span>}
+      </TableCell>
+      <TableCell style={{ textAlign: "right", paddingRight: 16 }}>
+        <div style={{ display: "inline-flex", gap: 4 }}>
+          {failed.length > 0 && !busy && (
+            <Button variant="outline" className="h44" aria-label={`Retry the failed files of ${name}`}
+                    onClick={() => onRetry(failed.map((i) => i.key))}>
+              <RotateCcw aria-hidden="true" />Retry
+            </Button>
+          )}
+          <Button variant="ghost" size="icon" className="h44"
+                  aria-label={busy ? `Cancel upload of ${name}` : `Remove ${name}`}
+                  onClick={() => onRemove(items.map((i) => i.key))}>
+            <X aria-hidden="true" />
+          </Button>
+        </div>
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** web W7: files that were not added, with the reason and the fix, instead of table rows. */
+function NotAddedPanel({ files, onDismiss }: { files: { key: number; name: string; size: number; reason: string }[];
+                                              onDismiss: () => void }) {
+  const shown = files.slice(0, 5);
+  return (
+    <div className="not-added" role="group" aria-labelledby="not-added-title">
+      <CircleAlert aria-hidden="true" />
+      <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1, minWidth: 0 }}>
+        <span id="not-added-title" style={{ fontWeight: 600 }}>{plural(files.length, "file")} not added</span>
+        <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
+          {shown.map((f) => (
+            <li key={f.key}><span className="em">{f.name}</span> ({formatBytes(f.size)}): {f.reason}</li>
+          ))}
+          {files.length > shown.length && <li>and {plural(files.length - shown.length, "more file")}</li>}
+        </ul>
+      </div>
+      <Button variant="ghost" className="h44" onClick={onDismiss}>Dismiss</Button>
+    </div>
   );
 }
 
@@ -342,13 +439,10 @@ function UploadCell({ item }: { item: Item }) {
       </div>
     );
   }
-  if (item.status === "rejected" && !item.code) {
-    return <span className="inline-error">Rejected</span>;
-  }
   const copy = errorCopy(item.code ?? "upload_interrupted");
   return (
     <>
-      <span className={item.status === "rejected" ? "inline-error" : "warn-text"}>{copy.title}</span>
+      <span className="warn-text">{copy.title}</span>
       <span style={{ display: "block", fontSize: 12 }}>{copy.fix}</span>
     </>
   );

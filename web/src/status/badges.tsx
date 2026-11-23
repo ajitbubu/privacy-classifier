@@ -6,7 +6,7 @@
  */
 import {
   Ban, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CirclePause, CirclePlay, Clock,
-  Download, Hourglass, PencilLine, ShieldCheck, Square, TriangleAlert, type LucideIcon,
+  Download, Hourglass, PencilLine, RefreshCw, ShieldCheck, Square, TriangleAlert, type LucideIcon,
 } from "lucide-react";
 
 import { Badge } from "../ds";
@@ -22,7 +22,7 @@ export const SCAN_STATES = {
   draft: { variant: "outline", icon: PencilLine, label: "Draft" },
   queued: { variant: "secondary", icon: Clock, label: "Queued" },
   waiting_for_worker: { variant: "secondary", icon: Clock, label: "Waiting for a worker" },
-  running: { variant: "info", icon: CirclePlay, label: "Running" },
+  running: { variant: "info", icon: RefreshCw, label: "Running" },  // web W41: as mockup 05
   pausing: { variant: "warning", icon: Hourglass, label: "Pausing" },
   // web K3: Stop finishes the file in hand first.
   stopping: { variant: "warning", icon: Hourglass, label: "Stopping" },
