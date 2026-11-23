@@ -59,9 +59,9 @@ describe("Sources", () => {
     mockFetch({ "GET /v1/sources": { sources: [source("p", { name: "payroll", kind: "sql" })] } });
     renderPage();
     const section = await screen.findByRole("region", { name: "Available Connectors" });
-    expect(within(section).getAllByRole("button")).toHaveLength(CONNECTORS.length);
-    const cards = within(section).getAllByRole("listitem");
+    const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
     expect(cards).toHaveLength(CONNECTORS.length);
+    expect(within(section).getAllByRole("button", { name: /^(Set up|Configure|View job file for) / })).toHaveLength(CONNECTORS.length);
     const salesforce = cards.find((c) => c.textContent?.includes("Salesforce"))!;
     expect(salesforce.textContent).toContain("CRM");
     expect(salesforce.textContent).toContain("Available");
@@ -70,6 +70,33 @@ describe("Sources", () => {
     expect(within(section).getByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ })).toBeTruthy();
     expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
     expect(section.textContent).toContain(`Not available in this release: ${NOT_AVAILABLE.join(", ")}.`);
+  });
+
+  // web W42: what is already connected is marked, first, with its connections named, and
+  // its card leads to just those connections.
+  it("marks the connectors already connected and leads to their connections", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [
+      source("a", { name: "branch-share" }), source("b", { name: "white-paper", status: "failing" }),
+      source("c", { name: "payroll", kind: "sql" })] } });
+    renderPage();
+    const user = userEvent.setup();
+    const section = await screen.findByRole("region", { name: "Available Connectors" });
+    const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
+    expect(cards.slice(0, 2).map((c) => within(c).getByRole("heading").textContent))
+      .toEqual(["Folder or file share", "PostgreSQL, MySQL or MariaDB"]);  // connected first
+    expect(cards[0].textContent).toContain("Connected · 2");
+    expect(cards[1].textContent).toContain("Connected");
+    expect(cards[2].textContent).not.toContain("Connected");
+    expect(cards[2].textContent).toContain("Available");
+    const named = within(cards[0]).getByRole("list", { name: "Connections to Folder or file share" });
+    expect(named.textContent).toContain("branch-share · Working");
+    expect(named.textContent).toContain("white-paper · Last run failed");
+    await user.click(within(cards[0]).getByRole("button", { name: "View 2 connections" }));
+    const table = screen.getByRole("table", { name: "Connected sources" });
+    expect(within(table).getAllByRole("row")).toHaveLength(3);  // header + the two folders
+    expect(screen.getByText("Showing Folder or file share only")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Show All" }));
+    expect(within(screen.getByRole("table", { name: "Connected sources" })).getAllByRole("row")).toHaveLength(4);
   });
 
   // Anyone not an administrator gets the job file: no credential is typed into the page, and

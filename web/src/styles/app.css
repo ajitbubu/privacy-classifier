@@ -952,6 +952,18 @@ a.ov-reg { text-decoration: none; color: inherit; }
   margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
 .src-cat-state { font-size: 13px; color: var(--muted-foreground); min-width: 0; overflow-wrap: anywhere; }
 .src-cat-state--bad { color: var(--destructive); }
+/* A connector already connected: marked, its connections named, a way to just those. */
+.src-cat-card--connected { box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--success, #16a34a) 45%, var(--border)); }
+.src-cat-chips { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.src-cat-connected { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 10px; border-radius: 6px;
+  font-size: 13px; font-weight: 600; background: var(--success-subtle, #E6F4EA); color: #16602F; }
+.src-cat-connected svg { width: 14px; height: 14px; }
+.src-cat-conns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.src-cat-view { padding: 0; border: 0; background: none; font: inherit; font-size: 13px; color: var(--primary); cursor: pointer;
+  text-align: left; min-height: 44px; overflow-wrap: anywhere; }
+.src-cat-view:hover { text-decoration: underline; }
+.src-cat-view:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.src-kind-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
 .ad-drawer-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 48px;
   height: 48px; border-radius: 12px; background: var(--accent); color: var(--primary); }
 .ad-drawer-icon svg { width: 24px; height: 24px; }

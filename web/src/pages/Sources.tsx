@@ -12,7 +12,7 @@
  * gap T59: a folder on the scanning machine needs no job file: an administrator picks it
  * (Scan a Folder) and the worker reads it in place, now and optionally on an interval.
  */
-import { Cloud, Copy, Database, Download, Folder, FolderOpen, FolderUp, Lock, Server } from "lucide-react";
+import { CircleCheck, Cloud, Copy, Database, Download, Folder, FolderOpen, FolderUp, Lock, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -390,8 +390,11 @@ export function Sources() {
     }
   }
   const [query, setQuery] = useState("");
+  // web W42: My Connections narrowed to one connector, from its card
+  const [kindFilter, setKindFilter] = useState<string | null>(null);
   const all = data?.sources ?? [];
-  const list = all.filter((s) => s.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const list = all.filter((s) => s.name.toLowerCase().includes(query.trim().toLowerCase())
+    && (!kindFilter || s.kind === kindFilter));
   const failing = all.filter((s) => s.status === "failing").length;
   const waiting = admin ? saved.filter((x) => !all.some((s) => s.name === x.name)) : [];
   const connections = all.length + waiting.length;
@@ -415,7 +418,7 @@ export function Sources() {
 
       <TabsList variant="line" className="tabs44 src-tabs" aria-label="Sources">
         <TabsTrigger active={tab === "catalog"} onSelect={() => setTab("catalog")}>Connector Catalog</TabsTrigger>
-        <TabsTrigger active={tab === "connections"} onSelect={() => setTab("connections")}>
+        <TabsTrigger active={tab === "connections"} onSelect={() => { setKindFilter(null); setTab("connections"); }}>
           My Connections ({connections})</TabsTrigger>
       </TabsList>
 
@@ -429,22 +432,46 @@ export function Sources() {
             </p>
           </div>
           <ul className="src-cat-grid">
-            {CONNECTORS.map((c) => {
+            {/* Connected connectors first, each marked, with its connections named (web W42) */}
+            {[...CONNECTORS].sort((a, b) => Number(connectionsOf(b.kind).length > 0) - Number(connectionsOf(a.kind).length > 0))
+              .map((c) => {
               const mine = connectionsOf(c.kind);
               const one = mine.length === 1 ? mine[0] : null;
               const configurable = admin && one !== null && c.kind !== "fs" && saved.some((x) => x.name === one.name);
+              const shown = all.some((s) => s.kind === c.kind);  // in the My Connections table
               return (
-                <li key={c.kind} className="card src-cat-card">
+                <li key={c.kind} className={mine.length ? "card src-cat-card src-cat-card--connected" : "card src-cat-card"}>
                   <div className="src-cat-top">
                     <span className={`src-cat-icon src-cat-icon--${c.category.toLowerCase()}`} aria-hidden="true"><c.icon aria-hidden="true" /></span>
-                    <span className="src-cat-chip">{c.category}</span>
+                    <span className="src-cat-chips">
+                      {mine.length > 0 && (
+                        <span className="src-cat-connected"><CircleCheck aria-hidden="true" />
+                          Connected{mine.length > 1 ? ` · ${mine.length}` : ""}</span>
+                      )}
+                      <span className="src-cat-chip">{c.category}</span>
+                    </span>
                   </div>
                   <h3 className="src-cat-name">{c.name}</h3>
                   <p className="src-cat-desc">{c.examples}</p>
+                  {mine.length > 1 && (
+                    <ul className="src-cat-conns" aria-label={`Connections to ${c.name}`}>
+                      {mine.slice(0, 3).map((m) => (
+                        <li key={m.name}><span className="cell-strong">{m.name}</span>
+                          <span className={m.bad ? "src-cat-state--bad" : "muted"}> · {m.text}</span></li>
+                      ))}
+                      {mine.length > 3 && <li className="muted">and {mine.length - 3} more</li>}
+                    </ul>
+                  )}
                   <div className="src-cat-foot">
-                    <span className={one?.bad ? "src-cat-state src-cat-state--bad" : "src-cat-state"}>
-                      {mine.length === 0 ? "Available" : one ? `${one.name} · ${one.text}` : `${mine.length} connections`}
-                    </span>
+                    {mine.length === 0 ? <span className="src-cat-state">Available</span>
+                      : one && !shown ? <span className={one.bad ? "src-cat-state src-cat-state--bad" : "src-cat-state"}>{one.name} · {one.text}</span>
+                      : (
+                        <button type="button" className="src-cat-view"
+                                onClick={() => { setKindFilter(c.kind); setQuery(""); setTab("connections"); }}>
+                          {one ? <>{one.name} · <span className={one.bad ? "src-cat-state--bad" : undefined}>{one.text}</span></>
+                            : `View ${mine.length} connections`}
+                        </button>
+                      )}
                     {configurable && one ? (
                       <Button variant="outline" aria-label={`Configure ${one.name}`} onClick={() => edit(one.name)}>Configure</Button>
                     ) : admin ? (
@@ -479,6 +506,12 @@ export function Sources() {
                        value={query} onChange={(e: { target: { value: string } }) => setQuery(e.target.value)} />
               )}
             </div>
+            {kindFilter && (
+              <p className="section-pad-x src-kind-filter">
+                <span className="src-cat-chip">Showing {KIND_NAMES[kindFilter] ?? kindFilter} only</span>
+                <Button variant="ghost" size="sm" onClick={() => setKindFilter(null)}><X aria-hidden="true" />Show All</Button>
+              </p>
+            )}
             {all.length === 0 && data && (
               <p className="section-pad-x"><Button variant="outline" onClick={() => setTab("catalog")}>Open the Connector Catalog</Button></p>
             )}
