@@ -382,16 +382,30 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
     await noRawValues(page);
     await shot(page, name);
   }
-  // Each connector's job file stays inside its dialog: its long lines scroll, never widen
-  // the panel (the dialog grid's column grew to the longest line and the content spilled out).
+  // Each connector's dialog stays inside the panel: a job file's long lines scroll, never widen
+  // it (the dialog grid's column grew to the longest line and the content spilled out). For an
+  // administrator a connector opens its form (web W24), a folder the folder picker; the job
+  // file is one click away.
   await rail.getByRole("link", { name: /^Sources/ }).click();
+  const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
+    el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
   for (const connector of ["Folder or file share", "PostgreSQL", "Amazon S3", "SFTP", "SharePoint Online"]) {
     await page.getByRole("region", { name: /Connect Another Source/ }).getByRole("button", { name: new RegExp(connector) }).click();
-    const dialog = page.getByRole("dialog");
-    await expect(dialog.locator("pre")).toBeVisible();
-    expect(await dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
-      el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length)).toBe(0);
-    await dialog.getByRole("button", { name: "Close" }).click();
+    if (connector === "Folder or file share") {
+      const picker = page.getByRole("dialog", { name: "Scan a Folder on This Server" });
+      await expect(picker).toBeVisible();
+      expect(await fits(picker)).toBe(0);
+      await picker.getByRole("button", { name: "Close" }).click();
+      continue;
+    }
+    const form = page.getByRole("dialog", { name: /^Connect / });
+    await expect(form.getByRole("button", { name: "Test Connection" })).toBeEnabled();
+    expect(await fits(form)).toBe(0);
+    await form.getByRole("button", { name: "Use a Job File Instead" }).click();
+    const jobFile = page.getByRole("dialog", { name: /With a Job File/ });
+    await expect(jobFile.locator("pre")).toBeVisible();
+    expect(await fits(jobFile)).toBe(0);
+    await jobFile.getByRole("button", { name: "Close" }).click();
   }
   // Findings lists the scan's items as shapes.
   await rail.getByRole("link", { name: "Findings" }).click();
