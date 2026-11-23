@@ -24,6 +24,11 @@ export function activeMs(scan: Scan, now: number): number {
   return active;
 }
 
+/** An estimate in words: "About 12 min", or "Less than a minute" (never "About Under a minute"). */
+export function aboutLeft(ms: number): string {
+  return ms < 60_000 ? "Less than a minute" : `About ${formatDuration(ms)}`;
+}
+
 /** "About 12 min", "Estimating…", "After you resume", or "—" when there is nothing to estimate. */
 export function timeLeft(scan: Scan, finished: number, now: number): string {
   if (scan.state === "paused" || scan.state === "pausing") return "After you resume";
@@ -31,7 +36,7 @@ export function timeLeft(scan: Scan, finished: number, now: number): string {
   const active = activeMs(scan, now);
   const pct = (finished / scan.files_total) * 100;
   if (finished === 0 || pct < ESTIMATE_AFTER_PCT || active < ESTIMATE_AFTER_MS) return "Estimating…";
-  return `About ${formatDuration((active / finished) * (scan.files_total - finished))}`;
+  return aboutLeft((active / finished) * (scan.files_total - finished));
 }
 
 /** PRD P8: files per minute of active time, once a minute of it has passed. */

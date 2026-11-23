@@ -393,11 +393,12 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     full width (12 weeks need it), categories beside risk hotspots, then active scans;
     regulation packs as rows of bars.
   - **Scans:** tiles, the list panel, then scans finished by week beside Scheduled Scans.
+    Replaced by W41: the Scans page follows mockup 05, with no tiles or chart.
   - **Findings:** tiles; needs action by category beside the top data types (a new `type_counts`
     from /v1/findings: per data type, how many need action, under the page's filters); the table
     and the finding detail as before.
   - Nothing else changes: the same data, the same counts kept apart (K15), finished stays grey (K10).
-- [ ] **W41** The Scans page as mockup 05 Running Scans (asked 2026-11-22). Decided 2026-11-22:
+- [x] **W41** The Scans page as mockup 05 Running Scans (asked 2026-11-22). Decided 2026-11-22:
   - **Scope:** source runs (folder sources and scheduled jobs) are listed with the upload scans and
     have their own Pause / Resume / Stop.
   - **Layout:** the page is the list only. Title "Running Scans"; no number tiles, weekly chart or
@@ -417,7 +418,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
       stopped but not resumed here: its next scheduled run goes on.
     - Uploads first, between files (gap T59): a folder run gives way to a queued upload scan or
       redaction. It ends paused and is asked for again.
-  - [ ] **Web:** the list as the mockup:
+  - [x] **Web:** the list as the mockup:
     - columns Scan (source and files), State (Running with its icon), Progress with %, Findings So
       Far, Time (left and elapsed), Started By (initials and name), and the controls;
     - filters: search, state, source, person, period, and Clear Filters;

@@ -104,7 +104,7 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await expect(page.getByText(/Stopped with partial results/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Scan the Other/ })).toHaveCount(0);
   await page.goto("/scans");
-  await expect(page.getByRole("heading", { name: "Scans", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Running Scans", exact: true })).toBeVisible();
   await shot(page, "8-running-scans");
 });
 
