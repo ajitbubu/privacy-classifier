@@ -73,6 +73,10 @@ sftp = [
 ibmi = [
     "JPype1>=1.5,<2",
 ]
+# MongoDB sources (gap T56)
+mongodb = [
+    "pymongo>=4.6,<5",
+]
 columnar = [
     "fastavro>=1.9,<2",
     "pyarrow>=17,<27",
@@ -123,7 +127,7 @@ python_version = "3.12"
 module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "paddleocr.*",
           "paramiko.*", "pyarrow.*", "pypdfium2.*", "pytesseract.*", "regex.*", "fastavro.*",
           "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*",
-          "jpype.*"]
+          "jpype.*", "pymongo.*", "bson.*"]
 ignore_missing_imports = true
 
 # gap T50: `pytest --cov` fails under 85% (89% on 2026-11-19). Migrations run inside

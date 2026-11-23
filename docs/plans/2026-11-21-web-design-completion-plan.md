@@ -148,7 +148,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
   (U4, U9) Done 2026-11-22: the files live in an uploads store above the pages
   (web/src/upload-queue/UploadQueue.tsx), so uploads keep running on Configure, whose Start Detection waits
-  for them; the server holds a reservation per file still streaming (migration 0021, renewed every
+  for them; the server holds a reservation per file still streaming (migration 0022, renewed every
   30 s, given up after 120 s), refuses `/start` while one is live (`uploads_in_progress`) and counts
   them in the upload's size limit; `PATCH /v1/upload-scans/{id}` renames the upload. Files the
   server cannot take go to the Not Added panel with the reason and the fix. PRD U4 Built; U9 stays
@@ -206,6 +206,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   secret-file name). Shown as the Scans page's Scheduled Scans card (canvas 03 Scans, which
   also adds the totals, search, pack filter and Pack column to Scans). Left: Run Now (the
   run-request queue) and the canvas's on/off switch (schedules live in job files until W23).
+  For folder sources, Run Now and sources kept in the database come with requirements-gap plan
+  T59 (2026-11-22): a folder on the scanning machine chosen in the UI, run by the upload worker.
 - [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
 - [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,

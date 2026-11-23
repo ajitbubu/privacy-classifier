@@ -22,7 +22,6 @@ are not downloaded.
 
 import json
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
@@ -31,28 +30,12 @@ from typing import Any, cast
 
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
-
-MAX_ATTEMPTS = 5
-MAX_RETRY_AFTER_SECONDS = 60
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any,
-                         newurl: str) -> None:
-        return None  # surfaced as HTTPError 302; followed by hand without the token
+from .http import LOCAL_HOSTS, Http, check_endpoint
+from .http import HttpStatus as _Status
 
 
 def _check_endpoint(url: str) -> str:
-    parts = urllib.parse.urlsplit(url)
-    if parts.scheme == "https" or (parts.scheme == "http"
-                                   and parts.hostname in ("127.0.0.1", "localhost")):
-        return url.rstrip("/")
-    raise SourceError("sharepoint_endpoint_not_https")
-
-
-class _Status(Exception):
-    def __init__(self, status: int, headers: Any = None):
-        self.status, self.headers = status, headers or {}
+    return check_endpoint(url, "sharepoint_endpoint_not_https")
 
 
 class SharePointConnector:
@@ -71,33 +54,15 @@ class SharePointConnector:
         self.selection = Selection(include, exclude)
         self.graph_url = _check_endpoint(graph_url)
         self.authority = _check_endpoint(authority)
-        self.sleep = sleep or (lambda seconds: time.sleep(seconds))
         self.stats = {"skipped_unsupported": 0, "throttled_retries": 0}
-        self._opener = urllib.request.build_opener(_NoRedirect)
+        self._http = Http(self.stats, sleep)
         self._token: str | None = None
         self._token_until = 0.0  # monotonic time to fetch a new token at
         self._drive_id: str | None = None
 
     # --- HTTP -----------------------------------------------------------------
     def _send(self, request: urllib.request.Request) -> bytes:
-        """The body, retrying throttling. Raises _Status for other HTTP errors."""
-        for attempt in range(MAX_ATTEMPTS):
-            try:
-                with self._opener.open(request, timeout=60) as response:
-                    return cast(bytes, response.read(MAX_BYTES + 1))
-            except urllib.error.HTTPError as exc:
-                if exc.code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
-                    try:
-                        wait = float(exc.headers.get("Retry-After", "5"))
-                    except ValueError:
-                        wait = 5.0
-                    self.stats["throttled_retries"] += 1
-                    self.sleep(min(max(wait, 0.0), MAX_RETRY_AFTER_SECONDS))
-                    continue
-                raise _Status(exc.code, exc.headers) from None
-            except (urllib.error.URLError, TimeoutError, OSError):
-                raise _Status(0) from None
-        raise _Status(429)
+        return self._http.send(request)
 
     def _token_value(self) -> str:
         if self._token and time.monotonic() < self._token_until:
@@ -217,7 +182,7 @@ class SharePointConnector:
                 if not location:
                     raise
             if urllib.parse.urlsplit(location).scheme != "https" and \
-                    urllib.parse.urlsplit(location).hostname not in ("127.0.0.1", "localhost"):
+                    urllib.parse.urlsplit(location).hostname not in LOCAL_HOSTS:
                 raise AssetReadError("read_failed")
             return self._send(urllib.request.Request(location))  # no token
         except _Status as exc:

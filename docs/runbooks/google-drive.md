@@ -1,0 +1,87 @@
+# Google Drive sources
+
+A scheduled job can scan the files in a Google Drive folder or shared drive with
+`source: {kind: gdrive}` (gap T55). Each file is an asset, as in a folder job:
+- unchanged files are not downloaded again;
+- Google Docs, Sheets and Slides are exported (DOCX, XLSX, PDF) and scanned like those files.
+
+Written from the code and its tests against a fake of Google's API. It has not yet been
+run against a real drive (that test is T58).
+
+## What you need
+
+- **Outbound https from the scanner** to `oauth2.googleapis.com` and `www.googleapis.com`.
+  An air-gapped site cannot use this source.
+- **A Google Cloud project** with the Google Drive API enabled.
+- **A service account** in that project, with a JSON key. Put the key file where only the
+  scanner's user can read it, mounted as a secret. It is a credential: rotate it as you
+  would a password.
+- **Access for the service account.** Choose one:
+  - **Share what to scan with it** (simplest). Share the folder with the service account's
+    email as a Viewer, or add it to the shared drive as a Viewer. The job's `folder_id` is
+    the last part of the folder's URL (`https://drive.google.com/drive/folders/<id>`). For a
+    shared drive, set `drive_id` instead.
+  - **Domain-wide delegation** (Google Workspace). A Workspace admin grants the service
+    account's client ID the scope `https://www.googleapis.com/auth/drive.readonly` under
+    Security, API controls, Domain-wide delegation. Then set `subject` to the user whose
+    Drive to scan. `folder_id: root` is their My Drive.
+
+The scanner asks only for `drive.readonly`: it cannot change or delete a file.
+
+## The job file
+
+```yaml
+version: 1
+name: team-drive
+source:
+  kind: gdrive
+  credentials_secret: /run/secrets/gdrive-service-account.json
+  folder_id: 1AbCdEfGhIjKlMnOpQrStUvWxYz     # or "root"; or set drive_id for a shared drive
+  # drive_id: 0AbCdEfGhIjKlUk9PVA
+  # subject: someone@example.com             # domain-wide delegation only
+  include: ["**"]
+  exclude: ["Archive/**"]
+interval_minutes: 1440
+```
+
+Then `privacy-scan sources test --job team-drive.yaml`. It lists the files and downloads one.
+
+## How it reads
+
+- **Subfolders** are read too. A folder reached twice (Drive lets a folder have more than one
+  parent) is read once. Shortcuts are never followed.
+- **Google files** are exported, and their extension added to the name: `Budget` becomes
+  `Budget.xlsx`. Forms, Drawings, Sites and other Google types are counted as unsupported.
+- **Names:**
+  - a "/" in a name becomes "_";
+  - Drive allows two files with one name in one folder, so the second one (by id) is listed
+    as `name~<start of its id>.ext`;
+  - paths and names are masked before they are stored, as for any source.
+- **Unchanged files** (by checksum and size, or a Google file's version) are skipped on
+  later runs.
+- Files in the trash are not listed.
+
+## Errors
+
+| Code | Cause | Fix |
+|---|---|---|
+| `gdrive_endpoint_not_https` | `api_url` or `token_url` is not https | Leave them at Google's defaults |
+| `gdrive_credentials_unreadable` | The key file is missing or unreadable | Mount the secret; check its owner |
+| `gdrive_credentials_invalid` | The file is not a service account JSON key | Download a new JSON key for the service account |
+| `gdrive_auth_failed` | The key was deleted or disabled, delegation was not granted for `subject`, or the server's clock is far off | Check the key and the delegation; sync the clock (NTP) |
+| `gdrive_unreachable` | No route to Google (proxy, firewall, DNS) | Allow outbound https to the two hosts |
+| `gdrive_access_denied` | The Drive API is not enabled in the project, or the account may not list the folder | Enable the API; share the folder with the account |
+| `gdrive_folder_missing` | Wrong `folder_id` or `drive_id`, or not shared with the account | Check the id from the folder's URL and its sharing |
+| `gdrive_throttled`, `throttled` | Google stayed busy (429/503) after the retries | Run again later |
+| `permission_denied` | One file cannot be downloaded: no download permission, or a Google file too large to export (Google's limit is 10 MB) | Share it, or exclude it |
+| `file_size_limit` | The file is over the extraction limit | Exclude it, or split it |
+| `asset_vanished` | A file listed earlier was deleted or moved | Nothing, if it was on purpose |
+
+Errors never carry the key, the token, file names or ids.
+
+## Limits
+
+- Google's "rate limit exceeded" answers come as 403 and are not retried: that file is
+  `permission_denied` for that run. The next run reads it again.
+- No change watch: `watch: true` does not apply.
+- Comments, revisions and a file's older versions are not scanned.

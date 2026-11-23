@@ -17,6 +17,8 @@ One process, one scan at a time:
            results when the last one is in
     -> release(completed)
   then any queued redaction run (redaction_service.RedactionService)
+  then, only when neither had work: one requested or due folder source (gap T59,
+    jobs/folders.FolderScans), read in place by jobs.run_job; the heartbeat goes on
   every few minutes: the retention sweep (retention.sweep)
 
 Lost lease: the run is marked superseded and the worker stops touching the scan.
@@ -42,6 +44,7 @@ from .detectors.merge import (
 )
 from .extract.core import MAX_BYTES, extract_stream
 from .extract.isolation import run_isolated, set_memory_limit
+from .jobs.folders import FolderScans
 from .jobs.jobs import safe_code, scan_config_hash, tier_for
 from .pipeline import Pipeline
 from .policy.catalog import selected_entities
@@ -122,9 +125,12 @@ class ScanWorker:
                  keyring: KeyRing, settings: Settings, worker_id: str | None = None,
                  child_target: Callable[..., None] = _extract_child,
                  poll_seconds: float = POLL_SECONDS,
-                 redactions: RedactionService | None = None):
+                 redactions: RedactionService | None = None,
+                 folder_scans: FolderScans | None = None):
         self.store, self.storage, self.pipeline = store, storage, pipeline
         self.redactions = redactions
+        self.folder_scans = folder_scans  # gap T59
+        self._last_sweep = 0.0  # monotonic time of the last retention sweep
         self.keyring, self.settings = keyring, settings
         self.worker_id = worker_id or str(uuid.uuid4())
         self.started_ms = int(time.time() * 1000)
@@ -139,20 +145,9 @@ class ScanWorker:
         self.store.worker_heartbeat(self.worker_id, self.started_ms)
 
     def serve(self, stop: threading.Event, idle_seconds: float = 2.0) -> None:
-        last_sweep = 0.0
         while not stop.is_set():
             try:
-                self.heartbeat()
-                if time.monotonic() - last_sweep > retention.SWEEP_SECONDS:
-                    last_sweep = time.monotonic()
-                    retention.sweep(self.store, self.storage)
-                    # gap T26c: vault rows past PII_VAULT_RETENTION_DAYS.
-                    vault = getattr(self.redactions, "vault", None)
-                    if vault is not None:
-                        vault.sweep()
-                busy = self.run_once()
-                if self.redactions is not None:
-                    busy = self.redactions.run_once() or busy
+                busy = self.step()
             except Exception as exc:
                 # One failing step (a locked database, a full disk) must not end
                 # the worker: its claims go stale and are recovered. Only the
@@ -161,6 +156,25 @@ class ScanWorker:
                 busy = False
             if not busy:
                 stop.wait(idle_seconds)
+
+    def step(self) -> bool:
+        """One pass of the loop. Returns True when it did work (the loop goes straight on)."""
+        self.heartbeat()
+        if time.monotonic() - self._last_sweep > retention.SWEEP_SECONDS:
+            self._last_sweep = time.monotonic()
+            retention.sweep(self.store, self.storage)
+            # gap T26c: vault rows past PII_VAULT_RETENTION_DAYS.
+            vault = getattr(self.redactions, "vault", None)
+            if vault is not None:
+                vault.sweep()
+        busy = self.run_once()
+        if self.redactions is not None:
+            busy = self.redactions.run_once() or busy
+        # gap T59: a folder source only when no upload scan or redaction had work (uploads
+        # first); one already running is not interrupted.
+        if not busy and self.folder_scans is not None:
+            busy = self.folder_scans.run_once()
+        return busy
 
     def run_once(self) -> bool:
         """Claim and process one queued scan. Returns False when none was queued."""
@@ -372,6 +386,8 @@ def main() -> int:
                             store, storage, pipeline, settings=settings,
                             pseudonym_key=load_pseudonym_key(settings.pseudonym_key_file),
                             vault=build_vault(settings), keyring=keyring))  # gap T26c, T52a
+    worker.folder_scans = FolderScans(store, pipeline, keyring, settings,
+                                      heartbeat=worker.heartbeat)  # gap T59
     stop = threading.Event()
     try:
         worker.serve(stop)

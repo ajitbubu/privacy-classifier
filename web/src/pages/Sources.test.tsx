@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../ds";
 import type { SourceView } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
+import { SessionContext } from "../session/SessionGate";
 import { mockFetch } from "../test/mockApi";
 import { CONNECTORS, jobFile, NOT_AVAILABLE, slug, Sources } from "./Sources";
 
@@ -13,12 +14,19 @@ function source(id: string, extra: Partial<SourceView> = {}): SourceView {
   return { id, name: `src-${id}`, kind: "fs", created_ms: 1, status: "ok",
            latest_run: { status: "completed", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: null },
            schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7 },
-           next_run_ms: null, assets_scanned: 12, values: 31, top_category: "pi", risk: "high", packs: ["GDPR", "HIPAA"], ...extra };
+           next_run_ms: null, assets_scanned: 12, values: 31, top_category: "pi", risk: "high", packs: ["GDPR", "HIPAA"],
+           folder_source: false, scan_requested: false, ...extra };
 }
 
-function renderPage() {
-  return render(<MemoryRouter><AnnouncerProvider><Sources /></AnnouncerProvider></MemoryRouter>);
+function renderPage(role: "viewer" | "reviewer" | "admin" | null = null) {
+  const session = { actor: "alex", signed_in_with: "session" as const, role, csrf: null, expires_ms: null };
+  return render(
+    <SessionContext.Provider value={{ session, signOut: async () => {} }}>
+      <MemoryRouter><AnnouncerProvider><Sources /></AnnouncerProvider></MemoryRouter>
+    </SessionContext.Provider>);
 }
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -90,6 +98,91 @@ describe("Sources", () => {
     const sql = CONNECTORS.find((c) => c.kind === "sql")!;
     expect(jobFile(sql, 'a "b": c')).toContain('name: "a \\"b\\": c"');
     expect(slug("  Finance Share!! ")).toBe("finance-share");
+  });
+
+  // gap T59: an administrator picks a folder on the scanning machine, one level at a time,
+  // and scans it in place; the name follows the folder until it is typed.
+  it("scans a folder on this server where it is", async () => {
+    const listings = [
+      { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
+      { path: "/srv", parent: null, supported_files: 0, truncated: false,
+        folders: [{ name: "Finance Share", path: "/srv/Finance Share" }] },
+      { path: "/srv/Finance Share", parent: "/srv", supported_files: 7, truncated: true, folders: [] },
+    ];
+    let created: unknown = null;
+    const fetchMock = mockFetch({
+      "GET /v1/sources": { sources: [] },
+      "GET /v1/folders": () => listings.shift(),
+      "POST /v1/folder-sources": (init: RequestInit) => { created = JSON.parse(String(init.body)); return { ...(created as object) }; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Scan a Folder" }));
+    const drawer = await screen.findByRole("dialog", { name: "Scan a Folder on This Server" });
+    const scan = within(drawer).getByRole("button", { name: "Scan This Folder" });
+    expect(scan.hasAttribute("disabled")).toBe(true);  // no folder chosen yet
+    await user.click(await within(drawer).findByRole("button", { name: "/srv" }));
+    await user.click(await within(drawer).findByRole("button", { name: "Finance Share" }));
+    expect(await within(drawer).findByText(/7 files here of a type the scanner reads/)).toBeTruthy();
+    expect(drawer.textContent).toContain("not every subfolder is shown");
+    expect(drawer.textContent).toContain("No subfolders here.");
+    expect((within(drawer).getByRole("textbox", { name: "Source name" }) as HTMLInputElement).value).toBe("finance-share");
+    const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/v1/folders"));
+    expect(urls).toEqual(["/api/v1/folders", "/api/v1/folders?path=%2Fsrv", "/api/v1/folders?path=%2Fsrv%2FFinance+Share"]);
+    await user.click(within(drawer).getByRole("button", { name: "Scan This Folder" }));
+    expect(created).toEqual({ name: "finance-share", path: "/srv/Finance Share", scan_now: true, interval_minutes: null });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says why a folder can't be scanned, with its fix", async () => {
+    mockFetch({
+      "GET /v1/sources": { sources: [] },
+      "GET /v1/folders": { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
+      "POST /v1/folder-sources": () => json(409, { detail: "source_name_taken" }),
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Scan a Folder" }));
+    const drawer = await screen.findByRole("dialog", { name: "Scan a Folder on This Server" });
+    await user.click(await within(drawer).findByRole("button", { name: "/srv" }));
+    const name = within(drawer).getByRole("textbox", { name: "Source name" });
+    await user.clear(name);
+    await user.type(name, "has space");
+    expect(within(drawer).getByRole("button", { name: "Scan This Folder" }).hasAttribute("disabled")).toBe(true);
+    await user.clear(name);
+    await user.type(name, "srv");
+    await user.click(within(drawer).getByRole("button", { name: "Scan This Folder" }));
+    expect((await within(drawer).findByRole("alert")).textContent).toContain("A source already has that name.");
+  });
+
+  // gap T59: Scan Now on a folder source (not on a job-file source), off while one is asked for.
+  it("asks for a folder source to be scanned now", async () => {
+    let asked = 0;
+    mockFetch({
+      "GET /v1/sources": { sources: [source("f", { folder_source: true }), source("r", { folder_source: true, scan_requested: true }),
+                                     source("j")] },
+      "POST /v1/folder-sources/src-f/scan": () => { asked += 1; return { requested: true }; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    const table = await screen.findByRole("table", { name: "Connected sources" });
+    await user.click(within(table).getByRole("button", { name: "Scan src-f now" }));
+    expect(asked).toBe(1);
+    expect(within(table).getByRole("button", { name: "Scan src-r now" }).hasAttribute("disabled")).toBe(true);
+    expect(within(table).getByText("Scan requested")).toBeTruthy();
+    expect(within(table).queryByRole("button", { name: "View job file for src-f" })).toBeNull();
+    expect(within(table).getByRole("button", { name: "View job file for src-j" })).toBeTruthy();
+    expect(table.textContent).toContain("chosen in this app");
+  });
+
+  it("offers folder scanning to an administrator only", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("f", { folder_source: true })] } });
+    renderPage("reviewer");
+    const button = await screen.findByRole("button", { name: "Scan a Folder" });
+    expect(button.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByText("Scanning a folder on this server needs an administrator.")).toBeTruthy();
+    const table = await screen.findByRole("table", { name: "Connected sources" });
+    expect(within(table).getByRole("button", { name: "Scan src-f now" }).hasAttribute("disabled")).toBe(true);
   });
 
   it("writes every template as a job the scanner accepts: version, name, source kind", () => {

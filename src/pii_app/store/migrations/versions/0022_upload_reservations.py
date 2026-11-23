@@ -2,14 +2,14 @@
 as its bytes arrive and removed when it is stored or fails. Starting the scan is refused
 while one is live, and each counts against the upload's size limit. No name, no value.
 
-Revision ID: 0021
+Revision ID: 0022
 """
 
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0021"
-down_revision = "0020"
+revision = "0022"
+down_revision = "0021"
 branch_labels = None
 depends_on = None
 
