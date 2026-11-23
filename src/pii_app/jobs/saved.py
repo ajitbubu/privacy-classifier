@@ -244,6 +244,17 @@ class OneDriveForm(_Form):
     exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
 
 
+class M365MailForm(_Form):
+    """gap T63: the mailboxes to read, and only those, with SharePoint Online's kind of app."""
+    tenant_id: str = Field(pattern=r"^[A-Za-z0-9.-]{1,100}$", json_schema_extra=_meta("Tenant ID", bound=True))
+    client_id: str = Field(pattern=r"^[A-Za-z0-9-]{1,100}$", json_schema_extra=_meta("Client ID", bound=True))
+    mailboxes: list[Annotated[str, Field(pattern=r"^[^\s/?#]{1,320}$")]] = Field(
+        min_length=1, max_length=500, json_schema_extra=_meta(
+            "Mailboxes", hint="Their addresses (hr@contoso.com, alex@contoso.com): only these are read"))
+    since_days: int | None = Field(None, ge=1, le=3650, json_schema_extra=_meta(
+        "Received in the last (days)", hint="Empty: every message"))
+
+
 class ClientSecret(_Form):
     client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Client secret"))
     # web W43c: with Sign In (SharePoint Online, OneDrive), the refresh token the sign-in gave
@@ -324,6 +335,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "sftp": (SftpForm, SftpSecrets, "SFTP"),
     "sharepoint": (SharePointForm, ClientSecret, "SharePoint Online"),
     "onedrive": (OneDriveForm, ClientSecret, "OneDrive"),  # gap T60
+    "m365mail": (M365MailForm, ClientSecret, "Microsoft 365 Mail"),  # gap T63
     "salesforce": (SalesforceForm, ConsumerSecret, "Salesforce"),
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
@@ -404,6 +416,14 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
                 "admin consent (Files.Read.All needs it).", _ENTRA_SECRET,
                 "Sign in as the drive's owner, or a user it is shared with: scans read as them."),
             sign_in="microsoft", scopes=("offline_access", "User.Read", "Files.Read.All"))),
+    "m365mail": (AuthMethod(
+        "client_secret", "OAuth 2.0 · client credentials (app registration)",
+        ("tenant_id", "client_id"), ("client_secret",), (*_ENTRA,
+            "Give it the Microsoft Graph application permission Mail.Read, with admin consent. "
+            "It reaches every mailbox in the tenant.",
+            "Narrow it to the mailboxes listed below with an Exchange Online application access "
+            "policy (New-ApplicationAccessPolicy, RestrictAccess, a mail-enabled security group).",
+            _ENTRA_SECRET)),),
     "salesforce": (AuthMethod(
         "client_credentials", "OAuth 2.0 · client credentials flow (Connected App)",
         ("login_url", "client_id"), ("client_secret",), (
@@ -451,7 +471,7 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
         "A user profile with *USE on the libraries to scan, and nothing more.",)),),
 }
 # web W43a: what to scan rather than where or how to connect; shown closed by default
-SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases"}
+SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases", "since_days"}
 
 
 # web W43b: a secret named instead of pasted: an environment variable or a file, by name only
@@ -834,6 +854,10 @@ def _source(kind: str, form: dict[str, Any],
             secrets["key_secret"] = credentials["private_key"]
         return ({"kind": "sftp", "host": form["host"], "port": form["port"],
                  "username": form["username"], "root": form["root"], **common}, secrets)
+    if kind == "m365mail":  # gap T63
+        return ({"kind": "m365mail", "tenant_id": form["tenant_id"], "client_id": form["client_id"],
+                 "mailboxes": form["mailboxes"], "since_days": form["since_days"]},
+                {"client_secret_secret": credentials["client_secret"]})
     if kind in ("sharepoint", "onedrive"):  # gap T60: OneDrive reads as SharePoint does
         where = (("site_hostname", "site_path", "drive", "folder") if kind == "sharepoint"
                  else ("user", "folder"))

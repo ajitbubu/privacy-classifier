@@ -1,0 +1,88 @@
+# Microsoft 365 Mail sources
+
+A scheduled job can scan the mailboxes it lists with `source: {kind: m365mail}` (gap T63). It
+reads only those mailboxes. Each message is an asset, read whole and scanned as an `.eml` file
+is:
+
+- headers;
+- text and HTML bodies;
+- attachments of the supported types (PDF, Office files, CSV, images with OCR...), one level
+  deep. An attached message or an unsupported type is listed as skipped, never silently left
+  out.
+
+The app signs in as SharePoint Online's does ([onedrive.md](onedrive.md) has the shared
+details).
+
+Written from the code and its tests against a fake of Microsoft Graph. It has not yet been run
+against a real tenant (that test is T58).
+
+## What you need
+
+- **Outbound https from the scanner** to `login.microsoftonline.com` and `graph.microsoft.com`.
+- **An app registration** in Microsoft Entra ID, with the Microsoft Graph **application**
+  permission **Mail.Read** and admin consent, and a client secret.
+- **Narrow the app to the listed mailboxes.** Mail.Read reaches every mailbox in the tenant;
+  the scanner reads only the ones the source lists, but the app itself could read the rest.
+  In Exchange Online PowerShell, put the mailboxes in a mail-enabled security group, then:
+  ```powershell
+  New-ApplicationAccessPolicy -AppId <client-id> -PolicyScopeGroupId scanned-mailboxes@contoso.com `
+    -AccessRight RestrictAccess -Description "Privacy scanner: these mailboxes only"
+  Test-ApplicationAccessPolicy -Identity hr@contoso.com -AppId <client-id>
+  ```
+  A mailbox outside the policy then fails with `m365mail_access_denied`.
+- **The client secret** in a file only the scanner's user can read, mounted as a secret, or
+  saved in the web UI (typed, or a secret on the server).
+
+## The job file
+
+```yaml
+version: 1
+name: hr-mail
+source:
+  kind: m365mail
+  tenant_id: contoso.onmicrosoft.com
+  client_id: 00000000-0000-0000-0000-000000000000
+  client_secret_secret: /run/secrets/graph-client-secret
+  mailboxes: [hr@contoso.com, payroll@contoso.com]
+  since_days: 365                 # optional: only messages received in the last year
+interval_minutes: 1440
+```
+
+Then `privacy-scan sources test --job hr-mail.yaml`. It lists the messages and reads one.
+
+In the web UI: Sources, Microsoft 365 Mail, Set up.
+
+## How it reads
+
+- **Every folder** of each listed mailbox is read, Deleted Items included. Paging follows
+  Graph's next links, which must stay on Graph.
+- **Unchanged messages** (by their change key) are skipped on later runs.
+- **A message over the extraction limit** (attachments included) is refused with
+  `file_size_limit`, never cut short.
+- **Locators** are the mailbox and the message's ID, masked before they are stored. Subjects
+  and senders are never locators.
+- **Throttling** (429/503) waits for Retry-After, up to 5 tries per request.
+
+## Errors
+
+| Code | Cause | Fix |
+|---|---|---|
+| `m365mail_endpoint_not_https` | `graph_url` or `authority` is not https | Leave them at Microsoft's defaults |
+| `m365mail_secret_unreadable` | The client secret file is missing or unreadable | Mount the secret; check its owner |
+| `m365mail_auth_failed` | Wrong tenant, client ID or secret, or the secret expired | Check the app registration; create a new secret |
+| `m365mail_unreachable` | No route to Microsoft (proxy, firewall, DNS) | Allow outbound https to the two hosts |
+| `m365mail_access_denied` | No Mail.Read (or no admin consent), or the mailbox is outside the app's access policy | Grant it, or add the mailbox to the policy's group |
+| `m365mail_mailbox_missing` | A listed address is not a mailbox in the tenant | Check the address |
+| `m365mail_throttled` | Graph stayed busy after 5 tries | Run less often, or set `since_days` |
+| `m365mail_list_failed` | Graph answered the listing with another error, or a next link left Graph | Run again; if it persists, check Microsoft's service status |
+| `permission_denied`, `asset_vanished` | One message: no longer readable, or deleted since it was listed | Nothing, if on purpose |
+| `file_size_limit` | One message over the extraction limit | Expected for very large attachments |
+
+Errors never carry the secret, the token, addresses or subjects.
+
+## Limits
+
+- Only the listed mailboxes. Shared mailboxes are listed like any other, by their address.
+- Archive mailboxes, calendar items and Teams chats are not read.
+- No change watch: `watch: true` does not apply.
+- A job file signs in with the app's client credentials only.

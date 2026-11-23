@@ -17,6 +17,7 @@ a webhook, a `run_failed` or `run_partial` alert was sent.
 | `sftp_host_key_unknown_or_ssh_error`, `sftp_host_key_mismatch` | The server's key is not in `known_hosts_secret`, or changed | Confirm the key with the server's owner, then update the secret. Never skip this check |
 | `sftp_auth_failed`, `sftp_unreachable` | Wrong key or password, or no route | Check the user, the secret and the egress allowlist |
 | `sharepoint_auth_failed`, `sharepoint_site_missing`, `sharepoint_drive_missing`, `sharepoint_access_denied`, `sharepoint_throttled` | The app registration, site path, library name, Graph permission (`Sites.Read.All` or `Sites.Selected`), or throttling that outlasted 5 tries | Fix the job file or the app's permission; for throttling, run less often |
+| `m365mail_auth_failed`, `m365mail_mailbox_missing`, `m365mail_access_denied`, `m365mail_throttled` | The app registration, a listed address, Mail.Read or the app's access policy, or throttling that outlasted 5 tries | See [m365-mail.md](m365-mail.md) |
 | `onedrive_auth_failed`, `onedrive_user_missing`, `onedrive_folder_missing`, `onedrive_access_denied`, `onedrive_throttled` | The app registration, the user's name (or no OneDrive yet), the folder, Graph permission `Files.Read.All`, or throttling that outlasted 5 tries | See [onedrive.md](onedrive.md) |
 | `sql_catalog_unreadable` | The user cannot list tables | Grant catalogue access (`USAGE` on the schema) |
 
