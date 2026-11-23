@@ -7,13 +7,17 @@
  * request is recorded on the scan's timeline (who and when, never the text). So the labelled
  * side shows shapes around the labels until the original is shown, and viewers never see it.
  * A detection is selected from either side or the table, and is highlighted in all three.
+ *
+ * web W40: a reviewer can show an image or PDF as its pages instead (components/PageView.tsx),
+ * each page as it looks with what was found marked; each page shown is recorded.
  */
-import { ArrowLeft, Eye, EyeOff, Info, Lock } from "lucide-react";
+import { ArrowLeft, Eye, EyeOff, FileImage, Info, Lock, TextQuote } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api } from "../api/client";
-import type { DocumentSpan, FileDocument } from "../api/types";
+import type { DocumentSpan, FileDocument, FilePage } from "../api/types";
+import { PAGE_EXTENSIONS, PageView } from "../components/PageView";
 import { SideBySide, type SideRow } from "../components/SideBySide";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, TabsList, TabsTrigger } from "../ds";
@@ -52,6 +56,8 @@ export function DetectionReview() {
     () => (fileId ? api.fileDocument(id, fileId, original) : Promise.resolve(null)), null,
     [id, fileId, original]);
   const [selected, setSelected] = useState<string | null>(null);
+  const [asPage, setAsPage] = useState(false);  // web W40
+  const [page, setPage] = useState<FilePage | null>(null);
   // Review of PR #9: when the original can't be had (refused, offline), go back to the
   // shapes and say why, so neither pane nor the toggle disappears.
   const [originalProblem, setOriginalProblem] = useState<string | null>(null);
@@ -67,7 +73,14 @@ export function DetectionReview() {
   // The answer for this file AND this mode: after Hide Original, never the original's text.
   const data = doc.data && doc.data.file_id === fileId && doc.data.original === original ? doc.data : null;
   const shown = original && data?.original === true;
-  const spans = data ? [...data.sections.flatMap((s) => s.spans), ...data.unplaced] : [];
+  const file = files.find((f) => f.id === fileId);
+  const showPage = asPage && can("reviewer") && !!file && PAGE_EXTENSIONS.includes(file.extension);
+  const shownPage = showPage && page && page.file_id === fileId && !page.unavailable_reason ? page : null;
+  const pageLocus = shownPage && (file?.extension === ".pdf" ? `pdf/page/${shownPage.page}` : `image/frame/${shownPage.page}`);
+  const spans: DocumentSpan[] = shownPage ? [...shownPage.detections, ...shownPage.unplaced]
+    : showPage ? [] : data ? [...data.sections.flatMap((s) => s.spans), ...data.unplaced] : [];
+  const where = (span: DocumentSpan) => "locus" in span ? `${sectionTitle(String(span.locus))} (not placed)`
+    : sectionTitle(pageLocus || data?.sections.find((s) => s.spans.includes(span))?.locus || "");
   const review = spans.filter((s) => s.needs_review).length;
   const pick = (span: DocumentSpan) => setSelected(span.occurrence_id);
   // A detection inside another (First name inside Person) is drawn as the outer one, so
@@ -154,8 +167,28 @@ export function DetectionReview() {
           ))}
           {review > 0 && <li><span aria-hidden="true" className="dv-swatch dv-swatch--review" />Needs review</li>}
         </ul>
+        {can("reviewer") && file && PAGE_EXTENSIONS.includes(file.extension) && (
+          <div className="pv-toggle">
+            {showPage
+              ? <Button variant="outline" className="h44" onClick={() => setAsPage(false)}>
+                  <TextQuote aria-hidden="true" />Show as Text</Button>
+              : <Button variant="outline" className="h44" onClick={() => setAsPage(true)}>
+                  <FileImage aria-hidden="true" />Show the Page</Button>}
+            <span className="muted">{showPage
+              ? "Shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+              : "See each page as it looks, with what was found marked. The page is the original, so viewing it is recorded."}</span>
+          </div>
+        )}
       </section>
 
+      {showPage && (
+        <div className="dv-panes">
+          <PageView key={fileId} scanId={id} fileId={fileId} showAfter={false}
+                    selection={selected} onPick={setSelected} onLoad={setPage} />
+        </div>
+      )}
+
+      {!showPage && <>
       {originalProblem && <p role="alert" className="inline-error">The original couldn't be shown: {originalProblem}</p>}
       {doc.error && !original && <p role="alert" className="inline-error">{errorCopy(doc.error.code).title}</p>}
       {data?.unavailable_reason && (
@@ -201,8 +234,9 @@ export function DetectionReview() {
             </div>
           )} />
       )}
+      </>}
 
-      {data && !data.unavailable_reason && spans.length > 0 && (
+      {(shownPage || (!showPage && data && !data.unavailable_reason)) && spans.length > 0 && (
         <section aria-labelledby="dv-list" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="section-head" style={{ padding: "0 20px" }}>
             <h2 id="dv-list" className="section-title">Detections in This File</h2>
@@ -219,8 +253,7 @@ export function DetectionReview() {
                   <tr key={span.occurrence_id} className={selected === span.occurrence_id ? "dv-row--on" : undefined}>
                     <td><button type="button" className="dv-row-pick" onClick={() => pick(span)}
                                 aria-pressed={selected === span.occurrence_id}>{span.type_name}</button></td>
-                    <td className="muted">{"locus" in span ? `${sectionTitle(String(span.locus))} (not placed)`
-                      : sectionTitle(data.sections.find((s) => s.spans.includes(span))?.locus ?? "")}</td>
+                    <td className="muted">{where(span)}</td>
                     <td>{foundBy(span.detectors)}</td>
                     <td className="num">{confidence(span.score) ?? "Rule"}</td>
                     <td className="muted">{why(span.validation)}</td>

@@ -44,9 +44,11 @@ HSTS = (b"strict-transport-security", b"max-age=31536000")
 # serve S4. Scripts only from our own files: the build has no inline script
 # (scripts/check-bundle.mjs). Styles also inline: the design system (web/src/ds/bundle.js)
 # adds its <style> elements at runtime; a style cannot run code. No framing (clickjacking),
-# no <base> or plugins, forms post only to us, fetch only to us.
+# no <base> or plugins, forms post only to us, fetch only to us. Images also from blob: URLs:
+# the page view (web W40) shows page pictures our own script made from a fetched response, so
+# they are never at a URL a browser cache or another tab could load again.
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
-       "img-src 'self'; font-src 'self'; connect-src 'self'; object-src 'none'; "
+       "img-src 'self' blob:; font-src 'self'; connect-src 'self'; object-src 'none'; "
        "base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 SECURITY_HEADERS = [
     (b"content-security-policy", CSP.encode()),

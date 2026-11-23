@@ -8,12 +8,16 @@
  * text around the detections is shown as shapes until a reviewer shows the original; the
  * original is fetched once per file when asked (and recorded by the API), and kept in memory
  * while decisions change, so a decision does not record another view.
+ *
+ * web W40: an image or PDF can be shown as its pages instead (components/PageView.tsx), the
+ * page as it looks before and after, for a reviewer who asks.
  */
-import { Eye, EyeOff, Info } from "lucide-react";
+import { Eye, EyeOff, FileImage, Info, TextQuote } from "lucide-react";
 import { useState } from "react";
 
 import { api, ApiError } from "../api/client";
-import type { DocumentSpan, FileDocument, Scan, Style } from "../api/types";
+import type { DocumentSpan, FileDocument, FilePage, Scan, Style } from "../api/types";
+import { PAGE_EXTENSIONS, PageView } from "../components/PageView";
 import { SideBySide, type SideRow } from "../components/SideBySide";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, TabsList, TabsTrigger } from "../ds";
@@ -44,12 +48,22 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
   const [selected, setSelected] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
   const [reason, setReason] = useState("");
+  // web W40: the page view, a reviewer's choice kept while moving between files
+  const [asPage, setAsPage] = useState(false);
+  const [page, setPage] = useState<FilePage | null>(null);
 
   const data = doc.data && doc.data.file_id === fileId ? doc.data : null;
+  const file = files.find((f) => f.id === fileId);
+  const pageable = canSeeOriginal && !!file && PAGE_EXTENSIONS.includes(file.extension);
+  const showPage = asPage && pageable;
+  const shownPage = showPage && page && page.file_id === fileId && !page.unavailable_reason ? page : null;
+  const pageLocus = shownPage && (file?.extension === ".pdf" ? `pdf/page/${shownPage.page}` : `image/frame/${shownPage.page}`);
   const original = originals[fileId];
-  const placed = data ? data.sections.flatMap((s) => s.spans.map((span) => ({ span, locus: s.locus }))) : [];
+  const placed = shownPage ? shownPage.detections.map((span) => ({ span: span as DocumentSpan, locus: pageLocus! }))
+    : data ? data.sections.flatMap((s) => s.spans.map((span) => ({ span, locus: s.locus }))) : [];
   // Review of PR #9: detections whose place couldn't be shown still count and can be decided.
-  const unplaced = (data?.unplaced ?? []).map((span) => ({ span: span as DocumentSpan, locus: span.locus }));
+  const unplaced = ((shownPage ? shownPage.unplaced : data?.unplaced) ?? [])
+    .map((span) => ({ span: span as DocumentSpan, locus: span.locus }));
   const spans = [...placed, ...unplaced];
   const chosen = spans.find((x) => x.span.occurrence_id === selected)
     ?? spans.find((x) => x.span.needs_review) ?? spans[0];
@@ -150,6 +164,10 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
   const d = chosen?.span;
   // What the copy holds in this detection's place, as the writer produces it.
   const writes = (span: DocumentSpan, locus: string) => {
+    if (shownPage) {  // web W40: images and PDF pages are written as pictures
+      if (locus.endsWith("/form")) return "Nothing: form fields are left out of the copy";
+      return span.decision === "keep" ? "Unchanged (kept)" : "A black box over it, whatever the style";
+    }
     const output = data?.sections.find((s) => s.locus === locus)?.output;
     if (output === undefined) return "Not shown in the text; decided here as usual";
     if (output === "removed") return "Nothing: form fields are left out of the copy";
@@ -157,6 +175,47 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
     if (output === "boxes") return "A black box (PDF pages are images)";
     return span.after ?? "—";
   };
+  const detail = () => d && chosen && (
+    <aside aria-labelledby="rv-detail" className="card rv-detail">
+      <div>
+        <span className="dv-section-title">Detection detail</span>
+        <h3 id="rv-detail" className="rv-detail-title">{d.type_name}</h3>
+      </div>
+      <dl className="rv-dl">
+        <dt>Category</dt><dd>{CATEGORY[d.category] ?? d.category}</dd>
+        <dt>Where</dt><dd>{sectionTitle(chosen.locus)}</dd>
+        <dt>Found by</dt><dd>{foundBy(d.detectors)}</dd>
+        <dt>Confidence</dt><dd>{confidence(d.score) ?? "Rule match"}</dd>
+        <dt>Why</dt><dd>{why(d.validation)}</dd>
+        <dt>Style</dt><dd>{d.style ? STYLE_NAMES[d.style] : "None (kept)"}</dd>
+        <dt>Writes</dt><dd className={d.decision === "redact" && d.after && data?.sections.find(
+          (s) => s.locus === chosen.locus)?.output === "text" ? "ex" : undefined}>{writes(d, chosen.locus)}</dd>
+        {d.decision === "keep" && d.reason && <><dt>Reason</dt><dd>{d.reason}</dd></>}
+      </dl>
+      {d.needs_review && (
+        <p className="rv-review">The detector wasn't sure this is personal data, so it is kept unless
+          you choose Redact.</p>
+      )}
+      {!readOnly && (keeping ? (
+        <div className="reason-form">
+          <label htmlFor="rv-reason" className="field-label">Reason for keeping this {d.type_name} (required)</label>
+          <Input id="rv-reason" value={reason} maxLength={500} autoFocus
+                 onChange={(e: { target: { value: string } }) => setReason(e.target.value)} />
+          <div style={{ display: "flex", gap: 8 }}>
+            <Button variant="default" className="h44" disabled={!reason.trim()}
+                    onClick={() => { onSet(d.occurrence_id, { decision: "keep", reason }); setKeeping(false); }}>Save</Button>
+            <Button variant="ghost" className="h44" onClick={() => setKeeping(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="rv-actions" role="group" aria-label={`Decision for this ${d.type_name}`}>
+          {d.decision === "keep"
+            ? <Button variant="default" className="h44" onClick={() => onSet(d.occurrence_id, { decision: "redact" })}>Redact</Button>
+            : <Button variant="outline" className="h44" onClick={() => { setKeeping(true); setReason(""); }}>Keep…</Button>}
+        </div>
+      ))}
+    </aside>
+  );
   return (
     <section aria-labelledby="sbs-title" className="rv">
       <div className="card dv-bar">
@@ -172,7 +231,19 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
             </TabsTrigger>
           ))}
         </TabsList>
-        {data && !data.unavailable_reason && (
+        {pageable && (
+          <div className="pv-toggle">
+            {showPage
+              ? <Button variant="outline" className="h44" onClick={() => setAsPage(false)}>
+                  <TextQuote aria-hidden="true" />Show as Text</Button>
+              : <Button variant="outline" className="h44" onClick={() => setAsPage(true)}>
+                  <FileImage aria-hidden="true" />Show the Page</Button>}
+            <span className="muted">{showPage
+              ? "Shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+              : "See each page as it looks, before and after. The page is the original, so viewing it is recorded."}</span>
+          </div>
+        )}
+        {(shownPage || (!showPage && data && !data.unavailable_reason)) && (
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
             Style: <strong className="dv-count">{STYLE_NAMES[style]}</strong> · <strong className="dv-count">{redactCount} redact</strong> ·{" "}
             <strong className="dv-count">{spans.length - redactCount} keep</strong> in this file
@@ -181,16 +252,23 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       </div>
 
       {problem && <p role="alert" className="inline-error">{problem}</p>}
-      {doc.error && <p role="alert" className="inline-error">{errorCopy(doc.error.code).title}</p>}
-      {!data && !doc.error && <p className="muted" aria-busy="true">Reading the file…</p>}
-      {data?.unavailable_reason && (
+      {showPage && (
+        <div className="dv-panes">
+          <PageView key={fileId} scanId={scan.id} fileId={fileId} style={style} version={version}
+                    selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage} />
+          {detail()}
+        </div>
+      )}
+      {!showPage && doc.error && <p role="alert" className="inline-error">{errorCopy(doc.error.code).title}</p>}
+      {!showPage && !data && !doc.error && <p className="muted" aria-busy="true">Reading the file…</p>}
+      {!showPage && data?.unavailable_reason && (
         <p role="status" className="card section-pad" style={{ margin: 0 }}>
           This file can't be shown side by side ({errorCopy(data.unavailable_reason).title.toLowerCase()}). Its
-          findings are in the tables below.
+          findings are in the tables below.{pageable && " A reviewer can show its pages instead."}
         </p>
       )}
 
-      {data && !data.unavailable_reason && (
+      {!showPage && data && !data.unavailable_reason && (
         <div className="dv-panes">
           <SideBySide level="h3" selection={selected} rows={rows}
             left={{
@@ -216,47 +294,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
               ),
             }} />
 
-          {d && chosen && (
-            <aside aria-labelledby="rv-detail" className="card rv-detail">
-              <div>
-                <span className="dv-section-title">Detection detail</span>
-                <h3 id="rv-detail" className="rv-detail-title">{d.type_name}</h3>
-              </div>
-              <dl className="rv-dl">
-                <dt>Category</dt><dd>{CATEGORY[d.category] ?? d.category}</dd>
-                <dt>Where</dt><dd>{sectionTitle(chosen.locus)}</dd>
-                <dt>Found by</dt><dd>{foundBy(d.detectors)}</dd>
-                <dt>Confidence</dt><dd>{confidence(d.score) ?? "Rule match"}</dd>
-                <dt>Why</dt><dd>{why(d.validation)}</dd>
-                <dt>Style</dt><dd>{d.style ? STYLE_NAMES[d.style] : "None (kept)"}</dd>
-                <dt>Writes</dt><dd className={d.decision === "redact" && d.after && data?.sections.find(
-                  (s) => s.locus === chosen.locus)?.output === "text" ? "ex" : undefined}>{writes(d, chosen.locus)}</dd>
-                {d.decision === "keep" && d.reason && <><dt>Reason</dt><dd>{d.reason}</dd></>}
-              </dl>
-              {d.needs_review && (
-                <p className="rv-review">The detector wasn't sure this is personal data, so it is kept unless
-                  you choose Redact.</p>
-              )}
-              {!readOnly && (keeping ? (
-                <div className="reason-form">
-                  <label htmlFor="rv-reason" className="field-label">Reason for keeping this {d.type_name} (required)</label>
-                  <Input id="rv-reason" value={reason} maxLength={500} autoFocus
-                         onChange={(e: { target: { value: string } }) => setReason(e.target.value)} />
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <Button variant="default" className="h44" disabled={!reason.trim()}
-                            onClick={() => { onSet(d.occurrence_id, { decision: "keep", reason }); setKeeping(false); }}>Save</Button>
-                    <Button variant="ghost" className="h44" onClick={() => setKeeping(false)}>Cancel</Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="rv-actions" role="group" aria-label={`Decision for this ${d.type_name}`}>
-                  {d.decision === "keep"
-                    ? <Button variant="default" className="h44" onClick={() => onSet(d.occurrence_id, { decision: "redact" })}>Redact</Button>
-                    : <Button variant="outline" className="h44" onClick={() => { setKeeping(true); setReason(""); }}>Keep…</Button>}
-                </div>
-              ))}
-            </aside>
-          )}
+          {detail()}
         </div>
       )}
       {unplaced.length > 0 && (

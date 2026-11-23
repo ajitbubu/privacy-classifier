@@ -150,4 +150,40 @@ describe("Redaction job, side by side", () => {
     expect(screen.queryByRole("button", { name: /Show Original/ })).toBeNull();
     expect(within(detail).queryByRole("button", { name: /Redact|Keep/ })).toBeNull();
   });
+  // web W40 (K6): a reviewer can show a PDF's page, before and after; deciding from it works as before
+  it("shows a page before and after, with the detail and decisions beside it", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const page = { file_id: "f2", name: "form.pdf", page: 1, pages: 1, method: "pdf_native", width: 10, height: 10,
+      before: btoa("x"), after: btoa("x"), after_reason: null, unavailable_reason: null,
+      detections: [{ ...SPANS[0], shape: "XXXX XXXXX", rects: [[0.1, 0.1, 0.5, 0.2]] }],
+      redactions: [{ entity: "PERSON", rects: [[0.1, 0.1, 0.5, 0.2]], occurrence_ids: ["o1"] }],
+      unplaced: [{ ...SPANS[1], locus: "pdf/page/1/form" }] };
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
+                                  "GET /v1/upload-scans/s1/files/f2/pages/1": page });
+    const scan = { ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] } as unknown as Scan;
+    const onSet = vi.fn();
+    render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false} canSeeOriginal onSet={onSet} />);
+    await screen.findByRole("heading", { name: "Redacted" });
+    await userEvent.click(screen.getByRole("button", { name: "Show the Page" }));
+    expect(await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).toBeTruthy();
+    expect(screen.getByText(/PDF pages are written as images/)).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Person 94%, to redact" }));
+    const detail = screen.getByRole("complementary");
+    expect(within(detail).getByRole("heading", { name: "Person" })).toBeTruthy();
+    expect(detail.textContent).toContain("A black box over it, whatever the style");
+    await userEvent.click(within(detail).getByRole("button", { name: "Keep…" }));
+    // The form value is not on the page: listed and decided as before
+    expect(screen.getByRole("heading", { name: "Not Shown in the Text (1)" })).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/pages/"))).toHaveLength(1);
+    await userEvent.click(screen.getByRole("button", { name: "Show as Text" }));
+    expect(await screen.findByRole("heading", { name: "Redacted" })).toBeTruthy();
+  });
+
+  it("offers no page for a text file", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    const scan = { ...SCAN, files: [{ id: "f2", name: "notes.txt", extension: ".txt", findings_count: 2 }] } as unknown as Scan;
+    render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false} canSeeOriginal onSet={vi.fn()} />);
+    await screen.findByRole("heading", { name: "Redacted" });
+    expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
+  });
 });

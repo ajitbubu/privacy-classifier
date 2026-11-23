@@ -47,6 +47,8 @@ export function lines<S>(all: { text: string; span: S | null }[]):
 export function sectionTitle(locus: string): string {
   const page = /^pdf\/page\/(\d+)(\/form)?$/.exec(locus);
   if (page) return `Page ${page[1]} · ${page[2] ? "form fields" : "page text"}`;
+  const frame = /^image\/frame\/(\d+)$/.exec(locus);  // web W40
+  if (frame) return `Page ${frame[1]} · read from the picture`;
   const row = /^csv\/row\/(\d+)$/.exec(locus);
   if (row) return `Row ${row[1]}`;
   const body = /^eml\/body\/(\d+)$/.exec(locus);

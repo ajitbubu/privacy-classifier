@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Literal, cast
 from urllib.parse import quote, unquote
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Path, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.concurrency import run_in_threadpool
@@ -64,6 +64,7 @@ from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import ApprovalStale, Store, StoreError, UploadedFile
 from ..transform.document import file_document
+from ..transform.pages import page_view
 from ..transform.preview import PreviewLimits, build_preview
 from ..transform.redact import (
     KEYED_STYLES,
@@ -1059,6 +1060,31 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
     if original and document["sections"]:  # only when some original text was shown
         up.store.record_event(scan_id, "original_viewed", actor)
     return document
+
+
+# web W40 (K6): one page of an image or PDF as it looks, detected values painted out and
+# placed, beside the page as the copy will hold it. The page shows text the scan did not
+# flag, so it is the original: a named reviewer or admin, recorded on the scan's timeline
+# (who and when, never the page).
+@app.get("/v1/upload-scans/{scan_id}/files/{scan_file_id}/pages/{page}", response_model=None)
+def get_file_page(scan_id: str, scan_file_id: str, request: Request, page: int = Path(ge=1),
+                  style: str | None = None, actor: str = Depends(authenticate),
+                  up: Uploads = Depends(uploads)) -> Any:
+    scan = _scan(up, scan_id)
+    chosen = _style(scan, style)
+    file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
+    if file is None:
+        raise HTTPException(404, "file_not_found")
+    named_actor(actor)
+    role = actor_role(request, actor)
+    if role is not None and ROLES.index(role) < ROLES.index("reviewer"):
+        raise HTTPException(403, "role_required")
+    settings = request.app.state.settings
+    view = page_view(up.store, up.storage, scan, file, page,
+                     PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb), chosen)
+    if view["unavailable_reason"] is None:  # only when a page was shown
+        up.store.record_event(scan_id, "original_viewed", actor)
+    return view
 
 
 class TypeDecision(BaseModel):

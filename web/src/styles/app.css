@@ -580,6 +580,34 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .ov-reg-pct { font-weight: 700; width: 52px; text-align: right; }
 .ov-strong { color: var(--foreground); }
 
+/* web W40: the page view, before and after (mockup 07 Redaction Preview). Each box is placed in
+   fractions of the page, so it follows the picture at any width; its shape text is sized from
+   the box's own height (container query units). */
+.pv-toggle { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 13px; }
+.dv-panes > .pv { flex: 1 1 100%; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+.pv-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.pv-count { margin-left: auto; font-size: 13px; }
+.pv-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.pv-panes--one { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 900px) { .pv-panes { grid-template-columns: minmax(0, 1fr); } }
+.pv-pane { padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.pv-stage { position: relative; border-radius: 8px; overflow: hidden; background: #2A3547;
+  box-shadow: inset 0 0 0 1px var(--border); }
+.pv-stage img { display: block; width: 100%; height: auto; }
+.pv-hit { position: absolute; box-sizing: border-box; margin: 0; padding: 0; cursor: pointer;
+  container-type: size; border: 1.5px solid var(--dv-line, #086DE8); border-radius: 3px;
+  background: transparent; font: inherit; line-height: 1; }
+.pv-hit--kept, .pv-hit--review { border-style: dashed; }
+.pv-hit--box { border: 0; }
+.pv-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pv-shape { display: block; padding: 0 2px; overflow: hidden; white-space: nowrap; text-align: left;
+  font-family: var(--font-mono); font-size: 70cqh; line-height: 100cqh; color: var(--dv-ink, #0B4FA8); }
+.pv-tag { position: absolute; right: -1px; bottom: 100%; margin-bottom: 2px; padding: 1px 5px; border-radius: 4px;
+  background: var(--dv-line, #086DE8); color: #fff; font-size: 10px; font-weight: 700; line-height: 1.4;
+  white-space: nowrap; }
+.pv-tag--kept { background: var(--card); color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border);
+  font-weight: 600; }
+
 /* Findings (canvas "AI Data Discovery", 04 Findings; web W25). */
 .mono { font-family: var(--font-mono); letter-spacing: .02em; }
 /* Status pills (canvas 04a .st): filled, no dot. */
