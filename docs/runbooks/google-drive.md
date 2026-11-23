@@ -28,6 +28,27 @@ run against a real drive (that test is T58).
 
 The scanner asks only for `drive.readonly`: it cannot change or delete a file.
 
+## Signing in as a person instead (web W43c)
+
+In the web UI, Sources, Google Drive, Set up also offers **OAuth 2.0 · sign in with Google**:
+no service account; scans read the folder as the person who signed in.
+
+- In a Google Cloud project with the Drive API enabled: an **OAuth client ID** of type *Web
+  application*, with the panel's **Registered callback URL** (this app's address followed by
+  `/oauth/callback`) in its Authorized redirect URIs.
+- On the OAuth consent screen, the scopes the panel lists: `openid`, `email` and
+  `https://www.googleapis.com/auth/drive.readonly`. drive.readonly is a restricted scope: an
+  *Internal* app (your Workspace's users only) needs no Google review; an *External* one does,
+  and while it is in *Testing* its refresh tokens end after 7 days.
+- Give the client ID and secret (typed, or a secret on the server), then **Sign In with
+  Google**: Google's page opens in a window of its own and asks for consent (that is what makes
+  Google give a lasting refresh token). The panel then shows who signed in; Test Connection,
+  then Save.
+- The refresh token is kept on the server, encrypted with the source's other credentials; it
+  never reaches the browser. If it is revoked (the user's account settings, an admin, or six
+  months without use), scans fail with `gdrive_auth_failed`: **Sign In to Google Again**.
+- A job file cannot sign in: it uses a service account, below.
+
 ## The job file
 
 ```yaml

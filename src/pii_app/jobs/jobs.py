@@ -260,7 +260,10 @@ class GoogleDriveSource(_Strict):
     account's JSON key lives in a mounted secret file, never in the job file."""
 
     kind: Literal["gdrive"]
-    credentials_secret: str
+    credentials_secret: str | None = None  # a service account's key; or, signed in (web W43c):
+    client_id: str | None = Field(default=None, max_length=255)  # the OAuth client
+    client_secret_secret: str | None = None
+    refresh_token_secret: str | None = None
     # A folder's id (from its URL), "root" (My Drive), or with drive_id a shared drive's root.
     folder_id: str = Field(default="root", pattern=r"^[A-Za-z0-9_-]{1,200}$")
     drive_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,200}$")
@@ -281,6 +284,10 @@ class GoogleDriveSource(_Strict):
             check_endpoint(self.token_url, "gdrive_endpoint_not_https")
         except SourceError:
             raise ValueError("api_url and token_url must be https") from None
+        signed_in = (self.client_id, self.client_secret_secret, self.refresh_token_secret)
+        if (self.credentials_secret is None) == (not all(signed_in)) or (
+                self.credentials_secret is not None and any(signed_in)):
+            raise ValueError("a service account key, or a client with a refresh token (not both)")
         return self
 
 
@@ -558,7 +565,9 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
         from ..connectors.gdrive import GoogleDriveConnector
 
         return GoogleDriveConnector(
-            credentials_secret=source.credentials_secret, folder_id=source.folder_id,
+            credentials_secret=source.credentials_secret, client_id=source.client_id,
+            client_secret_secret=source.client_secret_secret,
+            refresh_token_secret=source.refresh_token_secret, folder_id=source.folder_id,
             drive_id=source.drive_id, subject=source.subject, include=source.include,
             exclude=source.exclude, api_url=source.api_url, token_url=source.token_url)
     connector = FsConnector(source.root, source.include, source.exclude,

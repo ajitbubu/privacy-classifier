@@ -55,12 +55,18 @@ class SignInError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Provider:
-    authorize: str  # paths on the source's own sign-in host (sign_in_base)
+    # each a path on the source's own sign-in host (sign_in_base), or a whole URL (Google's
+    # sign-in and token hosts differ; Microsoft's user is on Graph)
+    authorize: str
     token: str
-    userinfo: str   # a path there, or a whole URL (Microsoft: Graph)
+    userinfo: str
     user_keys: tuple[str, ...]  # where the user's name is in userinfo's answer
     prompt: str
     scope_on_token: bool  # the code exchange names the scopes again (Microsoft v2.0)
+    extra: tuple[tuple[str, str], ...] = ()  # on the sign-in page's URL (Google: offline)
+
+    def url(self, base: str, where: str) -> str:
+        return where if where.startswith("https://") else f"{base}{where}"
 
 
 PROVIDERS = {
@@ -70,8 +76,15 @@ PROVIDERS = {
     "microsoft": Provider("/oauth2/v2.0/authorize", "/oauth2/v2.0/token",
                           "https://graph.microsoft.com/v1.0/me?$select=userPrincipalName",
                           ("userPrincipalName",), "select_account", True),
+    # a refresh token only with access_type=offline, and again only when consent is asked
+    "google": Provider("https://accounts.google.com/o/oauth2/v2/auth",
+                       "https://oauth2.googleapis.com/token",
+                       "https://openidconnect.googleapis.com/v1/userinfo", ("email",),
+                       "consent select_account", False, (("access_type", "offline"),)),
 }
-KIND_PROVIDER = {"salesforce": "salesforce", "sharepoint": "microsoft", "onedrive": "microsoft"}
+KIND_PROVIDER = {"salesforce": "salesforce", "sharepoint": "microsoft", "onedrive": "microsoft",
+                 "gdrive": "google"}
+GOOGLE_SIGN_IN = "https://accounts.google.com"
 MICROSOFT_AUTHORITY = "https://login.microsoftonline.com"
 
 
@@ -80,6 +93,8 @@ def sign_in_base(kind: str, form: dict[str, Any]) -> str:
     own sign-in."""
     if KIND_PROVIDER.get(kind) == "microsoft":
         return f"{MICROSOFT_AUTHORITY}/{urllib.parse.quote(str(form.get('tenant_id', '')), safe='')}"
+    if KIND_PROVIDER.get(kind) == "google":
+        return GOOGLE_SIGN_IN
     return str(form.get("login_url", ""))
 
 
@@ -156,8 +171,8 @@ class SignIns:
         query = urllib.parse.urlencode({
             "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
             "scope": " ".join(scopes), "state": state, "code_challenge": _challenge(verifier),
-            "code_challenge_method": "S256", "prompt": provider.prompt})
-        return {"state": state, "authorize_url": f"{base}{provider.authorize}?{query}"}
+            "code_challenge_method": "S256", "prompt": provider.prompt, **dict(provider.extra)})
+        return {"state": state, "authorize_url": f"{provider.url(base, provider.authorize)}?{query}"}
 
     def _mine(self, state: str, actor: str) -> _Pending:
         self._prune()
@@ -214,7 +229,7 @@ class SignIns:
         if provider.scope_on_token:
             form["scope"] = " ".join(item.scopes)
         body = urllib.parse.urlencode(form).encode()
-        request = urllib.request.Request(f"{item.base_url}{provider.token}", data=body,
+        request = urllib.request.Request(provider.url(item.base_url, provider.token), data=body,
                                          headers={"Accept": "application/json"}, method="POST")
         try:
             data = json.loads(http.send(request))
@@ -230,8 +245,7 @@ class SignIns:
         if isinstance(access, str) and access:
             # who signed in: from the sign-in host (Salesforce), or the API the token is for
             # (Microsoft Graph); the access token goes nowhere else
-            where = (provider.userinfo if provider.userinfo.startswith("https://")
-                     else f"{item.base_url}{provider.userinfo}")
+            where = provider.url(item.base_url, provider.userinfo)
             ask = urllib.request.Request(where, headers={
                 "Authorization": f"Bearer {access}", "Accept": "application/json"})
             try:

@@ -802,16 +802,11 @@ def start_sign_in(body: SignInStart, request: Request, actor: str = Depends(auth
     config = request.app.state.settings
     methods = saved_sources.METHODS.get(body.kind, ())
     signing = next((m for m in methods if m.sign_in), None)
-    app_only = next((m for m in methods if signing and not m.sign_in
-                     and set(m.fields) == set(signing.fields)), None)
-    if signing is None or app_only is None:
+    if signing is None:
         raise _source_error("oauth_not_supported")
-    settings = {**body.settings, "auth_method": app_only.id}
-    settings["secret_refs"] = {k: v for k, v in (settings.get("secret_refs") or {}).items()
-                               if k in app_only.secrets}
+    settings = {**body.settings, "auth_method": signing.id}
     try:
-        credentials = body.credentials
-        if body.name is not None and not credentials:  # signing in again: its stored secret
+        if body.name is not None and not body.credentials:  # signing in again: its stored secret
             row = _stored(up, body.name)
             if row["kind"] != body.kind:
                 raise saved_sources.SavedSourceError("source_kind_unknown")
@@ -821,7 +816,10 @@ def start_sign_in(body: SignInStart, request: Request, actor: str = Depends(auth
                                            row["credentials"]) if row["credentials"] else {})
             secret = stored.get("client_secret")
         else:
-            form, values = _checked_form(request, body.kind, settings, credentials)
+            # the method's fields and secrets checked as they will be saved, the sign-in's
+            # token still to come
+            form, values = _checked_form(request, body.kind, settings,
+                                         {**(body.credentials or {}), "refresh_token": "to-come"})
             secret = (values or {}).get("client_secret")
         secret = secret or saved_sources.resolve_refs(form.get("secret_refs") or {},
                                                       config).get("client_secret")

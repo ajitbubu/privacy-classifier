@@ -108,7 +108,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - jobs/oauth.py: signing in to a source in the browser (web W43c): authorization code with PKCE,
   state single-use, one person's, ten minutes; the app's /oauth/callback page (not /api: the proxy
   guard refuses cross-site) posts the code; the refresh token is swapped in on save ("grant:<state>"),
-  never sent to the browser; Salesforce, and Microsoft for SharePoint Online and OneDrive
+  never sent to the browser; Salesforce, Microsoft (SharePoint Online, OneDrive) and Google (Drive)
 - jobs/saved.py: sources of every kind added in the web UI with their credentials (web W24):
   one pydantic form per kind (/v1/source-forms), database URLs built on the server,
   credentials AES-GCM under PII_SOURCE_KEY_FILE (their own key) bound to the source's name

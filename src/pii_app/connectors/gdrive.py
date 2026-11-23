@@ -84,13 +84,19 @@ def signed_assertion(key: dict[str, Any], token_url: str, subject: str | None,
 class GoogleDriveConnector:
     kind = "gdrive"
 
-    def __init__(self, *, credentials_secret: str, folder_id: str = "root",
+    def __init__(self, *, credentials_secret: str | None = None, folder_id: str = "root",
                  drive_id: str | None = None, subject: str | None = None,
+                 client_id: str | None = None, client_secret_secret: str | None = None,
+                 refresh_token_secret: str | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  api_url: str = "https://www.googleapis.com",
                  token_url: str = "https://oauth2.googleapis.com/token",
                  sleep: Callable[[float], None] | None = None):
         self.credentials_secret = credentials_secret
+        # web W43c: a person signed in (an OAuth client): their refresh token, instead of a
+        # service account's key
+        self.client_id, self.client_secret_secret = client_id, client_secret_secret
+        self.refresh_token_secret = refresh_token_secret
         self.folder_id = drive_id if drive_id and folder_id == "root" else folder_id
         self.drive_id, self.subject = drive_id, subject
         self.selection = Selection(include, exclude)
@@ -105,17 +111,7 @@ class GoogleDriveConnector:
     def _token_value(self) -> str:
         if self._token and time.monotonic() < self._token_until:
             return self._token
-        raw = read_secret(self.credentials_secret, "gdrive_credentials_unreadable")
-        try:
-            key = json.loads(raw)
-        except ValueError:
-            raise SourceError("gdrive_credentials_invalid") from None
-        if not isinstance(key, dict):
-            raise SourceError("gdrive_credentials_invalid")
-        assertion = signed_assertion(key, self.token_url, self.subject, int(time.time()))
-        body = urllib.parse.urlencode({
-            "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
-            "assertion": assertion}).encode()
+        body = urllib.parse.urlencode(self._grant()).encode()
         try:
             data = json.loads(self._http.send(urllib.request.Request(
                 self.token_url, data=body, method="POST")))
@@ -129,6 +125,28 @@ class GoogleDriveConnector:
         # A new one five minutes before it expires (tokens last about an hour).
         self._token_until = time.monotonic() + max(lifetime - 300, 60)
         return self._token
+
+    def _grant(self) -> dict[str, str]:
+        if self.refresh_token_secret is not None:  # web W43c: as the person who signed in
+            if not self.client_id or self.client_secret_secret is None:
+                raise SourceError("gdrive_credentials_invalid")
+            return {"grant_type": "refresh_token", "client_id": self.client_id,
+                    "client_secret": read_secret(self.client_secret_secret,
+                                                 "gdrive_credentials_unreadable"),
+                    "refresh_token": read_secret(self.refresh_token_secret,
+                                                 "gdrive_credentials_unreadable")}
+        if self.credentials_secret is None:
+            raise SourceError("gdrive_credentials_invalid")
+        raw = read_secret(self.credentials_secret, "gdrive_credentials_unreadable")
+        try:
+            key = json.loads(raw)
+        except ValueError:
+            raise SourceError("gdrive_credentials_invalid") from None
+        if not isinstance(key, dict):
+            raise SourceError("gdrive_credentials_invalid")
+        assertion = signed_assertion(key, self.token_url, self.subject, int(time.time()))
+        return {"grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
+                "assertion": assertion}
 
     def _get(self, path: str, params: dict[str, str]) -> bytes:
         """GET an API path with the bearer token; on 401 (a token revoked or expired
