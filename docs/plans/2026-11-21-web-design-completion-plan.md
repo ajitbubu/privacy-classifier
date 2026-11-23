@@ -522,7 +522,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     limit an admin could send the server's own keys there. A reference outside it is refused.
   - **W43c, interactive sign-in** (Salesforce built 2026-11-23: jobs/oauth.py, the /oauth/callback
     page, routes /v1/oauth/sign-ins; the provider returns to the app's page, not /api, because the
-    proxy guard refuses cross-site requests; Microsoft and Google to follow) (authorization code with PKCE, confidential client): for
+    proxy guard refuses cross-site requests; Microsoft for SharePoint Online and OneDrive built
+    2026-11-23, delegated Graph scopes, the user from Graph's /me; Google to follow. Not yet: a
+    refresh token Microsoft or Google rotates is not stored back, so a sign-in lasts as long as
+    the first token does) (authorization code with PKCE, confidential client): for
     Salesforce, SharePoint Online and OneDrive (Microsoft) and Google Drive, the method "Sign in
     with ...": the admin gives the app's client ID and secret (pasted or referenced), sees the
     callback URL to register and the scopes asked for (least: Salesforce `api refresh_token`,

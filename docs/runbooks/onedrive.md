@@ -23,6 +23,31 @@ run against a real tenant (that test is T58).
 
 The app needs read permission only: the scanner never writes to a drive.
 
+## Signing in as a person instead (web W43c)
+
+In the web UI, OneDrive and SharePoint Online both offer a second way in: **OAuth 2.0 · sign in
+with Microsoft (delegated)**. Scans then read as the person who signed in, with their access,
+instead of the app's application permission, which reaches every user's drive and every site.
+
+- In the app registration: a **Web** platform with the panel's **Registered callback URL**
+  (this app's address followed by `/oauth/callback`) as a redirect URI, and the Microsoft Graph
+  **delegated** permissions the panel lists (`offline_access User.Read Files.Read.All`, and
+  `Sites.Read.All` for SharePoint) with admin consent.
+- Give the tenant ID, client ID and client secret (typed, or a secret on the server), then
+  **Sign In with Microsoft**: Microsoft's page opens in a window of its own. The panel then
+  shows who signed in; Test Connection, then Save.
+- The refresh token is kept on the server, encrypted with the source's other credentials; it
+  never reaches the browser.
+- If the user leaves, loses access, or the token is revoked or expires, scans fail with
+  `onedrive_auth_failed` (or `sharepoint_auth_failed`): open the source and **Sign In to
+  Microsoft Again**. Microsoft's refresh tokens end after a period without use (90 days by
+  default, or as your Conditional Access policies say); the scanner keeps the one the sign-in
+  gave, so sign in again when that ends.
+- A sign-in is held in the API process's memory for thirty minutes: with more than one API
+  process, keep a sign-in on one (sticky sessions), or sign in again.
+
+A job file cannot sign in: it uses the client credentials below.
+
 ## The job file
 
 ```yaml

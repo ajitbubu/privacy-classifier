@@ -50,7 +50,7 @@ from ..extract.core import (
 )
 from ..jobs import saved as saved_sources
 from ..jobs.folders import FolderError, browse, check_folder
-from ..jobs.oauth import SignInError, SignIns
+from ..jobs.oauth import SignInError, SignIns, sign_in_base
 from ..jobs.report import write_scan_report
 from ..pipeline import Pipeline
 from ..policy.catalog import DATA_TYPES, build_catalog, is_data_type
@@ -754,7 +754,7 @@ def _checked_form(request: Request, kind: str, settings: dict[str, Any],
     if grant is not None and values is not None:
         try:
             values["refresh_token"], form["signed_in_as"] = request.app.state.sign_ins.take(
-                grant, actor=actor, kind=kind, base_url=str(form.get("login_url", "")),
+                grant, actor=actor, kind=kind, base_url=sign_in_base(kind, form),
                 client_id=str(form.get("client_id", "")), use_up=use_up)
         except SignInError as exc:
             raise saved_sources.SavedSourceError(exc.code) from None
@@ -828,7 +828,8 @@ def start_sign_in(body: SignInStart, request: Request, actor: str = Depends(auth
         if not secret:
             raise saved_sources.SavedSourceError("source_credentials_missing")
         result = request.app.state.sign_ins.start(
-            kind=body.kind, actor=actor, base_url=form["login_url"], client_id=form["client_id"],
+            kind=body.kind, actor=actor, base_url=sign_in_base(body.kind, form),
+            client_id=form["client_id"],
             client_secret=secret, redirect_uri=body.redirect_uri, scopes=signing.scopes)
     except (saved_sources.SavedSourceError, SignInError) as exc:
         raise _source_error(exc.code) from None

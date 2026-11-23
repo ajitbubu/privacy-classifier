@@ -26,7 +26,8 @@ class OneDriveConnector(SharePointConnector):
     code = "onedrive"
 
     def __init__(self, *, tenant_id: str, client_id: str, client_secret_secret: str,
-                 user: str, folder: str = "", include: list[str] | None = None,
+                 user: str, folder: str = "", refresh_token_secret: str | None = None,
+                 include: list[str] | None = None,
                  exclude: list[str] | None = None,
                  graph_url: str = "https://graph.microsoft.com/v1.0",
                  authority: str = "https://login.microsoftonline.com",
@@ -34,6 +35,7 @@ class OneDriveConnector(SharePointConnector):
         super().__init__(tenant_id=tenant_id, client_id=client_id,
                          client_secret_secret=client_secret_secret, site_hostname="",
                          site_path="", drive="", folder=folder, include=include,
+                         refresh_token_secret=refresh_token_secret,
                          exclude=exclude, graph_url=graph_url, authority=authority, sleep=sleep)
         self.user = user
 

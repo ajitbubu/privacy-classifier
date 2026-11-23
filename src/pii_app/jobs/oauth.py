@@ -18,6 +18,10 @@ The flow, for a source not yet saved or one being edited:
 Held in this process's memory only: one API process (a restart loses pending sign-ins, which
 are then simply started again). The code, the verifier and the tokens are never logged or
 returned. Errors are fixed codes.
+
+Providers: Salesforce (its org's My Domain) and Microsoft (the tenant's sign-in at
+login.microsoftonline.com, for SharePoint Online and OneDrive; delegated Graph permissions, the
+signed-in user's name from Graph's /me, which User.Read allows).
 """
 
 import base64
@@ -51,15 +55,32 @@ class SignInError(Exception):
 
 @dataclasses.dataclass(frozen=True)
 class Provider:
-    authorize: str  # paths on the source's own sign-in host
+    authorize: str  # paths on the source's own sign-in host (sign_in_base)
     token: str
-    userinfo: str
+    userinfo: str   # a path there, or a whole URL (Microsoft: Graph)
+    user_keys: tuple[str, ...]  # where the user's name is in userinfo's answer
+    prompt: str
+    scope_on_token: bool  # the code exchange names the scopes again (Microsoft v2.0)
 
 
 PROVIDERS = {
     "salesforce": Provider("/services/oauth2/authorize", "/services/oauth2/token",
-                           "/services/oauth2/userinfo"),
+                           "/services/oauth2/userinfo", ("preferred_username", "email"),
+                           "login consent", False),
+    "microsoft": Provider("/oauth2/v2.0/authorize", "/oauth2/v2.0/token",
+                          "https://graph.microsoft.com/v1.0/me?$select=userPrincipalName",
+                          ("userPrincipalName",), "select_account", True),
 }
+KIND_PROVIDER = {"salesforce": "salesforce", "sharepoint": "microsoft", "onedrive": "microsoft"}
+MICROSOFT_AUTHORITY = "https://login.microsoftonline.com"
+
+
+def sign_in_base(kind: str, form: dict[str, Any]) -> str:
+    """Where a source of this kind signs in: Salesforce's My Domain, or the Microsoft tenant's
+    own sign-in."""
+    if KIND_PROVIDER.get(kind) == "microsoft":
+        return f"{MICROSOFT_AUTHORITY}/{urllib.parse.quote(str(form.get('tenant_id', '')), safe='')}"
+    return str(form.get("login_url", ""))
 
 
 @dataclasses.dataclass
@@ -71,6 +92,7 @@ class _Pending:
     client_secret: str
     redirect_uri: str
     verifier: str
+    scopes: tuple[str, ...]
     started: float
     finished: float | None = None
     refresh_token: str | None = None
@@ -115,7 +137,7 @@ class SignIns:
     def start(self, *, kind: str, actor: str, base_url: str, client_id: str,
               client_secret: str, redirect_uri: str, scopes: tuple[str, ...]) -> dict[str, str]:
         """{"state", "authorize_url"}: the provider's sign-in page for this attempt."""
-        provider = PROVIDERS.get(kind)
+        provider = PROVIDERS.get(KIND_PROVIDER.get(kind, ""))
         if provider is None:
             raise SignInError("oauth_not_supported")
         try:
@@ -130,11 +152,11 @@ class SignIns:
             if len(self._pending) >= MAX_PENDING:
                 raise SignInError("oauth_too_many_pending")
             self._pending[state] = _Pending(kind, actor, base, client_id, client_secret,
-                                            redirect_uri, verifier, self._clock())
+                                            redirect_uri, verifier, scopes, self._clock())
         query = urllib.parse.urlencode({
             "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
             "scope": " ".join(scopes), "state": state, "code_challenge": _challenge(verifier),
-            "code_challenge_method": "S256", "prompt": "login consent"})
+            "code_challenge_method": "S256", "prompt": provider.prompt})
         return {"state": state, "authorize_url": f"{base}{provider.authorize}?{query}"}
 
     def _mine(self, state: str, actor: str) -> _Pending:
@@ -184,12 +206,14 @@ class SignIns:
             return item.refresh_token, item.username
 
     def _exchange(self, item: _Pending, code: str) -> tuple[str, str | None]:
-        provider = PROVIDERS[item.kind]
+        provider = PROVIDERS[KIND_PROVIDER[item.kind]]
         http = Http({}, self._sleep)
-        body = urllib.parse.urlencode({
-            "grant_type": "authorization_code", "code": code, "client_id": item.client_id,
-            "client_secret": item.client_secret, "redirect_uri": item.redirect_uri,
-            "code_verifier": item.verifier}).encode()
+        form = {"grant_type": "authorization_code", "code": code, "client_id": item.client_id,
+                "client_secret": item.client_secret, "redirect_uri": item.redirect_uri,
+                "code_verifier": item.verifier}
+        if provider.scope_on_token:
+            form["scope"] = " ".join(item.scopes)
+        body = urllib.parse.urlencode(form).encode()
         request = urllib.request.Request(f"{item.base_url}{provider.token}", data=body,
                                          headers={"Accept": "application/json"}, method="POST")
         try:
@@ -204,12 +228,15 @@ class SignIns:
             raise SignInError("oauth_no_refresh_token")  # the refresh_token scope is missing
         username = None
         if isinstance(access, str) and access:
-            # who signed in, from the same host: the access token goes nowhere else
-            ask = urllib.request.Request(f"{item.base_url}{provider.userinfo}", headers={
+            # who signed in: from the sign-in host (Salesforce), or the API the token is for
+            # (Microsoft Graph); the access token goes nowhere else
+            where = (provider.userinfo if provider.userinfo.startswith("https://")
+                     else f"{item.base_url}{provider.userinfo}")
+            ask = urllib.request.Request(where, headers={
                 "Authorization": f"Bearer {access}", "Accept": "application/json"})
             try:
                 info = json.loads(http.send(ask))
-                name = info.get("preferred_username") or info.get("email")
+                name = next((info[k] for k in provider.user_keys if info.get(k)), None)
                 username = str(name)[:320] if name else None
             except (HttpStatus, ValueError, AttributeError):
                 username = None  # signed in; only the name is unknown

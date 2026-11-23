@@ -43,6 +43,8 @@ import { Button, Checkbox, Input, Select } from "../ds";
 import { formatDateTime } from "../format";
 
 type Values = Record<string, string | boolean>;
+/** web W43c: who a person signs in with, by the method's provider. */
+const PROVIDER_NAMES: Record<string, string> = { salesforce: "Salesforce", microsoft: "Microsoft", google: "Google" };
 /** web W43b: a secret named, not typed: "env:NAME" or "file:NAME". */
 export type Refs = Record<string, { scheme: "env" | "file"; name: string }>;
 const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;  // the API's (a job name)
@@ -459,7 +461,9 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
           <span>
             <Button variant={grant ? "outline" : "default"} disabled={busy !== null || signing !== null || blocked}
                     onClick={() => void signIn()}>
-              <LogIn aria-hidden="true" />{grant || signedInBefore !== undefined ? `Sign In to ${form.label} Again` : `Sign In with ${form.label}`}
+              <LogIn aria-hidden="true" />{grant || signedInBefore !== undefined
+                ? `Sign In to ${PROVIDER_NAMES[method.sign_in ?? ""] ?? form.label} Again`
+                : `Sign In with ${PROVIDER_NAMES[method.sign_in ?? ""] ?? form.label}`}
             </Button>
           </span>
         </div>

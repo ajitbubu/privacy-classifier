@@ -218,3 +218,106 @@ def test_client_credentials_never_send_a_stored_refresh_token():
             "exclude": [], "mode": "sampled", "sample_rows": 10, "auth_method": "client_credentials"}
     _, secrets = saved._source("salesforce", form, {"client_secret": SECRET, "refresh_token": REFRESH})
     assert secrets == {"client_secret_secret": SECRET}
+
+
+class FakeMicrosoft:
+    """The tenant's token endpoint (v2.0: the scopes named again on the exchange) and Graph's /me."""
+
+    def __init__(self):
+        self.challenge, self.posts = None, []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _json(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self):
+                body = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                outer.posts.append(body)
+                verifier = body.get("code_verifier", [""])[0]
+                made = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+                if (self.path != "/contoso/oauth2/v2.0/token" or body.get("code") != ["good-code"]
+                        or body.get("scope") != ["offline_access User.Read Files.Read.All"]
+                        or made.decode().rstrip("=") != outer.challenge):
+                    return self._json(400, {"error": "invalid_grant"})
+                self._json(200, {"access_token": ACCESS, "refresh_token": REFRESH})
+
+            def do_GET(self):
+                if self.path.startswith("/v1.0/me") and \
+                        self.headers.get("Authorization") == f"Bearer {ACCESS}":
+                    return self._json(200, {"userPrincipalName": "alex@contoso.example"})
+                self._json(401, {})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+# web W43c: Microsoft (SharePoint Online, OneDrive): the tenant's own sign-in, the delegated
+# scopes asked for and named again on the exchange, and the user's name from Graph's /me.
+def test_a_microsoft_sign_in(monkeypatch):
+    import dataclasses
+
+    from pii_app.jobs import oauth
+
+    ms = FakeMicrosoft()
+    try:
+        monkeypatch.setitem(oauth.PROVIDERS, "microsoft", dataclasses.replace(
+            oauth.PROVIDERS["microsoft"], userinfo="https://graph.example/v1.0/me"))
+        real = oauth.Http.send
+
+        def send(self, request):  # Graph's host is https; the fake listens here
+            request.full_url = request.full_url.replace("https://graph.example", ms.url)
+            return real(self, request)
+
+        monkeypatch.setattr(oauth.Http, "send", send)
+        assert oauth.sign_in_base("onedrive", {"tenant_id": "contoso.onmicrosoft.com"}) == \
+            "https://login.microsoftonline.com/contoso.onmicrosoft.com"
+        sign_ins = SignIns()
+        started = sign_ins.start(kind="onedrive", actor="admin-person", base_url=f"{ms.url}/contoso",
+                                 client_id="app-1", client_secret=SECRET, redirect_uri=CALLBACK,
+                                 scopes=("offline_access", "User.Read", "Files.Read.All"))
+        parts = urlsplit(started["authorize_url"])
+        query = parse_qs(parts.query)
+        assert parts.path == "/contoso/oauth2/v2.0/authorize" and query["prompt"] == ["select_account"]
+        assert query["scope"] == ["offline_access User.Read Files.Read.All"]
+        ms.challenge = query["code_challenge"][0]
+        done = sign_ins.finish(state=started["state"], actor="admin-person", code="good-code")
+        assert done == {"done": True, "ok": True, "username": "alex@contoso.example"}
+    finally:
+        ms.server.shutdown()
+
+
+# web W43c: a OneDrive saved with a Microsoft sign-in; its tenant's sign-in page is the one asked.
+def test_the_api_saves_a_signed_in_onedrive(monkeypatch, tmp_path):
+    from pii_app.jobs import oauth
+
+    monkeypatch.setattr(oauth.SignIns, "_exchange", lambda self, item, code: (REFRESH, "alex@contoso.example"))
+    settings = {"tenant_id": "contoso.onmicrosoft.com", "client_id": "app-1", "user": "alex@contoso.example",
+                "auth_method": "sign_in"}
+    with _source_client(monkeypatch, tmp_path) as client:
+        started = client.post("/v1/oauth/sign-ins", headers=as_("admin"), json={
+            "kind": "onedrive", "settings": settings, "credentials": {"client_secret": SECRET},
+            "redirect_uri": CALLBACK})
+        assert started.status_code == 200, started.text
+        assert started.json()["authorize_url"].startswith(
+            "https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/authorize?")
+        state = started.json()["state"]
+        client.post(f"/v1/oauth/sign-ins/{state}/finish", headers=as_("admin"), json={"code": "c"})
+        created = client.post("/v1/saved-sources", headers=as_("admin"), json={
+            "name": "alex-drive", "kind": "onedrive", "interval_minutes": 1440, "settings": settings,
+            "credentials": {"client_secret": SECRET, "refresh_token": f"grant:{state}"}})
+        assert created.status_code == 201, created.text
+        assert created.json()["settings"]["signed_in_as"] == "alex@contoso.example"
+        row = client.app.state.store.saved_source("alex-drive")
+        stored = saved.unseal(client.app.state.source_key, "alex-drive", "onedrive", row["credentials"])
+        _, secrets = saved._source("onedrive", dict(row["settings"]), stored)
+        assert secrets == {"client_secret_secret": SECRET, "refresh_token_secret": REFRESH}

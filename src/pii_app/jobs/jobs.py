@@ -171,6 +171,7 @@ class SharePointSource(_Strict):
     tenant_id: str = Field(min_length=1, max_length=100)
     client_id: str = Field(min_length=1, max_length=100)
     client_secret_secret: str
+    refresh_token_secret: str | None = None  # web W43c: a person signed in (delegated)
     site_hostname: str = Field(min_length=1, max_length=253)  # contoso.sharepoint.com
     site_path: str = ""  # sites/HR
     drive: str = "Documents"
@@ -200,6 +201,7 @@ class OneDriveSource(_Strict):
     tenant_id: str = Field(min_length=1, max_length=100)
     client_id: str = Field(min_length=1, max_length=100)
     client_secret_secret: str
+    refresh_token_secret: str | None = None  # web W43c: a person signed in (delegated)
     user: str = Field(min_length=1, max_length=320)  # sign-in name (UPN) or object ID
     folder: str = ""
     include: list[str] = Field(default_factory=lambda: ["**"])
@@ -523,6 +525,7 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             tenant_id=source.tenant_id, client_id=source.client_id,
             client_secret_secret=source.client_secret_secret, site_hostname=source.site_hostname,
             site_path=source.site_path, drive=source.drive, folder=source.folder,
+            refresh_token_secret=source.refresh_token_secret,
             include=source.include, exclude=source.exclude, graph_url=source.graph_url,
             authority=source.authority)
     if source.kind == "onedrive":  # gap T60
@@ -531,7 +534,8 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
         return OneDriveConnector(
             tenant_id=source.tenant_id, client_id=source.client_id,
             client_secret_secret=source.client_secret_secret, user=source.user,
-            folder=source.folder, include=source.include, exclude=source.exclude,
+            folder=source.folder, refresh_token_secret=source.refresh_token_secret,
+            include=source.include, exclude=source.exclude,
             graph_url=source.graph_url, authority=source.authority)
     if source.kind == "salesforce":  # gap T54
         from ..connectors.salesforce import SalesforceConnector

@@ -44,12 +44,16 @@ class SharePointConnector:
 
     def __init__(self, *, tenant_id: str, client_id: str, client_secret_secret: str,
                  site_hostname: str, site_path: str, drive: str = "Documents", folder: str = "",
+                 refresh_token_secret: str | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  graph_url: str = "https://graph.microsoft.com/v1.0",
                  authority: str = "https://login.microsoftonline.com",
                  sleep: Callable[[float], None] | None = None):
         self.tenant_id, self.client_id = tenant_id, client_id
         self.client_secret_secret = client_secret_secret
+        # web W43c: a person signed in (delegated permissions): their refresh token, else the
+        # app's own client credentials (application permissions)
+        self.refresh_token_secret = refresh_token_secret
         self.site_hostname, self.site_path = site_hostname, site_path.strip("/")
         self.drive_name, self.folder = drive, folder.strip("/")
         self.selection = Selection(include, exclude)
@@ -69,10 +73,13 @@ class SharePointConnector:
         if self._token and time.monotonic() < self._token_until:
             return self._token
         secret = read_secret(self.client_secret_secret, f"{self.code}_secret_unreadable")
+        grant = {"scope": "https://graph.microsoft.com/.default", "grant_type": "client_credentials"}
+        if self.refresh_token_secret is not None:  # web W43c: as the person who signed in
+            grant = {"scope": "https://graph.microsoft.com/.default offline_access",
+                     "grant_type": "refresh_token", "refresh_token": read_secret(
+                         self.refresh_token_secret, f"{self.code}_secret_unreadable")}
         body = urllib.parse.urlencode({
-            "client_id": self.client_id, "client_secret": secret,
-            "scope": "https://graph.microsoft.com/.default", "grant_type": "client_credentials",
-        }).encode()
+            "client_id": self.client_id, "client_secret": secret, **grant}).encode()
         url = f"{self.authority}/{urllib.parse.quote(self.tenant_id)}/oauth2/v2.0/token"
         try:
             data = json.loads(self._send(urllib.request.Request(url, data=body, method="POST")))

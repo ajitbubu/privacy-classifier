@@ -509,6 +509,34 @@ describe("Sources: connect with credentials (web W24)", () => {
     vi.unstubAllGlobals();
   }, 15000);
 
+  // web W43c: SharePoint Online and OneDrive sign in with Microsoft, its delegated scopes shown.
+  it("offers Microsoft sign-in for SharePoint Online", async () => {
+    const sharepoint = {
+      kind: "sharepoint", label: "SharePoint Online", credentials_optional: false,
+      fields: [{ ...FIELD, name: "tenant_id", label: "Tenant ID", type: "text", required: true, bound: true, section: "auth" },
+               { ...FIELD, name: "client_id", label: "Client ID", type: "text", required: true, bound: true, section: "auth" },
+               { ...FIELD, name: "site_hostname", label: "Site host", type: "text", required: true, section: "connection" }],
+      credentials: [{ ...FIELD, name: "client_secret", label: "Client secret", type: "secret", required: true },
+                    { ...FIELD, name: "refresh_token", label: "Signed-in session", type: "secret", obtained: true }],
+      methods: [
+        { id: "client_secret", label: "OAuth 2.0 · client credentials (app registration)", fields: ["tenant_id", "client_id"],
+          credentials: ["client_secret"], setup: ["Register an app."], sign_in: null, scopes: [] },
+        { id: "sign_in", label: "OAuth 2.0 · sign in with Microsoft (delegated)", fields: ["tenant_id", "client_id"],
+          credentials: ["client_secret", "refresh_token"], setup: ["Add the redirect URI."], sign_in: "microsoft",
+          scopes: ["offline_access", "User.Read", "Sites.Read.All", "Files.Read.All"] },
+      ] };
+    mockFetch({ "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+                "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, sharepoint] } });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up SharePoint Online" }));
+    const dialog = await screen.findByRole("dialog", { name: "SharePoint Online configuration" });
+    await user.click(within(dialog).getByRole("radio", { name: "OAuth 2.0 · sign in with Microsoft (delegated)" }));
+    expect(within(dialog).getByRole("button", { name: "Sign In with Microsoft" })).toBeTruthy();
+    expect((within(dialog).getByLabelText("OAuth scopes") as HTMLInputElement).value)
+      .toBe("offline_access User.Read Sites.Read.All Files.Read.All");
+  });
+
   it("says so when the server cannot keep credentials", async () => {
     mockFetch({
       "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": { ...FORMS, key_configured: false },

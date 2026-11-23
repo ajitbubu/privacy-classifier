@@ -5,7 +5,7 @@ import json
 import secrets
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -35,6 +35,7 @@ class Graph:
         self.calls, self.throttle_once, self.auth_seen_on_download = [], True, []
         self.bad_secret = False
         self.tokens_issued, self.reject_next_get, self.foreign_next_link = 0, False, False
+        self.grants: list[str] = []  # web W43c
         self.bad_json, self.no_modified = False, False
         outer = self
 
@@ -53,6 +54,9 @@ class Graph:
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 if outer.bad_secret or "client_secret=s3cret" not in body:
                     return self._json(401, {"error": "invalid_client"})
+                outer.grants.append(parse_qs(body).get("grant_type", [""])[0])
+                if "grant_type=refresh_token" in body and "refresh_token=rt-ok" not in body:
+                    return self._json(400, {"error": "invalid_grant"})  # web W43c: revoked
                 outer.tokens_issued += 1
                 self._json(200, {"access_token": TOKEN, "expires_in": 3599})
 
