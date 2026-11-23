@@ -8,7 +8,7 @@ import type { Scan, ScanFile } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { mockFetch } from "../test/mockApi";
-import { ScanProgress } from "./ScanProgress";
+import { fileProgress, ScanProgress } from "./ScanProgress";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -185,5 +185,47 @@ describe("Stop while paused", () => {
     const failed = { ...file(0, "failed"), error_code: "invalid_pdf_signature" };
     renderPage(scan("completed", [failed], { finished_ms: t0 + 1000 }));
     expect(await screen.findByText("This isn't a valid PDF.")).toBeTruthy();
+  });
+
+  // web W16 (PRD P5, P6): a scanned page is read with OCR, and the file says how far it has got
+  it("shows the OCR stage and how far through the file the scan is", async () => {
+    const scanning = { ...file(1, "reading_image"), name: "scans.pdf", extension: ".pdf",
+                       progress_done: 2, progress_total: 40, progress_unit: "pages" as const };
+    renderPage(scan("running", [file(0, "done", 3), scanning]));
+    const now = (await screen.findByRole("heading", { name: "Now Scanning" })).closest("section")!;
+    const steps = within(now).getByRole("list", { name: "Stages for this file" });
+    expect(within(steps).getAllByRole("listitem").map((li) => li.textContent))
+      .toEqual(["Extracting Text", "Reading Image (OCR)", "Detecting", "Done"]);
+    expect(within(steps).getByText("Reading Image (OCR)").getAttribute("aria-current")).toBe("step");
+    expect(within(now).getByRole("progressbar", { name: "scans.pdf: how far through the file" })
+      .getAttribute("aria-valuetext")).toBe("Page 3 of 40");
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("Reading image (OCR)")).toBeTruthy();
+    expect(within(table).getByText("Page 3 of 40")).toBeTruthy();
+  });
+
+  it("words a file's progress in pages, frames or bytes", () => {
+    const base = file(0, "extracting");
+    expect(fileProgress(base)).toBeNull();  // not known yet
+    expect(fileProgress({ ...base, extension: ".tiff", progress_done: 0, progress_total: 3, progress_unit: "pages" })!.text)
+      .toBe("Frame 1 of 3");
+    expect(fileProgress({ ...base, progress_done: 512, progress_total: 2048, progress_unit: "bytes" }))
+      .toEqual({ text: "25% read", pct: 25 });
+  });
+
+  // web W16 (PRD P9): a failed file of a finished scan has Retry; it asks for that file only
+  it("retries a failed file once the scan has finished", async () => {
+    const fetchMock = renderPage(scan("completed", [file(0, "done", 2), file(1, "failed")], { finished_ms: t0 + 1000 }), {
+      "POST /v1/upload-scans/s1/files/f1/retry": scan("queued", [file(0, "done", 2), file(1, "queued")]),
+    });
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Retry file-1.txt" }));
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/files/f1/retry") && init?.method === "POST")).toBe(true);
+    expect(screen.queryByRole("button", { name: "Retry file-0.txt" })).toBeNull();
+  });
+
+  it("offers no Retry while the scan still runs", async () => {
+    renderPage(scan("running", [file(0, "failed"), file(1, "extracting")]));
+    await screen.findByRole("heading", { name: "Now Scanning" });
+    expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
   });
 });

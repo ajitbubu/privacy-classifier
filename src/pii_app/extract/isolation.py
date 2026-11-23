@@ -30,9 +30,12 @@ def set_memory_limit(memory_mb: int) -> None:
 def run_isolated(context: Any, target: Callable[..., None], args: tuple[Any, ...],
                  timeout_s: float, poll_s: float,
                  on_tick: Callable[[], str | None] | None = None,
-                 on_message: Callable[[Any], None] | None = None) -> tuple[str, Any]:
+                 on_message: Callable[[Any], None] | None = None,
+                 on_progress: Callable[[Any], None] | None = None) -> tuple[str, Any]:
     """Returns ("ok", payload), ("failed", code), ("failed", "crashed"),
-    ("failed", "time_limit"), or ("interrupted", action) when on_tick returns one."""
+    ("failed", "time_limit"), or ("interrupted", action) when on_tick returns one.
+    web W16: a ("progress", payload) message (a stage or a page) goes to on_progress and the
+    child goes on; it is ignored when no one listens."""
     parent, child = context.Pipe(duplex=False)
     process = context.Process(target=target, args=(child, *args), daemon=True)
     process.start()
@@ -45,6 +48,12 @@ def run_isolated(context: Any, target: Callable[..., None], args: tuple[Any, ...
                     status, payload = parent.recv()
                 except EOFError:
                     return "failed", "crashed"
+                if status == "progress":
+                    if on_progress is not None:
+                        on_progress(payload)
+                    if on_tick is not None and (action := on_tick()):
+                        return "interrupted", action
+                    continue
                 if status != "batch":
                     return status, payload
                 if on_message is None:

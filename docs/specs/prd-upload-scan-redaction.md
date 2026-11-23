@@ -76,11 +76,11 @@ The user decides what the scan looks for before it starts, on one screen, withou
 | P2 | Counters that update live: files done of total, findings so far, files failed | Must | Built | |
 | P3 | Time shown: started at, elapsed, estimated time remaining. Paused time is not counted as elapsed | Must | Built | Since 2026-11-21 (web W5): elapsed is the active time (migration 0019 `scans.active_ms`, a worker's segment added when it lets the scan go); "Clock stopped while paused" |
 | P4 | The estimate appears after the first 5% or 30 seconds, whichever is later; before that the screen says "Estimating" rather than showing a guess | Must | Built | Since 2026-11-21 (web W5): "Estimating…" until 5% of the files and 30 s of active time; "After you resume" while paused |
-| P5 | Current stage per file: queued, extracting text, reading image (OCR), detecting, done, failed | Must | Partial | No separate OCR stage |
-| P6 | The file being processed now is named, with its own progress for large files | Should | Partial | Named, with its stage; no per-file progress |
+| P5 | Current stage per file: queued, extracting text, reading image (OCR), detecting, done, failed | Must | Built | Queued, extracting text, reading image (OCR), detecting, done, failed (web W16) |
+| P6 | The file being processed now is named, with its own progress for large files | Should | Built | Named, with its stage and how far through it the scan is: pages (or frames), or a large text file's bytes (web W16) |
 | P7 | Updates reach the screen within 2 seconds without a page refresh | Should | Partial | Polling: 2 s on the scan page, 3 s on Scans |
 | P8 | When the scan ends, the record keeps: start time, end time, total duration, active duration (without pauses), files per minute | Must | Built | Start, end and active time are stored (web W5); total duration and files per minute are computed from them and the finished-file count |
-| P9 | A failed file shows the reason and a retry button; a failed file never fails the whole scan | Must | Partial | Reason shown and the scan carries on; no per-file retry |
+| P9 | A failed file shows the reason and a retry button; a failed file never fails the whole scan | Must | Built | Reason shown and the scan carries on; Retry scans the failed file again with the scan's settings, the others keep their results (web W16) |
 | P10 | Optional email or in-app notice when a scan finishes or fails | Could | Not built | |
 
 The estimate is calculated from the processing rate of the last few minutes, per file type, because a scanned PDF takes far longer than a CSV of the same size. Accuracy target (proposed, to confirm with engineering): once 25% is done, the estimate is within 20% of the actual time for 8 of 10 scans.

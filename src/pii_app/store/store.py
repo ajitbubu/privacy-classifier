@@ -269,7 +269,8 @@ scans = sa.Table(
 SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requested", "stopped",
                "cancelled", "completed", "failed", "rescan", "rescan_remaining",
                "original_viewed",  # web W33 (K6, K20): who saw a file's original text, and when
-               "redaction_style_set", "files_deleted")  # review of PR #9: who chose, who deleted
+               "redaction_style_set", "files_deleted",  # review of PR #9: who chose, who deleted
+               "file_retried")  # web W16 (PRD P9): who scanned a failed file again
 scan_events = sa.Table(
     "scan_events", metadata,
     # Insertion order: two events in the same millisecond keep the order they happened in.
@@ -312,6 +313,11 @@ scan_files = sa.Table(
     sa.Column("segment_digests", sa.JSON, nullable=True),
     sa.Column("started_ms", sa.BigInteger, nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
+    # web W16 (migration 0026): how far through the file the scan has got, while it runs:
+    # pages (a PDF's pages, an image's frames) or bytes (a large text file). Counts only.
+    sa.Column("progress_done", sa.BigInteger, nullable=True),
+    sa.Column("progress_total", sa.BigInteger, nullable=True),
+    sa.Column("progress_unit", sa.String(10), nullable=True),
     sa.UniqueConstraint("scan_id", "ordinal", name="uq_scan_files_ordinal"),
 )
 
@@ -2353,14 +2359,27 @@ class Store:
         self.release_scan(lease, scan_id, "failed", error_code="scan_recovery_limit")
         log.error("scan failed: its worker stopped too often", extra={"scan_id": scan_id})
 
-    def set_file_stage(self, lease: Lease, scan_file_id: str, stage: str) -> None:
+    def set_file_stage(self, lease: Lease, scan_file_id: str, stage: str,
+                       started: bool | None = None) -> None:
+        """`started`: the file's scan begins now (its start time, its progress cleared); by
+        default when the stage is extracting. web W16 (PRD P5): the child's own stage changes
+        mid-file (extracting, reading_image) pass started=False."""
         with self.engine.begin() as conn:
             self._fence(conn, lease)
             values: dict[str, Any] = {"stage": stage}
-            if stage == "extracting":
-                values["started_ms"] = self.clock()
+            if started or (started is None and stage == "extracting"):
+                values.update(started_ms=self.clock(), progress_done=None, progress_total=None,
+                              progress_unit=None)
             conn.execute(scan_files.update().where(scan_files.c.id == scan_file_id)
                          .values(**values))
+
+    def set_file_progress(self, lease: Lease, scan_file_id: str, done: int, total: int,
+                          unit: str) -> None:
+        """web W16 (PRD P6): how far through the file the scan has got. Fenced."""
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            conn.execute(scan_files.update().where(scan_files.c.id == scan_file_id)
+                         .values(progress_done=done, progress_total=total, progress_unit=unit))
 
     def record_scan_file(
         self,
@@ -2601,11 +2620,40 @@ class Store:
             files = scan_files.update().where(scan_files.c.scan_id == scan_id)
             if only_not_scanned:
                 files = files.where(scan_files.c.stage == "not_scanned")
-            queued = conn.execute(files.values(stage="queued", error_code=None)).rowcount
+            queued = conn.execute(files.values(stage="queued", error_code=None, progress_done=None,
+                                               progress_total=None, progress_unit=None)).rowcount
             if only_not_scanned and not queued:
                 raise StoreError("nothing_to_scan")  # rolls the scan row back too
             self._event(conn, scan_id, "rescan_remaining" if only_not_scanned else "rescan",
                         actor)  # PRD S7
+
+    def retry_file(self, scan_id: str, scan_file_id: str, actor: str | None = None) -> None:
+        """web W16 (PRD P9): scan one failed file again, with the scan's settings. The scan is
+        queued for just that file; the others keep their results. Only a finished scan with
+        its files still here, and not while a redaction is queued or running (it would read
+        findings that are about to change)."""
+        with self.engine.begin() as conn:
+            busy = conn.execute(sa.select(redaction_runs.c.id)
+                                .where(redaction_runs.c.scan_id == scan_id)
+                                .where(redaction_runs.c.state.in_(("queued", "running")))).first()
+            if busy is not None:
+                raise StoreError("redaction_in_progress")
+            failed = conn.execute(
+                scan_files.update().where(scan_files.c.id == scan_file_id)
+                .where(scan_files.c.scan_id == scan_id).where(scan_files.c.stage == "failed")
+                .values(stage="queued", error_code=None, coverage=None, coverage_reasons=[],
+                        started_ms=None, finished_ms=None, progress_done=None,
+                        progress_total=None, progress_unit=None)).rowcount
+            if failed != 1:
+                raise StoreError("file_not_failed")  # rolls back
+            queued = conn.execute(
+                scans.update().where(scans.c.id == scan_id)
+                .where(scans.c.state.in_(("completed", "stopped", "failed")))
+                .where(scans.c.files_state == "present")
+                .values(state="queued", control=None, finished_ms=None, error_code=None)).rowcount
+            if queued != 1:
+                raise StoreError("invalid_transition")  # rolls the file back too
+            self._event(conn, scan_id, "file_retried", actor)  # PRD S7
 
     def set_redaction_style(self, scan_id: str, style: str, style_options: dict[str, Any],
                             type_styles: dict[str, str] | None = None,
