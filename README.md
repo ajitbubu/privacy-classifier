@@ -294,9 +294,19 @@ saving), `POST /v1/saved-sources`, `PUT /v1/saved-sources/{name}`,
   for example `head -c 32 /dev/urandom > source.key && chmod 600 source.key`. Credentials
   are encrypted under it and nothing else; without it, sources that need credentials are
   refused. Losing it means entering every source's credentials again.
-- `PII_SOURCE_HOSTS` (optional): comma-separated host patterns (`db.internal`,
-  `*.corp.example`, `10.0.4.*`) a source may name. Unset, an admin can point a source, and
-  Test Connection, at any host the server can reach.
+- `PII_SOURCE_HOSTS` (optional): comma-separated entries limiting the hosts a source may
+  name. Unset, an admin can point a source, and Test Connection, at any host the server can
+  reach. Each entry is either:
+  - an IP range, as CIDR or one address (`10.0.4.0/24`, `10.0.4.7`, `fd00::/8`): a host
+    typed as an IP must be inside one, and a host name is also allowed when every address it
+    resolves to is inside one;
+  - a host name pattern (`db.internal`, `*.corp.example`): it matches names only, never an
+    IP typed as the host.
+
+  An IP written as a wildcard (`10.0.4.*`) is refused at start-up: as a name pattern it would
+  also match a name like `10.0.4.x.example.net`, which resolves wherever its owner says. A
+  name is checked when the source is saved, tested and run; the connector then looks it up
+  again, so a name whose answer changes in between (DNS rebinding) is not covered.
 - Credentials are write-only: no route returns them. Changing where a source connects
   (host, port, user, TLS, endpoint, login URL, tenant, client id, SFTP host key) needs them
   entered again. Databases are separate fields; the server builds the URL.
