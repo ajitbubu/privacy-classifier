@@ -132,9 +132,10 @@ class FsForm(_Form):
 
 
 class SqlForm(_Rows):
-    engine: Literal["postgresql", "mysql", "mariadb", "oracle"] = Field(  # gap T61: oracle
+    engine: Literal["postgresql", "mysql", "mariadb", "oracle", "mssql"] = Field(  # gap T61, T62
         json_schema_extra=_meta("Database", bound=True, options={
-            "postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "oracle": "Oracle"}))
+            "postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "oracle": "Oracle",
+            "mssql": "SQL Server"}))
     host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
     port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
     database: str = Field(pattern=r"^[^/?#@\s]{1,128}$", json_schema_extra=_meta(
@@ -317,7 +318,7 @@ READING = {"include", "exclude", "mode", "sample_rows"}
 FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     # kind: (settings, credentials or None, the name shown)
     "fs": (FsForm, None, "Folder on this server"),
-    "sql": (SqlForm, SqlSecrets, "PostgreSQL, MySQL, MariaDB or Oracle"),
+    "sql": (SqlForm, SqlSecrets, "SQL database"),
     "mongodb": (MongoForm, PasswordOnly, "MongoDB"),
     "s3": (S3Form, S3Secrets, "Amazon S3 and compatible stores"),
     "sftp": (SftpForm, SftpSecrets, "SFTP"),
@@ -770,6 +771,11 @@ def sql_url(form: dict[str, Any], password: str) -> str:
             port=form["port"], query={
                 "service_name": form["database"], "protocol": "tcp" if tls == "off" else "tcps",
                 "ssl_server_dn_match": "true" if tls == "verify" else "false"})
+        return url.render_as_string(hide_password=False)
+    elif engine == "mssql":  # gap T62: read by connectors/sql.mssql_args
+        url = sa.engine.URL.create("mssql+pymssql", username=form["username"], password=password,
+                                   host=form["host"], port=form["port"], database=form["database"],
+                                   query={"encrypt": tls})
         return url.render_as_string(hide_password=False)
     else:  # PyMySQL: any ssl option makes TLS required, never silently dropped
         if tls == "verify":

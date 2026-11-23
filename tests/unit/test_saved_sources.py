@@ -41,7 +41,7 @@ def test_every_kind_has_a_form_and_secrets_are_credentials_only():
         assert all(f["type"] != "secret" for f in kind["fields"])
         assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])
     sql = {f["name"]: f for f in kinds["sql"]["fields"]}
-    assert sql["engine"]["options"] == ["postgresql", "mysql", "mariadb", "oracle"]  # never sqlite
+    assert sql["engine"]["options"] == ["postgresql", "mysql", "mariadb", "oracle", "mssql"]  # never sqlite
     assert sql["host"]["host"] and sql["host"]["bound"] and not sql["database"]["bound"]
     assert [f["name"] for f in kinds["sql"]["fields"]][-1] == "exclude"  # reading options last
 
@@ -102,6 +102,16 @@ def test_the_oracle_url_is_built_on_the_server(tls, protocol, match):
         "service_name": "crm", "protocol": protocol, "ssl_server_dn_match": match}
     pytest.importorskip("oracledb")
     assert f"(PROTOCOL={protocol})(HOST=db.internal)(PORT=1521)" in oracle_dsn(url)
+
+
+# gap T62: SQL Server's TLS is the connector's own `encrypt` (verify checks the certificate).
+@pytest.mark.parametrize("tls", ["verify", "require", "off"])
+def test_the_sql_server_url_is_built_on_the_server(tls):
+    form, creds = saved.parse("sql", {**SQL, "engine": "mssql", "port": 1433, "tls": tls},
+                              {"password": PASSWORD})
+    url = sa.engine.make_url(saved.sql_url(form, creds["password"]))
+    assert url.drivername == "mssql+pymssql" and url.password == PASSWORD
+    assert url.database == "crm" and dict(url.query) == {"encrypt": tls}
 
 
 def test_mysql_verify_checks_the_certificate_and_host(monkeypatch, tmp_path):

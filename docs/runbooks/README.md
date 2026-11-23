@@ -27,6 +27,7 @@ code and its tests, not from a deployed stack.
 | Scanning MongoDB, or `mongodb_*` and `collection_*` codes | [mongodb.md](mongodb.md) |
 | Scanning MySQL or MariaDB, or a transformed copy to one | [mysql.md](mysql.md) |
 | Scanning Oracle | [oracle.md](oracle.md) |
+| Scanning SQL Server | [sqlserver.md](sqlserver.md) |
 
 ## Exit codes of `privacy-scan run`
 
