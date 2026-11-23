@@ -149,7 +149,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   (U4, U9)
 - [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
   shown, search and filter data types, sticky summary bar. (C5)
-- [ ] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+- [x] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+  Done 2026-11-22: the options shown are those of the styles in use (the default and any per-type
+  style), titled after the style when there is one, and a style without options says so; a Live
+  Example beside them (sticky on a wide screen) gives before and after, from the catalog's masked
+  examples, never a value (K1), and how each style looks; a fixed-length mask is 8 characters in
+  the writer (redact.FIXED_LENGTH) and in its mirror (styleSamples.ts), so approved scans and
+  policies that use it now write 8.
 - [ ] **W10** Scan in Progress: stat cards, time block, stopped panel, files table with type and stage
   filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7)
 - [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,

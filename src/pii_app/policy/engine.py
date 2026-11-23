@@ -21,7 +21,7 @@ and `jurisdiction` (the run's jurisdiction, from the job or the command, e.g. GD
 
 Actions and the redaction style each writes (user decision 2026-11-18):
   redact        Label: [EMAIL ADDRESS]; params brackets (square, angle, curly), case (upper, title)
-  mask          Asterisks; params mask_char (*, X, #), fixed_length (true: always 5). With
+  mask          Asterisks; params mask_char (*, X, #), fixed_length (true: always 8). With
                 keep_last or keep_first (1-6): Partial Mask instead, asterisks only
   hash, pseudonymize   the keyed styles (PII_PSEUDONYM_KEY_FILE); no params
   tokenize      the vault (gap T26c); no params

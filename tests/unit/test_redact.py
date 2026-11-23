@@ -847,7 +847,7 @@ def test_mask_style_options():
     assert mask("Alex", "EMAIL", "asterisks", StyleOptions(asterisk_char="#")) == "####"
     # A fixed length does not reveal how long the value was.
     fixed = StyleOptions(asterisk_fixed=True)
-    assert mask("Al", "EMAIL", "asterisks", fixed) == mask(EMAIL, "EMAIL", "asterisks", fixed) == "*****"
+    assert mask("Al", "EMAIL", "asterisks", fixed) == mask(EMAIL, "EMAIL", "asterisks", fixed) == "********"  # web K17
 
     assert mask(EMAIL, "EMAIL", "label", StyleOptions(label_brackets="angle")) == "<EMAIL ADDRESS>"
     assert mask(EMAIL, "EMAIL", "label", StyleOptions(label_brackets="curly",

@@ -450,9 +450,9 @@ def test_style_options_reach_the_preview_and_the_redacted_copy(client):
     run_worker()
 
     seen, body = redacted_text(client, scan_id, "asterisks")
-    assert {row["after"] for row in seen["rows"]} == {"#####"}  # what the reviewer approves
+    assert {row["after"] for row in seen["rows"]} == {"########"}  # web K17: 8  # what the reviewer approves
     # is what is written (rules-only mode does not detect the name)
-    assert body == "Name: Alex Morgan\nEmail: #####\nPhone: #####\n"
+    assert body == "Name: Alex Morgan\nEmail: ########\nPhone: ########\n"
     with api.app.state.uploads.store.engine.connect() as conn:  # and kept with the approval
         [stored] = conn.execute(sa.text("SELECT style_options FROM approvals")).scalars().all()
     assert json.loads(stored)["asterisk_char"] == "#"
