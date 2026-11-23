@@ -82,6 +82,10 @@ mongodb = [
 mysql = [
     "pymysql>=1.1,<2",
 ]
+# SharePoint Server (on-premises) sources (gap T64): NTLM through requests-ntlm (ISC) on pyspnego (MIT)
+spserver = [
+    "requests-ntlm>=1.3,<2",
+]
 # SQL Server sources (gap T62): pymssql (LGPL-2.1, used as a library); its wheels bundle FreeTDS
 mssql = [
     "pymssql>=2.3,<3",

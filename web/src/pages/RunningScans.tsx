@@ -59,7 +59,7 @@ export function scanLink(scan: Scan): string {
 const SOURCE_KINDS: Record<string, string> = {
   fs: "Folder", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3", sftp: "SFTP",
   sharepoint: "SharePoint", gdrive: "Google Drive", salesforce: "Salesforce", mongodb: "MongoDB",
-  onedrive: "OneDrive", m365mail: "Microsoft 365 Mail",
+  onedrive: "OneDrive", m365mail: "Microsoft 365 Mail", spserver: "SharePoint Server",
 };
 const kindName = (kind: string) => SOURCE_KINDS[kind] ?? kind;
 

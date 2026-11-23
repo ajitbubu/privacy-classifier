@@ -36,7 +36,7 @@ CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_s
 def test_every_kind_has_a_form_and_secrets_are_credentials_only():
     kinds = {k["kind"]: k for k in saved.form_schema()["kinds"]}
     assert set(kinds) == {"fs", "sql", "mongodb", "s3", "sftp", "sharepoint", "salesforce",
-                          "gdrive", "db2i", "onedrive", "m365mail"}
+                          "gdrive", "db2i", "onedrive", "m365mail", "spserver"}
     for kind in kinds.values():
         assert all(f["type"] != "secret" for f in kind["fields"])
         assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])

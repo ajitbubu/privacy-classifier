@@ -79,6 +79,11 @@ export const CONNECTORS: Connector[] = [
     examples: "One user's OneDrive for Business, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<user>-onedrive", "  kind: onedrive\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  user: <user>@<tenant>.com") },
+  // gap T64
+  { kind: "spserver", category: "Content", name: "SharePoint Server (on-premises)", group: "files",
+    icon: Server, examples: "A site's document library on your own farm, through its REST API",
+    auth: "A service account with Read on the library (NTLM, over https)",
+    template: JOB("<site-name>", "  kind: spserver\n  site_url: https://<sharepoint-host>/sites/<site>\n  username: '<DOMAIN>\\<service-account>'\n  password_secret: /run/secrets/<password-file>\n  library: Shared Documents") },
   // gap T63
   { kind: "m365mail", category: "Email", name: "Microsoft 365 Mail", group: "cloud", icon: Mail,
     examples: "The mailboxes you list: each message, its bodies and its attachments",
@@ -104,7 +109,8 @@ export const CONNECTORS: Connector[] = [
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
 ];
 
-export const NOT_AVAILABLE = ["SharePoint Server (on-premises)"];
+// gap T64: every connector the catalog named is now built; the line shows only if one is not
+export const NOT_AVAILABLE: string[] = [];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
 
@@ -476,7 +482,9 @@ export function Sources() {
               );
             })}
           </ul>
-          <p className="cell-sub">Not available in this release: {NOT_AVAILABLE.join(", ")}.</p>
+          {NOT_AVAILABLE.length > 0 && (
+            <p className="cell-sub">Not available in this release: {NOT_AVAILABLE.join(", ")}.</p>
+          )}
         </section>
       )}
 

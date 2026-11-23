@@ -256,6 +256,33 @@ class M365MailSource(_Strict):
         return self
 
 
+class SharePointServerSource(_Strict):
+    """A SharePoint Server (on-premises) library via its REST API, NTLM sign-in
+    (connectors/spserver.py; gap T64). The service account's password lives in a mounted
+    secret file, never in the job file."""
+
+    kind: Literal["spserver"]
+    site_url: str = Field(min_length=1, max_length=2048)  # https://sp.corp.example/sites/HR
+    username: str = Field(min_length=1, max_length=256)   # CORP\\svc-scan or svc-scan@corp.example
+    password_secret: str
+    library: str = Field(default="Shared Documents", min_length=1, max_length=255)
+    folder: str = ""
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+    tls_verify: bool = True
+    tls_ca: str | None = None  # a CA bundle file, for a private authority
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.site_url, "spserver_endpoint_not_https")
+        except SourceError:
+            raise ValueError("site_url must be https: NTLM is never sent over plain http") from None
+        return self
+
 class SalesforceSource(_Strict):
     """A Salesforce org's records via the REST API (connectors/salesforce.py; gap T54). The
     Connected App's client secret lives in a mounted secret file, never in the job file."""
@@ -402,8 +429,8 @@ class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
-             | OneDriveSource | M365MailSource | SalesforceSource | GoogleDriveSource
-             | MongoSource) = Field(
+             | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
+             | GoogleDriveSource | MongoSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -573,6 +600,14 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             folder=source.folder, refresh_token_secret=source.refresh_token_secret,
             include=source.include, exclude=source.exclude,
             graph_url=source.graph_url, authority=source.authority)
+    if source.kind == "spserver":  # gap T64
+        from ..connectors.spserver import SharePointServerConnector
+
+        return SharePointServerConnector(
+            site_url=source.site_url, username=source.username,
+            password_secret=source.password_secret, library=source.library, folder=source.folder,
+            include=source.include, exclude=source.exclude, tls_verify=source.tls_verify,
+            tls_ca=source.tls_ca)
     if source.kind == "m365mail":  # gap T63
         from ..connectors.m365mail import M365MailConnector
 
