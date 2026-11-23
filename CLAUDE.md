@@ -148,6 +148,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
     JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
     default; the image adds Java and the pinned jar only with EXTRAS ibmi
+  - mongodb.py (`mongodb` extra, pymongo; gap T56): one asset per collection (not system
+    databases, system.* or views); sampled ($sample) | full | metadata_only (field paths);
+    each document a JSON line through the JSONL extraction (field paths, never an id);
+    binary values left out; URL from a secret file; no drift alerts or retention by field
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
     default credential chain
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
@@ -219,7 +223,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -245,6 +249,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
+- MongoDB tests against a real server: PII_TEST_MONGODB_URL=mongodb://root:pw@127.0.0.1:27018/?authSource=admin
+  pytest tests/integration/test_mongodb_connector.py (a disposable mongo:7 in Docker)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
@@ -314,7 +320,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph,
   a JDBC-shaped fake for DB2 for i, a fake Salesforce org, a fake Drive API; real-service tests
-  are T58);
+  are T58; MongoDB runs against a real server with PII_TEST_MONGODB_URL);
   MySQL, SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
   not supported
 - Policy versioning with legal review
