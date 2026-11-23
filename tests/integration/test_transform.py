@@ -3,7 +3,9 @@ acceptance D5). The source is read only and never changes; the copy is a new tab
 second connection; a table that exists is never overwritten. Synthetic data only.
 
 Runs on SQLite always; on PostgreSQL too when PII_TEST_POSTGRES_URL is set (the source in
-the public schema, the copy in another schema of the same database).
+the public schema, the copy in another schema of the same database), and on MySQL and MariaDB
+when PII_TEST_MYSQL_URL and PII_TEST_MARIADB_URL are set (gap T57: the source in the URL's
+database, the copy in another database of the same server).
 """
 
 import datetime
@@ -25,6 +27,26 @@ EMAIL = "asha.rao@example.org"
 KEY = bytes(range(32))
 
 
+def admin_engine(url: str) -> sa.Engine:
+    """The tests' own connection. On MySQL and MariaDB (gap T57) with ANSI_QUOTES, so the raw
+    SQL here quotes names with double quotes on every engine."""
+    if url.startswith(("mysql", "mariadb")):
+        return sa.create_engine(url, connect_args={
+            "init_command": "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')"})
+    return sa.create_engine(url)
+
+
+SERVERS = {"postgres": "PII_TEST_POSTGRES_URL", "mysql": "PII_TEST_MYSQL_URL",
+           "mariadb": "PII_TEST_MARIADB_URL"}
+
+
+def drop_schema(conn: sa.Connection, name: str) -> None:
+    if conn.dialect.name == "postgresql":
+        conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{name}" CASCADE'))
+    else:  # MySQL, MariaDB: a schema is a database
+        conn.execute(sa.text(f'DROP DATABASE IF EXISTS "{name}"'))
+
+
 def _source_rows():
     return [
         {"id": 1, "name": "Ticket 1", "email": EMAIL, "joined": datetime.date(2020, 1, 2),
@@ -37,7 +59,7 @@ def _source_rows():
 
 
 def _make_source(url: str, tables=("tickets", "contacts")):
-    engine = sa.create_engine(url)
+    engine = admin_engine(url)
     meta = sa.MetaData()
     made = []
     for name in tables:
@@ -59,7 +81,7 @@ def _make_source(url: str, tables=("tickets", "contacts")):
 
 def _snapshot(url: str) -> str:
     """Every row of every source table, hashed: the proof the source is unchanged."""
-    engine = sa.create_engine(url)
+    engine = admin_engine(url)
     digest = hashlib.sha256()
     with engine.connect() as conn:
         for name in ("contacts", "tickets"):
@@ -69,28 +91,29 @@ def _snapshot(url: str) -> str:
     return digest.hexdigest()
 
 
-@pytest.fixture(params=["sqlite", "postgres"])
+@pytest.fixture(params=["sqlite", "postgres", "mysql", "mariadb"])
 def env(request, tmp_path):
-    schema = None
+    schema, home = None, "main"  # home: the schema the source reads
     if request.param == "sqlite":
         source, target = f"sqlite:///{tmp_path / 'source.db'}", f"sqlite:///{tmp_path / 'copy.db'}"
     else:
-        base = os.getenv("PII_TEST_POSTGRES_URL")
+        base = os.getenv(SERVERS[request.param])
         if not base:
-            pytest.skip("PII_TEST_POSTGRES_URL not set")
+            pytest.skip(f"{SERVERS[request.param]} not set")
         source = target = base
         schema = f"copy_{uuid.uuid4().hex[:8]}"
+        home = "public" if request.param == "postgres" else sa.engine.make_url(base).database
     _make_source(source)
     (tmp_path / "source.url").write_text(source)
     (tmp_path / "target.url").write_text(target)
-    yield {"tmp": tmp_path, "source": source, "target": target, "schema": schema}
-    engine = sa.create_engine(source)
+    yield {"tmp": tmp_path, "source": source, "target": target, "schema": schema, "home": home}
+    engine = admin_engine(source)
     with engine.begin() as conn:
         conn.execute(sa.text('DROP VIEW IF EXISTS "recent"'))
         for name in ("tickets", "contacts"):
             conn.execute(sa.text(f'DROP TABLE IF EXISTS "{name}"'))
         if schema:
-            conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE'))
+            drop_schema(conn, schema)
     engine.dispose()
 
 
@@ -114,7 +137,7 @@ def _settings(env, key: bool = False) -> Settings:
 
 
 def _copy(env, name: str) -> list[dict]:
-    engine = sa.create_engine(env["target"])
+    engine = admin_engine(env["target"])
     table = sa.Table(name, sa.MetaData(), schema=env["schema"], autoload_with=engine)
     with engine.connect() as conn:
         rows = [dict(row._mapping) for row in conn.execute(sa.select(table).order_by(table.c.id))]
@@ -168,7 +191,7 @@ def test_only_this_jobs_own_copies_are_replaced(env):
 
 # gap T27b: a table nobody registered is never touched, even by the job of the same name.
 def test_a_table_someone_else_made_is_refused(env):
-    engine = sa.create_engine(env["target"])
+    engine = admin_engine(env["target"])
     with engine.begin() as conn:
         if env["schema"]:
             conn.execute(sa.text(f'CREATE SCHEMA "{env["schema"]}"'))
@@ -183,7 +206,7 @@ def test_a_table_someone_else_made_is_refused(env):
 
 # gap T27a: a number column whose values are replaced by text becomes text in the copy.
 def test_a_transformed_cell_in_a_typed_column_makes_the_column_text(env):
-    engine = sa.create_engine(env["source"])
+    engine = admin_engine(env["source"])
     meta = sa.MetaData()
     cards = sa.Table("contacts", meta, sa.Column("id", sa.Integer, primary_key=True),
                      sa.Column("card", sa.BigInteger), sa.Column("visits", sa.Integer))
@@ -200,7 +223,7 @@ def test_a_transformed_cell_in_a_typed_column_makes_the_column_text(env):
     rows = _copy(env, "contacts")
     assert rows[0]["card"] == "************1111" and rows[1]["card"] is None
     assert rows[0]["visits"] == 7 and isinstance(rows[0]["visits"], int)  # untouched: typed
-    target = sa.create_engine(env["target"])
+    target = admin_engine(env["target"])
     types = {c["name"]: c["type"] for c in sa.inspect(target).get_columns("contacts", schema=env["schema"])}
     target.dispose()
     assert isinstance(types["card"], sa.Text) and isinstance(types["visits"], sa.Integer)
@@ -218,7 +241,7 @@ def test_refusals_before_anything_is_written(env, tmp_path):
     with pytest.raises(TransformError, match="target_url_secret_unreadable"):
         transform_job(_job(env, target_url_secret=str(env["tmp"] / "missing.url")), Pipeline(),
                       _settings(env))
-    engine = sa.create_engine(env["target"])
+    engine = admin_engine(env["target"])
     names = sa.inspect(engine).get_table_names(schema=env["schema"]) if (
         env["schema"] is None or sa.inspect(engine).has_schema(env["schema"])) else []
     engine.dispose()
@@ -234,6 +257,33 @@ def test_the_source_schema_is_never_the_target(env):
         transform_job(j, Pipeline(), _settings(env))
     assert _snapshot(env["source"]) == before
 
+
+
+# gap T57: on MySQL and MariaDB a schema is a database, so a target URL that names a database
+# the source reads is the source, whatever database the source's own URL names, and whether it
+# says mysql:// or mariadb:// (the MariaDB server's source URL says mariadb://).
+def test_a_mysql_target_database_the_source_reads_is_refused(env):
+    if not env["source"].startswith(("mysql", "mariadb")):
+        pytest.skip("MySQL and MariaDB only")
+    other = f"read_{uuid.uuid4().hex[:8]}"
+    engine = admin_engine(env["source"])
+    with engine.begin() as conn:
+        conn.execute(sa.schema.CreateSchema(other))
+    engine.dispose()
+    try:
+        url = sa.engine.make_url(env["source"]).set(database=other, drivername="mysql+pymysql")
+        (env["tmp"] / "other.url").write_text(url.render_as_string(hide_password=False))
+        j = _job(env, target_url_secret=str(env["tmp"] / "other.url"), target_schema=None)
+        j.source.schemas = [env["home"], other]
+        before = _snapshot(env["source"])
+        with pytest.raises(TransformError, match="target_is_the_source"):
+            transform_job(j, Pipeline(), _settings(env))
+        assert _snapshot(env["source"]) == before
+    finally:
+        engine = admin_engine(env["source"])
+        with engine.begin() as conn:
+            drop_schema(conn, other)
+        engine.dispose()
 
 # gap T27a
 def test_the_job_file_section(tmp_path):
@@ -363,7 +413,7 @@ def _target_tables(env) -> tuple[set[str], dict[str, str]]:
     """(tables in the target schema, registry: table -> job)."""
     from pii_app.transform.sql_copy import REGISTRY
 
-    engine = sa.create_engine(env["target"])
+    engine = admin_engine(env["target"])
     try:
         names = set(sa.inspect(engine).get_table_names(schema=env["schema"]))
         registry = sa.Table(REGISTRY, sa.MetaData(), schema=env["schema"], autoload_with=engine)
@@ -378,7 +428,7 @@ def _target_tables(env) -> tuple[set[str], dict[str, str]]:
 # and never when the source lists nothing at all.
 def test_copies_of_tables_that_left_the_source_are_dropped(env):
     assert transform_job(_job(env), Pipeline(), _settings(env))["tables_dropped"] == 0
-    engine = sa.create_engine(env["target"])
+    engine = admin_engine(env["target"])
     with engine.begin() as conn:  # another job's copy, registered as its own
         from pii_app.transform.sql_copy import _registry
 
@@ -431,13 +481,13 @@ def test_a_schema_that_lists_nothing_drops_no_copy(env):
     empty = "temp"  # SQLite's temporary schema: there, and empty
     if env["schema"]:
         empty = f"empty_{uuid.uuid4().hex[:8]}"
-        engine = sa.create_engine(env["source"])
+        engine = admin_engine(env["source"])
         with engine.begin() as conn:
             conn.execute(sa.schema.CreateSchema(empty))
         engine.dispose()
     try:
         both = _job(env)
-        both.source.schemas = ["public" if env["schema"] else "main", empty]
+        both.source.schemas = [env["home"], empty]
         both.source.include = ["*tickets", "*recent"]  # contacts is no longer selected
         summary = transform_job(both, Pipeline(), _settings(env))
         assert summary["tables_written"] == 1, summary
@@ -451,9 +501,9 @@ def test_a_schema_that_lists_nothing_drops_no_copy(env):
         assert summary["tables_dropped"] == 0 and summary["tables_kept_unlisted"] == 2
     finally:
         if env["schema"]:
-            engine = sa.create_engine(env["source"])
+            engine = admin_engine(env["source"])
             with engine.begin() as conn:
-                conn.execute(sa.text(f'DROP SCHEMA IF EXISTS "{empty}" CASCADE'))
+                drop_schema(conn, empty)
             engine.dispose()
 
 

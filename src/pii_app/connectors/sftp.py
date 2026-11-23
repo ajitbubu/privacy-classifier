@@ -47,9 +47,15 @@ class SftpConnector:
         except ImportError:
             raise SourceError("sftp_extra_missing") from None
         client = paramiko.SSHClient()
+        # Through read_secret, so a host key pinned in the UI (web W24) is read from memory.
+        known = read_secret(self.known_hosts_secret, "sftp_known_hosts_unreadable")
         try:
-            client.load_host_keys(self.known_hosts_secret)
-        except OSError:
+            for line in known.splitlines():
+                entry = paramiko.hostkeys.HostKeyEntry.from_line(line)
+                if entry is not None and entry.key is not None:
+                    for name in entry.hostnames:
+                        client.get_host_keys().add(name, entry.key.get_name(), entry.key)
+        except (paramiko.hostkeys.InvalidHostKey, paramiko.SSHException, ValueError):
             raise SourceError("sftp_known_hosts_unreadable") from None
         client.set_missing_host_key_policy(paramiko.RejectPolicy())
         kwargs = {}

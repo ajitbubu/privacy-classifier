@@ -100,7 +100,42 @@ const TABLE: Record<string, ErrorCopy> = {
                           fix: "Choose a folder under the allowed ones, or ask your admin to change PII_SCAN_ROOTS." },
   source_name_taken: { title: "A source already has that name.", fix: "Choose another name." },
   folder_source_not_found: { title: "That folder source was removed.", fix: "Reload the page." },
+  // web W24: sources added here with their credentials, and Test Connection
+  source_kind_unknown: { title: "This kind of source can't be added here.", fix: "Use its job file instead." },
+  source_settings_invalid: { title: "Some settings aren't valid.", fix: "Check each field: a host name only, no URL or port in it." },
+  source_credentials_invalid: { title: "The credentials aren't in the expected form.", fix: "Check each one, and paste a key file's whole content." },
+  source_credentials_missing: { title: "This source needs its credentials.", fix: "Enter them, then test again." },
+  source_credentials_required: { title: "Where this source connects changed, so its credentials are needed again.",
+                                 fix: "Enter them again. A saved password is never sent to a new host." },
+  source_host_not_allowed: { title: "That host isn't one this server may connect to.",
+                             fix: "Use an allowed host, or ask your admin to change PII_SOURCE_HOSTS." },
+  source_key_not_configured: { title: "This server can't keep credentials yet.",
+                               fix: "Your admin sets PII_SOURCE_KEY_FILE on the server, or use a job file." },
+  source_credentials_unreadable: { title: "The saved credentials can't be read with this server's key.",
+                                   fix: "Enter them again." },
+  source_tls_ca_missing: { title: "This server has no certificate authorities to check TLS with.",
+                           fix: "Choose TLS: require, or install the system's CA certificates." },
+  source_test_failed: { title: "The scanner couldn't connect.", fix: "Check the settings and the credentials, then test again." },
+  saved_source_not_found: { title: "That source was removed.", fix: "Reload the page." },
+  sftp_host_key_unconfirmed: { title: "Confirm the server's host key first.", fix: "Test the connection, then trust the key shown." },
+  sftp_host_key_mismatch: { title: "The server's host key isn't the one you trusted.",
+                            fix: "Ask the server's owner whether its key changed before you trust the new one." },
+  sftp_unreachable: { title: "The SFTP server didn't answer.", fix: "Check the host and port." },
+  sftp_auth_failed: { title: "The SFTP server refused the user or the key.", fix: "Check the user, password or key." },
+  sql_connect_failed: { title: "The database refused the connection or didn't answer.",
+                        fix: "Check the host, port, user, password and TLS setting." },
+  sql_catalog_unreadable: { title: "The user can't list the tables.", fix: "Grant read access, or check the schemas." },
+  mongodb_auth_failed: { title: "MongoDB refused the user or password.", fix: "Check them and the authentication database." },
+  mongodb_unreachable: { title: "MongoDB didn't answer.", fix: "Check the host, port, TLS and replica set." },
+  mongodb_forbidden: { title: "The user may not read a database it was given.", fix: "Grant read, or remove it from Databases." },
 };
+
+/** A connection test's failure: its own copy when there is one, else the code to look up
+ *  in the runbooks (docs/runbooks/source-failure.md). */
+export function connectionCopy(code: string): ErrorCopy {
+  return TABLE[code] ?? { title: "The scanner couldn't connect.",
+                          fix: `Check the settings and the credentials. Code: ${code}.` };
+}
 
 export function errorCopy(code: string): ErrorCopy {
   return TABLE[code] ?? { title: "Something went wrong.", fix: `Error code: ${code}.` };

@@ -254,6 +254,36 @@ export interface SourceView {
   top_category: OverviewCategory | null; risk: Risk | null; packs: string[];
   /** gap T59: a folder chosen in this app (Scan Now applies), and whether a scan is asked for. */
   folder_source: boolean; scan_requested: boolean;
+  /** web W24: added in this app, of any kind (Scan Now and Edit apply). */
+  saved_source: boolean;
+}
+
+/** web W24: one field of a connector's form, as GET /v1/source-forms describes it. */
+export interface SourceFormField {
+  name: string; label: string; type: "text" | "number" | "select" | "list" | "bool" | "secret";
+  options: string[] | null; required: boolean; default: unknown; hint: string;
+  /** Says where the credentials go: changing it needs them entered again. */
+  bound: boolean; host: boolean; multiline: boolean;
+}
+export interface SourceForm {
+  kind: string; label: string; fields: SourceFormField[]; credentials: SourceFormField[];
+  credentials_optional: boolean;
+}
+export interface SourceForms { kinds: SourceForm[]; key_configured: boolean; hosts_limited: boolean }
+export interface SourceTestResult {
+  ok: boolean; code: string | null; assets?: number; more?: boolean;
+  /** SFTP: the server's host key and fingerprint, shown to confirm before it is pinned. */
+  host_key?: string; fingerprint?: string;
+}
+export interface SavedSource {
+  name: string; kind: string; settings: Record<string, unknown>; interval_minutes: number | null;
+  created_by: string; created_ms: number; scan_requested: boolean;
+  /** Write-only: whether they are set, by whom and when; never the values. */
+  credentials: { set: boolean; set_by: string | null; set_ms: number | null };
+}
+export interface NewSavedSource {
+  name: string; kind: string; settings: Record<string, unknown>;
+  credentials: Record<string, string> | null; interval_minutes: number | null; scan_now: boolean;
 }
 
 /** gap T59: one folder on the scanning machine: its subfolders and supported files here. */

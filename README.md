@@ -30,12 +30,12 @@ src/pii_app/
   api/           authenticated REST API (FastAPI; `pii_app.api:app`)
   store/         store, encrypted storage, migrations, upload retention
   jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
-  connectors/    folder, SQL, DB2 for i, MongoDB, S3, SFTP, SharePoint, Salesforce, Google Drive
+  connectors/    folder, SQL (SQLite, PostgreSQL, MySQL, MariaDB), DB2 for i, MongoDB, S3, SFTP, SharePoint, Salesforce, Google Drive
   train/         training data, LoRA fine-tuning, verifier training, review export
   eval/          span and value evaluation, gates, score calibration
 tests/
   unit/          in-process unit/regression tests (no model needed)
-  integration/   real model, PostgreSQL, local servers, spawned processes
+  integration/   real model, PostgreSQL, MySQL, MariaDB, local servers, spawned processes
   fixtures/      synthetic extraction fixtures
 ```
 
@@ -59,7 +59,8 @@ Optional extras, added the same way (`".[dev,gliner2,postgres]"`): `train` (fine
 and the verifier), `paddle` (PaddleOCR), `postgres` (a PostgreSQL store), `watch` (file
 events for `watch: true` jobs), `s3`, `sftp`, `columnar` (Parquet, Avro), `msg`
 (Outlook MSG), `ibmi` (DB2 for i sources; also needs Java and the JTOpen jar:
-docs/runbooks/db2-for-i.md) and `mongodb` (MongoDB sources: docs/runbooks/mongodb.md).
+docs/runbooks/db2-for-i.md), `mongodb` (MongoDB sources: docs/runbooks/mongodb.md) and
+`mysql` (MySQL and MariaDB sources and transform targets: docs/runbooks/mysql.md).
 
 Reproducible install from the committed lockfile (`uv.lock`, exact versions + hashes):
 
@@ -279,6 +280,30 @@ redaction is waiting, and does not interrupt one that has started.
   and folder sources, to the folders under them.
 - Browsing and folder sources are an admin's only.
 
+### Sources added with their credentials (web W24)
+
+The API can also save a source of any kind (a database, MongoDB, S3, SFTP, SharePoint,
+Salesforce, Google Drive, DB2 for i) with its credentials, test it, and have the worker run
+it like a folder source. In the web UI an administrator uses Sources → Add Source: the
+connector's form, Test Connection, then Save (W24b). The routes behind it:
+`GET /v1/source-forms` (each kind's fields), `POST /v1/source-tests` (Test Connection before
+saving), `POST /v1/saved-sources`, `PUT /v1/saved-sources/{name}`,
+`POST /v1/saved-sources/{name}/test`, `.../scan`, `DELETE`, and `.../events`.
+
+- `PII_SOURCE_KEY_FILE`: 32 bytes (or 64 hex characters) in a file only its owner can read,
+  for example `head -c 32 /dev/urandom > source.key && chmod 600 source.key`. Credentials
+  are encrypted under it and nothing else; without it, sources that need credentials are
+  refused. Losing it means entering every source's credentials again.
+- `PII_SOURCE_HOSTS` (optional): comma-separated host patterns (`db.internal`,
+  `*.corp.example`, `10.0.4.*`) a source may name. Unset, an admin can point a source, and
+  Test Connection, at any host the server can reach.
+- Credentials are write-only: no route returns them. Changing where a source connects
+  (host, port, user, TLS, endpoint, login URL, tenant, client id, SFTP host key) needs them
+  entered again. Databases are separate fields; the server builds the URL.
+- An SFTP server's host key is shown by Test Connection and pinned only when confirmed.
+- Every change, test, run request and delete is recorded (`source_events`), never a value.
+- Admins only; a security review comes before the panel is released (W24c).
+
 ## Model settings
 
 | Variable | Values |
@@ -320,4 +345,6 @@ env as the model) before promoting a different provider.
 - Never commit `models/`, uploads, scan outputs, or real documents.
 - An admin can list the names of folders the server process can read (folder sources,
   gap T59); set `PII_SCAN_ROOTS` to narrow it.
+- An admin can point a saved source and its Test Connection at any host the server can
+  reach (web W24); set `PII_SOURCE_HOSTS` to narrow it.
 - See `CLAUDE.md` for the full rule set applied to development.

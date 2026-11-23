@@ -15,7 +15,7 @@ function source(id: string, extra: Partial<SourceView> = {}): SourceView {
            latest_run: { status: "completed", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: null },
            schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7 },
            next_run_ms: null, assets_scanned: 12, values: 31, top_category: "pi", risk: "high", packs: ["GDPR", "HIPAA"],
-           folder_source: false, scan_requested: false, ...extra };
+           folder_source: false, scan_requested: false, saved_source: false, ...extra };
 }
 
 function renderPage(role: "viewer" | "reviewer" | "admin" | null = null) {
@@ -52,7 +52,8 @@ describe("Sources", () => {
     renderPage();
     const section = await screen.findByRole("region", { name: /Connect Another Source/ });
     expect(within(section).getAllByRole("button")).toHaveLength(CONNECTORS.length);
-    expect(within(section).getByRole("button", { name: /PostgreSQL/ })).toBeTruthy();
+    expect(within(section).getByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ })).toBeTruthy();
+    expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
     expect(section.textContent).toContain(`Not available in this release: ${NOT_AVAILABLE.join(", ")}.`);
   });
 
@@ -65,16 +66,17 @@ describe("Sources", () => {
     await user.click(await screen.findByRole("button", { name: "Add Source" }));
     const drawer = await screen.findByRole("dialog", { name: "Add a Source" });
     expect(drawer.textContent).toContain("Step 1 of 2");
-    await user.click(within(drawer).getByRole("button", { name: "Connect PostgreSQL" }));
-    expect(screen.getByRole("dialog", { name: "Add PostgreSQL With a Job File" }).textContent).toContain("Step 2 of 2");
+    await user.click(within(drawer).getByRole("button", { name: "Connect PostgreSQL, MySQL or MariaDB" }));
+    expect(screen.getByRole("dialog", { name: "Add PostgreSQL, MySQL or MariaDB With a Job File" }).textContent).toContain("Step 2 of 2");
     const name = within(drawer).getByRole("textbox", { name: "Source name" });
     expect(within(drawer).getAllByRole("textbox")).toEqual([name]);
     await user.clear(name);
     await user.type(name, "Finance DB");
-    const yaml = within(drawer).getByLabelText("Job file for PostgreSQL");
+    const yaml = within(drawer).getByLabelText("Job file for PostgreSQL, MySQL or MariaDB");
     expect(yaml.textContent).toContain('name: "Finance DB"');
     expect(yaml.textContent).toContain("kind: sql");
     expect(yaml.textContent).toContain("url_secret: /run/secrets/");
+    expect(yaml.textContent).toContain("mysql://"); // gap T57
     expect(drawer.textContent).toContain("Job file · finance-db.yaml");
     expect(drawer.textContent).toContain("privacy-scan sources test --job finance-db.yaml");
     await user.click(within(drawer).getByRole("button", { name: "Back" }));
@@ -90,7 +92,7 @@ describe("Sources", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     await user.click(within(table).getByRole("button", { name: "View job file for payroll" }));
     const drawer = screen.getByRole("dialog", { name: "Job File for payroll" });
-    expect(within(drawer).getByLabelText("Job file for PostgreSQL").textContent).toContain('name: "payroll"');
+    expect(within(drawer).getByLabelText("Job file for PostgreSQL, MySQL or MariaDB").textContent).toContain('name: "payroll"');
     expect(within(drawer).queryAllByRole("textbox")).toHaveLength(0);
   });
 
@@ -155,13 +157,14 @@ describe("Sources", () => {
     expect((await within(drawer).findByRole("alert")).textContent).toContain("A source already has that name.");
   });
 
-  // gap T59: Scan Now on a folder source (not on a job-file source), off while one is asked for.
+  // gap T59: Scan Now on a folder source (not on a job-file source), off while one is asked for;
+  // web W24: through the saved-source route, which every source added in this app shares.
   it("asks for a folder source to be scanned now", async () => {
     let asked = 0;
     mockFetch({
       "GET /v1/sources": { sources: [source("f", { folder_source: true }), source("r", { folder_source: true, scan_requested: true }),
                                      source("j")] },
-      "POST /v1/folder-sources/src-f/scan": () => { asked += 1; return { requested: true }; },
+      "POST /v1/saved-sources/src-f/scan": () => { asked += 1; return { requested: true }; },
     });
     renderPage("admin");
     const user = userEvent.setup();
@@ -172,7 +175,7 @@ describe("Sources", () => {
     expect(within(table).getByText("Scan requested")).toBeTruthy();
     expect(within(table).queryByRole("button", { name: "View job file for src-f" })).toBeNull();
     expect(within(table).getByRole("button", { name: "View job file for src-j" })).toBeTruthy();
-    expect(table.textContent).toContain("chosen in this app");
+    expect(table.textContent).toContain("added in this app");
   });
 
   it("offers folder scanning to an administrator only", async () => {
@@ -191,5 +194,152 @@ describe("Sources", () => {
       expect(c.template).toContain(`  kind: ${c.kind}\n`);
       expect(c.template).not.toMatch(/password:|secret: [^/]/);  // secrets are file paths only
     }
+  });
+});
+
+// web W24: an administrator connects a source with its credentials, tests it and saves it.
+const FIELD = { options: null, required: false, default: null, hint: "", bound: false, host: false, multiline: false };
+const FORMS = {
+  key_configured: true, hosts_limited: false,
+  kinds: [
+    { kind: "sql", label: "PostgreSQL, MySQL or MariaDB", credentials_optional: false,
+      fields: [
+        { ...FIELD, name: "engine", label: "Database", type: "select", options: ["postgresql", "mysql", "mariadb"], required: true, bound: true, default: "postgresql" },
+        { ...FIELD, name: "host", label: "Host", type: "text", required: true, bound: true, host: true },
+        { ...FIELD, name: "port", label: "Port", type: "number", bound: true },
+        { ...FIELD, name: "database", label: "Database name", type: "text", required: true },
+        { ...FIELD, name: "username", label: "User", type: "text", required: true, bound: true },
+        { ...FIELD, name: "include", label: "Include", type: "list", default: ["*"] },
+      ],
+      credentials: [{ ...FIELD, name: "password", label: "Password", type: "secret", required: true }] },
+    { kind: "sftp", label: "SFTP", credentials_optional: false,
+      fields: [
+        { ...FIELD, name: "host", label: "Host", type: "text", required: true, bound: true, host: true },
+        { ...FIELD, name: "username", label: "User", type: "text", required: true, bound: true },
+        { ...FIELD, name: "host_key", label: "Host key", type: "text", bound: true },
+      ],
+      credentials: [{ ...FIELD, name: "password", label: "Password", type: "secret" }] },
+  ],
+};
+const body = (init: RequestInit) => JSON.parse(String(init.body));
+
+describe("Sources: connect with credentials (web W24)", () => {
+  it("tests a database's connection and saves it, the password never shown again", async () => {
+    const sent: Record<string, unknown>[] = [];
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] },
+      "POST /v1/source-tests": (init: RequestInit) => { sent.push(body(init)); return { ok: true, assets: 3, more: true, code: null }; },
+      "POST /v1/saved-sources": (init: RequestInit) => { sent.push(body(init)); return {}; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add Source" }));
+    await user.click(await screen.findByRole("button", { name: "Connect PostgreSQL, MySQL or MariaDB" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect PostgreSQL, MySQL or MariaDB" });
+    await user.type(within(dialog).getByLabelText(/^Source name/), "crm-db");
+    await user.type(within(dialog).getByLabelText(/^Host/), "db.internal");
+    await user.type(within(dialog).getByLabelText(/^Port/), "5432");
+    await user.type(within(dialog).getByLabelText(/^Database name/), "crm");
+    await user.type(within(dialog).getByLabelText(/^User/), "scanner");
+    expect(dialog.textContent).toContain("Port · optional");  // may be empty
+    expect(dialog.textContent).not.toContain("Include · optional");  // has a value already
+    const password = within(dialog).getByLabelText(/^Password/) as HTMLInputElement;
+    expect(password.type).toBe("password");
+    await user.type(password, "pw-not-real");
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    expect(await within(dialog).findByText(/Connected\. Found 3\+ items/)).toBeTruthy();
+    expect(sent[0]).toEqual({ kind: "sql", credentials: { password: "pw-not-real" },
+      settings: { engine: "postgresql", host: "db.internal", port: 5432, database: "crm", username: "scanner", include: ["*"] } });
+    await user.click(within(dialog).getByRole("button", { name: "Save Source" }));
+    expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: true, interval_minutes: 1440,
+                                    credentials: { password: "pw-not-real" } });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("says why a test failed, with its fix", async () => {
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] },
+      "POST /v1/source-tests": { ok: false, code: "sql_connect_failed" },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Connect PostgreSQL, MySQL or MariaDB" });
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("The database refused the connection");
+  });
+
+  // web W24: an SFTP host key is shown with its fingerprint and pinned only when trusted.
+  it("pins an SFTP host key only when the administrator trusts it", async () => {
+    const tests: Record<string, unknown>[] = [];
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] },
+      "POST /v1/source-tests": (init: RequestInit) => {
+        tests.push(body(init));
+        return tests.length === 1
+          ? { ok: false, code: "sftp_host_key_unconfirmed", host_key: "ssh-ed25519 AAAAkey", fingerprint: "SHA256:abc" }
+          : { ok: true, assets: 1, more: false, code: null };
+      },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("button", { name: /^SFTP/ }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Connect SFTP" });
+    expect(within(dialog).queryByLabelText(/^Host key/)).toBeNull();  // never typed
+    await user.type(within(dialog).getByLabelText(/^Host/), "files.internal");
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("SHA256:abc");
+    await user.click(within(dialog).getByRole("button", { name: "Trust This Host Key" }));
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    expect(await within(dialog).findByText(/Connected\. Found 1 item/)).toBeTruthy();
+    expect((tests[0].settings as Record<string, unknown>).host_key).toBeNull();
+    expect((tests[1].settings as Record<string, unknown>).host_key).toBe("ssh-ed25519 AAAAkey");
+    await user.type(within(dialog).getByLabelText(/^Host/), "x");  // another host: trust again
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    expect((tests[2].settings as Record<string, unknown>).host_key).toBeNull();
+  });
+
+  // web W24: credentials are write-only; blank keeps them, and where they go is marked.
+  it("edits a saved source without showing or resending its credentials", async () => {
+    let change: Record<string, unknown> | null = null;
+    const saved = { name: "crm-db", kind: "sql", interval_minutes: 60, created_by: "alex", created_ms: 1, scan_requested: false,
+                    settings: { engine: "mysql", host: "db.internal", port: 3306, database: "crm", username: "scanner", include: ["crm.*"] },
+                    credentials: { set: true, set_by: "alex", set_ms: 1_700_000_000_000 } };
+    mockFetch({
+      "GET /v1/sources": { sources: [source("x", { name: "crm-db", kind: "sql", saved_source: true })] },
+      "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [saved] },
+      "PUT /v1/saved-sources/crm-db": (init: RequestInit) => { change = body(init); return saved; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    const table = await screen.findByRole("table", { name: "Connected sources" });
+    await user.click(await within(table).findByRole("button", { name: "Edit crm-db" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit crm-db" });
+    expect(dialog.textContent).toContain("Saved by alex");
+    expect(dialog.textContent).toContain("Leave blank to keep them.");
+    expect(dialog.textContent).toContain("Changing this needs the credentials again.");
+    expect((within(dialog).getByLabelText(/^Password/) as HTMLInputElement).value).toBe("");
+    expect((within(dialog).getByLabelText(/^Include/) as HTMLInputElement).value).toBe("crm.*");
+    await user.clear(within(dialog).getByLabelText(/^Database name/));
+    await user.type(within(dialog).getByLabelText(/^Database name/), "hr");
+    await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+    expect(change).toEqual({ credentials: null, interval_minutes: 60, settings: {
+      engine: "mysql", host: "db.internal", port: 3306, database: "hr", username: "scanner", include: ["crm.*"] } });
+  });
+
+  it("says so when the server cannot keep credentials", async () => {
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": { ...FORMS, key_configured: false },
+      "GET /v1/saved-sources": { saved_sources: [] },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ }))[0]);
+    const dialog = await screen.findByRole("dialog", { name: "Connect PostgreSQL, MySQL or MariaDB" });
+    expect(within(dialog).getByRole("alert").textContent).toContain("PII_SOURCE_KEY_FILE");
+    expect(within(dialog).getByRole("button", { name: "Test Connection" }).hasAttribute("disabled")).toBe(true);
+    expect(within(dialog).getByRole("button", { name: "Save Source" }).hasAttribute("disabled")).toBe(true);
+    await user.click(within(dialog).getByRole("button", { name: "Use a Job File Instead" }));
+    expect(await screen.findByRole("dialog", { name: "Add PostgreSQL, MySQL or MariaDB With a Job File" })).toBeTruthy();
   });
 });

@@ -26,7 +26,10 @@ Rules:
   keeps the tables it wrote and is reported partial, not failed (/review of PR #8, #10).
 - The REGISTRY table is trusted: anyone who can write it can make the job replace or drop a
   table it names. Give the target connection rights in the target schema only.
-- Source and target must not be the same schema of the same database.
+- Source and target must not be the same schema of the same database. On MySQL and MariaDB
+  a schema is a database (gap T57): `target_schema` names the target database, and a target
+  on the source's server is refused when it is a database the source reads, whatever the
+  URLs' database names.
 - Views are not copied. Binary columns cannot be scanned: they are created in the copy and
   left empty (NULL), and the summary counts them.
 - A column with a transformed cell whose type is not text (a number, a date) becomes text
@@ -49,7 +52,14 @@ import sqlalchemy as sa
 
 from ..audit.keys import load_pseudonym_key
 from ..connectors.base import AssetReadError, SourceError
-from ..connectors.sql import EXACT_COUNT_LIMIT, STATEMENT_TIMEOUT_MS, SqlConnector, _text
+from ..connectors.sql import (
+    EXACT_COUNT_LIMIT,
+    MYSQL,
+    STATEMENT_TIMEOUT_MS,
+    SqlConnector,
+    _text,
+    mysql_driver,
+)
 from ..extract.core import MAX_CELLS, csv_dialect, extract_documents
 from ..pipeline import Pipeline
 from ..policy.catalog import is_data_type
@@ -92,7 +102,7 @@ def check_styles(config: Any) -> None:
 
 def _target_engine(secret: str) -> sa.Engine:
     try:
-        url = sa.engine.make_url(Path(secret).read_text(encoding="utf-8").strip())
+        url = mysql_driver(sa.engine.make_url(Path(secret).read_text(encoding="utf-8").strip()))
     except OSError:
         raise TransformError("target_url_secret_unreadable") from None
     except sa.exc.ArgumentError:
@@ -115,8 +125,14 @@ def _same_place(source: sa.Engine, target: sa.Engine, schemas: list[str] | None,
                 target_schema: str | None) -> bool:
     """Would the copy land in a schema the source reads?"""
     a, b = source.url, target.url
-    same_db = (a.get_backend_name() == b.get_backend_name() and a.host == b.host
-               and (a.port or None) == (b.port or None) and a.database == b.database)
+    # gap T57: on MySQL and MariaDB a schema is a database, so the same server is the same
+    # place whatever database each URL names, and whether it is named mysql:// or mariadb://.
+    def backend(url: sa.engine.URL) -> str:
+        return "mysql" if url.get_backend_name() in MYSQL else url.get_backend_name()
+
+    same_db = (backend(a) == backend(b) and a.host == b.host
+               and (a.port or None) == (b.port or None)
+               and (a.database == b.database or source.dialect.name in MYSQL))
     if not same_db:
         return False
     default = sa.inspect(source).default_schema_name
@@ -343,15 +359,18 @@ def transform_job(job: Any, pipeline: Pipeline, settings: Any) -> dict[str, Any]
             raise TransformError(exc.code) from None
         target = _target_engine(config.target_url_secret)
         try:
-            if _same_place(engine, target, source.schemas, config.target_schema):
+            # The schema the copy is written in, before the check: the check must look where
+            # the copy will land (gap T57; on SQLite target_schema is not used).
+            schema = (config.target_schema
+                      if target.dialect.name in ("postgresql", *MYSQL) else None)
+            if _same_place(engine, target, source.schemas, schema):
                 raise TransformError("target_is_the_source")
-            if config.target_schema and target.dialect.name == "postgresql":
+            if schema:
                 try:
                     with target.begin() as conn:
-                        conn.execute(sa.schema.CreateSchema(config.target_schema, if_not_exists=True))
+                        conn.execute(sa.schema.CreateSchema(schema, if_not_exists=True))
                 except sa.exc.SQLAlchemyError:
                     raise TransformError("target_schema_not_created") from None
-            schema = config.target_schema if target.dialect.name == "postgresql" else None
             try:
                 inspector = sa.inspect(engine)
                 views = {(ref_schema, view) for ref_schema in (source.schemas or [None])
