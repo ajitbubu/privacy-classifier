@@ -141,9 +141,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - connectors/: source connectors; locators are masked before storage
   - fs.py: local dir or SMB/NFS mount; no symlinks
   - sql.py: one asset per table; sampled (newest + random rows; on PostgreSQL a table over
-    EXACT_COUNT_LIMIT is estimated from the catalogue and sampled with TABLESAMPLE) | full |
+    EXACT_COUNT_LIMIT is estimated from the catalogue and sampled with TABLESAMPLE; on MySQL
+    and MariaDB from information_schema, with a RAND() filter) | full |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
-    read-only connection, URL from a secret file, binary columns skipped;
+    read-only connection, URL from a secret file, binary columns skipped (and columns whose
+    values are bytes: spatial types); MySQL and MariaDB through PyMySQL (`mysql` extra; gap T57)
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
   - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
     JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
@@ -223,7 +225,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -251,6 +253,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - MongoDB tests against a real server: PII_TEST_MONGODB_URL=mongodb://root:pw@127.0.0.1:27018/?authSource=admin
   pytest tests/integration/test_mongodb_connector.py (a disposable mongo:7 in Docker)
+- MySQL and MariaDB tests (gap T57; disposable mysql:8.4 and mariadb:11 in Docker):
+  PII_TEST_MYSQL_URL=mysql+pymysql://root:pw@127.0.0.1:33061/piitest
+  PII_TEST_MARIADB_URL=mariadb+pymysql://root:pw@127.0.0.1:33062/piitest
+  pytest tests/integration/test_sql_connector.py tests/integration/test_transform.py
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
@@ -320,7 +326,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph,
   a JDBC-shaped fake for DB2 for i, a fake Salesforce org, a fake Drive API; real-service tests
-  are T58; MongoDB runs against a real server with PII_TEST_MONGODB_URL);
-  MySQL, SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
+  are T58; MongoDB, MySQL and MariaDB run against real servers with PII_TEST_MONGODB_URL,
+  PII_TEST_MYSQL_URL and PII_TEST_MARIADB_URL);
+  SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
   not supported
 - Policy versioning with legal review

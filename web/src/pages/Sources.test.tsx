@@ -52,7 +52,8 @@ describe("Sources", () => {
     renderPage();
     const section = await screen.findByRole("region", { name: /Connect Another Source/ });
     expect(within(section).getAllByRole("button")).toHaveLength(CONNECTORS.length);
-    expect(within(section).getByRole("button", { name: /PostgreSQL/ })).toBeTruthy();
+    expect(within(section).getByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ })).toBeTruthy();
+    expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
     expect(section.textContent).toContain(`Not available in this release: ${NOT_AVAILABLE.join(", ")}.`);
   });
 
@@ -65,16 +66,17 @@ describe("Sources", () => {
     await user.click(await screen.findByRole("button", { name: "Add Source" }));
     const drawer = await screen.findByRole("dialog", { name: "Add a Source" });
     expect(drawer.textContent).toContain("Step 1 of 2");
-    await user.click(within(drawer).getByRole("button", { name: "Connect PostgreSQL" }));
-    expect(screen.getByRole("dialog", { name: "Add PostgreSQL With a Job File" }).textContent).toContain("Step 2 of 2");
+    await user.click(within(drawer).getByRole("button", { name: "Connect PostgreSQL, MySQL or MariaDB" }));
+    expect(screen.getByRole("dialog", { name: "Add PostgreSQL, MySQL or MariaDB With a Job File" }).textContent).toContain("Step 2 of 2");
     const name = within(drawer).getByRole("textbox", { name: "Source name" });
     expect(within(drawer).getAllByRole("textbox")).toEqual([name]);
     await user.clear(name);
     await user.type(name, "Finance DB");
-    const yaml = within(drawer).getByLabelText("Job file for PostgreSQL");
+    const yaml = within(drawer).getByLabelText("Job file for PostgreSQL, MySQL or MariaDB");
     expect(yaml.textContent).toContain('name: "Finance DB"');
     expect(yaml.textContent).toContain("kind: sql");
     expect(yaml.textContent).toContain("url_secret: /run/secrets/");
+    expect(yaml.textContent).toContain("mysql://"); // gap T57
     expect(drawer.textContent).toContain("Job file · finance-db.yaml");
     expect(drawer.textContent).toContain("privacy-scan sources test --job finance-db.yaml");
     await user.click(within(drawer).getByRole("button", { name: "Back" }));
@@ -90,7 +92,7 @@ describe("Sources", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     await user.click(within(table).getByRole("button", { name: "View job file for payroll" }));
     const drawer = screen.getByRole("dialog", { name: "Job File for payroll" });
-    expect(within(drawer).getByLabelText("Job file for PostgreSQL").textContent).toContain('name: "payroll"');
+    expect(within(drawer).getByLabelText("Job file for PostgreSQL, MySQL or MariaDB").textContent).toContain('name: "payroll"');
     expect(within(drawer).queryAllByRole("textbox")).toHaveLength(0);
   });
 
