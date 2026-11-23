@@ -15,7 +15,10 @@ SharePoint Server 2013, 2016, 2019 and Subscription Edition, with no internet ac
   settings are ignored.
 - Unchanged files (ETag and size) are skipped; a file over the extraction limit is refused
   without being downloaded. The library's own Forms folder is not listed.
-- Error codes are spserver_*. Paths and names are masked before they are stored.
+- Error codes are spserver_*. Paths and names are masked before they are stored: nothing
+  but the (masked) locator holds one, so a file's server path is rebuilt from the library and
+  the raw locator when it is read, never kept in the asset's metadata (review of gap T64).
+- A listing's continuation links (d.__next) are followed, on the site's own host only.
 """
 
 import json
@@ -116,12 +119,25 @@ class SharePointServerConnector:
         raise _Status(429)
 
     def _results(self, url: str) -> list[dict[str, Any]]:
-        try:
-            data = json.loads(self._get(url))
-            results = data["d"]["results"]
-        except (ValueError, KeyError, TypeError):
-            raise _Status(1) from None  # not the REST API's answer
-        return [r for r in results if isinstance(r, dict)]
+        """Every row of a listing, its continuation pages (d.__next) followed on this site's
+        host only: the NTLM session goes nowhere else."""
+        rows: list[dict[str, Any]] = []
+        site = urllib.parse.urlsplit(self.site_url)
+        next_url: str | None = url
+        while next_url:
+            try:
+                data = json.loads(self._get(next_url))
+                results = data["d"]["results"]
+                next_url = data["d"].get("__next")
+            except (ValueError, KeyError, TypeError, AttributeError):
+                raise _Status(1) from None  # not the REST API's answer
+            rows.extend(r for r in results if isinstance(r, dict))
+            if next_url is not None:
+                after = urllib.parse.urlsplit(str(next_url))
+                if (after.scheme, after.netloc) != (site.scheme, site.netloc):
+                    raise _Status(1)  # a continuation elsewhere is never followed
+                next_url = str(next_url)
+        return rows
 
     def _code(self, exc: _Status, missing: str) -> str:
         return {0: "spserver_unreachable", 401: "spserver_auth_failed",
@@ -151,7 +167,7 @@ class SharePointServerConnector:
                 if not self.selection.wanted(relative, self.stats):
                     continue
                 size = int(item.get("Length") or 0)
-                metadata: dict[str, Any] = {"size_bytes": size, "server_path": server_path}
+                metadata: dict[str, Any] = {"size_bytes": size}  # never a path (stored as is)
                 try:
                     metadata["modified_ms"] = int(datetime.fromisoformat(
                         str(item.get("TimeLastModified", "")).replace("Z", "+00:00")).timestamp() * 1000)
@@ -174,8 +190,9 @@ class SharePointServerConnector:
     def read(self, ref: AssetRef) -> bytes:
         if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # not downloaded
+        server_path = f"{self.library_root}/{ref.locator}"  # the raw locator, in memory only
         url = (f"{self.site_url}/_api/web/GetFileByServerRelativeUrl("
-               f"'{_server_relative(str(ref.metadata['server_path']))}')/$value")
+               f"'{_server_relative(server_path)}')/$value")
         try:
             data = self._get(url)
         except _Status as exc:

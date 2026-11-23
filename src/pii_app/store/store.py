@@ -1497,12 +1497,17 @@ class Store:
 
     def update_saved_source(self, name: str, *, settings: dict[str, Any],
                             interval_minutes: int | None, actor: str,
-                            credentials: bytes | None = None, root: str | None = None) -> bool:
+                            credentials: bytes | None = None, root: str | None = None,
+                            clear_credentials: bool = False) -> bool:
         """web W24: new settings and schedule (and a folder source's folder); new credentials
-        when given, else the stored ones are kept. False when there is no such source."""
+        when given, else the stored ones are kept, unless clear_credentials (web W43b: every
+        secret now named on the server, so none stored may be reused elsewhere later). False
+        when there is no such source."""
         values: dict[str, Any] = {"settings": settings, "interval_minutes": interval_minutes}
         if root is not None:
             values["root"] = root
+        if clear_credentials and credentials is None:
+            values.update(credentials=None, credentials_set_by=None, credentials_set_ms=None)
         if credentials is not None:
             values.update(credentials=credentials, credentials_set_by=actor,
                           credentials_set_ms=self.clock())

@@ -129,6 +129,7 @@ def test_lists_only_the_listed_mailboxes(graph):
     assert [r.locator for r in refs] == [f"hr@contoso.example/m{n}" for n in range(1, 4)]
     assert set(graph.listed) == {"hr@contoso.example"}  # alex's mailbox never touched
     assert all(r.filename == "message.eml" and r.digest.startswith("ck-") for r in refs)
+    assert all(set(r.metadata) <= {"message_id", "modified_ms"} for r in refs)  # never the address
     assert b"staff.csv" in c.read(refs[0])
     assert graph.read == [("hr@contoso.example", "m1")]
 

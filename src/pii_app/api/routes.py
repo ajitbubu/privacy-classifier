@@ -725,10 +725,19 @@ def _source_error(code: str) -> HTTPException:
     return HTTPException(_SOURCE_STATUS.get(code, 422), code)
 
 
-def _saved_view(row: dict[str, Any]) -> dict[str, Any]:
+def _saved_view(row: dict[str, Any], key: Any = None) -> dict[str, Any]:
     settings = dict(row["settings"] or {})
     if row["kind"] == "fs":
         settings.setdefault("root", row["root"])
+    if key is not None and "auth_method" not in settings and row.get("credentials") is not None \
+            and len(saved_sources.METHODS.get(row["kind"], ())) > 1:
+        # web W43a (review): saved before methods: show the one its stored secrets imply (names
+        # only, never a value), so the panel does not offer the other
+        try:
+            names = set(saved_sources.unseal(key, row["name"], row["kind"], row["credentials"]))
+            settings["auth_method"] = saved_sources.legacy_method(row["kind"], settings, names).id
+        except saved_sources.SavedSourceError:
+            pass
     return {"name": row["name"], "kind": row["kind"], "settings": settings,
             "interval_minutes": row["interval_minutes"], "created_by": row["created_by"],
             "created_ms": row["created_ms"], "scan_requested": row["requested_ms"] is not None,
@@ -855,8 +864,11 @@ def sign_in_status(state: str, request: Request, actor: str = Depends(authentica
 
 
 @app.get("/v1/saved-sources", dependencies=[Depends(authenticate)], response_model=None)
-def get_saved_sources(up: Uploads = Depends(uploads)) -> Any:
-    return {"saved_sources": [_saved_view(row) for row in up.store.saved_sources()]}
+def get_saved_sources(request: Request, up: Uploads = Depends(uploads)) -> Any:
+    key = request.app.state.source_key
+    return {"saved_sources": [_saved_view({**row, "credentials": (up.store.saved_source(row["name"]) or {})
+                                           .get("credentials")}, key)
+                              for row in up.store.saved_sources()]}
 
 
 @app.post("/v1/source-tests", response_model=None)
@@ -866,6 +878,8 @@ def test_source(body: SourceTestBody, request: Request, actor: str = Depends(aut
     try:
         form, values = _checked_form(request, body.kind, body.settings, body.credentials,
                                      actor=actor)
+        saved_sources.check_secrets(body.kind, form, set(values or {}),  # web W43 (review)
+                                    "source_credentials_missing")
         if saved_sources.FORMS[body.kind][1] is not None and not values \
                 and not form.get("secret_refs") \
                 and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
@@ -885,6 +899,8 @@ def create_saved_source(body: SavedSourceBody, request: Request,
     try:
         form, values = _checked_form(request, body.kind, body.settings, body.credentials,
                                      actor=actor, use_up=True)
+        saved_sources.check_secrets(body.kind, form, set(values or {}),  # web W43 (review)
+                                    "source_credentials_missing")
         needs = saved_sources.FORMS[body.kind][1] is not None
         if needs and not values and not form.get("secret_refs") \
                 and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
@@ -919,6 +935,19 @@ def _with_stored(request: Request, row: dict[str, Any],
     return {**{k: v for k, v in stored.items() if k != "refresh_token"}, "refresh_token": token}
 
 
+def _before(request: Request, row: dict[str, Any]) -> tuple[dict[str, Any], set[str]]:
+    """web W43 (review): a saved source's settings, its method inferred from its stored
+    secrets when saved before methods, and those secrets' names (never their values)."""
+    before = dict(row["settings"] or {})
+    stored: set[str] = set()
+    if row["credentials"] is not None:
+        stored = set(saved_sources.unseal(request.app.state.source_key, row["name"], row["kind"],
+                                          row["credentials"]))
+    if "auth_method" not in before and stored:
+        before["auth_method"] = saved_sources.legacy_method(row["kind"], before, stored).id
+    return before, stored
+
+
 def _stored(up: Uploads, name: str) -> dict[str, Any]:
     row = up.store.saved_source(name)
     if row is None:
@@ -933,14 +962,21 @@ def change_saved_source(name: str, body: SavedSourceChange, request: Request,
     kind = row["kind"]
     try:
         credentials = _with_stored(request, row, body.credentials)
+        merged = credentials is not body.credentials  # stored secrets came with a new sign-in
         form, values = _checked_form(request, kind, body.settings, credentials,
                                      actor=actor, use_up=True)
-        before = dict(row["settings"] or {})
+        before, stored = _before(request, row)
         if "signed_in_as" not in form and before.get("signed_in_as") and values is None \
                 and saved_sources.method_of(kind, before).id == saved_sources.method_of(kind, form).id:
             form["signed_in_as"] = before["signed_in_as"]  # web W43c: still that sign-in
-        saved_sources.check_change(kind, before, form, values is not None
+        # web W43 (review): secrets the server merged in were not typed by the caller, so a
+        # change of where the source connects still needs them typed again
+        saved_sources.check_change(kind, before, form, (values is not None and not merged)
                                    or saved_sources.referenced_all(kind, form))
+        if values is None:
+            saved_sources.check_secrets(kind, form, stored, "source_credentials_required")
+        clear = (not values and row["credentials"] is not None
+                 and saved_sources.referenced_all(kind, form))
         if kind == "sftp" and not form["host_key"]:
             raise saved_sources.SavedSourceError("sftp_host_key_unconfirmed")
         blob = (saved_sources.seal(request.app.state.source_key, name, kind, values)
@@ -948,7 +984,7 @@ def change_saved_source(name: str, body: SavedSourceChange, request: Request,
     except saved_sources.SavedSourceError as exc:
         raise _source_error(exc.code) from None
     up.store.update_saved_source(name, settings=form, interval_minutes=body.interval_minutes,
-                                 actor=actor, credentials=blob,
+                                 actor=actor, credentials=blob, clear_credentials=clear,
                                  root=form["root"] if kind == "fs" else None)
     return _saved_view(next(r for r in up.store.saved_sources() if r["name"] == name))
 
@@ -966,9 +1002,12 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
                 saved_sources.prepared(row, request.app.state.source_key, config),
                 request.app.state.keyring)
         else:
+            credentials = _with_stored(request, row, body.credentials)
+            merged = credentials is not body.credentials
             form, values = _checked_form(request, kind, body.settings or dict(row["settings"] or {}),
-                                         _with_stored(request, row, body.credentials), actor=actor)
-            saved_sources.check_change(kind, dict(row["settings"] or {}), form, values is not None
+                                         credentials, actor=actor)
+            before, _ = _before(request, row)
+            saved_sources.check_change(kind, before, form, (values is not None and not merged)
                                        or saved_sources.referenced_all(kind, form))
             if values is None:
                 values = (saved_sources.unseal(request.app.state.source_key, name, kind,
