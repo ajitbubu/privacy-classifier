@@ -60,6 +60,10 @@ class Settings:
     # be saved or run), and the hosts a saved source may name (empty: any host).
     source_key_file: str | None = None
     source_hosts: tuple[str, ...] = ()
+    # web W43b: what a saved source may name instead of a pasted secret: environment variables
+    # with this prefix, and files in this folder. Unset: no references.
+    secret_ref_prefix: str | None = None
+    secret_ref_dir: str | None = None
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
     file_memory_mb: int = 2048
@@ -89,6 +93,18 @@ def _device() -> str:
     if device not in DEVICES:
         raise ValueError(f"unknown PII_DEVICE {device!r}; expected one of {list(DEVICES)}")
     return device
+
+
+def secret_ref_prefix(raw: str) -> str | None:
+    """web W43b: PII_SECRET_REF_PREFIX, the start of every environment variable a saved
+    source may name for a secret (SCANNER_SECRET_). Never PII_: the server's own settings
+    and key paths would then be within reach of anyone who can add a source."""
+    prefix = raw.strip()
+    if not prefix:
+        return None
+    if not re.fullmatch(r"[A-Z][A-Z0-9_]{1,31}_", prefix) or prefix.startswith("PII_"):
+        raise ValueError("PII_SECRET_REF_PREFIX must be upper case, end in _, and not start with PII_")
+    return prefix
 
 
 def source_hosts(raw: str) -> tuple[str, ...]:
@@ -186,6 +202,9 @@ def load_settings() -> Settings:
     if any(not os.path.isabs(root) for root in roots):
         raise ValueError("PII_SCAN_ROOTS must list absolute paths")
     hosts = source_hosts(os.getenv("PII_SOURCE_HOSTS", ""))
+    ref_dir = os.getenv("PII_SECRET_REF_DIR", "").strip() or None
+    if ref_dir is not None and not (os.path.isabs(ref_dir) and os.path.isdir(ref_dir)):
+        raise ValueError("PII_SECRET_REF_DIR must be an existing folder, named by its absolute path")
 
     return Settings(
         provider=provider,
@@ -216,5 +235,7 @@ def load_settings() -> Settings:
         scan_roots=roots,
         source_key_file=os.getenv("PII_SOURCE_KEY_FILE") or None,
         source_hosts=hosts,
+        secret_ref_prefix=secret_ref_prefix(os.getenv("PII_SECRET_REF_PREFIX", "")),
+        secret_ref_dir=os.path.realpath(ref_dir) if ref_dir else None,
         **limits,
     )

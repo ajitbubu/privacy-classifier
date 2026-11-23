@@ -116,6 +116,12 @@ const TABLE: Record<string, ErrorCopy> = {
   source_tls_ca_missing: { title: "This server has no certificate authorities to check TLS with.",
                            fix: "Choose TLS: require, or install the system's CA certificates." },
   source_test_failed: { title: "The scanner couldn't connect.", fix: "Check the settings and the credentials, then test again." },
+  // web W43a/b: sign-in methods, and secrets named on the server
+  source_auth_method_unknown: { title: "That way of signing in isn't one this connector has.", fix: "Reload the page and choose again." },
+  source_secret_ref_not_allowed: { title: "This server doesn't allow that secret to be named.",
+                                   fix: "Use a variable with the server's prefix or a file in its secrets folder, or type the secret." },
+  source_secret_ref_missing: { title: "The named secret isn't on the server.",
+                               fix: "Check the variable or file name with your server admin; it must exist and not be empty." },
   saved_source_not_found: { title: "That source was removed.", fix: "Reload the page." },
   sftp_host_key_unconfirmed: { title: "Confirm the server's host key first.", fix: "Test the connection, then trust the key shown." },
   sftp_host_key_mismatch: { title: "The server's host key isn't the one you trusted.",

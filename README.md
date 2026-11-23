@@ -307,6 +307,13 @@ saving), `POST /v1/saved-sources`, `PUT /v1/saved-sources/{name}`,
   also match a name like `10.0.4.x.example.net`, which resolves wherever its owner says. A
   name is checked when the source is saved, tested and run; the connector then looks it up
   again, so a name whose answer changes in between (DNS rebinding) is not covered.
+- `PII_SECRET_REF_PREFIX` and `PII_SECRET_REF_DIR` (optional, web W43b): let a source name a
+  secret on the server instead of typing it in the panel ("A secret on the server"): an
+  environment variable starting with the prefix (`SCANNER_`; never `PII_`), or a file directly
+  in the folder (`/run/secrets`). The name is kept with the source; the value is read when the
+  source is tested or run, held in memory, and never stored, so no source key is needed for
+  it. Unset, no names are allowed: the value goes to the host the admin names, so without
+  these limits an admin could send any of the server's own variables or files there.
 - Credentials are write-only: no route returns them. Changing where a source connects
   (host, port, user, TLS, endpoint, login URL, tenant, client id, SFTP host key) needs them
   entered again. Databases are separate fields; the server builds the URL.

@@ -601,7 +601,7 @@ export function Sources() {
       {picking && <ScanFolderDialog onClose={() => setPicking(false)} onCreated={refreshAll} />}
       {editing && (
         <SourceDialog form={editing.form} connector={editing.connector} existing={editing.existing}
-                      keyConfigured={forms?.key_configured ?? false}
+                      keyConfigured={forms?.key_configured ?? false} refLimits={forms?.secret_refs}
                       onClose={() => setEditing(null)} onSaved={refreshAll}
                       onJobFile={editing.existing ? undefined : () => {
                         const connector = editing.connector;
