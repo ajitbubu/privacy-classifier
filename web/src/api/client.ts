@@ -9,7 +9,7 @@
 import type {
   Catalog, CustomType, FileDocument, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing,
   FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
-  ScanConfig, ScanFile, Session, Style, StyleOptions,
+  ScanConfig, ScanFile, Session, SourceRun, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -105,6 +105,11 @@ export const api = {
   createScan: (name: string) => request<Scan>("POST", "/v1/upload-scans", { name }),
   startScan: (id: string, config: ScanConfig) =>
     request<Scan>("POST", `/v1/upload-scans/${id}/start`, config),
+  // web W41: source runs on the Scans page, and their controls (a named reviewer)
+  sourceRuns: (days = 7) =>
+    request<{ runs: SourceRun[]; truncated: boolean }>("GET", `/v1/source-runs?days=${days}`),
+  controlSourceRun: (id: string, action: "pause" | "resume" | "stop") =>
+    request<{ state: string }>("POST", `/v1/source-runs/${encodeURIComponent(id)}/control`, { action }),
   control: (id: string, action: "pause" | "resume" | "stop") =>
     request<Scan>("POST", `/v1/upload-scans/${id}/control`, { action }),
   deleteFiles: (id: string) => request<Scan>("DELETE", `/v1/upload-scans/${id}/files`),

@@ -178,6 +178,23 @@ export interface FileDocument {
   unavailable_reason: string | null;
 }
 
+/** web W41: a run of a source (a folder source or a scheduled job), for the Scans page.
+ *  Names of the source and of who asked; counts only, never a file's name. */
+export interface SourceRun {
+  id: string; source: string; kind: string;
+  status: "running" | "paused" | "stopped" | "completed" | "partial" | "failed" | "abandoned" | "superseded";
+  started_ms: number; finished_ms: number | null;
+  assets_total: number | null; assets_done: number | null; findings_found: number | null;
+  started_by: string | null;
+  /** A Pause or Stop asked for and not yet taken up by the runner, and who asked. */
+  control: "pause" | "stop" | null; control_by: string | null;
+  error_code: string | null;
+  /** Why a run ended early: "requested" (someone paused or stopped it) or "uploads_first". */
+  reason: string | null;
+  /** The worker runs this source, so Resume can ask for it again. */
+  resumable: boolean;
+}
+
 /** web W26 (PRD V4): the Overview in one read. Uploads count items, scheduled sources count
  *  values (one per value and location); the two are never added together (web K15). */
 export type OverviewCategory = "pi" | "phi" | "pfi" | "sens" | "oid" | "cred" | "custom";

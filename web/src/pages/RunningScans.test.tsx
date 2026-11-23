@@ -5,11 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { vi } from "vitest";
 
 import "../ds";
-import type { Scan } from "../api/types";
+import type { Scan, SourceRun } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
-import { HEALTH_OK, mockFetch } from "../test/mockApi";
+import { HEALTH_OK, mockFetch as mockApi } from "../test/mockApi";
 import { AsRole } from "../test/asRole";
-import { RunningScans, scheduleText } from "./RunningScans";
+import { initials, RunningScans, runTimeLeft, scheduleText } from "./RunningScans";
 import { CATALOG } from "../test/catalog";
 
 const now = Date.now();
@@ -18,6 +18,16 @@ function scan(id: string, state: Scan["state"], extra: Partial<Scan> = {}): Scan
            started_ms: now - 50_000, finished_ms: null, expires_ms: now + 1e9, files_total: 4,
            files_state: "present", error_code: null, config: {},
            progress: { files_finished: 1, findings: 12 }, ...extra };
+}
+
+// web W41: the page also lists source runs; none unless a test gives some.
+const mockFetch = (routes: Record<string, unknown>) =>
+  mockApi({ "GET /v1/source-runs": { runs: [], truncated: false }, ...routes });
+
+function run(id: string, status: SourceRun["status"], extra: Partial<SourceRun> = {}): SourceRun {
+  return { id, source: `share-${id}`, kind: "fs", status, started_ms: now - 600_000, finished_ms: null,
+           assets_total: 10, assets_done: 4, findings_found: 7, started_by: "Priya Menon", control: null,
+           control_by: null, error_code: null, reason: null, resumable: true, ...extra };
 }
 
 function renderPage() {
@@ -112,12 +122,15 @@ describe("Running Scans", () => {
     expect(JSON.parse(call[1]!.body as string)).toEqual({ action: "pause" });
   });
 
+  // web W41 (mockup 05): the Active tab's empty state, then another tab
   it("shows the empty state when nothing is active", async () => {
     mockFetch({ "GET /v1/upload-scans": { scans: [scan("c", "completed")] }, "GET /v1/health": HEALTH_OK });
     renderPage();
     expect(await screen.findByText("No active scans")).toBeTruthy();
+    expect(screen.getByText("When you start a scan, you can follow its progress and pause or stop it here.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Start a New Scan" })).toBeTruthy();
     await act(async () => {
-      await userEvent.setup().click(screen.getByRole("button", { name: "View Completed Scans" }));
+      await userEvent.setup().click(screen.getByRole("tab", { name: /Completed 1/ }));
     });
     expect(screen.getByRole("table", { name: "Completed scans" })).toBeTruthy();
   });
@@ -144,51 +157,83 @@ describe("Running Scans", () => {
     expect(screen.queryByText(/You are signed in as/)).toBeNull();
   });
 
-  // Canvas "AI Data Discovery", 03 Scans
-  describe("canvas 03 Scans", () => {
+  // web W41: mockup 05 Running Scans
+  describe("mockup 05 Running Scans", () => {
     const routes = (extra: Record<string, unknown> = {}) => ({
       "GET /v1/upload-scans": { scans: [
-        scan("a", "running", { name: "Payroll", config: { pack: CATALOG.packs[0].id } }),
+        scan("a", "running", { name: "Payroll", created_by: "Arjun Rao", config: { pack: CATALOG.packs[0].id } }),
         scan("b", "paused", { name: "Claims" }), scan("c", "failed"),
         scan("d", "completed", { finished_ms: now - 1000 })] },
       "GET /v1/health": HEALTH_OK, "GET /v1/catalog": CATALOG,
-      "GET /v1/sources": { sources: [{ id: "s1", name: "branch-share", kind: "fs", created_ms: 1,
-        status: "failing", latest_run: { status: "failed", error_code: "source_unreachable",
-                                         started_ms: now - 3_600_000, finished_ms: now, kind: null },
-        schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7 },
-        next_run_ms: now + 82_800_000, assets_scanned: 2, values: 6, top_category: "pi",
-        risk: "high", packs: ["GDPR"] }] },
+      "GET /v1/source-runs": { runs: [run("r1", "running"), run("r2", "paused", { reason: "uploads_first" }),
+                                      run("r3", "running", { kind: "sharepoint", resumable: false, started_by: null })],
+                              truncated: false },
       ...extra,
     });
 
-    it("shows totals over every scan", async () => {
+    it("has no number tiles and no scheduled list: the list is the page", async () => {
       mockFetch(routes());
       renderPage();
-      const totals = await screen.findByRole("region", { name: "Scan totals" });
-      await within(totals).findByText("see the Failed tab");
-      expect(totals.textContent).toMatch(/Running Now\s*1/);
-      expect(totals.textContent).toMatch(/Paused or Queued\s*1/);
-      expect(totals.textContent).toMatch(/Finished This Month\s*1/);
+      await screen.findByRole("table", { name: "Active scans" });
+      expect(screen.getByRole("heading", { name: "Running Scans" })).toBeTruthy();
+      expect(screen.queryByRole("region", { name: "Scan totals" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Scheduled Scans" })).toBeNull();
     });
 
-    it("searches by name and shows each scan's pack", async () => {
+    it("lists upload scans and source runs together, with who started each", async () => {
       mockFetch(routes());
       renderPage();
       const table = await screen.findByRole("table", { name: "Active scans" });
-      expect(await within(table).findByText(CATALOG.packs[0].label)).toBeTruthy();
-      await userEvent.setup().type(screen.getByRole("searchbox", { name: "Search scans" }), "pay");
-      expect(within(table).getAllByRole("row")).toHaveLength(2);  // header + Payroll
-      expect(within(table).queryByText("Claims")).toBeNull();
+      expect(await within(table).findByText("share-r1")).toBeTruthy();
+      expect(within(table).getAllByRole("row")).toHaveLength(6);  // header + 2 uploads + 3 runs
+      expect(screen.getByRole("tab", { name: /Active 5/ })).toBeTruthy();
+      expect(within(table).getByText(`Upload · 4 files · ${CATALOG.packs[0].label}`)).toBeTruthy();
+      expect(within(table).getAllByText("Folder · 10 files")).toHaveLength(2);
+      expect(within(table).getByText("SharePoint · 10 files")).toBeTruthy();
+      expect(within(table).getByRole("progressbar", { name: "share-r1 progress" }).getAttribute("aria-valuenow")).toBe("40");
+      expect(within(table).getByText("AR")).toBeTruthy();  // Arjun Rao's initials
+      expect(within(table).getByText("Schedule")).toBeTruthy();  // a scheduled run
+      expect(within(table).getByText("Gave way to an upload; goes on after it")).toBeTruthy();
     });
 
-    it("lists scheduled sources with their schedule and a failed last run", async () => {
+    it("pauses, resumes and stops a source run; a CLI run has Stop only", async () => {
+      const user = userEvent.setup();
+      const fetchMock = mockFetch({ ...routes(),
+        "POST /v1/source-runs/r1/control": { state: "pause_requested" },
+        "POST /v1/source-runs/r2/control": { state: "resumed" },
+        "POST /v1/source-runs/r3/control": { state: "stop_requested" } });
+      renderPage();
+      await user.click(await screen.findByRole("button", { name: "Pause share-r1" }));
+      await user.click(screen.getByRole("button", { name: "Resume share-r2" }));
+      expect(screen.queryByRole("button", { name: "Pause share-r3" })).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Stop share-r3" }));
+      const dialog = screen.getByRole("dialog", { name: "Stop this scan of share-r3?" });
+      expect(dialog.textContent).toContain("nothing that wasn't reached is taken to be gone");
+      await user.click(within(dialog).getByRole("button", { name: "Stop Scan" }));
+      const bodies = fetchMock.mock.calls.filter(([u]) => String(u).includes("/v1/source-runs/"))
+        .map(([u, init]) => [String(u).split("/")[4], JSON.parse(init!.body as string).action]);
+      expect(bodies).toEqual([["r1", "pause"], ["r2", "resume"], ["r3", "stop"]]);
+    });
+
+    it("says a Pause or Stop is on its way instead of offering it again", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [run("r1", "running", { control: "pause" })], truncated: false } }));
+      renderPage();
+      const table = await screen.findByRole("table", { name: "Active scans" });
+      expect(await within(table).findByText("Pausing")).toBeTruthy();
+      expect(within(table).queryByRole("button", { name: /share-r1/ })).toBeNull();
+    });
+
+    it("filters by state, source and person, and clears them", async () => {
+      const user = userEvent.setup();
       mockFetch(routes());
       renderPage();
-      const card = await screen.findByRole("region", { name: "Scheduled Scans" });
-      expect(await within(card).findByText("branch-share")).toBeTruthy();
-      expect(card.textContent).toContain("Every day");
-      expect(within(card).getByText(/Last run failed/)).toBeTruthy();
-      expect(within(card).getByText("GDPR")).toBeTruthy();
+      const table = await screen.findByRole("table", { name: "Active scans" });
+      await within(table).findByText("share-r1");
+      expect(screen.queryByRole("button", { name: "Clear Filters" })).toBeNull();
+      await user.type(screen.getByRole("searchbox", { name: "Search scans" }), "pay");
+      expect(within(table).getAllByRole("row")).toHaveLength(2);  // header + Payroll
+      await user.click(screen.getByRole("button", { name: "Clear Filters" }));
+      expect(within(table).getAllByRole("row")).toHaveLength(6);
     });
 
     it("words a schedule", () => {
@@ -196,6 +241,14 @@ describe("Running Scans", () => {
       expect(scheduleText({ interval_minutes: 60, hint: null, watch: true })).toBe("Every hour, and as files change");
       expect(scheduleText({ interval_minutes: 2880, hint: null, watch: false })).toBe("Every 2 days");
       expect(scheduleText({ interval_minutes: 45, hint: "Nightly at 1:00", watch: false })).toBe("Nightly at 1:00");
+    });
+
+    it("makes initials and a time left from the run's pace", () => {
+      expect([initials("Priya Menon"), initials("alex"), initials("neha.kapoor@example.com")]).toEqual(["PM", "AL", "NK"]);
+      expect(runTimeLeft(run("x", "running", { assets_total: null }), now)).toBe("Listing files…");
+      expect(runTimeLeft(run("x", "running", { assets_done: 0 }), now)).toBe("Estimating…");
+      // 4 of 10 files in 10 minutes: about 15 minutes for the other 6
+      expect(runTimeLeft(run("x", "running"), now)).toBe("About 15 min");
     });
   });
 });
