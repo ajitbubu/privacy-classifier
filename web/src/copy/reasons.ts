@@ -81,6 +81,9 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   attachment_type_not_scanned: { text: "An attachment's type isn't scanned",
                                  fix: "Save the attachment separately as a supported type." },
   attachment_failed: { text: "An attachment couldn't be read", fix: "Open and re-save the attachment." },
+  // web W18: a deck's embedded objects (a chart's workbook) are listed, not scanned
+  embedded_object_not_scanned: { text: "An embedded object (a chart's data) isn't scanned",
+                                 fix: "Scan the original file it came from." },
   scan_stopped: { text: "The scan was stopped before this file", fix: "Start a new scan for it." },
 };
 

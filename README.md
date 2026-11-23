@@ -19,7 +19,7 @@ src/pii_app/
   pipeline.py    orchestration, span validation, provenance
   cli.py         command-line scanner and `privacy-scan` commands
   worker.py      upload scan worker (`python -m pii_app.worker`)
-  extract/       TXT / PDF / DOCX / CSV / XLSX / JSON / EML / image extraction, OCR,
+  extract/       TXT / PDF / DOCX / PPTX / RTF / HTML / CSV / XLSX / XLS / JSON / EML / image extraction, OCR,
                  mainframe records, the isolated parsing child
   detectors/     rules, country IDs, special categories, dictionary, GLiNER2 adapter,
                  model labels and manifest, merge step

@@ -53,9 +53,11 @@ def test_missing_library_is_an_explicit_failure(monkeypatch):
         return real(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", blocked)
-    for name in ("a.parquet", "a.avro", "a.msg"):
+    # each with its own signature: web W18 refuses content of another type first
+    for name, head in (("a.parquet", b"PAR1"), ("a.avro", b"Obj\x01"),
+                       ("a.msg", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")):
         with pytest.raises(ScanError) as error:
-            extract(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\x00" * 600, name, ocr=False)
+            extract(head + b"\x00" * 600, name, ocr=False)
         assert error.value.code == "format_extra_missing"
 
 

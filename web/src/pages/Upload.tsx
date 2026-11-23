@@ -32,6 +32,9 @@ const TYPE_NAMES: Record<string, string> = {
   ".jsonl": "JSON lines", ".xml": "XML", ".yaml": "YAML", ".yml": "YAML", ".eml": "Email",
   ".log": "Log file", ".parquet": "Parquet table", ".avro": "Avro records",
   ".msg": "Outlook email",
+  // web W18
+  ".pptx": "PowerPoint deck", ".html": "Web page", ".htm": "Web page", ".rtf": "Rich text",
+  ".xls": "Excel 97-2003 workbook", ".bmp": "Image (BMP)", ".gif": "Image (GIF)", ".webp": "Image (WEBP)",
 };
 const typeName = (ext: string) => TYPE_NAMES[ext] ?? (ext ? ext.slice(1).toUpperCase() : "Unknown");
 

@@ -28,6 +28,7 @@ ALLOWED = {
     ".txt", ".md", ".pdf", ".docx", ".csv", ".xlsx", ".png", ".jpg", ".jpeg", ".tif", ".tiff",
     ".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".log",
     ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (gap T19b)
+    ".pptx", ".html", ".htm", ".rtf", ".xls", ".bmp", ".gif", ".webp",  # web W18 (PRD U2)
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -84,7 +85,7 @@ def ocr_image(image: Image.Image, lang: str, engine: Any = None) -> str:
 
 
 def _validate_ooxml(data: Any, kind: str, main_part: str,
-                    max_expanded: int = MAX_ZIP_BYTES) -> None:
+                    max_expanded: int = MAX_ZIP_BYTES, embedded_ok: bool = False) -> None:
     """Zip-bomb, encryption, macro and embedded-object checks for DOCX/XLSX.
     `data` is the file's bytes or a seekable binary file object."""
     root = main_part.split("/")[0]
@@ -112,7 +113,7 @@ def _validate_ooxml(data: Any, kind: str, main_part: str,
                 if "vbaproject" in entry.filename.lower():
                     raise ScanError("macro_content_not_supported")
 
-                if entry.filename.startswith(f"{root}/embeddings/"):
+                if entry.filename.startswith(f"{root}/embeddings/") and not embedded_ok:
                     raise ScanError("embedded_objects_not_supported")
 
     except zipfile.BadZipFile as exc:
@@ -311,6 +312,12 @@ def validate_xlsx(data: bytes) -> None:
     _validate_ooxml(data, "xlsx", "xl/workbook.xml")
 
 
+def validate_pptx(data: bytes) -> None:
+    """web W18: a deck's embedded objects (a chart's workbook) are listed as not scanned,
+    not refused: nearly every deck with a chart has one."""
+    _validate_ooxml(data, "pptx", "ppt/presentation.xml", embedded_ok=True)
+
+
 def cell_text(value: object) -> str:
     """Render a spreadsheet cell value as text, without locale formatting."""
     if value is None:
@@ -435,6 +442,9 @@ def extract(
         raise ScanError("empty_file")
     if len(data) > MAX_BYTES:
         raise ScanError("file_size_limit")
+    from .formats import check_signature
+
+    check_signature(suffix, data[:1024])  # web W18 (PRD U3): the type, from the content
 
     segments: list[Segment] = []
     notes: list[str] = []
@@ -647,6 +657,41 @@ def extract(
                 workbook.close()
             notes.append(TABLE_NOTE)
 
+        elif suffix == ".pptx":  # web W18
+            from .formats import pptx_paragraphs
+
+            validate_pptx(data)
+            paragraphs, embedded = pptx_paragraphs(data)
+            for path, slide, text in paragraphs:
+                add(text, "pptx", path, slide)
+            if embedded:
+                skipped.append(Skip(code="embedded_object_not_scanned", locus="pptx/embeddings",
+                                    detail=str(embedded)))
+            notes.append("PowerPoint: the text of every slide and its notes is scanned; pictures, "
+                          "charts' data and embedded objects are not.")
+
+        elif suffix in (".html", ".htm"):  # web W18
+            from .formats import html_text
+
+            add(html_text(data), "html", "html/text")
+            notes.append("HTML: the text a reader sees and the alt, title, placeholder and value "
+                         "attributes are scanned; scripts, styles and comments are not.")
+
+        elif suffix == ".rtf":  # web W18
+            from .formats import rtf_text
+
+            add(rtf_text(data), "rtf", "rtf/text")
+            notes.append("RTF: the document's text is scanned; pictures, embedded objects and "
+                         "document properties are not.")
+
+        elif suffix == ".xls":  # web W18
+            from .formats import xls_sheets
+
+            for index, rows in enumerate(xls_sheets(data), start=1):
+                add_table(([cell_text(value) for value in row] for row in rows), "xls",
+                          f"xls/sheet/{index}")
+            notes.append(TABLE_NOTE)
+
         elif suffix == ".docx":
             validate_docx(data)
 
@@ -672,6 +717,9 @@ def extract(
                 ".jpeg": "JPEG",
                 ".tif": "TIFF",
                 ".tiff": "TIFF",
+                ".bmp": "BMP",  # web W18
+                ".gif": "GIF",
+                ".webp": "WEBP",
             }
 
             with warnings.catch_warnings():
@@ -893,6 +941,11 @@ def extract_stream(fileobj: Any, filename: str, size: int, *, ocr: bool = True,
         return
     if suffix not in STREAMED or size > STREAM_MAX_BYTES:
         raise ScanError("file_size_limit")
+    from .formats import check_signature
+
+    head = fileobj.read(1024)
+    fileobj.seek(0)
+    check_signature(suffix, head)  # web W18 (PRD U3)
 
     produced = False
     try:
@@ -1064,6 +1117,9 @@ def extract_documents(
         raise ScanError("empty_file")
     if len(data) > MAX_BYTES:
         raise ScanError("file_size_limit")
+    from .formats import check_signature
+
+    check_signature(suffix, data[:1024])  # web W18 (PRD U3)
     text = _decode_text(data)
     if len(text) <= MAX_CHARS:
         yield extract(data, filename, ocr=ocr, force_pdf_ocr=force_pdf_ocr, ocr_lang=ocr_lang,
