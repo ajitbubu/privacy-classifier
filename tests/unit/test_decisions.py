@@ -355,7 +355,8 @@ def test_kept_for_review_stays_in_the_copy_and_is_reported_as_such(env):  # noqa
     svc.run_once()
 
     summary = summarize(store, scan_id)
-    assert summary["totals"] == {"detected": 2, "redacted": 1, "not_redacted": 1, "awaiting": 0}
+    assert summary["totals"] == {"detected": 2, "redacted": 1, "not_redacted": 1, "awaiting": 0,
+                                 "unique": {"detected": 2, "redacted": 1, "not_redacted": 1, "awaiting": 0}}
     assert summary["not_redacted_reasons"] == [{"reason": "kept_needs_review", "count": 1}]
     [file] = svc.outputs(scan_id)["files"]
     body = b"".join(svc.open_output(scan_id, file["scan_file_id"])[1]).decode()

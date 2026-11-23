@@ -82,7 +82,8 @@ describe("Scan Results", () => {
   });
 
   // PRD R5, X10
-  it("after the run: labels the approval, unlocks downloads, and adds up the reasons", () => {
+  it("after the run: labels the approval, unlocks downloads, and adds up the reasons", async () => {
+    const user = userEvent.setup();
     const r = results({
       totals: counts(3, 2, 1), by_type: [{ entity: "EMAIL", ...counts(2, 2) }, { entity: "PHONE", ...counts(1, 0, 1) }],
       not_redacted_reasons: [{ reason: "kept_by_reviewer", count: 1 }],
@@ -99,11 +100,40 @@ describe("Scan Results", () => {
     expect(screen.getByRole("link", { name: /Download Redacted Files/ }).getAttribute("href"))
       .toBe("/api/v1/upload-scans/s1/redactions/archive");
     expect(screen.getByRole("link", { name: "Download redacted a.txt" })).toBeTruthy();
-    expect(screen.getAllByText("Kept by reviewer").length).toBeGreaterThan(0);
+    // web W12: the log and the reasons are tabs of their own, their counts in their names
+    await user.click(screen.getByRole("tab", { name: "What Was Redacted (2)" }));
     const log = screen.getByRole("heading", { name: "What Was Redacted" }).closest("section")!;
     expect(within(log).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
       "a.txtEmail address2Redacted · Label", "b.txtPhone number1Not redacted: Kept by reviewer"]);
+    await user.click(screen.getByRole("tab", { name: "Not Redacted (1)" }));
+    expect(screen.getAllByText("Kept by reviewer").length).toBeGreaterThan(0);
     expect(screen.getByText("1 = 1 occurrences not redacted.")).toBeTruthy();
+  });
+
+  // web W12 (PRD R2, R4, R10): unique values beside occurrences, % masked, each file's type, the
+  // tab in the address, and partial counts labelled.
+  it("gives unique values, the share masked, file types and a partial label", async () => {
+    const user = userEvent.setup();
+    const r = results({
+      totals: { ...counts(5, 4, 0, 1), unique: counts(2, 2, 0, 1) },
+      by_type: [{ entity: "EMAIL", ...counts(4, 4), unique: counts(1, 1) }, { entity: "PHONE", ...counts(1, 0, 0, 1), unique: counts(1, 0, 0, 1) }],
+      partial: { reason: "stopped", files_not_scanned: 3 } });
+    r.files = r.files.map((f) => ({ ...f, extension: ".pdf" }));
+    show(r);
+    expect(screen.getByText("Partial results")).toBeTruthy();
+    expect(screen.getByText(/stopped before 3 files were scanned/)).toBeTruthy();
+    expect(screen.getByText(/2 detected · 2 redacted · 0 not redacted · 1 awaiting/)).toBeTruthy();
+    expect(screen.getByText("80% of occurrences")).toBeTruthy();
+    const types = screen.getByRole("table", { name: "By Data Type" });
+    const email = within(types).getAllByRole("row")[1];
+    expect(email.textContent).toContain("1 unique");
+    expect(email.textContent).toContain("100%");
+    const files = screen.getByRole("table", { name: "By File" });
+    expect(within(files).getAllByRole("columnheader").map((h) => h.textContent)).toContain("Type");
+    expect(within(files).getAllByRole("row")[1].textContent).toContain("PDF");
+    expect(screen.getByRole("tab", { name: "Summary" }).getAttribute("aria-selected")).toBe("true");
+    await user.click(screen.getByRole("tab", { name: "Not Redacted" }));
+    expect(screen.queryByRole("table", { name: "By File" })).toBeNull();
   });
 
   it("shows the run's progress and blocks deletion while redacting", () => {

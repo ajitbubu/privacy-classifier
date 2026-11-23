@@ -31,8 +31,10 @@ def test_before_approval_everything_awaits(env):  # noqa: F811
     store, storage = env
     scan_id = scanned(store, storage, [PHONE_AND_EMAIL, b"nothing here\n"])
     summary = summarize(store, scan_id)
-    assert summary["totals"] == {"detected": 2, "redacted": 0, "not_redacted": 0, "awaiting": 2}
+    assert summary["totals"] == {"detected": 2, "redacted": 0, "not_redacted": 0, "awaiting": 2,
+                                 "unique": {"detected": 2, "redacted": 0, "not_redacted": 0, "awaiting": 2}}
     assert summary["run"] is None
+    assert summary["partial"] is None  # web W12 (PRD R10): a completed scan's counts are whole
     assert summary["coverage"] == {"scanned": 2, "partial": 0, "not_scanned": 0, "failed": 0}
     assert [f["outcome"] for f in summary["files"]] == ["awaiting", "awaiting"]
     assert summary["redaction_log"] == []  # nothing is decided yet
@@ -49,7 +51,8 @@ def test_after_the_run_outcomes_and_reasons_add_up(env):  # noqa: F811
     svc.run_once()
 
     summary = summarize(store, scan_id)
-    assert summary["totals"] == {"detected": 3, "redacted": 2, "not_redacted": 1, "awaiting": 0}
+    assert {k: v for k, v in summary["totals"].items() if k != "unique"} == {
+        "detected": 3, "redacted": 2, "not_redacted": 1, "awaiting": 0}
     assert summary["not_redacted_reasons"] == [{"reason": "kept_by_reviewer", "count": 1}]
     assert {t["entity"]: t["redacted"] for t in summary["by_type"]} == {"EMAIL": 2, "PHONE": 0}
     assert all(balanced(c) for c in [summary["totals"], *summary["by_type"], *summary["files"]])
@@ -122,3 +125,30 @@ def test_counts_come_from_the_database_not_every_finding(env, monkeypatch):  # n
     monkeypatch.setattr(store, "resolve_decisions", loads_every_finding)
     assert "items" not in store.current_run(scan_id)  # no per-finding rows either
     assert summarize(store, scan_id) == expected
+
+
+# web W12 (PRD R2): the same value in two files is two occurrences and one unique value;
+# each file and type says the same; the file's type is given (PRD R4).
+def test_every_count_is_also_given_in_unique_values(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [EMAIL_TEXT, EMAIL_TEXT + EMAIL_TEXT, PHONE_AND_EMAIL])
+    summary = summarize(store, scan_id)
+    emails = next(t for t in summary["by_type"] if t["entity"] == "EMAIL")
+    assert emails["detected"] == 4 and emails["unique"]["detected"] == 1  # alex.morgan, everywhere
+    assert summary["totals"]["detected"] == 5
+    assert summary["totals"]["unique"]["detected"] == summary["totals"]["unique"]["awaiting"] == 2
+    assert [f["unique"]["detected"] for f in summary["files"]] == [1, 1, 2]
+    assert [f["extension"] for f in summary["files"]] == [".txt", ".txt", ".txt"]
+
+
+# web W12 (PRD R10): counts of a stopped scan that left files unscanned are partial.
+def test_a_stopped_scans_counts_are_partial(env):  # noqa: F811
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT])
+    with store.engine.begin() as conn:
+        from pii_app.store import store as store_mod
+        conn.execute(store_mod.scans.update().where(store_mod.scans.c.id == scan_id)
+                     .values(state="stopped"))
+        conn.execute(store_mod.scan_files.update().where(store_mod.scan_files.c.scan_id == scan_id)
+                     .values(stage="not_scanned"))
+    assert summarize(store, scan_id)["partial"] == {"reason": "stopped", "files_not_scanned": 2}

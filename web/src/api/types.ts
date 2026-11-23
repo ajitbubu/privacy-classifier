@@ -147,14 +147,19 @@ export interface Redactions {
            downloadable: boolean }[];
 }
 
-export interface Counts { detected: number; redacted: number; not_redacted: number; awaiting: number }
+export interface OutcomeCounts { detected: number; redacted: number; not_redacted: number; awaiting: number }
+/** web W12 (PRD R2): occurrences, and the same counts in unique values (missing in counts saved
+ *  before W12). A value whose occurrences ended differently counts once in each outcome. */
+export interface Counts extends OutcomeCounts { unique?: OutcomeCounts }
 export interface Results {
   totals: Counts;
   by_type: (Counts & { entity: string })[];
   files: (Counts & { file_id: string; name: string; coverage: Coverage | null;
                      coverage_reasons: CoverageReason[]; error_code: string | null;
                      outcome: "awaiting" | "queued" | "running" | "verified" | "not_redacted" | "failed";
-                     outcome_reason: string | null; downloadable: boolean })[];
+                     outcome_reason: string | null; downloadable: boolean; extension?: string })[];
+  /** web W12 (PRD R10): the counts cover part of the scan (missing: whole, or saved before W12). */
+  partial?: { reason: "running" | "paused" | "stopped"; files_not_scanned: number } | null;
   coverage: Record<Coverage, number>;
   not_redacted_reasons: { reason: string; count: number }[];
   /** "What Was Redacted". Missing in counts saved before this was added. */

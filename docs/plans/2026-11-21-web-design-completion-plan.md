@@ -171,8 +171,12 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7)
 - [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
   2-second refresh, owner rule (K18). (V5, V6, P7, S8)
-- [ ] **W12** Results: tabs, unique values next to occurrences, "% masked", partial label, file type
-  column. (R2, R4, R10)
+- [x] **W12** Results: tabs, unique values next to occurrences, "% masked", partial label, file type
+  column. (R2, R4, R10) Built 2026-11-23: tabs Summary, What Was Redacted and Not Redacted (the tab
+  is ?tab= in the address, for W13's links); unique values from store.outcome_values (distinct
+  keyed digests) beside every count; % masked (redacted of detected occurrences) for the totals,
+  each type and each file; each file's type; a Partial results banner with its reason. PRD R2,
+  R4, R10 Built.
 - [ ] **W13** Redacted Log tab: one row per value (type, masked output, shape, file and location,
   style, time, approver), filters, CSV export, any count opens the log filtered; reviewer+ and
   audited. (R5, R9, X10)

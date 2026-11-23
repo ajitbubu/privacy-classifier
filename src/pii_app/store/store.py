@@ -3105,6 +3105,24 @@ class Store:
                           approval_items.c.decision, approval_items.c.style,
                           for_review)).all()]
 
+    def outcome_values(self, scan_id: str, approval_id: str | None) -> list[tuple[Any, ...]]:
+        """web W12 (PRD R2): the distinct values behind outcome_counts, each known only by
+        its keyed digest: (scan_file_id, entity, key_id, value_digest, decision, for_review),
+        once per value, file and decision. Never a value."""
+        for_review = sa.case((approval_items.c.provenance == NEEDS_REVIEW, 1), else_=0)
+        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
+            approval_items.c.approval_id == approval_id)
+        with self._read() as conn:
+            return [tuple(r) for r in conn.execute(
+                sa.select(occurrences.c.scan_file_id, occurrences.c.entity, findings.c.key_id,
+                          findings.c.value_digest, approval_items.c.decision, for_review)
+                .distinct()
+                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                .join(findings, findings.c.id == occurrences.c.finding_id)
+                .outerjoin(approval_items, item)
+                .where(scan_files.c.scan_id == scan_id)
+                .where(occurrences.c.run_id == scan_files.c.run_id)).all()]
+
     def latest_redaction(self, scan_id: str) -> dict[str, Any] | None:
         """The scan's latest completed run, its approval, and per-file results
         (ui eng D26: downloads come from this run only)."""

@@ -10,19 +10,23 @@
  *    stay after deletion;
  *  - the redaction run's progress, then "From approval at <time> by <person>".
  * Values never appear here, masked or not.
+ *
+ * web W12 (PRD R2, R4, R10): tabs (Summary, What Was Redacted, Not Redacted; the tab is in the
+ * address so a count can link to it); every count also in unique values; "% masked" for the
+ * totals, each type and each file; each file's type; partial counts labelled.
  */
 import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Catalog, Counts, Results, Scan } from "../api/types";
+import type { Catalog, Counts, OutcomeCounts, Results, Scan } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { reasonCopy } from "../copy/reasons";
-import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDate, formatDateTime, formatDuration } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT } from "../setup";
@@ -65,6 +69,24 @@ function share(part: number, whole: number): string {
   return whole ? `${(part / whole) * 100}%` : "0%";
 }
 
+/** web W12: the share of what was detected that is now masked, in whole percent. */
+export function masked(counts: Counts): string {
+  return counts.detected ? `${Math.floor((counts.redacted / counts.detected) * 100)}%` : "—";
+}
+
+/** web W12 (PRD R2): "N unique" when known (counts saved before W12 have none). */
+function uniqueOf(counts: Counts, key: keyof Counts = "detected"): string | null {
+  const value = counts.unique?.[key as keyof NonNullable<Counts["unique"]>];
+  return value === undefined ? null : `${value} unique`;
+}
+
+const TABS = [
+  { id: "summary", label: "Summary" },
+  { id: "redacted", label: "What Was Redacted" },
+  { id: "not-redacted", label: "Not Redacted" },
+] as const;
+type Tab = (typeof TABS)[number]["id"];
+
 function OutcomeBar({ counts, label }: { counts: Counts; label: string }) {
   const { detected, redacted, not_redacted, awaiting } = counts;
   return (
@@ -100,6 +122,15 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const categoryOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity)?.category ?? "pi";
   const scannedCount = coverage.scanned + coverage.partial;
   const log = results.redaction_log ?? [];
+  // web W12: the tab is in the address (?tab=), so a count elsewhere can open it
+  const [params, setParams] = useSearchParams();
+  const tab: Tab = (TABS.find((t) => t.id === params.get("tab"))?.id ?? "summary");
+  const choose = (id: Tab) => setParams((now) => {
+    const next = new URLSearchParams(now);
+    if (id === "summary") next.delete("tab"); else next.set("tab", id);
+    return next;
+  }, { replace: true });
+  const partial = results.partial;
 
   async function remove() {
     setConfirmDelete(false);
@@ -125,7 +156,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
 
   const categories = catalog ? catalog.categories.map((c) => {
     const rows = results.by_type.filter((t) => categoryOf(t.entity) === c.id);
-    const sum = (k: keyof Counts) => rows.reduce((n, r) => n + r[k], 0);
+    const sum = (k: keyof OutcomeCounts) => rows.reduce((n, r) => n + r[k], 0);
     return { id: c.id, name: c.name, short: CATEGORY_SHORT[c.id] ?? c.name, types: rows.length,
              counts: { detected: sum("detected"), redacted: sum("redacted"),
                        not_redacted: sum("not_redacted"), awaiting: sum("awaiting") } };
@@ -203,6 +234,19 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
         </p>
       )}
 
+      {partial && (
+        <div className="banner banner-warn" role="status">
+          <Info aria-hidden="true" />
+          <span style={{ flex: 1 }}><strong>Partial results</strong>
+            <span style={{ display: "block" }}>
+              {partial.reason === "stopped"
+                ? `The scan was stopped before ${partial.files_not_scanned} ${partial.files_not_scanned === 1 ? "file was" : "files were"} scanned. These counts cover the files it read.`
+                : partial.reason === "paused"
+                  ? "The scan is paused. These counts cover the files read so far."
+                  : "The scan is still running. These counts grow as files are read."}</span></span>
+        </div>
+      )}
+
       <section aria-label="Scan summary" className="card section-pad">
         <dl className="summary">
           <div><dt>Duration</dt><dd>{scan.started_ms && scan.finished_ms
@@ -227,6 +271,17 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
         </ul>
       </section>
 
+      <TabsList variant="line" aria-label="Results">
+        {TABS.map((t) => (
+          <TabsTrigger key={t.id} id={`tab-${t.id}`} aria-controls={`panel-${t.id}`} active={tab === t.id}
+                       onSelect={() => choose(t.id)}>
+            {t.label}{t.id === "redacted" && totals.redacted > 0 ? ` (${totals.redacted})` : ""}
+            {t.id === "not-redacted" && totals.not_redacted > 0 ? ` (${totals.not_redacted})` : ""}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+
+      {tab === "summary" && <div role="tabpanel" id="panel-summary" aria-labelledby="tab-summary" className="tab-panel">
       {totals.detected === 0 ? (
         <section aria-labelledby="zero-title" className="card section-pad zero">
           <Info aria-hidden="true" className="zero-icon" />
@@ -257,6 +312,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
             <OutcomeBar counts={totals} label="All findings" />
             <p style={{ margin: 0 }}><strong>{totals.detected} detected</strong> = {totals.redacted} redacted +{" "}
               {totals.not_redacted} not redacted + {totals.awaiting} awaiting review.</p>
+            {/* web W12 (PRD R2): every place a value appears, and each value once */}
+            <dl className="unique-line">
+              {totals.unique && <div><dt>Unique values</dt><dd className="num">{totals.unique.detected} detected · {totals.unique.redacted} redacted
+                · {totals.unique.not_redacted} not redacted · {totals.unique.awaiting} awaiting</dd></div>}
+              <div><dt>Masked</dt><dd className="num">{masked(totals)} of occurrences</dd></div>
+            </dl>
             <Legend />
           </section>
 
@@ -287,7 +348,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               <TableHeader><TableRow>
                 <TableHead style={{ paddingLeft: 20 }}>Data Type</TableHead><TableHead>Category</TableHead>
                 <TableHead style={{ textAlign: "right" }}>Detected</TableHead><TableHead style={{ textAlign: "right" }}>Redacted</TableHead>
-                <TableHead>Detected vs Redacted</TableHead><TableHead style={{ textAlign: "right" }}>Not Redacted</TableHead>
+                <TableHead>Detected vs Redacted</TableHead><TableHead style={{ textAlign: "right" }}>Masked</TableHead>
+                <TableHead style={{ textAlign: "right" }}>Not Redacted</TableHead>
                 <TableHead style={{ textAlign: "right", paddingRight: 20 }}>Awaiting Review</TableHead>
               </TableRow></TableHeader>
               <TableBody>
@@ -296,9 +358,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                     <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{typeName(t.entity)}</TableCell>
                     <TableCell><span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
                       <span className={`sw sw-${categoryOf(t.entity)}`} aria-hidden="true" />{CATEGORY_SHORT[categoryOf(t.entity)]}</span></TableCell>
-                    <TableCell className="num" style={{ textAlign: "right" }}>{t.detected}</TableCell>
-                    <TableCell className="num" style={{ textAlign: "right" }}>{t.redacted}</TableCell>
+                    <TableCell className="num" style={{ textAlign: "right" }}>{t.detected}
+                      {uniqueOf(t) && <span className="muted cell-sub">{uniqueOf(t)}</span>}</TableCell>
+                    <TableCell className="num" style={{ textAlign: "right" }}>{t.redacted}
+                      {uniqueOf(t, "redacted") && <span className="muted cell-sub">{uniqueOf(t, "redacted")}</span>}</TableCell>
                     <TableCell style={{ minWidth: 140 }}><OutcomeBar counts={t} label={typeName(t.entity)} /></TableCell>
+                    <TableCell className="num" style={{ textAlign: "right" }}>{masked(t)}</TableCell>
                     <TableCell className="num" style={{ textAlign: "right" }}>{t.not_redacted}</TableCell>
                     <TableCell className="num" style={{ textAlign: "right", paddingRight: 20 }}>{t.awaiting}</TableCell>
                   </TableRow>
@@ -317,8 +382,9 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
         </div>
         <Table aria-labelledby="file-title">
           <TableHeader><TableRow>
-            <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Coverage</TableHead>
+            <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Type</TableHead><TableHead>Coverage</TableHead>
             <TableHead style={{ textAlign: "right" }}>Detected</TableHead><TableHead style={{ textAlign: "right" }}>Redacted</TableHead>
+            <TableHead style={{ textAlign: "right" }}>Masked</TableHead>
             <TableHead style={{ textAlign: "right" }}>Not Redacted</TableHead><TableHead style={{ textAlign: "right" }}>Awaiting</TableHead>
             <TableHead>Redaction</TableHead><TableHead style={{ paddingRight: 20 }}><span className="sr-only">Download</span></TableHead>
           </TableRow></TableHeader>
@@ -331,6 +397,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                             aria-label={`Review detections in ${f.name}`}>{f.name}</Link>
                     : f.name}
                 </TableCell>
+                <TableCell className="muted">{f.extension ? f.extension.slice(1).toUpperCase() : "—"}</TableCell>
                 <TableCell style={{ whiteSpace: "normal", minWidth: 150 }}>
                   {f.coverage && <StatusBadge spec={COVERAGE[f.coverage]} />}
                   {f.coverage && f.coverage !== "scanned" && (f.coverage_reasons[0] || f.error_code) && (
@@ -338,8 +405,10 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                       {reasonCopy(f.coverage_reasons[0]?.code ?? f.error_code!).text}</span>
                   )}
                 </TableCell>
-                <TableCell className="num" style={{ textAlign: "right" }}>{f.detected}</TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>{f.detected}
+                  {uniqueOf(f) && <span className="muted cell-sub">{uniqueOf(f)}</span>}</TableCell>
                 <TableCell className="num" style={{ textAlign: "right" }}>{f.redacted}</TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>{masked(f)}</TableCell>
                 <TableCell className="num" style={{ textAlign: "right" }}>{f.not_redacted}</TableCell>
                 <TableCell className="num" style={{ textAlign: "right" }}>{f.awaiting}</TableCell>
                 <TableCell style={{ whiteSpace: "normal", minWidth: 170 }}>
@@ -360,7 +429,10 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           </TableBody>
         </Table>
       </section>
+      </div>}
 
+      {tab === "redacted" && <div role="tabpanel" id="panel-redacted" aria-labelledby="tab-redacted" className="tab-panel">
+      {log.length === 0 && <p className="card section-pad muted" style={{ margin: 0 }}>Nothing is redacted yet: a redaction job's results appear here once it finishes.</p>}
       {log.length > 0 && (
         <section aria-labelledby="log-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
           <div className="section-head" style={{ padding: "0 20px" }}>
@@ -390,7 +462,10 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           </Table>
         </section>
       )}
+      </div>}
 
+      {tab === "not-redacted" && <div role="tabpanel" id="panel-not-redacted" aria-labelledby="tab-not-redacted" className="tab-panel">
+      {results.not_redacted_reasons.length === 0 && <p className="card section-pad muted" style={{ margin: 0 }}>Nothing was left unredacted by a decision or a failure.</p>}
       {results.not_redacted_reasons.length > 0 && (
         <section aria-labelledby="not-title" className="card section-pad">
           <div className="section-head">
@@ -408,6 +483,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
             {totals.not_redacted} occurrences not redacted.</p>
         </section>
       )}
+      </div>}
 
       {canReview && totals.detected > 0 && (
         <div className="card footer-bar">
