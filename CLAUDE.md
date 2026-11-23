@@ -109,7 +109,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   one pydantic form per kind (/v1/source-forms), database URLs built on the server,
   credentials AES-GCM under PII_SOURCE_KEY_FILE (their own key) bound to the source's name
   and kind, write-only, decrypted only into memory (connectors/base.secrets_in_memory); a
-  change of where they go needs them again; PII_SOURCE_HOSTS limits hosts; Test Connection
+  change of where they go needs them again; PII_SOURCE_HOSTS limits hosts (IP ranges as CIDR,
+  name patterns for names only; settings.source_hosts, saved.host_allowed); Test Connection
   (jobs.probe_source, SFTP host keys confirmed, never trusted on first use); SavedScans runs
   them in the worker; store table folder_sources (migration 0023) and source_events
 - extract/isolation.py: child process with time/memory limits for untrusted parsing

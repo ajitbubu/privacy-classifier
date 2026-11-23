@@ -212,8 +212,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - Databases are entered as separate fields (host, port, database, user, password, TLS); the
     server builds the URL, so no URL option (`sslmode=disable`) or `sqlite:///` path can be
     slipped in.
-  - Any host the server can reach, admins only; PII_SOURCE_HOSTS (optional, comma-separated
-    host patterns) limits the hosts a form may name, as PII_SCAN_ROOTS limits folders.
+  - Any host the server can reach, admins only; PII_SOURCE_HOSTS (optional, comma-separated)
+    limits the hosts a form may name, as PII_SCAN_ROOTS limits folders. W24c (/cso of W24,
+    2026-11-22): its entries are IP ranges (CIDR or an address) or host name patterns. An
+    IP literal must be inside a range; a name must match a name pattern, or resolve only to
+    addresses inside the ranges; an IP-looking wildcard (10.0.4.*) is refused at start-up,
+    because as a name pattern it also matched names such as 10.0.4.x.attacker.example.
+    DNS rebinding between the check and the connector's own lookup is not covered.
   - Saved sources are run by the upload worker, uploads first, as folder sources are (T59).
   Rules:
   - Credentials are encrypted (AES-GCM) under their own key, PII_SOURCE_KEY_FILE (never the
