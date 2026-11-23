@@ -25,6 +25,29 @@ real org (that test is T58).
   4. Manage Consumer Details: the consumer key is the job's `client_id`; put the consumer
      secret in a file only the scanner's user can read, mounted as a secret.
 
+## Signing in as a person instead (web W43c)
+
+In the web UI, Sources, Salesforce, Set up offers a second way in: **OAuth 2.0 · sign in (web
+server flow)**. Scans then read as the person who signed in, with their access, instead of the
+Connected App's Run As user.
+
+- In the Connected App: OAuth settings on, the scopes `api` and `refresh_token`, "Require Proof
+  Key for Code Exchange (PKCE)" ticked, and the panel's **Registered callback URL** (this app's
+  address followed by `/oauth/callback`) added to its Callback URLs. Keep refresh tokens valid
+  until revoked, or scans stop when the token expires.
+- Give the login URL, consumer key and consumer secret (typed, or a secret on the server), then
+  **Sign In with Salesforce**: Salesforce's page opens in a window of its own. When it is done,
+  the panel shows who signed in; Test Connection, then Save.
+- The refresh token is exchanged and kept on the server, encrypted with the source's other
+  credentials (`PII_SOURCE_KEY_FILE`); it never reaches the browser.
+- If the user leaves, loses access or the token is revoked, scans fail with
+  `salesforce_auth_failed`: open the source and **Sign In to Salesforce Again**.
+- A sign-in waits ten minutes for Salesforce's answer and is usable for thirty after it, held
+  in the API process's memory: with more than one API process behind a load balancer, keep a
+  sign-in on one (sticky sessions), or sign in again.
+
+A job file cannot sign in: it uses the client credentials flow below.
+
 ## The job file
 
 ```yaml

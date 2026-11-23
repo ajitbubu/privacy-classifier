@@ -61,7 +61,7 @@ class Org:
         self.listed = [{"name": n, "queryable": True, "retrieveable": True} for n in self.objects]
         self.listed += [{"name": "Secret__c", "queryable": False, "retrieveable": True},
                         {"name": "Bad Name", "queryable": True, "retrieveable": True}]
-        self.soql, self.tokens_issued, self.cursors = [], 0, {}
+        self.soql, self.tokens_issued, self.cursors, self.grants = [], 0, {}, []
         self.throttle_once = self.reject_next_get = False
         self.bad_secret = self.foreign_instance = self.foreign_next = False
         self.status_for: dict[str, int] = {}  # path prefix -> forced status
@@ -80,10 +80,13 @@ class Org:
 
             def do_POST(self):  # the token endpoint
                 body = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                grant = body.get("grant_type")
+                signed_in = grant == ["refresh_token"] and body.get("refresh_token") == ["rt-ok"]
                 if self.path != "/services/oauth2/token" or outer.bad_secret \
                         or body.get("client_secret") != ["s3cret"] \
-                        or body.get("grant_type") != ["client_credentials"]:
-                    return self._json(400, {"error": "invalid_client"})
+                        or not (grant == ["client_credentials"] or signed_in):
+                    return self._json(400, {"error": "invalid_grant"})
+                outer.grants.append(grant[0])
                 outer.tokens_issued += 1
                 instance = ("https://evil.example" if outer.foreign_instance  # https, so only
                             else f"http://127.0.0.1:{outer.port}")  # the host check refuses it
@@ -348,3 +351,16 @@ def test_a_salesforce_job_runs_like_a_sql_job(org, tmp_path):
         assert outcome.summary["schema_drift"]["tables_changed"] == 1
     finally:
         store.close()
+
+
+# web W43c: a source someone signed in to reads with their refresh token; a revoked one fails
+# with the auth code, never as zero findings.
+def test_a_signed_in_source_uses_its_refresh_token(org, tmp_path):
+    token = tmp_path / "refresh.token"
+    token.write_text("rt-ok\n")
+    signed_in = connector(org, refresh_token_secret=str(token))
+    assert [r.locator for r in signed_in.list_assets()]
+    assert org.grants == ["refresh_token"]
+    token.write_text("rt-revoked")
+    with pytest.raises(SourceError, match="salesforce_auth_failed"):
+        list(connector(org, refresh_token_secret=str(token)).list_assets())

@@ -105,6 +105,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   admin-only folder picker (GET /v1/folders: subfolder names and supported-file counts, no
   links, PII_SCAN_ROOTS narrows it) and folder sources (/v1/folder-sources, store table
   folder_sources) read in place by the worker with jobs.run_job, uploads first
+- jobs/oauth.py: signing in to a source in the browser (web W43c): authorization code with PKCE,
+  state single-use, one person's, ten minutes; the app's /oauth/callback page (not /api: the proxy
+  guard refuses cross-site) posts the code; the refresh token is swapped in on save ("grant:<state>"),
+  never sent to the browser; Salesforce first
 - jobs/saved.py: sources of every kind added in the web UI with their credentials (web W24):
   one pydantic form per kind (/v1/source-forms), database URLs built on the server,
   credentials AES-GCM under PII_SOURCE_KEY_FILE (their own key) bound to the source's name

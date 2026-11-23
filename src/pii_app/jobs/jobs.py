@@ -234,6 +234,7 @@ class SalesforceSource(_Strict):
     login_url: str  # the org's My Domain: https://example.my.salesforce.com
     client_id: str = Field(min_length=1, max_length=255)
     client_secret_secret: str
+    refresh_token_secret: str | None = None  # web W43c: a person signed in (web server flow)
     include: list[str] = Field(default_factory=_salesforce_default_include)  # object API names
     exclude: list[str] = Field(default_factory=list)
     mode: Literal["sampled", "full", "metadata_only"] = "sampled"
@@ -538,7 +539,8 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
         mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
         return SalesforceConnector(
             login_url=source.login_url, client_id=source.client_id,
-            client_secret_secret=source.client_secret_secret, include=source.include,
+            client_secret_secret=source.client_secret_secret,
+            refresh_token_secret=source.refresh_token_secret, include=source.include,
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
             api_version=source.api_version, mask=mask)
     if source.kind == "mongodb":  # gap T56

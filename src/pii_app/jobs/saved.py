@@ -91,11 +91,12 @@ def _https_url(value: str) -> str:
 
 
 def _meta(label: str, *, bound: bool = False, host: bool = False, hint: str = "",
-          multiline: bool = False, options: dict[str, str] | None = None) -> dict[str, Any]:
+          multiline: bool = False, options: dict[str, str] | None = None,
+          obtained: bool = False) -> dict[str, Any]:
     """A field's form metadata: its label and hint, whether it says where the credentials
     go (bound), names a host, or takes several lines; a choice's options in words (web W43a)."""
     return {"label": label, "hint": hint, "bound": bound, "host": host, "multiline": multiline,
-            "option_labels": options or {}}
+            "option_labels": options or {}, "obtained": obtained}
 
 
 TLS_WORDS = {"verify": "Encrypted, certificate checked",
@@ -247,8 +248,11 @@ class ClientSecret(_Form):
 
 
 class ConsumerSecret(_Form):
-    """web W43a: Salesforce calls it the consumer secret, beside the consumer key."""
+    """web W43a: Salesforce calls it the consumer secret, beside the consumer key. web W43c:
+    with Sign In, the refresh token the sign-in gave (obtained, never typed in the panel)."""
     client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Consumer secret"))
+    refresh_token: str | None = Field(None, min_length=1, max_length=4096, json_schema_extra=_meta(
+        "Signed-in session", obtained=True))
 
 
 class SalesforceForm(_Rows):
@@ -324,6 +328,9 @@ class AuthMethod:
     fields: tuple[str, ...]
     secrets: tuple[str, ...]
     setup: tuple[str, ...]
+    # web W43c: a person signs in (OAuth authorization code): the provider and the scopes asked
+    sign_in: str | None = None
+    scopes: tuple[str, ...] = ()
 
 
 _ENTRA = ("Register an app in Microsoft Entra ID.",)
@@ -375,7 +382,18 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             "A Connected App with OAuth settings on and \u201cEnable Client Credentials Flow\u201d "
             "ticked; its callback URL is not used.",
             "In the app's policies, set Run As to the integration user. Then copy its consumer "
-            "key and secret.")),),
+            "key and secret.")),
+        AuthMethod(
+            "web_server", "OAuth 2.0 · sign in (web server flow)",
+            ("login_url", "client_id"), ("client_secret", "refresh_token"), (
+                "A Connected App with OAuth settings on, the scopes below, and \u201cRequire Proof "
+                "Key for Code Exchange (PKCE)\u201d ticked.",
+                "Add the callback URL below to the app's Callback URLs.",
+                "Copy its consumer key and secret, then sign in as a user with Read on the "
+                "objects to scan: scans run as that user.",
+                "In the app's policies, keep refresh tokens valid until revoked, or scans stop "
+                "when the token expires."),
+            sign_in="salesforce", scopes=("api", "refresh_token"))),
     "gdrive": (
         AuthMethod("service_account", "Service account · folders shared with it", (),
                    ("service_account_json",), (
@@ -506,13 +524,17 @@ def form_schema() -> dict[str, Any]:
             view["section"] = ("auth" if name in signing_in else
                                "scan" if name in SCAN_FIELDS else "connection")
             fields.append(view)
+        credentials = []
+        for name, info in (secrets.model_fields.items() if secrets else []):
+            view = _field_view(name, info, True)
+            view["obtained"] = bool(_extra(info).get("obtained"))  # web W43c: from signing in
+            credentials.append(view)
         kinds.append({
-            "kind": kind, "label": label, "fields": fields,
-            "credentials": [_field_view(n, i, True)
-                            for n, i in (secrets.model_fields.items() if secrets else [])],
+            "kind": kind, "label": label, "fields": fields, "credentials": credentials,
             "credentials_optional": kind in OPTIONAL_CREDENTIALS,
             "methods": [{"id": m.id, "label": m.label, "fields": list(m.fields),
-                         "credentials": list(m.secrets), "setup": list(m.setup)}
+                         "credentials": list(m.secrets), "setup": list(m.setup),
+                         "sign_in": m.sign_in, "scopes": list(m.scopes)}
                         for m in METHODS[kind]],
         })
     return {"kinds": kinds}
@@ -529,8 +551,10 @@ def parse(kind: str, settings: dict[str, Any],
     settings = dict(settings)
     chosen = settings.pop("auth_method", None)  # web W43a: kept with the settings
     refs = settings.pop("secret_refs", None) or {}  # web W43b: names, never values
+    settings.pop("signed_in_as", None)  # web W43c: set by the server from a sign-in only
     method = method_of(kind, {"auth_method": chosen})
-    secret_names = set(secrets.model_fields) if secrets else set()
+    secret_names = {n for n, i in (secrets.model_fields.items() if secrets else [])
+                    if not _extra(i).get("obtained")}  # a sign-in's token is never named
     if (not isinstance(refs, dict) or not set(refs) <= secret_names
             or not all(isinstance(r, str) and SECRET_REF.match(r) for r in refs.values())
             or (chosen is not None and not set(refs) <= set(method.secrets))):
@@ -777,7 +801,10 @@ def _source(kind: str, form: dict[str, Any],
                   "client_id": form["client_id"], **common}
         if form["include"] is None:
             source.pop("include")
-        return source, {"client_secret_secret": credentials["client_secret"]}
+        secret_fields = {"client_secret_secret": credentials["client_secret"]}
+        if "refresh_token" in credentials:  # web W43c: signed in
+            secret_fields["refresh_token_secret"] = credentials["refresh_token"]
+        return source, secret_fields
     if kind == "gdrive":
         return ({"kind": "gdrive", "folder_id": form["folder_id"], "drive_id": form["drive_id"],
                  "subject": form["subject"], **common},

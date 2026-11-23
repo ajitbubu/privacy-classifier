@@ -520,7 +520,9 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     runs the source, never stored or shown. Off unless the server names what may be referenced
     (a variable prefix, a folder), because the value goes to the host the admin names: without the
     limit an admin could send the server's own keys there. A reference outside it is refused.
-  - **W43c, interactive sign-in** (authorization code with PKCE, confidential client): for
+  - **W43c, interactive sign-in** (Salesforce built 2026-11-23: jobs/oauth.py, the /oauth/callback
+    page, routes /v1/oauth/sign-ins; the provider returns to the app's page, not /api, because the
+    proxy guard refuses cross-site requests; Microsoft and Google to follow) (authorization code with PKCE, confidential client): for
     Salesforce, SharePoint Online and OneDrive (Microsoft) and Google Drive, the method "Sign in
     with ...": the admin gives the app's client ID and secret (pasted or referenced), sees the
     callback URL to register and the scopes asked for (least: Salesforce `api refresh_token`,

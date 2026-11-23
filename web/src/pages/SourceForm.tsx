@@ -22,8 +22,13 @@
  * web W43b: when the server allows it, each secret is typed or named: an environment variable
  * (with the server's prefix) or a file in its secrets folder. A name is kept with the source and
  * read on the server when the source is tested or run; it needs no source key.
+ *
+ * web W43c: a method a person signs in with (Salesforce's web server flow) shows the callback
+ * URL to register and the scopes asked for, and Sign In opens the provider's page in a window
+ * of its own; the panel asks the server how it ended. Test and Save then send "grant:<state>",
+ * which the server swaps for the refresh token: the token never reaches the browser.
  */
-import { CheckCircle2, KeyRound, Lock, ShieldAlert } from "lucide-react";
+import { CheckCircle2, Copy, KeyRound, LogIn, Lock, ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
@@ -171,7 +176,16 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
   }, [result, error]);
 
   const [method, setMethod] = useState<SourceAuthMethod>(() => initialMethod(form, existing));
-  const methodSecrets = form.credentials.filter((f) => method.credentials.includes(f.name));
+  // web W43c: a sign-in's token is obtained, never typed
+  const methodSecrets = form.credentials.filter((f) => method.credentials.includes(f.name) && !f.obtained);
+  const obtained = form.credentials.filter((f) => method.credentials.includes(f.name) && f.obtained);
+  const [grant, setGrant] = useState<{ state: string; username: string | null } | null>(null);
+  const [signing, setSigning] = useState<"waiting" | null>(null);
+  const signedInBefore = existing && existing.settings.auth_method === method.id
+    ? (existing.settings.signed_in_as as string | undefined) ?? (existing.credentials.set ? "" : undefined) : undefined;
+  const callbackUrl = `${window.location.origin}/oauth/callback`;
+  const polling = useRef<number | null>(null);
+  useEffect(() => () => { if (polling.current !== null) window.clearInterval(polling.current); }, []);
   const needsCredentials = methodSecrets.length > 0;
   // web W43b: secrets named on the server, by field
   const canName = Boolean(refLimits?.env_prefix || refLimits?.dir);
@@ -204,10 +218,46 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
     });
   };
   const settings = () => toSettings(form, values, method.id, refsSent());
-  const credentials = () => toCredentials(form, values, method, named);
+  const credentials = () => {
+    const typed = toCredentials(form, values, method, named);
+    if (!grant || obtained.length === 0) return typed;
+    return { ...(typed ?? {}), [obtained[0].name]: `grant:${grant.state}` };
+  };
+  const needsSignIn = obtained.length > 0 && !grant && signedInBefore === undefined;
+  async function signIn() {
+    setError(null); setResult(null); setGrant(null);
+    // opened now, while the click counts, so a popup blocker lets it through
+    const win = window.open("about:blank", "pii-sign-in", "popup,width=520,height=720");
+    try {
+      const started = await api.startSignIn({ kind: form.kind, settings: settings(),
+        credentials: toCredentials(form, values, method, named), redirect_uri: callbackUrl,
+        ...(existing ? { name: existing.name } : {}) });
+      if (win) win.location.href = started.authorize_url;
+      else window.open(started.authorize_url, "pii-sign-in");
+      setSigning("waiting");
+      const until = Date.now() + 10 * 60_000;
+      if (polling.current !== null) window.clearInterval(polling.current);
+      polling.current = window.setInterval(() => {
+        if (Date.now() > until) { window.clearInterval(polling.current!); setSigning(null); setError("oauth_state_unknown"); return; }
+        void api.signInStatus(started.state).then((now) => {
+          if (!now.done) return;
+          window.clearInterval(polling.current!); polling.current = null; setSigning(null);
+          if (now.ok) {
+            setGrant({ state: started.state, username: now.username ?? null });
+            announce(`Signed in${now.username ? ` as ${now.username}` : ""}.`);
+          } else setError(now.code ?? "oauth_exchange_failed");
+        }).catch((caught) => {
+          window.clearInterval(polling.current!); polling.current = null; setSigning(null); setError(codeOf(caught));
+        });
+      }, 1500);
+    } catch (caught) {
+      win?.close();
+      setError(codeOf(caught));
+    }
+  }
   function choose(id: string) {
     const next = form.methods.find((m) => m.id === id);
-    if (next && next.id !== method.id) { setMethod(next); setResult(null); }
+    if (next && next.id !== method.id) { setMethod(next); setResult(null); setGrant(null); }
   }
   const validName = existing !== undefined || SOURCE_NAME.test(name.trim());
 
@@ -290,9 +340,9 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
           {onJobFile ? <Button variant="ghost" onClick={onJobFile}>Use a Job File Instead</Button> : <span />}
           <span className="ad-foot-actions">
             <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button variant="outline" disabled={busy !== null || blocked} onClick={() => void test()}>
+            <Button variant="outline" disabled={busy !== null || blocked || needsSignIn} onClick={() => void test()}>
               {busy === "test" ? "Testing…" : "Test Connection"}</Button>
-            <Button variant="default" disabled={busy !== null || blocked || !validName} onClick={() => void save()}>
+            <Button variant="default" disabled={busy !== null || blocked || !validName || needsSignIn} onClick={() => void save()}>
               Save Configuration</Button>
           </span>
         </>
@@ -384,6 +434,35 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
               : "Nothing typed is kept: the server reads the named secrets when the source runs."}
           </p>
         </fieldset>
+      )}
+      {obtained.length > 0 && (
+        <div className="sf-signin">
+          <div className="field">
+            <label htmlFor="sf-callback" className="field-label">Registered callback URL</label>
+            <span className="sf-ref">
+              <Input id="sf-callback" className="mono" value={callbackUrl} readOnly />
+              <Button variant="outline" onClick={() => { void navigator.clipboard?.writeText(callbackUrl); announce("Callback URL copied."); }}>
+                <Copy aria-hidden="true" />Copy</Button>
+            </span>
+            <span className="cell-sub">Add it to the app's callback URLs before you sign in.</span>
+          </div>
+          <div className="field">
+            <label htmlFor="sf-scopes" className="field-label">OAuth scopes</label>
+            <Input id="sf-scopes" className="mono" value={(method.scopes ?? []).join(" ")} readOnly />
+          </div>
+          <p className="cell-sub" aria-live="polite">
+            {grant ? <><CheckCircle2 aria-hidden="true" className="sf-icon" />Signed in{grant.username ? ` as ${grant.username}` : ""}. Test the connection, then save.</>
+              : signing ? "Waiting for you to sign in, in the window that opened…"
+              : signedInBefore !== undefined ? `Signed in${signedInBefore ? ` as ${signedInBefore}` : ""}. Scans read as that user.`
+              : "Sign in as the user scans should read as."}
+          </p>
+          <span>
+            <Button variant={grant ? "outline" : "default"} disabled={busy !== null || signing !== null || blocked}
+                    onClick={() => void signIn()}>
+              <LogIn aria-hidden="true" />{grant || signedInBefore !== undefined ? `Sign In to ${form.label} Again` : `Sign In with ${form.label}`}
+            </Button>
+          </span>
+        </div>
       )}
       {form.fields.some((f) => (f.section ?? "connection") === "connection" && !HIDDEN.has(f.name)) && (
         <>

@@ -1,0 +1,220 @@
+"""Signing in to a source in the browser (web W43c): OAuth 2.0 authorization code with PKCE,
+against a local fake of Salesforce's token and userinfo endpoints. Synthetic values only."""
+
+import base64
+import hashlib
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+import pytest
+from test_folder_sources import _client, as_  # noqa: F401
+from test_saved_sources import _fake, _source_client  # noqa: F401
+
+from pii_app.jobs import saved
+from pii_app.jobs.oauth import GRANT_SECONDS, PENDING_SECONDS, SignInError, SignIns, check_redirect
+
+CALLBACK = "http://127.0.0.1:5199/oauth/callback"
+SECRET = "s3cret-not-real"
+REFRESH = "rt-not-real"
+ACCESS = "at-not-real"
+
+
+class FakeSalesforce:
+    """The token endpoint (authorization_code, with PKCE) and userinfo, on 127.0.0.1."""
+
+    def __init__(self):
+        self.challenge = None  # read by the test from the authorize URL
+        self.no_refresh = False
+        self.posts = []
+        outer = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _json(self, code, body):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_POST(self):
+                body = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                outer.posts.append(body)
+                verifier = body.get("code_verifier", [""])[0]
+                made = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+                if (self.path != "/services/oauth2/token"
+                        or body.get("grant_type") != ["authorization_code"]
+                        or body.get("code") != ["good-code"]
+                        or body.get("client_secret") != [SECRET]
+                        or body.get("redirect_uri") != [CALLBACK]
+                        or made.decode().rstrip("=") != outer.challenge):
+                    return self._json(400, {"error": "invalid_grant"})
+                answer = {"access_token": ACCESS, "instance_url": f"http://127.0.0.1:{outer.port}"}
+                if not outer.no_refresh:
+                    answer["refresh_token"] = REFRESH
+                self._json(200, answer)
+
+            def do_GET(self):
+                if self.path == "/services/oauth2/userinfo" and \
+                        self.headers.get("Authorization") == f"Bearer {ACCESS}":
+                    return self._json(200, {"preferred_username": "integration@acme.example"})
+                self._json(401, {})
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.port = self.server.server_port
+        self.url = f"http://127.0.0.1:{self.port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def sf():
+    fake = FakeSalesforce()
+    yield fake
+    fake.server.shutdown()
+
+
+def _start(sign_ins, sf, actor="admin-person", **kw):
+    started = sign_ins.start(kind="salesforce", actor=actor, base_url=sf.url,
+                             client_id="3MVG-key", client_secret=SECRET,
+                             redirect_uri=CALLBACK, scopes=("api", "refresh_token"), **kw)
+    query = parse_qs(urlsplit(started["authorize_url"]).query)
+    sf.challenge = query["code_challenge"][0]
+    return started, query
+
+
+# web W43c: the provider's page asks for the method's scopes with a PKCE challenge and a random
+# state; the code is exchanged with the verifier and the secret, which never left the server.
+def test_a_sign_in_runs_start_to_finish(sf):
+    sign_ins = SignIns()
+    started, query = _start(sign_ins, sf)
+    assert started["authorize_url"].startswith(f"{sf.url}/services/oauth2/authorize?")
+    assert query["scope"] == ["api refresh_token"] and query["code_challenge_method"] == ["S256"]
+    assert query["redirect_uri"] == [CALLBACK] and query["state"] == [started["state"]]
+    assert SECRET not in started["authorize_url"]
+    assert sign_ins.status(started["state"], "admin-person") == {"done": False}
+    done = sign_ins.finish(state=started["state"], actor="admin-person", code="good-code")
+    assert done == {"done": True, "ok": True, "username": "integration@acme.example"}
+    assert REFRESH not in json.dumps(done)
+    token, user = sign_ins.take(started["state"], actor="admin-person", kind="salesforce",
+                                base_url=sf.url, client_id="3MVG-key", use_up=False)
+    assert (token, user) == (REFRESH, "integration@acme.example")
+    sign_ins.take(started["state"], actor="admin-person", kind="salesforce", base_url=sf.url,
+                  client_id="3MVG-key", use_up=True)
+    with pytest.raises(SignInError, match="oauth_state_unknown"):  # used up by the save
+        sign_ins.take(started["state"], actor="admin-person", kind="salesforce",
+                      base_url=sf.url, client_id="3MVG-key", use_up=True)
+
+
+# web W43c: a state is one person's, finished once, for one app and host, and expires.
+def test_a_sign_in_is_one_persons_once_and_briefly(sf):
+    now = [0.0]
+    sign_ins = SignIns(clock=lambda: now[0])
+    started, _ = _start(sign_ins, sf)
+    with pytest.raises(SignInError, match="oauth_state_unknown"):
+        sign_ins.finish(state=started["state"], actor="someone-else", code="good-code")
+    sign_ins.finish(state=started["state"], actor="admin-person", code="good-code")
+    with pytest.raises(SignInError, match="oauth_already_finished"):
+        sign_ins.finish(state=started["state"], actor="admin-person", code="good-code")
+    with pytest.raises(SignInError, match="oauth_grant_unusable"):  # another app
+        sign_ins.take(started["state"], actor="admin-person", kind="salesforce",
+                      base_url=sf.url, client_id="another-app", use_up=False)
+    now[0] += GRANT_SECONDS + 1
+    with pytest.raises(SignInError, match="oauth_state_unknown"):
+        sign_ins.status(started["state"], "admin-person")
+    late, _ = _start(sign_ins, sf)
+    now[0] += PENDING_SECONDS + 1
+    with pytest.raises(SignInError, match="oauth_state_unknown"):
+        sign_ins.finish(state=late["state"], actor="admin-person", code="good-code")
+
+
+@pytest.mark.parametrize("code, error, no_refresh, expect", [
+    (None, "access_denied", False, "oauth_denied"),
+    ("bad-code", None, False, "oauth_exchange_failed"),
+    ("good-code", None, True, "oauth_no_refresh_token"),
+])
+def test_a_failed_sign_in_says_why_with_a_code(sf, code, error, no_refresh, expect):
+    sf.no_refresh = no_refresh
+    sign_ins = SignIns()
+    started, _ = _start(sign_ins, sf)
+    done = sign_ins.finish(state=started["state"], actor="admin-person", code=code, error=error)
+    assert done == {"done": True, "ok": False, "code": expect}
+    with pytest.raises(SignInError, match="oauth_grant_unusable"):
+        sign_ins.take(started["state"], actor="admin-person", kind="salesforce",
+                      base_url=sf.url, client_id="3MVG-key", use_up=True)
+
+
+@pytest.mark.parametrize("uri", [
+    "http://app.example/oauth/callback",          # plain http off this machine
+    "https://app.example/oauth/other",
+    "https://app.example/oauth/callback?x=1",
+    "https://user@app.example/oauth/callback",
+    "javascript:alert(1)",
+])
+def test_the_callback_must_be_this_apps_page(uri):
+    with pytest.raises(SignInError, match="oauth_redirect_invalid"):
+        check_redirect(uri)
+    assert check_redirect("https://scanner.corp.example/oauth/callback")
+
+
+# web W43c: through the API: an admin starts, the callback page finishes, the panel saves with
+# the grant; the token is sealed with the source, never returned, and the grant is used up.
+def test_the_api_saves_a_signed_in_source(monkeypatch, tmp_path):
+    from pii_app.jobs import oauth
+
+    org = "https://acme.my.salesforce.com"  # a saved source's login URL is https only
+    exchanged = []
+
+    def exchange(self, item, code):  # the exchange itself is tested above, against the fake
+        exchanged.append((item.base_url, item.client_secret, item.redirect_uri, code))
+        return REFRESH, "integration@acme.example"
+
+    monkeypatch.setattr(oauth.SignIns, "_exchange", exchange)
+    settings = {"login_url": org, "client_id": "3MVG-key", "auth_method": "web_server"}
+    with _source_client(monkeypatch, tmp_path) as client:
+        method = next(m for k in client.get("/v1/source-forms", headers=as_("admin")).json()["kinds"]
+                      if k["kind"] == "salesforce" for m in k["methods"] if m["id"] == "web_server")
+        assert method["sign_in"] == "salesforce" and method["scopes"] == ["api", "refresh_token"]
+        body = {"kind": "salesforce", "settings": settings, "credentials": {"client_secret": SECRET},
+                "redirect_uri": CALLBACK}
+        assert client.post("/v1/oauth/sign-ins", headers=as_("reviewer"), json=body).status_code == 403
+        started = client.post("/v1/oauth/sign-ins", headers=as_("admin"), json=body)
+        assert started.status_code == 200, started.text
+        state = started.json()["state"]
+        assert started.json()["authorize_url"].startswith(f"{org}/services/oauth2/authorize?")
+        no_csrf = {"X-API-Key": as_("admin")["X-API-Key"]}
+        assert client.post(f"/v1/oauth/sign-ins/{state}/finish", headers=no_csrf,
+                           json={"code": "good-code"}).status_code == 403
+        finished = client.post(f"/v1/oauth/sign-ins/{state}/finish", headers=as_("admin"),
+                               json={"code": "good-code"})
+        assert finished.json() == {"done": True, "ok": True, "username": "integration@acme.example"}
+        assert exchanged == [(org, SECRET, CALLBACK, "good-code")]
+        assert client.get(f"/v1/oauth/sign-ins/{state}", headers=as_("admin")).json()["ok"] is True
+        saved_body = {"name": "sf-org", "kind": "salesforce", "interval_minutes": 1440,
+                      "settings": {**settings, "signed_in_as": "forged@example.com"},
+                      "credentials": {"client_secret": SECRET, "refresh_token": f"grant:{state}"}}
+        created = client.post("/v1/saved-sources", headers=as_("admin"), json=saved_body)
+        assert created.status_code == 201, created.text
+        view = created.json()
+        assert view["settings"]["signed_in_as"] == "integration@acme.example"  # the server's
+        assert view["credentials"]["set"] is True and REFRESH not in created.text
+        again = client.post("/v1/saved-sources", headers=as_("admin"),
+                            json={**saved_body, "name": "sf-org-2"})
+        assert again.status_code == 422 and again.json()["detail"] == "oauth_state_unknown"
+        row = client.app.state.store.saved_source("sf-org")
+        stored = saved.unseal(client.app.state.source_key, "sf-org", "salesforce", row["credentials"])
+        assert stored == {"client_secret": SECRET, "refresh_token": REFRESH}
+        source, secrets = saved._source("salesforce", dict(row["settings"]), stored)
+        assert secrets == {"client_secret_secret": SECRET, "refresh_token_secret": REFRESH}
+
+
+# web W43c: the app-only method never sends a refresh token, even one stored earlier.
+def test_client_credentials_never_send_a_stored_refresh_token():
+    form = {"login_url": "https://acme.my.salesforce.com", "client_id": "k", "include": None,
+            "exclude": [], "mode": "sampled", "sample_rows": 10, "auth_method": "client_credentials"}
+    _, secrets = saved._source("salesforce", form, {"client_secret": SECRET, "refresh_token": REFRESH})
+    assert secrets == {"client_secret_secret": SECRET}

@@ -307,11 +307,18 @@ export interface SourceFormField {
   option_labels?: Record<string, string>;
   /** web W43a: shown under the sign-in method, with where to connect, or in What to Scan. */
   section?: "auth" | "connection" | "scan";
+  /** web W43c: a secret a sign-in gives (a refresh token), never typed. */
+  obtained?: boolean;
 }
 /** web W43a: one way a connector signs in: its fields and secrets, and what to set up first. */
 export interface SourceAuthMethod {
   id: string; label: string; fields: string[]; credentials: string[]; setup: string[];
+  /** web W43c: a person signs in with this provider, asking for these scopes. */
+  sign_in?: string | null; scopes?: string[];
 }
+/** web W43c: a sign-in begun in the panel, and how it ended. */
+export interface SignInStarted { state: string; authorize_url: string }
+export interface SignInStatus { done: boolean; ok?: boolean; username?: string | null; code?: string }
 export interface SourceForm {
   kind: string; label: string; fields: SourceFormField[]; credentials: SourceFormField[];
   credentials_optional: boolean; methods: SourceAuthMethod[];

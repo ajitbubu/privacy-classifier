@@ -3,6 +3,7 @@ import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AnnouncerProvider } from "./components/Announcer";
 import { Configure } from "./pages/Configure";
+import { OAuthCallback } from "./pages/OAuthCallback";
 import { DetectionReview } from "./pages/DetectionReview";
 import { Findings } from "./pages/Findings";
 import { Overview } from "./pages/Overview";
@@ -70,6 +71,7 @@ export function App() {
           <Route path={ROUTES.results} element={<ScanResults />} />
           <Route path={ROUTES.detections} element={<DetectionReview />} />
           <Route path={ROUTES.preview} element={<RedactionPreview />} />
+          <Route path="/oauth/callback" element={<OAuthCallback />} />  {/* web W43c */}
           {DevComponents && (
             <Route path="/dev/components"
                    element={<Suspense fallback={<p className="muted" aria-busy="true">Loading…</p>}><DevComponents /></Suspense>} />

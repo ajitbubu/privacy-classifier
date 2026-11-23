@@ -135,6 +135,9 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         ("PUT", "/v1/saved-sources/{name}"), ("POST", "/v1/saved-sources/{name}/test"),
         ("POST", "/v1/saved-sources/{name}/scan"), ("DELETE", "/v1/saved-sources/{name}"),
         ("GET", "/v1/saved-sources/{name}/events"),
+        # web W43c: signing in to a source in the browser
+        ("POST", "/v1/oauth/sign-ins"), ("POST", "/v1/oauth/sign-ins/{state}/finish"),
+        ("GET", "/v1/oauth/sign-ins/{state}"),
     }
 
 
@@ -142,7 +145,8 @@ def test_every_read_but_lookup_history_is_open_to_a_viewer():
     reads = {p for m, p in routes() if m == "GET"}
     assert {p for p in reads if api.required_role("GET", p) != "viewer"} == {
         "/v1/lookups", "/v1/folders", "/v1/folder-sources",  # gap T59: the machine's folders
-        "/v1/source-forms", "/v1/saved-sources", "/v1/saved-sources/{name}/events"}  # web W24
+        "/v1/source-forms", "/v1/saved-sources", "/v1/saved-sources/{name}/events",  # web W24
+        "/v1/oauth/sign-ins/{state}"}  # web W43c
 
 
 # --- what each role may do ----------------------------------------------------------

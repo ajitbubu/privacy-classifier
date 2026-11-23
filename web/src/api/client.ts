@@ -7,10 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing,
-  FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, SavedSource, SourceForms,
-  SourceTestResult, Overview, Policy, RedactionOverview, ReportMeta, SourceView, Preview, Redactions, Results, Scan,
-  ScanConfig, ScanFile, Session, SourceRun, Style, StyleOptions,
+  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, Overview, Policy, Preview, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -96,6 +93,14 @@ export const api = {
   changeSavedSource: (name: string, body: { settings: Record<string, unknown>;
                                             credentials: Record<string, string> | null; interval_minutes: number | null }) =>
     request<SavedSource>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}`, body),
+  // web W43c: signing in to a source in the browser
+  startSignIn: (body: { kind: string; settings: Record<string, unknown>; credentials: Record<string, string> | null;
+                        redirect_uri: string; name?: string }) =>
+    request<SignInStarted>("POST", "/v1/oauth/sign-ins", body),
+  finishSignIn: (state: string, body: { code: string | null; error: string | null }) =>
+    request<SignInStatus>("POST", `/v1/oauth/sign-ins/${encodeURIComponent(state)}/finish`, body),
+  signInStatus: (state: string) =>
+    request<SignInStatus>("GET", `/v1/oauth/sign-ins/${encodeURIComponent(state)}`),
   testSavedSource: (name: string, body: { settings: Record<string, unknown> | null; credentials: Record<string, string> | null }) =>
     request<SourceTestResult>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/test`, body),
   scanSavedSource: (name: string) =>
