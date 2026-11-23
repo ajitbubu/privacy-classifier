@@ -66,7 +66,9 @@ test("1b. name the upload and continue while a file uploads", async ({ page }) =
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
   await page.goto("/scans");
   await page.getByRole("tab", { name: /^Completed/ }).click();
-  await expect(page.getByText("W7 branch files")).toBeVisible();
+  await expect(page.getByRole("link", { name: "W7 branch files", exact: true })).toBeVisible();
+  // web W17 (PRD P10): the scan that finished meanwhile is a notice on every page
+  await expect(page.getByRole("region", { name: "Notices" })).toContainText("W7 branch files finished.");
 });
 
 async function startMany(page: Page, count: number) {

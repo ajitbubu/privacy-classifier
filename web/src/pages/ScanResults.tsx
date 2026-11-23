@@ -24,7 +24,7 @@
  */
 import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { RoleBanner, useCan } from "../session/SessionGate";
+import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -124,6 +124,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
 }) {
   const announce = useAnnounce();
   const can = useCan();
+  // web W17 (PRD S8; web K18): scanning again is the owner's or an admin's, as Pause and Stop are
+  const mine = useMayControl()(scan.created_by);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { totals, coverage, run } = results;
@@ -221,6 +223,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           {scan.state !== "draft" && (
             <Button variant="outline" size="xl" as="a" href={api.reportUrl(scan.id)} download>
               <Download aria-hidden="true" />Download Report
+            </Button>
+          )}
+          {/* web W17 (PRD R8): the same numbers as a PDF to read or print */}
+          {scan.state !== "draft" && (
+            <Button variant="outline" size="xl" as="a" href={api.reportPdfUrl(scan.id)} download>
+              <Download aria-hidden="true" />PDF Report
             </Button>
           )}
         </div>
@@ -327,7 +335,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           {scan.config.mode === "strict" && filesPresent && (
             <div>
               <RoleBanner need="reviewer" what="Scanning again" />
-              <Button variant="outline" size="xl" disabled={!can("reviewer")} onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button>
+              <Button variant="outline" size="xl" disabled={!can("reviewer") || !mine} onClick={() => void rescanBalanced()}>Scan Again with Strict Off</Button>
             </div>
           )}
         </section>

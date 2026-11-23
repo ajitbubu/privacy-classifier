@@ -184,7 +184,7 @@ export function ScanProgress() {
   const at = current ? steps.findIndex((s) => s.stage === current.stage) : -1;
   // web W11 (PRD S8; web K18): Pause, Resume and Stop are the owner's or an admin's
   const canControl = canRun && mayControl(scan.created_by);
-  const canRetry = canRun && scan.files_state === "present" && ["completed", "stopped", "failed"].includes(scan.state);
+  const canRetry = canControl && scan.files_state === "present" && ["completed", "stopped", "failed"].includes(scan.state);
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
   const now = Date.now();
@@ -240,7 +240,7 @@ export function ScanProgress() {
             </Button>
           )}
           {scan.state === "stopped" && notScanned > 0 && scan.files_state === "present" && (
-            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => void scanOthers()}>
+            <Button variant="outline" size="xl" disabled={!canControl} onClick={() => void scanOthers()}>
               <CirclePlay aria-hidden="true" />Scan the Other {notScanned} {notScanned === 1 ? "File" : "Files"}
             </Button>
           )}
@@ -494,6 +494,7 @@ const EVENT_LABELS: Record<ScanEvent["action"], string> = {
   file_retried: "A failed file scanned again",  // web W16 (PRD P9)
   redacted_log_viewed: "Redacted Log viewed",  // web W13: who and when
   redacted_log_exported: "Redacted Log downloaded",
+  auto_stopped: "Stopped: paused longer than the limit",  // web W17 (PRD S6)
 };
 
 /** The Activity list: created, then every recorded action with who and when. A scan from

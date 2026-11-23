@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, Overview, Policy, Preview, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, Overview, Policy, Notice, Preview, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -182,6 +182,9 @@ export const api = {
   fileDownloadUrl: (id: string, fileId: string) =>
     `${API_BASE}/v1/upload-scans/${id}/redactions/files/${fileId}`,
   reportUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/report`,
+  reportPdfUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/report.pdf`,  // web W17 (PRD R8)
+  // web W17 (PRD P10): scans that ended since a time
+  notices: (sinceMs: number) => request<{ notices: Notice[]; now_ms: number }>("GET", `/v1/notices?since_ms=${sinceMs}`),
   // web W13 (PRD R5): a reviewer's, recorded by the API; filters as on screen
   redactedLog: (id: string, query: RedactedLogQuery) =>
     request<RedactedLog>("GET", `/v1/upload-scans/${encodeURIComponent(id)}/redacted-log?${findingParams(query)}`),

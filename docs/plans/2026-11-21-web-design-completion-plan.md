@@ -216,8 +216,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - **Retry (P9):** a failed file of a finished scan has Retry. It scans that file again with the
     scan's settings, and the other files keep their results. A reviewer may retry; it is refused
     while a redaction is queued or running, and recorded on the timeline.
-- [ ] **W17** Auto-stop a scan paused 7 days, with a notice; in-app notice when a scan ends; PDF
-  summary report. (S6, P10, R8)
+- [x] **W17** Auto-stop a scan paused 7 days, with a notice; in-app notice when a scan ends; PDF
+  summary report. (S6, P10, R8) Built 2026-11-23: retention.stop_long_paused in the worker's sweep
+  (PII_PAUSE_LIMIT_DAYS, default 7; actor "pause limit" and an auto_stopped event); GET /v1/notices
+  (completed, failed, auto_stopped since a time) shown on every page, seen time kept in the browser;
+  GET /v1/upload-scans/{id}/report.pdf, written with the standard Helvetica fonts, no new dependency
+  (decided by the user 2026-11-23: non-WinAnsi characters print as "?"). Also decided 2026-11-23:
+  the owner rule (K18) covers Rescan, Retry and Scan the Other Files too. No migration.
 
 ### Phase 2 — ingestion
 
@@ -594,9 +599,9 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 
 | PRD | Status today | Task | | PRD | Status today | Task |
 |---|---|---|---|---|---|---|
-| U2 | Partial | W18 | | P10 | Not built | W17 |
+| U2 | Partial | W18 | | P10 | Built | W17 |
 | U3 | Partial | W18 | | S2 | Partial | W3 |
-| U4 | Partial | W7 | | S6 | Not built | W17 |
+| U4 | Partial | W7 | | S6 | Built | W17 |
 | U5 | Partial | W20 | | S7 | Not built | W4 |
 | U6 | Not built | W20 | | S8 | Built | W11 (K18) |
 | U7 | Not built | W19 | | V4 | Built | W26 |
@@ -608,7 +613,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | P1 | Built | W10 | | R5 | Built | W2, W13 |
 | P3 | Partial | W5 | | R6 | Built | W14 |
 | P4 | Not built | W5 | | R7 | Built | W14 |
-| P5 | Partial | W16 | | R8 | Partial | W17 |
+| P5 | Partial | W16 | | R8 | Built | W17 |
 | P6 | Partial | W16 | | R9 | Built | W13 |
 | P7 | Built | W11 | | R10 | Partial | W12 |
 | P8 | Partial | W5 | | X10 | Built | W13 |

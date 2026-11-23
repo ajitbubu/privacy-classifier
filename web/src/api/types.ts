@@ -77,7 +77,8 @@ export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
     | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
     | "redaction_style_set" | "files_deleted" | "file_retried"
-    | "redacted_log_viewed" | "redacted_log_exported";  // web W13
+    | "redacted_log_viewed" | "redacted_log_exported"  // web W13
+    | "auto_stopped";  // web W17 (PRD S6)
   actor: string | null; at_ms: number;
 }
 
@@ -152,6 +153,9 @@ export interface OutcomeCounts { detected: number; redacted: number; not_redacte
 /** web W12 (PRD R2): occurrences, and the same counts in unique values (missing in counts saved
  *  before W12). A value whose occurrences ended differently counts once in each outcome. */
 export interface Counts extends OutcomeCounts { unique?: OutcomeCounts }
+/** web W17 (PRD P10): a scan that finished, failed or was stopped after the pause limit. */
+export interface Notice { scan_id: string; name: string; action: "completed" | "failed" | "auto_stopped"; at_ms: number }
+
 export interface Residual { code: string; entity: string | null; locus: string | null; count: number }
 export interface Results {
   totals: Counts;

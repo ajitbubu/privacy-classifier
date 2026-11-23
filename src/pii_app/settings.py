@@ -53,6 +53,8 @@ class Settings:
     vault_url: str | None = None
     vault_retention_days: int | None = None
     retention_days: int = 7
+    # web W17 (PRD S6): a scan paused longer than this is stopped, with a notice
+    pause_limit_days: int = 7
     # gap T59: the folders the web UI's folder picker may show (and folder sources read);
     # empty: any folder the server process can read.
     scan_roots: tuple[str, ...] = ()
@@ -167,6 +169,9 @@ def load_settings() -> Settings:
     retention = os.getenv("PII_RETENTION_DAYS", "7").strip()
     if not retention.isdigit() or int(retention) < 1:
         raise ValueError("PII_RETENTION_DAYS must be a whole number of days, at least 1")
+    pause_limit = os.getenv("PII_PAUSE_LIMIT_DAYS", "7").strip()
+    if not pause_limit.isdigit() or int(pause_limit) < 1:
+        raise ValueError("PII_PAUSE_LIMIT_DAYS must be a whole number of days, at least 1")
 
     # gap T26c: the vault is on only with its key, its database and a retention period.
     vault = {name: os.getenv(name, "").strip() or None
@@ -232,6 +237,7 @@ def load_settings() -> Settings:
         vault_url=vault["PII_VAULT_URL"],
         vault_retention_days=int(days) if days else None,
         retention_days=int(retention),
+        pause_limit_days=int(pause_limit),
         scan_roots=roots,
         source_key_file=os.getenv("PII_SOURCE_KEY_FILE") or None,
         source_hosts=hosts,
