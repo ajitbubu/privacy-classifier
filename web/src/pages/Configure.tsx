@@ -16,11 +16,13 @@
  * closes (closed at first, as drawn), with its count; Custom is always there, and invites the
  * first custom type; the types can be searched and filtered (a search opens what it finds);
  * the summary bar stays in view while the list scrolls.
+ * web W30 (PRD C10): ?again=1 on a finished scan: the same page starts from the scan's own
+ * settings and scans the same files again (no upload); the redaction style stays the scan's.
  */
 import { ArrowLeft, ChevronDown, Info, Play, Plus, RotateCcw, Save, Search, Trash2, Undo2 } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
-import { RoleBanner, useCan } from "../session/SessionGate";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type { Catalog, CustomType, NewCustomType, Policy } from "../api/types";
@@ -32,7 +34,7 @@ import { Button, Input, Select, Switch } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { useUploadsIfAny } from "../upload-queue/UploadQueue";
 import { CATEGORY_SHORT, clearSetup, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
-         scanConfig, setupFromPolicy, type Setup } from "../setup";
+         scanConfig, setupFromConfig, setupFromPolicy, type Setup } from "../setup";
 
 /** The checks a custom data type's matches can be put through. */
 // web W8: the Custom group's line before the first custom type exists (the catalog lists the
@@ -68,16 +70,30 @@ export function Configure() {
   // web W7: files of this scan still uploading (the person continued while they finish)
   const uploads = useUploadsIfAny();
   const uploading = uploads?.scanId === id ? uploads.inFlight : 0;
+  // web W30 (PRD C10): scan the same files again with other settings
+  const again = useSearchParams()[0].get("again") === "1";
+  const mayControl = useMayControl();
 
   useEffect(() => {
-    if (catalog.data && !setup) setSetup(loadSetup(id, catalog.data));
-  }, [catalog.data, id, setup]);
-  useEffect(() => { if (setup) saveSetup(id, setup); }, [id, setup]);
+    if (!catalog.data || setup) return;
+    if (!again) setSetup(loadSetup(id, catalog.data));
+    else if (scan.data) setSetup(setupFromConfig(catalog.data, scan.data.config));
+  }, [catalog.data, id, setup, again, scan.data]);
+  useEffect(() => { if (setup && !again) saveSetup(id, setup); }, [id, setup, again]);
 
   const error = catalog.error ?? scan.error;
   if (error) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
   if (!catalog.data || !setup || !scan.data) return <p className="muted" aria-busy="true">Loading…</p>;
-  if (scan.data.state !== "draft") {
+  const finished = ["completed", "stopped", "failed"].includes(scan.data.state);
+  if (again && (!finished || scan.data.files_state !== "present")) {
+    return (
+      <p role="alert">{scan.data.files_state !== "present"
+        ? "This scan's files were deleted, so it can't be scanned again. Upload the files in a new scan."
+        : "This scan is still running. Scan it again once it has finished."}{" "}
+        <Link to={`/scans/${id}`}>See the scan</Link>.</p>
+    );
+  }
+  if (!again && scan.data.state !== "draft") {
     return (
       <p role="alert">This scan has already started. <Link to={`/scans/${id}`}>See its progress</Link>.</p>
     );
@@ -92,6 +108,17 @@ export function Configure() {
   async function start(catalogData: Catalog, chosen: Setup) {
     setStarting(true);
     setStartProblem(null);
+    if (again) {  // web W30: the same files, these settings; the style stays the scan's
+      try {
+        await api.rescanWith(id, scanConfig(catalogData, chosen));
+        announce("Scanning again");
+        navigate(`/scans/${id}`);
+      } catch (caught) {
+        setStartProblem(problem(caught));
+        setStarting(false);
+      }
+      return;
+    }
     try {
       // A policy's own styles per type go with the configuration (PRD X2): how each type is
       // written when redacted, never a decision to redact it (review of PR #9).
@@ -141,7 +168,8 @@ export function Configure() {
                           } catch (caught) { return problem(caught); }
                         }}
                         undo={undo} onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
-                        onBack={() => navigate("/scans/new")}
+                        onBack={() => navigate(again ? `/scans/${id}/results` : "/scans/new")}
+                        again={again ? { name: scan.data.name, allowed: mayControl(scan.data.created_by) } : undefined}
                         starting={starting} startProblem={startProblem} uploading={uploading}
                         onContinue={() => void start(catalog.data!, current)} />;
 }
@@ -149,8 +177,10 @@ export function Configure() {
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
                                 starting = false, startProblem = null, uploading = 0,
                                 policies = [], onSavePolicy, onDeletePolicy,
-                                customTypes = [], onAddCustomType, onDeleteCustomType, scanId }: {
+                                customTypes = [], onAddCustomType, onDeleteCustomType, scanId, again }: {
   catalog: Catalog; setup: Setup; files: number; undo: Setup | null; scanId?: string;
+  /** web W30: scanning a finished scan again; allowed: its owner or an admin (K18) */
+  again?: { name: string; allowed: boolean };
   onChange: (next: Setup, undoTo?: Setup) => void; onBack: () => void; onContinue: () => void;
   starting?: boolean; startProblem?: string | null;
   /** web W7: files still uploading; detection starts once they have. */
@@ -267,9 +297,9 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   // PRD C4: summary line
   const summary = `${chosen.size} of ${catalog.data_types.length} data types on`;
   const startButton = (
-    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting || uploading > 0}
+    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting || uploading > 0 || (again && !again.allowed)}
             onClick={onContinue}>
-      <Play aria-hidden="true" />{starting ? "Starting…" : "Start Detection"}
+      <Play aria-hidden="true" />{starting ? "Starting…" : again ? "Scan Again" : "Start Detection"}
     </Button>
   );
   return (
@@ -277,16 +307,24 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
       <header className="page-header">
         <div className="page-header-text">
           <nav aria-label="Breadcrumb" className="breadcrumb">
-            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>New Scan
+            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
+            {again ? <><Link to={`/scans/${scanId}/results`}>{again.name}</Link><span aria-hidden="true"> / </span>Scan Again</>
+                   : "New Scan"}
           </nav>
-          <h1 className="page-title">Configure Detection</h1>
-          <p className="page-lede">Choose what sensitive data to look for in your {files}{" "}
-            {files === 1 ? "file" : "files"}.</p>
+          <h1 className="page-title">{again ? "Scan Again" : "Configure Detection"}</h1>
+          <p className="page-lede">{again
+            ? <>Choose what to look for this time in the same {files} {files === 1 ? "file" : "files"}; nothing is
+                uploaded again. The new findings replace these results, and a decision carries over where the same
+                finding is found again. The redaction style stays as it is.</>
+            : <>Choose what sensitive data to look for in your {files}{" "}{files === 1 ? "file" : "files"}.</>}</p>
+          {again && !again.allowed && (
+            <p className="muted" style={{ margin: 0 }}>Only the person who started this scan, or an administrator, can scan it again.</p>
+          )}
         </div>
         {startButton}
       </header>
 
-      <Steps current={2} scanId={scanId} />
+      {!again && <Steps current={2} scanId={scanId} />}
 
       <section aria-labelledby="start-title" className="card section-pad">
         <div className="section-head">
@@ -572,7 +610,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
       </AccessibleDialog>
 
       <div className="card footer-bar">
-        <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back to Upload</Button>
+        <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />{again ? "Back to Results" : "Back to Upload"}</Button>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           {chosen.size === 0 && <span className="inline-error" role="alert">Turn on at least one data type.</span>}
           {startProblem && <span role="alert" className="inline-error">{startProblem}</span>}

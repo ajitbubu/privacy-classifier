@@ -351,7 +351,11 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   "verified clean". Not drawn: the canvas's global masking rules and regulation overrides (styles
   are chosen per job and per type, K22) and the second approver (K14).
 - [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
-- [ ] **W30** Scan again with a different configuration, without uploading again. (C10)
+- [x] **W30** Scan again with a different configuration, without uploading again. (C10) Built
+  2026-11-23: POST .../rescan takes `config` (a ScanConfig, checked and with custom-type definitions
+  copied in as at start; not with `mode` or `only`); the scan's style, style options and per-type
+  styles are kept (K19). Configure Detection's ?again=1 mode starts from the scan's settings, has no
+  steps, and says "Scan Again"; Scan Results links to it. No migration.
 
 ### Phase 4 — detection and redaction apart (K19-K21)
 
@@ -609,7 +613,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | C1 | Partial | W29 (K12, legal) | | V6 | Built | W11 |
 | C5 | Not built | W8 | | V7 | Built | W4, W10 |
 | C7 | Partial | stays (K9) | | R2 | Not built | W12 |
-| C10 | Partial | W30 | | R4 | Partial | W12 |
+| C10 | Built | W30 | | R4 | Partial | W12 |
 | P1 | Built | W10 | | R5 | Built | W2, W13 |
 | P3 | Partial | W5 | | R6 | Built | W14 |
 | P4 | Not built | W5 | | R7 | Built | W14 |

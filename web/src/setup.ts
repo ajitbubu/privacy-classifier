@@ -5,7 +5,7 @@
  * sessionStorage: pack, type ids, mode, style and its options. Never a value or
  * a file name.
  */
-import type { Catalog, Policy, Style, StyleOptions } from "./api/types";
+import type { Catalog, Policy, ScanConfig, Style, StyleOptions } from "./api/types";
 import { DEFAULT_STYLE_OPTIONS } from "./styleSamples";
 
 export interface Setup {
@@ -27,6 +27,16 @@ export function defaultSetup(catalog: Catalog): Setup {
   const pack = catalog.packs.some((p) => p.id === "GDPR") ? "GDPR" : catalog.packs[0].id;
   return { pack, selected: packTypes(catalog, pack), mode: "balanced", style: "label", overrides: {},
            options: DEFAULT_STYLE_OPTIONS };
+}
+
+/** web W30 (PRD C10): a scan's own configuration as a starting point to change. */
+export function setupFromConfig(catalog: Catalog, config: ScanConfig): Setup {
+  const base = defaultSetup(catalog);
+  const pack = config.pack && catalog.packs.some((p) => p.id === config.pack) ? config.pack : base.pack;
+  const wanted = new Set(config.data_types ?? packTypes(catalog, pack));
+  return { ...base, pack, selected: catalog.data_types.map((t) => t.id).filter((t) => wanted.has(t)),
+           mode: config.mode ?? "balanced", style: config.style ?? base.style, overrides: config.type_styles ?? {},
+           options: { ...DEFAULT_STYLE_OPTIONS, ...config.style_options } };
 }
 
 export function loadSetup(scanId: string, catalog: Catalog): Setup {
