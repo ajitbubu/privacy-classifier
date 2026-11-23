@@ -11,7 +11,7 @@ from test_folder_sources import (  # noqa: F401  (fixtures and helpers)
     as_,
     share,
 )
-from test_worker import env, make_scan  # noqa: F401  (fixture)
+from test_worker import env, make_scan, make_worker  # noqa: F401  (fixture)
 
 import pii_app.api.routes as api
 from pii_app.jobs import jobs
@@ -90,6 +90,15 @@ def test_stop_ends_a_running_or_a_paused_run(env, share, monkeypatch):  # noqa: 
     paused = store.source_runs(0)[0][0]
     assert store.control_run(paused["id"], "stop", "sam") == "stopped"
     assert store.source_runs(0)[0][0]["status"] == "stopped"
+
+
+# web W41: an upload scan is a row of its own on the page, not also a source run
+def test_upload_scans_are_not_listed_as_source_runs(env):  # noqa: F811
+    store, storage = env
+    scan_id = make_scan(store, storage, [b"Call 555-123-4567\n"])
+    make_worker(store, storage).run_once()
+    assert store.get_scan(scan_id)["state"] == "completed"
+    assert store.source_runs(0)[0] == []
 
 
 # web W41, gap T59: a folder run gives way to an upload queued while it runs, then goes on
