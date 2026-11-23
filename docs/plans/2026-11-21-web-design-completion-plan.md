@@ -454,6 +454,26 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
       Far, Time (left and elapsed), Started By (initials and name), and the controls;
     - filters: search, state, source, person, period, and Clear Filters;
     - the Active tab's empty state.
+- [x] **W42** Sources as a connector catalog (asked 2026-11-22 with a screenshot of a catalog and a
+  configuration panel; web only, extends W22 and W24).
+  - **Two tabs:** Connector Catalog and My Connections (N, the sources connected or added).
+  - **The catalog's cards:** an icon tile, a category (Files, Database, Storage, Content, CRM), the
+    name, what it reads, and a footer with the connector's state and one action:
+    - Available, with Set Up;
+    - one connection's name and state, with Configure;
+    - for anyone not an administrator, View Job File.
+    Only connectors this release has (K13); the rest are named as not available.
+  - **The configuration panel** (SourceForm.tsx, from the right):
+    - header: the connector's icon, "<Category> connector" and "<Name> configuration";
+    - Connection Details: the connection name;
+    - the access the connector needs, with its Setup Requirements (from the runbooks) behind a
+      disclosure;
+    - the server's fields, then the credentials;
+    - footer: Cancel, Test Connection and Save Configuration, with the job file one click away.
+  - **Not as the screenshot,** to keep W24's rules:
+    - credentials are typed, kept encrypted and never shown again, not a secret's name;
+    - Salesforce uses the client credentials flow, so it has no callback URL or scopes;
+    - HubSpot isn't a connector this release has.
 
 ## PRD coverage
 

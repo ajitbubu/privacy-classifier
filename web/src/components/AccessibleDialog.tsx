@@ -14,7 +14,7 @@ const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select
                   'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export function AccessibleDialog({ open, onClose, title, description, children, footer,
-                                  drawer = false, eyebrow, steps }: {
+                                  drawer = false, eyebrow, steps, icon }: {
   open: boolean;
   onClose: () => void;
   title: string;
@@ -29,6 +29,8 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   eyebrow?: string;
   /** Drawer only: each step's label, and which is current, shown under the description. */
   steps?: { label: string; current: boolean }[];
+  /** Drawer only: a decorative tile before the title (web W42: the connector's icon). */
+  icon?: ReactNode;
 }) {
   const titleId = useId();
   const descriptionId = useId();
@@ -75,6 +77,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
               aria-describedby={description ? descriptionId : undefined}>
         <DrawerHeader>
           <div className="ad-drawer-top">
+            {icon && <span className="ad-drawer-icon" aria-hidden="true">{icon}</span>}
             <div className="ad-drawer-heading">
               {eyebrow && <span className="ad-eyebrow">{eyebrow}</span>}
               <DrawerTitle id={titleId}>{title}</DrawerTitle>
