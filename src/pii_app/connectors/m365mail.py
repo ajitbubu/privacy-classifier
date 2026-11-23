@@ -74,7 +74,8 @@ class M365MailConnector(SharePointConnector):
                     if not isinstance(item, dict) or not item.get("id"):
                         continue
                     self.stats["messages"] += 1
-                    metadata: dict[str, Any] = {"mailbox": mailbox, "message_id": str(item["id"])}
+                    # never the address: metadata is stored as is, the locator masked (review)
+                    metadata: dict[str, Any] = {"message_id": str(item["id"])}
                     received = str(item.get("receivedDateTime") or "")
                     try:
                         metadata["modified_ms"] = int(datetime.fromisoformat(
@@ -94,8 +95,11 @@ class M365MailConnector(SharePointConnector):
         raise SourceError("watch_not_supported")
 
     def read(self, ref: AssetRef) -> bytes:
-        mailbox = urllib.parse.quote(str(ref.metadata["mailbox"]), safe="")
-        message = urllib.parse.quote(str(ref.metadata["message_id"]), safe="")
+        message_id = str(ref.metadata["message_id"])
+        if not ref.locator.endswith("/" + message_id):
+            raise AssetReadError("read_failed")
+        mailbox = urllib.parse.quote(ref.locator[:-len(message_id) - 1], safe="")
+        message = urllib.parse.quote(message_id, safe="")
         try:
             data = self._authorized(f"{self.graph_url}/users/{mailbox}/messages/{message}/$value")
         except _Status as exc:

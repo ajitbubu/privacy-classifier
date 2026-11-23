@@ -553,6 +553,27 @@ def referenced_all(kind: str, form: dict[str, Any]) -> bool:
     return bool(secrets) and secrets <= set(form.get("secret_refs") or {})
 
 
+def legacy_method(kind: str, settings: dict[str, Any], stored: set[str]) -> AuthMethod:
+    """web W43a (review): the method of a source saved before methods, from its stored
+    secrets' names as well as its settings: an SFTP source with a stored password signs in
+    with a password, though the two methods' settings are alike."""
+    inferred = method_of(kind, settings)
+    if "auth_method" in settings:
+        return inferred
+    candidates = [m for m in METHODS[kind] if m.secrets and set(m.secrets) <= stored]
+    return inferred if inferred in candidates or not candidates else candidates[0]
+
+
+def check_secrets(kind: str, form: dict[str, Any], available: set[str], code: str) -> None:
+    """web W43a/b (review): a chosen method has every secret it needs, typed, stored (as
+    `available` says) or named on the server; else SavedSourceError(code)."""
+    if "auth_method" not in form:
+        return
+    needed = set(method_of(kind, form).secrets)
+    if not needed <= available | set(form.get("secret_refs") or {}):
+        raise SavedSourceError(code)
+
+
 def method_of(kind: str, settings: dict[str, Any]) -> AuthMethod:
     """The source's sign-in method: the one it was saved with; for a source saved before web
     W43a, the first whose own fields it has set (Google Drive's "act as user"), else the

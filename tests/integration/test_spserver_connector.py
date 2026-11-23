@@ -49,6 +49,8 @@ class Farm:
         }
         self.sizes = {}  # path -> a Length to report instead of the real one
         self.requests, self.forbid = [], False
+        self.page_files = False  # one file per page, with d.__next (review: paging)
+        self.foreign_next = False
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -105,6 +107,16 @@ class Farm:
                         if inner == LIB:  # a row the server should never get: outside the library
                             rows.append({"Name": "x.txt", "ServerRelativeUrl": "/sites/Other/x.txt",
                                          "Length": "1", "ETag": "e", "TimeLastModified": ""})
+                        if outer.page_files:
+                            query = dict(p.split("=", 1) for p in urlsplit(self.path).query.split("&") if "=" in p)
+                            skip = int(query.get("skip", 0))
+                            page = {"results": rows[skip:skip + 1]}
+                            if skip + 1 < len(rows):
+                                host = ("https://evil.example" if outer.foreign_next
+                                        else f"http://localhost:{outer.server.server_port}")
+                                page["__next"] = f"{host}{urlsplit(self.path).path}?skip={skip + 1}"
+                            return self._reply(200, json.dumps({"d": page}).encode(),
+                                               [("Content-Type", "application/json")])
                     else:
                         children = sorted({p[len(inner) + 1:].split("/", 1)[0] for p in outer.files
                                            if p.startswith(inner + "/") and "/" in p[len(inner) + 1:]})
@@ -260,3 +272,16 @@ def test_plain_http_is_refused(tmp_path):
                     "username: 'CORP\\\\svc', password_secret: x}\n")
     with pytest.raises(JobConfigError):
         load_job(str(path))
+
+
+# gap T64 (review): continuation pages are followed, on the site's host only; no stored metadata
+# holds a path (only the masked locator does).
+def test_continuation_pages_are_followed_on_the_site_only(farm):
+    farm.page_files = True
+    refs = list(connector(farm).list_assets())
+    assert sorted(r.locator for r in refs) == ["Bob's Files/plan.txt", "Payroll/staff.csv", "notes.txt"]
+    assert all(set(r.metadata) <= {"size_bytes", "modified_ms"} for r in refs)
+    farm.foreign_next = True
+    with pytest.raises(SourceError) as error:
+        list(connector(farm).list_assets())
+    assert error.value.code == "spserver_list_failed"

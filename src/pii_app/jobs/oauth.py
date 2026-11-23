@@ -109,6 +109,7 @@ class _Pending:
     verifier: str
     scopes: tuple[str, ...]
     started: float
+    exchanging: bool = False  # the code is being exchanged: finished only once that is over
     finished: float | None = None
     refresh_token: str | None = None
     username: str | None = None
@@ -144,6 +145,8 @@ class SignIns:
     def _prune(self) -> None:
         now = self._clock()
         for state, item in list(self._pending.items()):
+            if item.exchanging:
+                continue  # its outcome is about to be published
             ends = (item.finished + GRANT_SECONDS if item.finished is not None
                     else item.started + PENDING_SECONDS)
             if now > ends:
@@ -186,22 +189,26 @@ class SignIns:
         """Exchange the code; {"ok", "username"} or {"ok": False, "code"}. Once per state."""
         with self._lock:
             item = self._mine(state, actor)
-            if item.finished is not None:
+            if item.finished is not None or item.exchanging:
                 raise SignInError("oauth_already_finished")
-            item.finished = self._clock()
+            item.exchanging = True  # once per state, and still pending while it runs (review)
+        token, username, failed = None, None, None
         if error is not None or not code:
-            item.error = "oauth_denied"  # the person declined, or the provider refused
+            failed = "oauth_denied"  # the person declined, or the provider refused
         else:
             try:
-                item.refresh_token, item.username = self._exchange(item, code)
+                token, username = self._exchange(item, code)
             except SignInError as exc:
-                item.error = exc.code
+                failed = exc.code
+        with self._lock:  # published together: a poll sees all of it or none
+            item.refresh_token, item.username, item.error = token, username, failed
+            item.exchanging, item.finished = False, self._clock()
         return self.status(state, actor)
 
     def status(self, state: str, actor: str) -> dict[str, Any]:
         with self._lock:
             item = self._mine(state, actor)
-            if item.finished is None:
+            if item.finished is None:  # not back yet, or its code still being exchanged
                 return {"done": False}
             if item.error is not None:
                 return {"done": True, "ok": False, "code": item.error}
