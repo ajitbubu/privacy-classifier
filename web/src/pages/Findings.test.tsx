@@ -177,4 +177,33 @@ describe("Findings", () => {
     expect(tabCount("uploads", "all", counts)).toBe(8);
     expect(tabCount("sources", "needs_action", { open: 4, not_sensitive: 1 })).toBe(4);
   });
+
+  // web W39: the data types needing the most action, beside the categories
+  it("lists the top data types that need action", async () => {
+    mockFetch({ "GET /v1/findings": page({ type_counts: [
+      { entity: "EMAIL", name: "Email address", category: "pi", count: 2 },
+      { entity: "PHONE", name: "Phone number", category: "pi", count: 1 }] }) });
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Top Data Types" })).closest("section")!;
+    const rows = within(card).getAllByRole("listitem").map((li) => li.textContent);
+    expect(rows).toEqual(["Email address2", "Phone number1"]);
+  });
+
+  // An older server sends no type_counts: say nothing rather than "nothing needs action".
+  it("leaves the top data types out when the server does not send them", async () => {
+    mockFetch({ "GET /v1/findings": page() });
+    renderPage();
+    await screen.findByRole("heading", { name: "Needs action by category" });
+    expect(screen.queryByRole("heading", { name: "Top Data Types" })).toBeNull();
+    expect(screen.queryByText("No data type in this view needs action.")).toBeNull();
+  });
+
+  // An empty list under the page's filters is said for this view only, never as an all-clear.
+  it("says no data type in this view needs action when the list is empty", async () => {
+    mockFetch({ "GET /v1/findings": page({ type_counts: [] }) });
+    renderPage();
+    const card = (await screen.findByRole("heading", { name: "Top Data Types" })).closest("section")!;
+    expect(within(card).getByText("No data type in this view needs action.")).toBeTruthy();
+    expect(within(card).queryByRole("listitem")).toBeNull();
+  });
 });

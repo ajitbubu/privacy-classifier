@@ -153,9 +153,20 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   them in the upload's size limit; `PATCH /v1/upload-scans/{id}` renames the upload. Files the
   server cannot take go to the Not Added panel with the reason and the fix. PRD U4 Built; U9 stays
   Partial (no scan groups).
-- [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
-  shown, search and filter data types, sticky summary bar. (C5)
-- [ ] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+- [x] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
+  shown, search and filter data types, sticky summary bar. (C5) Done 2026-11-22: the catalog gives
+  each pack a description built from the types it switches on (region, count, categories; never
+  that its law applies) and each category its line; groups start closed, as drawn, and open on
+  request or on a search; Custom is always a group (the catalog still lists the category only once
+  a custom type exists, so the Policies page and policy files are unchanged) and points to Custom
+  Data Types below rather than repeating its Add button; the summary bar is sticky. PRD C5 Built.
+- [x] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
+  Done 2026-11-22: the options shown are those of the styles in use (the default and any per-type
+  style), titled after the style when there is one, and a style without options says so; a Live
+  Example beside them (sticky on a wide screen) gives before and after, from the catalog's masked
+  examples, never a value (K1), and how each style looks; a fixed-length mask is 8 characters in
+  the writer (redact.FIXED_LENGTH) and in its mirror (styleSamples.ts), so approved scans and
+  policies that use it now write 8.
 - [ ] **W10** Scan in Progress: stat cards, time block, stopped panel, files table with type and stage
   filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7)
 - [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
@@ -218,8 +229,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - Databases are entered as separate fields (host, port, database, user, password, TLS); the
     server builds the URL, so no URL option (`sslmode=disable`) or `sqlite:///` path can be
     slipped in.
-  - Any host the server can reach, admins only; PII_SOURCE_HOSTS (optional, comma-separated
-    host patterns) limits the hosts a form may name, as PII_SCAN_ROOTS limits folders.
+  - Any host the server can reach, admins only; PII_SOURCE_HOSTS (optional, comma-separated)
+    limits the hosts a form may name, as PII_SCAN_ROOTS limits folders. W24c (/cso of W24,
+    2026-11-22): its entries are IP ranges (CIDR or an address) or host name patterns. An
+    IP literal must be inside a range; a name must match a name pattern, or resolve only to
+    addresses inside the ranges; an IP-looking wildcard (10.0.4.*) is refused at start-up,
+    because as a name pattern it also matched names such as 10.0.4.x.attacker.example.
+    DNS rebinding between the check and the connector's own lookup is not covered.
   - Saved sources are run by the upload worker, uploads first, as folder sources are (T59).
   Rules:
   - Credentials are encrypted (AES-GCM) under their own key, PII_SOURCE_KEY_FILE (never the
@@ -362,6 +378,25 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - **On a phone**, the two sides stack, each one whole.
   - **No change to what is shown:** shapes stay shapes until a reviewer asks for the original. The text
     view still can't show scanned pages, and images aren't shown either.
+- [x] **W39** Scorecard layout for Overview, Scans and Findings (asked 2026-11-22: "improve the
+  entire design"; direction B "Scorecard" chosen from three mockups, then carried to Scans and
+  Findings and approved; mockups in the gstack design folder, overview-dashboard-20261122 and
+  scans-findings-scorecard-20261122). The design system stays (rail, colours, Inter, cards).
+  - **Number tiles** (components/ScoreTile.tsx): label, a large number, its note, and a weekly trend
+    line only where a weekly series exists (Overview found and redacted, over the chosen period;
+    Scans finished, over 8 weeks); a tile
+    never draws a trend it has no data for. A visible caption says what the line plots and over
+    which weeks (it can differ from the number: Redacted is a share, its line is items); line
+    colours match the weekly chart. Redaction's totals use the same tiles, with no trend.
+  - **Overview:** the period as a 4 / 8 / 12 weeks switch; Needs Your Attention kept (a built
+    feature the mockup left out) as a compact list under the tiles; the weekly chart across the
+    full width (12 weeks need it), categories beside risk hotspots, then active scans;
+    regulation packs as rows of bars.
+  - **Scans:** tiles, the list panel, then scans finished by week beside Scheduled Scans.
+  - **Findings:** tiles; needs action by category beside the top data types (a new `type_counts`
+    from /v1/findings: per data type, how many need action, under the page's filters); the table
+    and the finding detail as before.
+  - Nothing else changes: the same data, the same counts kept apart (K15), finished stays grey (K10).
 - [ ] **W41** The Scans page as mockup 05 Running Scans (asked 2026-11-22). Decided 2026-11-22:
   - **Scope:** source runs (folder sources and scheduled jobs) are listed with the upload scans and
     have their own Pause / Resume / Stop.

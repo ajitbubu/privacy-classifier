@@ -26,6 +26,7 @@ MAX_ROWS = 200_000     # rows read before filtering; "truncated" again past this
 UPLOAD_STATUSES = ("awaiting", "not_redacted", "redacted")
 SOURCE_STATUSES = ("open", "not_sensitive")
 NEEDS_ACTION = {"uploads": {"awaiting", "not_redacted"}, "sources": {"open"}}
+TOP_TYPES = 6  # web W39: how many data types the Findings page lists by need
 
 
 def _category(entity: str) -> str:
@@ -126,7 +127,17 @@ def list_findings(store: Store, scope: Scope, status: str = "needs_action",
     pack_set = set(pack_entities(pack)) if pack else None
     statuses = UPLOAD_STATUSES if scope == "uploads" else SOURCE_STATUSES
     # Counts for the tabs and the category buttons follow every filter but their own.
-    by_status = Counter(r["status"] for r in rows if _matches(r, "all", category, pack_set, source, query))
+    by_status: Counter[str] = Counter()
+    # web W39: the data types with the most findings needing action, under every filter but the tab
+    by_type: Counter[str] = Counter()
+    first: dict[str, dict[str, Any]] = {}
+    needs = NEEDS_ACTION[scope]
+    for r in rows:
+        if _matches(r, "all", category, pack_set, source, query):
+            by_status[r["status"]] += 1
+            if r["status"] in needs:
+                by_type[r["entity"]] += 1
+                first.setdefault(r["entity"], r)
     by_category: dict[str, Counter[str]] = {}
     for r in rows:
         if _matches(r, "all", None, pack_set, source, query):
@@ -141,6 +152,8 @@ def list_findings(store: Store, scope: Scope, status: str = "needs_action",
         "status_counts": {s: by_status.get(s, 0) for s in statuses},
         "category_counts": [{"id": c, **{s: counts.get(s, 0) for s in statuses}}
                             for c, counts in sorted(by_category.items())],
+        "type_counts": [{"entity": e, "name": first[e]["type_name"], "category": first[e]["category"],
+                         "count": n} for e, n in sorted(by_type.items(), key=lambda kv: (-kv[1], kv[0]))[:TOP_TYPES]],
         "sources": [{"id": i, "name": n} for i, n in sorted(names.items(), key=lambda kv: kv[1])],
         "packs": [{"id": fw, "label": PACK_LABELS[fw]} for fw in PACK_LABELS if fw in FRAMEWORKS],
         "total": len(matching),

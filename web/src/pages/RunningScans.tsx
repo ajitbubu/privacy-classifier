@@ -4,7 +4,7 @@
  * Stop; then the scheduled sources and when they run. Counts come from finished files only,
  * so they never go down while a scan runs (ui design 3A).
  */
-import { Check, CircleAlert, CircleStop, Clock, Pause, Play, Plus, ScanSearch } from "lucide-react";
+import { CircleStop, Pause, Play, Plus } from "lucide-react";
 import { useMemo, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link } from "react-router-dom";
@@ -13,8 +13,9 @@ import { api, ApiError } from "../api/client";
 import type { Scan, ScanState } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
+import { ScoreTile } from "../components/ScoreTile";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, SearchField, Select, StatCard, Table, TableBody, TableCell, TableHead,
+import { Badge, Button, SearchField, Select, Table, TableBody, TableCell, TableHead,
          TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDateTime, formatDuration } from "../format";
 import { activeMs, timeLeft } from "../status/time";
@@ -51,6 +52,19 @@ export function scanLink(scan: Scan): string {
 }
 
 const MONTH_MS = 30 * 86_400_000;
+const WEEK_MS = 7 * 86_400_000;
+
+/** web W39: completed scans per week, oldest first; the last entry is the 7 days up to now.
+ * A finish stamped ahead of this browser's clock counts in this week, as the tile counts it. */
+export function finishedByWeek(scans: Scan[], now: number, weeks = 8): number[] {
+  const counts = Array.from({ length: weeks }, () => 0);
+  for (const s of scans) {
+    if (s.state !== "completed" || !s.finished_ms) continue;
+    const back = Math.max(0, Math.floor((now - s.finished_ms) / WEEK_MS));
+    if (back < weeks) counts[weeks - 1 - back] += 1;
+  }
+  return counts;
+}
 const SOURCE_KINDS: Record<string, string> = {
   fs: "File share", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3", sftp: "SFTP",
   sharepoint: "SharePoint",
@@ -114,6 +128,8 @@ export function RunningScans() {
     finished: visible.filter((s) => s.state === "completed" && s.finished_ms && now - s.finished_ms <= MONTH_MS).length,
     failed: visible.filter((s) => s.state === "failed").length,
   };
+  const weekly = finishedByWeek(visible, now);
+  const weeklyMax = Math.max(...weekly, 1);
   const packsUsed = [...new Set(visible.map((s) => s.config?.pack).filter((p): p is string => Boolean(p)))];
   const counts = Object.fromEntries(TABS.map((t) => [
     t.id, filtered.filter((s) => t.states.includes(s.state)).length])) as Record<Tab, number>;
@@ -162,14 +178,15 @@ export function RunningScans() {
       <RoleBanner need="reviewer" what="Starting, pausing or stopping a scan" />
 
       <section aria-label="Scan totals" className="kpis" aria-busy={!data}>
-        <StatCard label="Running Now" tone="blue" icon={<ScanSearch aria-hidden="true" />} value={data ? totals.running : "—"}
-                  hint={<span className="kpi-hint">one at a time per worker</span>} />
-        <StatCard label="Paused or Queued" tone="amber" icon={<Clock aria-hidden="true" />} value={data ? totals.waiting : "—"}
-                  hint={<span className="kpi-hint">waiting to go on</span>} />
-        <StatCard label="Finished This Month" tone="green" icon={<Check aria-hidden="true" />} value={data ? totals.finished : "—"}
-                  hint={<span className="kpi-hint">last 30 days</span>} />
-        <StatCard label="Failed" tone="violet" icon={<CircleAlert aria-hidden="true" />} value={data ? totals.failed : "—"}
-                  hint={<span className={totals.failed ? "kpi-hint kpi-hint--bad" : "kpi-hint"}>{totals.failed ? "see the Failed tab" : "none"}</span>} />
+        <ScoreTile label="Running Now" value={data ? totals.running : "—"}
+                   hint={<span className="kpi-hint">one at a time per worker</span>} />
+        <ScoreTile label="Paused or Queued" value={data ? totals.waiting : "—"}
+                   hint={<span className="kpi-hint">waiting to go on</span>} />
+        <ScoreTile label="Finished This Month" value={data ? totals.finished : "—"} tone="muted"
+                   trend={data ? weekly : undefined} trendLabel="Line: finished by week, last 8 weeks"
+                   hint={<span className="kpi-hint">last 30 days</span>} />
+        <ScoreTile label="Failed" value={data ? totals.failed : "—"}
+                   hint={<span className={totals.failed ? "kpi-hint kpi-hint--bad" : "kpi-hint"}>{totals.failed ? "see the Failed tab" : "none"}</span>} />
       </section>
 
       {error && !data && (
@@ -334,6 +351,26 @@ export function RunningScans() {
         )}
       </section>
 
+      <div className="score-grid">
+      {/* web W39: scans finished by week, beside the scheduled scans */}
+      <section aria-labelledby="weekly-title" className="card section-pad">
+        <div>
+          <h2 id="weekly-title" className="section-title">Scans Finished by Week</h2>
+          <p className="page-lede">Upload scans completed in each of the last 8 weeks; the last bar is this week.</p>
+        </div>
+        {/* Drawn only once the list has loaded: before that, or after a failed load, there are no zeros to show. */}
+        {data && (
+          <div className="week-bars" role="img"
+               aria-label={`Scans finished by week, oldest first: ${weekly.join(", ")}`}>
+            {weekly.map((n, i) => (
+              <span key={i} className={i === weekly.length - 1 ? "week-col week-col--now" : "week-col"}>
+                <span className="week-n num" aria-hidden="true">{n}</span>
+                <span className="week-bar" style={{ height: `${(n / weeklyMax) * 100}%` }} />
+              </span>
+            ))}
+          </div>
+        )}
+      </section>
       <section aria-labelledby="sched-title" className="card section-pad">
         <div className="section-bar">
           <div>
@@ -364,6 +401,7 @@ export function RunningScans() {
           ))}
         </ul>
       </section>
+      </div>
 
       <StopDialog scan={stopping} onClose={() => setStopping(null)}
                   onConfirm={async (scan) => { setStopping(null); await control(scan, "stop"); }} />

@@ -17,6 +17,9 @@ const dir = mkdtempSync(join(tmpdir(), "pii-e2e-"));
 const storageKey = join(dir, "storage.key");
 writeFileSync(storageKey, randomBytes(32));
 chmodSync(storageKey, 0o600);
+const sourceKey = join(dir, "source.key");  // web W24: credentials of sources added in the UI
+writeFileSync(sourceKey, randomBytes(32));
+chmodSync(sourceKey, 0o600);
 writeFileSync(join(dir, "keyring.json"),
   JSON.stringify({ active: "k1", keys: { k1: randomBytes(32).toString("hex") } }));
 writeFileSync(join(dir, "api-keys.json"),
@@ -27,6 +30,7 @@ const env = {
   ...process.env, PII_NER_PROVIDER: "none", PII_OCR: "off", PII_STORE_URL: url,
   PII_DATA_DIR: join(dir, "data"), PII_STORAGE_KEY_FILE: storageKey,
   PII_HMAC_KEYRING: join(dir, "keyring.json"), PII_API_KEYS_FILE: join(dir, "api-keys.json"),
+  PII_SOURCE_KEY_FILE: sourceKey,
 };
 execFileSync(python, ["-c", "import sys; from pii_app.store.store import migrate; migrate(sys.argv[1])", url],
              { env, cwd: root, stdio: "inherit" });

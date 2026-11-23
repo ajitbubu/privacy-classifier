@@ -66,9 +66,16 @@ function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
     </MemoryRouter>);
 }
 
+/** web W8: the category groups start closed, as drawn; open them all. */
+async function openGroups() {
+  const user = userEvent.setup();
+  for (const button of screen.queryAllByRole("button", { name: /^Show .* data types$/ })) await user.click(button);
+}
+
 describe("Configure Detection", () => {
-  it("shows the pack, its types and the honest pack notice", () => {
+  it("shows the pack, its types and the honest pack notice", async () => {
     render(<Harness />);
+    await openGroups();
     expect(screen.getByText("Choose what sensitive data to look for in your 3 files.")).toBeTruthy();
     expect((screen.getByRole("radio", { name: /GDPR/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("true");
@@ -81,6 +88,7 @@ describe("Configure Detection", () => {
   it("marks a changed selection Modified and resets it to the pack", async () => {
     const user = userEvent.setup();
     render(<Harness />);
+    await openGroups();
     await user.click(screen.getByRole("switch", { name: "Phone number" }));
     expect(screen.getByRole("status").textContent).toContain("GDPR · Modified");
     expect(screen.getByRole("status").textContent).toContain("2 of 4 data types on");
@@ -91,6 +99,7 @@ describe("Configure Detection", () => {
   it("replaces the selection when a pack is chosen and offers Undo", async () => {
     const user = userEvent.setup();
     render(<Harness />);
+    await openGroups();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     await user.click(screen.getByRole("switch", { name: "Turn on all Financial Information data types" }));
     await user.click(screen.getByRole("radio", { name: /GDPR/ }));  // throw the change away
@@ -119,6 +128,57 @@ describe("Configure Detection", () => {
     }
   });
 
+  // web W8: groups start closed and open on request; each shows what is on; the pack says
+  // what it switches on; Custom is always there
+  it("shows each category as a group that opens, with its count, and the pack's description", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    expect(screen.getByText(/European Union and EEA\. The 3 data types policy maps to GDPR/)).toBeTruthy();
+    const pi = screen.getByRole("heading", { name: /Personal Information/, level: 3 }).closest("section")!;
+    expect(within(pi).getByText("3 of 3 on")).toBeTruthy();
+    expect(within(pi).getByText("Details that identify a person.")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Phone number" })).toBeNull();  // closed
+    const show = within(pi).getByRole("button", { name: "Show Personal Information data types" });
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+    await user.click(show);
+    expect(within(pi).getByRole("button", { name: "Hide Personal Information data types" })
+      .getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("switch", { name: "Phone number" })).toBeTruthy();
+    const pfi = screen.getByRole("heading", { name: /Financial Information/, level: 3 }).closest("section")!;
+    expect(within(pfi).getByText("0 of 1 on")).toBeTruthy();
+    const custom = screen.getByRole("heading", { name: /Custom/, level: 3 }).closest("section")!;
+    expect(within(custom).getByText("None yet")).toBeTruthy();
+    expect(within(custom).getByText(/You haven't added any custom data types yet/)).toBeTruthy();
+  });
+
+  // PRD C5: search and filter the data type list; a search opens what it finds
+  it("searches and filters the data types", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    const search = screen.getByRole("searchbox", { name: "Search data types" });
+    await user.type(search, "bank");
+    expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("1 data type matches.");
+    expect(screen.getByRole("switch", { name: "Bank account number" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Phone number" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Personal Information/, level: 3 })).toBeNull();
+    await user.clear(search);
+    await user.type(search, "phone NUMBER");  // the label matches too, in any case
+    expect(screen.getByRole("switch", { name: "Phone number" })).toBeTruthy();
+    await user.clear(search);
+    await user.click(screen.getByRole("radio", { name: "Off" }));
+    expect(screen.getByRole("switch", { name: "Bank account number" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Person" })).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "On" }));
+    expect(screen.getByRole("switch", { name: "Person" })).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Bank account number" })).toBeNull();
+    await user.type(search, "zzz");
+    expect(screen.getAllByRole("status").map((s) => s.textContent))
+      .toContain("No data types match. Clear the search or show All.");
+    await user.clear(search);
+    await user.click(screen.getByRole("radio", { name: "All" }));
+    expect(screen.queryByRole("switch", { name: "Person" })).toBeNull();  // closed again
+  });
+
   it("needs at least one data type to continue", async () => {
     const user = userEvent.setup();
     const onContinue = vi.fn();
@@ -140,6 +200,7 @@ describe("Configure Detection", () => {
     const user = userEvent.setup();
     let latest: Setup | null = null;
     render(<Harness policies={[POLICY]} onSetup={(setup) => { latest = setup; }} />);
+    await openGroups();
     await user.click(screen.getByRole("button", { name: "Use policy HR records" }));
     // Its types (those the catalog still has), confidence, style, options and per-type styles.
     expect(latest).toEqual({
@@ -193,6 +254,7 @@ describe("Configure Detection", () => {
     const user = userEvent.setup();
     let latest: Setup | null = null;
     render(<CustomHarness onAdd={vi.fn()} onSetup={(setup) => { latest = setup; }} />);
+    await openGroups();
     const toggle = screen.getByRole("switch", { name: "Employee code" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");  // in no pack
     expect(screen.getByRole("heading", { name: /Custom/, level: 3 })).toBeTruthy();
@@ -254,6 +316,7 @@ describe("Configure Detection", () => {
   it("turns saving a policy off for a reviewer and says why; choosing data types stays on", async () => {
     const user = userEvent.setup();
     render(<AsRole role="reviewer"><Harness onSavePolicy={vi.fn(async () => null)} /></AsRole>);
+    await openGroups();
     expect((screen.getByRole("button", { name: "Save as Policy" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("You are signed in as a reviewer. Saving or deleting a policy or a custom data type "
       + "needs an administrator.")).toBeTruthy();

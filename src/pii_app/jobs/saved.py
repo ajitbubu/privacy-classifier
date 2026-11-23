@@ -29,6 +29,7 @@ import json
 import logging
 import os
 import re
+import socket
 import ssl
 import threading
 from base64 import b64encode
@@ -375,13 +376,53 @@ def hosts_of(kind: str, settings: dict[str, Any]) -> list[str]:
     return hosts
 
 
+def _network(entry: str) -> ipaddress.IPv4Network | ipaddress.IPv6Network | None:
+    try:
+        return ipaddress.ip_network(entry, strict=False)
+    except ValueError:
+        return None
+
+
+def _address(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    address = ipaddress.ip_address(text.split("%", 1)[0])  # an IPv6 zone is not the address
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        return address.ipv4_mapped
+    return address
+
+
+def host_allowed(host: str, allowed: tuple[str, ...]) -> bool:
+    """/cso of W24: an IP literal must be inside an IP range of the list; a name must match
+    a name pattern, or resolve only to addresses inside its IP ranges. A name pattern never
+    matches an IP literal, and an IP range is never compared as text, so a name such as
+    10.0.4.x.example cannot pass for an address in 10.0.4.0/24. (A name may still resolve
+    differently when the connector looks it up again a moment later: DNS rebinding is not
+    covered; see W24.)"""
+    networks = [n for n in map(_network, allowed) if n is not None]
+    patterns = [e for e in allowed if _network(e) is None]
+    try:
+        literal = _address(host)
+    except ValueError:
+        literal = None
+    if literal is not None:
+        return any(literal in network for network in networks)
+    if any(fnmatch.fnmatchcase(host, pattern) for pattern in patterns):
+        return True
+    if not networks:
+        return False
+    try:
+        found = {_address(str(info[4][0])) for info in socket.getaddrinfo(host, None)}
+    except (OSError, UnicodeError, ValueError):
+        return False  # not resolved: it cannot be shown to be inside a range
+    return bool(found) and all(any(a in network for network in networks) for a in found)
+
+
 def check_hosts(kind: str, settings: dict[str, Any], allowed: tuple[str, ...]) -> None:
-    """PII_SOURCE_HOSTS, when set: every host the form names must match one of its
-    patterns (source_host_not_allowed)."""
+    """PII_SOURCE_HOSTS, when set: every host the form names must be allowed by it
+    (host_allowed), else source_host_not_allowed."""
     if not allowed:
         return
     for host in hosts_of(kind, settings):
-        if not any(fnmatch.fnmatchcase(host, pattern) for pattern in allowed):
+        if not host_allowed(host, allowed):
             raise SavedSourceError("source_host_not_allowed")
 
 
