@@ -51,7 +51,7 @@ function CustomHarness({ onAdd = undefined as ((body: NewCustomType) => Promise<
 function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
                    onSavePolicy = undefined as ((name: string) => Promise<string | null>) | undefined,
                    onDeletePolicy = undefined as ((policy: Policy) => Promise<string | null>) | undefined,
-                   onSetup = (_setup: Setup) => {} }) {
+                   onSetup = (_setup: Setup) => {}, uploading = 0 }) {
   const [setup, setSetup] = useState<Setup>(defaultSetup(CATALOG));
   const [undo, setUndo] = useState<Setup | null>(null);
   onSetup(setup);
@@ -61,7 +61,7 @@ function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
         <ConfigureForm catalog={CATALOG} setup={setup} files={3} undo={undo} policies={policies}
                        onSavePolicy={onSavePolicy} onDeletePolicy={onDeletePolicy}
                        onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
-                       onBack={vi.fn()} onContinue={onContinue} />
+                       onBack={vi.fn()} onContinue={onContinue} uploading={uploading} />
       </AnnouncerProvider>
     </MemoryRouter>);
 }
@@ -107,6 +107,16 @@ describe("Configure Detection", () => {
     await user.click(screen.getByRole("radio", { name: "Strict" }));
     expect(screen.getByText(/Only flags findings confirmed by a checksum or a nearby label/)).toBeTruthy();
     expect(screen.queryByText(/Broad/)).toBeNull();
+  });
+
+  // web W7 (PRD U4): the person continued while files still upload; detection waits for them
+  it("waits for files still uploading before Start Detection", () => {
+    render(<Harness uploading={2} />);
+    expect(screen.getAllByRole("status").map((node) => node.textContent))
+      .toContain("2 files are still uploading. Detection can start once they have.");
+    for (const button of screen.getAllByRole("button", { name: /Start Detection/ })) {
+      expect((button as HTMLButtonElement).disabled).toBe(true);
+    }
   });
 
   it("needs at least one data type to continue", async () => {

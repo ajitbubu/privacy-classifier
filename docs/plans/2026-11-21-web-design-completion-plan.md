@@ -144,9 +144,15 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   finished steps link to their page); every page header is a card with a 24px title, on the
   canvas's muted background with 16px gaps. The rail already is the design system's Sidebar; its
   sections are enabled as their pages land (W21-W28).
-- [ ] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
+- [x] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
   meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
-  (U4, U9)
+  (U4, U9) Done 2026-11-22: the files live in an uploads store above the pages
+  (web/src/upload-queue/UploadQueue.tsx), so uploads keep running on Configure, whose Start Detection waits
+  for them; the server holds a reservation per file still streaming (migration 0024, renewed every
+  30 s, given up after 120 s), refuses `/start` while one is live (`uploads_in_progress`) and counts
+  them in the upload's size limit; `PATCH /v1/upload-scans/{id}` renames the upload. Files the
+  server cannot take go to the Not Added panel with the reason and the fix. PRD U4 Built; U9 stays
+  Partial (no scan groups).
 - [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
   shown, search and filter data types, sticky summary bar. (C5)
 - [x] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)

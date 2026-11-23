@@ -28,6 +28,10 @@ const TABLE: Record<string, ErrorCopy> = {
   scan_not_draft: { title: "This scan has already started.",
                     fix: "Start a new scan to add more files." },
   scan_has_no_files: { title: "Add at least one file first.", fix: "Upload a file, then continue." },
+  // web W7
+  uploads_in_progress: { title: "Some files are still uploading.",
+                         fix: "Detection can start once they have finished, or once you cancel them on Upload Files." },
+  upload_cancelled: { title: "The upload was cancelled.", fix: "Add the file again to upload it." },
   // gap T26b
   vault_not_configured: { title: "Tokenize isn't set up on this server.",
                           fix: "Choose another style, or set PII_VAULT_KEY_FILE, PII_VAULT_URL and PII_VAULT_RETENTION_DAYS and restart the API and the worker." },

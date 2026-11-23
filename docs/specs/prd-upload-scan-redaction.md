@@ -44,12 +44,12 @@ Primary user: the privacy / compliance officer. Secondary: the security analyst 
 | U1 | Upload by drag and drop or file picker; multiple files and whole folders in one go | Must | Built | No test drops files or picks a folder; the e2e flow uses the picker |
 | U2 | Accepted types: PDF, DOCX, DOC, PPTX, PPT, TXT, RTF, HTML, CSV, XLSX, XLS, Parquet, JSON, XML, LOG, EML, MSG, PST, JPG, PNG, TIFF, BMP, GIF, WEBP, DICOM, ZIP | Must | Partial | Missing DOC, PPTX, PPT, RTF, HTML, XLS, PST, BMP, GIF, WEBP, DICOM, ZIP. Extra: YAML, JSONL, Avro |
 | U3 | File type is read from the content, not the extension; an unsupported or corrupt file is rejected with a reason, and the other files continue | Must | Partial | Type comes from the extension; only PDF, image and OOXML content is checked, and only when the worker parses it. Per-file rejection with a reason works |
-| U4 | Per-file upload progress, with cancel and retry for a single file | Must | Partial | Progress and retry; no cancel while a file uploads |
+| U4 | Per-file upload progress, with cancel and retry for a single file | Must | Built | Progress, retry, and cancel while a file uploads (web W7); a folder is one row with its combined progress; the person can continue to Configure while files upload, and Start Detection waits for them (the server refuses `uploads_in_progress`) |
 | U5 | Limits shown before upload. Proposed: 2 GB per file, 20 GB and 5,000 files per upload; configurable by an admin | Must | Partial | Limits come from /v1/limits (ui design 1B): 2 GB only for streamed types, 10 MB for others; no file-count limit; constants, not admin settings |
 | U6 | Large files upload in chunks and resume after a dropped connection | Should | Not built | One streamed PUT; a drop means retrying the whole file |
 | U7 | ZIP archives are unpacked and each file inside is scanned, with a depth and size limit | Should | Not built | ZIP is not accepted |
 | U8 | Uploaded files are encrypted at rest and deleted after a retention period the admin sets (proposed default: 30 days) | Must | Built | Retention is PII_RETENTION_DAYS, default 7 days (ui eng D6), set in the environment, not the UI |
-| U9 | The user names the upload and can add it to an existing scan group for reporting | Could | Partial | The API takes a name; the UI names it "Upload <date>" and never asks. No scan groups |
+| U9 | The user names the upload and can add it to an existing scan group for reporting | Could | Partial | The person names the upload on Upload Files, and can rename it (PATCH /v1/upload-scans/{id}; web W7). No scan groups |
 
 ## Detection configuration
 

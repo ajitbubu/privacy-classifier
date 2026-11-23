@@ -119,6 +119,8 @@ export const api = {
   listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),
   getScan: (id: string) => request<Scan>("GET", `/v1/upload-scans/${id}`),
   createScan: (name: string) => request<Scan>("POST", "/v1/upload-scans", { name }),
+  // PRD U9 (web W7): the person names the upload
+  renameScan: (id: string, name: string) => request<Scan>("PATCH", `/v1/upload-scans/${id}`, { name }),
   startScan: (id: string, config: ScanConfig) =>
     request<Scan>("POST", `/v1/upload-scans/${id}/start`, config),
   control: (id: string, action: "pause" | "resume" | "stop") =>
@@ -167,10 +169,18 @@ export const api = {
 
 /** Upload one file as a raw body (never multipart), reporting progress. The
  *  name travels URL-encoded in a header, never in the URL. */
+/** signal (web W7, PRD U4): aborting cancels the upload; it rejects with upload_cancelled. */
 export function uploadFile(scanId: string, file: File,
-                           onProgress?: (fraction: number) => void): Promise<ScanFile> {
+                           onProgress?: (fraction: number) => void,
+                           signal?: AbortSignal): Promise<ScanFile> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new ApiError(0, "upload_cancelled"));
+      return;
+    }
     const xhr = new XMLHttpRequest();
+    signal?.addEventListener("abort", () => xhr.abort(), { once: true });
+    xhr.onabort = () => reject(new ApiError(0, "upload_cancelled"));
     xhr.open("PUT", `${API_BASE}/v1/upload-scans/${scanId}/files`);
     for (const [name, value] of Object.entries(baseHeaders())) xhr.setRequestHeader(name, value);
     xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));

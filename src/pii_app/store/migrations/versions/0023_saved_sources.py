@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0023"
-# PR #13 adds 0022; once it is merged this becomes "0022", so the chain stays one line.
+# It follows 0021: 0022 was never merged, and web W7's upload reservations follow this as 0024.
 down_revision = "0021"
 branch_labels = None
 depends_on = None
