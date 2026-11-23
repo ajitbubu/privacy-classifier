@@ -39,7 +39,7 @@ def test_a_kept_item_says_why(env):  # noqa: F811
     store.set_type_decision(scan_id, "PHONE", "keep", None, "Helpline", "alex")
     redact_all(store, storage, scan_id)
     [kept] = list_findings(store, "uploads", status="not_redacted")["rows"]
-    assert kept["entity"] == "PHONE" and kept["reason"] == "kept_by_reviewer"
+    assert kept["entity"] == "PHONE" and kept["reason"] == "report_only"  # web W14: a type rule
 
 
 def test_sources_are_their_own_scope_and_can_be_marked_not_sensitive(env, tmp_path):  # noqa: F811

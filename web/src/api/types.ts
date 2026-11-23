@@ -151,13 +151,17 @@ export interface OutcomeCounts { detected: number; redacted: number; not_redacte
 /** web W12 (PRD R2): occurrences, and the same counts in unique values (missing in counts saved
  *  before W12). A value whose occurrences ended differently counts once in each outcome. */
 export interface Counts extends OutcomeCounts { unique?: OutcomeCounts }
+export interface Residual { code: string; entity: string | null; locus: string | null; count: number }
 export interface Results {
   totals: Counts;
   by_type: (Counts & { entity: string })[];
   files: (Counts & { file_id: string; name: string; coverage: Coverage | null;
                      coverage_reasons: CoverageReason[]; error_code: string | null;
                      outcome: "awaiting" | "queued" | "running" | "verified" | "not_redacted" | "failed";
-                     outcome_reason: string | null; downloadable: boolean; extension?: string })[];
+                     outcome_reason: string | null; downloadable: boolean; extension?: string;
+                     /** web W14 (PRD R7): what the re-scan of a refused copy still found (missing
+                      *  in counts saved before W14). A data type and place, never a value. */
+                     residuals?: Residual[] })[];
   /** web W12 (PRD R10): the counts cover part of the scan (missing: whole, or saved before W12). */
   partial?: { reason: "running" | "paused" | "stopped"; files_not_scanned: number } | null;
   coverage: Record<Coverage, number>;

@@ -186,8 +186,14 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   the shape for black out, asterisks and label only; images and PDF pages say "black box", PDF
   form fields "left out of the copy" (X9). A viewer keeps the counts by file and type. Every
   Redacted and Not Redacted count links to its tab filtered (?entity=, ?file=). No migration.
-- [ ] **W14** Not Redacted reasons "report only" and "dismissed"; what remained after verification,
-  every residual by type and location. (R6, R7)
+- [x] **W14** Not Redacted reasons "report only" and "dismissed"; what remained after verification,
+  every residual by type and location. (R6, R7) Built 2026-11-23: the reason comes from where the
+  approved Keep came from (store.kept_because): a reviewer on that finding is "dismissed", a type
+  rule "report_only", an unconfirmed finding "kept_needs_review"; no new decision value was needed.
+  The re-scan of a copy collects every leftover (redact.Masked collect=True) instead of stopping
+  at the first; the refused file's row keeps {code, entity, locus, count} (migration 0028,
+  redaction_files.residuals; at most 200 places, then one entry counts the rest). The Not
+  Redacted tab lists them under Left After Verification. Images and PDF pages: code only.
 - [ ] **W15** Preview: samples by page or message, compare styles without changing the approval, page
   context for reviewers (K6), approval copy.
 - [x] **W16** Per-file progress and the OCR stage; retry a failed file. (P5, P6, P9) Built 2026-11-23:
@@ -590,8 +596,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | C7 | Partial | stays (K9) | | R2 | Not built | W12 |
 | C10 | Partial | W30 | | R4 | Partial | W12 |
 | P1 | Partial | W10 | | R5 | Built | W2, W13 |
-| P3 | Partial | W5 | | R6 | Partial | W14 |
-| P4 | Not built | W5 | | R7 | Partial | W14 |
+| P3 | Partial | W5 | | R6 | Built | W14 |
+| P4 | Not built | W5 | | R7 | Built | W14 |
 | P5 | Partial | W16 | | R8 | Partial | W17 |
 | P6 | Partial | W16 | | R9 | Built | W13 |
 | P7 | Partial | W11 | | R10 | Partial | W12 |

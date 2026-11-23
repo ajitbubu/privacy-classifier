@@ -649,6 +649,10 @@ def test_the_stored_copy_is_re_extracted_before_it_is_verified(env, monkeypatch,
     file = svc.outputs(scan_id)["files"][0]
     assert (file["status"], file["reason_code"], file["output_key"]) == (
         "not_redacted", "residual_detection", None)
+    # web W14 (PRD R7): what remained, by data type and place, never the value
+    assert file["residuals"] == [{"code": "residual_detection", "entity": "EMAIL", "locus": "text",
+                                  "count": 1}]
+    assert "alex" not in str(file["residuals"])
     assert _stored_keys(storage) == before  # the leaking copy was deleted
 
 
@@ -692,6 +696,8 @@ def test_an_approved_value_left_at_an_unreported_position_is_refused(env, monkey
     file = svc.outputs(scan_id)["files"][0]
     assert (file["status"], file["reason_code"], file["output_key"]) == (
         "not_redacted", "approved_value_left", None)
+    assert file["residuals"] == [{"code": "approved_value_left", "entity": "EMAIL",  # web W14
+                                  "locus": "text", "count": 1}]
     assert _stored_keys(storage) == before
 
 
@@ -744,3 +750,35 @@ def test_the_api_and_the_worker_give_redaction_the_key_ring(tmp_path, monkeypatc
     assert seen[0] is keyring
     assert seen[1] is not None and seen[1].fingerprint("EMAIL", "a@example.org") == \
         keyring.fingerprint("EMAIL", "a@example.org")
+
+
+# web W14 (PRD R7): every leftover is listed, not just the first; past MAX_RESIDUALS places one
+# entry counts the rest, so the list is never silently cut short. A verified copy has none.
+def test_every_residual_is_listed_and_the_rest_counted(monkeypatch):
+    from pii_app.schema import Document
+    from pii_app.transform import redact, redaction_service
+    from pii_app.transform.redact import Masked
+
+    class Found:
+        def __init__(self, entity, path, start):
+            self.entity, self.start, self.end, self.fingerprint = entity, start, start + 4, None
+            self.anchor = type("Anchor", (), {"path": path})()
+
+    findings = [Found("EMAIL", "csv/row/1", 0), Found("EMAIL", "csv/row/1", 10),
+                Found("PHONE", "csv/row/2", 0), Found("EMAIL", "csv/row/3", 0)]
+    placed = [(f.anchor.path, f.start, f.end, "label") for f in findings]
+    monkeypatch.setattr(redact, "MAX_RESIDUALS", 2)
+    masked = Masked(placed, collect=True)
+    masked.check([Document(segments=[])], lambda _d: findings)
+    assert masked.residuals == [
+        {"code": "residual_detection", "entity": "EMAIL", "locus": "csv/row/1", "count": 2},
+        {"code": "residual_detection", "entity": "PHONE", "locus": "csv/row/2", "count": 1}]
+    file: dict = {}
+    redaction_service._note_residuals(file, masked)
+    assert file["residuals"][-1] == {"code": "residuals_not_listed", "entity": None, "locus": None,
+                                     "count": 1}
+    with pytest.raises(redact.RedactionError, match="residual_detection"):  # without collect: the first
+        Masked(placed).check([Document(segments=[])], lambda _d: findings)
+    clean: dict = {}
+    redaction_service._note_residuals(clean, Masked([], collect=True))
+    assert "residuals" not in clean

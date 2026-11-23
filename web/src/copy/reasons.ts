@@ -2,6 +2,10 @@
  *  reason says how to fix it). Unknown codes still show their code. */
 const REASONS: Record<string, { text: string; fix: string }> = {
   kept_by_reviewer: { text: "Kept by reviewer", fix: "Change the decision in Preview to redact it." },
+  // web W14 (PRD R6): where a Keep came from
+  dismissed: { text: "Dismissed by a reviewer", fix: "Change that finding's decision in Preview to redact it, then approve again." },
+  report_only: { text: "Report only: its data type is reported, not redacted",
+                 fix: "Set the data type to Redact in Preview, then approve again." },
   // canvas 04a: an item no approval covers yet says why it isn't redacted.
   awaiting_approval: { text: "Waiting for a reviewer to approve its redaction",
                        fix: "Start a redaction job for this scan, check the preview, and approve it." },
@@ -24,6 +28,10 @@ const REASONS: Record<string, { text: string; fix: string }> = {
                          fix: "Nothing was written. Scan the file again, then approve." },
   residual_detection: { text: "A value was still detected after masking",
                         fix: "Choose a stricter style (Black Out or Label) for this type." },
+  approved_value_left: { text: "A value approved for redaction was still in the copy",
+                         fix: "Nothing was written. Scan the file again, then approve." },
+  // web W14 (PRD R7): more places were left than the list holds
+  residuals_not_listed: { text: "More places were still detected", fix: "Fix the places listed, then approve again." },
   position_unmapped: { text: "A finding couldn't be located in the file safely",
                        fix: "The file was left unchanged. Scan it again." },
   position_out_of_range: { text: "A finding couldn't be located in the file safely",

@@ -50,6 +50,15 @@ from ..schema import Fingerprint, StoredFinding
 # gap T33: provenance of a finding kept by default because it needs review.
 NEEDS_REVIEW = "default:needs_review"
 
+
+def kept_because() -> Any:
+    """web W14 (PRD R6): where an approval item's decision came from, as Scan Results names a
+    Keep: "occurrence" (a reviewer dismissed that finding), "rule" (its data type is report
+    only) or "review" (kept because nobody confirmed it, gap T33). None otherwise."""
+    provenance = approval_items.c.provenance
+    return sa.case((provenance == NEEDS_REVIEW, "review"), (provenance == "occurrence", "occurrence"),
+                   (provenance.like("rule:%"), "rule"), else_=None)
+
 log = logging.getLogger(__name__)
 metadata = sa.MetaData()
 
@@ -452,6 +461,9 @@ redaction_files = sa.Table(
     sa.Column("reason_code", sa.String(100), nullable=True),
     sa.Column("output_key", sa.String(200), nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
+    # web W14 (PRD R7, migration 0028): what the re-scan of the copy still found: a list of
+    # {code, entity, locus, count}, never a value. None when nothing was left (or not re-scanned).
+    sa.Column("residuals", sa.JSON, nullable=True),
 )
 
 # web W21 (migration 0020): generated reports, kept whole. Counts, masked names and fixed
@@ -1408,7 +1420,7 @@ class Store:
         """A scan's current occurrences with their file, shape, score and the decision the
         given approval made for each (None when it doesn't cover it), as outcome_counts
         counts them. Positions and shapes only; never a value."""
-        for_review = sa.case((approval_items.c.provenance == NEEDS_REVIEW, 1), else_=0)
+        kept = kept_because()
         item = (approval_items.c.occurrence_id == occurrences.c.id) & (
             approval_items.c.approval_id == approval_id)
         with self._read() as conn:
@@ -1420,7 +1432,7 @@ class Store:
                           scan_files.c.finished_ms.label("file_finished_ms"),
                           approval_items.c.decision.label("approved_decision"),
                           approval_items.c.style.label("approved_style"),
-                          for_review.label("for_review"))
+                          kept.label("kept"))
                 .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
                 .join(findings, findings.c.id == occurrences.c.finding_id)
                 .outerjoin(approval_items, item)
@@ -3047,7 +3059,8 @@ class Store:
 
     def record_redaction_file(self, run_id: str, generation: int, scan_file_id: str,
                               status: str, reason_code: str | None,
-                              output_key: str | None) -> None:
+                              output_key: str | None,
+                              residuals: list[dict[str, Any]] | None = None) -> None:
         if status not in ("verified", "not_redacted", "failed"):
             raise StoreError("invalid_status")
         now = self.clock()
@@ -3057,7 +3070,7 @@ class Store:
                          .where(redaction_files.c.run_id == run_id)
                          .where(redaction_files.c.scan_file_id == scan_file_id)
                          .values(status=status, reason_code=reason_code, output_key=output_key,
-                                 finished_ms=now))
+                                 finished_ms=now, residuals=residuals or None))
 
     def finish_redaction_run(self, run_id: str, generation: int, state: str,
                              error_code: str | None = None) -> None:
@@ -3091,34 +3104,35 @@ class Store:
         """Current findings grouped by (file, entity, approved decision, style
         and whether it was kept only because it needs review), where the decision
         is the given approval's item for that finding or None when the approval
-        doesn't cover it: (scan_file_id, entity, decision, style, for_review, count)."""
-        for_review = sa.case((approval_items.c.provenance == NEEDS_REVIEW, 1), else_=0)
+        doesn't cover it: (scan_file_id, entity, decision, style, kept, count), where kept
+        says where a Keep came from (kept_because)."""
+        kept = kept_because()
         item = (approval_items.c.occurrence_id == occurrences.c.id) & (
             approval_items.c.approval_id == approval_id)
         with self._read() as conn:
             return [tuple(r) for r in conn.execute(
                 sa.select(occurrences.c.scan_file_id, occurrences.c.entity,
                           approval_items.c.decision, approval_items.c.style,
-                          for_review, sa.func.count())
+                          kept, sa.func.count())
                 .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
                 .outerjoin(approval_items, item)
                 .where(scan_files.c.scan_id == scan_id)
                 .where(occurrences.c.run_id == scan_files.c.run_id)
                 .group_by(occurrences.c.scan_file_id, occurrences.c.entity,
                           approval_items.c.decision, approval_items.c.style,
-                          for_review)).all()]
+                          kept)).all()]
 
     def outcome_values(self, scan_id: str, approval_id: str | None) -> list[tuple[Any, ...]]:
         """web W12 (PRD R2): the distinct values behind outcome_counts, each known only by
-        its keyed digest: (scan_file_id, entity, key_id, value_digest, decision, for_review),
+        its keyed digest: (scan_file_id, entity, key_id, value_digest, decision, kept),
         once per value, file and decision. Never a value."""
-        for_review = sa.case((approval_items.c.provenance == NEEDS_REVIEW, 1), else_=0)
+        kept = kept_because()
         item = (approval_items.c.occurrence_id == occurrences.c.id) & (
             approval_items.c.approval_id == approval_id)
         with self._read() as conn:
             return [tuple(r) for r in conn.execute(
                 sa.select(occurrences.c.scan_file_id, occurrences.c.entity, findings.c.key_id,
-                          findings.c.value_digest, approval_items.c.decision, for_review)
+                          findings.c.value_digest, approval_items.c.decision, kept)
                 .distinct()
                 .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
                 .join(findings, findings.c.id == occurrences.c.finding_id)
