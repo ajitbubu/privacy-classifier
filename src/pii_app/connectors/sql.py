@@ -11,7 +11,10 @@ One asset per table (or view). Three modes:
                      EXACT_COUNT_LIMIT rows is neither counted nor sorted: the
                      total is the estimate, written "sampled:<read>/~<total>",
                      and random rows come from TABLESAMPLE SYSTEM, so a large
-                     table is not read in full twice a run.
+                     table is not read in full twice a run. On MySQL and
+                     MariaDB (gap T57) the estimate is information_schema's
+                     TABLE_ROWS and random rows are those a RAND() filter keeps:
+                     not counted or sorted whole, but read once.
   full               every row (still split into documents of MAX_CHARS).
   metadata_only      column names only, no values read. Name matches are kept
                      in the asset's metadata as name-based candidates with tier
@@ -25,29 +28,34 @@ Safety:
 - Table and column names come from reflection and are quoted by SQLAlchemy;
   no SQL is built from strings.
 - The connection is read-only where the engine allows it (SQLite query_only,
-  PostgreSQL default_transaction_read_only) and PostgreSQL statements time out.
+  PostgreSQL default_transaction_read_only, MySQL and MariaDB SET SESSION
+  TRANSACTION READ ONLY) and statements time out on PostgreSQL, MySQL
+  (max_execution_time, reads only) and MariaDB (max_statement_time).
 - Binary columns (BLOB, BYTEA, VARBINARY...) are skipped and listed.
 - The connection URL holds a password, so it is read from a secret file and
   never logged; errors carry fixed codes only.
-- Only drivers that are installed work: SQLite (built in) and PostgreSQL (the
-  `postgres` extra). MySQL, SQL Server and Oracle drivers are not bundled
+- Only drivers that are installed work: SQLite (built in), PostgreSQL (the
+  `postgres` extra) and MySQL or MariaDB through PyMySQL (the `mysql` extra,
+  gap T57; a mysql:// or mariadb:// URL with no driver named uses it, never
+  the GPL mysqlclient). SQL Server and Oracle drivers are not bundled
   (licensing, gap F3); such a URL fails with sql_driver_missing.
 """
 
 import fnmatch
 import re
+import warnings
 from collections.abc import Callable, Iterator
-from pathlib import Path
 from typing import Any
 
 import sqlalchemy as sa
 
 from ..extract.core import MAX_CELLS, _batched, table_segments
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError
+from .base import AssetReadError, AssetRef, SourceError, read_secret
 
 STATEMENT_TIMEOUT_MS = 60_000
-EXACT_COUNT_LIMIT = 1_000_000  # PostgreSQL: above this estimate, no count(*), no sort
+EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
+MYSQL = ("mysql", "mariadb")  # SQLAlchemy's dialect names for MySQL and MariaDB (gap T57)
 SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than needed
 
 # Column-name rules for metadata_only mode, matched against the name's
@@ -91,9 +99,23 @@ def _random(dialect: str) -> Any:
     return sa.func.random()  # sqlite, postgresql
 
 
+def mysql_driver(url: sa.engine.URL) -> sa.engine.URL:
+    """gap T57: a mysql:// or mariadb:// URL with no driver named uses PyMySQL (MIT), not
+    SQLAlchemy's default, mysqlclient (GPL)."""
+    if url.drivername in MYSQL:
+        return url.set(drivername=f"{url.drivername}+pymysql")
+    return url
+
+
 def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
-    """PostgreSQL's row estimate for a plain or materialised table; None when
+    """The catalogue's row estimate for a plain or materialised table; None when
     there is none (a view, another engine, a table never analysed)."""
+    if conn.dialect.name in MYSQL:  # gap T57: InnoDB's estimate, NULL for a view
+        query = sa.text("SELECT table_rows FROM information_schema.tables "
+                        "WHERE table_schema = COALESCE(:schema, DATABASE()) "
+                        "AND table_name = :name AND table_type = 'BASE TABLE'")
+        value = conn.execute(query, {"schema": table.schema, "name": table.name}).scalar()
+        return None if value is None else int(value)
     if conn.dialect.name != "postgresql":
         return None
     # The quoted name, as SQL would write it: to_regclass parses it, so a name
@@ -172,12 +194,9 @@ class SqlConnector:
     def engine(self) -> sa.Engine:
         if self._engine is not None:
             return self._engine
+        url = read_secret(self.url_secret, "sql_url_secret_unreadable")  # a file, or memory
         try:
-            url = Path(self.url_secret).read_text(encoding="utf-8").strip()
-        except OSError:
-            raise SourceError("sql_url_secret_unreadable") from None
-        try:
-            parsed = sa.engine.make_url(url)
+            parsed = mysql_driver(sa.engine.make_url(url))
         except sa.exc.ArgumentError:
             raise SourceError("sql_url_invalid") from None
         connect_args = {}
@@ -199,6 +218,16 @@ class SqlConnector:
             try:
                 if dialect == "sqlite":
                     cursor.execute("PRAGMA query_only = ON")
+                elif dialect in MYSQL:  # gap T57: the session's, so a rollback keeps it
+                    cursor.execute("SET SESSION TRANSACTION READ ONLY")
+                    cursor.execute("SELECT VERSION()")
+                    if "mariadb" in str(cursor.fetchone()[0]).lower():
+                        cursor.execute("SET SESSION max_statement_time = "
+                                       f"{STATEMENT_TIMEOUT_MS / 1000:g}")
+                    else:
+                        cursor.execute(f"SET SESSION max_execution_time = "
+                                       f"{int(STATEMENT_TIMEOUT_MS)}")
+                    dbapi_connection.commit()
             finally:
                 cursor.close()
 
@@ -252,8 +281,12 @@ class SqlConnector:
             schema = ref.metadata.get("schema")
             name = ref.locator[len(schema) + 1:] if schema else ref.locator
             try:
-                self._tables[ref.locator] = sa.Table(name, sa.MetaData(), schema=schema,
-                                                     autoload_with=self.engine())
+                with warnings.catch_warnings():
+                    # "Did not recognize type ... of column <name>": a name can hold personal
+                    # data (gap T57: MySQL's spatial types).
+                    warnings.simplefilter("ignore", sa.exc.SAWarning)
+                    self._tables[ref.locator] = sa.Table(name, sa.MetaData(), schema=schema,
+                                                         autoload_with=self.engine())
             except sa.exc.SQLAlchemyError:
                 raise AssetReadError("sql_table_unreadable") from None
         return self._tables[ref.locator]
@@ -306,6 +339,18 @@ class SqlConnector:
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
 
+        # gap T57: a column of a type SQLAlchemy does not know (MySQL's spatial types) can
+        # still hold bytes: it is skipped as a binary column is, never read as text.
+        raw = {i for row in rows for i, value in enumerate(row)
+               if isinstance(value, (bytes, bytearray, memoryview))}
+        if raw:
+            self.stats["binary_columns_skipped"] += len(raw)
+            extra["binary_columns_skipped"] = sorted(
+                self.mask(c.name) for c in [*binary, *(textual[i] for i in raw)])
+            whole = "partial:binary_columns_skipped"
+            keep = [i for i in range(len(textual)) if i not in raw]
+            textual = [textual[i] for i in keep]
+            rows = [tuple(row[i] for i in keep) for row in rows]
         columns = [(c.name, type(c.type).__name__.upper()) for c in textual]
         return rows_result(columns, rows, total, estimated, whole, extra, mask=self.mask,
                            retention_rules=self.retention_rules, now_ms=self.now_ms)
@@ -315,9 +360,15 @@ class SqlConnector:
         """A query for up to sample_rows random rows of `columns`."""
         if not estimated:
             return sa.select(*columns).order_by(_random(dialect)).limit(self.sample_rows)
+        share = min(1.0, self.sample_rows * SAMPLE_OVERDRAW / max(total, 1))
+        if dialect in MYSQL:
+            # gap T57: no TABLESAMPLE. Keep a share of the rows as they are read, then sort
+            # only those: one pass over the table, no count(*) and no sort of every row.
+            return (sa.select(*columns).where(sa.func.rand() < share)
+                    .order_by(_random(dialect)).limit(self.sample_rows))
         # Large PostgreSQL table: read a share of its pages instead of sorting
         # every row. The share is small, so a sort of what it returns is cheap.
-        percent = min(100.0, 100.0 * self.sample_rows * SAMPLE_OVERDRAW / max(total, 1))
+        percent = 100.0 * share
         sample = sa.tablesample(table, sa.func.system(percent))
         sampled = [sample.c[c.name] for c in columns]
         return sa.select(*sampled).order_by(_random(dialect)).limit(self.sample_rows)

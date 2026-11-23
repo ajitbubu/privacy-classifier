@@ -109,6 +109,24 @@ def load_vault_key(path: str) -> VaultKey:
     return VaultKey(_secret_key(path, "vault"))
 
 
+class SourceKey(bytes):
+    """The key of source credentials saved in the web UI (web W24). Never printed."""
+
+    def __repr__(self) -> str:
+        return "SourceKey(<hidden>)"
+
+    __str__ = __repr__
+
+
+def load_source_key(path: str | None) -> SourceKey | None:
+    """web W24: the key in PII_SOURCE_KEY_FILE (same rules as the pseudonym key). Not the
+    storage key, the fingerprint key ring, the pseudonym key or the vault key. None when no
+    file is configured: sources that need credentials are then refused."""
+    if not path:
+        return None
+    return SourceKey(_secret_key(path, "source"))
+
+
 def _read_json(path: str | None, missing_code: str) -> object:
     if not path:
         raise KeyConfigError(missing_code)

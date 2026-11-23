@@ -425,6 +425,33 @@ class _Heartbeat(threading.Thread):
                 return
 
 
+def probe_source(connector: Any, limit: int | None = None) -> dict[str, Any]:
+    """List the source and read its first asset, scanning and storing nothing: `sources
+    test`, and Test Connection in the web UI (web W24). Counts and fixed codes only, never a
+    name. With a limit, listing stops after that many assets ("more": True). Returns
+    {"error": code} when the source cannot be listed, else {"status": "ok" | "failed",
+    "assets", "more", "first_asset_read": None | "ok" | code}."""
+    first, count, more = None, 0, False
+    try:
+        for ref in connector.list_assets():
+            first = first or ref
+            count += 1
+            if limit is not None and count >= limit:
+                more = True
+                break
+    except SourceError as exc:
+        return {"error": exc.code}
+    read = None
+    if first is not None:
+        try:
+            getattr(connector, "probe", connector.read)(first)
+            read = "ok"
+        except AssetReadError as exc:
+            read = exc.code
+    return {"status": "ok" if read in (None, "ok") else "failed", "assets": count,
+            "more": more, "first_asset_read": read}
+
+
 def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
     source = job.source
     if source.kind == "sql":

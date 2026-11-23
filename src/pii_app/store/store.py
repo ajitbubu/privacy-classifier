@@ -455,16 +455,38 @@ reports = sa.Table(
 
 # gap T59 (migration 0021): folder sources chosen in the web UI, read in place by the upload
 # worker. Their runs and findings are under `sources` (kind fs), as any job's are.
+# web W24 (migration 0023): since then a source saved in the UI of any kind: `settings` is
+# its job source without secrets, `credentials` its secrets encrypted under the source key
+# (jobs/saved.py). root is a folder source's folder, None for the other kinds.
 folder_sources = sa.Table(
     "folder_sources", metadata,
     sa.Column("name", sa.String(100), primary_key=True),
-    sa.Column("root", sa.Text, nullable=False),
+    sa.Column("root", sa.Text, nullable=True),
     sa.Column("interval_minutes", sa.Integer, nullable=True),
     sa.Column("created_by", sa.String(200), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
     sa.Column("requested_by", sa.String(200), nullable=True),
     sa.Column("requested_ms", sa.BigInteger, nullable=True),
     sa.Column("last_attempt_ms", sa.BigInteger, nullable=True),
+    sa.Column("kind", sa.String(20), nullable=False, server_default="fs"),
+    sa.Column("settings", sa.JSON, nullable=True),
+    sa.Column("credentials", sa.LargeBinary, nullable=True),
+    sa.Column("credentials_set_by", sa.String(200), nullable=True),
+    sa.Column("credentials_set_ms", sa.BigInteger, nullable=True),
+)
+
+# web W24: who created, changed, tested, ran or deleted a saved source, and the outcome's
+# fixed code; never a setting's value or a credential.
+source_events = sa.Table(
+    "source_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("name", sa.String(100), nullable=False),
+    sa.Column("kind", sa.String(20), nullable=False),
+    sa.Column("action", sa.String(30), nullable=False),
+    sa.Column("outcome", sa.String(80), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Index("ix_source_events_name", "name", "created_ms"),
 )
 
 # web W7 (migration 0022): a file still streaming into a draft scan. Renewed as its bytes
@@ -1304,14 +1326,26 @@ class Store:
             row = conn.execute(sa.select(reports).where(reports.c.id == report_id)).first()
         return dict(row._mapping) if row else None
 
-    # gap T59: folder sources kept here, run by the upload worker
+    # gap T59: folder sources kept here, run by the upload worker; web W24: and sources of
+    # any kind saved in the UI, with their encrypted credentials (jobs/saved.py).
     def add_folder_source(self, name: str, root: str, interval_minutes: int | None,
                           actor: str, scan_now: bool) -> dict[str, Any]:
         """A new folder source; source_name_taken when any source (from a job file too)
         already has the name."""
+        return self.add_saved_source(name, "fs", interval_minutes, actor, scan_now, root=root)
+
+    def add_saved_source(self, name: str, kind: str, interval_minutes: int | None, actor: str,
+                         scan_now: bool, *, root: str | None = None,
+                         settings: dict[str, Any] | None = None,
+                         credentials: bytes | None = None) -> dict[str, Any]:
+        """A new saved source (web W24); source_name_taken when any source (from a job file
+        too) already has the name. Recorded in source_events."""
         now = self.clock()
-        row = {"name": name, "root": root, "interval_minutes": interval_minutes,
-               "created_by": actor, "created_ms": now,
+        row = {"name": name, "kind": kind, "root": root, "settings": settings,
+               "credentials": credentials,
+               "credentials_set_by": actor if credentials is not None else None,
+               "credentials_set_ms": now if credentials is not None else None,
+               "interval_minutes": interval_minutes, "created_by": actor, "created_ms": now,
                "requested_by": actor if scan_now else None,
                "requested_ms": now if scan_now else None, "last_attempt_ms": None}
         try:
@@ -1319,27 +1353,101 @@ class Store:
                 if conn.execute(sa.select(sources.c.id).where(sources.c.name == name)).first():
                     raise StoreError("source_name_taken")
                 conn.execute(folder_sources.insert().values(**row))
+                self._source_event(conn, name, kind, "created", None, actor)
+                if scan_now:
+                    self._source_event(conn, name, kind, "scan_requested", None, actor)
         except sa.exc.IntegrityError:
             raise StoreError("source_name_taken") from None
         return row
 
+    def update_saved_source(self, name: str, *, settings: dict[str, Any],
+                            interval_minutes: int | None, actor: str,
+                            credentials: bytes | None = None, root: str | None = None) -> bool:
+        """web W24: new settings and schedule (and a folder source's folder); new credentials
+        when given, else the stored ones are kept. False when there is no such source."""
+        values: dict[str, Any] = {"settings": settings, "interval_minutes": interval_minutes}
+        if root is not None:
+            values["root"] = root
+        if credentials is not None:
+            values.update(credentials=credentials, credentials_set_by=actor,
+                          credentials_set_ms=self.clock())
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(**values))
+            self._source_event(conn, name, kind, "changed", None, actor)
+            if credentials is not None:
+                self._source_event(conn, name, kind, "credentials_set", None, actor)
+        return True
+
     def folder_sources(self) -> list[dict[str, Any]]:
+        """Folder sources only (gap T59's list)."""
+        return [row for row in self.saved_sources() if row["kind"] == "fs"]
+
+    def saved_sources(self) -> list[dict[str, Any]]:
+        """Every saved source, without its credentials: only whether they are set, by whom
+        and when (web W24: write-only)."""
         with self._read() as conn:
             rows = conn.execute(sa.select(folder_sources).order_by(folder_sources.c.name)).all()
-        return [dict(r._mapping) for r in rows]
+        out = []
+        for row in rows:
+            item = dict(row._mapping)
+            item["credentials_set"] = item.pop("credentials") is not None
+            out.append(item)
+        return out
+
+    def saved_source(self, name: str) -> dict[str, Any] | None:
+        """One saved source with its encrypted credentials, for a test or a run only."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(folder_sources)
+                               .where(folder_sources.c.name == name)).first()
+        return dict(row._mapping) if row else None
 
     def request_folder_scan(self, name: str, actor: str) -> bool:
-        """Run Now. False when there is no such folder source."""
+        """Run Now. False when there is no such saved source."""
         with self.engine.begin() as conn:
-            done = conn.execute(folder_sources.update().where(folder_sources.c.name == name)
-                                .values(requested_by=actor, requested_ms=self.clock()))
-        return bool(done.rowcount)
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(requested_by=actor, requested_ms=self.clock()))
+            self._source_event(conn, name, kind, "scan_requested", None, actor)
+        return True
 
-    def delete_folder_source(self, name: str) -> bool:
-        """The definition only: its runs and findings stay under `sources`."""
+    def delete_folder_source(self, name: str, actor: str = "system") -> bool:
+        """The definition and its credentials only: its runs and findings stay under
+        `sources`."""
         with self.engine.begin() as conn:
-            done = conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
-        return bool(done.rowcount)
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
+            self._source_event(conn, name, kind, "deleted", None, actor)
+        return True
+
+    def record_source_event(self, name: str, kind: str, action: str, outcome: str | None,
+                            actor: str) -> None:
+        """web W24: an event that changes nothing else (a test, a run's refusal)."""
+        with self.engine.begin() as conn:
+            self._source_event(conn, name, kind, action, outcome, actor)
+
+    def _source_event(self, conn: sa.Connection, name: str, kind: str, action: str,
+                      outcome: str | None, actor: str) -> None:
+        conn.execute(source_events.insert().values(name=name, kind=kind, action=action,
+                                                   outcome=outcome, actor=actor,
+                                                   created_ms=self.clock()))
+
+    def source_events(self, name: str | None = None, limit: int = 100) -> list[dict[str, Any]]:
+        query = sa.select(source_events).order_by(source_events.c.id.desc()).limit(limit)
+        if name is not None:
+            query = query.where(source_events.c.name == name)
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(query).all()]
 
     def claim_folder_scan(self) -> dict[str, Any] | None:
         """The folder source to run now, claimed: one asked for with Run Now (oldest first),

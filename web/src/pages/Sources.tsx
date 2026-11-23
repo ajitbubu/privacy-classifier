@@ -4,11 +4,10 @@
  * connect another.
  *
  * Only connectors this release has are offered (web K13); the rest are listed as not
- * available. A source is still connected by a job file: the long-term Add Source wizard takes
- * credentials in the browser, which waits for its security review (web W24: encrypted
- * credentials, Test Connection, allowed roots). Until then the panel gives the job file to
- * write, with secrets in files the job names (never typed here), and the commands to test
- * and schedule it. The only thing typed is the source's name.
+ * available. web W24 (decided 2026-11-22): an administrator connects a source here with its
+ * credentials, tests the connection and saves it (SourceForm.tsx); the worker scans it.
+ * Credentials are write-only and kept encrypted on the server. The job file stays one click
+ * away, and is what other roles see.
  *
  * gap T59: a folder on the scanning machine needs no job file: an administrator picks it
  * (Scan a Folder) and the worker reads it in place, now and optionally on an interval.
@@ -19,8 +18,9 @@ import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { FolderListing, SourceView } from "../api/types";
+import type { FolderListing, SavedSource, SourceForm, SourceForms, SourceView } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
+import { SourceDialog } from "./SourceForm";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
@@ -49,10 +49,11 @@ export const CONNECTORS: Connector[] = [
   { kind: "sftp", name: "SFTP", group: "files", icon: Server, examples: "A server's folders over SSH",
     auth: "A key or password file, and the server's pinned host key",
     template: JOB("<sftp-name>", "  kind: sftp\n  host: <host>\n  username: <user>\n  known_hosts_secret: /run/secrets/<known-hosts-file>\n  key_secret: /run/secrets/<private-key-file>\n  root: .") },
-  { kind: "sql", name: "PostgreSQL", group: "databases", icon: Database,
+  // gap T57: MySQL and MariaDB through the same connector (the `mysql` extra)
+  { kind: "sql", name: "PostgreSQL, MySQL or MariaDB", group: "databases", icon: Database,
     examples: "One asset per table; sampled, full or column names only",
     auth: "A read-only database user",
-    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://...\n  include: [\"public.*\"]") },
+    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://... or mysql://...\n  include: [\"*\"]") },
   { kind: "s3", name: "Amazon S3 and compatible stores", group: "cloud", icon: Cloud,
     examples: "S3, MinIO, Ceph",
     auth: "A read-only key in a JSON file, or the default credential chain",
@@ -84,8 +85,8 @@ const GROUPS: { id: Group; label: string; desc: string }[] = [
   { id: "cloud", label: "Cloud storage", desc: "Buckets and document libraries" },
 ];
 
-export const NOT_AVAILABLE = ["MySQL", "SQL Server", "Oracle", "SharePoint Server (on-premises)",
-                              "OneDrive", "Microsoft 365 Mail"];
+export const NOT_AVAILABLE = ["SQL Server", "Oracle", "SharePoint Server (on-premises)", "OneDrive",
+                              "Microsoft 365 Mail"];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
 
@@ -115,14 +116,19 @@ function JobFile({ text, label }: { text: string; label: string }) {
   );
 }
 
-function ConnectDrawer({ connector, sourceName, onClose }: {
+function ConnectDrawer({ connector, sourceName, onClose, onPick }: {
   connector: Connector | null; sourceName?: string; onClose: () => void;
+  /** web W24: true when the page connects it another way (a form, the folder picker). */
+  onPick?: (c: Connector) => boolean;
 }) {
   const announce = useAnnounce();
   const [chosen, setChosen] = useState<Connector | null>(connector);
   const [name, setName] = useState(sourceName ?? connector?.name ?? "");
   const existing = sourceName !== undefined;
-  const choose = (c: Connector | null) => { setChosen(c); setName(c?.name ?? ""); };
+  const choose = (c: Connector | null) => {
+    if (c && onPick?.(c)) return;
+    setChosen(c); setName(c?.name ?? "");
+  };
   const text = chosen ? jobFile(chosen, name) : "";
   const file = `${slug(name)}.yaml`;
   async function copy() {
@@ -343,13 +349,41 @@ export function Sources() {
   const { data, error, refresh } = usePoll(api.sources, 30_000);
   const announce = useAnnounce();
   const can = useCan();
-  const [drawer, setDrawer] = useState<{ connector: Connector | null; sourceName?: string } | null>(null);
+  const admin = can("admin");
+  const [drawer, setDrawer] = useState<{ connector: Connector | null; sourceName?: string; jobFile?: boolean } | null>(null);
   const [picking, setPicking] = useState(false);
-  async function scanNow(s: SourceView) {
+  // web W24: an admin's forms and saved sources
+  const [forms, setForms] = useState<SourceForms | null>(null);
+  const [saved, setSaved] = useState<SavedSource[]>([]);
+  const [editing, setEditing] = useState<{ form: SourceForm; existing?: SavedSource } | null>(null);
+  const loadSaved = () => { if (admin) api.savedSources().then((r) => setSaved(r.saved_sources)).catch(() => setSaved([])); };
+  useEffect(() => {
+    if (!admin) return;
+    api.sourceForms().then(setForms).catch(() => setForms(null));
+    loadSaved();
+  }, [admin]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const formFor = (kind: string) => forms?.kinds.find((f) => f.kind === kind);
+  /** An admin connects with the form (a folder with the picker); anyone else gets the job file. */
+  function connect(c: Connector): boolean {
+    if (!admin || !forms) return false;
+    if (c.kind === "fs") { setDrawer(null); setPicking(true); return true; }
+    const form = formFor(c.kind);
+    if (!form) return false;
+    setDrawer(null);
+    setEditing({ form });
+    return true;
+  }
+  function edit(name: string) {
+    const existing = saved.find((x) => x.name === name);
+    const form = existing && formFor(existing.kind);
+    if (existing && form) setEditing({ form, existing });
+  }
+  const refreshAll = () => { void refresh(); loadSaved(); };
+  async function scanNow(s: { name: string }) {
     try {
-      await api.scanFolderSource(s.name);
+      await api.scanSavedSource(s.name);
       announce(`Scan of ${s.name} requested.`);
-      void refresh();
+      refreshAll();
     } catch (caught) {
       const copy = errorCopy(codeOf(caught));
       announce(`${copy.title} ${copy.fix}`);
@@ -377,9 +411,14 @@ export function Sources() {
 
       <div role="note" className="card src-interim">
         <Info aria-hidden="true" />
-        <span><strong>Most sources are set up with job files for now.</strong> Each source, its schedule and its packs live in
-          a job file on the scanning server. Use Add Source to get the file; scans run on the schedule in it. A folder on
-          this server needs no file: use Scan a Folder.</span>
+        {admin ? (
+          <span><strong>Connect a source here with its credentials.</strong> Test the connection, save it, and the scanner reads
+            it on the schedule you choose. Credentials are kept encrypted and never shown again. Sources set up in job files on
+            the server are listed too.</span>
+        ) : (
+          <span><strong>Sources are added by an administrator.</strong> Use Add Source to see the job file a source needs; an
+            administrator can connect it here with its credentials instead.</span>
+        )}
       </div>
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
@@ -442,16 +481,19 @@ export function Sources() {
                       <TableCell>
                         <span className="cell-stack">
                           <span>{s.latest_run ? formatDateTime(s.latest_run.started_ms) : "—"}</span>
-                          <span className="cell-sub">{scheduleText(s.schedule)} · {s.folder_source ? "chosen in this app" : "from job file"}</span>
+                          <span className="cell-sub">{scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
                         </span>
                       </TableCell>
                       <TableCell className="cell-last">
                         <span className="src-actions">
-                          {s.folder_source && (
+                          {(s.saved_source || s.folder_source) && (
                             <Button variant="outline" aria-label={`Scan ${s.name} now`}
-                                    disabled={!can("admin") || s.scan_requested} onClick={() => void scanNow(s)}>Scan Now</Button>
+                                    disabled={!admin || s.scan_requested} onClick={() => void scanNow(s)}>Scan Now</Button>
                           )}
-                          {connector && !s.folder_source && (
+                          {s.saved_source && admin && saved.some((x) => x.name === s.name) && (
+                            <Button variant="outline" aria-label={`Edit ${s.name}`} onClick={() => edit(s.name)}>Edit</Button>
+                          )}
+                          {connector && !s.folder_source && !s.saved_source && (
                             <Button variant="outline" aria-label={`View job file for ${s.name}`}
                                     onClick={() => setDrawer({ connector, sourceName: s.name })}>View Job File</Button>
                           )}
@@ -468,6 +510,27 @@ export function Sources() {
         )}
       </section>
 
+      {admin && saved.some((x) => !all.some((s) => s.name === x.name)) && (
+        <section aria-labelledby="waiting-title" className="card section-pad">
+          <h2 id="waiting-title" className="section-title">Added, Not Scanned Yet</h2>
+          <ul className="src-waiting">
+            {saved.filter((x) => !all.some((s) => s.name === x.name)).map((x) => (
+              <li key={x.name} className="src-row">
+                <span className="cell-stack src-row-text">
+                  <span className="cell-strong">{x.name}</span>
+                  <span className="cell-sub">{formFor(x.kind)?.label ?? x.kind} · {x.scan_requested ? "scan queued" : "no scan yet"}</span>
+                </span>
+                <span className="src-actions">
+                  <Button variant="outline" aria-label={`Scan ${x.name} now`} disabled={x.scan_requested}
+                          onClick={() => void scanNow(x)}>Scan Now</Button>
+                  <Button variant="outline" aria-label={`Edit ${x.name}`} onClick={() => edit(x.name)}>Edit</Button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
       <section aria-labelledby="conn-title" className="card section-pad src-connect">
         <div className="section-bar">
           <div>
@@ -478,7 +541,7 @@ export function Sources() {
         <ul className="src-tiles">
           {CONNECTORS.map((c) => (
             <li key={c.kind}>
-              <button type="button" className="src-card" onClick={() => setDrawer({ connector: c })}>
+              <button type="button" className="src-card" onClick={() => { if (!connect(c)) setDrawer({ connector: c }); }}>
                 <span className="src-icon" aria-hidden="true"><c.icon aria-hidden="true" /></span>
                 <span className="cell-stack">
                   <span className="cell-strong">{c.name}</span>
@@ -491,8 +554,18 @@ export function Sources() {
         <p className="cell-sub">Not available in this release: {NOT_AVAILABLE.join(", ")}.</p>
       </section>
 
-      {drawer && <ConnectDrawer connector={drawer.connector} sourceName={drawer.sourceName} onClose={() => setDrawer(null)} />}
-      {picking && <ScanFolderDialog onClose={() => setPicking(false)} onCreated={() => void refresh()} />}
+      {drawer && <ConnectDrawer connector={drawer.connector} sourceName={drawer.sourceName} onClose={() => setDrawer(null)}
+                                onPick={drawer.jobFile ? undefined : connect} />}
+      {picking && <ScanFolderDialog onClose={() => setPicking(false)} onCreated={refreshAll} />}
+      {editing && (
+        <SourceDialog form={editing.form} existing={editing.existing} keyConfigured={forms?.key_configured ?? false}
+                      onClose={() => setEditing(null)} onSaved={refreshAll}
+                      onJobFile={editing.existing ? undefined : () => {
+                        const connector = CONNECTORS.find((c) => c.kind === editing.form.kind) ?? null;
+                        setEditing(null);
+                        setDrawer({ connector, jobFile: true });
+                      }} />
+      )}
     </>
   );
 }

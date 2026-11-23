@@ -807,6 +807,17 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .src-note { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border-radius: 12px; font-size: 13px;
   line-height: 1.5; background: var(--highlight); box-shadow: inset 0 0 0 1px var(--dsg-action-border, var(--border)); }
 .src-note svg { flex: none; width: 18px; height: 18px; color: var(--primary); margin-top: 1px; }
+/* web W24: connect a source with its credentials (SourceForm.tsx) */
+.sf-group { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.sf-group > legend { display: flex; align-items: center; gap: 6px; padding: 0; margin-bottom: 4px; }
+.sf-icon { width: 14px; height: 14px; flex: none; }
+.sf-textarea { width: 100%; box-sizing: border-box; padding: 8px 10px; border-radius: 10px; font-size: 12px;
+  border: 1px solid var(--border); background: var(--background); color: var(--foreground); resize: vertical; }
+.sf-ok svg { color: var(--success, var(--primary)); }
+.sf-warn { background: color-mix(in oklch, var(--warning) 12%, transparent); }
+.sf-warn svg { color: oklch(0.48 0.17 48); }
+.sf-pinned { display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.src-waiting { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 /* gap T59: Scan a Folder, one level of the scanning machine's folders at a time */
 .src-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .fs-current { display: flex; flex-direction: column; gap: 4px; }

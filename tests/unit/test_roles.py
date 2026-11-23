@@ -129,13 +129,20 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         # gap T59: the scanning machine's folders, and folder sources read in place
         ("GET", "/v1/folders"), ("GET", "/v1/folder-sources"), ("POST", "/v1/folder-sources"),
         ("POST", "/v1/folder-sources/{name}/scan"), ("DELETE", "/v1/folder-sources/{name}"),
+        # web W24: sources saved with credentials, their forms, tests and events
+        ("GET", "/v1/source-forms"), ("POST", "/v1/source-tests"),
+        ("GET", "/v1/saved-sources"), ("POST", "/v1/saved-sources"),
+        ("PUT", "/v1/saved-sources/{name}"), ("POST", "/v1/saved-sources/{name}/test"),
+        ("POST", "/v1/saved-sources/{name}/scan"), ("DELETE", "/v1/saved-sources/{name}"),
+        ("GET", "/v1/saved-sources/{name}/events"),
     }
 
 
 def test_every_read_but_lookup_history_is_open_to_a_viewer():
     reads = {p for m, p in routes() if m == "GET"}
     assert {p for p in reads if api.required_role("GET", p) != "viewer"} == {
-        "/v1/lookups", "/v1/folders", "/v1/folder-sources"}  # gap T59: the machine's folders
+        "/v1/lookups", "/v1/folders", "/v1/folder-sources",  # gap T59: the machine's folders
+        "/v1/source-forms", "/v1/saved-sources", "/v1/saved-sources/{name}/events"}  # web W24
 
 
 # --- what each role may do ----------------------------------------------------------

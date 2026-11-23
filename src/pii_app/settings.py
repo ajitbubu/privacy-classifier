@@ -54,6 +54,10 @@ class Settings:
     # gap T59: the folders the web UI's folder picker may show (and folder sources read);
     # empty: any folder the server process can read.
     scan_roots: tuple[str, ...] = ()
+    # web W24: the key of credentials saved in the web UI (unset: sources that need one cannot
+    # be saved or run), and the hosts a saved source may name (empty: any host).
+    source_key_file: str | None = None
+    source_hosts: tuple[str, ...] = ()
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
     file_memory_mb: int = 2048
@@ -156,6 +160,9 @@ def load_settings() -> Settings:
                   os.getenv("PII_SCAN_ROOTS", "").split(os.pathsep) if root.strip())
     if any(not os.path.isabs(root) for root in roots):
         raise ValueError("PII_SCAN_ROOTS must list absolute paths")
+    # web W24: host names or patterns (db.internal, *.corp.example, 10.0.4.*), comma-separated
+    hosts = tuple(host.strip().lower() for host in os.getenv("PII_SOURCE_HOSTS", "").split(",")
+                  if host.strip())
 
     return Settings(
         provider=provider,
@@ -184,5 +191,7 @@ def load_settings() -> Settings:
         vault_retention_days=int(days) if days else None,
         retention_days=int(retention),
         scan_roots=roots,
+        source_key_file=os.getenv("PII_SOURCE_KEY_FILE") or None,
+        source_hosts=hosts,
         **limits,
     )
