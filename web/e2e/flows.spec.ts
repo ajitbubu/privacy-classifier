@@ -144,6 +144,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
   expect(body).toContain("+91 98765 43210");  // kept by the reviewer's rule
 
   // What Was Redacted: per file and data type, with the style or the reason.
+  await page.getByRole("tab", { name: /^What Was Redacted/ }).click();  // web W12: its own tab
   const log = page.locator("section", { has: page.getByRole("heading", { name: "What Was Redacted" }) });
   await expect(log.getByRole("row", { name: /notes\.txt.*Email address.*1.*Redacted · Label/ })).toBeVisible();
   await expect(log.getByRole("row", { name: /notes\.txt.*Phone number.*1.*Not redacted: Kept by reviewer/ })).toBeVisible();

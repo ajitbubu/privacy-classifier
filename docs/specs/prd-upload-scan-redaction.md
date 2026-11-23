@@ -133,15 +133,15 @@ The results page leads with three numbers: how many sensitive values were detect
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
 | R1 | Headline counts: total detected, redacted, not redacted, awaiting review. Detected always equals the sum of the other three | Must | Built | |
-| R2 | Each count is given two ways: occurrences (every place a value appears) and unique values (the same phone number 40 times counts once) | Must | Not built | Occurrences only |
+| R2 | Each count is given two ways: occurrences (every place a value appears) and unique values (the same phone number 40 times counts once) | Must | Built | web W12: every count (totals, data types, files) also in unique values, known by their keyed digest; a value whose occurrences ended differently counts once in each outcome, so unique counts are shown beside occurrences, never summed |
 | R3 | Breakdown by category (PI, PHI, PFI and others) and by data type, with detected and redacted side by side | Must | Built | Categories are rolled up in the UI |
-| R4 | Breakdown by file: file name, type, detected, redacted, status | Must | Partial | No file type column; adds coverage and awaiting |
+| R4 | Breakdown by file: file name, type, detected, redacted, status | Must | Built | web W12: name, type, coverage, detected, redacted, % masked, not redacted, awaiting, redaction status |
 | R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Partial | Counts per file, type and style; no masked preview, location or time per value (results show no values, even masked). Decided 2026-11-21: the masked preview is the value's shape, every character masked (web K1, K8; tasks web W2, W13) |
 | R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer, kept because the finding needs review (gap T33: such a finding starts as Keep) and file reason codes; no "report only" or "dismissed" |
 | R7 | Verification result per file: the redacted file was re-scanned and nothing remained, or what remained | Must | Partial | Verified, or a reason code such as residual_detection; never what remained |
 | R8 | Download: redacted files (single or as a ZIP) and a summary report in PDF and CSV | Must | Partial | No PDF report |
 | R9 | Clicking any count filters the findings list to exactly those items | Should | Not built | |
-| R10 | Counts for a paused or stopped scan are labelled as partial | Must | Partial | Scan Progress says partial after a stop; Results shows only the state badge |
+| R10 | Counts for a paused or stopped scan are labelled as partial | Must | Built | web W12: Results says Partial results, and why (running, paused, or stopped with files not scanned) |
 
 ## Redaction styles
 

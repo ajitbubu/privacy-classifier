@@ -15,6 +15,12 @@ redaction_log ("What Was Redacted") lists the decided findings per file and
 data type: how many were redacted and in which style, and how many were not,
 with the reason code. A reviewer's Keep reason (free text) is not included.
 
+web W12 (PRD R2): every count is also given in unique values, the same value counted
+once wherever it appears (known by its keyed digest, never seen). A value whose
+occurrences ended differently counts once in each outcome, so unique counts are shown
+beside occurrences and never summed. PRD R10: `partial` says when the counts cover only
+part of the scan (it is running, paused or was stopped before every file was scanned).
+
 Only counts, ids and fixed codes; no values, masked or otherwise.
 """
 
@@ -63,6 +69,19 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
 
     totals, by_file = empty(), {f["id"]: empty() for f in files}
     by_type: dict[str, dict[str, int]] = {}
+    # web W12 (PRD R2): the distinct values behind each count, by their keyed digests
+    seen: dict[tuple[str, ...], set[tuple[Any, ...]]] = {}
+    for scan_file_id, entity, key_id, digest, decision, for_review in store.outcome_values(
+            scan_id, run["approval_id"] if run else None):
+        result, _ = outcome(scan_file_id, decision, for_review)
+        value = (entity, key_id, digest)
+        for scope in (("total",), ("type", entity), ("file", scan_file_id)):
+            for column in ("detected", result):
+                seen.setdefault((*scope, column), set()).add(value)
+
+    def unique(*scope: str) -> dict[str, int]:
+        return {column: len(seen.get((*scope, column), ()))
+                for column in ("detected", "redacted", "not_redacted", "awaiting")}
     reasons: Counter[str] = Counter()
     log: Counter[tuple[Any, ...]] = Counter()
     for scan_file_id, entity, decision, style, for_review, count in groups:
@@ -95,6 +114,7 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
         rf = (run or {}).get("files", {}).get(f["id"])
         file_views.append({
             "file_id": f["id"], "name": f["display_name"], "coverage": f["coverage"],
+            "extension": f["extension"], "unique": unique("file", f["id"]),  # web W12 (PRD R4, R2)
             "coverage_reasons": f["coverage_reasons"], "error_code": f["error_code"],
             **by_file[f["id"]],
             "outcome": rf["status"] if rf else "awaiting",
@@ -102,9 +122,16 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
             "downloadable": bool(rf and run is not None and rf["status"] == "verified"
                                  and rf["output_key"] and run["state"] == "completed"),
         })
+    # PRD R10: the counts cover part of the scan while it runs, is paused, or after a stop
+    # that left files unscanned
+    unscanned = sum(1 for f in files if f["stage"] in ("queued", "not_scanned"))
+    partial = (scan["state"] if scan["state"] in ("running", "paused", "stopped") and
+               (scan["state"] != "stopped" or unscanned) else None)
     return {
-        "totals": totals,
-        "by_type": [{"entity": e, **counts} for e, counts in sorted(by_type.items())],
+        "totals": {**totals, "unique": unique("total")},
+        "partial": {"reason": partial, "files_not_scanned": unscanned} if partial else None,
+        "by_type": [{"entity": e, **counts, "unique": unique("type", e)}
+                    for e, counts in sorted(by_type.items())],
         "files": file_views,
         "coverage": {key: coverage.get(key, 0) for key in ("scanned", "partial", "not_scanned", "failed")},
         "not_redacted_reasons": [{"reason": r, "count": n} for r, n in reasons.most_common()],
