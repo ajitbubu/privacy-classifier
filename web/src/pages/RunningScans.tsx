@@ -22,7 +22,7 @@ import { errorCopy } from "../copy/errors";
 import { Badge, Button, SearchField, Select, Table, TableBody, TableCell, TableHead,
          TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDateTime, formatDuration } from "../format";
-import { activeMs, timeLeft } from "../status/time";
+import { aboutLeft, activeMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
@@ -108,7 +108,7 @@ export function runTimeLeft(run: SourceRun, now: number): string {
   const total = run.assets_total;
   if (!total) return "Listing files…";
   if (!done) return "Estimating…";
-  return `About ${formatDuration(((now - run.started_ms) / done) * (total - done))}`;
+  return aboutLeft(((now - run.started_ms) / done) * (total - done));
 }
 
 type Row = {

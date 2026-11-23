@@ -249,6 +249,8 @@ describe("Running Scans", () => {
       expect(runTimeLeft(run("x", "running", { assets_done: 0 }), now)).toBe("Estimating…");
       // 4 of 10 files in 10 minutes: about 15 minutes for the other 6
       expect(runTimeLeft(run("x", "running"), now)).toBe("About 15 min");
+      // Nearly done: words, not "About Under a minute"
+      expect(runTimeLeft(run("x", "running", { assets_done: 9, started_ms: now - 30_000 }), now)).toBe("Less than a minute");
     });
   });
 });
