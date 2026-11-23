@@ -55,6 +55,9 @@ describe("Scan Results", () => {
     expect(screen.queryByRole("link", { name: /Download Redacted Files/ })).toBeNull();
     expect(screen.getByRole("link", { name: "Download Report" }).getAttribute("href"))
       .toBe("/api/v1/upload-scans/s1/report");
+    // web W30 (PRD C10): the same files with other settings
+    expect(screen.getByRole("link", { name: "Change and Scan Again" }).getAttribute("href"))
+      .toBe("/scans/s1/configure?again=1");
     // web W17 (PRD R8): and as a PDF
     expect(screen.getByRole("link", { name: "PDF Report" }).getAttribute("href"))
       .toBe("/api/v1/upload-scans/s1/report.pdf");

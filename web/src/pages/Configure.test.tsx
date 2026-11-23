@@ -357,4 +357,47 @@ describe("Configure Detection page", () => {
                                            type_styles: { PHONE: "partial" } });
     await waitFor(() => expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull());
   });
+
+  // web W30 (PRD C10): a finished scan scanned again with other settings, no upload; the style stays
+  it("scans a finished scan again from its own settings", async () => {
+    const user = userEvent.setup();
+    const done = { id: "s1", name: "Q3 records", state: "completed", files_total: 2, files_state: "present",
+                   created_by: "alex", config: { pack: "GDPR", data_types: ["EMAIL", "PHONE"], mode: "strict", style: "blackout" } };
+    const fetchMock = mockFetch({
+      "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": done,
+      "POST /v1/upload-scans/s1/rescan": { ...done, state: "queued" } });
+    render(<MemoryRouter initialEntries={["/scans/s1/configure?again=1"]}><AnnouncerProvider><Routes>
+      <Route path="/scans/:id/configure" element={<Configure />} />
+      <Route path="/scans/:id" element={<h1>Progress page</h1>} />
+    </Routes></AnnouncerProvider></MemoryRouter>);
+    expect(await screen.findByRole("heading", { name: "Scan Again" })).toBeTruthy();
+    expect(screen.queryByRole("navigation", { name: "New scan steps" })).toBeNull();
+    expect(screen.getByText(/nothing is\s+uploaded again/)).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toContain("2 of 4 data types on");  // the scan's own types
+    await user.click(screen.getAllByRole("button", { name: /Scan Again/ })[0]);
+    expect(await screen.findByText("Progress page")).toBeTruthy();
+    const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/rescan"))!;
+    expect(JSON.parse(call[1]!.body as string)).toEqual({ config: expect.objectContaining({
+      pack: "GDPR", mode: "strict", data_types: ["EMAIL", "PHONE"] }) });
+    expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull();  // a draft's setup is not touched
+  });
+
+  it("does not scan again a running scan, one whose files are gone, or for someone else's reviewer", async () => {
+    const base = { id: "s1", name: "Q3", files_total: 2, created_by: "sam", config: { pack: "GDPR" } };
+    const page = (scan: object, role?: "reviewer") => {
+      mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": scan });
+      const tree = <MemoryRouter initialEntries={["/scans/s1/configure?again=1"]}><AnnouncerProvider><Routes>
+        <Route path="/scans/:id/configure" element={<Configure />} /></Routes></AnnouncerProvider></MemoryRouter>;
+      return render(role ? <AsRole role={role}>{tree}</AsRole> : tree);
+    };
+    const running = page({ ...base, state: "running", files_state: "present" });
+    expect((await screen.findByRole("alert")).textContent).toContain("still running");
+    running.unmount();
+    const deleted = page({ ...base, state: "completed", files_state: "deleted" });
+    expect((await screen.findByRole("alert")).textContent).toContain("files were deleted");
+    deleted.unmount();
+    page({ ...base, state: "completed", files_state: "present" }, "reviewer");
+    expect(await screen.findByText("Only the person who started this scan, or an administrator, can scan it again.")).toBeTruthy();
+    expect((screen.getAllByRole("button", { name: /Scan Again/ })[0] as HTMLButtonElement).disabled).toBe(true);
+  });
 });

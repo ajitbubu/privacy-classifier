@@ -174,6 +174,9 @@ export const api = {
   results: (id: string) => request<Results>("GET", `/v1/upload-scans/${id}/results`),
   rescan: (id: string, mode?: "strict" | "balanced") =>
     request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, mode ? { mode } : {}),
+  // web W30 (PRD C10): the same files with other settings
+  rescanWith: (id: string, config: ScanConfig) =>
+    request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, { config }),
   rescanNotScanned: (id: string) =>
     request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, { only: "not_scanned" }),
   // web W16 (PRD P9): scan one failed file again

@@ -290,7 +290,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           <div><dt>Files</dt><dd>{scan.files_total} · {scannedCount} scanned
             {coverage.failed > 0 && `, ${coverage.failed} couldn't be read`}</dd></div>
           <div><dt>Configuration</dt><dd>{catalog?.packs.find((p) => p.id === scan.config.pack)?.label ?? scan.config.pack}
-            {" "}· {level}</dd></div>
+            {" "}· {level}
+            {/* web W30 (PRD C10): the same files with other settings */}
+            {filesPresent && IDLE.has(scan.state) && scan.state !== "draft" && scan.state !== "paused"
+              && can("reviewer") && mine && (
+              <>{" "}· <Link to={`/scans/${scan.id}/configure?again=1`}>Change and Scan Again</Link></>
+            )}</dd></div>
           <div><dt>Started by</dt><dd>{scan.created_by}</dd></div>
         </dl>
       </section>

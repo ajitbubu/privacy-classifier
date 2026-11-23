@@ -1354,21 +1354,29 @@ def _check_scan_config(body: ScanConfig, custom: set[str] | None = None) -> None
 
 
 # PRD S1
-@app.post("/v1/upload-scans/{scan_id}/start", response_model=None)
-def start_upload_scan(scan_id: str, body: ScanConfig, actor: str = Depends(authenticate),
-                      up: Uploads = Depends(uploads)) -> Any:
+def _scan_config(body: ScanConfig, up: Uploads) -> dict[str, Any]:
+    """A checked scan configuration, with the definitions of the custom types it uses copied
+    in: deleting or re-adding one later cannot change what this scan looked for."""
     custom = {row["entity"]: row for row in up.store.list_custom_types()}
     _check_scan_config(body, set(custom))
     _check_style(body.style, up)
     _check_type_styles(body.type_styles, up)
     config = body.model_dump()
-    # The definitions of the custom types this scan uses are copied into its
-    # configuration: deleting or re-adding one later cannot change what this
-    # scan looked for.
     chosen = [custom[entity]["definition"] for entity in body.data_types or [] if entity in custom]
     if chosen:
         config["custom_types"] = chosen
-    config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+    return config
+
+
+def _config_hash(config: dict[str, Any]) -> str:
+    return hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+
+
+@app.post("/v1/upload-scans/{scan_id}/start", response_model=None)
+def start_upload_scan(scan_id: str, body: ScanConfig, actor: str = Depends(authenticate),
+                      up: Uploads = Depends(uploads)) -> Any:
+    config = _scan_config(body, up)
+    config_hash = _config_hash(config)
     try:
         up.store.queue_scan(scan_id, config, config_hash, actor)  # PRD S7
     except StoreError as exc:
@@ -1472,6 +1480,13 @@ class Rescan(BaseModel):
     mode: Literal["strict", "balanced"] | None = None
     # "Scan the Other N Files": only the files a stop left unscanned.
     only: Literal["not_scanned"] | None = None
+    # web W30 (PRD C10): what to look for this time (pack, data types, confidence)
+    config: ScanConfig | None = None
+
+
+# web W30 (K19): what a new configuration does not change on a scan again: how values are
+# written when redacted is the redaction job's to choose
+_REDACTION_FIELDS = ("style", "style_options", "type_styles")
 
 
 # PRD C10: re-scan without uploading again
@@ -1483,10 +1498,16 @@ def rescan_upload_scan(scan_id: str, body: Rescan, request: Request,
     files already scanned keep their results, so the settings cannot change."""
     scan = _scan(up, scan_id)
     _owner_or_admin(request, actor, scan)  # web W17: as Pause and Stop (K18)
-    if body.only and body.mode:
+    if body.only and (body.mode or body.config):
         raise HTTPException(422, "mode_not_allowed_with_only")
-    config = {**scan["config"], **({"mode": body.mode} if body.mode else {})}
-    config_hash = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+    if body.mode and body.config:
+        raise HTTPException(422, "mode_not_allowed_with_config")
+    if body.config is not None:  # web W30 (PRD C10): scan again with other settings
+        fresh = _scan_config(body.config, up)
+        config = {**fresh, **{k: scan["config"][k] for k in _REDACTION_FIELDS if k in scan["config"]}}
+    else:
+        config = {**scan["config"], **({"mode": body.mode} if body.mode else {})}
+    config_hash = _config_hash(config)
     try:
         up.store.requeue_scan(scan_id, config, config_hash,
                               only_not_scanned=body.only is not None, actor=actor)  # PRD S7
