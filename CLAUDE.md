@@ -178,6 +178,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     download redirect is followed without the token; needs internet (no air gap)
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
+  - spserver.py (gap T64): SharePoint Server (on-premises) through its REST API, NTLM with a
+    service account (`spserver` extra: requests-ntlm), https only, certificate checked (tls_ca);
+    no redirect followed, no environment proxy/.netrc; error codes spserver_*
   - m365mail.py (gap T63): the listed mailboxes only, via Graph Mail.Read (an application
     access policy narrows the app); each message whole as MIME, scanned as an .eml (bodies and
     attachments by type); change key skips; error codes m365mail_*
@@ -247,7 +250,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle, mssql)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle, mssql,
+  spserver)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -349,10 +353,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   model, and on the benign corpus the stock model flags every document: docs/plans, gap T31)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
-- Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph,
-  a JDBC-shaped fake for DB2 for i, a fake Salesforce org, a fake Drive API; real-service tests
-  are T58; MongoDB, MySQL and MariaDB run against real servers with PII_TEST_MONGODB_URL,
-  PII_TEST_MYSQL_URL and PII_TEST_MARIADB_URL);
-  SharePoint Server (on-premises) is
-  not supported
+- Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph
+  for SharePoint Online, OneDrive and mail, a JDBC-shaped fake for DB2 for i, a fake Salesforce
+  org, a fake Drive API, a fake SharePoint Server with real NTLM; real-service tests are T58);
+  MongoDB, MySQL, MariaDB, Oracle and SQL Server run against real servers in Docker with
+  PII_TEST_MONGODB_URL, PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL, PII_TEST_ORACLE_URL and
+  PII_TEST_MSSQL_URL
 - Policy versioning with legal review

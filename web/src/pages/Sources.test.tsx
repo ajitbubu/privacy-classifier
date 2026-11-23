@@ -73,9 +73,11 @@ describe("Sources", () => {
     expect(NOT_AVAILABLE).not.toContain("Oracle"); // gap T61
     expect(NOT_AVAILABLE).not.toContain("SQL Server"); // gap T62
     expect(NOT_AVAILABLE).not.toContain("Microsoft 365 Mail"); // gap T63
+    expect(NOT_AVAILABLE).toEqual([]); // gap T64: every connector named is built
+    expect(cards.find((c) => c.textContent?.includes("SharePoint Server (on-premises)"))!.textContent).toContain("Content");
     expect(cards.find((c) => c.textContent?.includes("Microsoft 365 Mail"))!.textContent).toContain("Email");
     expect(cards.find((c) => c.textContent?.includes("OneDrive"))!.textContent).toContain("Content");
-    expect(section.textContent).toContain(`Not available in this release: ${NOT_AVAILABLE.join(", ")}.`);
+    expect(section.textContent).not.toContain("Not available in this release");
   });
 
   // web W42: what is already connected is marked, first, with its connections named, and

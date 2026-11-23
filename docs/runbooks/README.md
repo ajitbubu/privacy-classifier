@@ -25,6 +25,7 @@ code and its tests, not from a deployed stack.
 | Scanning Google Drive, or `gdrive_*` codes | [google-drive.md](google-drive.md) |
 | Scanning a user's OneDrive, or `onedrive_*` codes | [onedrive.md](onedrive.md) |
 | Scanning Microsoft 365 mailboxes, or `m365mail_*` codes | [m365-mail.md](m365-mail.md) |
+| Scanning SharePoint Server (on-premises), or `spserver_*` codes | [sharepoint-server.md](sharepoint-server.md) |
 | Scanning MongoDB, or `mongodb_*` and `collection_*` codes | [mongodb.md](mongodb.md) |
 | Scanning MySQL or MariaDB, or a transformed copy to one | [mysql.md](mysql.md) |
 | Scanning Oracle | [oracle.md](oracle.md) |

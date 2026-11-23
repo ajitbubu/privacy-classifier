@@ -255,6 +255,24 @@ class M365MailForm(_Form):
         "Received in the last (days)", hint="Empty: every message"))
 
 
+class SharePointServerForm(_Form):
+    """gap T64: a library of a SharePoint Server (on-premises) site, NTLM with a service account."""
+    site_url: str = Field(max_length=2048, json_schema_extra=_meta(
+        "Site URL", bound=True, host=True, hint="https://sp.corp.example/sites/HR"))
+    username: str = Field(pattern=r"^[^\s/:*?\"<>|]{1,256}$", json_schema_extra=_meta(
+        "User", bound=True, hint="CORP\\svc-scan, or svc-scan@corp.example"))
+    library: str = Field("Shared Documents", min_length=1, max_length=255, json_schema_extra=_meta(
+        "Library", hint="Its name in the site's address (Shared Documents, not Documents)"))
+    folder: str = Field("", max_length=1024, json_schema_extra=_meta("Folder"))
+    tls: Literal["verify", "require"] = Field("verify", json_schema_extra=_meta(
+        "TLS", bound=True, options={"verify": TLS_WORDS["verify"], "require": TLS_WORDS["require"]},
+        hint="Always encrypted: NTLM is never sent over plain http"))
+    include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Include"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _site = field_validator("site_url")(_https_url)
+
+
 class ClientSecret(_Form):
     client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Client secret"))
     # web W43c: with Sign In (SharePoint Online, OneDrive), the refresh token the sign-in gave
@@ -336,6 +354,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "sharepoint": (SharePointForm, ClientSecret, "SharePoint Online"),
     "onedrive": (OneDriveForm, ClientSecret, "OneDrive"),  # gap T60
     "m365mail": (M365MailForm, ClientSecret, "Microsoft 365 Mail"),  # gap T63
+    "spserver": (SharePointServerForm, PasswordOnly, "SharePoint Server (on-premises)"),  # gap T64
     "salesforce": (SalesforceForm, ConsumerSecret, "Salesforce"),
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
@@ -416,6 +435,12 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
                 "admin consent (Files.Read.All needs it).", _ENTRA_SECRET,
                 "Sign in as the drive's owner, or a user it is shared with: scans read as them."),
             sign_in="microsoft", scopes=("offline_access", "User.Read", "Files.Read.All"))),
+    "spserver": (AuthMethod("ntlm", "NTLM · a service account (user name and password)",
+                            ("username",), ("password",), (
+        "A domain account for the scanner, with Read on the library (Visitors, or a permission "
+        "level with Read only), and nothing more.",
+        "The site is reachable from this server over https. NTLM is never sent over plain http.",
+        "Kerberos-only farms (NTLM turned off) are not supported.")),),
     "m365mail": (AuthMethod(
         "client_secret", "OAuth 2.0 · client credentials (app registration)",
         ("tenant_id", "client_id"), ("client_secret",), (*_ENTRA,
@@ -854,6 +879,10 @@ def _source(kind: str, form: dict[str, Any],
             secrets["key_secret"] = credentials["private_key"]
         return ({"kind": "sftp", "host": form["host"], "port": form["port"],
                  "username": form["username"], "root": form["root"], **common}, secrets)
+    if kind == "spserver":  # gap T64
+        return ({"kind": "spserver", **{k: form[k] for k in ("site_url", "username", "library", "folder")},
+                 "tls_verify": form["tls"] == "verify", **common},
+                {"password_secret": credentials["password"]})
     if kind == "m365mail":  # gap T63
         return ({"kind": "m365mail", "tenant_id": form["tenant_id"], "client_id": form["client_id"],
                  "mailboxes": form["mailboxes"], "since_days": form["since_days"]},
