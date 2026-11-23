@@ -76,7 +76,8 @@ export interface Scan {
 export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
     | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
-    | "redaction_style_set" | "files_deleted" | "file_retried";
+    | "redaction_style_set" | "files_deleted" | "file_retried"
+    | "redacted_log_viewed" | "redacted_log_exported";  // web W13
   actor: string | null; at_ms: number;
 }
 

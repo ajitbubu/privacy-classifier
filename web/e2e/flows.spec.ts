@@ -76,12 +76,16 @@ async function startMany(page: Page, count: number) {
   const pause = page.getByRole("button", { name: "Pause", exact: true });
   await expect(pause).toBeVisible();
   await pause.click();
+  // web W10 (K2): Pause says first that the file in hand is finished
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("then pause. Nothing is lost");
+  await dialog.getByRole("button", { name: "Pause After This File" }).click();
   // web K2: the file in hand finishes, then the scan pauses.
   await expect(page.getByText(/Resume continues with the next file/)).toBeVisible();
 }
 
 test("2a. pause → pausing → paused → resume", async ({ page }) => {
-  await startMany(page, 12);
+  await startMany(page, 40);  // enough that the scan can't finish before Pause is confirmed
   await shot(page, "5-paused");
   await page.getByRole("button", { name: "Resume" }).click();
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 60_000 });
