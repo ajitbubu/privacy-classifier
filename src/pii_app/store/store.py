@@ -270,7 +270,9 @@ SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requeste
                "cancelled", "completed", "failed", "rescan", "rescan_remaining",
                "original_viewed",  # web W33 (K6, K20): who saw a file's original text, and when
                "redaction_style_set", "files_deleted",  # review of PR #9: who chose, who deleted
-               "file_retried")  # web W16 (PRD P9): who scanned a failed file again
+               "file_retried",  # web W16 (PRD P9): who scanned a failed file again
+               # web W13 (PRD R5): who saw or downloaded the per-value Redacted Log
+               "redacted_log_viewed", "redacted_log_exported")
 scan_events = sa.Table(
     "scan_events", metadata,
     # Insertion order: two events in the same millisecond keep the order they happened in.
@@ -3073,7 +3075,8 @@ class Store:
         with self._read() as conn:
             run = conn.execute(
                 sa.select(redaction_runs, approvals.c.approved_by,
-                          approvals.c.created_ms.label("approved_ms"))
+                          approvals.c.created_ms.label("approved_ms"),
+                          approvals.c.style_options)  # web W13: the log's masked output
                 .join(approvals, approvals.c.id == redaction_runs.c.approval_id)
                 .where(redaction_runs.c.scan_id == scan_id)
                 .where(redaction_runs.c.state != "superseded")
@@ -3122,6 +3125,47 @@ class Store:
                 .outerjoin(approval_items, item)
                 .where(scan_files.c.scan_id == scan_id)
                 .where(occurrences.c.run_id == scan_files.c.run_id)).all()]
+
+    def redacted_values(self, scan_id: str, run_id: str, approval_id: str, *,
+                        entity: str | None = None, scan_file_id: str | None = None,
+                        style: str | None = None, offset: int = 0,
+                        limit: int | None = None) -> tuple[list[dict[str, Any]], int]:
+        """web W13 (PRD R5, X10): one row per current finding the run redacted: approved
+        Redact by its approval, in a file whose copy was verified. Shape, place and style
+        only, never a value; in file order, then place. Returns (rows, total)."""
+        item = ((approval_items.c.occurrence_id == occurrences.c.id)
+                & (approval_items.c.approval_id == approval_id))
+        done = ((redaction_files.c.scan_file_id == occurrences.c.scan_file_id)
+                & (redaction_files.c.run_id == run_id))
+        where = [scan_files.c.scan_id == scan_id,
+                 occurrences.c.run_id == scan_files.c.run_id,
+                 approval_items.c.decision == "redact",
+                 redaction_files.c.status == "verified"]
+        if entity is not None:
+            where.append(occurrences.c.entity == entity)
+        if scan_file_id is not None:
+            where.append(occurrences.c.scan_file_id == scan_file_id)
+        if style is not None:
+            where.append(approval_items.c.style == style)
+
+        def joined(query: Any) -> Any:
+            return (query.select_from(occurrences)
+                    .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                    .join(approval_items, item).join(redaction_files, done)
+                    .where(*where))
+        with self._read() as conn:
+            total: int = conn.execute(joined(sa.select(sa.func.count()))).scalar_one()
+            query = joined(sa.select(
+                occurrences.c.id, occurrences.c.scan_file_id, scan_files.c.display_name,
+                scan_files.c.extension, occurrences.c.entity, occurrences.c.shape, occurrences.c.locus,
+                approval_items.c.style, approval_items.c.label_number,
+                redaction_files.c.finished_ms)).order_by(
+                scan_files.c.ordinal, occurrences.c.locus, occurrences.c.locus_start,
+                occurrences.c.entity, occurrences.c.id).offset(offset)
+            if limit is not None:
+                query = query.limit(limit)
+            rows = [dict(r._mapping) for r in conn.execute(query).all()]
+        return rows, total
 
     def latest_redaction(self, scan_id: str) -> dict[str, Any] | None:
         """The scan's latest completed run, its approval, and per-file results

@@ -7,6 +7,7 @@ import "../ds";
 import type { Results, Scan } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
+import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
 import { ResultsView } from "./ScanResults";
 
@@ -34,10 +35,11 @@ function results(extra: Partial<Results> = {}): Results {
     files_state: "present", files_deleted_ms: null, expires_ms: SCAN.expires_ms, from_snapshot: false, ...extra };
 }
 
-function show(r: Results, scan: Scan = SCAN, onChanged = vi.fn()) {
-  render(<MemoryRouter><AnnouncerProvider>
+function show(r: Results, scan: Scan = SCAN, onChanged = vi.fn(),
+              { role = "admin", path = "/scans/s1/results" }: { role?: "viewer" | "reviewer" | "admin"; path?: string } = {}) {
+  render(<AsRole role={role}><MemoryRouter initialEntries={[path]}><AnnouncerProvider>
     <ResultsView scan={scan} results={r} catalog={CATALOG} onChanged={onChanged} />
-  </AnnouncerProvider></MemoryRouter>);
+  </AnnouncerProvider></MemoryRouter></AsRole>);
   return onChanged;
 }
 
@@ -93,7 +95,7 @@ describe("Scan Results", () => {
       run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0 + 300_000,
              finished_ms: t0 + 400_000, files_done: 2, files_total: 2 } });
     r.files = r.files.map((f) => ({ ...f, outcome: "verified", downloadable: true, awaiting: 0 }));
-    show(r);
+    show(r, SCAN, vi.fn(), { role: "viewer" });  // web W13: the per-value log is a reviewer's
     expect(screen.getByText(/From approval at .* by alex\./)).toBeTruthy();
     const coverage = screen.getByRole("heading", { name: "File Coverage" }).closest("section")!;
     expect(coverage.querySelector(".dsg-badge--destructive")).toBeNull();  // "Failed 0" isn't an alert
@@ -164,5 +166,77 @@ describe("Scan Results", () => {
     expect(screen.queryByRole("button", { name: /Delete Scan Files Now/ })).toBeNull();
     expect(screen.queryByRole("link", { name: /Start Redaction Job/ })).toBeNull();
     expect(screen.getByText(/3 detected/)).toBeTruthy();  // counts stay
+  });
+
+  // web W13 (PRD R5, R9, X10): the Redacted Log, one row per value, filtered from the address
+  describe("Redacted Log", () => {
+    const done = () => {
+      const r = results({
+        totals: counts(3, 2, 1), by_type: [{ entity: "EMAIL", ...counts(2, 2) }, { entity: "PHONE", ...counts(1, 0, 1) }],
+        not_redacted_reasons: [{ reason: "kept_by_reviewer", count: 1 }],
+        redaction_log: [
+          { file_id: "a", entity: "EMAIL", result: "redacted", style: "label", reason: null, count: 2 },
+          { file_id: "b", entity: "PHONE", result: "not_redacted", style: null, reason: "kept_by_reviewer", count: 1 }],
+        run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0, finished_ms: t0, files_done: 2, files_total: 2 } });
+      r.files = [{ ...r.files[0], ...counts(2, 2), outcome: "verified" }, { ...r.files[1], ...counts(1, 0, 1), outcome: "verified" }];
+      return r;
+    };
+    const row = (extra: object) => ({ id: "o1", entity: "EMAIL", shape: "XXXX.XXXXXX@XXXXXXX.XXX",
+      masked_output: "[EMAIL ADDRESS]", file_id: "a", file: "a.txt", locus: "text", style: "label",
+      drawn: "text", redacted_ms: t0, approved_by: "alex", ...extra });
+    const page = (rows: object[], total = rows.length) =>
+      ({ rows, total, offset: 0, run: { id: "r1", approved_by: "alex", approved_ms: t0 }, files_state: "present" });
+
+    it("lists each redacted value: its output and shape, file and place, style and approver", async () => {
+      const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/redacted-log": page([
+        row({}), row({ id: "o2", file: "scan.png", file_id: "b", locus: "image/text", drawn: "boxes", masked_output: null }),
+        row({ id: "o3", style: "hash", masked_output: null })]) });
+      show(done(), SCAN, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=redacted&entity=EMAIL" });
+      const log = (await screen.findByRole("heading", { name: "Redacted Log" })).closest("section")!;
+      const rows = await within(log).findAllByRole("row");
+      expect(rows[1].textContent).toContain("[EMAIL ADDRESS]");
+      expect(rows[1].textContent).toContain("XXXX.XXXXXX@XXXXXXX.XXX");
+      expect(rows[1].textContent).toContain("a.txttext");
+      expect(rows[1].textContent).toContain("Approved by alex");
+      expect(rows[2].textContent).toContain("Black box");
+      expect(rows[3].textContent).toContain("Not shown for this style");
+      expect(log.textContent).toContain("Filtered by Email address.");  // R9: opened filtered
+      expect(String(fetchMock.mock.calls[0][0])).toContain("entity=EMAIL");
+      expect(within(log).getByRole("link", { name: /Export CSV/ }).getAttribute("href"))
+        .toBe("/api/v1/upload-scans/s1/redacted-log.csv?entity=EMAIL");
+      expect(log.textContent).toContain("Showing 1–3 of 3 redacted values");
+    });
+
+    it("pages through a long log", async () => {
+      const user = userEvent.setup();
+      const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/redacted-log": page([row({})], 120) });
+      show(done(), SCAN, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=redacted" });
+      await screen.findByText("Page 1 of 3");
+      await user.click(screen.getByRole("button", { name: "Next page" }));
+      await screen.findByText("Page 2 of 3");
+      expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("offset=50");
+    });
+
+    it("says why when the API refuses the log", async () => {
+      mockFetch({ "GET /v1/upload-scans/s1/redacted-log": new Response(JSON.stringify({ detail: "role_required" }), { status: 403 }) });
+      show(done(), SCAN, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=redacted" });
+      expect((await screen.findByRole("alert")).textContent).toContain("Only a reviewer or an administrator");
+    });
+
+    // PRD R9: a count opens its tab filtered to exactly those findings
+    it("links every redacted and not-redacted count to its findings", async () => {
+      const user = userEvent.setup();
+      show(done());
+      const types = screen.getByRole("table", { name: "By Data Type" });
+      expect(within(types).getByRole("link", { name: "2 Email address redacted: show them" }).getAttribute("href"))
+        .toBe("/scans/s1/results?tab=redacted&entity=EMAIL");
+      const files = screen.getByRole("table", { name: "By File" });
+      expect(within(files).getByRole("link", { name: "2 redacted in a.txt: show them" }).getAttribute("href"))
+        .toBe("/scans/s1/results?tab=redacted&file=a");
+      await user.click(within(types).getByRole("link", { name: "1 Phone number not redacted: show them" }));
+      const only = screen.getByRole("heading", { name: "Not Redacted: Phone number" }).closest("section")!;
+      expect(within(only).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual(["b.txtPhone number1Kept by reviewer"]);
+      expect(screen.getByRole("tab", { name: "Not Redacted (1)" }).getAttribute("aria-selected")).toBe("true");
+    });
   });
 });

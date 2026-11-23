@@ -171,6 +171,22 @@ export interface Results {
   expires_ms: number; from_snapshot: boolean;
 }
 
+/** web W13 (PRD R5, X10): one redacted value. Never the value: its shape, and what the copy
+ *  holds when the style says nothing more (blackout, asterisks, label; null otherwise). An
+ *  image or PDF page draws a black box whatever the style ("boxes"); a PDF's form fields are
+ *  left out of the copy ("removed"). */
+export interface RedactedLogRow {
+  id: string; entity: string; shape: string | null; masked_output: string | null;
+  file_id: string; file: string; locus: string; style: Style | null;
+  drawn: "text" | "boxes" | "removed"; redacted_ms: number | null; approved_by: string;
+}
+export interface RedactedLog {
+  rows: RedactedLogRow[]; total: number; offset: number;
+  run: { id: string; approved_by: string; approved_ms: number } | null;
+  files_state: "present" | "deleting" | "deleted" | null;
+}
+export interface RedactedLogQuery { entity?: string; file_id?: string; style?: Style; offset?: number }
+
 /** web W33 (K20): a detection in a file's text. Offsets are into its section's text. */
 export interface DocumentSpan {
   occurrence_id: string; start: number; end: number; entity: string; type_name: string;

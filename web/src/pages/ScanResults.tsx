@@ -14,6 +14,10 @@
  * web W12 (PRD R2, R4, R10): tabs (Summary, What Was Redacted, Not Redacted; the tab is in the
  * address so a count can link to it); every count also in unique values; "% masked" for the
  * totals, each type and each file; each file's type; partial counts labelled.
+ *
+ * web W13 (PRD R5, R9): What Was Redacted is the Redacted Log (RedactedLog.tsx), one row per
+ * value, for a reviewer; others see the counts by file and type. A Redacted or Not Redacted
+ * count opens its tab filtered to exactly those findings (?entity=, ?file=).
  */
 import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -32,6 +36,7 @@ import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT } from "../setup";
 import { COVERAGE, OUTCOME, ScanStateBadge, StatusBadge } from "../status/badges";
 import { STYLE_NAMES } from "../styleSamples";
+import { RedactedLog } from "./RedactedLog";
 
 const IDLE = new Set(["draft", "paused", "stopped", "completed", "failed"]);
 
@@ -87,6 +92,17 @@ const TABS = [
 ] as const;
 type Tab = (typeof TABS)[number]["id"];
 
+/** web W13 (PRD R9): a count that opens its tab filtered to exactly those findings. */
+function CountLink({ count, tab, entity, file, what }: {
+  count: number; tab: "redacted" | "not-redacted"; entity?: string; file?: string; what: string;
+}) {
+  if (count === 0) return <>{count}</>;
+  const search = new URLSearchParams({ tab });
+  if (entity) search.set("entity", entity);
+  if (file) search.set("file", file);
+  return <Link to={{ search: `?${search}` }} aria-label={`${count} ${what}: show them`}>{count}</Link>;
+}
+
 function OutcomeBar({ counts, label }: { counts: Counts; label: string }) {
   const { detected, redacted, not_redacted, awaiting } = counts;
   return (
@@ -128,8 +144,14 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const choose = (id: Tab) => setParams((now) => {
     const next = new URLSearchParams(now);
     if (id === "summary") next.delete("tab"); else next.set("tab", id);
+    for (const name of ["entity", "file", "style"]) next.delete(name);  // a tab opens unfiltered
     return next;
   }, { replace: true });
+  // web W13 (PRD R9): the filter a count opened its tab with
+  const onlyEntity = params.get("entity");
+  const onlyFile = params.get("file");
+  const notRedacted = log.filter((e) => e.result === "not_redacted"
+    && (!onlyEntity || e.entity === onlyEntity) && (!onlyFile || e.file_id === onlyFile));
   const partial = results.partial;
 
   async function remove() {
@@ -310,8 +332,10 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               <h2 id="tot-title" className="section-title">Totals</h2>
             </div>
             <OutcomeBar counts={totals} label="All findings" />
-            <p style={{ margin: 0 }}><strong>{totals.detected} detected</strong> = {totals.redacted} redacted +{" "}
-              {totals.not_redacted} not redacted + {totals.awaiting} awaiting review.</p>
+            <p style={{ margin: 0 }}><strong>{totals.detected} detected</strong> ={" "}
+              <CountLink count={totals.redacted} tab="redacted" what="redacted" /> redacted +{" "}
+              <CountLink count={totals.not_redacted} tab="not-redacted" what="not redacted" /> not redacted +{" "}
+              {totals.awaiting} awaiting review.</p>
             {/* web W12 (PRD R2): every place a value appears, and each value once */}
             <dl className="unique-line">
               {totals.unique && <div><dt>Unique values</dt><dd className="num">{totals.unique.detected} detected · {totals.unique.redacted} redacted
@@ -360,11 +384,13 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                       <span className={`sw sw-${categoryOf(t.entity)}`} aria-hidden="true" />{CATEGORY_SHORT[categoryOf(t.entity)]}</span></TableCell>
                     <TableCell className="num" style={{ textAlign: "right" }}>{t.detected}
                       {uniqueOf(t) && <span className="muted cell-sub">{uniqueOf(t)}</span>}</TableCell>
-                    <TableCell className="num" style={{ textAlign: "right" }}>{t.redacted}
+                    <TableCell className="num" style={{ textAlign: "right" }}>
+                      <CountLink count={t.redacted} tab="redacted" entity={t.entity} what={`${typeName(t.entity)} redacted`} />
                       {uniqueOf(t, "redacted") && <span className="muted cell-sub">{uniqueOf(t, "redacted")}</span>}</TableCell>
                     <TableCell style={{ minWidth: 140 }}><OutcomeBar counts={t} label={typeName(t.entity)} /></TableCell>
                     <TableCell className="num" style={{ textAlign: "right" }}>{masked(t)}</TableCell>
-                    <TableCell className="num" style={{ textAlign: "right" }}>{t.not_redacted}</TableCell>
+                    <TableCell className="num" style={{ textAlign: "right" }}>
+                      <CountLink count={t.not_redacted} tab="not-redacted" entity={t.entity} what={`${typeName(t.entity)} not redacted`} /></TableCell>
                     <TableCell className="num" style={{ textAlign: "right", paddingRight: 20 }}>{t.awaiting}</TableCell>
                   </TableRow>
                 ))}
@@ -407,9 +433,11 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                 </TableCell>
                 <TableCell className="num" style={{ textAlign: "right" }}>{f.detected}
                   {uniqueOf(f) && <span className="muted cell-sub">{uniqueOf(f)}</span>}</TableCell>
-                <TableCell className="num" style={{ textAlign: "right" }}>{f.redacted}</TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>
+                  <CountLink count={f.redacted} tab="redacted" file={f.file_id} what={`redacted in ${f.name}`} /></TableCell>
                 <TableCell className="num" style={{ textAlign: "right" }}>{masked(f)}</TableCell>
-                <TableCell className="num" style={{ textAlign: "right" }}>{f.not_redacted}</TableCell>
+                <TableCell className="num" style={{ textAlign: "right" }}>
+                  <CountLink count={f.not_redacted} tab="not-redacted" file={f.file_id} what={`not redacted in ${f.name}`} /></TableCell>
                 <TableCell className="num" style={{ textAlign: "right" }}>{f.awaiting}</TableCell>
                 <TableCell style={{ whiteSpace: "normal", minWidth: 170 }}>
                   <StatusBadge spec={OUTCOME[f.outcome]} />
@@ -432,6 +460,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
       </div>}
 
       {tab === "redacted" && <div role="tabpanel" id="panel-redacted" aria-labelledby="tab-redacted" className="tab-panel">
+      {can("reviewer") ? <RedactedLog scanId={scan.id} results={results} typeName={typeName} /> : <>
+      <RoleBanner need="reviewer" what="The per-value Redacted Log" />
       {log.length === 0 && <p className="card section-pad muted" style={{ margin: 0 }}>Nothing is redacted yet: a redaction job's results appear here once it finishes.</p>}
       {log.length > 0 && (
         <section aria-labelledby="log-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
@@ -462,6 +492,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           </Table>
         </section>
       )}
+      </>}
       </div>}
 
       {tab === "not-redacted" && <div role="tabpanel" id="panel-not-redacted" aria-labelledby="tab-not-redacted" className="tab-panel">
@@ -481,6 +512,31 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           </ul>
           <p className="muted" style={{ margin: 0 }}>{results.not_redacted_reasons.map((r) => r.count).join(" + ")} ={" "}
             {totals.not_redacted} occurrences not redacted.</p>
+        </section>
+      )}
+      {(onlyEntity || onlyFile) && (
+        <section aria-labelledby="not-only-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
+          <div className="section-head" style={{ padding: "0 20px" }}>
+            <h2 id="not-only-title" className="section-title">Not Redacted: {[onlyEntity && typeName(onlyEntity),
+              onlyFile && (files.find((f) => f.file_id === onlyFile)?.name ?? onlyFile)].filter(Boolean).join(" · ")}</h2>
+            <Button variant="ghost" onClick={() => choose("not-redacted")}>Show All</Button>
+          </div>
+          <Table aria-labelledby="not-only-title">
+            <TableHeader><TableRow>
+              <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Data Type</TableHead>
+              <TableHead style={{ textAlign: "right" }}>Occurrences</TableHead><TableHead style={{ paddingRight: 20 }}>Reason</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {notRedacted.map((e) => (
+                <TableRow key={`${e.file_id}|${e.entity}|${e.reason}`}>
+                  <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{files.find((f) => f.file_id === e.file_id)?.name ?? "—"}</TableCell>
+                  <TableCell>{typeName(e.entity)}</TableCell>
+                  <TableCell className="num" style={{ textAlign: "right" }}>{e.count}</TableCell>
+                  <TableCell style={{ whiteSpace: "normal", paddingRight: 20 }}>{reasonCopy(e.reason ?? "not_redacted").text}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         </section>
       )}
       </div>}

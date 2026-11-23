@@ -136,11 +136,11 @@ The results page leads with three numbers: how many sensitive values were detect
 | R2 | Each count is given two ways: occurrences (every place a value appears) and unique values (the same phone number 40 times counts once) | Must | Built | web W12: every count (totals, data types, files) also in unique values, known by their keyed digest; a value whose occurrences ended differently counts once in each outcome, so unique counts are shown beside occurrences, never summed |
 | R3 | Breakdown by category (PI, PHI, PFI and others) and by data type, with detected and redacted side by side | Must | Built | Categories are rolled up in the UI |
 | R4 | Breakdown by file: file name, type, detected, redacted, status | Must | Built | web W12: name, type, coverage, detected, redacted, % masked, not redacted, awaiting, redaction status |
-| R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Partial | Counts per file, type and style; no masked preview, location or time per value (results show no values, even masked). Decided 2026-11-21: the masked preview is the value's shape, every character masked (web K1, K8; tasks web W2, W13) |
+| R5 | "What was redacted" list: data type, masked preview, file and location, style used, time, and who approved. The original value is never shown or stored | Must | Built | web W13: the Redacted Log, a row per value: data type, what the copy holds (worked out from the shape for black out, asterisks and label; not shown for styles derived from the value), the shape (web K1, K8), file and location, style, when the file was verified, approver; filters, pages and CSV. A reviewer's; each view and download is on the scan's timeline. Gone with the scan's files (the counts stay) |
 | R6 | "Not redacted" list with the reason for each: type switched to report only, awaiting review, dismissed by a reviewer, or file could not be written | Must | Partial | Reasons are kept-by-reviewer, kept because the finding needs review (gap T33: such a finding starts as Keep) and file reason codes; no "report only" or "dismissed" |
 | R7 | Verification result per file: the redacted file was re-scanned and nothing remained, or what remained | Must | Partial | Verified, or a reason code such as residual_detection; never what remained |
 | R8 | Download: redacted files (single or as a ZIP) and a summary report in PDF and CSV | Must | Partial | No PDF report |
-| R9 | Clicking any count filters the findings list to exactly those items | Should | Not built | |
+| R9 | Clicking any count filters the findings list to exactly those items | Should | Built | web W13: every Redacted and Not Redacted count (totals, data types, files) opens its tab filtered to exactly those findings (?entity=, ?file=); the Redacted Log also filters by style |
 | R10 | Counts for a paused or stopped scan are labelled as partial | Must | Built | web W12: Results says Partial results, and why (running, paused, or stopped with files not scanned) |
 
 ## Redaction styles
@@ -165,7 +165,7 @@ The user chooses how a redacted value looks. There is one default style for the 
 | X7 | Partial mask options: how many characters to keep, and from the start or the end | Should | Built | |
 | X8 | A live example on the configuration screen updates as the user changes any option | Must | Built | |
 | X9 | If a style is not possible in a file type, the nearest one is used and the result says so (table below) | Must | Built | Images and PDFs fall back to black boxes |
-| X10 | The style used is recorded per redacted value and shown in the results | Must | Partial | Shown per file and type group; for images and PDFs the requested style is recorded, not the black box drawn |
+| X10 | The style used is recorded per redacted value and shown in the results | Must | Built | web W13: per value in the Redacted Log; on an image or PDF page the row says a black box was drawn whatever the style, and a PDF's form fields that they were left out of the copy |
 
 | File type | Black out | Asterisks | Label | Partial mask |
 |----|----|----|----|----|

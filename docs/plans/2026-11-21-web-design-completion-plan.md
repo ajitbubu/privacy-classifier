@@ -177,9 +177,15 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   keyed digests) beside every count; % masked (redacted of detected occurrences) for the totals,
   each type and each file; each file's type; a Partial results banner with its reason. PRD R2,
   R4, R10 Built.
-- [ ] **W13** Redacted Log tab: one row per value (type, masked output, shape, file and location,
+- [x] **W13** Redacted Log tab: one row per value (type, masked output, shape, file and location,
   style, time, approver), filters, CSV export, any count opens the log filtered; reviewer+ and
-  audited. (R5, R9, X10)
+  audited. (R5, R9, X10) Built 2026-11-23: GET /v1/upload-scans/{id}/redacted-log (entity, file_id,
+  style, offset, limit) and redacted-log.csv, a named reviewer's (role_required otherwise); the
+  first page of a view and each download are events (redacted_log_viewed, redacted_log_exported).
+  Rows are the current run's verified Redact items (store.redacted_values); the output comes from
+  the shape for black out, asterisks and label only; images and PDF pages say "black box", PDF
+  form fields "left out of the copy" (X9). A viewer keeps the counts by file and type. Every
+  Redacted and Not Redacted count links to its tab filtered (?entity=, ?file=). No migration.
 - [ ] **W14** Not Redacted reasons "report only" and "dismissed"; what remained after verification,
   every residual by type and location. (R6, R7)
 - [ ] **W15** Preview: samples by page or message, compare styles without changing the approval, page
@@ -583,13 +589,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | C5 | Not built | W8 | | V7 | Partial | W4, W10 |
 | C7 | Partial | stays (K9) | | R2 | Not built | W12 |
 | C10 | Partial | W30 | | R4 | Partial | W12 |
-| P1 | Partial | W10 | | R5 | Partial | W2, W13 |
+| P1 | Partial | W10 | | R5 | Built | W2, W13 |
 | P3 | Partial | W5 | | R6 | Partial | W14 |
 | P4 | Not built | W5 | | R7 | Partial | W14 |
 | P5 | Partial | W16 | | R8 | Partial | W17 |
-| P6 | Partial | W16 | | R9 | Not built | W13 |
+| P6 | Partial | W16 | | R9 | Built | W13 |
 | P7 | Partial | W11 | | R10 | Partial | W12 |
-| P8 | Partial | W5 | | X10 | Partial | W13 |
+| P8 | Partial | W5 | | X10 | Built | W13 |
 | P9 | Partial | W16 | | | | |
 
 ## Migrations (in order)
