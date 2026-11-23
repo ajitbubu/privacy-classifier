@@ -65,6 +65,9 @@ def test_pause_then_resume_goes_on_from_the_files_not_read(env, share, monkeypat
     assert store.latest_run(source_id, ("completed", "partial")) is None  # nothing taken as gone
 
     assert store.control_run(paused["id"], "resume", "sam") == "resumed"
+    # Until the worker starts it, the scan is still on the list, waiting (not gone)
+    [waiting] = store.source_runs(0)[0]
+    assert (waiting["id"], waiting["status"]) == (paused["id"], "resumed")
     monkeypatch.undo()  # no more pausing: the resumed run reads to the end
     assert folders(store).run_once() is True
     # The paused run gives its place to the one that goes on: one row, not two

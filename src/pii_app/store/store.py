@@ -900,8 +900,8 @@ class Store:
         """web W41: full runs of every source for the Scans page, newest first: those started
         since `since_ms`, and every one running or paused whenever it started. No locator,
         no value. (rows, truncated)."""
-        listed = ("running", "paused", "stopped", "completed", "partial", "failed", "abandoned",
-                  "superseded")
+        listed = ("running", "paused", "resumed", "stopped", "completed", "partial", "failed",
+                  "abandoned", "superseded")
         with self._read() as conn:
             found = conn.execute(
                 sa.select(runs.c.id, runs.c.status, runs.c.started_ms, runs.c.finished_ms,
@@ -915,8 +915,15 @@ class Store:
                 # An upload scan's own runs are its rows already (it owns a source of kind upload).
                 .where(sources.c.kind != "upload")
                 .where(sa.or_(runs.c.kind.is_(None), runs.c.kind != "changes"))
-                .where(sa.or_(runs.c.started_ms >= since_ms, runs.c.status.in_(("running", "paused"))))
+                .where(sa.or_(runs.c.started_ms >= since_ms,
+                              runs.c.status.in_(("running", "paused", "resumed"))))
                 .order_by(runs.c.started_ms.desc()).limit(limit + 1)).all()
+        # A resumed run stands for the run that goes on until that one has started: then the
+        # newer run is listed, and the resumed one is not (one row per scan, not two).
+        newest: dict[str, int] = {}
+        for r in found:
+            newest[r.name] = max(newest.get(r.name, 0), r.started_ms)
+        found = [r for r in found if r.status != "resumed" or r.started_ms == newest[r.name]]
         rows = [{
             "id": r.id, "source": r.name, "kind": r.kind, "status": r.status,
             "started_ms": r.started_ms, "finished_ms": r.finished_ms,
