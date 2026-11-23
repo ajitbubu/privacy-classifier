@@ -36,7 +36,7 @@ Tested against Oracle Database 23ai Free in Docker (`gvenzl/oracle-free`;
     SQLAlchemy's own handling would drop `protocol=tcps` without a word, so the scanner
     builds the connect descriptor itself.
 
-In the web UI: Sources, "PostgreSQL, MySQL, MariaDB or Oracle", Set up, Database Oracle. The
+In the web UI: Sources, "SQL database", Set up, Database Oracle. The
 database name is the service name, and TLS "verify" or "require" means TCPS.
 
 ## The job file

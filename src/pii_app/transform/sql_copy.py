@@ -107,9 +107,9 @@ def _target_engine(secret: str) -> sa.Engine:
         raise TransformError("target_url_secret_unreadable") from None
     except sa.exc.ArgumentError:
         raise TransformError("target_url_invalid") from None
-    if url.get_backend_name() == "oracle":
-        # gap T61: Oracle is a source only; writing to it is not built or tested, and its
-        # TLS options need the connector's own descriptor (connectors/sql.oracle_dsn).
+    if url.get_backend_name() in ("oracle", "mssql"):
+        # gap T61, T62: Oracle and SQL Server are sources only; writing to them is not built or
+        # tested, and their TLS options need the connector's own handling (connectors/sql.py).
         raise TransformError("target_engine_unsupported")
     connect_args = {}
     if url.get_backend_name() == "postgresql":

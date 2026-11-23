@@ -82,6 +82,10 @@ mongodb = [
 mysql = [
     "pymysql>=1.1,<2",
 ]
+# SQL Server sources (gap T62): pymssql (LGPL-2.1, used as a library); its wheels bundle FreeTDS
+mssql = [
+    "pymssql>=2.3,<3",
+]
 # Oracle sources (gap T61): python-oracledb (Apache 2.0 or UPL) in thin mode, no Oracle Client
 oracle = [
     "oracledb>=2.5,<4",

@@ -423,7 +423,7 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
   await rail.getByRole("link", { name: /^Sources/ }).click();
   const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
     el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
-  for (const connector of ["Folder or file share", "PostgreSQL", "Amazon S3", "SFTP", "SharePoint Online"]) {
+  for (const connector of ["Folder or file share", "SQL database", "Amazon S3", "SFTP", "SharePoint Online"]) {
     // web W42: from the catalog's card
     await page.getByRole("region", { name: "Available Connectors" })
       .getByRole("button", { name: new RegExp(`^Set up ${connector}`) }).click();

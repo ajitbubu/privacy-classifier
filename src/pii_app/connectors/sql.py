@@ -16,7 +16,9 @@ One asset per table (or view). Three modes:
                      TABLE_ROWS and random rows are those a RAND() filter keeps:
                      not counted or sorted whole, but read once. On Oracle (gap
                      T61) the estimate is ALL_TABLES.NUM_ROWS (the optimizer's
-                     statistics) and random rows a DBMS_RANDOM filter keeps.
+                     statistics) and random rows a DBMS_RANDOM filter keeps. On
+                     SQL Server (gap T62) the estimate is sys.partitions' row count
+                     and random rows a RAND(CHECKSUM(NEWID())) filter keeps.
   full               every row (still split into documents of MAX_CHARS).
   metadata_only      column names only, no values read. Name matches are kept
                      in the asset's metadata as name-based candidates with tier
@@ -34,7 +36,9 @@ Safety:
   TRANSACTION READ ONLY, Oracle SET TRANSACTION READ ONLY at every transaction's
   start) and statements time out on PostgreSQL, MySQL (max_execution_time,
   reads only), MariaDB (max_statement_time) and Oracle (python-oracledb's
-  call_timeout, each round trip).
+  call_timeout, each round trip). SQL Server (gap T62) has no read-only session:
+  every commit is refused, so nothing the scanner runs is ever committed (a
+  transaction ends rolled back), and pymssql's query timeout applies.
 - Binary columns (BLOB, BYTEA, VARBINARY...) are skipped and listed.
 - The connection URL holds a password, so it is read from a secret file and
   never logged; errors carry fixed codes only.
@@ -42,8 +46,14 @@ Safety:
   `postgres` extra) and MySQL or MariaDB through PyMySQL (the `mysql` extra,
   gap T57; a mysql:// or mariadb:// URL with no driver named uses it, never
   the GPL mysqlclient) and Oracle through python-oracledb in thin mode (the
-  `oracle` extra, gap T61; no Oracle Client libraries). A SQL Server driver
-  is not bundled; such a URL fails with sql_driver_missing.
+  `oracle` extra, gap T61; no Oracle Client libraries) and SQL Server through
+  pymssql (the `mssql` extra, gap T62; LGPL, its wheels bundle FreeTDS).
+- SQL Server's TLS (gap T62): the URL's `encrypt` is verify (the default: the
+  certificate checked against the system's authorities, or `tls_ca`, and its
+  name), require (encrypted, not checked) or off. FreeTDS checks a certificate
+  only when a config file names the authorities, so for verify the connector
+  writes one (a private file, a section per server; FREETDSCONF points at it)
+  and connects by its section's name.
 - Oracle's TLS (gap T61): SQLAlchemy builds its own connect descriptor with
   PROTOCOL=TCP and drops a `protocol` option, so the descriptor is built here,
   from the URL's host, port and service name (or SID) with `protocol=tcps` and
@@ -52,7 +62,12 @@ Safety:
 """
 
 import fnmatch
+import hashlib
+import os
 import re
+import ssl
+import tempfile
+import threading
 import warnings
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -67,6 +82,11 @@ STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
 MYSQL = ("mysql", "mariadb")  # SQLAlchemy's dialect names for MySQL and MariaDB (gap T57)
 ORACLE_OPTIONS = ("protocol", "ssl_server_dn_match")  # read here, never passed on (gap T61)
+MSSQL_OPTIONS = ("encrypt", "tls_ca")  # read here, never passed on (gap T62)
+LOGIN_TIMEOUT_S = 15
+_TDS_LOCK = threading.Lock()
+_TDS_SECTIONS: dict[str, str] = {}
+_TDS_DIR: list[str] = []
 SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than needed
 
 # Column-name rules for metadata_only mode, matched against the name's
@@ -103,8 +123,8 @@ def name_candidates(column: str) -> list[str]:
 def _random(dialect: str) -> Any:
     if dialect in ("mysql", "mariadb"):
         return sa.func.rand()
-    if dialect == "mssql":
-        return sa.func.newid()
+    if dialect == "mssql":  # a float per row, so it also filters (gap T62)
+        return sa.func.rand(sa.func.checksum(sa.func.newid()))
     if dialect == "oracle":
         return sa.literal_column("dbms_random.value")
     return sa.func.random()  # sqlite, postgresql
@@ -117,7 +137,59 @@ def mysql_driver(url: sa.engine.URL) -> sa.engine.URL:
         return url.set(drivername=f"{url.drivername}+pymysql")
     if url.drivername == "oracle":
         return url.set(drivername="oracle+oracledb")
+    if url.drivername == "mssql":  # gap T62: pymssql, not SQLAlchemy's default pyodbc
+        return url.set(drivername="mssql+pymssql")
     return url
+
+
+def _system_ca() -> str:
+    paths = ssl.get_default_verify_paths()
+    for candidate in (paths.cafile, paths.openssl_cafile):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    raise SourceError("sql_tls_ca_missing")
+
+
+def tds_section(host: str, port: int, ca: str) -> str:
+    """gap T62: the name of a FreeTDS config section that connects to host:port with TLS and
+    checks the certificate against `ca` and the host name. The sections live in one private
+    file (0600, in a 0700 folder) that FREETDSCONF names for this process."""
+    if any(c in f"{host}{ca}" for c in "\r\n[];#") or not host or not os.path.isfile(ca):
+        raise SourceError("sql_url_invalid")
+    name = "pii-" + hashlib.sha256(f"{host}\0{port}\0{ca}".encode()).hexdigest()[:20]
+    with _TDS_LOCK:
+        if name not in _TDS_SECTIONS:
+            _TDS_SECTIONS[name] = (f"[{name}]\n\thost = {host}\n\tport = {port}\n"
+                                   f"\tencryption = require\n\tca file = {ca}\n"
+                                   "\tcheck certificate hostname = yes\n")
+            if not _TDS_DIR:
+                _TDS_DIR.append(tempfile.mkdtemp(prefix="pii-freetds-"))  # 0700
+            path = os.path.join(_TDS_DIR[0], "freetds.conf")
+            fd, staged = tempfile.mkstemp(dir=_TDS_DIR[0])  # 0600
+            with os.fdopen(fd, "w") as handle:
+                handle.write("".join(_TDS_SECTIONS.values()))
+            os.replace(staged, path)
+            os.environ["FREETDSCONF"] = path
+    return name
+
+
+def mssql_args(url: sa.engine.URL) -> dict[str, Any]:
+    """gap T62: pymssql's connect arguments for a SQL Server URL's TLS and limits.
+    SourceError: sql_url_invalid, sql_tls_ca_missing."""
+    query = dict(url.query)
+    encrypt = query.get("encrypt", "verify")
+    if encrypt not in ("verify", "require", "off") or not url.host or \
+            ("tls_ca" in query and encrypt != "verify"):
+        raise SourceError("sql_url_invalid")
+    args: dict[str, Any] = {"timeout": STATEMENT_TIMEOUT_MS // 1000,
+                            "login_timeout": LOGIN_TIMEOUT_S, "read_only": True}
+    if encrypt == "verify":
+        ca = query.get("tls_ca") or _system_ca()
+        port = url.port or 1433
+        args.update(host=tds_section(url.host, port, str(ca)), port=str(port))
+    else:
+        args["encryption"] = encrypt
+    return args
 
 
 def oracle_dsn(url: sa.engine.URL) -> str:
@@ -152,6 +224,12 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
                         "WHERE table_schema = COALESCE(:schema, DATABASE()) "
                         "AND table_name = :name AND table_type = 'BASE TABLE'")
         value = conn.execute(query, {"schema": table.schema, "name": table.name}).scalar()
+        return None if value is None else int(value)
+    if conn.dialect.name == "mssql":  # gap T62: the row count of the heap or clustered index
+        name = conn.dialect.identifier_preparer.format_table(table)
+        query = sa.text("SELECT SUM(p.rows) FROM sys.partitions p "
+                        "WHERE p.object_id = OBJECT_ID(:name) AND p.index_id IN (0, 1)")
+        value = conn.execute(query, {"name": name}).scalar()  # NULL for a view
         return None if value is None else int(value)
     if conn.dialect.name == "oracle":  # gap T61: the optimizer's statistics, none for a view
         denormalize = conn.dialect.denormalize_name
@@ -248,6 +326,9 @@ class SqlConnector:
         if parsed.get_backend_name() == "oracle":  # gap T61
             connect_args["dsn"] = oracle_dsn(parsed)
             parsed = parsed.difference_update_query(ORACLE_OPTIONS)
+        elif parsed.get_backend_name() == "mssql":  # gap T62
+            connect_args = mssql_args(parsed)
+            parsed = parsed.difference_update_query(MSSQL_OPTIONS)
         elif parsed.get_backend_name() == "postgresql":
             # Startup options, not SET statements: a SET inside the first
             # transaction is undone when SQLAlchemy rolls that transaction back.
@@ -280,6 +361,13 @@ class SqlConnector:
                     dbapi_connection.call_timeout = STATEMENT_TIMEOUT_MS
             finally:
                 cursor.close()
+
+        if dialect == "mssql":
+            # gap T62: SQL Server has no read-only session: nothing is ever committed, so a
+            # transaction ends rolled back whatever ran in it
+            @sa.event.listens_for(engine, "commit")
+            def _never_commit(conn: sa.Connection) -> None:
+                raise sa.exc.InvalidRequestError("the scanner never commits")
 
         if dialect == "oracle":
             # gap T61: Oracle has no read-only session, only read-only transactions, so
@@ -423,7 +511,7 @@ class SqlConnector:
         if not estimated:
             return sa.select(*columns).order_by(_random(dialect)).limit(self.sample_rows)
         share = min(1.0, self.sample_rows * SAMPLE_OVERDRAW / max(total, 1))
-        if dialect in MYSQL or dialect == "oracle":
+        if dialect in MYSQL or dialect in ("oracle", "mssql"):
             # gap T57, T61: no TABLESAMPLE. Keep a share of the rows as they are read, then
             # sort only those: one pass over the table, no count(*) and no sort of every row.
             return (sa.select(*columns).where(_random(dialect) < share)

@@ -3,7 +3,10 @@
 Runs on SQLite always; on PostgreSQL, MySQL, MariaDB and Oracle too when PII_TEST_POSTGRES_URL,
 PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL and PII_TEST_ORACLE_URL are set (gap T57; e.g. mysql:8.4
 and mariadb:11 in Docker, mysql+pymysql://root:pw@127.0.0.1:33061/piitest; gap T61: Oracle Free
-23ai in Docker, oracle+oracledb://piitest:pw@127.0.0.1:15210/?service_name=FREEPDB1).
+23ai in Docker, oracle+oracledb://piitest:pw@127.0.0.1:15210/?service_name=FREEPDB1; gap T62:
+SQL Server 2022 in Docker with PII_TEST_MSSQL_URL,
+mssql+pymssql://sa:pw@127.0.0.1:14330/piitest?encrypt=require, and PII_TEST_MSSQL_CA naming the
+CA its certificate was signed by, for the verify tests).
 """
 
 import json
@@ -53,6 +56,11 @@ def quoted(url: str, name: str) -> str:
 def admin_engine(url: str) -> sa.Engine:
     """The tests' own connection. On MySQL and MariaDB (gap T57) with ANSI_QUOTES, so the raw
     SQL here quotes names with double quotes on every engine."""
+    if url.startswith("mssql"):  # gap T62: the connector's own options are not pymssql's
+        made = sa.engine.make_url(url)
+        encrypt = made.query.get("encrypt", "require")
+        return sa.create_engine(made.difference_update_query(["encrypt", "tls_ca"]),
+                                connect_args={"encryption": "off" if encrypt == "off" else "require"})
     if url.startswith(("mysql", "mariadb")):
         return sa.create_engine(url, connect_args={
             "init_command": "SET SESSION sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES')"})
@@ -60,7 +68,8 @@ def admin_engine(url: str) -> sa.Engine:
 
 
 SERVERS = {"postgres": "PII_TEST_POSTGRES_URL", "mysql": "PII_TEST_MYSQL_URL",
-           "mariadb": "PII_TEST_MARIADB_URL", "oracle": "PII_TEST_ORACLE_URL"}
+           "mariadb": "PII_TEST_MARIADB_URL", "oracle": "PII_TEST_ORACLE_URL",
+           "mssql": "PII_TEST_MSSQL_URL"}
 
 
 def make_db(url: str, rows: int = 300):
@@ -69,14 +78,14 @@ def make_db(url: str, rows: int = 300):
     meta = sa.MetaData()
     customers = sa.Table(
         "customers", meta,
-        sa.Column("id", sa.Integer, primary_key=True),
+        sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),  # ids given (gap T62)
         sa.Column("email", sa.String(100)),
         sa.Column("phone", sa.String(20)),
         sa.Column("photo", sa.LargeBinary),
         sa.Column(evil, sa.String(50)),
     )
     sa.Table("settings", meta, sa.Column("key", sa.String(20)), sa.Column("value", sa.String(20)))
-    sa.Table("kyc", meta, sa.Column("id", sa.Integer, primary_key=True),
+    sa.Table("kyc", meta, sa.Column("id", sa.Integer, primary_key=True, autoincrement=False),
              sa.Column("aadhaar_no", sa.String(20)), sa.Column("customerEmail", sa.String(50)),
              sa.Column("created_at", sa.DateTime))
     meta.drop_all(engine)
@@ -92,7 +101,7 @@ def make_db(url: str, rows: int = 300):
     settle(url)
 
 
-@pytest.fixture(params=["sqlite", "postgres", "mysql", "mariadb", "oracle"])
+@pytest.fixture(params=["sqlite", "postgres", "mysql", "mariadb", "oracle", "mssql"])
 def db_url(request, tmp_path):
     if request.param == "sqlite":
         url = f"sqlite:///{tmp_path / 'source.db'}"
@@ -329,7 +338,7 @@ def test_new_column_and_new_entity_raise_one_drift_alert(env, db_url):
 
     engine = admin_engine(db_url)
     with engine.begin() as conn:
-        add = "ADD" if is_oracle(db_url) else "ADD COLUMN"
+        add = "ADD" if is_oracle(db_url) or db_url.startswith("mssql") else "ADD COLUMN"
         conn.execute(sa.text(f"ALTER TABLE settings {add} contact VARCHAR(100)"))
         conn.execute(sa.text("UPDATE settings SET contact = 'ops@example.com'"))
     engine.dispose()
@@ -378,7 +387,7 @@ def test_metadata_only_drift_uses_column_names(env, db_url):
     run(env, j)
     engine = admin_engine(db_url)
     with engine.begin() as conn:
-        add = "ADD" if is_oracle(db_url) else "ADD COLUMN"
+        add = "ADD" if is_oracle(db_url) or db_url.startswith("mssql") else "ADD COLUMN"
         conn.execute(sa.text(f"ALTER TABLE settings {add} aadhaar_no VARCHAR(20)"))
     engine.dispose()
     settle(db_url)
@@ -500,7 +509,7 @@ def test_small_or_unestimated_tables_are_still_counted_exactly(env, db_url, monk
     import pii_app.connectors.sql as sql_mod
 
     monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
-    if db_url.startswith(("mysql", "mariadb")):  # InnoDB always has an estimate: a small one
+    if db_url.startswith(("mysql", "mariadb", "mssql")):  # always an estimate: a small one (gap T57, gap T62)
         monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 1000)
     if db_url.startswith("postgresql"):
         engine = admin_engine(db_url)
@@ -586,8 +595,8 @@ def test_a_mysql_url_without_a_driver_uses_pymysql(env, db_url):
 # gap T57: a column whose values are bytes though its type is not a binary one (MySQL's spatial
 # types; a made-up type on SQLite) is skipped as a binary column is, never read as text.
 def test_a_column_that_holds_bytes_is_skipped(env, db_url):
-    if db_url.startswith(("postgresql", "oracle")):
-        pytest.skip("PostgreSQL's geometric types are read as text; Oracle has no POINT")
+    if db_url.startswith(("postgresql", "oracle", "mssql")):
+        pytest.skip("PostgreSQL's geometric types are read as text; Oracle and SQL Server have no POINT")
     engine = admin_engine(db_url)
     with engine.begin() as conn:
         if db_url.startswith("sqlite"):
@@ -636,6 +645,7 @@ def test_mysql_driver_names_pymysql_only_when_none_is_named():
     assert name("mysql+mysqldb://u:p@h/d") == "mysql+mysqldb"  # one named is kept
     assert name("postgresql+psycopg://u:p@h/d") == "postgresql+psycopg"
     assert name("oracle://u:p@h/?service_name=s") == "oracle+oracledb"  # gap T61
+    assert name("mssql://u:p@h/d") == "mssql+pymssql"  # gap T62
 
 
 # --- Oracle (gap T61) ---------------------------------------------------------------------
@@ -732,3 +742,96 @@ def test_an_oracle_url_whose_encryption_is_unknown_is_refused(url):
     with pytest.raises(SourceError) as error:
         oracle_dsn(sa.engine.make_url(url))
     assert error.value.code == "sql_url_invalid"
+
+
+# --- SQL Server (gap T62) -----------------------------------------------------------------
+
+
+def _mssql_only(db_url):
+    if not db_url.startswith("mssql"):
+        pytest.skip("SQL Server only")
+
+
+# gap T62: no read-only session, so no commit: whatever ran ends rolled back.
+def test_sql_server_never_commits(env, db_url):
+    _mssql_only(db_url)
+    connector = SqlConnector(env["secret"])
+    with pytest.raises(sa.exc.SQLAlchemyError):
+        with connector.engine().begin() as conn:
+            conn.execute(sa.text("DELETE FROM settings"))
+    connector.close()
+    engine = admin_engine(db_url)
+    with engine.connect() as conn:
+        assert conn.execute(sa.text("SELECT COUNT(*) FROM settings")).scalar_one() == 1
+    engine.dispose()
+
+
+# gap T62: sys.partitions' count, and random rows from a RAND(CHECKSUM(NEWID())) filter, never
+# count(*) or a sort of the whole table.
+def test_large_sql_server_table_is_estimated_not_counted_or_sorted(env, db_url, monkeypatch):
+    import pii_app.connectors.sql as sql_mod
+
+    _mssql_only(db_url)
+    monkeypatch.setattr(sql_mod, "EXACT_COUNT_LIMIT", 100)
+    connector = SqlConnector(env["secret"], sample_rows=50)
+    ref = next(r for r in connector.list_assets() if r.locator == "customers")
+    seen = _statements(connector)
+    documents, coverage, extra = connector.scan(ref)
+    connector.close()
+    assert not any("count(" in s for s in seen)
+    random_reads = [s for s in seen if "order by rand(checksum(newid()))" in s]
+    assert random_reads and all("where rand(checksum(newid())) <" in s for s in random_reads)
+    assert extra["rows_total_estimated"] is True and extra["rows_total"] == 300
+    assert coverage == f"sampled:{extra['rows_read']}/~300"
+    assert 25 <= extra["rows_read"] <= 50
+    assert "user300@example.com" in "\n".join(s.text for d in documents for s in d.segments)
+
+
+# gap T62: verify checks the certificate: against the CA it was signed by it connects, against
+# the system's authorities (which do not hold that CA) it does not; require does not check.
+def test_sql_server_tls_is_verified(env, db_url):
+    _mssql_only(db_url)
+    ca = os.getenv("PII_TEST_MSSQL_CA")
+    if not ca:
+        pytest.skip("PII_TEST_MSSQL_CA not set")
+    base = sa.engine.make_url(db_url).difference_update_query(["encrypt", "tls_ca"])
+    for query, ok in ((f"?encrypt=verify&tls_ca={ca}", True), ("?encrypt=verify", False),
+                      ("?encrypt=require", True), ("", False)):
+        secret = env["tmp"] / "tls.url"
+        secret.write_text(base.render_as_string(hide_password=False) + query)
+        connector = SqlConnector(str(secret), include=["settings"])
+        if ok:
+            assert [r.locator for r in connector.list_assets()] == ["settings"], query
+            connector.close()
+        else:
+            with pytest.raises(SourceError) as error:  # verify is the default
+                connector.engine()
+            assert error.value.code == "sql_connect_failed", query
+
+
+@pytest.mark.parametrize("url", [
+    "mssql+pymssql://u:p@h/d?encrypt=maybe",
+    "mssql+pymssql://u:p@h/d?encrypt=require&tls_ca=/etc/ssl/cert.pem",  # a CA only to verify
+    "mssql+pymssql://u:p@/d",
+])
+def test_a_sql_server_url_with_unknown_tls_is_refused(url):
+    pytest.importorskip("pymssql")
+    from pii_app.connectors.sql import mssql_args
+
+    with pytest.raises(SourceError) as error:
+        mssql_args(sa.engine.make_url(url))
+    assert error.value.code == "sql_url_invalid"
+
+
+def test_the_freetds_section_takes_no_injected_lines(tmp_path):
+    from pii_app.connectors.sql import tds_section
+
+    ca = tmp_path / "ca.pem"
+    ca.write_text("x")
+    name = tds_section("db.internal", 1433, str(ca))
+    text = open(os.environ["FREETDSCONF"]).read()
+    assert f"[{name}]" in text and "check certificate hostname = yes" in text
+    assert oct(os.stat(os.environ["FREETDSCONF"]).st_mode)[-3:] == "600"
+    for host in ("db\n[evil]", "db];x"):
+        with pytest.raises(SourceError):
+            tds_section(host, 1433, str(ca))
