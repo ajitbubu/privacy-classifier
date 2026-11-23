@@ -50,6 +50,11 @@ describe("PageView", () => {
     expect(screen.getByRole("button", { name: "Phone number, left as it is" }).textContent).toContain("Left as is");
     expect(screen.getByText("1 to redact · 1 left as is")).toBeTruthy();
     expect(screen.getByText(/An image has no text to write a label into/)).toBeTruthy();
+    // The file bar, as in the mockup: kind, name, page, how the text was read, which view, zoom
+    expect(screen.getAllByText("Image · page 1 of 2")).toHaveLength(2);
+    expect(screen.getAllByText("Text read from image")).toHaveLength(2);
+    expect(screen.getByText("Detection view")).toBeTruthy();
+    expect(screen.getByText("Redacted copy")).toBeTruthy();
 
     await userEvent.click(email);
     expect(onPick).toHaveBeenCalledWith("o1");
@@ -72,6 +77,17 @@ describe("PageView", () => {
     expect(screen.getByRole("button", { name: "Next page" })).toHaveProperty("disabled", true);
     expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual([
       "/api/v1/upload-scans/s1/files/f1/pages/1", "/api/v1/upload-scans/s1/files/f1/pages/2"]);
+  });
+
+  it("zooms both sides together", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1/files/f1/pages/1": PAGE });
+    const { container } = render(<PageView scanId="s1" fileId="f1" selection={null} onPick={() => {}} />);
+    await screen.findByText("Page 1 of 2");
+    expect(screen.getAllByText("100%")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Zoom out" })).toHaveProperty("disabled", true);
+    await userEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getAllByText("150%")).toHaveLength(2);
+    expect([...container.querySelectorAll<HTMLElement>(".pv-sheet")].map((s) => s.style.width)).toEqual(["150%", "150%"]);
   });
 
   it("says why a page can't be shown", async () => {

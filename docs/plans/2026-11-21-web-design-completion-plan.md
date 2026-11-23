@@ -351,6 +351,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
       blob:`);
     - recorded as `original_viewed` (who and when, never the page) each time a page is shown.
     - Viewers keep the text view with shapes.
+  - **As in the mockup:** each side has a file bar (kind, name, page n of N, how the text was read,
+    the view, the zoom); the page sits on a dark stage as a sheet; the type tag and the model's score
+    sit inside each box. Both sides zoom (100-300%) and scroll together, so a letter or A4 page is
+    readable.
   - Text formats keep the line-by-line view. Tesseract is needed to place findings on pictures
     (PaddleOCR gives no word boxes).
 

@@ -9,8 +9,8 @@
  * asks, and each fetch is recorded by the API. A page is fetched once when shown, never polled;
  * its pictures are kept in memory as blob: URLs and let go when the page changes.
  */
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { FilePage, PageDetection, PageRect, Style } from "../api/types";
@@ -46,6 +46,13 @@ const place = (r: PageRect) => ({ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`,
 
 const score = (d: PageDetection) => (d.score == null ? "" : ` ${Math.round(d.score * 100)}%`);
 
+/** How the page's text was read, as the file bar says it (mockup 07). */
+const READ: Record<string, string> = {
+  image_ocr: "Text read from image", pdf_ocr: "Text read from image", pdf_native: "Text from the PDF",
+  pdf_picture: "No text on this page",
+};
+const ZOOMS = [1, 1.5, 2, 3];
+
 export function PageView({ scanId, fileId, style, version, selection, onPick, onLoad, showAfter = true }: {
   scanId: string; fileId: string; style?: Style; version?: number;
   selection: string | null; onPick: (occurrenceId: string) => void;
@@ -57,6 +64,19 @@ export function PageView({ scanId, fileId, style, version, selection, onPick, on
   const [page, setPage] = useState<FilePage | null>(null);
   const [urls, setUrls] = useState<{ before: string | null; after: string | null }>({ before: null, after: null });
   const [problem, setProblem] = useState<string | null>(null);
+  // Both sides zoom together and scroll together, so a spot on one is the same spot on the other.
+  const [zoom, setZoom] = useState(1);
+  const stages = useRef<(HTMLDivElement | null)[]>([null, null]);
+  const following = useRef(false);
+  const follow = (from: number) => () => {
+    if (following.current) { following.current = false; return; }
+    const source = stages.current[from];
+    const other = stages.current[1 - from];
+    if (!source || !other) return;
+    following.current = true;
+    other.scrollTop = source.scrollTop;
+    other.scrollLeft = source.scrollLeft;
+  };
 
   // Parents key this by file, so another file starts again at its first page.
   useEffect(() => {
@@ -103,7 +123,8 @@ export function PageView({ scanId, fileId, style, version, selection, onPick, on
               onClick={() => onPick(d.occurrence_id)}>
         {i === 0 && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
         {i === 0 && <span className="pv-tag" aria-hidden="true">
-          {CATEGORY_SHORT[d.category as keyof typeof CATEGORY_SHORT] ?? d.category}{score(d)}</span>}
+          {CATEGORY_SHORT[d.category as keyof typeof CATEGORY_SHORT] ?? d.category}</span>}
+        {i === 0 && d.score != null && <span className="pv-score" aria-hidden="true">{score(d).trim()}</span>}
       </button>
     );
   }));
@@ -137,6 +158,26 @@ export function PageView({ scanId, fileId, style, version, selection, onPick, on
       })),
   ];
 
+  const kind = (page.name.split(".").pop() ?? "").toUpperCase();
+  const where = `${kind === "PDF" ? "PDF" : "Image"} · page ${number} of ${pages}`;
+  const bar = (view: string) => (
+    <div className="pv-file">
+      <span className="pv-kind" aria-hidden="true">{kind}</span>
+      <span className="pv-file-name"><strong>{page.name}</strong><span className="muted">{where}</span></span>
+      {page.method && <span className="pv-chip pv-chip--read">{READ[page.method]}</span>}
+      <span className="pv-chip">{view}</span>
+      <span className="pv-chip num">{Math.round(zoom * 100)}%</span>
+    </div>
+  );
+  const stage = (side: number, url: string, alt: string, boxes: ReactNode[]) => (
+    <div className="pv-stage" ref={(el) => { stages.current[side] = el; }} onScroll={follow(side)}>
+      <div className="pv-sheet" style={{ width: `${zoom * 100}%` }}>
+        <img src={url} alt={alt} />
+        {boxes}
+      </div>
+    </div>
+  );
+
   return (
     <div className="pv">
       <div className="pv-nav">
@@ -145,37 +186,39 @@ export function PageView({ scanId, fileId, style, version, selection, onPick, on
         <span className="num">Page {number} of {pages}</span>
         <Button variant="outline" className="h44" aria-label="Next page" disabled={number >= pages}
                 onClick={() => setNumber(number + 1)}><ChevronRight aria-hidden="true" /></Button>
+        <span className="pv-zoom" role="group" aria-label="Zoom">
+          <Button variant="outline" className="h44" aria-label="Zoom out" disabled={zoom <= ZOOMS[0]}
+                  onClick={() => setZoom(ZOOMS[ZOOMS.indexOf(zoom) - 1])}><Minus aria-hidden="true" /></Button>
+          <Button variant="outline" className="h44" aria-label="Zoom in" disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
+                  onClick={() => setZoom(ZOOMS[ZOOMS.indexOf(zoom) + 1])}><Plus aria-hidden="true" /></Button>
+        </span>
         <span className="muted pv-count">{toMask} to redact · {kept.size} left as is</span>
       </div>
       <div className={showAfter ? "pv-panes" : "pv-panes pv-panes--one"}>
         <section className="card pv-pane" aria-labelledby="pv-before">
-          <div className="section-head">
+          <div className="pv-pane-head">
             <h3 id="pv-before" className="section-title">Before · What We Found</h3>
-            <p className="muted section-lede">Values are painted out on this screen too, so no one sees them while reviewing.</p>
+            <span className="pv-chip">{toMask} to mask · {kept.size} left as is</span>
           </div>
-          <div className="pv-stage">
-            {urls.before && <img src={urls.before} alt={`Page ${number}, with what was found marked`} />}
-            {found}
-          </div>
+          {bar("Detection view")}
+          {urls.before && stage(0, urls.before, `Page ${number}, with what was found marked`, found)}
+          <p className="muted pv-foot">Values are masked on this screen too, so no one sees the originals while reviewing.</p>
         </section>
         {showAfter && (
           <section className="card pv-pane" aria-labelledby="pv-after">
-            <div className="section-head">
+            <div className="pv-pane-head">
               <h3 id="pv-after" className="section-title">After · Exactly As It Will Be Written</h3>
-              <p className="muted section-lede">
-                {page.method === "image_ocr"
-                  ? "An image has no text to write a label into, so every redacted value is a black box, whatever the style."
-                  : "PDF pages are written as images: every redacted value is a black box, whatever the style, and pictures on a page with text are left out."}
-              </p>
+              <span className="pv-chip pv-chip--info">Black boxes</span>
             </div>
-            {urls.after ? (
-              <div className="pv-stage">
-                <img src={urls.after} alt={`Page ${number} as the redacted copy will hold it`} />
-                {written}
-              </div>
-            ) : (
-              <p role="status" className="muted">{errorCopy(page.after_reason ?? "page_unreadable").title}</p>
-            )}
+            {bar("Redacted copy")}
+            {urls.after
+              ? stage(1, urls.after, `Page ${number} as the redacted copy will hold it`, written)
+              : <p role="status" className="muted">{errorCopy(page.after_reason ?? "page_unreadable").title}</p>}
+            <p className="muted pv-foot">
+              {page.method === "image_ocr"
+                ? "An image has no text to write a label into, so every redacted value is a black box, whatever the style. The covered pixels are replaced in the file itself."
+                : "PDF pages are written as images: every redacted value is a black box, whatever the style, and pictures on a page with text are left out. Masked text can't be copied, searched or recovered from the copy."}
+            </p>
           </section>
         )}
       </div>
