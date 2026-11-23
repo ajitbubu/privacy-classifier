@@ -20,7 +20,7 @@ MINUTE_MS = 60_000
 def list_sources(store: Store) -> dict[str, Any]:
     packs = {fw: set(pack_entities(fw)) for fw in PACK_LABELS if fw in FRAMEWORKS}
     views = []
-    folders = {row["name"]: row for row in store.folder_sources()}  # gap T59
+    saved = {row["name"]: row for row in store.saved_sources()}  # gap T59, web W24
     for source in store.scheduled_sources():
         run = source["latest_run"]
         schedule = (run or {}).get("schedule") or {}
@@ -52,9 +52,11 @@ def list_sources(store: Store) -> dict[str, Any]:
             "risk": _risk(tiers) if values else None,
             "packs": [PACK_LABELS[fw] for fw, members in packs.items() if members & entities],
             # gap T59: chosen in the web UI (Scan now applies); its path is an admin's read
-            "folder_source": source["kind"] == "fs" and source["name"] in folders,
-            "scan_requested": (source["kind"] == "fs"
-                               and (folders.get(source["name"]) or {}).get("requested_ms")
-                               is not None),
+            "folder_source": (source["kind"] == "fs"
+                              and (saved.get(source["name"]) or {}).get("kind") == "fs"),
+            # web W24: added in the web UI (Scan Now and its settings apply); any kind
+            "saved_source": (saved.get(source["name"]) or {}).get("kind") == source["kind"],
+            "scan_requested": ((saved.get(source["name"]) or {}).get("kind") == source["kind"]
+                               and saved[source["name"]]["requested_ms"] is not None),
         })
     return {"sources": views}

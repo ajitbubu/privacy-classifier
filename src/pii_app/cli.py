@@ -369,7 +369,6 @@ def _test_source(job: Any) -> int:
     """`sources test`: list the source, read its first asset, and read the alert
     secrets. Scans nothing, stores nothing, sends nothing; prints counts and
     fixed codes only, never a path. Returns the exit code."""
-    from .connectors.base import AssetReadError, SourceError
     from .jobs import jobs
     from .jobs.alerts import build_sink
 
@@ -377,26 +376,15 @@ def _test_source(job: Any) -> int:
         build_sink(alert)  # AlertConfigError -> exit 2
     connector = jobs.build_connector(job)
     result = {"job": job.name, "kind": job.source.kind}
-    try:
-        first, count = None, 0
-        for ref in connector.list_assets():
-            first = first or ref
-            count += 1
-    except SourceError as exc:
-        print(json.dumps({**result, "status": "failed", "error": exc.code}))
+    probe = jobs.probe_source(connector)
+    if "error" in probe:
+        print(json.dumps({**result, "status": "failed", "error": probe["error"]}))
         return jobs.EXIT_PARTIAL
-    read = None
-    if first is not None:
-        try:
-            getattr(connector, "probe", connector.read)(first)
-            read = "ok"
-        except AssetReadError as exc:
-            read = exc.code
-    ok = read in (None, "ok")
-    print(json.dumps({**result, "status": "ok" if ok else "failed", "assets": count,
-                      "first_asset_read": read, "connector": getattr(connector, "stats", {}),
+    print(json.dumps({**result, "status": probe["status"], "assets": probe["assets"],
+                      "first_asset_read": probe["first_asset_read"],
+                      "connector": getattr(connector, "stats", {}),
                       "alert_secrets_readable": len(job.alerts)}))
-    return jobs.EXIT_OK if ok else jobs.EXIT_PARTIAL
+    return jobs.EXIT_OK if probe["status"] == "ok" else jobs.EXIT_PARTIAL
 
 
 def _discover(args: argparse.Namespace) -> int:
