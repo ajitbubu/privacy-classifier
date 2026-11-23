@@ -28,6 +28,12 @@ function renderPage(role: "viewer" | "reviewer" | "admin" | null = null) {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
+/** web W42: the connected sources are on the My Connections tab. */
+async function connections() {
+  await userEvent.setup().click(await screen.findByRole("tab", { name: /^My Connections/ }));
+  return screen.findByRole("table", { name: "Connected sources" });
+}
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Sources", () => {
@@ -36,7 +42,8 @@ describe("Sources", () => {
     mockFetch({ "GET /v1/sources": { sources: [source("a"), source("b", { status: "failing",
       latest_run: { status: "failed", error_code: "source_unreachable", started_ms: 1, finished_ms: 2, kind: null } })] } });
     renderPage();
-    const table = await screen.findByRole("table", { name: "Connected sources" });
+    expect(await screen.findByRole("tab", { name: "My Connections (2)" })).toBeTruthy();
+    const table = await connections();
     const [, ok, bad] = within(table).getAllByRole("row");
     expect(ok.textContent).toContain("Working");
     expect(ok.textContent).toContain("Every day");
@@ -47,27 +54,35 @@ describe("Sources", () => {
   });
 
   // web K13: only connectors this release has; the rest are named as not available.
-  it("offers only the connectors that exist", async () => {
-    mockFetch({ "GET /v1/sources": { sources: [] } });
+  // web W42: each a card with its category, what it reads, its state and one action.
+  it("offers only the connectors that exist, as a catalog", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("p", { name: "payroll", kind: "sql" })] } });
     renderPage();
-    const section = await screen.findByRole("region", { name: /Connect Another Source/ });
+    const section = await screen.findByRole("region", { name: "Available Connectors" });
     expect(within(section).getAllByRole("button")).toHaveLength(CONNECTORS.length);
+    const cards = within(section).getAllByRole("listitem");
+    expect(cards).toHaveLength(CONNECTORS.length);
+    const salesforce = cards.find((c) => c.textContent?.includes("Salesforce"))!;
+    expect(salesforce.textContent).toContain("CRM");
+    expect(salesforce.textContent).toContain("Available");
+    const sql = cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
+    expect(sql.textContent).toContain("payroll · Working");  // its one connection and its state
     expect(within(section).getByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ })).toBeTruthy();
     expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
     expect(section.textContent).toContain(`Not available in this release: ${NOT_AVAILABLE.join(", ")}.`);
   });
 
-  // web W24 waits for its security review: no credential is typed into the page; the only
-  // field is the source's name (canvas 02b: Add Source With a Job File, two steps).
+  // Anyone not an administrator gets the job file: no credential is typed into the page, and
+  // the only field is the source's name (canvas 02b; web W42: from the catalog's card).
   it("gives a job file to connect a source, with no field for a secret", async () => {
     mockFetch({ "GET /v1/sources": { sources: [] } });
-    renderPage();
+    renderPage("reviewer");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add Source" }));
-    const drawer = await screen.findByRole("dialog", { name: "Add a Source" });
-    expect(drawer.textContent).toContain("Step 1 of 2");
-    await user.click(within(drawer).getByRole("button", { name: "Connect PostgreSQL, MySQL or MariaDB" }));
-    expect(screen.getByRole("dialog", { name: "Add PostgreSQL, MySQL or MariaDB With a Job File" }).textContent).toContain("Step 2 of 2");
+    expect(await screen.findByText(/Sources are added by an administrator/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Set up/ })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "View job file for PostgreSQL, MySQL or MariaDB" }));
+    const drawer = screen.getByRole("dialog", { name: "Add PostgreSQL, MySQL or MariaDB With a Job File" });
+    expect(drawer.textContent).toContain("Database connector");
     const name = within(drawer).getByRole("textbox", { name: "Source name" });
     expect(within(drawer).getAllByRole("textbox")).toEqual([name]);
     await user.clear(name);
@@ -79,14 +94,13 @@ describe("Sources", () => {
     expect(yaml.textContent).toContain("mysql://"); // gap T57
     expect(drawer.textContent).toContain("Job file · finance-db.yaml");
     expect(drawer.textContent).toContain("privacy-scan sources test --job finance-db.yaml");
-    await user.click(within(drawer).getByRole("button", { name: "Back" }));
-    expect(screen.getByRole("dialog", { name: "Add a Source" })).toBeTruthy();
   });
 
   it("shows a connected source's job file template, and filters the list by name", async () => {
     mockFetch({ "GET /v1/sources": { sources: [source("a"), source("b", { name: "payroll", kind: "sql" })] } });
     renderPage();
     const user = userEvent.setup();
+    await connections();
     await user.type(await screen.findByRole("searchbox", { name: "Search connected sources" }), "pay");
     const table = screen.getByRole("table", { name: "Connected sources" });
     expect(within(table).getAllByRole("row")).toHaveLength(2);
@@ -119,7 +133,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Scan a Folder" }));
+    await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
     const drawer = await screen.findByRole("dialog", { name: "Scan a Folder on This Server" });
     const scan = within(drawer).getByRole("button", { name: "Scan This Folder" });
     expect(scan.hasAttribute("disabled")).toBe(true);  // no folder chosen yet
@@ -144,7 +158,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Scan a Folder" }));
+    await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
     const drawer = await screen.findByRole("dialog", { name: "Scan a Folder on This Server" });
     await user.click(await within(drawer).findByRole("button", { name: "/srv" }));
     const name = within(drawer).getByRole("textbox", { name: "Source name" });
@@ -168,7 +182,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    const table = await screen.findByRole("table", { name: "Connected sources" });
+    const table = await connections();
     await user.click(within(table).getByRole("button", { name: "Scan src-f now" }));
     expect(asked).toBe(1);
     expect(within(table).getByRole("button", { name: "Scan src-r now" }).hasAttribute("disabled")).toBe(true);
@@ -181,10 +195,9 @@ describe("Sources", () => {
   it("offers folder scanning to an administrator only", async () => {
     mockFetch({ "GET /v1/sources": { sources: [source("f", { folder_source: true })] } });
     renderPage("reviewer");
-    const button = await screen.findByRole("button", { name: "Scan a Folder" });
-    expect(button.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText("Scanning a folder on this server needs an administrator.")).toBeTruthy();
-    const table = await screen.findByRole("table", { name: "Connected sources" });
+    expect(await screen.findByRole("button", { name: "View job file for Folder or file share" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Set up Folder or file share" })).toBeNull();
+    const table = await connections();
     expect(within(table).getByRole("button", { name: "Scan src-f now" }).hasAttribute("disabled")).toBe(true);
   });
 
@@ -233,10 +246,13 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add Source" }));
-    await user.click(await screen.findByRole("button", { name: "Connect PostgreSQL, MySQL or MariaDB" }));
-    const dialog = await screen.findByRole("dialog", { name: "Connect PostgreSQL, MySQL or MariaDB" });
-    await user.type(within(dialog).getByLabelText(/^Source name/), "crm-db");
+    await user.click(await screen.findByRole("button", { name: "Set up PostgreSQL, MySQL or MariaDB" }));
+    const dialog = await screen.findByRole("dialog", { name: "PostgreSQL, MySQL or MariaDB configuration" });
+    expect(dialog.textContent).toContain("Database connector");
+    expect(within(dialog).getByRole("heading", { name: "Connection Details" })).toBeTruthy();
+    expect(dialog.textContent).toContain("Database user · read-only");
+    expect(within(dialog).getByText("Setup requirements")).toBeTruthy();
+    await user.type(within(dialog).getByLabelText(/^Connection name/), "crm-db");
     await user.type(within(dialog).getByLabelText(/^Host/), "db.internal");
     await user.type(within(dialog).getByLabelText(/^Port/), "5432");
     await user.type(within(dialog).getByLabelText(/^Database name/), "crm");
@@ -250,7 +266,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect(await within(dialog).findByText(/Connected\. Found 3\+ items/)).toBeTruthy();
     expect(sent[0]).toEqual({ kind: "sql", credentials: { password: "pw-not-real" },
       settings: { engine: "postgresql", host: "db.internal", port: 5432, database: "crm", username: "scanner", include: ["*"] } });
-    await user.click(within(dialog).getByRole("button", { name: "Save Source" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
     expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: true, interval_minutes: 1440,
                                     credentials: { password: "pw-not-real" } });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -263,8 +279,8 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ }))[0]);
-    const dialog = await screen.findByRole("dialog", { name: "Connect PostgreSQL, MySQL or MariaDB" });
+    await user.click(await screen.findByRole("button", { name: "Set up PostgreSQL, MySQL or MariaDB" }));
+    const dialog = await screen.findByRole("dialog", { name: "PostgreSQL, MySQL or MariaDB configuration" });
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
     expect((await within(dialog).findByRole("alert")).textContent).toContain("The database refused the connection");
   });
@@ -283,8 +299,8 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole("button", { name: /^SFTP/ }))[0]);
-    const dialog = await screen.findByRole("dialog", { name: "Connect SFTP" });
+    await user.click(await screen.findByRole("button", { name: "Set up SFTP" }));
+    const dialog = await screen.findByRole("dialog", { name: "SFTP configuration" });
     expect(within(dialog).queryByLabelText(/^Host key/)).toBeNull();  // never typed
     await user.type(within(dialog).getByLabelText(/^Host/), "files.internal");
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
@@ -312,9 +328,11 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    const table = await screen.findByRole("table", { name: "Connected sources" });
-    await user.click(await within(table).findByRole("button", { name: "Edit crm-db" }));
-    const dialog = await screen.findByRole("dialog", { name: "Edit crm-db" });
+    // web W42: its catalog card offers Configure, as its row does
+    expect(await screen.findByRole("button", { name: "Configure crm-db" })).toBeTruthy();
+    const table = await connections();
+    await user.click(await within(table).findByRole("button", { name: "Configure crm-db" }));
+    const dialog = await screen.findByRole("dialog", { name: "crm-db configuration" });
     expect(dialog.textContent).toContain("Saved by alex");
     expect(dialog.textContent).toContain("Leave blank to keep them.");
     expect(dialog.textContent).toContain("Changing this needs the credentials again.");
@@ -322,7 +340,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect((within(dialog).getByLabelText(/^Include/) as HTMLInputElement).value).toBe("crm.*");
     await user.clear(within(dialog).getByLabelText(/^Database name/));
     await user.type(within(dialog).getByLabelText(/^Database name/), "hr");
-    await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
     expect(change).toEqual({ credentials: null, interval_minutes: 60, settings: {
       engine: "mysql", host: "db.internal", port: 3306, database: "hr", username: "scanner", include: ["crm.*"] } });
   });
@@ -334,11 +352,11 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
-    await user.click((await screen.findAllByRole("button", { name: /PostgreSQL, MySQL or MariaDB/ }))[0]);
-    const dialog = await screen.findByRole("dialog", { name: "Connect PostgreSQL, MySQL or MariaDB" });
+    await user.click(await screen.findByRole("button", { name: "Set up PostgreSQL, MySQL or MariaDB" }));
+    const dialog = await screen.findByRole("dialog", { name: "PostgreSQL, MySQL or MariaDB configuration" });
     expect(within(dialog).getByRole("alert").textContent).toContain("PII_SOURCE_KEY_FILE");
     expect(within(dialog).getByRole("button", { name: "Test Connection" }).hasAttribute("disabled")).toBe(true);
-    expect(within(dialog).getByRole("button", { name: "Save Source" }).hasAttribute("disabled")).toBe(true);
+    expect(within(dialog).getByRole("button", { name: "Save Configuration" }).hasAttribute("disabled")).toBe(true);
     await user.click(within(dialog).getByRole("button", { name: "Use a Job File Instead" }));
     expect(await screen.findByRole("dialog", { name: "Add PostgreSQL, MySQL or MariaDB With a Job File" })).toBeTruthy();
   });

@@ -10,12 +10,16 @@
  * - An SFTP server's host key is shown by Test Connection, with its fingerprint, and pinned
  *   only when the admin trusts it.
  * - Test results are counts and fixed codes; nothing the server holds is shown.
+ *
+ * web W42: laid out as the catalog's configuration panel: the connector's icon and category,
+ * Connection Details, the access it needs with its setup requirements, then the fields.
  */
 import { CheckCircle2, KeyRound, Lock, ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { SavedSource, SourceForm, SourceFormField, SourceTestResult } from "../api/types";
+import type { Connector } from "./Sources";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { connectionCopy, errorCopy } from "../copy/errors";
@@ -104,8 +108,8 @@ function FieldInput({ field, id, value, onChange, secret }: {
                 onChange={(e: { target: { value: string } }) => onChange(e.target.value)} />;
 }
 
-export function SourceDialog({ form, existing, keyConfigured, onClose, onSaved, onJobFile }: {
-  form: SourceForm; existing?: SavedSource; keyConfigured: boolean;
+export function SourceDialog({ form, connector, existing, keyConfigured, onClose, onSaved, onJobFile }: {
+  form: SourceForm; connector: Connector; existing?: SavedSource; keyConfigured: boolean;
   onClose: () => void; onSaved: () => void; onJobFile?: () => void;
 }) {
   const announce = useAnnounce();
@@ -186,17 +190,19 @@ export function SourceDialog({ form, existing, keyConfigured, onClose, onSaved, 
     ? connectionCopy(result.code ?? "source_test_failed") : null;
   const pinned = form.kind === "sftp" && String(values.host_key ?? "") !== "";
   return (
-    <AccessibleDialog open drawer onClose={onClose}
-      title={existing ? `Edit ${existing.name}` : `Connect ${form.label}`}
+    <AccessibleDialog open drawer onClose={onClose} icon={<connector.icon aria-hidden="true" />}
+      eyebrow={`${connector.category} connector`}
+      title={`${existing ? existing.name : form.label} configuration`}
       description="The scanner only reads this source. Test the connection before you save it."
       footer={
         <>
           {onJobFile ? <Button variant="ghost" onClick={onJobFile}>Use a Job File Instead</Button> : <span />}
           <span className="ad-foot-actions">
+            <Button variant="outline" onClick={onClose}>Cancel</Button>
             <Button variant="outline" disabled={busy !== null || blocked} onClick={() => void test()}>
               {busy === "test" ? "Testing…" : "Test Connection"}</Button>
             <Button variant="default" disabled={busy !== null || blocked || !validName} onClick={() => void save()}>
-              {existing ? "Save Changes" : "Save Source"}</Button>
+              Save Configuration</Button>
           </span>
         </>
       }>
@@ -206,16 +212,25 @@ export function SourceDialog({ form, existing, keyConfigured, onClose, onSaved, 
           <span>{errorCopy("source_key_not_configured").title} {errorCopy("source_key_not_configured").fix}</span>
         </div>
       )}
+      <h3 className="sf-section">Connection Details</h3>
       {!existing && (
         <div className="field">
-          <label htmlFor="sf-name" className="field-label">Source name</label>
+          <label htmlFor="sf-name" className="field-label">Connection name</label>
           <Input id="sf-name" value={name} maxLength={100} aria-invalid={name !== "" && !validName}
                  onChange={(e: { target: { value: string } }) => setName(e.target.value)} />
           <span className="cell-sub">Letters, digits, dots, dashes and underscores. It names the source in scans and reports.</span>
         </div>
       )}
+      {/* web W42: the access the connector needs, and what to set up before this form */}
+      <div className="sf-auth">
+        <span className="sf-auth-title">{connector.access}</span>
+        <details className="sf-setup">
+          <summary>Setup requirements</summary>
+          <ul>{connector.setup.map((step) => <li key={step}>{step}</li>)}</ul>
+        </details>
+      </div>
       <fieldset className="sf-group">
-        <legend className="field-label">Connection</legend>
+        <legend className="sr-only">Connection</legend>
         {form.fields.filter((f) => !HIDDEN.has(f.name)).map((field) => {
           const id = `sf-${field.name}`;
           return (

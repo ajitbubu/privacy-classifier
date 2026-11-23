@@ -424,7 +424,9 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
   const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
     el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
   for (const connector of ["Folder or file share", "PostgreSQL", "Amazon S3", "SFTP", "SharePoint Online"]) {
-    await page.getByRole("region", { name: /Connect Another Source/ }).getByRole("button", { name: new RegExp(connector) }).click();
+    // web W42: from the catalog's card
+    await page.getByRole("region", { name: "Available Connectors" })
+      .getByRole("button", { name: new RegExp(`^Set up ${connector}`) }).click();
     if (connector === "Folder or file share") {
       const picker = page.getByRole("dialog", { name: "Scan a Folder on This Server" });
       await expect(picker).toBeVisible();
@@ -432,7 +434,7 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
       await picker.getByRole("button", { name: "Close" }).click();
       continue;
     }
-    const form = page.getByRole("dialog", { name: /^Connect / });
+    const form = page.getByRole("dialog", { name: / configuration$/ });
     await expect(form.getByRole("button", { name: "Test Connection" })).toBeEnabled();
     expect(await fits(form)).toBe(0);
     await form.getByRole("button", { name: "Use a Job File Instead" }).click();
