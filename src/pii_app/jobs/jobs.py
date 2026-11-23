@@ -253,6 +253,20 @@ class GoogleDriveSource(_Strict):
         return self
 
 
+class MongoSource(_Strict):
+    """MongoDB collections (connectors/mongodb.py; `mongodb` extra; gap T56). The URL holds a
+    password, so it lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["mongodb"]
+    url_secret: str
+    # Default: every database but admin, local and config (MongoDB's own names rules).
+    databases: list[Annotated[str, Field(pattern=r'^[^/\\. "$*<>:|?]{1,63}$')]] | None = None
+    include: list[str] = Field(default_factory=lambda: ["*"])  # collection or db.collection
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+
+
 class WebhookAlert(_Strict):
     kind: Literal["webhook"]
     url_secret: str  # path to a mounted secret file holding the URL
@@ -322,7 +336,7 @@ class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
-             | SalesforceSource | GoogleDriveSource) = Field(discriminator="kind")
+             | SalesforceSource | GoogleDriveSource | MongoSource) = Field(discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
@@ -460,6 +474,13 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             client_secret_secret=source.client_secret_secret, include=source.include,
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
             api_version=source.api_version, mask=mask)
+    if source.kind == "mongodb":  # gap T56
+        from ..connectors.mongodb import MongoConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return MongoConnector(source.url_secret, databases=source.databases,
+                              include=source.include, exclude=source.exclude, mode=source.mode,
+                              sample_rows=source.sample_rows, mask=mask)
     if source.kind == "gdrive":  # gap T55
         from ..connectors.gdrive import GoogleDriveConnector
 

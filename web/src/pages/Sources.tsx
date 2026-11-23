@@ -61,6 +61,11 @@ export const CONNECTORS: Connector[] = [
     examples: "A site's document library, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<site-name>", "  kind: sharepoint\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  site_hostname: <tenant>.sharepoint.com\n  site_path: sites/<site>\n  drive: Documents") },
+  // gap T56
+  { kind: "mongodb", name: "MongoDB", group: "databases", icon: Database,
+    examples: "One asset per collection; sampled, full or field names only",
+    auth: "A user with the read role, its URL in a file",
+    template: JOB("<cluster-name>", "  kind: mongodb\n  url_secret: /run/secrets/<mongodb-url-file>   # holds mongodb://...\n  databases: [<database>]") },
   // gap T55
   { kind: "gdrive", name: "Google Drive", group: "cloud", icon: FolderOpen,
     examples: "A folder or a shared drive; Google Docs, Sheets and Slides are exported to read",
