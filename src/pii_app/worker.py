@@ -42,7 +42,7 @@ from .detectors.dictionary import custom_detector
 from .detectors.merge import (
     has_evidence,  # Strict mode's test of evidence; the merge step shares it
 )
-from .extract.core import MAX_BYTES, extract_stream
+from .extract.core import MAX_BYTES, PAGE_PROGRESS, extract_stream
 from .extract.isolation import run_isolated, set_memory_limit
 from .jobs.jobs import safe_code, scan_config_hash, tier_for
 from .jobs.saved import SavedScans
@@ -69,6 +69,7 @@ log = logging.getLogger(__name__)
 
 POLL_SECONDS = 0.5
 STALE_AFTER_MS = 120_000
+PROGRESS_SECONDS = 1.0  # web W16: how often a file's progress is saved
 
 
 @dataclass(frozen=True)
@@ -87,13 +88,26 @@ def _extract_child(conn: Any, source: ObjectAccess, extension: str, settings: Se
     (Wave 3) are never held whole in memory. Never prints or logs content."""
     set_memory_limit(memory_mb)
     try:
-        ocr_engine = build_ocr_engine(settings) if settings.ocr else None
+        ocr_engine: Any = build_ocr_engine(settings) if settings.ocr else None
+        # web W16 (PRD P5, P6): tell the worker when a page is read with OCR, and which page
+        # or frame of how many is being read. Counts and a stage only, never content.
+        reading: dict[str, Any] = {"image": False, "page_ocr": False, "total": 0}
+        if ocr_engine is not None:
+            ocr_engine = _Announcing(ocr_engine, conn, reading)
+        PAGE_PROGRESS.set(lambda number, total: _page(conn, reading, number, total))
         with source.open_reader() as reader:
+            streamed = reader.size > MAX_BYTES and extension not in PAGED
             for document in extract_stream(
                     reader, f"upload{extension}", reader.size, ocr=settings.ocr,
                     force_pdf_ocr=settings.force_pdf_ocr, ocr_lang=settings.ocr_lang,
                     ocr_engine=ocr_engine):
+                if not streamed and reading["total"]:  # the whole file is read: every page
+                    conn.send(("progress", {"done": reading["total"], "total": reading["total"],
+                                            "unit": "pages"}))
                 conn.send(("batch", [document.model_dump()]))
+                if streamed:  # a large text, CSV or JSON file: how far through its bytes
+                    conn.send(("progress", {"done": reader.tell(), "total": reader.size,
+                                            "unit": "bytes"}))
             # Worked out here too: it parses the untrusted file, so it stays in
             # the limited child process. A large workbook's inventory needs the
             # whole file in memory; it is left unknown (None) until large-file
@@ -118,6 +132,39 @@ def _extract_child(conn: Any, source: ObjectAccess, extension: str, settings: Se
         conn.send(("failed", "extraction_failed"))
     finally:
         conn.close()
+
+
+# web W16: formats read page by page (or frame by frame), whose progress is pages, not bytes.
+PAGED = frozenset({".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"})
+
+
+class _Announcing:
+    """The OCR engine, saying (once per run of OCR pages) that a page is being read as an
+    image, so the file's stage shows it (PRD P5). Calls go through unchanged."""
+
+    def __init__(self, engine: Any, conn: Any, reading: dict[str, Any]):
+        self.engine, self.conn, self.reading = engine, conn, reading
+
+    def __call__(self, image: Any) -> Any:
+        self.reading["page_ocr"] = True
+        if not self.reading["image"]:
+            self.reading["image"] = True
+            self.conn.send(("progress", {"stage": "reading_image"}))
+        return self.engine(image)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.engine, name)
+
+
+def _page(conn: Any, reading: dict[str, Any], number: int, total: int) -> None:
+    """Page `number` of `total` is next. If the page before it was read as text, the OCR
+    stage is over (a PDF with some scanned pages); a run of scanned pages stays in it."""
+    if reading["image"] and not reading["page_ocr"]:
+        reading["image"] = False
+        conn.send(("progress", {"stage": "extracting"}))
+    reading["page_ocr"] = False
+    reading["total"] = total
+    conn.send(("progress", {"done": number - 1, "total": total, "unit": "pages"}))
 
 
 class ScanWorker:
@@ -211,7 +258,7 @@ class ScanWorker:
             if action:
                 self._release_for(lease, scan_id, action)
                 return
-            self.store.set_file_stage(lease, file["id"], "extracting")
+            self.store.set_file_stage(lease, file["id"], "extracting", started=True)
             result = self._scan_file(lease, scan_id, file, scan.get("config") or {})
             if result.status == "interrupted":  # a system stop (STOP_NOW): no file is finished
                 self._release_for(lease, scan_id, "stop")
@@ -239,7 +286,6 @@ class ScanWorker:
         pending = AssetRecord(coverage="partial", tier="UNDETERMINED", **asset_base)
         labels: list[str] = []
         skipped: list[dict[str, Any]] = []
-        batches = 0
         # Images and PDFs: what redaction will read again must match (redact_image.py).
         digests: dict[str, str] | None = {} if file["extension"] in BOXED else None
         check_key = b""
@@ -250,12 +296,33 @@ class ScanWorker:
         # gap T37: the merge step must know which types keep_selected will keep.
         pipeline = pipeline.with_selection(selected_entities(config))
         evidence = StrictEvidence()  # this file's values with evidence (PRD C7)
+        # web W16 (PRD P5, P6): what the child is doing now, and how far through the file
+        child: dict[str, Any] = {"stage": "extracting", "shown": "extracting", "saved_at": 0.0,
+                                 "left": 0}
+
+        def show(stage: str) -> None:
+            if child["shown"] != stage:
+                child["shown"] = stage
+                self.store.set_file_stage(lease, file["id"], stage, started=False)
+
+        def on_progress(message: dict[str, Any]) -> None:
+            stage = message.get("stage")
+            if stage in ("extracting", "reading_image"):
+                child["stage"] = stage
+                show(stage)
+                return
+            done, total, unit = message.get("done"), message.get("total"), message.get("unit")
+            if not (isinstance(done, int) and isinstance(total, int) and unit in ("pages", "bytes")):
+                return  # never trusted further than counts the child can give
+            if unit == "pages":
+                child["left"] = total - done
+            # At most once a second, so a 1,000-page file isn't 1,000 writes.
+            if time.monotonic() - child["saved_at"] >= PROGRESS_SECONDS or done >= total:
+                child["saved_at"] = time.monotonic()
+                self.store.set_file_progress(lease, file["id"], max(0, min(done, total)), max(total, 0), unit)
 
         def on_batch(raw_documents: list[dict[str, Any]]) -> None:
-            nonlocal batches
-            if batches == 0:
-                self.store.set_file_stage(lease, file["id"], "detecting")
-            batches += 1
+            show("detecting")  # this batch's text is being detected (PRD P5)
             stored = []
             for raw in raw_documents:
                 document = Document(**raw)
@@ -273,6 +340,8 @@ class ScanWorker:
             stored = keep_selected(stored, config, evidence)
             labels.extend(item.internal_label for item in stored)
             self.store.add_file_batch(lease, file["id"], pending, stored)
+            if child["stage"] == "reading_image" and child["left"] > 0:  # more scanned pages to read
+                show("reading_image")
 
         def tick() -> str | None:
             # web K2, K3: a person's pause or stop never cuts the file off; only a system
@@ -290,7 +359,7 @@ class ScanWorker:
             status, payload = run_isolated(self._context, self.child_target, args,
                                            self.settings.file_timeout_seconds,
                                            self.poll_seconds, on_tick=tick,
-                                           on_message=on_batch)
+                                           on_message=on_batch, on_progress=on_progress)
         except ScanError as exc:  # detection failed: never zero findings
             status, payload = "failed", safe_code(exc.code)
         except StorageError as exc:  # the original is missing or damaged

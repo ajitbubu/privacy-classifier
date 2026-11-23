@@ -187,6 +187,7 @@ REVIEWER_WRITES = frozenset({
     ("POST", _UPLOAD + "/{scan_id}/start"),
     ("POST", _UPLOAD + "/{scan_id}/control"),
     ("POST", _UPLOAD + "/{scan_id}/rescan"),
+    ("POST", _UPLOAD + "/{scan_id}/files/{scan_file_id}/retry"),  # web W16 (PRD P9)
     ("PUT", _UPLOAD + "/{scan_id}/decisions/types/{entity}"),
     ("DELETE", _UPLOAD + "/{scan_id}/decisions/types/{entity}"),
     ("PUT", _UPLOAD + "/{scan_id}/decisions/findings/{occurrence_id}"),
@@ -480,7 +481,8 @@ _SCAN_FIELDS = ("id", "name", "state", "control", "created_by", "created_ms", "s
                 "finished_ms", "expires_ms", "files_total", "files_state", "error_code", "config",
                 "active_ms", "segment_started_ms")  # PRD P3, P8: active time (web W5)
 _FILE_FIELDS = ("id", "ordinal", "extension", "size_bytes", "stage", "coverage",
-                "coverage_reasons", "error_code", "findings_count", "started_ms", "finished_ms")
+                "coverage_reasons", "error_code", "findings_count", "started_ms", "finished_ms",
+                "progress_done", "progress_total", "progress_unit")  # web W16 (PRD P6)
 
 
 def _file_view(file: dict[str, Any]) -> dict[str, Any]:
@@ -1227,6 +1229,19 @@ def rescan_upload_scan(scan_id: str, body: Rescan, actor: str = Depends(authenti
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _scan_view(up.store.get_scan(scan_id))
+
+
+# web W16 (PRD P9): scan one failed file again, with the scan's settings; the others keep
+# their results. Recorded on the scan's timeline (who and when).
+@app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/retry", response_model=None)
+def retry_scan_file(scan_id: str, scan_file_id: str, actor: str = Depends(authenticate),
+                    up: Uploads = Depends(uploads)) -> Any:
+    _scan(up, scan_id)
+    try:
+        up.store.retry_file(scan_id, scan_file_id, actor=actor)
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+    return _scan_view(up.store.get_scan(scan_id), up.store.list_scan_files(scan_id))
 
 
 # --- redacted outputs (ui eng D26: latest completed run only) ----------------------------

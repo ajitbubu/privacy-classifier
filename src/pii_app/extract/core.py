@@ -5,7 +5,8 @@ import re
 import unicodedata
 import warnings
 import zipfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -118,6 +119,17 @@ def _validate_ooxml(data: Any, kind: str, main_part: str,
         raise ScanError(f"invalid_{kind}") from exc
 
 
+# web W16 (PRD P6): the page or frame being read now, told to whoever listens (the worker's
+# isolated child, which passes it on to the worker). Nothing is reported when no one does.
+PAGE_PROGRESS: ContextVar[Callable[[int, int], None] | None] = ContextVar("page_progress", default=None)
+
+
+def _page_progress(number: int, total: int) -> None:
+    report = PAGE_PROGRESS.get()
+    if report is not None:
+        report(number, total)
+
+
 def pdf_pages(reader: Any, source: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
               ocr_engine: Any) -> Iterator[tuple[int, str | None, str | None, str | None, Skip | None]]:
     """Per page: (index, text or None, method, note or None, skip or None).
@@ -127,7 +139,9 @@ def pdf_pages(reader: Any, source: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_l
     whole-file and streaming paths so both read pages the same way."""
     rendered = None
     try:
+        total = len(reader.pages)
         for index, page in enumerate(reader.pages):
+            _page_progress(index + 1, total)
             text = "" if force_pdf_ocr else page.extract_text() or ""
             if text.strip():
                 yield index, text, "pdf_native", None, None
@@ -673,6 +687,7 @@ def extract(
 
                     for index in range(frames):
                         image.seek(index)
+                        _page_progress(index + 1, frames)
                         text = ocr_image(image, ocr_lang, ocr_engine)
                         add(text, "image_ocr", f"image/frame/{index + 1}", index + 1)
 
