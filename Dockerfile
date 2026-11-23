@@ -9,6 +9,7 @@
 #   ... add "columnar msg" for Parquet, Avro and Outlook .msg files
 #   ... add "ibmi" for DB2 for i sources (gap T53): also a Java runtime and JTOpen
 #   ... add "mysql" for MySQL and MariaDB sources (gap T57), "mongodb" for MongoDB (gap T56)
+#   ... add "oracle" for Oracle sources (gap T61; thin mode, no Oracle Client in the image)
 # SQL (SQLite, PostgreSQL) and SharePoint sources need no extra.
 #
 # EXTRAS is a space-separated list of the extras in pyproject.toml. The model itself is

@@ -82,6 +82,10 @@ mongodb = [
 mysql = [
     "pymysql>=1.1,<2",
 ]
+# Oracle sources (gap T61): python-oracledb (Apache 2.0 or UPL) in thin mode, no Oracle Client
+oracle = [
+    "oracledb>=2.5,<4",
+]
 columnar = [
     "fastavro>=1.9,<2",
     "pyarrow>=17,<27",

@@ -10,8 +10,8 @@ a webhook, a `run_failed` or `run_partial` alert was sent.
 |---|---|---|
 | `source_root_missing` | The job's `root` does not exist or is not a directory | Check the mount (SMB/NFS shares unmount silently) and the path in the job file |
 | `sql_url_secret_unreadable` | The file named by `url_secret` is missing or unreadable | Check the mounted secret |
-| `sql_url_invalid` | The secret does not hold a SQLAlchemy URL | Write it as `postgresql+psycopg://user:password@host/db` (or `sqlite:///path`) |
-| `sql_driver_missing` | No driver for that database is installed | PostgreSQL needs the `postgres` extra, MySQL and MariaDB the `mysql` extra ([mysql.md](mysql.md)); SQL Server and Oracle drivers are not bundled |
+| `sql_url_invalid` | The secret does not hold a SQLAlchemy URL (on Oracle: one with a service name or SID, [oracle.md](oracle.md)) | Write it as `postgresql+psycopg://user:password@host/db` (or `sqlite:///path`) |
+| `sql_driver_missing` | No driver for that database is installed | PostgreSQL needs the `postgres` extra, MySQL and MariaDB the `mysql` extra ([mysql.md](mysql.md)), Oracle the `oracle` extra ([oracle.md](oracle.md)); a SQL Server driver is not bundled |
 | `sql_connect_failed` | The database refused or did not answer | Check host, port, credentials and the egress allowlist. The URL is never printed |
 | `s3_bucket_missing`, `s3_access_denied`, `s3_unreachable`, `s3_credentials_invalid` | The bucket, its permissions, the endpoint, or the JSON key file | Check `bucket`, the IAM policy (`s3:ListBucket`, `s3:GetObject`), `endpoint_url` and the secret |
 | `sftp_host_key_unknown_or_ssh_error`, `sftp_host_key_mismatch` | The server's key is not in `known_hosts_secret`, or changed | Confirm the key with the server's owner, then update the secret. Never skip this check |

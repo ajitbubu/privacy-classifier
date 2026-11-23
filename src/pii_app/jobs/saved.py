@@ -124,16 +124,19 @@ class FsForm(_Form):
 
 
 class SqlForm(_Rows):
-    engine: Literal["postgresql", "mysql", "mariadb"] = Field(json_schema_extra=_meta("Database", bound=True))
+    engine: Literal["postgresql", "mysql", "mariadb", "oracle"] = Field(  # gap T61: oracle
+        json_schema_extra=_meta("Database", bound=True))
     host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
     port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
-    database: str = Field(pattern=r"^[^/?#@\s]{1,128}$", json_schema_extra=_meta("Database name"))
+    database: str = Field(pattern=r"^[^/?#@\s]{1,128}$", json_schema_extra=_meta(
+        "Database name", hint="On Oracle, the service name (FREEPDB1)"))
     username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
     tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta(
         "TLS", bound=True, hint="verify: certificate checked against the system's authorities; "
         "require: encrypted, certificate not checked; off: a network you control only"))
     schemas: list[Name] | None = Field(None, max_length=50, json_schema_extra=_meta(
-        "Schemas", hint="On MySQL and MariaDB, databases; default: the database above"))
+        "Schemas", hint="On MySQL and MariaDB, databases; on Oracle, the owners (users); "
+        "default: the database above, or on Oracle the user's own"))
     include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
     exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
 
@@ -283,7 +286,7 @@ READING = {"include", "exclude", "mode", "sample_rows"}
 FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     # kind: (settings, credentials or None, the name shown)
     "fs": (FsForm, None, "Folder on this server"),
-    "sql": (SqlForm, SqlSecrets, "PostgreSQL, MySQL or MariaDB"),
+    "sql": (SqlForm, SqlSecrets, "PostgreSQL, MySQL, MariaDB or Oracle"),
     "mongodb": (MongoForm, PasswordOnly, "MongoDB"),
     "s3": (S3Form, S3Secrets, "Amazon S3 and compatible stores"),
     "sftp": (SftpForm, SftpSecrets, "SFTP"),
@@ -487,6 +490,13 @@ def sql_url(form: dict[str, Any], password: str) -> str:
             query["sslrootcert"] = "system"
         query["connect_timeout"] = "10"  # libpq has none by default: a test would hang
         driver = "postgresql+psycopg"
+    elif engine == "oracle":  # gap T61: read by connectors/sql.oracle_dsn, which honours them
+        url = sa.engine.URL.create(
+            "oracle+oracledb", username=form["username"], password=password, host=form["host"],
+            port=form["port"], query={
+                "service_name": form["database"], "protocol": "tcp" if tls == "off" else "tcps",
+                "ssl_server_dn_match": "true" if tls == "verify" else "false"})
+        return url.render_as_string(hide_password=False)
     else:  # PyMySQL: any ssl option makes TLS required, never silently dropped
         if tls == "verify":
             query.update(ssl_ca=_system_ca(), ssl_check_hostname="true")

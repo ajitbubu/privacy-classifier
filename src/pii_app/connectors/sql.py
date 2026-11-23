@@ -14,7 +14,9 @@ One asset per table (or view). Three modes:
                      table is not read in full twice a run. On MySQL and
                      MariaDB (gap T57) the estimate is information_schema's
                      TABLE_ROWS and random rows are those a RAND() filter keeps:
-                     not counted or sorted whole, but read once.
+                     not counted or sorted whole, but read once. On Oracle (gap
+                     T61) the estimate is ALL_TABLES.NUM_ROWS (the optimizer's
+                     statistics) and random rows a DBMS_RANDOM filter keeps.
   full               every row (still split into documents of MAX_CHARS).
   metadata_only      column names only, no values read. Name matches are kept
                      in the asset's metadata as name-based candidates with tier
@@ -29,16 +31,24 @@ Safety:
   no SQL is built from strings.
 - The connection is read-only where the engine allows it (SQLite query_only,
   PostgreSQL default_transaction_read_only, MySQL and MariaDB SET SESSION
-  TRANSACTION READ ONLY) and statements time out on PostgreSQL, MySQL
-  (max_execution_time, reads only) and MariaDB (max_statement_time).
+  TRANSACTION READ ONLY, Oracle SET TRANSACTION READ ONLY at every transaction's
+  start) and statements time out on PostgreSQL, MySQL (max_execution_time,
+  reads only), MariaDB (max_statement_time) and Oracle (python-oracledb's
+  call_timeout, each round trip).
 - Binary columns (BLOB, BYTEA, VARBINARY...) are skipped and listed.
 - The connection URL holds a password, so it is read from a secret file and
   never logged; errors carry fixed codes only.
 - Only drivers that are installed work: SQLite (built in), PostgreSQL (the
   `postgres` extra) and MySQL or MariaDB through PyMySQL (the `mysql` extra,
   gap T57; a mysql:// or mariadb:// URL with no driver named uses it, never
-  the GPL mysqlclient). SQL Server and Oracle drivers are not bundled
-  (licensing, gap F3); such a URL fails with sql_driver_missing.
+  the GPL mysqlclient) and Oracle through python-oracledb in thin mode (the
+  `oracle` extra, gap T61; no Oracle Client libraries). A SQL Server driver
+  is not bundled; such a URL fails with sql_driver_missing.
+- Oracle's TLS (gap T61): SQLAlchemy builds its own connect descriptor with
+  PROTOCOL=TCP and drops a `protocol` option, so the descriptor is built here,
+  from the URL's host, port and service name (or SID) with `protocol=tcps` and
+  `ssl_server_dn_match` honoured. A URL with neither a service name nor a SID
+  (a TNS alias) is refused: its encryption could not be known.
 """
 
 import fnmatch
@@ -56,6 +66,7 @@ from .base import AssetReadError, AssetRef, SourceError, read_secret
 STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
 MYSQL = ("mysql", "mariadb")  # SQLAlchemy's dialect names for MySQL and MariaDB (gap T57)
+ORACLE_OPTIONS = ("protocol", "ssl_server_dn_match")  # read here, never passed on (gap T61)
 SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than needed
 
 # Column-name rules for metadata_only mode, matched against the name's
@@ -101,10 +112,36 @@ def _random(dialect: str) -> Any:
 
 def mysql_driver(url: sa.engine.URL) -> sa.engine.URL:
     """gap T57: a mysql:// or mariadb:// URL with no driver named uses PyMySQL (MIT), not
-    SQLAlchemy's default, mysqlclient (GPL)."""
+    SQLAlchemy's default, mysqlclient (GPL). gap T61: oracle:// uses python-oracledb."""
     if url.drivername in MYSQL:
         return url.set(drivername=f"{url.drivername}+pymysql")
+    if url.drivername == "oracle":
+        return url.set(drivername="oracle+oracledb")
     return url
+
+
+def oracle_dsn(url: sa.engine.URL) -> str:
+    """gap T61: the connect descriptor for an Oracle URL, with its TLS options honoured
+    (SQLAlchemy's own drops them). SourceError: sql_url_invalid, sql_driver_missing."""
+    query = dict(url.query)
+    protocol = query.get("protocol", "tcp")
+    match = query.get("ssl_server_dn_match", "true")
+    service = query.get("service_name")
+    if (protocol not in ("tcp", "tcps") or match not in ("true", "false") or not url.host
+            or not (service or url.database) or (service and url.database)):
+        raise SourceError("sql_url_invalid")
+    try:
+        import oracledb
+    except ImportError:
+        raise SourceError("sql_driver_missing") from None
+    try:
+        params = oracledb.ConnectParams(
+            host=url.host, port=url.port or 1521, service_name=service,
+            sid=None if service else url.database, protocol=protocol,
+            ssl_server_dn_match=match == "true")
+    except oracledb.Error:
+        raise SourceError("sql_url_invalid") from None
+    return str(params.get_connect_string())
 
 
 def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
@@ -115,6 +152,14 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
                         "WHERE table_schema = COALESCE(:schema, DATABASE()) "
                         "AND table_name = :name AND table_type = 'BASE TABLE'")
         value = conn.execute(query, {"schema": table.schema, "name": table.name}).scalar()
+        return None if value is None else int(value)
+    if conn.dialect.name == "oracle":  # gap T61: the optimizer's statistics, none for a view
+        denormalize = conn.dialect.denormalize_name
+        query = sa.text("SELECT num_rows FROM all_tables WHERE table_name = :name AND owner = "
+                        "COALESCE(:schema, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))")
+        value = conn.execute(query, {
+            "schema": denormalize(table.schema) if table.schema else None,
+            "name": denormalize(table.name)}).scalar()
         return None if value is None else int(value)
     if conn.dialect.name != "postgresql":
         return None
@@ -200,7 +245,10 @@ class SqlConnector:
         except sa.exc.ArgumentError:
             raise SourceError("sql_url_invalid") from None
         connect_args = {}
-        if parsed.get_backend_name() == "postgresql":
+        if parsed.get_backend_name() == "oracle":  # gap T61
+            connect_args["dsn"] = oracle_dsn(parsed)
+            parsed = parsed.difference_update_query(ORACLE_OPTIONS)
+        elif parsed.get_backend_name() == "postgresql":
             # Startup options, not SET statements: a SET inside the first
             # transaction is undone when SQLAlchemy rolls that transaction back.
             connect_args["options"] = (f"-c default_transaction_read_only=on "
@@ -228,12 +276,26 @@ class SqlConnector:
                         cursor.execute(f"SET SESSION max_execution_time = "
                                        f"{int(STATEMENT_TIMEOUT_MS)}")
                     dbapi_connection.commit()
+                elif dialect == "oracle":  # gap T61: a limit on each round trip
+                    dbapi_connection.call_timeout = STATEMENT_TIMEOUT_MS
             finally:
                 cursor.close()
 
+        if dialect == "oracle":
+            # gap T61: Oracle has no read-only session, only read-only transactions, so
+            # each one starts read-only. The DBAPI cursor, not the Connection: a statement
+            # on the Connection here would begin another transaction.
+            @sa.event.listens_for(engine, "begin")
+            def _read_only_transaction(conn: sa.Connection) -> None:
+                cursor = conn.connection.cursor()
+                try:
+                    cursor.execute("SET TRANSACTION READ ONLY")
+                finally:
+                    cursor.close()
+
         try:
             with engine.connect() as conn:
-                conn.execute(sa.text("SELECT 1"))
+                conn.execute(sa.select(sa.literal_column("1")))  # FROM DUAL on Oracle
         except sa.exc.SQLAlchemyError:
             engine.dispose()
             raise SourceError("sql_connect_failed") from None  # message may hold the URL
@@ -361,10 +423,10 @@ class SqlConnector:
         if not estimated:
             return sa.select(*columns).order_by(_random(dialect)).limit(self.sample_rows)
         share = min(1.0, self.sample_rows * SAMPLE_OVERDRAW / max(total, 1))
-        if dialect in MYSQL:
-            # gap T57: no TABLESAMPLE. Keep a share of the rows as they are read, then sort
-            # only those: one pass over the table, no count(*) and no sort of every row.
-            return (sa.select(*columns).where(sa.func.rand() < share)
+        if dialect in MYSQL or dialect == "oracle":
+            # gap T57, T61: no TABLESAMPLE. Keep a share of the rows as they are read, then
+            # sort only those: one pass over the table, no count(*) and no sort of every row.
+            return (sa.select(*columns).where(_random(dialect) < share)
                     .order_by(_random(dialect)).limit(self.sample_rows))
         # Large PostgreSQL table: read a share of its pages instead of sorting
         # every row. The share is small, so a sort of what it returns is cheap.

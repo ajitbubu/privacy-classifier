@@ -61,14 +61,16 @@ export const CONNECTORS: Connector[] = [
     name: "SFTP", group: "files", icon: Server, examples: "A server's folders over SSH",
     auth: "A key or password file, and the server's pinned host key",
     template: JOB("<sftp-name>", "  kind: sftp\n  host: <host>\n  username: <user>\n  known_hosts_secret: /run/secrets/<known-hosts-file>\n  key_secret: /run/secrets/<private-key-file>\n  root: .") },
-  // gap T57: MySQL and MariaDB through the same connector (the `mysql` extra)
+  // gap T57, T61: MySQL, MariaDB and Oracle through the same connector (the `mysql` and
+  // `oracle` extras)
   { kind: "sql", category: "Database", access: "Database user · read-only",
     setup: ["A user with read (SELECT) access to the tables to scan, and nothing more.",
-             "The database is reachable from this server, on its host and port."],
-    name: "PostgreSQL, MySQL or MariaDB", group: "databases", icon: Database,
+             "The database is reachable from this server, on its host and port.",
+             "Oracle: the database name is the service name (FREEPDB1); TLS is a TCPS listener."],
+    name: "PostgreSQL, MySQL, MariaDB or Oracle", group: "databases", icon: Database,
     examples: "One asset per table; sampled, full or column names only",
     auth: "A read-only database user",
-    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://... or mysql://...\n  include: [\"*\"]") },
+    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://..., mysql://... or oracle://...\n  include: [\"*\"]") },
   { kind: "s3", category: "Storage", access: "Access key · read-only, or the server's own role",
     setup: ["A key whose policy allows s3:ListBucket and s3:GetObject on the bucket.",
              "Or leave the key blank to use the server's own credentials (its role)."],
@@ -121,7 +123,7 @@ export const CONNECTORS: Connector[] = [
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
 ];
 
-export const NOT_AVAILABLE = ["SQL Server", "Oracle", "SharePoint Server (on-premises)",
+export const NOT_AVAILABLE = ["SQL Server", "SharePoint Server (on-premises)",
                               "Microsoft 365 Mail"];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
