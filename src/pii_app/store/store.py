@@ -489,7 +489,7 @@ source_events = sa.Table(
     sa.Index("ix_source_events_name", "name", "created_ms"),
 )
 
-# web W7 (migration 0022): a file still streaming into a draft scan. Renewed as its bytes
+# web W7 (migration 0024): a file still streaming into a draft scan. Renewed as its bytes
 # arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
 upload_reservations = sa.Table(
     "upload_reservations", metadata,

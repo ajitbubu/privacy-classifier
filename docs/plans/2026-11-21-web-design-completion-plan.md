@@ -148,7 +148,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
   (U4, U9) Done 2026-11-22: the files live in an uploads store above the pages
   (web/src/upload-queue/UploadQueue.tsx), so uploads keep running on Configure, whose Start Detection waits
-  for them; the server holds a reservation per file still streaming (migration 0022, renewed every
+  for them; the server holds a reservation per file still streaming (migration 0024, renewed every
   30 s, given up after 120 s), refuses `/start` while one is live (`uploads_in_progress`) and counts
   them in the upload's size limit; `PATCH /v1/upload-scans/{id}` renames the upload. Files the
   server cannot take go to the Not Added panel with the reason and the fix. PRD U4 Built; U9 stays
