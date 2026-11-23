@@ -180,7 +180,16 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   every residual by type and location. (R6, R7)
 - [ ] **W15** Preview: samples by page or message, compare styles without changing the approval, page
   context for reviewers (K6), approval copy.
-- [ ] **W16** Per-file progress and the OCR stage; retry a failed file. (P5, P6, P9)
+- [x] **W16** Per-file progress and the OCR stage; retry a failed file. (P5, P6, P9) Built 2026-11-23:
+  - **The OCR stage (P5):** the isolated child says when it reads a page with OCR. The file's stage
+    is "Reading image (OCR)" while scanned pages are read, Detecting while their text is detected,
+    and Extracting otherwise.
+  - **Progress within a file (P6):** extraction reports the page or frame it reads; a large
+    streamed text file reports its bytes. The worker saves this at most once a second (migration
+    0026). Now Scanning shows "Page 3 of 40" with a bar, and the files table says it too.
+  - **Retry (P9):** a failed file of a finished scan has Retry. It scans that file again with the
+    scan's settings, and the other files keep their results. A reviewer may retry; it is refused
+    while a redaction is queued or running, and recorded on the timeline.
 - [ ] **W17** Auto-stop a scan paused 7 days, with a notice; in-app notice when a scan ends; PDF
   summary report. (S6, P10, R8)
 

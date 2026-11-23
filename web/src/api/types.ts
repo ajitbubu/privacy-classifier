@@ -14,9 +14,12 @@ export interface CoverageReason { code: string; locus: string | null; detail: st
 
 export interface ScanFile {
   id: string; name: string; ordinal: number; extension: string; size_bytes: number;
-  stage: "queued" | "extracting" | "detecting" | "done" | "failed" | "not_scanned";
+  /** web W16 (PRD P5): reading_image while scanned pages are read with OCR. */
+  stage: "queued" | "extracting" | "reading_image" | "detecting" | "done" | "failed" | "not_scanned";
   coverage: Coverage | null; coverage_reasons: CoverageReason[]; error_code: string | null;
   findings_count: number; started_ms: number | null; finished_ms: number | null;
+  /** web W16 (PRD P6): how far through the file the scan has got, while it runs. */
+  progress_done?: number | null; progress_total?: number | null; progress_unit?: "pages" | "bytes" | null;
 }
 
 /** A saved policy (PRD C8): a named selection of data types and settings. */
@@ -65,7 +68,7 @@ export interface Scan {
 export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
     | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
-    | "redaction_style_set" | "files_deleted";
+    | "redaction_style_set" | "files_deleted" | "file_retried";
   actor: string | null; at_ms: number;
 }
 

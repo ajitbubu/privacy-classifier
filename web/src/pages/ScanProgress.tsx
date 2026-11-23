@@ -3,8 +3,11 @@
  * variants) with ui design 3A and 4A: honest pause and stop copy; counters only
  * count finished files, so they never go down; the file being scanned shows
  * its own state in Now Scanning; figures are one row inside one card.
+ *
+ * web W16 (PRD P5, P6, P9): a file read with OCR says so; the file being scanned shows how far
+ * through it the scan is (pages, or a large text file's bytes); a failed file has Retry.
  */
-import { CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, Square, TriangleAlert } from "lucide-react";
+import { CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, RotateCcw, Square, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useParams } from "react-router-dom";
@@ -23,12 +26,27 @@ import { optionsSummary, STYLE_NAMES } from "../styleSamples";
 import { StopDialog } from "./RunningScans";
 
 const FINISHED = new Set(["done", "failed", "not_scanned"]);
-const IN_FLIGHT = new Set(["extracting", "detecting"]);
+const IN_FLIGHT = new Set(["extracting", "reading_image", "detecting"]);
 // PRD P5: stage per file
 const STAGE_LABEL: Record<ScanFile["stage"], string> = {
-  queued: "Waiting", extracting: "Extracting text", detecting: "Detecting", done: "Done",
-  failed: "Failed", not_scanned: "Not scanned",
+  queued: "Waiting", extracting: "Extracting text", reading_image: "Reading image (OCR)",
+  detecting: "Detecting", done: "Done", failed: "Failed", not_scanned: "Not scanned",
 };
+// web W16: formats whose pages may be scanned images, read with OCR
+const PAGED = new Set([".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"]);
+
+/** web W16 (PRD P6): how far through a file the scan is, in words; null when not known. */
+export function fileProgress(f: ScanFile): { text: string; pct: number } | null {
+  const total = f.progress_total ?? 0;
+  if (!total || f.progress_done == null) return null;
+  const done = Math.min(f.progress_done, total);
+  if (f.progress_unit === "pages") {
+    const word = PAGED.has(f.extension) && f.extension !== ".pdf" ? "Frame" : "Page";
+    return { text: `${word} ${Math.min(done + 1, total)} of ${total}`, pct: Math.round((done / total) * 100) };
+  }
+  const pct = Math.round((done / total) * 100);
+  return { text: `${pct}% read`, pct };
+}
 const ACTIVE = new Set(["queued", "running", "pausing", "stopping"]);
 
 export function ScanProgress() {
@@ -40,6 +58,7 @@ export function ScanProgress() {
   const canRun = useCan()("reviewer");
   const [stopping, setStopping] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState<string | null>(null);
   const lastState = useRef<string | null>(null);
   const lastDecile = useRef<number>(-1);
 
@@ -79,6 +98,21 @@ export function ScanProgress() {
       setProblem(`${copy.title} ${copy.fix}`);
     }
   }
+  // web W16 (PRD P9): scan one failed file again, with the scan's settings
+  async function retry(f: ScanFile) {
+    setProblem(null);
+    setRetrying(f.id);
+    try {
+      await api.retryFile(id, f.id);
+      announce(`${f.name} will be scanned again.`);
+      await refresh();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setProblem(`${copy.title} ${copy.fix}`);
+    } finally {
+      setRetrying(null);
+    }
+  }
   async function control(action: "pause" | "resume" | "stop") {
     setProblem(null);
     try {
@@ -92,6 +126,15 @@ export function ScanProgress() {
 
   // PRD P6: the file being scanned now
   const current = files.find((f) => IN_FLIGHT.has(f.stage));
+  const currentProgress = current ? fileProgress(current) : null;
+  // The stages this file goes through: Reading Image (OCR) only for a type with scanned pages.
+  const steps = current ? [
+    { stage: "extracting", label: "Extracting Text" },
+    ...(PAGED.has(current.extension) ? [{ stage: "reading_image", label: "Reading Image (OCR)" }] : []),
+    { stage: "detecting", label: "Detecting" },
+  ] : [];
+  const at = current ? steps.findIndex((s) => s.stage === current.stage) : -1;
+  const canRetry = canRun && scan.files_state === "present" && ["completed", "stopped", "failed"].includes(scan.state);
   const failed = files.filter((f) => f.stage === "failed").length;
   const findings = files.filter((f) => f.stage === "done").reduce((n, f) => n + f.findings_count, 0);
   const now = Date.now();
@@ -227,13 +270,23 @@ export function ScanProgress() {
                   </div>
                 </div>
                 <ol className="pipe" aria-label="Stages for this file">
-                  <li className={current.stage === "detecting" ? "ok" : "on"}
-                      aria-current={current.stage === "extracting" ? "step" : undefined}>
-                    {current.stage === "detecting" && <CircleCheck aria-hidden="true" />}Extracting Text</li>
-                  <li className={current.stage === "detecting" ? "on" : ""}
-                      aria-current={current.stage === "detecting" ? "step" : undefined}>Detecting</li>
+                  {steps.map((step, index) => (
+                    <li key={step.stage} className={index < at ? "ok" : index === at ? "on" : ""}
+                        aria-current={index === at ? "step" : undefined}>
+                      {index < at && <CircleCheck aria-hidden="true" />}{step.label}</li>
+                  ))}
                   <li>Done</li>
                 </ol>
+                {currentProgress && (
+                  <div className="file-prog">
+                    <div className="bar" role="progressbar" aria-label={`${current.name}: how far through the file`}
+                         aria-valuenow={currentProgress.pct} aria-valuemin={0} aria-valuemax={100}
+                         aria-valuetext={currentProgress.text}>
+                      <div style={{ width: `${currentProgress.pct}%` }} />
+                    </div>
+                    <span className="num muted">{currentProgress.text}</span>
+                  </div>
+                )}
               </div>
             ) : (
               <p className="muted" style={{ margin: 0 }}>{nowNote(scan)}</p>
@@ -262,6 +315,14 @@ export function ScanProgress() {
                       <span style={{ fontWeight: 500 }}>{f.name}</span>
                       {f.stage === "failed" && f.error_code && (
                         <span className="muted" style={{ display: "block", fontSize: 12 }}>{errorCopy(f.error_code).title}</span>
+                      )}
+                      {f.stage === "failed" && canRetry && (
+                        <Button variant="outline" className="file-retry" aria-label={`Retry ${f.name}`}
+                                disabled={retrying !== null} onClick={() => void retry(f)}>
+                          <RotateCcw aria-hidden="true" />{retrying === f.id ? "Queuing…" : "Retry"}</Button>
+                      )}
+                      {IN_FLIGHT.has(f.stage) && fileProgress(f) && (
+                        <span className="muted num" style={{ display: "block", fontSize: 12 }}>{fileProgress(f)!.text}</span>
                       )}
                       {f.coverage === "partial" && (
                         <span className="muted" style={{ display: "block", fontSize: 12 }}>Partly scanned: {f.coverage_reasons.length} {f.coverage_reasons.length === 1 ? "part" : "parts"} skipped</span>
@@ -313,6 +374,7 @@ const EVENT_LABELS: Record<ScanEvent["action"], string> = {
   rescan_remaining: "Scanning the remaining files",
   original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
   redaction_style_set: "Redaction style chosen", files_deleted: "Scan files deleted",
+  file_retried: "A failed file scanned again",  // web W16 (PRD P9)
 };
 
 /** The Activity list: created, then every recorded action with who and when. A scan from

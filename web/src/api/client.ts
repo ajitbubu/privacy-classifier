@@ -171,6 +171,9 @@ export const api = {
     request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, mode ? { mode } : {}),
   rescanNotScanned: (id: string) =>
     request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, { only: "not_scanned" }),
+  // web W16 (PRD P9): scan one failed file again
+  retryFile: (id: string, fileId: string) =>
+    request<Scan>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/retry`),
   fileDownloadUrl: (id: string, fileId: string) =>
     `${API_BASE}/v1/upload-scans/${id}/redactions/files/${fileId}`,
   reportUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/report`,
