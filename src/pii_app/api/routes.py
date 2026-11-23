@@ -666,15 +666,22 @@ class RunControl(BaseModel):
     action: Literal["pause", "resume", "stop"]
 
 
+def _owner_only(request: Request, actor: str) -> bool:
+    """web W11 (PRD S8; web K18): a reviewer controls only the scans they started; an admin any.
+    A key with no role (or the shared key) may do what it could before roles existed."""
+    return actor_role(request, actor) == "reviewer"
+
+
 @app.post("/v1/source-runs/{run_id}/control", response_model=None)
-def control_source_run(run_id: str, body: RunControl, actor: str = Depends(authenticate),
-                       up: Uploads = Depends(uploads)) -> Any:
+def control_source_run(run_id: str, body: RunControl, request: Request,
+                       actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     named_actor(actor)  # who paused, resumed or stopped it is recorded on the run
     try:
-        state = up.store.control_run(run_id, body.action, actor)
+        state = up.store.control_run(run_id, body.action, actor, _owner_only(request, actor))
     except ValueError as exc:
         code = str(exc)
-        raise HTTPException(404 if code == "run_not_found" else 409, code) from None
+        status = {"run_not_found": 404, "owner_required": 403}.get(code, 409)
+        raise HTTPException(status, code) from None
     return {"state": state}
 
 
@@ -1362,8 +1369,11 @@ def start_upload_scan(scan_id: str, body: ScanConfig, actor: str = Depends(authe
 
 
 @app.post("/v1/upload-scans/{scan_id}/control", response_model=None)
-def control_upload_scan(scan_id: str, body: Control, actor: str = Depends(authenticate),
-                        up: Uploads = Depends(uploads)) -> Any:
+def control_upload_scan(scan_id: str, body: Control, request: Request,
+                        actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    scan = _scan(up, scan_id)
+    if _owner_only(request, actor) and scan["created_by"] != actor:  # web W11 (K18)
+        raise HTTPException(403, "owner_required")
     try:
         up.store.request_control(scan_id, body.action, actor)  # PRD S7
     except StoreError as exc:

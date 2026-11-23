@@ -174,8 +174,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   hand is finished (K2), as Stop does (K3); the stopped panel names the files not scanned and the
   findings kept; the time block says when the scan finished. The figures, timeline and
   configuration were already there (W4, W5, W16). No API change.
-- [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
-  2-second refresh, owner rule (K18). (V5, V6, P7, S8)
+- [x] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
+  2-second refresh, owner rule (K18). (V5, V6, P7, S8) Built 2026-11-23: search, filters, one time
+  cell and the cancel dialog came with W41; added a sort (newest, oldest, least time left), a
+  checkbox per scan the person may control with Pause / Resume / Stop for the selection (Stop asks
+  first), a 2 s refresh, and the owner rule in the API (POST .../control and source-run control:
+  403 owner_required for a reviewer who didn't start it; an admin any; a scheduled run an
+  admin's) and in the UI (Running Scans and the scan page say who can).
 - [x] **W12** Results: tabs, unique values next to occurrences, "% masked", partial label, file type
   column. (R2, R4, R10) Built 2026-11-23: tabs Summary, What Was Redacted and Not Redacted (the tab
   is ?tab= in the address, for W13's links); unique values from store.outcome_values (distinct
@@ -593,10 +598,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | U3 | Partial | W18 | | S2 | Partial | W3 |
 | U4 | Partial | W7 | | S6 | Not built | W17 |
 | U5 | Partial | W20 | | S7 | Not built | W4 |
-| U6 | Not built | W20 | | S8 | Partial | W11 (K18) |
+| U6 | Not built | W20 | | S8 | Built | W11 (K18) |
 | U7 | Not built | W19 | | V4 | Built | W26 |
-| U9 | Partial | W7 | | V5 | Partial | W11 |
-| C1 | Partial | W29 (K12, legal) | | V6 | Not built | W11 |
+| U9 | Partial | W7 | | V5 | Built | W11 |
+| C1 | Partial | W29 (K12, legal) | | V6 | Built | W11 |
 | C5 | Not built | W8 | | V7 | Built | W4, W10 |
 | C7 | Partial | stays (K9) | | R2 | Not built | W12 |
 | C10 | Partial | W30 | | R4 | Partial | W12 |
@@ -605,7 +610,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | P4 | Not built | W5 | | R7 | Built | W14 |
 | P5 | Partial | W16 | | R8 | Partial | W17 |
 | P6 | Partial | W16 | | R9 | Built | W13 |
-| P7 | Partial | W11 | | R10 | Partial | W12 |
+| P7 | Built | W11 | | R10 | Partial | W12 |
 | P8 | Partial | W5 | | X10 | Built | W13 |
 | P9 | Partial | W16 | | | | |
 

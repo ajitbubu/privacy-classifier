@@ -824,6 +824,10 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .sc-pct { min-width: 36px; text-align: right; font-weight: 600; }
 .sc-time-main { font-weight: 500; }
 .sc-controls { display: flex; justify-content: flex-end; gap: 6px; }
+/* web W11 (PRD V6): selecting several scans */
+.sc-pick { width: 44px; padding-left: 16px; }
+.sc-bulk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 16px;
+           border-top: 1px solid var(--border); background: var(--muted); }
 .sc-stop { color: var(--destructive); }
 /* web W41 (mockup 05): who started a scan, as initials and name; a scheduled run says so. */
 .sc-person { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }

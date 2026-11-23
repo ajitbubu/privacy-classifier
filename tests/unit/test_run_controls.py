@@ -151,7 +151,7 @@ def test_a_paused_cli_run_cannot_be_resumed_here(env, share, monkeypatch):  # no
 def test_the_api_lists_runs_and_a_reviewer_controls_them(monkeypatch, tmp_path, share):  # noqa: F811
     with _client(monkeypatch, tmp_path) as client:
         up = api.app.state.uploads
-        up.store.add_folder_source("share", str(share), None, "admin-person", scan_now=True)
+        up.store.add_folder_source("share", str(share), None, "reviewer-person", scan_now=True)
         after_first_file(monkeypatch, lambda: up.store.control_run(running_id(up.store), "pause", "x"))
         folders(up.store).run_once()
         listed = client.get("/v1/source-runs", headers=as_("viewer"))
@@ -169,3 +169,31 @@ def test_the_api_lists_runs_and_a_reviewer_controls_them(monkeypatch, tmp_path, 
         assert client.post("/v1/source-runs/nope/control", json={"action": "stop"},
                            headers=as_("reviewer")).status_code == 404
         assert client.post(url, json={"action": "explode"}, headers=as_("reviewer")).status_code == 422
+
+
+# web W11 (PRD S8; web K18): a reviewer controls only the runs they started; an admin any, and a
+# scheduled run (started by no one) only an admin
+def test_a_reviewer_controls_only_the_runs_they_started(monkeypatch, tmp_path, share):  # noqa: F811
+    with _client(monkeypatch, tmp_path) as client:
+        up = api.app.state.uploads
+        up.store.add_folder_source("share", str(share), None, "admin-person", scan_now=True)
+        after_first_file(monkeypatch, lambda: up.store.control_run(running_id(up.store), "pause", "x"))
+        folders(up.store).run_once()
+        [run] = client.get("/v1/source-runs", headers=as_("viewer")).json()["runs"]
+        url = f"/v1/source-runs/{run['id']}/control"
+        refused = client.post(url, json={"action": "stop"}, headers=as_("reviewer"))
+        assert (refused.status_code, refused.json()["detail"]) == (403, "owner_required")
+        assert up.store.source_runs(0)[0][0]["status"] == "paused"  # nothing changed
+        done = client.post(url, json={"action": "stop"}, headers=as_("admin"))
+        assert (done.status_code, done.json()) == (200, {"state": "stopped"})
+
+
+def test_only_the_owner_controls_a_run_when_owners_are_asked(env, share, monkeypatch):  # noqa: F811
+    store, _ = env
+    store.add_folder_source("share", str(share), None, "alex", scan_now=True)
+    after_first_file(monkeypatch, lambda: store.control_run(running_id(store), "pause", "alex"))
+    folders(store).run_once()
+    [run] = store.source_runs(0)[0]
+    with pytest.raises(ValueError, match="owner_required"):
+        store.control_run(run["id"], "stop", "sam", only_owner=True)
+    assert store.control_run(run["id"], "stop", "alex", only_owner=True) == "stopped"

@@ -149,7 +149,8 @@ describe("Running Scans", () => {
   });
 
   it.each(["reviewer", "admin", null] as const)("leaves scan controls on for %s", async (role) => {
-    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running")] }, "GET /v1/health": HEALTH_OK });
+    // web W11 (K18): the reviewer's own scan (AsRole signs in as asha)
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running", { created_by: "asha" })] }, "GET /v1/health": HEALTH_OK });
     render(<AsRole role={role}><MemoryRouter><AnnouncerProvider><RunningScans /></AnnouncerProvider></MemoryRouter></AsRole>);
     const table = await screen.findByRole("table", { name: "Active scans" });
     expect((await within(table).findByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(false);
@@ -261,5 +262,73 @@ describe("Running Scans", () => {
       // Nearly done: words, not "About Under a minute"
       expect(runTimeLeft(run("x", "running", { assets_done: 9, started_ms: now - 30_000 }), now)).toBe("Less than a minute");
     });
+  });
+
+  // web W11 (PRD S8; web K18): a reviewer controls only the scans they started; an admin any
+  it("lets a reviewer control only the scans they started", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running", { created_by: "asha" }),
+                                                  scan("b", "running", { created_by: "Arjun Rao" })] },
+                "GET /v1/health": HEALTH_OK,
+                "GET /v1/source-runs": { runs: [run("r1", "running", { started_by: null })], truncated: false } });
+    render(<AsRole role="reviewer"><MemoryRouter><AnnouncerProvider><RunningScans /></AnnouncerProvider></MemoryRouter></AsRole>);
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect((within(table).getByRole("button", { name: "Pause Scan a" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((within(table).getByRole("button", { name: "Pause Scan b" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(table).getByText("Only Arjun Rao or an administrator can change it")).toBeTruthy();
+    expect((await within(table).findByRole("button", { name: "Pause share-r1" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(within(table).getByText("Only an administrator can change it")).toBeTruthy();  // a scheduled run
+    expect(within(table).queryByRole("checkbox", { name: "Select Scan b" })).toBeNull();
+    expect(within(table).getByRole("checkbox", { name: "Select Scan a" })).toBeTruthy();
+  });
+
+  // web W11 (PRD V5): sort by start time or time left
+  it("sorts by start time or by time left", async () => {
+    const user = userEvent.setup();
+    const t = (id: string, startedAgo: number, finished: number) => scan(id, "running", {
+      created_ms: now - startedAgo, started_ms: now - 600_000, segment_started_ms: now - 600_000, active_ms: 0,
+      files_total: 10, progress: { files_finished: finished, findings: 0 } });
+    mockFetch({ "GET /v1/upload-scans": { scans: [t("slow", 1000, 1), t("fast", 5000, 9), t("new", 500, 0)] },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    const order = () => within(table).getAllByRole("link").map((a) => a.textContent);
+    expect(order()).toEqual(["Scan new", "Scan slow", "Scan fast"]);  // newest first
+    const sort = screen.getByRole("group", { name: "Sort" });
+    await user.click(within(sort).getByRole("button"));
+    await user.click(within(sort).getByRole("option", { name: "Least time left" }));
+    expect(order()).toEqual(["Scan fast", "Scan slow", "Scan new"]);  // no estimate yet: last
+    await user.click(within(sort).getByRole("button"));
+    await user.click(within(sort).getByRole("option", { name: "Oldest first" }));
+    expect(order()).toEqual(["Scan fast", "Scan slow", "Scan new"]);
+  });
+
+  // web W11 (PRD V6): select several and pause, resume or stop them together
+  it("pauses or stops several scans together, a stop after confirming", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({
+      "GET /v1/upload-scans": { scans: [scan("a", "running"), scan("b", "running"), scan("c", "paused"),
+                                        scan("d", "completed")] },
+      "GET /v1/health": HEALTH_OK,
+      "POST /v1/upload-scans/a/control": scan("a", "pausing"),
+      "POST /v1/upload-scans/b/control": new Response(JSON.stringify({ detail: "scan_not_running" }), { status: 409 }),
+      "POST /v1/upload-scans/c/control": scan("c", "stopped") });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    await user.click(within(table).getByRole("checkbox", { name: "Select every scan you can control" }));
+    const bar = screen.getByRole("group", { name: "Selected scans" });
+    expect(bar.textContent).toContain("3 selected");
+    await user.click(within(bar).getByRole("button", { name: /Pause 2/ }));
+    const posts = () => fetchMock.mock.calls.filter(([, init]) => (init as RequestInit | undefined)?.method === "POST")
+      .map(([u, init]) => [String(u).split("/")[4], JSON.parse((init as RequestInit).body as string).action]);
+    expect(posts()).toEqual([["a", "pause"], ["b", "pause"]]);  // the paused one isn't paused again
+    expect((await screen.findByRole("alert")).textContent).toContain("Not changed: Scan b");
+    expect(screen.queryByRole("group", { name: "Selected scans" })).toBeNull();  // the selection is done
+
+    await user.click(within(table).getByRole("checkbox", { name: "Select Scan c" }));
+    await user.click(within(screen.getByRole("group", { name: "Selected scans" })).getByRole("button", { name: /Stop 1/ }));
+    const dialog = screen.getByRole("dialog", { name: "Stop 1 scan?" });
+    expect(dialog.textContent).toContain("finishes the file in hand first");
+    await user.click(within(dialog).getByRole("button", { name: "Stop Scans" }));
+    expect(posts().at(-1)).toEqual(["c", "stop"]);
   });
 });

@@ -904,7 +904,8 @@ class Store:
                                .where(runs.c.id == run_id)).one_or_none()
         return None if row is None or row.control is None else (row.control, row.control_by)
 
-    def control_run(self, run_id: str, action: str, actor: str) -> str:
+    def control_run(self, run_id: str, action: str, actor: str,
+                    only_owner: bool = False) -> str:
         """web W41: a reviewer's Pause, Resume or Stop on a source run. Returns the run's
         state after it, or raises ValueError with a code.
 
@@ -912,14 +913,20 @@ class Store:
         then ends paused or stopped, and the files it read keep their results. Stop on a
         paused run ends it at once. Resume on a paused run asks for the source again (Run Now
         for a folder source: the new run skips the files already read and unchanged); only a
-        source the worker runs can be resumed from here."""
+        source the worker runs can be resumed from here.
+
+        web W11 (PRD S8; web K18): with only_owner, only the person who started the run may
+        control it (owner_required); a scheduled run has no owner."""
         now = self.clock()
         with self.engine.begin() as conn:
-            row = conn.execute(sa.select(runs.c.status, runs.c.control, sources.c.name)
+            row = conn.execute(sa.select(runs.c.status, runs.c.control, runs.c.started_by,
+                                         sources.c.name)
                                .join(sources, runs.c.source_id == sources.c.id)
                                .where(runs.c.id == run_id)).one_or_none()
             if row is None:
                 raise ValueError("run_not_found")
+            if only_owner and row.started_by != actor:
+                raise ValueError("owner_required")
             if row.status == "running" and action in ("pause", "stop"):
                 if row.control is not None:
                     return f"{row.control}_requested"

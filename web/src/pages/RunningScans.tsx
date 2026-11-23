@@ -8,10 +8,14 @@
  * those not reached keep their earlier state. Only a source the worker runs can be resumed
  * from here (it is asked for again, and goes on from the files not read); a job run from the
  * command line goes on at its next scheduled run.
+ *
+ * web W11 (PRD V5, V6, P7, S8): sorted by start time or time left; several scans selected and
+ * paused, resumed or stopped together; refreshed every 2 seconds; a reviewer controls only the
+ * scans they started, an admin any (K18), as the API enforces.
  */
 import { CircleStop, Clock, Pause, Play, Plus, ScanSearch, X } from "lucide-react";
 import { useState } from "react";
-import { RoleBanner, useCan } from "../session/SessionGate";
+import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -19,10 +23,10 @@ import type { Scan, ScanState, SourceRun } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, SearchField, Select, Table, TableBody, TableCell, TableHead,
+import { Badge, Button, Checkbox, SearchField, Select, Table, TableBody, TableCell, TableHead,
          TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatDateTime, formatDuration } from "../format";
-import { aboutLeft, activeMs, timeLeft } from "../status/time";
+import { aboutLeft, activeMs, leftMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
@@ -43,6 +47,12 @@ const EMPTY: Record<Tab, { title: string; description: string }> = {
   stopped: { title: "No stopped scans", description: "Scans you stopped show up here." },
   failed: { title: "No failed scans", description: "Scans that couldn't finish show up here." },
 };
+// PRD V5 (web W11): sort by start time or time left
+const SORTS = [
+  { value: "newest", label: "Newest first" }, { value: "oldest", label: "Oldest first" },
+  { value: "left", label: "Least time left" },
+];
+const REFRESH_MS = 2000;  // PRD P7: changes reach the screen within 2 seconds
 const PERIODS = [
   { value: "1", label: "Last 24 hours" }, { value: "7", label: "Last 7 days" },
   { value: "30", label: "Last 30 days" }, { value: "all", label: "Any time" },
@@ -110,24 +120,52 @@ export function runTimeLeft(run: SourceRun, now: number): string {
   const total = run.assets_total;
   if (!total) return "Listing files…";
   if (!done) return "Estimating…";
-  return aboutLeft(((now - run.started_ms) / done) * (total - done));
+  return aboutLeft(runLeftMs(run, now)!);
+}
+
+/** web W11: a running source run's estimate in ms, once a file is done; null otherwise. */
+function runLeftMs(run: SourceRun, now: number): number | null {
+  const done = run.assets_done ?? 0;
+  if (run.status !== "running" || !run.assets_total || !done) return null;
+  return ((now - run.started_ms) / done) * (run.assets_total - done);
+}
+
+type Action = "pause" | "resume" | "stop";
+/** web W11 (PRD V6): what can be done to a row now, by its state. */
+export function rowActions(row: { scan?: Scan; run?: SourceRun }): Action[] {
+  if (row.scan) {
+    const st = row.scan.state;
+    return [...(st === "running" ? ["pause" as const] : []), ...(st === "paused" ? ["resume" as const] : []),
+            ...(["queued", "running", "pausing", "paused"].includes(st) ? ["stop" as const] : [])];
+  }
+  const run = row.run;
+  if (!run) return [];
+  const asked = run.status === "running" && run.control !== null;
+  return [...(run.status === "running" && run.resumable && !asked ? ["pause" as const] : []),
+          ...(run.status === "paused" && run.resumable ? ["resume" as const] : []),
+          ...(run.status === "paused" || (run.status === "running" && !asked) ? ["stop" as const] : [])];
 }
 
 type Row = {
   key: string; tab: Tab; name: string; link: string | null; sub: string; source: string;
   state: DisplayState; note: string | null; pct: number | null; findings: number | null;
   timeMain: string; timeSub: string; startedBy: string | null; startedMs: number;
+  left: number | null;
   scan?: Scan; run?: SourceRun;
 };
 
 export function RunningScans() {
   const announce = useAnnounce();
-  const { data, error, refresh } = usePoll(api.listScans, 3000);
+  const { data, error, refresh } = usePoll(api.listScans, REFRESH_MS);
   const [period, setPeriod] = useState("7");
-  const runs = usePoll(() => api.sourceRuns(period === "all" ? 3650 : Number(period)), 3000, [period]);
+  const runs = usePoll(() => api.sourceRuns(period === "all" ? 3650 : Number(period)), REFRESH_MS, [period]);
   const health = useHealth();
   // PRD S8
-  const canRun = useCan()("reviewer");
+  const canAct = useCan()("reviewer");
+  const mayControl = useMayControl();  // web W11 (K18): whose scans this person may control
+  const [sort, setSort] = useState("newest");
+  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  const [bulkStop, setBulkStop] = useState(false);
   const [tab, setTab] = useState<Tab>("active");
   const [startedBy, setStartedBy] = useState<string | undefined>();
   const [search, setSearch] = useState("");
@@ -169,6 +207,7 @@ export function RunningScans() {
         timeSub: done ? (took ? `Took ${took.charAt(0).toLowerCase() + took.slice(1)}` : "")
           : took ? `${took} elapsed` : "Not started",
         startedBy: scan.created_by, startedMs: scan.created_ms, scan,
+        left: leftMs(scan, finished, now),
       };
     }),
     ...(runs.data?.runs ?? []).map((run): Row => {
@@ -191,7 +230,7 @@ export function RunningScans() {
         timeSub: run.status === "running" || run.status === "paused" ? `${elapsed} elapsed`
           : run.status === "resumed" ? "From the files not yet read"
           : `Took ${elapsed.charAt(0).toLowerCase() + elapsed.slice(1)}`,
-        startedBy: run.started_by, startedMs: run.started_ms, run,
+        startedBy: run.started_by, startedMs: run.started_ms, run, left: runLeftMs(run, now),
       };
     }),
   ];
@@ -205,14 +244,47 @@ export function RunningScans() {
     t.id, filtered.filter((r) => r.tab === t.id).length])) as Record<Tab, number>;
   const inTab = filtered.filter((r) => r.tab === tab);
   const rows = inTab.filter((r) => !stateFilter || r.state === stateFilter)
-    .sort((a, b) => b.startedMs - a.startedMs);
+    .sort((a, b) => sort === "oldest" ? a.startedMs - b.startedMs
+      : sort === "left" ? (a.left ?? Infinity) - (b.left ?? Infinity) || b.startedMs - a.startedMs
+      : b.startedMs - a.startedMs);
+  // web W11 (PRD V6): the rows a person may act on, and those chosen among them
+  const actionable = rows.filter((r) => rowActions(r).length > 0 && mayControl(r.startedBy));
+  const chosen = actionable.filter((r) => selected.has(r.key));
+  const able = (action: Action) => chosen.filter((r) => rowActions(r).includes(action));
   const statesHere = [...new Set(inTab.map((r) => r.state))];
   const sourcesSeen = [...new Set(all.map((r) => r.source))];
   const narrowed = Boolean(term || stateFilter || sourceFilter || startedBy || period !== "7");
   const clearFilters = () => {
     setStartedBy(undefined); setPeriod("7"); setSearch(""); setStateFilter(undefined); setSourceFilter(undefined);
   };
-  const chooseTab = (next: Tab) => { setTab(next); setStateFilter(undefined); };
+  const chooseTab = (next: Tab) => { setTab(next); setStateFilter(undefined); setSelected(new Set()); };
+  const pick = (key: string, on: boolean) => setSelected((now) => {
+    const next = new Set(now);
+    if (on) next.add(key); else next.delete(key);
+    return next;
+  });
+
+  // web W11 (PRD V6): one action on every chosen row that allows it, one after another; what
+  // happened is said once, and what failed is named
+  async function bulk(action: Action) {
+    setActionError(null);
+    const targets = able(action);
+    const failed: string[] = [];
+    for (const row of targets) {
+      try {
+        if (row.scan) await api.control(row.scan.id, action);
+        else if (row.run) await api.controlSourceRun(row.run.id, action);
+      } catch (caught) {
+        failed.push(`${row.name}: ${errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error").title}`);
+      }
+    }
+    const verb = { pause: "Pausing", resume: "Resumed", stop: "Stopping" }[action];
+    const ok = targets.length - failed.length;
+    announce(`${verb} ${ok} ${ok === 1 ? "scan" : "scans"}${failed.length ? `; ${failed.length} not changed` : ""}`);
+    if (failed.length) setActionError(`Not changed: ${failed.join("; ")}`);
+    setSelected(new Set());
+    await Promise.all([refresh(), runs.refresh()]);
+  }
 
   // PRD V3: controls on each row
   async function control(scan: Scan, action: "pause" | "resume" | "stop") {
@@ -248,6 +320,9 @@ export function RunningScans() {
 
   const controls = (row: Row) => {
     const { scan, run } = row;
+    // web W11 (K18): a reviewer controls only the scans they started
+    const mine = mayControl(row.startedBy);
+    const canRun = canAct && mine;
     if (scan) {
       const canStop = ["queued", "running", "pausing", "paused"].includes(scan.state);
       const stopLabel = scan.state === "queued" ? "Cancel" : "Stop";
@@ -305,7 +380,7 @@ export function RunningScans() {
           <p className="page-lede">See every scan, how far it has got, and pause, resume or stop it.</p>
         </div>
         <div className="header-actions">
-          {canRun ? (
+          {canAct ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
             <Button variant="default" disabled><Plus aria-hidden="true" />New Scan</Button>
@@ -353,8 +428,22 @@ export function RunningScans() {
                   onValueChange={(v: string) => setStartedBy(v === "anyone" ? undefined : v)}
                   options={[{ value: "anyone", label: "Anyone" }, ...people.map((p) => ({ value: p, label: p }))]} />
           <Select size="lg" aria-label="Started" value={period} onValueChange={setPeriod} options={PERIODS} />
+          <Select size="lg" aria-label="Sort" value={sort} onValueChange={setSort} options={SORTS} />
           {narrowed && <Button variant="ghost" className="h44" onClick={clearFilters}>Clear Filters</Button>}
         </div>
+        {/* web W11 (PRD V6): act on several scans at once */}
+        {chosen.length > 0 && (
+          <div role="group" aria-label="Selected scans" className="sc-bulk">
+            <span className="num"><strong>{chosen.length}</strong> selected</span>
+            {able("pause").length > 0 && <Button variant="outline" onClick={() => void bulk("pause")}>
+              <Pause aria-hidden="true" />Pause {able("pause").length}</Button>}
+            {able("resume").length > 0 && <Button variant="outline" onClick={() => void bulk("resume")}>
+              <Play aria-hidden="true" />Resume {able("resume").length}</Button>}
+            {able("stop").length > 0 && <Button variant="outline" onClick={() => setBulkStop(true)}>
+              <CircleStop aria-hidden="true" className="sc-stop" />Stop {able("stop").length}</Button>}
+            <Button variant="ghost" onClick={() => setSelected(new Set())}>Clear Selection</Button>
+          </div>
+        )}
         {rows.length === 0 && !loading ? (
           narrowed ? (
             <div className="sc-empty">
@@ -367,7 +456,7 @@ export function RunningScans() {
               <span className="sc-empty-icon" aria-hidden="true"><ScanSearch /></span>
               <p className="fd-empty-title">{EMPTY[tab].title}</p>
               <p className="fd-empty-text">{EMPTY[tab].description}</p>
-              {canRun && <Button variant="default" as={Link} to="/scans/new">Start a New Scan</Button>}
+              {canAct && <Button variant="default" as={Link} to="/scans/new">Start a New Scan</Button>}
             </div>
           )
         ) : (
@@ -375,6 +464,14 @@ export function RunningScans() {
             <Table aria-label={`${TABS.find((t) => t.id === tab)!.label} scans`}>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="sc-pick">
+                    {actionable.length > 0 && (
+                      <Checkbox aria-label="Select every scan you can control"
+                                checked={chosen.length > 0 && chosen.length === actionable.length}
+                                indeterminate={chosen.length > 0 && chosen.length < actionable.length}
+                                onCheckedChange={(on: boolean) => setSelected(new Set(on ? actionable.map((r) => r.key) : []))} />
+                    )}
+                  </TableHead>
                   <TableHead className="cell-first">Scan</TableHead>
                   <TableHead>State</TableHead>
                   <TableHead>Progress</TableHead>
@@ -386,10 +483,16 @@ export function RunningScans() {
               </TableHeader>
               <TableBody>
                 {loading && (
-                  <TableRow><TableCell colSpan={7} className="cell-first"><span className="muted">Loading scans…</span></TableCell></TableRow>
+                  <TableRow><TableCell colSpan={8} className="cell-first"><span className="muted">Loading scans…</span></TableCell></TableRow>
                 )}
                 {!loading && rows.map((row) => (
                   <TableRow key={row.key}>
+                    <TableCell className="sc-pick">
+                      {actionable.includes(row) && (
+                        <Checkbox aria-label={`Select ${row.name}`} checked={selected.has(row.key)}
+                                  onCheckedChange={(on: boolean) => pick(row.key, on)} />
+                      )}
+                    </TableCell>
                     <TableCell className="cell-first">
                       <span className="cell-stack">
                         {row.link ? <Link className="scan-name" to={row.link}>{row.name}</Link>
@@ -433,6 +536,9 @@ export function RunningScans() {
                       <div role="group" aria-label={`Controls for ${row.name}`} className="sc-controls">
                         {controls(row)}
                       </div>
+                      {canAct && !mayControl(row.startedBy) && rowActions(row).length > 0 && (
+                        <span className="cell-sub">Only {row.startedBy ?? "an administrator"}{row.startedBy ? " or an administrator" : ""} can change it</span>
+                      )}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -448,6 +554,16 @@ export function RunningScans() {
         )}
       </section>
 
+      <AccessibleDialog
+        open={bulkStop} onClose={() => setBulkStop(false)}
+        title={`Stop ${able("stop").length} ${able("stop").length === 1 ? "scan" : "scans"}?`}
+        description={"Each running scan finishes the file in hand first, then stops; a paused one stops at once " +
+          "and a queued one is cancelled. Files read so far keep their results; the others aren't scanned, " +
+          "and you can scan them later with the same settings."}
+        footer={<>
+          <Button variant="outline" data-autofocus onClick={() => setBulkStop(false)}>Keep Scanning</Button>
+          <Button variant="destructive" onClick={() => { setBulkStop(false); void bulk("stop"); }}>Stop Scans</Button>
+        </>} />
       <StopDialog scan={stopping} onClose={() => setStopping(null)}
                   onConfirm={async (scan) => { setStopping(null); await control(scan, "stop"); }} />
       <AccessibleDialog

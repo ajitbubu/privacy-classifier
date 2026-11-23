@@ -38,6 +38,18 @@ export function useCan(): (need: Role) => boolean {
   return (need) => role == null || RANK[role] >= RANK[need];
 }
 
+/** web W11 (PRD S8; web K18): whether the signed-in person may pause, resume or stop a scan that
+ *  `owner` started: an admin any, a reviewer only their own, a viewer none. A key with no role
+ *  may do everything, as the API allows. */
+export function useMayControl(): (owner: string | null | undefined) => boolean {
+  const session = useSession().session;
+  return (owner) => {
+    const role = session?.role;
+    if (role == null || role === "admin") return true;
+    return role === "reviewer" && owner === session?.actor;
+  };
+}
+
 /** Why some actions on this page are off. `what` reads as a singular subject:
  *  "Starting, pausing or stopping a scan". Renders nothing when the role allows it. */
 export function RoleBanner({ need, what }: { need: Role; what: string }) {
