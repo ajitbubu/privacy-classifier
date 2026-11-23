@@ -84,9 +84,11 @@ export interface CustomType {
 export type NewCustomType = Pick<CustomType, "name" | "description" | "pattern" | "label_regex" | "validator">;
 export interface Catalog {
   policy_version: string;
-  categories: { id: string; name: string }[];
+  /** description: one line per category (web W8). */
+  categories: { id: string; name: string; description?: string }[];
   data_types: DataType[];
-  packs: { id: string; label: string; data_type_ids: string[] }[];
+  /** description: what the pack switches on, from its own types (web W8). */
+  packs: { id: string; label: string; data_type_ids: string[]; description?: string }[];
   notice: string;
 }
 

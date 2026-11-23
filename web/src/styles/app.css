@@ -214,6 +214,22 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
 .pack-count { font-size: 12px; color: var(--muted-foreground); }
 .status-row { padding: 12px 20px; display: flex; flex-wrap: wrap; align-items: center;
   justify-content: space-between; gap: 12px; font-size: 14px; }
+/* web W8: the summary stays in view while the data types scroll */
+.status-row--sticky { position: sticky; top: 0; z-index: 5; box-shadow: 0 2px 6px rgba(15, 23, 42, .06); }
+.pack-desc { margin: 0; display: flex; align-items: flex-start; gap: 8px; font-size: 14px; }
+.pack-desc > svg { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--primary); }
+.types-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.types-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.search-box { position: relative; display: flex; align-items: center; flex: 1 1 240px; min-width: 0; }
+.search-box > svg { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--muted-foreground); }
+.search-box > input { padding-left: 36px; min-height: 44px; width: 100%; }
+.count-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; background: var(--muted); color: var(--muted-foreground); }
+.count-badge--on { background: var(--accent); color: var(--accent-foreground); }
+.cat-toggle svg { transition: transform 200ms; }
+.cat-toggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+.cat-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 12px 16px; border: 1px dashed var(--border); border-radius: 12px; font-size: 14px; }
 .chips { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .chip { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 .sw { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }

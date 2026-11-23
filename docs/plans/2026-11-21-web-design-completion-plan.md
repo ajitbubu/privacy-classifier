@@ -153,8 +153,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   them in the upload's size limit; `PATCH /v1/upload-scans/{id}` renames the upload. Files the
   server cannot take go to the Not Added panel with the reason and the fix. PRD U4 Built; U9 stays
   Partial (no scan groups).
-- [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
-  shown, search and filter data types, sticky summary bar. (C5)
+- [x] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
+  shown, search and filter data types, sticky summary bar. (C5) Done 2026-11-22: the catalog gives
+  each pack a description built from the types it switches on (region, count, categories; never
+  that its law applies) and each category its line; groups start closed, as drawn, and open on
+  request or on a search; Custom is always a group (the catalog still lists the category only once
+  a custom type exists, so the Policies page and policy files are unchanged) and points to Custom
+  Data Types below rather than repeating its Add button; the summary bar is sticky. PRD C5 Built.
 - [x] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
   Done 2026-11-22: the options shown are those of the styles in use (the default and any per-type
   style), titled after the style when there is one, and a style without options says so; a Live

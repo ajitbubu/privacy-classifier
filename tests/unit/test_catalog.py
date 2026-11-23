@@ -45,6 +45,27 @@ def test_build_catalog_packs_end_with_everything():
         assert set(pack["data_type_ids"]) <= set(ENTITY_TRAITS)
 
 
+# web W8: each pack describes itself from its own types (so it never claims more than it
+# switches on, nor that its law applies), and each category has its one line.
+def test_packs_and_categories_describe_themselves():
+    built = catalog.build_catalog([{"id": "c1", "entity": "CUSTOM_EMPLOYEE_CODE", "name": "Employee code",
+                                     "description": "An employee code."}])
+    names = dict(catalog.CATEGORIES)
+    for pack in built["packs"]:
+        counts: dict[str, int] = {}
+        for entity in pack["data_type_ids"]:
+            category = catalog.DATA_TYPES[entity][0]
+            counts[category] = counts.get(category, 0) + 1
+        listed = ", ".join(f"{names[c]} {counts[c]}" for c, _ in catalog.CATEGORIES if c in counts)
+        assert pack["description"].endswith(f": {listed}."), pack["id"]
+        if pack["id"] != "EVERYTHING":
+            assert pack["description"].startswith(f"{catalog.PACK_REGIONS[pack['id']]}. The "
+                                                  f"{len(pack['data_type_ids'])} data types policy maps to")
+        assert "applies" not in pack["description"] and "compliant" not in pack["description"]
+    assert all(c["description"] for c in built["categories"])
+    assert built["categories"][-1]["id"] == "custom"
+
+
 def _client(monkeypatch):
     from fastapi.testclient import TestClient
 

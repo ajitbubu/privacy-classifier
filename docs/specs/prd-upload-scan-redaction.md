@@ -58,10 +58,10 @@ The user decides what the scan looks for before it starts, on one screen, withou
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
 | C1 | Start from a saved policy, a regulation pack (DPDP, GDPR, HIPAA, PCI DSS, CCPA / CPRA, GLBA), or "everything" | Must | Partial | No PCI DSS or GLBA pack. Extra packs: UK GDPR, LGPD, PIPEDA, Australia, PDPA, APPI |
-| C2 | Data types are grouped by category (PI, PHI, PFI, sensitive, online identifiers, credentials, custom); a category switch turns the whole group on or off | Must | Built | Custom appears once a custom type exists |
+| C2 | Data types are grouped by category (PI, PHI, PFI, sensitive, online identifiers, credentials, custom); a category switch turns the whole group on or off | Must | Built | Each category is a group that opens and closes, with its count (web W8); Custom is always shown, and says how to add the first custom type |
 | C3 | Each data type has its own on / off switch; off means it is not detected, not reported and not redacted | Must | Built | |
 | C4 | A summary line always shows how many types are on, by category | Must | Built | Categories with 0 on are hidden; no test checks the per-category numbers |
-| C5 | Search and filter the data type list | Should | Not built | |
+| C5 | Search and filter the data type list | Should | Built | A search over name, description and label, and an All / On / Off filter; a search opens the groups it finds in (web W8) |
 | C6 | Each data type shows a one-line description and an example, so a non-engineer knows what it is | Should | Built | Examples are masked |
 | C7 | Confidence setting per scan: strict (fewer false alarms), balanced (default), broad (catch more, more review) | Should | Partial | Broad was measured and deliberately not offered (ui eng D9; docs/eval/broad-level.md) |
 | C8 | Save the current selection as a named policy for reuse | Must | Built | Admin only; a policy cannot be edited in place (TODOS.md) |

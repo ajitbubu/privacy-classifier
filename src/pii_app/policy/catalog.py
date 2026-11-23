@@ -22,6 +22,16 @@ CATEGORIES: list[tuple[str, str]] = [
     ("oid", "Online Identifiers"),
     ("cred", "Credentials"),
 ]
+# web W8: one line per category on Configure (canvas Configure.dc.html)
+CATEGORY_DESCRIPTIONS: dict[str, str] = {
+    "pi": "Details that identify a person directly or together with other data.",
+    "phi": "Medical details about a person's past, present or future health.",
+    "pfi": "Account, card and payment details.",
+    "sens": "Special categories that need extra care under GDPR and similar laws.",
+    "oid": "Identifiers that track a device or browser.",
+    "cred": "Secrets that give access to systems.",
+    "custom": "Patterns and word lists you define.",
+}
 
 # entity -> (category, plain name, one-line description, masked example)
 # PRD C6: description and masked example per type. web K1: each example is a shape, every
@@ -131,6 +141,34 @@ PACK_LABELS: dict[str, str] = {
 }
 
 
+# web W8: where each pack's law applies, for its one-line description on Configure
+PACK_REGIONS: dict[str, str] = {
+    "DPDP_INDIA": "India",
+    "GDPR": "European Union and EEA",
+    "UK_GDPR": "United Kingdom",
+    "HIPAA": "United States",
+    "CCPA_CPRA": "California",
+    "LGPD_BRAZIL": "Brazil",
+    "PIPEDA_CANADA": "Canada",
+    "PRIVACY_ACT_AUSTRALIA": "Australia",
+    "PDPA_SINGAPORE": "Singapore",
+    "APPI_JAPAN": "Japan",
+}
+
+
+def pack_description(framework: str, entities: list[str]) -> str:
+    """web W8: what a pack switches on, from the types themselves, so it can never claim
+    more than the pack does (and never that the law applies: catalog notice)."""
+    counts = {cid: 0 for cid, _ in CATEGORIES}
+    for entity in entities:
+        counts[DATA_TYPES[entity][0]] += 1
+    parts = ", ".join(f"{name} {counts[cid]}" for cid, name in CATEGORIES if counts[cid])
+    if framework == "EVERYTHING":
+        return f"Every data type this release detects: {parts}."
+    return (f"{PACK_REGIONS[framework]}. The {len(entities)} data types policy maps to "
+            f"{PACK_LABELS[framework]}: {parts}.")
+
+
 def pack_entities(framework: str) -> list[str]:
     """Entities whose traits policy maps to `framework`, in catalog order."""
     traits = {trait for trait, fw, _category, _reason in RULES if fw == framework}
@@ -193,14 +231,16 @@ def build_catalog(custom_types: list[dict[str, Any]] | None = None) -> dict[str,
         for row in custom_types
     ]
     packs = [
-        {"id": fw, "label": PACK_LABELS[fw], "data_type_ids": pack_entities(fw)}
+        {"id": fw, "label": PACK_LABELS[fw], "data_type_ids": pack_entities(fw),
+         "description": pack_description(fw, pack_entities(fw))}
         for fw in PACK_LABELS
         if fw in FRAMEWORKS
     ]
-    packs.append({"id": "EVERYTHING", "label": "Everything", "data_type_ids": list(DATA_TYPES)})
+    packs.append({"id": "EVERYTHING", "label": "Everything", "data_type_ids": list(DATA_TYPES),
+                  "description": pack_description("EVERYTHING", list(DATA_TYPES))})
     return {
         "policy_version": POLICY_VERSION,
-        "categories": [{"id": cid, "name": cname}
+        "categories": [{"id": cid, "name": cname, "description": CATEGORY_DESCRIPTIONS[cid]}
                        for cid, cname in (*CATEGORIES, *([CUSTOM_CATEGORY] if custom_types else []))],
         "data_types": data_types,
         "packs": packs,
