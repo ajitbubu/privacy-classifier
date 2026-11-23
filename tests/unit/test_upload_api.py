@@ -481,6 +481,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/redaction"),  # web W28
     ("GET", "/v1/folders"), ("GET", "/v1/folder-sources"), ("POST", "/v1/folder-sources"),
     ("POST", "/v1/folder-sources/n/scan"), ("DELETE", "/v1/folder-sources/n"),  # gap T59
+    ("GET", "/v1/source-runs"), ("POST", "/v1/source-runs/{run_id}/control"),  # web W41
     ("GET", "/v1/source-forms"), ("POST", "/v1/source-tests"),  # web W24
     ("GET", "/v1/saved-sources"), ("POST", "/v1/saved-sources"), ("PUT", "/v1/saved-sources/n"),
     ("POST", "/v1/saved-sources/n/test"), ("POST", "/v1/saved-sources/n/scan"),

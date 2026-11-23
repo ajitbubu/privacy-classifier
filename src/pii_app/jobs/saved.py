@@ -21,6 +21,7 @@ decrypts them into memory, hands them to the connector as in-memory references
 """
 
 import copy
+import dataclasses
 import fnmatch
 import hashlib
 import ipaddress
@@ -667,8 +668,8 @@ def test_draft(kind: str, form: dict[str, Any], credentials: dict[str, str],
 class SavedScans:
     """The upload worker's saved-source step (folder sources since gap T59, every kind
     since web W24): claim one requested or due source and run it. The worker calls it only
-    when no upload scan or redaction is waiting (uploads first); a run in progress is not
-    interrupted, and the worker's heartbeat goes on."""
+    when no upload scan or redaction is waiting (uploads first), and a run gives way to one
+    queued meanwhile, between files (web W41); the worker's heartbeat goes on."""
 
     def __init__(self, store: Store, pipeline: Pipeline, keyring: KeyRing, settings: Settings,
                  heartbeat: Callable[[], None], config: RunnerConfig | None = None,
@@ -698,6 +699,10 @@ class SavedScans:
             except Exception as exc:  # never the message: the run goes on regardless
                 log.warning("worker heartbeat failed", extra={"error": type(exc).__name__})
 
+    def _config(self) -> RunnerConfig:
+        """web W41: a run the worker makes gives way, between files, to a queued upload."""
+        return dataclasses.replace(self.config, yield_to_uploads=True)
+
     def run_once(self) -> bool:
         """Run one claimed source. Returns False when none was requested or due."""
         source = self.store.claim_folder_scan()
@@ -711,11 +716,13 @@ class SavedScans:
                 # gap T59's folder source: checked again (a link now, or PII_SCAN_ROOTS changed)
                 check_folder(source["root"], self.settings.scan_roots)
                 run_job(folder_job(source), store=self.store, pipeline=self._pipeline(),
-                        keyring=self.keyring, settings=self.settings, config=self.config)
+                        keyring=self.keyring, settings=self.settings, config=self._config(),
+                        started_by=source.get("requested_by"))
             else:
                 with prepared(source, self.source_key, self.settings) as job:
                     run_job(job, store=self.store, pipeline=self._pipeline(),
-                            keyring=self.keyring, settings=self.settings, config=self.config)
+                            keyring=self.keyring, settings=self.settings, config=self._config(),
+                            started_by=source.get("requested_by"))
         except (FolderError, JobConfigError, SavedSourceError) as exc:
             log.warning("saved source not run", extra={"code": exc.code})
             self.store.record_source_event(source["name"], source["kind"], "run_refused",
