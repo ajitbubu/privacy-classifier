@@ -37,9 +37,9 @@ export type Category = "Files" | "Database" | "Storage" | "Content" | "CRM";
 export interface Connector {
   kind: string; name: string; examples: string; auth: string; template: string; group: Group;
   icon: ComponentType<{ "aria-hidden"?: boolean | "true" }>;
-  /** web W42: the category, the access it needs in one line, and what to set up first (from
-   *  the connector's runbook), shown in the configuration panel. */
-  category: Category; access: string; setup: string[];
+  /** web W42: the category. How it signs in and what to set up first come with the server's
+   *  form (web W43a). */
+  category: Category;
 }
 
 const JOB = (name: string, source: string) =>
@@ -47,76 +47,52 @@ const JOB = (name: string, source: string) =>
 
 /** web K13: the connectors this release has, each with the job file that connects it. */
 export const CONNECTORS: Connector[] = [
-  { kind: "fs", category: "Files", access: "Read access · the scanner's own account",
-    setup: ["The folder is on this server, or an SMB or NFS share mounted on it.",
-             "The scanner's account can read it. Links are never followed."],
+  { kind: "fs", category: "Files",
     name: "Folder or file share", group: "files", icon: Server,
     examples: "A local folder, or an SMB or NFS share mounted on this server",
     auth: "Read access for the scanner's account",
     template: JOB("<file-share-name>", "  kind: fs\n  root: /mnt/<share>\n  include: [\"**\"]") },
-  { kind: "sftp", category: "Files", access: "SSH · a key or a password, and the server's host key",
-    setup: ["A user that can read the folders to scan.",
-             "A private key or a password for that user.",
-             "Test Connection shows the server's host key: check its fingerprint with the server's owner before you trust it."],
+  { kind: "sftp", category: "Files",
     name: "SFTP", group: "files", icon: Server, examples: "A server's folders over SSH",
     auth: "A key or password file, and the server's pinned host key",
     template: JOB("<sftp-name>", "  kind: sftp\n  host: <host>\n  username: <user>\n  known_hosts_secret: /run/secrets/<known-hosts-file>\n  key_secret: /run/secrets/<private-key-file>\n  root: .") },
   // gap T57, T61: MySQL, MariaDB and Oracle through the same connector (the `mysql` and
   // `oracle` extras)
-  { kind: "sql", category: "Database", access: "Database user · read-only",
-    setup: ["A user with read (SELECT) access to the tables to scan, and nothing more.",
-             "The database is reachable from this server, on its host and port.",
-             "Oracle: the database name is the service name (FREEPDB1); TLS is a TCPS listener."],
+  { kind: "sql", category: "Database",
     name: "PostgreSQL, MySQL, MariaDB or Oracle", group: "databases", icon: Database,
     examples: "One asset per table; sampled, full or column names only",
     auth: "A read-only database user",
     template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://..., mysql://... or oracle://...\n  include: [\"*\"]") },
-  { kind: "s3", category: "Storage", access: "Access key · read-only, or the server's own role",
-    setup: ["A key whose policy allows s3:ListBucket and s3:GetObject on the bucket.",
-             "Or leave the key blank to use the server's own credentials (its role)."],
+  { kind: "s3", category: "Storage",
     name: "Amazon S3 and compatible stores", group: "cloud", icon: Cloud,
     examples: "S3, MinIO, Ceph",
     auth: "A read-only key in a JSON file, or the default credential chain",
     template: JOB("<bucket-name>", "  kind: s3\n  bucket: <bucket>\n  prefix: \"\"\n  region: <region>\n  credentials_secret: /run/secrets/<key-file>.json") },
-  { kind: "sharepoint", category: "Content", access: "OAuth 2.0 · client credentials (app registration)",
-    setup: ["Register an app in Microsoft Entra ID.",
-             "Give it the Microsoft Graph application permission Sites.Read.All, or Sites.Selected for one site, with admin consent.",
-             "Create a client secret, and note the tenant ID and client ID."],
+  { kind: "sharepoint", category: "Content",
     name: "SharePoint Online", group: "cloud", icon: FolderOpen,
     examples: "A site's document library, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<site-name>", "  kind: sharepoint\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  site_hostname: <tenant>.sharepoint.com\n  site_path: sites/<site>\n  drive: Documents") },
   // gap T60
-  { kind: "onedrive", category: "Content", access: "OAuth 2.0 · client credentials (app registration)",
-    setup: ["Register an app in Microsoft Entra ID, or use the one SharePoint Online uses.",
-             "Give it the Microsoft Graph application permission Files.Read.All, with admin consent.",
-             "Create a client secret, and note the tenant ID and client ID.",
-             "The user's sign-in name (alex@contoso.com): one OneDrive per source."],
+  { kind: "onedrive", category: "Content",
     name: "OneDrive", group: "cloud", icon: FolderOpen,
     examples: "One user's OneDrive for Business, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<user>-onedrive", "  kind: onedrive\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  user: <user>@<tenant>.com") },
   // gap T56
-  { kind: "mongodb", category: "Database", access: "Database user · read role",
-    setup: ["A user with the read role on the databases to scan, and nothing more: MongoDB has no read-only connection setting.",
-             "Its connection URL (mongodb:// or mongodb+srv://). Use TLS unless the network is your own."],
+  { kind: "mongodb", category: "Database",
     name: "MongoDB", group: "databases", icon: Database,
     examples: "One asset per collection; sampled, full or field names only",
     auth: "A user with the read role, its URL in a file",
     template: JOB("<cluster-name>", "  kind: mongodb\n  url_secret: /run/secrets/<mongodb-url-file>   # holds mongodb://...\n  databases: [<database>]") },
   // gap T55
-  { kind: "gdrive", category: "Content", access: "Service account · read-only Drive access",
-    setup: ["A service account in a Google Cloud project with the Drive API enabled, and a JSON key for it.",
-             "Share the folder with the service account's email as a Viewer, or add it to the shared drive as a Viewer."],
+  { kind: "gdrive", category: "Content",
     name: "Google Drive", group: "cloud", icon: FolderOpen,
     examples: "A folder or a shared drive; Google Docs, Sheets and Slides are exported to read",
     auth: "A service account with read-only Drive access (its JSON key in a file)",
     template: JOB("<drive-name>", "  kind: gdrive\n  credentials_secret: /run/secrets/<service-account-key>.json\n  folder_id: <folder-id-from-its-url>   # or drive_id: <shared-drive-id>") },
   // gap T54
-  { kind: "salesforce", category: "CRM", access: "OAuth 2.0 · client credentials flow (Connected App)",
-    setup: ["An integration user with Read on the objects to scan (for example the Minimum Access - API Only Integrations profile and a permission set).",
-             "A Connected App with OAuth settings on and “Enable Client Credentials Flow” ticked; its callback URL is not used.",
-             "In the app's policies, set Run As to the integration user. Then copy its consumer key and secret."],
+  { kind: "salesforce", category: "CRM",
     name: "Salesforce", group: "databases", icon: Cloud,
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",

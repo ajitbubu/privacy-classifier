@@ -247,21 +247,29 @@ const FORMS = {
   kinds: [
     { kind: "sql", label: "PostgreSQL, MySQL, MariaDB or Oracle", credentials_optional: false,
       fields: [
-        { ...FIELD, name: "engine", label: "Database", type: "select", options: ["postgresql", "mysql", "mariadb"], required: true, bound: true, default: "postgresql" },
-        { ...FIELD, name: "host", label: "Host", type: "text", required: true, bound: true, host: true },
-        { ...FIELD, name: "port", label: "Port", type: "number", bound: true },
-        { ...FIELD, name: "database", label: "Database name", type: "text", required: true },
-        { ...FIELD, name: "username", label: "User", type: "text", required: true, bound: true },
-        { ...FIELD, name: "include", label: "Include", type: "list", default: ["*"] },
+        { ...FIELD, name: "engine", label: "Database", type: "select", options: ["postgresql", "mysql", "mariadb"], required: true, bound: true, default: "postgresql",
+          option_labels: { postgresql: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB" }, section: "connection" },
+        { ...FIELD, name: "host", label: "Host", type: "text", required: true, bound: true, host: true, section: "connection" },
+        { ...FIELD, name: "port", label: "Port", type: "number", bound: true, section: "connection" },
+        { ...FIELD, name: "database", label: "Database name", type: "text", required: true, section: "connection" },
+        { ...FIELD, name: "username", label: "User", type: "text", required: true, bound: true, section: "auth" },
+        { ...FIELD, name: "include", label: "Include", type: "list", default: ["*"], section: "scan" },
       ],
-      credentials: [{ ...FIELD, name: "password", label: "Password", type: "secret", required: true }] },
+      credentials: [{ ...FIELD, name: "password", label: "Password", type: "secret", required: true }],
+      methods: [{ id: "password", label: "Database user · password", fields: ["username"], credentials: ["password"],
+                  setup: ["A user with read (SELECT) access to the tables to scan, and nothing more."] }] },
     { kind: "sftp", label: "SFTP", credentials_optional: false,
       fields: [
-        { ...FIELD, name: "host", label: "Host", type: "text", required: true, bound: true, host: true },
-        { ...FIELD, name: "username", label: "User", type: "text", required: true, bound: true },
-        { ...FIELD, name: "host_key", label: "Host key", type: "text", bound: true },
+        { ...FIELD, name: "host", label: "Host", type: "text", required: true, bound: true, host: true, section: "connection" },
+        { ...FIELD, name: "username", label: "User", type: "text", required: true, bound: true, section: "auth" },
+        { ...FIELD, name: "host_key", label: "Host key", type: "text", bound: true, section: "connection" },
       ],
-      credentials: [{ ...FIELD, name: "password", label: "Password", type: "secret" }] },
+      credentials: [{ ...FIELD, name: "password", label: "Password", type: "secret" },
+                    { ...FIELD, name: "private_key", label: "Private key", type: "secret", multiline: true }],
+      methods: [
+        { id: "ssh_key", label: "SSH key", fields: ["username"], credentials: ["private_key"], setup: ["A user and a private key."] },
+        { id: "password", label: "Password", fields: ["username"], credentials: ["password"], setup: ["A user and its password."] },
+      ] },
   ],
 };
 const body = (init: RequestInit) => JSON.parse(String(init.body));
@@ -280,7 +288,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     const dialog = await screen.findByRole("dialog", { name: "PostgreSQL, MySQL, MariaDB or Oracle configuration" });
     expect(dialog.textContent).toContain("Database connector");
     expect(within(dialog).getByRole("heading", { name: "Connection Details" })).toBeTruthy();
-    expect(dialog.textContent).toContain("Database user · read-only");
+    expect(dialog.textContent).toContain("Database user · password");
     expect(within(dialog).getByText("Setup requirements")).toBeTruthy();
     await user.type(within(dialog).getByLabelText(/^Connection name/), "crm-db");
     await user.type(within(dialog).getByLabelText(/^Host/), "db.internal");
@@ -295,7 +303,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
     expect(await within(dialog).findByText(/Connected\. Found 3\+ items/)).toBeTruthy();
     expect(sent[0]).toEqual({ kind: "sql", credentials: { password: "pw-not-real" },
-      settings: { engine: "postgresql", host: "db.internal", port: 5432, database: "crm", username: "scanner", include: ["*"] } });
+      settings: { auth_method: "password", engine: "postgresql", host: "db.internal", port: 5432, database: "crm", username: "scanner", include: ["*"] } });
     await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
     expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: true, interval_minutes: 1440,
                                     credentials: { password: "pw-not-real" } });
@@ -371,8 +379,56 @@ describe("Sources: connect with credentials (web W24)", () => {
     await user.clear(within(dialog).getByLabelText(/^Database name/));
     await user.type(within(dialog).getByLabelText(/^Database name/), "hr");
     await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
-    expect(change).toEqual({ credentials: null, interval_minutes: 60, settings: {
+    expect(change).toEqual({ credentials: null, interval_minutes: 60, settings: { auth_method: "password",
       engine: "mysql", host: "db.internal", port: 3306, database: "hr", username: "scanner", include: ["crm.*"] } });
+  });
+
+  // web W43a: the panel is organised around how the connector signs in: the method's box, its
+  // fields and secrets under it, where to connect, then What to Scan closed; options in words.
+  it("puts the sign-in method first, with its own fields and secrets", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] } });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up PostgreSQL, MySQL, MariaDB or Oracle" }));
+    const dialog = await screen.findByRole("dialog", { name: "PostgreSQL, MySQL, MariaDB or Oracle configuration" });
+    const text = dialog.textContent ?? "";
+    expect(within(dialog).getAllByRole("heading", { level: 3 }).map((h) => h.textContent))
+      .toEqual(["Connection Details", "Sign In", "Connection"]);
+    const before = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    const where = within(dialog).getByRole("heading", { name: "Connection" });
+    expect(before(within(dialog).getByText("Database user · password"), within(dialog).getByLabelText(/^User/))).toBe(true);
+    expect(before(within(dialog).getByLabelText(/^Password/), where)).toBe(true);  // the secret with its method
+    expect(before(where, within(dialog).getByLabelText(/^Host/))).toBe(true);
+    expect(within(dialog).queryByRole("radiogroup")).toBeNull();  // one way in: no chooser
+    const scan = within(dialog).getByText("What to Scan").closest("details")!;
+    expect(scan.open).toBe(false);
+    expect(within(scan).getByLabelText(/^Include/)).toBeTruthy();
+    expect(text).toContain("PostgreSQL");  // the option in words
+  });
+
+  // web W43a: a connector with two ways in offers a choice; only the chosen method's secret is sent.
+  it("offers a choice of methods and sends only the chosen one's secret", async () => {
+    const sent: Record<string, unknown>[] = [];
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] },
+      "POST /v1/source-tests": (init: RequestInit) => { sent.push(body(init)); return { ok: true, assets: 1, more: false, code: null }; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up SFTP" }));
+    const dialog = await screen.findByRole("dialog", { name: "SFTP configuration" });
+    const methods = within(dialog).getByRole("radiogroup", { name: "How it signs in" });
+    expect((within(methods).getByRole("radio", { name: "SSH key" }) as HTMLInputElement).checked).toBe(true);
+    expect(within(dialog).getByLabelText("Private key")).toBeTruthy();
+    expect(within(dialog).queryByLabelText(/^Password/, { selector: "input[type=password]" })).toBeNull();
+    await user.type(within(dialog).getByLabelText("Private key"), "key-not-real");
+    await user.click(within(methods).getByRole("radio", { name: "Password" }));
+    expect(within(dialog).queryByLabelText("Private key")).toBeNull();
+    expect(dialog.textContent).toContain("A user and its password.");
+    await user.type(within(dialog).getByLabelText(/^Password/, { selector: "input[type=password]" }), "pw-not-real");
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    await within(dialog).findByText(/Connected/);
+    expect(sent[0]).toMatchObject({ credentials: { password: "pw-not-real" }, settings: { auth_method: "password" } });
   });
 
   it("says so when the server cannot keep credentials", async () => {

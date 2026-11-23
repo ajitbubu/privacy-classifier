@@ -111,8 +111,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   and kind, write-only, decrypted only into memory (connectors/base.secrets_in_memory); a
   change of where they go needs them again; PII_SOURCE_HOSTS limits hosts (IP ranges as CIDR,
   name patterns for names only; settings.source_hosts, saved.host_allowed); Test Connection
-  (jobs.probe_source, SFTP host keys confirmed, never trusted on first use); SavedScans runs
-  them in the worker; store table folder_sources (migration 0023) and source_events
+  (jobs.probe_source, SFTP host keys confirmed, never trusted on first use); each kind's sign-in
+  methods (saved.METHODS, web W43a: the panel is built around them; settings `auth_method`);
+  SavedScans runs them in the worker; store table folder_sources (migration 0023) and source_events
 - extract/isolation.py: child process with time/memory limits for untrusted parsing
 - transform/results.py: results totals (detected = redacted + not redacted + awaiting)
   A finding that needs review starts as Keep (store._resolve, provenance

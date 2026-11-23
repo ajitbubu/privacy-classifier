@@ -303,10 +303,18 @@ export interface SourceFormField {
   options: string[] | null; required: boolean; default: unknown; hint: string;
   /** Says where the credentials go: changing it needs them entered again. */
   bound: boolean; host: boolean; multiline: boolean;
+  /** web W43a: a choice's options in words (the values stay as they are). */
+  option_labels?: Record<string, string>;
+  /** web W43a: shown under the sign-in method, with where to connect, or in What to Scan. */
+  section?: "auth" | "connection" | "scan";
+}
+/** web W43a: one way a connector signs in: its fields and secrets, and what to set up first. */
+export interface SourceAuthMethod {
+  id: string; label: string; fields: string[]; credentials: string[]; setup: string[];
 }
 export interface SourceForm {
   kind: string; label: string; fields: SourceFormField[]; credentials: SourceFormField[];
-  credentials_optional: boolean;
+  credentials_optional: boolean; methods: SourceAuthMethod[];
 }
 export interface SourceForms { kinds: SourceForm[]; key_configured: boolean; hosts_limited: boolean }
 export interface SourceTestResult {

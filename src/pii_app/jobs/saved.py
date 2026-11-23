@@ -91,10 +91,16 @@ def _https_url(value: str) -> str:
 
 
 def _meta(label: str, *, bound: bool = False, host: bool = False, hint: str = "",
-          multiline: bool = False) -> dict[str, Any]:
+          multiline: bool = False, options: dict[str, str] | None = None) -> dict[str, Any]:
     """A field's form metadata: its label and hint, whether it says where the credentials
-    go (bound), names a host, or takes several lines."""
-    return {"label": label, "hint": hint, "bound": bound, "host": host, "multiline": multiline}
+    go (bound), names a host, or takes several lines; a choice's options in words (web W43a)."""
+    return {"label": label, "hint": hint, "bound": bound, "host": host, "multiline": multiline,
+            "option_labels": options or {}}
+
+
+TLS_WORDS = {"verify": "Encrypted, certificate checked",
+             "require": "Encrypted, certificate not checked",
+             "off": "Not encrypted (a network you control only)"}
 
 
 def _extra(info: Any) -> dict[str, Any]:
@@ -113,7 +119,8 @@ class _Form(BaseModel):
 
 class _Rows(_Form):
     mode: Literal["sampled", "full", "metadata_only"] = Field("sampled", json_schema_extra=_meta(
-        "What to read", hint="sampled: some rows; full: every row; metadata_only: names only"))
+        "What to read", options={"sampled": "Some rows (a sample)", "full": "Every row",
+                                 "metadata_only": "Column names only"}))
     sample_rows: int = Field(1000, ge=1, le=100_000, json_schema_extra=_meta("Rows to sample"))
 
 
@@ -125,15 +132,16 @@ class FsForm(_Form):
 
 class SqlForm(_Rows):
     engine: Literal["postgresql", "mysql", "mariadb", "oracle"] = Field(  # gap T61: oracle
-        json_schema_extra=_meta("Database", bound=True))
+        json_schema_extra=_meta("Database", bound=True, options={
+            "postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "oracle": "Oracle"}))
     host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
     port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
     database: str = Field(pattern=r"^[^/?#@\s]{1,128}$", json_schema_extra=_meta(
         "Database name", hint="On Oracle, the service name (FREEPDB1)"))
     username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
     tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta(
-        "TLS", bound=True, hint="verify: certificate checked against the system's authorities; "
-        "require: encrypted, certificate not checked; off: a network you control only"))
+        "TLS", bound=True, options=TLS_WORDS,
+        hint="The certificate is checked against this server's trusted authorities"))
     schemas: list[Name] | None = Field(None, max_length=50, json_schema_extra=_meta(
         "Schemas", hint="On MySQL and MariaDB, databases; on Oracle, the owners (users); "
         "default: the database above, or on Oracle the user's own"))
@@ -149,7 +157,8 @@ class SqlSecrets(_Form):
 
 class MongoForm(_Rows):
     scheme: Literal["mongodb", "mongodb+srv"] = Field("mongodb", json_schema_extra=_meta(
-        "Connection", bound=True, hint="mongodb+srv: a DNS seed list (Atlas)"))
+        "Connection", bound=True, options={"mongodb": "A host and port",
+                                           "mongodb+srv": "A DNS seed list (Atlas)"}))
     host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
     port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
     username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
@@ -157,7 +166,8 @@ class MongoForm(_Rows):
                                json_schema_extra=_meta("Authentication database", bound=True))
     replica_set: str | None = Field(None, pattern=r"^[A-Za-z0-9_.-]{1,64}$",
                                     json_schema_extra=_meta("Replica set"))
-    tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta("TLS", bound=True))
+    tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta(
+        "TLS", bound=True, options=TLS_WORDS))
     databases: list[Annotated[str, Field(pattern=r'^[^/\\. "$*<>:|?]{1,63}$')]] | None = \
         Field(None, max_length=50, json_schema_extra=_meta("Databases", hint="default: every one you may list"))
     include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
@@ -236,6 +246,11 @@ class ClientSecret(_Form):
     client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Client secret"))
 
 
+class ConsumerSecret(_Form):
+    """web W43a: Salesforce calls it the consumer secret, beside the consumer key."""
+    client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Consumer secret"))
+
+
 class SalesforceForm(_Rows):
     login_url: str = Field(max_length=2048, json_schema_extra=_meta(
         "My Domain URL", bound=True, host=True, hint="https://<my-domain>.my.salesforce.com"))
@@ -292,12 +307,112 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "sftp": (SftpForm, SftpSecrets, "SFTP"),
     "sharepoint": (SharePointForm, ClientSecret, "SharePoint Online"),
     "onedrive": (OneDriveForm, ClientSecret, "OneDrive"),  # gap T60
-    "salesforce": (SalesforceForm, ClientSecret, "Salesforce"),
+    "salesforce": (SalesforceForm, ConsumerSecret, "Salesforce"),
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
 OPTIONAL_CREDENTIALS = {"s3"}
+
+
+@dataclasses.dataclass(frozen=True)
+class AuthMethod:
+    """web W43a: one way a connector signs in: the box's title, the settings fields and the
+    secrets that belong to it (every secret it names is needed), and what to set up first."""
+    id: str
+    label: str
+    fields: tuple[str, ...]
+    secrets: tuple[str, ...]
+    setup: tuple[str, ...]
+
+
+_ENTRA = ("Register an app in Microsoft Entra ID.",)
+_ENTRA_SECRET = "Create a client secret, and note the tenant ID and client ID."
+METHODS: dict[str, tuple[AuthMethod, ...]] = {
+    "fs": (AuthMethod("server_account", "Read access · the scanner's own account", (), (), (
+        "The folder is on this server, or an SMB or NFS share mounted on it.",
+        "The scanner's account can read it. Links are never followed.")),),
+    "sql": (AuthMethod("password", "Database user · password", ("username",), ("password",), (
+        "A user with read (SELECT) access to the tables to scan, and nothing more.",
+        "The database is reachable from this server, on its host and port.",
+        "Oracle: the database name is the service name (FREEPDB1); TLS is a TCPS listener.")),),
+    "mongodb": (AuthMethod("password", "Database user · password", ("username", "auth_database"),
+                           ("password",), (
+        "A user with the read role on the databases to scan, and nothing more: MongoDB has no "
+        "read-only connection setting.",
+        "Use TLS unless the network is your own.")),),
+    "s3": (
+        AuthMethod("access_key", "Access key · read-only", (), ("access_key_id", "secret_access_key"), (
+            "A key whose policy allows s3:ListBucket and s3:GetObject on the bucket.",)),
+        AuthMethod("server_role", "The server's own role", (), (), (
+            "The server runs with a role (an instance profile, or the default credential chain) "
+            "allowed s3:ListBucket and s3:GetObject on the bucket.",))),
+    "sftp": (
+        AuthMethod("ssh_key", "SSH key", ("username",), ("private_key",), (
+            "A user that can read the folders to scan, and a private key for it (no passphrase).",
+            "Test Connection shows the server's host key: check its fingerprint with the "
+            "server's owner before you trust it.")),
+        AuthMethod("password", "Password", ("username",), ("password",), (
+            "A user that can read the folders to scan, and its password.",
+            "Test Connection shows the server's host key: check its fingerprint with the "
+            "server's owner before you trust it."))),
+    "sharepoint": (AuthMethod(
+        "client_secret", "OAuth 2.0 · client credentials (app registration)",
+        ("tenant_id", "client_id"), ("client_secret",), (*_ENTRA,
+            "Give it the Microsoft Graph application permission Sites.Read.All, or Sites.Selected "
+            "for one site, with admin consent.", _ENTRA_SECRET)),),
+    "onedrive": (AuthMethod(
+        "client_secret", "OAuth 2.0 · client credentials (app registration)",
+        ("tenant_id", "client_id"), ("client_secret",), (
+            "Register an app in Microsoft Entra ID, or use the one SharePoint Online uses.",
+            "Give it the Microsoft Graph application permission Files.Read.All, with admin "
+            "consent.", _ENTRA_SECRET)),),
+    "salesforce": (AuthMethod(
+        "client_credentials", "OAuth 2.0 · client credentials flow (Connected App)",
+        ("login_url", "client_id"), ("client_secret",), (
+            "An integration user with Read on the objects to scan (for example the Minimum Access "
+            "- API Only Integrations profile and a permission set).",
+            "A Connected App with OAuth settings on and \u201cEnable Client Credentials Flow\u201d "
+            "ticked; its callback URL is not used.",
+            "In the app's policies, set Run As to the integration user. Then copy its consumer "
+            "key and secret.")),),
+    "gdrive": (
+        AuthMethod("service_account", "Service account · folders shared with it", (),
+                   ("service_account_json",), (
+            "A service account in a Google Cloud project with the Drive API enabled, and a JSON "
+            "key for it.",
+            "Share the folder with the service account's email as a Viewer, or add it to the "
+            "shared drive as a Viewer.")),
+        AuthMethod("delegation", "Service account · domain-wide delegation", ("subject",),
+                   ("service_account_json",), (
+            "A service account with a JSON key, and the Drive API enabled in its project.",
+            "A Workspace admin grants its client ID the scope "
+            "https://www.googleapis.com/auth/drive.readonly (Domain-wide delegation).",
+            "The user to act as: their Drive is read as they see it."))),
+    "db2i": (AuthMethod("password", "IBM i user · password", ("user",), ("password",), (
+        "A user profile with *USE on the libraries to scan, and nothing more.",)),),
+}
+# web W43a: what to scan rather than where or how to connect; shown closed by default
+SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases"}
+
+
+def method_of(kind: str, settings: dict[str, Any]) -> AuthMethod:
+    """The source's sign-in method: the one it was saved with; for a source saved before web
+    W43a, the first whose own fields it has set (Google Drive's "act as user"), else the
+    connector's first."""
+    methods = METHODS[kind]
+    chosen = settings.get("auth_method")
+    for method in methods:
+        if method.id == chosen:
+            return method
+    if chosen is not None:
+        raise SavedSourceError("source_auth_method_unknown")
+    shared = set.intersection(*(set(m.fields) for m in methods))
+    for method in methods:
+        own = set(method.fields) - shared
+        if own and all(settings.get(name) not in (None, "") for name in own):
+            return method
+    return methods[0]
 
 
 def _field_view(name: str, info: Any, secret: bool) -> dict[str, Any]:
@@ -316,7 +431,8 @@ def _field_view(name: str, info: Any, secret: bool) -> dict[str, Any]:
     extra = _extra(info)
     default = None if info.is_required() else info.get_default(call_default_factory=True)
     return {"name": name, "label": extra.get("label", name), "type": "secret" if secret else kind,
-            "options": options, "required": info.is_required(),
+            "options": options, "option_labels": extra.get("option_labels") or {},
+            "required": info.is_required(),
             "default": None if secret else default, "hint": extra.get("hint", ""),
             "bound": bool(extra.get("bound")), "host": bool(extra.get("host")),
             "multiline": bool(extra.get("multiline"))}
@@ -327,14 +443,23 @@ def form_schema() -> dict[str, Any]:
     secret (credentials), which say where they go (bound) and which name a host."""
     kinds = []
     for kind, (form, secrets, label) in FORMS.items():
+        signing_in = {name for method in METHODS[kind] for name in method.fields}
+        fields = []
+        # where to connect first; what to read (shared by many kinds) last
+        for name, info in sorted(form.model_fields.items(), key=lambda item: item[0] in READING):
+            view = _field_view(name, info, False)
+            # web W43a: under the sign-in method, where to connect, or what to scan
+            view["section"] = ("auth" if name in signing_in else
+                               "scan" if name in SCAN_FIELDS else "connection")
+            fields.append(view)
         kinds.append({
-            "kind": kind, "label": label,
-            # where to connect first; what to read (shared by many kinds) last
-            "fields": [_field_view(n, i, False) for n, i in sorted(
-                form.model_fields.items(), key=lambda item: item[0] in READING)],
+            "kind": kind, "label": label, "fields": fields,
             "credentials": [_field_view(n, i, True)
                             for n, i in (secrets.model_fields.items() if secrets else [])],
             "credentials_optional": kind in OPTIONAL_CREDENTIALS,
+            "methods": [{"id": m.id, "label": m.label, "fields": list(m.fields),
+                         "credentials": list(m.secrets), "setup": list(m.setup)}
+                        for m in METHODS[kind]],
         })
     return {"kinds": kinds}
 
@@ -347,10 +472,21 @@ def parse(kind: str, settings: dict[str, Any],
     if kind not in FORMS:
         raise SavedSourceError("source_kind_unknown")
     form, secrets, _ = FORMS[kind]
+    settings = dict(settings)
+    chosen = settings.pop("auth_method", None)  # web W43a: kept with the settings
+    method = method_of(kind, {"auth_method": chosen})
     try:
         checked = form.model_validate(settings).model_dump(mode="json")
     except ValidationError:
         raise SavedSourceError("source_settings_invalid") from None  # never the values
+    if chosen is not None:
+        # web W43a: another method's fields are not this one's (Google Drive's "act as user")
+        others = {n for m in METHODS[kind] if m is not method for n in m.fields} - set(method.fields)
+        for name in others:
+            checked[name] = form.model_fields[name].get_default(call_default_factory=True)
+        if any(checked.get(name) in (None, "") for name in method.fields):
+            raise SavedSourceError("source_settings_invalid")
+        checked["auth_method"] = method.id
     if credentials is None:
         return checked, None
     if secrets is None:
@@ -360,6 +496,8 @@ def parse(kind: str, settings: dict[str, Any],
                   if v is not None}
     except ValidationError:
         raise SavedSourceError("source_credentials_invalid") from None
+    if chosen is not None and set(values) != set(method.secrets):
+        raise SavedSourceError("source_credentials_invalid")  # exactly what the method needs
     if kind == "sftp" and not values:
         raise SavedSourceError("source_credentials_invalid")  # a password or a key
     return checked, values
@@ -378,6 +516,10 @@ def check_change(kind: str, before: dict[str, Any], after: dict[str, Any],
     if new_credentials:
         return
     if any(before.get(name) != after.get(name) for name in bound_fields(kind)):
+        raise SavedSourceError("source_credentials_required")
+    # web W43a: another way of signing in needs its own credentials (none for the server's role)
+    method = method_of(kind, after)
+    if method.secrets and method_of(kind, before).id != method.id:
         raise SavedSourceError("source_credentials_required")
 
 
@@ -527,6 +669,9 @@ def mongo_url(form: dict[str, Any], password: str) -> str:
 def _source(kind: str, form: dict[str, Any],
             credentials: dict[str, str]) -> tuple[dict[str, Any], dict[str, str]]:
     """The job's source with secret fields to fill from memory: (source, {field: value})."""
+    if "auth_method" in form:  # web W43a: only the chosen method's secrets are used
+        method = method_of(kind, form)
+        credentials = {k: v for k, v in credentials.items() if k in method.secrets}
     common = {k: form[k] for k in ("include", "exclude", "mode", "sample_rows") if k in form}
     if kind == "fs":
         return {"kind": "fs", "root": form["root"], **common}, {}

@@ -987,6 +987,18 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .sf-setup summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 .sf-setup ul { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px;
   line-height: 1.5; }
+/* web W43a: how a connector signs in, chosen when it has more than one way; What to Scan */
+.sf-methods { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.sf-method { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 10px;
+  cursor: pointer; font-size: 13px; font-weight: 500; box-shadow: inset 0 0 0 1px var(--border); }
+.sf-method.is-on { box-shadow: inset 0 0 0 2px var(--primary); background: var(--accent); }
+.sf-method input { accent-color: var(--primary); margin: 0; }
+.sf-method:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
+.field-label > .sf-icon { margin-right: 6px; vertical-align: -2px; }
+.sf-scan { display: flex; flex-direction: column; gap: 12px; }
+.sf-scan > summary { cursor: pointer; font-size: 16px; font-weight: 700; }
+.sf-scan > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
+.sf-scan[open] > summary { margin-bottom: 12px; }
 /* gap T59: Scan a Folder, one level of the scanning machine's folders at a time */
 .fs-current { display: flex; flex-direction: column; gap: 4px; }
 .fs-path { overflow-wrap: anywhere; }
