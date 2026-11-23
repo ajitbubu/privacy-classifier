@@ -167,6 +167,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
+  - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
+    drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
   - salesforce.py (gap T54): records through the REST API, Connected App client credentials;
     one asset per object read as a table (sql.rows_result); sampled = newest by
     LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to

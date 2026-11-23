@@ -37,7 +37,7 @@ const RISK: Record<Risk, { label: string; variant: "destructive" | "warning" | "
 };
 const SOURCE_KINDS: Record<string, string> = {
   upload: "Upload", fs: "File share", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3",
-  sftp: "SFTP", sharepoint: "SharePoint",
+  sftp: "SFTP", sharepoint: "SharePoint", onedrive: "OneDrive",
 };
 
 export function greeting(hour: number): string {

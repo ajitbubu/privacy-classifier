@@ -193,6 +193,33 @@ class SharePointSource(_Strict):
         return self
 
 
+class OneDriveSource(_Strict):
+    """One user's OneDrive for Business via Microsoft Graph (connectors/onedrive.py; gap T60)."""
+
+    kind: Literal["onedrive"]
+    tenant_id: str = Field(min_length=1, max_length=100)
+    client_id: str = Field(min_length=1, max_length=100)
+    client_secret_secret: str
+    user: str = Field(min_length=1, max_length=320)  # sign-in name (UPN) or object ID
+    folder: str = ""
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+    graph_url: str = "https://graph.microsoft.com/v1.0"
+    authority: str = "https://login.microsoftonline.com"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.graph_url, "onedrive_endpoint_not_https")
+            check_endpoint(self.authority, "onedrive_endpoint_not_https")
+        except SourceError:
+            raise ValueError("graph_url and authority must be https") from None
+        return self
+
+
 def _salesforce_default_include() -> list[str]:
     from ..connectors.salesforce import DEFAULT_INCLUDE
 
@@ -337,7 +364,8 @@ class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
-             | SalesforceSource | GoogleDriveSource | MongoSource) = Field(discriminator="kind")
+             | OneDriveSource | SalesforceSource | GoogleDriveSource | MongoSource) = Field(
+                 discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
@@ -496,6 +524,14 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             site_path=source.site_path, drive=source.drive, folder=source.folder,
             include=source.include, exclude=source.exclude, graph_url=source.graph_url,
             authority=source.authority)
+    if source.kind == "onedrive":  # gap T60
+        from ..connectors.onedrive import OneDriveConnector
+
+        return OneDriveConnector(
+            tenant_id=source.tenant_id, client_id=source.client_id,
+            client_secret_secret=source.client_secret_secret, user=source.user,
+            folder=source.folder, include=source.include, exclude=source.exclude,
+            graph_url=source.graph_url, authority=source.authority)
     if source.kind == "salesforce":  # gap T54
         from ..connectors.salesforce import SalesforceConnector
 

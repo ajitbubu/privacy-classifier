@@ -1,0 +1,76 @@
+# OneDrive sources
+
+A scheduled job can scan one user's OneDrive for Business with `source: {kind: onedrive}`
+(gap T60). It reads the drive as a SharePoint Online job reads a library: the same app
+registration, the same listing and the same rules (connectors/sharepoint.py). Each file is
+an asset, as in a folder job, and unchanged files are not downloaded again.
+
+Written from the code and its tests against a fake of Microsoft Graph. It has not yet been
+run against a real tenant (that test is T58).
+
+## What you need
+
+- **Outbound https from the scanner** to `login.microsoftonline.com` and
+  `graph.microsoft.com`. An air-gapped site cannot use this source.
+- **An app registration** in Microsoft Entra ID. The one a SharePoint Online job uses will do.
+- **The Microsoft Graph application permission `Files.Read.All`**, with admin consent.
+  It lets the app read every user's OneDrive, so guard its secret accordingly; the scanner
+  itself reads only the user the job names.
+- **A client secret** for the app, in a file only the scanner's user can read, mounted as a
+  secret. It is a credential: rotate it as you would a password.
+- **The user's sign-in name** (`alex@contoso.com`) or object ID. The user must have signed in
+  to OneDrive once and have a licence that includes it, or there is no drive to read.
+
+The app needs read permission only: the scanner never writes to a drive.
+
+## The job file
+
+```yaml
+version: 1
+name: alex-onedrive
+source:
+  kind: onedrive
+  tenant_id: contoso.onmicrosoft.com      # or the tenant's GUID
+  client_id: 00000000-0000-0000-0000-000000000000
+  client_secret_secret: /run/secrets/graph-client-secret
+  user: alex@contoso.com
+  folder: ""                              # a folder in the drive, or "" for all of it
+  include: ["**"]
+  exclude: ["Archive/**"]
+interval_minutes: 1440
+```
+
+Then `privacy-scan sources test --job alex-onedrive.yaml`. It lists the files and downloads one.
+
+In the web UI: Sources, OneDrive, Set up. The client secret is saved encrypted
+(`PII_SOURCE_KEY_FILE`); a change of tenant or client ID needs it again.
+
+## How it reads
+
+The same as SharePoint Online: subfolders are read, unchanged files (by change token) are
+skipped, throttling (429/503) waits for Retry-After up to 5 tries, and a file's download link
+is followed without the token. Paths and names are masked before they are stored.
+
+## Errors
+
+| Code | Cause | Fix |
+|---|---|---|
+| `onedrive_endpoint_not_https` | `graph_url` or `authority` is not https | Leave them at Microsoft's defaults |
+| `onedrive_secret_unreadable` | The client secret file is missing or unreadable | Mount the secret; check its owner |
+| `onedrive_auth_failed` | Wrong tenant, client ID or secret, or the secret expired | Check the app registration; create a new secret |
+| `onedrive_unreachable` | No route to Microsoft (proxy, firewall, DNS) | Allow outbound https to the two hosts |
+| `onedrive_access_denied` | The app lacks `Files.Read.All`, or admin consent was not granted | Grant the permission and consent |
+| `onedrive_user_missing` | The user name is wrong, or the user has no OneDrive (never signed in, no licence) | Check the name; have the user open OneDrive once |
+| `onedrive_folder_missing` | The job's `folder` does not exist in the drive | Check the folder path |
+| `onedrive_throttled` | Graph stayed busy after 5 tries | Run less often |
+| `onedrive_list_failed` | Graph answered the listing with another error | Run again; if it persists, check Microsoft's service status |
+
+Errors never carry the secret, the token, file names or the user's name.
+
+## Limits
+
+- One user per source. For several users, add one source each.
+- Files shared with the user but kept in someone else's drive are not read (they belong to
+  that drive).
+- No change watch: `watch: true` does not apply.
+- Versions and the recycle bin are not scanned.

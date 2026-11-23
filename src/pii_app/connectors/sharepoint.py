@@ -40,6 +40,7 @@ def _check_endpoint(url: str) -> str:
 
 class SharePointConnector:
     kind = "sharepoint"
+    code = "sharepoint"  # gap T60: the prefix of its error codes (OneDrive's are onedrive_*)
 
     def __init__(self, *, tenant_id: str, client_id: str, client_secret_secret: str,
                  site_hostname: str, site_path: str, drive: str = "Documents", folder: str = "",
@@ -52,8 +53,8 @@ class SharePointConnector:
         self.site_hostname, self.site_path = site_hostname, site_path.strip("/")
         self.drive_name, self.folder = drive, folder.strip("/")
         self.selection = Selection(include, exclude)
-        self.graph_url = _check_endpoint(graph_url)
-        self.authority = _check_endpoint(authority)
+        self.graph_url = check_endpoint(graph_url, f"{self.code}_endpoint_not_https")
+        self.authority = check_endpoint(authority, f"{self.code}_endpoint_not_https")
         self.stats = {"skipped_unsupported": 0, "throttled_retries": 0}
         self._http = Http(self.stats, sleep)
         self._token: str | None = None
@@ -67,7 +68,7 @@ class SharePointConnector:
     def _token_value(self) -> str:
         if self._token and time.monotonic() < self._token_until:
             return self._token
-        secret = read_secret(self.client_secret_secret, "sharepoint_secret_unreadable")
+        secret = read_secret(self.client_secret_secret, f"{self.code}_secret_unreadable")
         body = urllib.parse.urlencode({
             "client_id": self.client_id, "client_secret": secret,
             "scope": "https://graph.microsoft.com/.default", "grant_type": "client_credentials",
@@ -80,10 +81,10 @@ class SharePointConnector:
             lifetime = float(data.get("expires_in", 3600))
             self._token_until = time.monotonic() + max(lifetime - 300, 60)
         except _Status as exc:
-            raise SourceError("sharepoint_unreachable" if exc.status == 0
-                              else "sharepoint_auth_failed") from None
+            raise SourceError(f"{self.code}_unreachable" if exc.status == 0
+                              else f"{self.code}_auth_failed") from None
         except (ValueError, KeyError):
-            raise SourceError("sharepoint_auth_failed") from None
+            raise SourceError(f"{self.code}_auth_failed") from None
         return self._token
 
     def _authorized(self, url: str, accept: str | None = None) -> bytes:
@@ -124,11 +125,10 @@ class SharePointConnector:
                 return self._drive_id
         raise SourceError("sharepoint_drive_missing")
 
-    @staticmethod
-    def _source_code(exc: _Status, missing: str) -> str:
-        return {0: "sharepoint_unreachable", 401: "sharepoint_auth_failed",
-                403: "sharepoint_access_denied", 404: missing,
-                429: "sharepoint_throttled"}.get(exc.status, "sharepoint_list_failed")
+    def _source_code(self, exc: _Status, missing: str) -> str:
+        return {0: f"{self.code}_unreachable", 401: f"{self.code}_auth_failed",
+                403: f"{self.code}_access_denied", 404: missing,
+                429: f"{self.code}_throttled"}.get(exc.status, f"{self.code}_list_failed")
 
     def list_assets(self) -> Iterator[AssetRef]:
         drive = self._drive()
@@ -144,7 +144,7 @@ class SharePointConnector:
                 try:
                     page = self._get_json(url)
                 except _Status as exc:
-                    raise SourceError(self._source_code(exc, "sharepoint_folder_missing")) from None
+                    raise SourceError(self._source_code(exc, f"{self.code}_folder_missing")) from None
                 for item in page.get("value", []):
                     relative = f"{prefix}{item['name']}"
                     if "folder" in item:
@@ -165,9 +165,10 @@ class SharePointConnector:
                                f"{metadata.get('modified_ms', '')}",
                         metadata=metadata)
                 next_url = page.get("@odata.nextLink")
-                if next_url and (urllib.parse.urlsplit(_check_endpoint(next_url)).netloc
+                if next_url and (urllib.parse.urlsplit(
+                        check_endpoint(next_url, f"{self.code}_endpoint_not_https")).netloc
                                  != urllib.parse.urlsplit(self.graph_url).netloc):
-                    raise SourceError("sharepoint_list_failed")  # the token stays on Graph
+                    raise SourceError(f"{self.code}_list_failed")  # the token stays on Graph
 
     # --- reading -----------------------------------------------------------------
     def read(self, ref: AssetRef) -> bytes:
