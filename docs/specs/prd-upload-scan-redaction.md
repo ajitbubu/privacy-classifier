@@ -72,7 +72,7 @@ The user decides what the scan looks for before it starts, on one screen, withou
 
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
-| P1 | Overall progress bar with percent, based on bytes processed, not file count, so one large file does not stall the bar | Must | Partial | Percent is finished files of all files (ui design 3A); no byte count |
+| P1 | Overall progress bar with percent, based on bytes processed, not file count, so one large file does not stall the bar | Must | Built | web W10: percent of the bytes read; the file in hand counts as far as the scan has got (its bytes, or its pages as a share of its size); 100% only when every file is finished. Files Done still counts whole files |
 | P2 | Counters that update live: files done of total, findings so far, files failed | Must | Built | |
 | P3 | Time shown: started at, elapsed, estimated time remaining. Paused time is not counted as elapsed | Must | Built | Since 2026-11-21 (web W5): elapsed is the active time (migration 0019 `scans.active_ms`, a worker's segment added when it lets the scan go); "Clock stopped while paused" |
 | P4 | The estimate appears after the first 5% or 30 seconds, whichever is later; before that the screen says "Estimating" rather than showing a guess | Must | Built | Since 2026-11-21 (web W5): "Estimating…" until 5% of the files and 30 s of active time; "After you resume" while paused |
@@ -124,7 +124,7 @@ One screen answers "what is scanning right now?" for the whole workspace.
 | V4 | A count of active scans is shown in the main menu and on the Overview screen | Should | Built | Menu badge, and the Overview's Active Scans card (web W26) |
 | V5 | Filter by state, source, user and date; sort by start time or time left | Should | Partial | State (tabs), user and date; no source filter, no sort |
 | V6 | Select several scans and pause or stop them together | Could | Not built | |
-| V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Partial | The timeline lists every control action with who and when (web W4); finished scans open Results (web W10) |
+| V7 | Opening a row shows the scan detail: progress, per-file list with stage, timeline of control actions, and the configuration used | Must | Built | web W4, W10: progress by bytes, the files table with type and stage (filterable), the timeline of every action with who and when, the configuration used; finished scans open Results |
 
 ## Results
 

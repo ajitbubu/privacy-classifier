@@ -6,6 +6,11 @@
  *
  * web W16 (PRD P5, P6, P9): a file read with OCR says so; the file being scanned shows how far
  * through it the scan is (pages, or a large text file's bytes); a failed file has Retry.
+ *
+ * web W10 (PRD P1, V7): the percent is of the bytes read, so one large file does not stall the
+ * bar; the files table has each file's type and filters by type and stage; Pause, like Stop, says
+ * first that the file in hand is finished (K2, K3); a stopped scan says what was and wasn't
+ * scanned; the time block says when the scan finished.
  */
 import { ChevronDown, ChevronRight, CircleCheck, CirclePause, CirclePlay, FileText, Hourglass, Info, RotateCcw, Square, TriangleAlert } from "lucide-react";
 import { Fragment, useEffect, useRef, useState } from "react";
@@ -14,9 +19,10 @@ import { Link, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type { Catalog, Scan, ScanEvent, ScanFile } from "../api/types";
+import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Button, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatBytes, formatDateTime, formatDuration } from "../format";
 import { activeMs, filesPerMinute, timeLeft } from "../status/time";
 import { usePoll } from "../hooks/usePoll";
@@ -49,6 +55,32 @@ export function fileProgress(f: ScanFile): { text: string; pct: number } | null 
 }
 const ACTIVE = new Set(["queued", "running", "pausing", "stopping"]);
 
+/** web W10 (PRD P1): percent of the bytes read. A finished file counts whole; the file in hand
+ *  counts as far as the scan has got through it (its bytes, or its pages as a share of its
+ *  size). Whole files are what Files Done counts, so the bar and the count can differ. Floored,
+ *  so 100% means every file is finished. */
+export function bytesPercent(files: ScanFile[]): number {
+  const total = files.reduce((n, f) => n + f.size_bytes, 0);
+  const finished = files.filter((f) => FINISHED.has(f.stage)).length;
+  if (!total) return files.length ? Math.floor((finished / files.length) * 100) : 0;
+  let done = 0;
+  for (const f of files) {
+    if (FINISHED.has(f.stage)) done += f.size_bytes;
+    else if (IN_FLIGHT.has(f.stage)) done += f.size_bytes * ((fileProgress(f)?.pct ?? 0) / 100);
+  }
+  const pct = Math.floor((done / total) * 100);
+  return finished === files.length ? 100 : Math.min(pct, 99);
+}
+
+/** web W10: the stage filter's groups. */
+const STAGE_FILTERS = [
+  { value: "all", label: "All stages" }, { value: "queued", label: "Waiting" },
+  { value: "in_progress", label: "In progress" }, { value: "done", label: "Done" },
+  { value: "failed", label: "Failed" }, { value: "not_scanned", label: "Not scanned" },
+] as const;
+const stageGroup = (f: ScanFile) => (IN_FLIGHT.has(f.stage) ? "in_progress" : f.stage);
+const typeOf = (f: ScanFile) => (f.extension ? f.extension.slice(1).toUpperCase() : "—");
+
 /** web W19: how an archive's file went. */
 const MEMBER_LABEL: Record<"scanned" | "skipped" | "failed", string> = {
   scanned: "Scanned", skipped: "Skipped", failed: "Failed",
@@ -62,6 +94,9 @@ export function ScanProgress() {
   const catalog = usePoll(api.catalog, null);
   const canRun = useCan()("reviewer");
   const [stopping, setStopping] = useState(false);
+  const [pausing, setPausing] = useState(false);  // web W10 (K2): the finish-the-file dialog
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [stageFilter, setStageFilter] = useState("all");
   const [problem, setProblem] = useState<string | null>(null);
   const [retrying, setRetrying] = useState<string | null>(null);
   // web W19: archives whose files are shown
@@ -76,8 +111,8 @@ export function ScanProgress() {
 
   const files = scan?.files ?? [];
   const finished = files.filter((f) => FINISHED.has(f.stage));
-  // PRD P1: percent of files finished (not bytes)
-  const pct = scan?.files_total ? Math.round((finished.length / scan.files_total) * 100) : 0;
+  // PRD P1 (web W10): percent of the bytes read, not of the files
+  const pct = bytesPercent(files);
 
   useEffect(() => {
     if (!scan) return;
@@ -156,6 +191,11 @@ export function ScanProgress() {
   const left = timeLeft(scan, finished.length, now);
   const sorted = [...files].sort((a, b) => rank(a) - rank(b) || (b.finished_ms ?? 0) - (a.finished_ms ?? 0)
                                            || a.ordinal - b.ordinal);
+  // web W10: filter the files table by type and stage
+  const types = [...new Set(files.map(typeOf))].sort();
+  const shown = sorted.filter((f) => (typeFilter === "all" || typeOf(f) === typeFilter)
+                                     && (stageFilter === "all" || stageGroup(f) === stageFilter));
+  const notScannedFiles = files.filter((f) => f.stage === "not_scanned");
 
   return (
     <>
@@ -172,7 +212,7 @@ export function ScanProgress() {
         </div>
         <div role="group" aria-label="Scan controls" style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
           {scan.state === "running" && (
-            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => void control("pause")}>
+            <Button variant="outline" size="xl" disabled={!canRun} onClick={() => setPausing(true)}>
               <CirclePause aria-hidden="true" />Pause
             </Button>
           )}
@@ -226,13 +266,19 @@ export function ScanProgress() {
           <span><strong>Paused.</strong> Resume continues with the next file.</span>
         </div>
       )}
-      {/* PRD S9, R10: a stopped scan says N of M files scanned */}
+      {/* PRD S9, R10: a stopped scan says N of M files scanned; web W10: and which weren't */}
       {scan.state === "stopped" && (
         <div className="banner banner-stop" role="status">
           <Info aria-hidden="true" />
           <span><strong>Stopped with partial results: {finished.filter((f) => f.stage !== "not_scanned").length} of {scan.files_total} files scanned</strong>
-            <span style={{ display: "block" }}>Results and redaction cover only the files that finished.
-              The others weren't scanned; scan them when you're ready.</span></span>
+            <span style={{ display: "block" }}>Results and redaction cover only the files that finished
+              ({findings.toLocaleString()} {findings === 1 ? "finding" : "findings"}{failed > 0 ? `; ${failed} couldn't be read` : ""}).
+              {notScannedFiles.length > 0 ? " The others weren't scanned; scan them when you're ready." : ""}</span>
+            {notScannedFiles.length > 0 && (
+              <span className="muted" style={{ display: "block", fontSize: 13 }}>
+                Not scanned: {notScannedFiles.slice(0, 5).map((f) => f.name).join(", ")}
+                {notScannedFiles.length > 5 ? ` and ${notScannedFiles.length - 5} more` : ""}</span>
+            )}</span>
         </div>
       )}
       {scan.state === "failed" && (
@@ -248,11 +294,12 @@ export function ScanProgress() {
             <h2 id="prog-title" className="sr-only">Progress</h2>
             <div style={{ display: "flex", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
               <span className="big-pct num">{pct}%</span>
-              <span className="num">{finished.length} of {scan.files_total} files</span>
+              <span className="num">{finished.length} of {scan.files_total} files · {formatBytes(bytesRead(files))} of{" "}
+                {formatBytes(files.reduce((n, f) => n + f.size_bytes, 0))}</span>
             </div>
             <div className={`bar bar--big ${scan.state === "paused" ? "bar--paused" : ""}`} role="progressbar"
                  aria-label="Scan progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
-                 aria-valuetext={`${finished.length} of ${scan.files_total} files finished`}>
+                 aria-valuetext={`${pct}% of the data read; ${finished.length} of ${scan.files_total} files finished`}>
               <div style={{ width: `${pct}%` }} />
             </div>
             <dl className="figures">
@@ -266,7 +313,9 @@ export function ScanProgress() {
               <div><dt>Elapsed</dt><dd>{scan.started_ms ? formatDuration(elapsedMs) : "—"}</dd>
                 <dd className="muted note">{scan.state === "paused" ? "Clock stopped while paused"
                                                                     : "Active scanning time"}</dd></div>
-              <div><dt>Estimated Time Left</dt><dd>{left}</dd></div>
+              {scan.finished_ms && !ACTIVE.has(scan.state) && scan.state !== "paused"
+                ? <div><dt>Finished</dt><dd>{formatDateTime(scan.finished_ms)}</dd></div>
+                : <div><dt>Estimated Time Left</dt><dd>{left}</dd></div>}
             </dl>
           </section>
 
@@ -308,12 +357,21 @@ export function ScanProgress() {
           <section aria-labelledby="files-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
             <div style={{ padding: "0 20px", display: "flex", flexWrap: "wrap", justifyContent: "space-between", gap: 8 }}>
               <h2 id="files-title" className="section-title">Files</h2>
-              <span className="muted" style={{ fontSize: 13 }}>Most recent first · {files.length} files</span>
+              <span className="muted" style={{ fontSize: 13 }}>Most recent first · {shown.length === files.length
+                ? `${files.length} files` : `${shown.length} of ${files.length} files`}</span>
+            </div>
+            <div className="fd-filters" style={{ padding: "0 20px" }}>
+              <Select size="lg" value={typeFilter} aria-label="File type"
+                      options={[{ value: "all", label: "All types" }, ...types.map((t) => ({ value: t, label: t }))]}
+                      onValueChange={(v: string) => setTypeFilter(v)} />
+              <Select size="lg" value={stageFilter} aria-label="Stage" options={[...STAGE_FILTERS]}
+                      onValueChange={(v: string) => setStageFilter(v)} />
             </div>
             <Table aria-labelledby="files-title">
               <TableHeader>
                 <TableRow>
                   <TableHead style={{ paddingLeft: 20 }}>File</TableHead>
+                  <TableHead>Type</TableHead>
                   <TableHead>Size</TableHead>
                   <TableHead>Stage</TableHead>
                   <TableHead style={{ textAlign: "right" }}>Findings</TableHead>
@@ -321,7 +379,10 @@ export function ScanProgress() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {sorted.map((f) => (
+                {shown.length === 0 && (
+                  <TableRow><TableCell colSpan={6} className="muted" style={{ paddingLeft: 20 }}>No files match these filters.</TableCell></TableRow>
+                )}
+                {shown.map((f) => (
                   <Fragment key={f.id}>
                   <TableRow>
                     <TableCell style={{ paddingLeft: 20 }}>
@@ -349,6 +410,7 @@ export function ScanProgress() {
                         </Button>
                       )}
                     </TableCell>
+                    <TableCell className="muted">{typeOf(f)}</TableCell>
                     <TableCell className="num">{formatBytes(f.size_bytes)}</TableCell>
                     <TableCell><span className={`stage stage-${f.stage}`}>{STAGE_LABEL[f.stage]}</span></TableCell>
                     <TableCell className="num" style={{ textAlign: "right" }}>
@@ -366,6 +428,7 @@ export function ScanProgress() {
                           <span className="muted" style={{ display: "block", fontSize: 12 }}>{errorCopy(m.code).title}</span>
                         )}
                       </TableCell>
+                      <TableCell className="muted">{m.extension ? m.extension.slice(1).toUpperCase() : "—"}</TableCell>
                       <TableCell className="num">{formatBytes(m.size)}</TableCell>
                       <TableCell><span className={`stage stage-${m.status === "scanned" ? "done" : m.status === "failed" ? "failed" : "not_scanned"}`}>
                         {MEMBER_LABEL[m.status]}</span></TableCell>
@@ -395,6 +458,17 @@ export function ScanProgress() {
         </aside>
       </div>
 
+      {/* web W10 (K2): Pause, like Stop, finishes the file in hand first */}
+      <AccessibleDialog open={pausing} onClose={() => setPausing(false)}
+        title="Pause this scan?"
+        description={`We'll finish ${current ? current.name : "the file in progress"}, then pause. Nothing is lost: ` +
+          `its findings are kept, and Resume continues with the next file. ${finished.length} of ${scan.files_total} ` +
+          `${scan.files_total === 1 ? "file is" : "files are"} done so far.`}
+        footer={<>
+          <Button variant="outline" data-autofocus onClick={() => setPausing(false)}>Keep Scanning</Button>
+          <Button variant="default" onClick={() => { setPausing(false); void control("pause"); }}>Pause After This File</Button>
+        </>} />
+
       <StopDialog scan={stopping ? { ...scan, progress: { files_finished: finished.length, findings } } : null}
                   onClose={() => setStopping(false)}
                   onConfirm={() => { setStopping(false); void control("stop"); }}
@@ -412,6 +486,8 @@ const EVENT_LABELS: Record<ScanEvent["action"], string> = {
   original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
   redaction_style_set: "Redaction style chosen", files_deleted: "Scan files deleted",
   file_retried: "A failed file scanned again",  // web W16 (PRD P9)
+  redacted_log_viewed: "Redacted Log viewed",  // web W13: who and when
+  redacted_log_exported: "Redacted Log downloaded",
 };
 
 /** The Activity list: created, then every recorded action with who and when. A scan from
@@ -420,7 +496,7 @@ type TimelineItem = { what: string; who: string | null; at: number };
 export function timeline(scan: Scan): TimelineItem[] {
   const created: TimelineItem = { what: "Scan created", who: scan.created_by, at: scan.created_ms };
   if (scan.events?.length) {
-    return [created, ...scan.events.map((e) => ({ what: EVENT_LABELS[e.action], who: e.actor, at: e.at_ms }))];
+    return [created, ...scan.events.map((e) => ({ what: EVENT_LABELS[e.action] ?? "Recorded action", who: e.actor, at: e.at_ms }))];
   }
   const items: TimelineItem[] = [created];
   if (scan.started_ms) items.push({ what: "Detection started", who: null, at: scan.started_ms });
@@ -429,6 +505,12 @@ export function timeline(scan: Scan): TimelineItem[] {
       scan.state as string] ?? "Scan ended", who: null, at: scan.finished_ms });
   }
   return items;
+}
+
+/** web W10 (PRD P1): bytes read so far, as bytesPercent counts them. */
+function bytesRead(files: ScanFile[]): number {
+  return files.reduce((n, f) => n + (FINISHED.has(f.stage) ? f.size_bytes
+    : IN_FLIGHT.has(f.stage) ? Math.round(f.size_bytes * ((fileProgress(f)?.pct ?? 0) / 100)) : 0), 0);
 }
 
 function rank(f: ScanFile): number {

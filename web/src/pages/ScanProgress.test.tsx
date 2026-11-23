@@ -8,7 +8,7 @@ import type { Scan, ScanFile } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { mockFetch } from "../test/mockApi";
-import { fileProgress, ScanProgress } from "./ScanProgress";
+import { bytesPercent, fileProgress, ScanProgress } from "./ScanProgress";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -254,5 +254,74 @@ describe("Stop while paused", () => {
     renderPage(scan("running", [file(0, "failed"), file(1, "extracting")]));
     await screen.findByRole("heading", { name: "Now Scanning" });
     expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
+  });
+
+  // web W10 (PRD P1): the percent is of the bytes read, so one large file does not stall it
+  it("counts progress by bytes, the file in hand as far as it has got", () => {
+    const big = { ...file(1, "extracting"), size_bytes: 8000, progress_done: 4000, progress_total: 8000,
+                  progress_unit: "bytes" as const };
+    expect(bytesPercent([{ ...file(0, "done"), size_bytes: 2000 }, big])).toBe(60);  // (2000 + 4000) / 10000
+    expect(bytesPercent([{ ...file(0, "done"), size_bytes: 9999 }, { ...file(1, "queued"), size_bytes: 1 }])).toBe(99);
+    expect(bytesPercent([file(0, "done"), file(1, "failed")])).toBe(100);
+    expect(bytesPercent([{ ...file(0, "done"), size_bytes: 0 }, { ...file(1, "queued"), size_bytes: 0 }])).toBe(50);
+    const pages = { ...file(2, "reading_image"), extension: ".pdf", size_bytes: 1000, progress_done: 1,
+                    progress_total: 4, progress_unit: "pages" as const };
+    expect(bytesPercent([pages])).toBe(25);
+  });
+
+  // web W10: each file's type, and filters by type and stage
+  it("filters the files by type and stage", async () => {
+    const user = userEvent.setup();
+    renderPage(scan("running", [file(0, "done"), { ...file(1, "failed"), name: "scan.pdf", extension: ".pdf" },
+                                file(2, "extracting"), file(3, "queued")]));
+    const table = await screen.findByRole("table", { name: "Files" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toContain("Type");
+    const names = () => within(table).getAllByRole("row").slice(1).map((r) => r.querySelector("td span")?.textContent);
+    expect(names()).toHaveLength(4);
+    const stage = screen.getByRole("group", { name: "Stage" });
+    await user.click(within(stage).getByRole("button"));
+    await user.click(within(stage).getByRole("option", { name: "In progress" }));
+    expect(names()).toEqual(["file-2.txt"]);
+    expect(screen.getByText(/1 of 4 files/)).toBeTruthy();
+    await user.click(within(stage).getByRole("button"));
+    await user.click(within(stage).getByRole("option", { name: "All stages" }));
+    const type = screen.getByRole("group", { name: "File type" });
+    await user.click(within(type).getByRole("button"));
+    await user.click(within(type).getByRole("option", { name: "PDF" }));
+    expect(names()).toEqual(["scan.pdf"]);
+  });
+
+  // web W10 (K2): Pause says first that the file in hand is finished
+  it("asks before pausing and says the current file is finished first", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderPage(scan("running", [file(0, "done"), file(1, "detecting"), file(2, "queued")]),
+                                 { "POST /v1/upload-scans/s1/control": scan("pausing", [file(0, "done"), file(1, "detecting"), file(2, "queued")]) });
+    await user.click(await screen.findByRole("button", { name: "Pause" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain("We'll finish file-1.txt, then pause. Nothing is lost");
+    expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/control"))).toBe(false);
+    await user.click(within(dialog).getByRole("button", { name: "Pause After This File" }));
+    const call = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/control"))!;
+    expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({ action: "pause" });
+  });
+
+  // web W10: a stopped scan names what wasn't scanned; a finished one says when it finished
+  it("names the files a stop left and when the scan finished", async () => {
+    renderPage(scan("stopped", [file(0, "done", 4), file(1, "not_scanned"), file(2, "not_scanned")],
+                    { finished_ms: t0 + 300_000 }));
+    expect(await screen.findByText("Not scanned: file-1.txt, file-2.txt")).toBeTruthy();
+    expect(screen.getByText(/4 findings/)).toBeTruthy();
+    expect(screen.getByText("Finished")).toBeTruthy();
+    expect(screen.queryByText("Estimated Time Left")).toBeNull();
+  });
+
+  // web W13: the Redacted Log's events are named on the timeline
+  it("names the Redacted Log's events", async () => {
+    renderPage(scan("completed", [file(0, "done")], { finished_ms: t0 + 60_000, events: [
+      { action: "redacted_log_viewed", actor: "priya", at_ms: t0 + 1 },
+      { action: "redacted_log_exported", actor: "priya", at_ms: t0 + 2 }] }));
+    const activity = (await screen.findByRole("heading", { name: "Activity" })).closest("section")!;
+    expect(activity.textContent).toContain("Redacted Log viewed");
+    expect(activity.textContent).toContain("Redacted Log downloaded");
   });
 });

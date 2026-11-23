@@ -167,8 +167,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   examples, never a value (K1), and how each style looks; a fixed-length mask is 8 characters in
   the writer (redact.FIXED_LENGTH) and in its mirror (styleSamples.ts), so approved scans and
   policies that use it now write 8.
-- [ ] **W10** Scan in Progress: stat cards, time block, stopped panel, files table with type and stage
-  filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7)
+- [x] **W10** Scan in Progress: stat cards, time block, stopped panel, files table with type and stage
+  filter, timeline, configuration used, finish-the-file dialogs, percent by bytes. (P1, V7) Built
+  2026-11-23: the percent is of the bytes read (bytesPercent: finished files whole, the file in hand
+  by its progress); a Type column and type and stage filters; Pause asks first and says the file in
+  hand is finished (K2), as Stop does (K3); the stopped panel names the files not scanned and the
+  findings kept; the time block says when the scan finished. The figures, timeline and
+  configuration were already there (W4, W5, W16). No API change.
 - [ ] **W11** Running Scans: search, state filter, sort, bulk pause/stop, one time cell, cancel dialog,
   2-second refresh, owner rule (K18). (V5, V6, P7, S8)
 - [x] **W12** Results: tabs, unique values next to occurrences, "% masked", partial label, file type
@@ -592,10 +597,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | U7 | Not built | W19 | | V4 | Built | W26 |
 | U9 | Partial | W7 | | V5 | Partial | W11 |
 | C1 | Partial | W29 (K12, legal) | | V6 | Not built | W11 |
-| C5 | Not built | W8 | | V7 | Partial | W4, W10 |
+| C5 | Not built | W8 | | V7 | Built | W4, W10 |
 | C7 | Partial | stays (K9) | | R2 | Not built | W12 |
 | C10 | Partial | W30 | | R4 | Partial | W12 |
-| P1 | Partial | W10 | | R5 | Built | W2, W13 |
+| P1 | Built | W10 | | R5 | Built | W2, W13 |
 | P3 | Partial | W5 | | R6 | Built | W14 |
 | P4 | Not built | W5 | | R7 | Built | W14 |
 | P5 | Partial | W16 | | R8 | Partial | W17 |
