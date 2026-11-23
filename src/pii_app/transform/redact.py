@@ -145,7 +145,7 @@ class RedactionError(Exception):
 # Options of the styles (PRD X3, X4, X5, X7). One set per scan, chosen with the
 # style before detection starts and kept with each approval.
 ASTERISK_CHARS = ("*", "X", "#")
-FIXED_LENGTH = 5  # a fixed-length mask hides how long the value was
+FIXED_LENGTH = 8  # a fixed-length mask hides how long the value was (web K17, W9: 8, as drawn)
 BRACKETS = {"square": ("[", "]"), "angle": ("<", ">"), "curly": ("{{", "}}")}
 LABEL_CASES = ("upper", "title")
 PARTIAL_SIDES = ("end", "start")

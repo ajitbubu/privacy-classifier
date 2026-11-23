@@ -19,7 +19,7 @@ export const DEFAULT_STYLE_OPTIONS: StyleOptions = {
 /** What a label's own text may hold (backend: redact.LABEL_TEXT), as it is typed. */
 export const cleanLabelText = (text: string) =>
   text.replace(/[^A-Za-z0-9 _-]/g, "").replace(/^[ _-]+/, "").slice(0, 40);
-const FIXED_LENGTH = 5;
+const FIXED_LENGTH = 8;  // redact.FIXED_LENGTH (web K17, W9)
 const BRACKETS = { square: ["[", "]"], angle: ["<", ">"], curly: ["{{", "}}"] } as const;
 
 /** Python's str.title(): a letter is upper case after a non-letter, else lower. */

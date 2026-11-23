@@ -80,7 +80,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
     renderPage();
     const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
     expect((screen.getByRole("radio", { name: /Asterisks/ }) as HTMLInputElement).checked).toBe(true);
-    expect(within(list).getByText("#####, #####, #####")).toBeTruthy();
+    expect(within(list).getByText("########, ########, ########")).toBeTruthy();
   });
 
   // PRD X2, X3, X4; web W32
@@ -129,6 +129,42 @@ describe("Redaction Style (redaction job, step 1)", () => {
     expect(screen.getByText("All 4 data types use the default style")).toBeTruthy();
     const table = screen.getByRole("table", { name: "Style by data type" });
     expect(within(table).getAllByRole("row")).toHaveLength(1 + 4);
+  });
+
+  // web W9: only the options of the styles in use; a live before-and-after beside them
+  it("shows the options of the styles in use only, and a live example", async () => {
+    const user = userEvent.setup();
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/limits": LIMITS,
+                "GET /v1/upload-scans/s1": { ...DONE, config: { ...DONE.config, type_styles: { PHONE: "asterisks" } } } });
+    renderPage();
+    // The default (Label) and Phone number's own style (Asterisks): both sets, nothing else.
+    expect(await screen.findByRole("heading", { name: "Style Options" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Label" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Asterisks" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Partial Mask" })).toBeNull();
+    const live = screen.getByRole("complementary", { name: "Live Example" });
+    expect(within(live).getByText("XXXXX XXXXXX, +XX XXXXX XXXXX, XXXXX@XXXXXXX.XXX")).toBeTruthy();
+    const after = live.querySelector("[aria-live]")!;
+    expect(after.textContent).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
+
+    await user.click(screen.getByRole("radio", { name: /^Partial Mask/ }));
+    expect(screen.getByRole("group", { name: "Partial Mask" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Label" })).toBeNull();
+    expect(after.textContent).not.toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");  // live
+    expect(after.textContent).toBe(example(live.querySelector("section")!, "Partial Mask"));
+  });
+
+  it("says when the chosen style has no options", async () => {
+    const user = userEvent.setup();
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND,
+                "GET /v1/upload-scans/s1": DONE, "GET /v1/limits": LIMITS });
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Label Options" })).toBeTruthy();
+    await user.click(screen.getByRole("radio", { name: /^Black Out/ }));
+    expect(screen.getByText("Black Out has no options.")).toBeTruthy();
+    for (const name of ["Asterisks", "Label", "Partial Mask"]) {
+      expect(screen.queryByRole("group", { name })).toBeNull();
+    }
   });
 
   // web W32: nothing to redact before detection has finished

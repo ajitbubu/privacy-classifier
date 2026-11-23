@@ -58,10 +58,10 @@ The user decides what the scan looks for before it starts, on one screen, withou
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
 | C1 | Start from a saved policy, a regulation pack (DPDP, GDPR, HIPAA, PCI DSS, CCPA / CPRA, GLBA), or "everything" | Must | Partial | No PCI DSS or GLBA pack. Extra packs: UK GDPR, LGPD, PIPEDA, Australia, PDPA, APPI |
-| C2 | Data types are grouped by category (PI, PHI, PFI, sensitive, online identifiers, credentials, custom); a category switch turns the whole group on or off | Must | Built | Custom appears once a custom type exists |
+| C2 | Data types are grouped by category (PI, PHI, PFI, sensitive, online identifiers, credentials, custom); a category switch turns the whole group on or off | Must | Built | Each category is a group that opens and closes, with its count (web W8); Custom is always shown, and says how to add the first custom type |
 | C3 | Each data type has its own on / off switch; off means it is not detected, not reported and not redacted | Must | Built | |
 | C4 | A summary line always shows how many types are on, by category | Must | Built | Categories with 0 on are hidden; no test checks the per-category numbers |
-| C5 | Search and filter the data type list | Should | Not built | |
+| C5 | Search and filter the data type list | Should | Built | A search over name, description and label, and an All / On / Off filter; a search opens the groups it finds in (web W8) |
 | C6 | Each data type shows a one-line description and an example, so a non-engineer knows what it is | Should | Built | Examples are masked |
 | C7 | Confidence setting per scan: strict (fewer false alarms), balanced (default), broad (catch more, more review) | Should | Partial | Broad was measured and deliberately not offered (ui eng D9; docs/eval/broad-level.md) |
 | C8 | Save the current selection as a named policy for reuse | Must | Built | Admin only; a policy cannot be edited in place (TODOS.md) |
@@ -158,7 +158,7 @@ The user chooses how a redacted value looks. There is one default style for the 
 |----|----|----|----|----|
 | X1 | Default style per scan or policy: black out, asterisks, label or partial mask | Must | Built | Also generalize, pseudonymize and hash (gap T26a, T26b), the last two only with the server's pseudonym key; and tokenize, only with the vault (gap T26c) |
 | X2 | Per data type override, for example names as labels and card numbers as partial mask | Must | Built | Sent as per-type decisions with a style |
-| X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is always 5; it becomes 8 as drawn in the current design (web K17, W9) |
+| X3 | Asterisk options: same length as the original, or a fixed length such as \*\*\*\*\* so the length is not revealed; the character can be changed (\*, X, \#) | Must | Built | The fixed length is 8, as drawn (web K17, W9; it was 5) |
 | X4 | Label text comes from the data type name and is editable: \[FIRST NAME\], \[LAST NAME\], \[AADHAAR\], \[MRN\] | Must | Built | |
 | X5 | Label options: bracket style (\[ \], \< \>, {{ }}), upper or title case | Should | Built | |
 | X6 | Numbered labels: the same value gets the same number everywhere in the scan (\[PERSON 1\], \[PERSON 2\]), so a reader can still follow who is who | Should | Built | Numbered per data type; off by default |

@@ -1,4 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -92,6 +93,24 @@ describe("Overview", () => {
     renderPage();
     await screen.findByRole("region", { name: "Key numbers" });
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/overview?weeks=8");
+    // web W39: the period is a switch of 4, 8 and 12 weeks
+    const period = screen.getByRole("radiogroup", { name: "Period for the weekly chart" });
+    expect((within(period).getByRole("radio", { name: "8 weeks" }) as HTMLInputElement).checked).toBe(true);
+    await userEvent.setup().click(within(period).getByRole("radio", { name: "12 weeks" }));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u)))
+      .toContain("/api/v1/overview?weeks=12"));
+  });
+
+  // web W39: a trend only where there is a weekly series (found and redacted), said in words
+  // The caption names what each line plots and its weeks; colours follow the weekly chart.
+  it("draws trends for found and redacted only", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    const kpis = await screen.findByRole("region", { name: "Key numbers" });
+    await within(kpis).findByText("Line: found by week, last 8 weeks");
+    expect(within(kpis).getByText("Line: items redacted by week, last 8 weeks")).toBeTruthy();
+    expect([...kpis.querySelectorAll("svg.sparkline")].map((s) => s.getAttribute("class")))
+      .toEqual(["sparkline sparkline--tint", "sparkline sparkline--primary"]);
   });
 
   it("words every kind of attention item", () => {

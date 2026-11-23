@@ -149,9 +149,11 @@ def test_a_change_of_destination_needs_the_credentials_again():
     assert saved.bound_fields("salesforce") == {"login_url", "client_id"}
 
 
-# web W24: PII_SOURCE_HOSTS limits the hosts a form names (URLs by their host).
-def test_the_host_allowlist():
-    allowed = ("*.internal", "10.0.4.*", "acme.my.salesforce.com")
+# web W24: PII_SOURCE_HOSTS limits the hosts a form names (URLs by their host): names by
+# name pattern, IP literals by range only.
+def test_the_host_allowlist(monkeypatch):
+    monkeypatch.setattr(saved.socket, "getaddrinfo", _resolves({}))
+    allowed = ("*.internal", "10.0.4.0/24", "acme.my.salesforce.com")
     saved.check_hosts("sql", {"host": "db.internal"}, allowed)
     saved.check_hosts("sql", {"host": "10.0.4.7"}, allowed)
     saved.check_hosts("salesforce", {"login_url": "https://ACME.my.salesforce.com"}, allowed)
@@ -161,6 +163,53 @@ def test_the_host_allowlist():
         with pytest.raises(saved.SavedSourceError, match="source_host_not_allowed"):
             saved.check_hosts(kind, settings, allowed)
     saved.check_hosts("sql", {"host": "anything.example"}, ())  # unset: any host
+
+
+def _resolves(table):
+    def getaddrinfo(host, port, *args, **kwargs):
+        if host not in table:
+            raise OSError("not resolved")
+        return [(2, 1, 6, "", (address, 0)) for address in table[host]]
+    return getaddrinfo
+
+
+# Regression (/cso of W24, finding 35ef6d84): an IP-style pattern matched a DNS name such as
+# 10.0.4.db.attacker.example, which resolves wherever its owner says. Now a name that matches no
+# name pattern is allowed only when every address it resolves to is inside an IP range.
+def test_a_name_that_looks_like_an_allowed_ip_is_checked_by_its_addresses(monkeypatch):
+    allowed = ("10.0.4.0/24",)
+    monkeypatch.setattr(saved.socket, "getaddrinfo", _resolves({
+        "10.0.4.db.attacker.example": ["10.0.9.20"], "db1.corp": ["10.0.4.20"],
+        "split.corp": ["10.0.4.21", "169.254.169.254"], "mapped.corp": ["::ffff:10.0.4.22"]}))
+    for host in ("10.0.4.db.attacker.example", "split.corp", "nowhere.corp"):
+        assert not saved.host_allowed(host, allowed), host
+    assert saved.host_allowed("db1.corp", allowed) and saved.host_allowed("mapped.corp", allowed)
+    with pytest.raises(saved.SavedSourceError, match="source_host_not_allowed"):
+        saved.check_hosts("sql", {"host": "10.0.4.db.attacker.example"}, allowed)
+
+
+# /cso of W24: a name pattern never matches an IP literal; IP literals are checked by range.
+def test_name_patterns_never_match_an_ip(monkeypatch):
+    monkeypatch.setattr(saved.socket, "getaddrinfo", _resolves({}))
+    assert not saved.host_allowed("10.0.4.7", ("*",))
+    assert not saved.host_allowed("10.0.4.7", ("10.*.corp",))
+    assert saved.host_allowed("anything.example", ("*",))
+    assert saved.host_allowed("fd00::5", ("fd00::/8",)) and not saved.host_allowed("fe80::1", ("fd00::/8",))
+
+
+# /cso of W24: an IP written as a wildcard is refused when the server starts, with the fix.
+def test_ip_wildcards_are_refused_when_the_server_starts(monkeypatch):
+    from pii_app.settings import load_settings, source_hosts
+
+    assert source_hosts(" db.internal, *.Corp.Example ,10.0.4.0/24, 10.0.4.7, *") == (
+        "db.internal", "*.corp.example", "10.0.4.0/24", "10.0.4.7/32", "*")
+    for bad in ("10.0.4.*", "10.*", "db internal", "http://db.internal"):
+        with pytest.raises(ValueError, match="PII_SOURCE_HOSTS"):
+            source_hosts(bad)
+    monkeypatch.setenv("PII_NER_PROVIDER", "none")
+    monkeypatch.setenv("PII_SOURCE_HOSTS", "db.internal,10.0.4.*")
+    with pytest.raises(ValueError, match="CIDR"):
+        load_settings()
 
 
 # --- in-memory secrets ---------------------------------------------------------------------
@@ -238,6 +287,7 @@ def test_a_failed_test_gives_a_code_never_the_message(monkeypatch):
     result = saved.test_draft("sql", form, creds, SETTINGS, None)
     assert result == {"ok": False, "code": "source_test_failed"}
     limited = Settings(provider="none", ocr=False, source_hosts=("*.corp.example",))
+    monkeypatch.setattr(saved.socket, "getaddrinfo", _resolves({}))
     with pytest.raises(saved.SavedSourceError, match="source_host_not_allowed"):
         saved.test_draft("sql", form, creds, limited, None)
 
