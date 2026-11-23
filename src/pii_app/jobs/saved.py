@@ -245,6 +245,9 @@ class OneDriveForm(_Form):
 
 class ClientSecret(_Form):
     client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Client secret"))
+    # web W43c: with Sign In (SharePoint Online, OneDrive), the refresh token the sign-in gave
+    refresh_token: str | None = Field(None, min_length=1, max_length=16_384, json_schema_extra=_meta(
+        "Signed-in session", obtained=True))
 
 
 class ConsumerSecret(_Form):
@@ -367,13 +370,30 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
         "client_secret", "OAuth 2.0 · client credentials (app registration)",
         ("tenant_id", "client_id"), ("client_secret",), (*_ENTRA,
             "Give it the Microsoft Graph application permission Sites.Read.All, or Sites.Selected "
-            "for one site, with admin consent.", _ENTRA_SECRET)),),
+            "for one site, with admin consent.", _ENTRA_SECRET)),
+        AuthMethod(
+            "sign_in", "OAuth 2.0 · sign in with Microsoft (delegated)",
+            ("tenant_id", "client_id"), ("client_secret", "refresh_token"), (*_ENTRA,
+                "Add a Web platform with the callback URL below as a redirect URI.",
+                "Give it the Microsoft Graph delegated permissions in the scopes below, with "
+                "admin consent (Sites.Read.All and Files.Read.All need it).", _ENTRA_SECRET,
+                "Sign in as a user who can read the library: scans read as that user."),
+            sign_in="microsoft",
+            scopes=("offline_access", "User.Read", "Sites.Read.All", "Files.Read.All"))),
     "onedrive": (AuthMethod(
         "client_secret", "OAuth 2.0 · client credentials (app registration)",
         ("tenant_id", "client_id"), ("client_secret",), (
             "Register an app in Microsoft Entra ID, or use the one SharePoint Online uses.",
             "Give it the Microsoft Graph application permission Files.Read.All, with admin "
-            "consent.", _ENTRA_SECRET)),),
+            "consent.", _ENTRA_SECRET)),
+        AuthMethod(
+            "sign_in", "OAuth 2.0 · sign in with Microsoft (delegated)",
+            ("tenant_id", "client_id"), ("client_secret", "refresh_token"), (*_ENTRA,
+                "Add a Web platform with the callback URL below as a redirect URI.",
+                "Give it the Microsoft Graph delegated permissions in the scopes below, with "
+                "admin consent (Files.Read.All needs it).", _ENTRA_SECRET,
+                "Sign in as the drive's owner, or a user it is shared with: scans read as them."),
+            sign_in="microsoft", scopes=("offline_access", "User.Read", "Files.Read.All"))),
     "salesforce": (AuthMethod(
         "client_credentials", "OAuth 2.0 · client credentials flow (Connected App)",
         ("login_url", "client_id"), ("client_secret",), (
@@ -789,13 +809,14 @@ def _source(kind: str, form: dict[str, Any],
             secrets["key_secret"] = credentials["private_key"]
         return ({"kind": "sftp", "host": form["host"], "port": form["port"],
                  "username": form["username"], "root": form["root"], **common}, secrets)
-    if kind == "sharepoint":
-        return ({"kind": "sharepoint", **{k: form[k] for k in (
-            "tenant_id", "client_id", "site_hostname", "site_path", "drive", "folder")},
-            **common}, {"client_secret_secret": credentials["client_secret"]})
-    if kind == "onedrive":  # gap T60
-        return ({"kind": "onedrive", **{k: form[k] for k in ("tenant_id", "client_id", "user", "folder")},
-                 **common}, {"client_secret_secret": credentials["client_secret"]})
+    if kind in ("sharepoint", "onedrive"):  # gap T60: OneDrive reads as SharePoint does
+        where = (("site_hostname", "site_path", "drive", "folder") if kind == "sharepoint"
+                 else ("user", "folder"))
+        secret_fields = {"client_secret_secret": credentials["client_secret"]}
+        if "refresh_token" in credentials:  # web W43c: signed in
+            secret_fields["refresh_token_secret"] = credentials["refresh_token"]
+        return ({"kind": kind, **{k: form[k] for k in ("tenant_id", "client_id", *where)},
+                 **common}, secret_fields)
     if kind == "salesforce":
         source = {"kind": "salesforce", "login_url": form["login_url"],
                   "client_id": form["client_id"], **common}

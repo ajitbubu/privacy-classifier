@@ -71,3 +71,18 @@ def test_plain_http_endpoints_are_refused(tmp_path):
                     "client_secret_secret: x, user: a@b.c, graph_url: 'http://graph.example/v1.0'}\n")
     with pytest.raises(JobConfigError):
         load_job(str(path))
+
+
+# web W43c: a OneDrive someone signed in to reads with their refresh token (delegated); a
+# revoked one fails with the connector's auth code, never as zero findings.
+def test_a_signed_in_onedrive_uses_its_refresh_token(graph, tmp_path):  # noqa: F811
+    token = tmp_path / "refresh.token"
+    token.write_text("rt-ok\n")
+    c = OneDriveConnector(**source(graph, refresh_token_secret=str(token)), sleep=lambda s: None)
+    assert list(c.list_assets())
+    assert graph.grants == ["refresh_token"]
+    token.write_text("rt-revoked")
+    with pytest.raises(SourceError) as error:
+        list(OneDriveConnector(**source(graph, refresh_token_secret=str(token)),
+                               sleep=lambda s: None).list_assets())
+    assert error.value.code == "onedrive_auth_failed"
