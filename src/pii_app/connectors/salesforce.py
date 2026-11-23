@@ -30,7 +30,7 @@ from typing import Any, cast
 
 from ..extract.core import MAX_CELLS
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError, read_secret
+from .base import AssetReadError, AssetRef, SourceError, read_secret, replace_secret
 from .http import Http, HttpStatus, check_endpoint
 from .sql import name_candidates, rows_result
 
@@ -87,6 +87,8 @@ class SalesforceConnector:
         try:
             data = json.loads(self._http.send(request))
             token, instance = str(data["access_token"]), str(data["instance_url"])
+            if self.refresh_token_secret is not None and isinstance(data.get("refresh_token"), str):
+                replace_secret(self.refresh_token_secret, data["refresh_token"])  # web W43d: rotated
         except HttpStatus as exc:
             raise SourceError("salesforce_unreachable" if exc.status == 0
                               else "salesforce_auth_failed") from None

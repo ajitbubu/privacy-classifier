@@ -44,7 +44,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
 
 from ..audit.keys import KeyRing, SourceKey
-from ..connectors.base import secrets_in_memory
+from ..connectors.base import memory_secret, secrets_in_memory
 from ..pipeline import Pipeline
 from ..settings import Settings
 from ..store.store import Store
@@ -941,17 +941,22 @@ def _source(kind: str, form: dict[str, Any],
 
 
 class _Prepared:
-    """A saved source's job, with its credentials held in memory while the block runs."""
+    """A saved source's job, with its credentials held in memory while the block runs. web
+    W43d: a refresh token the provider replaced while it ran is handed to on_rotated as the
+    block ends, so it can be kept (Microsoft rotates them; Salesforce revokes the old one)."""
 
     def __init__(self, name: str, kind: str, form: dict[str, Any], credentials: dict[str, str],
-                 interval_minutes: int | None):
+                 interval_minutes: int | None,
+                 on_rotated: Callable[[str], None] | None = None):
         self.name, self.kind, self.form = name, kind, form
         self.credentials, self.interval_minutes = credentials, interval_minutes
+        self.on_rotated = on_rotated
+        self._refs: dict[str, str] = {}
 
     def __enter__(self) -> Job:
         source, secret_values = _source(self.kind, self.form, self.credentials)
         self._held = secrets_in_memory(secret_values)
-        refs = self._held.__enter__()
+        refs = self._refs = self._held.__enter__()
         try:
             return Job.model_validate({"version": 1, "name": self.name,
                                        "interval_minutes": self.interval_minutes,
@@ -961,10 +966,33 @@ class _Prepared:
             raise SavedSourceError("source_settings_invalid") from None
 
     def __exit__(self, *exc: object) -> None:
+        ref = self._refs.get("refresh_token_secret")
+        now = memory_secret(ref) if ref else None
         self._held.__exit__(None, None, None)
+        if now and now != self.credentials.get("refresh_token") and self.on_rotated is not None:
+            try:
+                self.on_rotated(now)
+            except Exception as exc:  # keeping it is best effort: the old one may still work
+                log.warning("rotated token not kept", extra={"error": type(exc).__name__})
 
 
-def prepared(row: dict[str, Any], key: SourceKey | None, settings: Settings) -> _Prepared:
+def keep_rotated(store: Store, key: SourceKey | None, row: dict[str, Any]) -> Callable[[str], None]:
+    """web W43d: on_rotated for a stored source: its credentials sealed again with the new
+    refresh token, only if they are still those the block started with."""
+    def keep(token: str) -> None:
+        if row.get("credentials") is None:
+            return
+        stored = unseal(key, row["name"], row["kind"], row["credentials"])
+        if "refresh_token" not in stored:
+            return
+        stored["refresh_token"] = token
+        store.replace_saved_credentials(row["name"], seal(key, row["name"], row["kind"], stored),
+                                        expected=row["credentials"])
+    return keep
+
+
+def prepared(row: dict[str, Any], key: SourceKey | None, settings: Settings,
+             on_rotated: Callable[[str], None] | None = None) -> _Prepared:
     """A stored row's job, ready to enter: hosts and the folder checked again (the allowlist
     or PII_SCAN_ROOTS may have changed), credentials decrypted."""
     kind, form = row["kind"], dict(row["settings"] or {})
@@ -980,7 +1008,7 @@ def prepared(row: dict[str, Any], key: SourceKey | None, settings: Settings) -> 
     credentials = {**credentials, **resolve_refs(form.get("secret_refs") or {}, settings)}  # W43b
     if FORMS[kind][1] is not None and not credentials and kind not in OPTIONAL_CREDENTIALS:
         raise SavedSourceError("source_credentials_missing")
-    return _Prepared(row["name"], kind, form, credentials, row["interval_minutes"])
+    return _Prepared(row["name"], kind, form, credentials, row["interval_minutes"], on_rotated)
 
 
 # --- Test Connection ---------------------------------------------------------------------
@@ -1038,7 +1066,8 @@ def test_connection(job_ctx: _Prepared, keyring: KeyRing | None) -> dict[str, An
 
 
 def test_draft(kind: str, form: dict[str, Any], credentials: dict[str, str],
-               settings: Settings, keyring: KeyRing | None) -> dict[str, Any]:
+               settings: Settings, keyring: KeyRing | None,
+               on_rotated: Callable[[str], None] | None = None) -> dict[str, Any]:
     """Test Connection for a form not yet saved. An SFTP server whose host key is not yet
     confirmed answers with that key and its fingerprint, and nothing else is tried."""
     check_hosts(kind, form, settings.source_hosts)
@@ -1052,7 +1081,8 @@ def test_draft(kind: str, form: dict[str, Any], credentials: dict[str, str],
         host_key, fingerprint = sftp_host_key(form["host"], form["port"])
         return {"ok": False, "code": "sftp_host_key_unconfirmed", "host_key": host_key,
                 "fingerprint": fingerprint}
-    return test_connection(_Prepared("source-test", kind, form, credentials, None), keyring)
+    return test_connection(_Prepared("source-test", kind, form, credentials, None, on_rotated),
+                           keyring)
 
 
 # --- the worker's step -----------------------------------------------------------------
@@ -1111,7 +1141,8 @@ class SavedScans:
                         keyring=self.keyring, settings=self.settings, config=self._config(),
                         started_by=source.get("requested_by"))
             else:
-                with prepared(source, self.source_key, self.settings) as job:
+                with prepared(source, self.source_key, self.settings,  # web W43d
+                              keep_rotated(self.store, self.source_key, source)) as job:
                     run_job(job, store=self.store, pipeline=self._pipeline(),
                             keyring=self.keyring, settings=self.settings, config=self._config(),
                             started_by=source.get("requested_by"))

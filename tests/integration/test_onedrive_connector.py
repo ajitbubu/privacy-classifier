@@ -86,3 +86,20 @@ def test_a_signed_in_onedrive_uses_its_refresh_token(graph, tmp_path):  # noqa: 
         list(OneDriveConnector(**source(graph, refresh_token_secret=str(token)),
                                sleep=lambda s: None).list_assets())
     assert error.value.code == "onedrive_auth_failed"
+
+
+# web W43d: the provider's new refresh token is written back to the in-memory secret (a saved
+# source keeps it); a token from a file is never rewritten.
+def test_a_rotated_refresh_token_is_written_back(graph, tmp_path):  # noqa: F811
+    from pii_app.connectors.base import read_secret, secrets_in_memory
+
+    graph.rotate_to = "rt-ok-next"
+    with secrets_in_memory({"rt": "rt-ok"}) as refs:
+        c = OneDriveConnector(**source(graph, refresh_token_secret=refs["rt"]), sleep=lambda s: None)
+        assert list(c.list_assets())
+        assert read_secret(refs["rt"], "x") == "rt-ok-next"
+    token = tmp_path / "refresh.token"
+    token.write_text("rt-ok")
+    assert list(OneDriveConnector(**source(graph, refresh_token_secret=str(token)),
+                                  sleep=lambda s: None).list_assets())
+    assert token.read_text() == "rt-ok"

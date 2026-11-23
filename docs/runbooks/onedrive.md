@@ -41,8 +41,9 @@ instead of the app's application permission, which reaches every user's drive an
 - If the user leaves, loses access, or the token is revoked or expires, scans fail with
   `onedrive_auth_failed` (or `sharepoint_auth_failed`): open the source and **Sign In to
   Microsoft Again**. Microsoft's refresh tokens end after a period without use (90 days by
-  default, or as your Conditional Access policies say); the scanner keeps the one the sign-in
-  gave, so sign in again when that ends.
+  default, or as your Conditional Access policies say). Each scan gets a new refresh token from
+  Microsoft and keeps it with the source (web W43d), so a source scanned at least that often
+  stays signed in.
 - A sign-in is held in the API process's memory for thirty minutes: with more than one API
   process, keep a sign-in on one (sticky sessions), or sign in again.
 

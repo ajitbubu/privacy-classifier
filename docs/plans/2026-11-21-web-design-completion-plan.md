@@ -223,9 +223,12 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   run-request queue) and the canvas's on/off switch (schedules live in job files until W23).
   For folder sources, Run Now and sources kept in the database come with requirements-gap plan
   T59 (2026-11-22): a folder on the scanning machine chosen in the UI, run by the upload worker.
+  2026-11-23: Run Now exists for every source saved in the UI (W24: POST
+  /v1/saved-sources/{name}/scan, the upload worker runs it); sources in job files still wait for
+  W23 (the scheduler's registry), so this stays partly done.
 - [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
-- [~] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
+- [x] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
   allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
   before release.
   Until then (2026-11-21): the Sources page's Add Source drawer offers only the connectors that
@@ -267,6 +270,9 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   connector's form (a folder opens the folder picker), with Test Connection, a trust step for
   an SFTP host key, the schedule and Save; Edit with credentials left blank to keep them;
   sources added but not yet scanned are listed. Other roles get the job file, as before.
+  Built 2026-11-22: W24a (#24), W24b (#25) and W24c, the /cso review's fixes (#28: the host
+  allowlist above). The panel was then rebuilt as the connector catalog's (W42) and organised
+  around how each connector signs in (W43).
 - [~] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
   fingerprint (K7), export. Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 04 Findings):
   GET /v1/findings (api/findings.py), /v1/findings/export (CSV, formulas neutralised) and
@@ -489,7 +495,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     - Salesforce uses the client credentials flow, so it has no callback URL or scopes;
     - HubSpot isn't a connector this release has.
     The first two are overridden by W43 (2026-11-23).
-- [ ] **W43** The configuration panel organised around how each connector signs in (asked 2026-11-23
+- [x] **W43** The configuration panel organised around how each connector signs in (asked 2026-11-23
   with the same screenshot: "the connector parameter should follow oauth, key etc like the
   screenshot ... it should be easier for the user to config"; /product-discovery). Decided
   2026-11-23: add interactive sign-in alongside app credentials; secrets pasted or referenced,
@@ -524,9 +530,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     page, routes /v1/oauth/sign-ins; the provider returns to the app's page, not /api, because the
     proxy guard refuses cross-site requests; Microsoft for SharePoint Online and OneDrive built
     2026-11-23, delegated Graph scopes, the user from Graph's /me; Google for Google Drive built
-    2026-11-23, an OAuth web client instead of a service account, access_type=offline and consent. Not yet: a
-    refresh token Microsoft or Google rotates is not stored back, so a sign-in lasts as long as
-    the first token does) (authorization code with PKCE, confidential client): for
+    2026-11-23, an OAuth web client instead of a service account, access_type=offline and consent;
+    rotated refresh tokens are kept, W43d) (authorization code with PKCE, confidential client): for
     Salesforce, SharePoint Online and OneDrive (Microsoft) and Google Drive, the method "Sign in
     with ...": the admin gives the app's client ID and secret (pasted or referenced), sees the
     callback URL to register and the scopes asked for (least: Salesforce `api refresh_token`,
@@ -537,6 +542,15 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     `*_auth_failed` when the token is revoked or expires; the panel offers Sign In Again. The code
     and tokens are never logged or returned.
   - Order: W43a, W43b, W43c (one PR each; W43c one provider at a time, Salesforce first).
+  - **W43d, rotated refresh tokens kept** (asked 2026-11-23, the follow-up of W43c; built 2026-11-23):
+    Microsoft hands out a new refresh token with each access token, Salesforce does when its
+    refresh token rotation is on (and then revokes the old one), Google rarely. A connector
+    that gets one writes it back to its in-memory secret (connectors/base.replace_secret; a
+    mounted secret file is never rewritten); when the run or Test Connection ends, the saved
+    source's credentials are sealed again with it (store.replace_saved_credentials), only if
+    they are still the ones the run started with, so an admin's newer sign-in is never
+    overwritten. A Test Connection with a new, unsaved sign-in gives it back to that sign-in, so
+    the save stores the live token. Recorded as `credentials_rotated`.
 
 ## PRD coverage
 

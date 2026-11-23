@@ -62,6 +62,7 @@ class Org:
         self.listed += [{"name": "Secret__c", "queryable": False, "retrieveable": True},
                         {"name": "Bad Name", "queryable": True, "retrieveable": True}]
         self.soql, self.tokens_issued, self.cursors, self.grants = [], 0, {}, []
+        self.rotate_to = None  # web W43d: a new refresh token in the answer
         self.throttle_once = self.reject_next_get = False
         self.bad_secret = self.foreign_instance = self.foreign_next = False
         self.status_for: dict[str, int] = {}  # path prefix -> forced status
@@ -90,7 +91,10 @@ class Org:
                 outer.tokens_issued += 1
                 instance = ("https://evil.example" if outer.foreign_instance  # https, so only
                             else f"http://127.0.0.1:{outer.port}")  # the host check refuses it
-                self._json(200, {"access_token": TOKEN, "instance_url": instance})
+                answer = {"access_token": TOKEN, "instance_url": instance}
+                if outer.rotate_to and signed_in:
+                    answer["refresh_token"] = outer.rotate_to
+                self._json(200, answer)
 
             def do_GET(self):
                 parts = urlsplit(self.path)
@@ -364,3 +368,13 @@ def test_a_signed_in_source_uses_its_refresh_token(org, tmp_path):
     token.write_text("rt-revoked")
     with pytest.raises(SourceError, match="salesforce_auth_failed"):
         list(connector(org, refresh_token_secret=str(token)).list_assets())
+
+
+# web W43d: with refresh token rotation on, the new token is written back to memory.
+def test_a_rotated_salesforce_token_is_written_back(org):
+    from pii_app.connectors.base import read_secret, secrets_in_memory
+
+    org.rotate_to = "rt-ok-next"
+    with secrets_in_memory({"rt": "rt-ok"}) as refs:
+        assert [r.locator for r in connector(org, refresh_token_secret=refs["rt"]).list_assets()]
+        assert read_secret(refs["rt"], "x") == "rt-ok-next"

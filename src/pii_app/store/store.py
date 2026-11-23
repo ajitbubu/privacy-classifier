@@ -1523,6 +1523,20 @@ class Store:
                 self._source_event(conn, name, kind, "credentials_set", None, actor)
         return True
 
+    def replace_saved_credentials(self, name: str, credentials: bytes, *, expected: bytes) -> bool:
+        """web W43d: a rotated refresh token kept with a saved source: its credentials replaced
+        only if they are still the ones the run started with (an admin's sign-in in between is
+        never overwritten). True when replaced."""
+        with self.engine.begin() as conn:
+            row = conn.execute(sa.select(folder_sources.c.kind, folder_sources.c.credentials)
+                               .where(folder_sources.c.name == name)).first()
+            if row is None or row.credentials != expected:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(credentials=credentials))
+            self._source_event(conn, name, row.kind, "credentials_rotated", None, "worker")
+        return True
+
     def folder_sources(self) -> list[dict[str, Any]]:
         """Folder sources only (gap T59's list)."""
         return [row for row in self.saved_sources() if row["kind"] == "fs"]

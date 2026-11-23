@@ -757,6 +757,7 @@ def _checked_form(request: Request, kind: str, settings: dict[str, Any],
     if isinstance(token, str) and token.startswith(GRANT):
         grant = token[len(GRANT):]
         credentials = {**(credentials or {}), "refresh_token": "from-a-sign-in"}
+    request.state.grant = grant  # web W43d: a rotated token goes back to this sign-in
     form, values = saved_sources.parse(kind, settings, credentials)
     saved_sources.check_hosts(kind, form, config.source_hosts)
     saved_sources.check_refs(form.get("secret_refs") or {}, config)  # web W43b
@@ -885,7 +886,8 @@ def test_source(body: SourceTestBody, request: Request, actor: str = Depends(aut
                 and body.kind not in saved_sources.OPTIONAL_CREDENTIALS:
             raise saved_sources.SavedSourceError("source_credentials_missing")
         result = saved_sources.test_draft(body.kind, form, values or {},
-                                          request.app.state.settings, request.app.state.keyring)
+                                          request.app.state.settings, request.app.state.keyring,
+                                          _keep_in_grant(request, actor))
     except saved_sources.SavedSourceError as exc:
         result = {"ok": False, "code": exc.code}
     up.store.record_source_event("(new)", body.kind[:20], "tested",
@@ -919,6 +921,16 @@ def create_saved_source(body: SavedSourceBody, request: Request,
             raise _source_error(exc.code) from None
         raise
     return _saved_view({**row, "credentials_set": blob is not None})
+
+
+def _keep_in_grant(request: Request, actor: str) -> Callable[[str], None] | None:
+    """web W43d: on_rotated for a test that used a new sign-in's grant: the pending sign-in
+    keeps the provider's new refresh token, so the later save stores the live one."""
+    grant = getattr(request.state, "grant", None)
+    if grant is None:
+        return None
+    sign_ins = request.app.state.sign_ins
+    return lambda token: sign_ins.rotate(grant, actor=actor, token=token)
 
 
 def _with_stored(request: Request, row: dict[str, Any],
@@ -997,9 +1009,11 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
     row = _stored(up, name)
     kind, config = row["kind"], request.app.state.settings
     try:
+        key = request.app.state.source_key
         if body.settings is None and body.credentials is None:
             result = saved_sources.test_connection(
-                saved_sources.prepared(row, request.app.state.source_key, config),
+                saved_sources.prepared(row, key, config,
+                                       saved_sources.keep_rotated(up.store, key, row)),  # W43d
                 request.app.state.keyring)
         else:
             credentials = _with_stored(request, row, body.credentials)
@@ -1013,8 +1027,12 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
                 values = (saved_sources.unseal(request.app.state.source_key, name, kind,
                                                row["credentials"])
                           if row["credentials"] is not None else {})
+            # web W43d: a rotated token goes back to the new sign-in it came from, else to the
+            # stored credentials it was read from
+            keep = (_keep_in_grant(request, actor) if getattr(request.state, "grant", None)
+                    else saved_sources.keep_rotated(up.store, key, row))
             result = saved_sources.test_draft(kind, form, values, config,
-                                              request.app.state.keyring)
+                                              request.app.state.keyring, keep)
     except saved_sources.SavedSourceError as exc:
         result = {"ok": False, "code": exc.code}
     up.store.record_source_event(name, kind, "tested",

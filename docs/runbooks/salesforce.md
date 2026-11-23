@@ -38,6 +38,8 @@ Connected App's Run As user.
 - Give the login URL, consumer key and consumer secret (typed, or a secret on the server), then
   **Sign In with Salesforce**: Salesforce's page opens in a window of its own. When it is done,
   the panel shows who signed in; Test Connection, then Save.
+- With refresh token rotation on in the app, each scan's new refresh token is kept with the
+  source (web W43d): Salesforce revokes the old one, so it is never lost.
 - The refresh token is exchanged and kept on the server, encrypted with the source's other
   credentials (`PII_SOURCE_KEY_FILE`); it never reaches the browser.
 - If the user leaves, loses access or the token is revoked, scans fail with
