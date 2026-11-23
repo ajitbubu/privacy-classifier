@@ -99,7 +99,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   (deploy/proxy/) or in uvicorn (docs/plans/2026-11-17-tls-ui-serving-plan.md;
   docs/runbooks/upload-server.md)
 - worker.py: `python -m pii_app.worker`; claims queued scans under a lease,
-  honours pause/stop, then runs queued redactions and the retention sweep
+  honours pause/stop, then runs queued redactions and the retention sweep; when neither had
+  work, one requested or due folder source (jobs/folders.py, gap T59)
+- jobs/folders.py: folders on the scanning machine chosen in the web UI (gap T59): the
+  admin-only folder picker (GET /v1/folders: subfolder names and supported-file counts, no
+  links, PII_SCAN_ROOTS narrows it) and folder sources (/v1/folder-sources, store table
+  folder_sources) read in place by the worker with jobs.run_job, uploads first
 - extract/isolation.py: child process with time/memory limits for untrusted parsing
 - transform/results.py: results totals (detected = redacted + not redacted + awaiting)
   A finding that needs review starts as Keep (store._resolve, provenance
@@ -143,11 +148,24 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
     JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
     default; the image adds Java and the pinned jar only with EXTRAS ibmi
+  - mongodb.py (`mongodb` extra, pymongo; gap T56): one asset per collection (not system
+    databases, system.* or views); sampled ($sample) | full | metadata_only (field paths);
+    each document a JSON line through the JSONL extraction (field paths, never an id);
+    binary values left out; URL from a secret file; no drift alerts or retention by field
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
     default credential chain
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
+  - salesforce.py (gap T54): records through the REST API, Connected App client credentials;
+    one asset per object read as a table (sql.rows_result); sampled = newest by
+    LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to
+    the login host; needs internet (no air gap). Files (ContentVersion) not yet (T54b)
+  - gdrive.py (gap T55): Google Drive files via the Drive API v3; a service account's JWT
+    signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
+    drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
+    types and shortcuts skipped; md5/version change token; needs internet (no air gap)
+  - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried)
 - transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
   copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
   target outside the source; never in place; counts only
@@ -205,7 +223,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `ui design 3B`; tests/unit/test_spec_traceability.py fails on an unknown or unprefixed ID
 
 ## Commands
-- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi)
+- Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -231,6 +249,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
+- MongoDB tests against a real server: PII_TEST_MONGODB_URL=mongodb://root:pw@127.0.0.1:27018/?authSource=admin
+  pytest tests/integration/test_mongodb_connector.py (a disposable mongo:7 in Docker)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
@@ -299,7 +319,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph,
-  a JDBC-shaped fake for DB2 for i);
+  a JDBC-shaped fake for DB2 for i, a fake Salesforce org, a fake Drive API; real-service tests
+  are T58; MongoDB runs against a real server with PII_TEST_MONGODB_URL);
   MySQL, SQL Server and Oracle drivers are not bundled; SharePoint Server (on-premises) is
   not supported
 - Policy versioning with legal review

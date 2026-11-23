@@ -453,7 +453,21 @@ reports = sa.Table(
     sa.Index("ix_reports_created", "created_ms"),
 )
 
-# web W7 (migration 0021): a file still streaming into a draft scan. Renewed as its bytes
+# gap T59 (migration 0021): folder sources chosen in the web UI, read in place by the upload
+# worker. Their runs and findings are under `sources` (kind fs), as any job's are.
+folder_sources = sa.Table(
+    "folder_sources", metadata,
+    sa.Column("name", sa.String(100), primary_key=True),
+    sa.Column("root", sa.Text, nullable=False),
+    sa.Column("interval_minutes", sa.Integer, nullable=True),
+    sa.Column("created_by", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("requested_by", sa.String(200), nullable=True),
+    sa.Column("requested_ms", sa.BigInteger, nullable=True),
+    sa.Column("last_attempt_ms", sa.BigInteger, nullable=True),
+)
+
+# web W7 (migration 0022): a file still streaming into a draft scan. Renewed as its bytes
 # arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
 upload_reservations = sa.Table(
     "upload_reservations", metadata,
@@ -1289,6 +1303,82 @@ class Store:
         with self._read() as conn:
             row = conn.execute(sa.select(reports).where(reports.c.id == report_id)).first()
         return dict(row._mapping) if row else None
+
+    # gap T59: folder sources kept here, run by the upload worker
+    def add_folder_source(self, name: str, root: str, interval_minutes: int | None,
+                          actor: str, scan_now: bool) -> dict[str, Any]:
+        """A new folder source; source_name_taken when any source (from a job file too)
+        already has the name."""
+        now = self.clock()
+        row = {"name": name, "root": root, "interval_minutes": interval_minutes,
+               "created_by": actor, "created_ms": now,
+               "requested_by": actor if scan_now else None,
+               "requested_ms": now if scan_now else None, "last_attempt_ms": None}
+        try:
+            with self.engine.begin() as conn:
+                if conn.execute(sa.select(sources.c.id).where(sources.c.name == name)).first():
+                    raise StoreError("source_name_taken")
+                conn.execute(folder_sources.insert().values(**row))
+        except sa.exc.IntegrityError:
+            raise StoreError("source_name_taken") from None
+        return row
+
+    def folder_sources(self) -> list[dict[str, Any]]:
+        with self._read() as conn:
+            rows = conn.execute(sa.select(folder_sources).order_by(folder_sources.c.name)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def request_folder_scan(self, name: str, actor: str) -> bool:
+        """Run Now. False when there is no such folder source."""
+        with self.engine.begin() as conn:
+            done = conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                                .values(requested_by=actor, requested_ms=self.clock()))
+        return bool(done.rowcount)
+
+    def delete_folder_source(self, name: str) -> bool:
+        """The definition only: its runs and findings stay under `sources`."""
+        with self.engine.begin() as conn:
+            done = conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
+        return bool(done.rowcount)
+
+    def claim_folder_scan(self) -> dict[str, Any] | None:
+        """The folder source to run now, claimed: one asked for with Run Now (oldest first),
+        else one whose interval has passed since its last run or attempt (or since it was
+        added, before any). A claim is an update that only one caller can win."""
+        now = self.clock()
+        with self._read() as conn:
+            rows = [dict(r._mapping) for r in conn.execute(sa.select(folder_sources)).all()]
+            started: dict[str, int] = dict(conn.execute(
+                sa.select(sources.c.name, sa.func.max(runs.c.started_ms))
+                .join(runs, runs.c.source_id == sources.c.id)
+                .where(sources.c.name.in_([row["name"] for row in rows]))
+                .where(runs.c.status.notin_(CHANGES_STATUSES))
+                .group_by(sources.c.name)).all()) if rows else {}
+
+        def due_ms(row: dict[str, Any]) -> int | None:
+            if row["interval_minutes"] is None:
+                return None
+            last = max(started.get(row["name"]) or 0, row["last_attempt_ms"] or 0)
+            return int(last or row["created_ms"]) + int(row["interval_minutes"]) * 60_000
+
+        requested = sorted((row for row in rows if row["requested_ms"] is not None),
+                           key=lambda row: (row["requested_ms"], row["name"]))
+        due = sorted((row for row in rows if row["requested_ms"] is None
+                      and (when := due_ms(row)) is not None and when <= now),
+                     key=lambda row: (due_ms(row) or 0, row["name"]))
+        for row in [*requested, *due]:
+            with self.engine.begin() as conn:
+                won = conn.execute(
+                    folder_sources.update().where(folder_sources.c.name == row["name"])
+                    .where(folder_sources.c.requested_ms.is_(None) if row["requested_ms"] is None
+                           else folder_sources.c.requested_ms == row["requested_ms"])
+                    .where(folder_sources.c.last_attempt_ms.is_(None)
+                           if row["last_attempt_ms"] is None
+                           else folder_sources.c.last_attempt_ms == row["last_attempt_ms"])
+                    .values(requested_ms=None, requested_by=None, last_attempt_ms=now)).rowcount
+            if won:
+                return {**row, "last_attempt_ms": now}
+        return None
 
     def new_findings(self, run_id: str) -> list[Any]:
         """Findings first seen in a run and not suppressed, counted per asset,

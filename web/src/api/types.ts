@@ -250,6 +250,21 @@ export interface SourceView {
               full_rescan_every: number | null };
   next_run_ms: number | null; assets_scanned: number; values: number;
   top_category: OverviewCategory | null; risk: Risk | null; packs: string[];
+  /** gap T59: a folder chosen in this app (Scan Now applies), and whether a scan is asked for. */
+  folder_source: boolean; scan_requested: boolean;
+}
+
+/** gap T59: one folder on the scanning machine: its subfolders and supported files here. */
+export interface FolderListing {
+  path: string | null; parent: string | null; supported_files: number; truncated: boolean;
+  folders: { name: string; path: string }[];
+}
+export interface NewFolderSource {
+  name: string; path: string; interval_minutes: number | null; scan_now: boolean;
+}
+export interface FolderSource extends NewFolderSource {
+  root: string; created_by: string; created_ms: number;
+  requested_by: string | null; requested_ms: number | null;
 }
 
 /** web W21: a generated report, without its content. */

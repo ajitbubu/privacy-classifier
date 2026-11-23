@@ -47,6 +47,7 @@ from ..extract.core import (
     max_file_bytes,
     validate_filename,
 )
+from ..jobs.folders import FolderError, browse, check_folder
 from ..jobs.report import write_scan_report
 from ..pipeline import Pipeline
 from ..policy.catalog import DATA_TYPES, build_catalog, is_data_type
@@ -166,7 +167,8 @@ def _session(request: Request) -> Any:
 # listed, so a new write route is closed to reviewers until someone decides
 # otherwise. Signing in and out is open to every role.
 _UPLOAD = "/v1/upload-scans"
-ADMIN_READS = frozenset({"/v1/lookups"})
+# gap T59: the folder picker shows the scanning machine's folders, and a folder source its path
+ADMIN_READS = frozenset({"/v1/lookups", "/v1/folders", "/v1/folder-sources"})
 # PRD S8: who may control a scan
 REVIEWER_WRITES = frozenset({
     ("POST", "/v1/scans"),
@@ -282,7 +284,8 @@ async def private_responses(request: Request, call_next: Callable[[Request], Awa
 
 
 # Routes a browser writes to: the upload scans, and signing in and out; reports (web W21).
-UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types", "/v1/reports")
+UI_ROUTES = ("/v1/upload-scans", "/v1/session", "/v1/policies", "/v1/custom-types", "/v1/reports",
+             "/v1/folder-sources")  # gap T59
 
 
 @app.middleware("http")
@@ -572,6 +575,67 @@ def get_overview(weeks: int = Query(default=8, ge=1, le=26),
 @app.get("/v1/sources", dependencies=[Depends(authenticate)], response_model=None)
 def get_sources(up: Uploads = Depends(uploads)) -> Any:
     return list_sources(up.store)
+
+
+# gap T59: a folder on the scanning machine, chosen in the web UI and read in place by the
+# upload worker. Browsing and folder sources are an admin's (ADMIN_READS; writes default to
+# admin). Paths are never logged.
+class FolderSourceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")  # a job name
+    path: str = Field(min_length=1, max_length=4096)
+    interval_minutes: int | None = Field(default=None, ge=15, le=10080)
+    scan_now: bool = True
+
+
+def _folder_error(exc: FolderError) -> HTTPException:
+    return HTTPException(404 if exc.code == "folder_not_found" else 422, exc.code)
+
+
+@app.get("/v1/folders", dependencies=[Depends(authenticate)], response_model=None)
+def get_folders(request: Request, path: str | None = Query(default=None, max_length=4096)) -> Any:
+    try:
+        return browse(path, request.app.state.settings.scan_roots)
+    except FolderError as exc:
+        raise _folder_error(exc) from None
+
+
+@app.get("/v1/folder-sources", dependencies=[Depends(authenticate)], response_model=None)
+def get_folder_sources(up: Uploads = Depends(uploads)) -> Any:
+    return {"folder_sources": up.store.folder_sources()}
+
+
+@app.post("/v1/folder-sources", status_code=201, response_model=None)
+def create_folder_source(body: FolderSourceBody, request: Request,
+                         actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    try:
+        root = check_folder(body.path, request.app.state.settings.scan_roots)
+    except FolderError as exc:
+        raise _folder_error(exc) from None
+    try:
+        return up.store.add_folder_source(body.name, root, body.interval_minutes, actor,
+                                          body.scan_now)
+    except StoreError as exc:
+        if exc.code == "source_name_taken":
+            raise HTTPException(409, exc.code) from None
+        raise
+
+
+@app.post("/v1/folder-sources/{name}/scan", status_code=202, response_model=None)
+def scan_folder_source(name: str, actor: str = Depends(authenticate),
+                       up: Uploads = Depends(uploads)) -> Any:
+    if not up.store.request_folder_scan(name, actor):
+        raise HTTPException(404, "folder_source_not_found")
+    return {"requested": True}
+
+
+@app.delete("/v1/folder-sources/{name}", status_code=204, response_model=None,
+            dependencies=[Depends(authenticate)])
+def delete_folder_source(name: str, up: Uploads = Depends(uploads)) -> Response:
+    if not up.store.delete_folder_source(name):
+        raise HTTPException(404, "folder_source_not_found")
+    return Response(status_code=204)
 
 
 class ReportBody(BaseModel):

@@ -192,6 +192,81 @@ class SharePointSource(_Strict):
         return self
 
 
+def _salesforce_default_include() -> list[str]:
+    from ..connectors.salesforce import DEFAULT_INCLUDE
+
+    return list(DEFAULT_INCLUDE)
+
+
+class SalesforceSource(_Strict):
+    """A Salesforce org's records via the REST API (connectors/salesforce.py; gap T54). The
+    Connected App's client secret lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["salesforce"]
+    login_url: str  # the org's My Domain: https://example.my.salesforce.com
+    client_id: str = Field(min_length=1, max_length=255)
+    client_secret_secret: str
+    include: list[str] = Field(default_factory=_salesforce_default_include)  # object API names
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    api_version: str = Field(default="64.0", pattern=r"^[1-9][0-9]\.0$")
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.login_url, "salesforce_endpoint_not_https")
+        except SourceError:
+            raise ValueError("login_url must be https") from None
+        return self
+
+
+class GoogleDriveSource(_Strict):
+    """Google Drive files via the Drive API (connectors/gdrive.py; gap T55). The service
+    account's JSON key lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["gdrive"]
+    credentials_secret: str
+    # A folder's id (from its URL), "root" (My Drive), or with drive_id a shared drive's root.
+    folder_id: str = Field(default="root", pattern=r"^[A-Za-z0-9_-]{1,200}$")
+    drive_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,200}$")
+    # Domain-wide delegation: the user the service account acts as.
+    subject: str | None = Field(default=None, pattern=r"^[^@\s]{1,64}@[^@\s]{1,253}$")
+    include: list[str] = Field(default_factory=lambda: ["**"])
+    exclude: list[str] = Field(default_factory=list)
+    api_url: str = "https://www.googleapis.com"
+    token_url: str = "https://oauth2.googleapis.com/token"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "gdrive_endpoint_not_https")
+            check_endpoint(self.token_url, "gdrive_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url and token_url must be https") from None
+        return self
+
+
+class MongoSource(_Strict):
+    """MongoDB collections (connectors/mongodb.py; `mongodb` extra; gap T56). The URL holds a
+    password, so it lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["mongodb"]
+    url_secret: str
+    # Default: every database but admin, local and config (MongoDB's own names rules).
+    databases: list[Annotated[str, Field(pattern=r'^[^/\\. "$*<>:|?]{1,63}$')]] | None = None
+    include: list[str] = Field(default_factory=lambda: ["*"])  # collection or db.collection
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+
+
 class WebhookAlert(_Strict):
     kind: Literal["webhook"]
     url_secret: str  # path to a mounted secret file holding the URL
@@ -260,8 +335,8 @@ class TransformConfig(_Strict):
 class Job(_Strict):
     version: Literal[1]
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
-    source: FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource = Field(
-        discriminator="kind")
+    source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
+             | SalesforceSource | GoogleDriveSource | MongoSource) = Field(discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
     full_rescan_every: int = Field(default=7, ge=1)
@@ -390,6 +465,29 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             site_path=source.site_path, drive=source.drive, folder=source.folder,
             include=source.include, exclude=source.exclude, graph_url=source.graph_url,
             authority=source.authority)
+    if source.kind == "salesforce":  # gap T54
+        from ..connectors.salesforce import SalesforceConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return SalesforceConnector(
+            login_url=source.login_url, client_id=source.client_id,
+            client_secret_secret=source.client_secret_secret, include=source.include,
+            exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
+            api_version=source.api_version, mask=mask)
+    if source.kind == "mongodb":  # gap T56
+        from ..connectors.mongodb import MongoConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return MongoConnector(source.url_secret, databases=source.databases,
+                              include=source.include, exclude=source.exclude, mode=source.mode,
+                              sample_rows=source.sample_rows, mask=mask)
+    if source.kind == "gdrive":  # gap T55
+        from ..connectors.gdrive import GoogleDriveConnector
+
+        return GoogleDriveConnector(
+            credentials_secret=source.credentials_secret, folder_id=source.folder_id,
+            drive_id=source.drive_id, subject=source.subject, include=source.include,
+            exclude=source.exclude, api_url=source.api_url, token_url=source.token_url)
     connector = FsConnector(source.root, source.include, source.exclude,
                             record_patterns=[rule.include for rule in source.copybooks],
                             max_file_bytes=source.max_file_bytes)

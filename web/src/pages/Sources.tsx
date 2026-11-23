@@ -9,19 +9,24 @@
  * credentials, Test Connection, allowed roots). Until then the panel gives the job file to
  * write, with secrets in files the job names (never typed here), and the commands to test
  * and schedule it. The only thing typed is the source's name.
+ *
+ * gap T59: a folder on the scanning machine needs no job file: an administrator picks it
+ * (Scan a Folder) and the worker reads it in place, now and optionally on an interval.
  */
-import { Cloud, Copy, Database, Download, FolderOpen, Info, Lock, Plus, Server } from "lucide-react";
-import { type ComponentType, useState } from "react";
+import { Cloud, Copy, Database, Download, Folder, FolderOpen, FolderSearch, FolderUp, Info, Lock, Plus,
+         Server } from "lucide-react";
+import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api } from "../api/client";
-import type { SourceView } from "../api/types";
+import { api, ApiError } from "../api/client";
+import type { FolderListing, SourceView } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
+import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
 
 const format = (n: number) => n.toLocaleString("en-US");
@@ -56,6 +61,21 @@ export const CONNECTORS: Connector[] = [
     examples: "A site's document library, through Microsoft Graph",
     auth: "An app registration with read access (client credentials)",
     template: JOB("<site-name>", "  kind: sharepoint\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  site_hostname: <tenant>.sharepoint.com\n  site_path: sites/<site>\n  drive: Documents") },
+  // gap T56
+  { kind: "mongodb", name: "MongoDB", group: "databases", icon: Database,
+    examples: "One asset per collection; sampled, full or field names only",
+    auth: "A user with the read role, its URL in a file",
+    template: JOB("<cluster-name>", "  kind: mongodb\n  url_secret: /run/secrets/<mongodb-url-file>   # holds mongodb://...\n  databases: [<database>]") },
+  // gap T55
+  { kind: "gdrive", name: "Google Drive", group: "cloud", icon: FolderOpen,
+    examples: "A folder or a shared drive; Google Docs, Sheets and Slides are exported to read",
+    auth: "A service account with read-only Drive access (its JSON key in a file)",
+    template: JOB("<drive-name>", "  kind: gdrive\n  credentials_secret: /run/secrets/<service-account-key>.json\n  folder_id: <folder-id-from-its-url>   # or drive_id: <shared-drive-id>") },
+  // gap T54
+  { kind: "salesforce", name: "Salesforce", group: "databases", icon: Cloud,
+    examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
+    auth: "A Connected App with the client credentials flow, run as a read-only user",
+    template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
 ];
 
 const GROUPS: { id: Group; label: string; desc: string }[] = [
@@ -65,7 +85,7 @@ const GROUPS: { id: Group; label: string; desc: string }[] = [
 ];
 
 export const NOT_AVAILABLE = ["MySQL", "SQL Server", "Oracle", "SharePoint Server (on-premises)",
-                              "OneDrive", "Google Drive", "Microsoft 365 Mail", "Salesforce"];
+                              "OneDrive", "Microsoft 365 Mail"];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
 
@@ -198,6 +218,121 @@ function ConnectDrawer({ connector, sourceName, onClose }: {
   );
 }
 
+// gap T59: how often a folder source is scanned again (the API takes 15 minutes or more).
+export const RESCAN = [
+  { value: "none", label: "Only now", minutes: null },
+  { value: "60", label: "Every hour", minutes: 60 },
+  { value: "1440", label: "Every day", minutes: 1440 },
+  { value: "10080", label: "Every week", minutes: 10080 },
+];
+const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;  // the API's (a job name)
+const baseName = (path: string) => path.split("/").filter(Boolean).pop() ?? "";
+const codeOf = (caught: unknown) => (caught instanceof ApiError ? caught.code : "unexpected_error");
+
+/** gap T59: choose a folder on the scanning machine, one level at a time (the server lists
+ *  subfolders by name only, never a link), and scan it where it is. */
+export function ScanFolderDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const announce = useAnnounce();
+  const [path, setPath] = useState<string | null>(null);
+  const [listing, setListing] = useState<FolderListing | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [renamed, setRenamed] = useState(false);
+  const [rescan, setRescan] = useState("none");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    setListing(null);
+    setLoadError(null);
+    api.folders(path).then((found) => { if (live) setListing(found); })
+      .catch((caught) => { if (live) setLoadError(codeOf(caught)); });
+    return () => { live = false; };
+  }, [path]);
+
+  function go(next: string | null) {
+    setPath(next);
+    setError(null);
+    if (!renamed) setName(next ? slug(baseName(next)) : "");
+  }
+  const validName = SOURCE_NAME.test(name.trim());
+  async function scan() {
+    if (path === null || !validName) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.createFolderSource({ name: name.trim(), path, scan_now: true,
+                                     interval_minutes: RESCAN.find((r) => r.value === rescan)?.minutes ?? null });
+      announce(`Scanning ${name.trim()}. It shows in the list when its scan starts.`);
+      onCreated();
+      onClose();
+    } catch (caught) {
+      setError(codeOf(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+  const problem = loadError ? errorCopy(loadError) : null;
+  const failed = error ? errorCopy(error) : null;
+  return (
+    <AccessibleDialog open drawer onClose={onClose} title="Scan a Folder on This Server"
+      description="Choose a folder on the machine the scanner runs on. It is read where it is: nothing is uploaded or copied, and no file is changed."
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button variant="default" data-autofocus disabled={busy || path === null || !validName}
+                  onClick={() => void scan()}>Scan This Folder</Button>
+        </>
+      }>
+      <div className="fs-current" aria-live="polite">
+        <span className="field-label">Folder</span>
+        <span className="mono fs-path">{path ?? "Choose a starting folder"}</span>
+        {listing && path !== null && (
+          <span className="cell-sub">
+            {format(listing.supported_files)} {listing.supported_files === 1 ? "file" : "files"} here of a type the
+            scanner reads. Subfolders are scanned too.
+          </span>
+        )}
+      </div>
+      <div className="fs-nav">
+        <Button variant="outline" size="sm" disabled={path === null}
+                onClick={() => go(listing?.parent ?? null)}><FolderUp aria-hidden="true" />Up</Button>
+        {path !== null && <Button variant="ghost" size="sm" onClick={() => go(null)}>Starting Folders</Button>}
+      </div>
+      {problem && <p role="alert" className="inline-error">{problem.title} {problem.fix}</p>}
+      {!listing && !problem && <p className="cell-sub" aria-busy="true">Loading folders…</p>}
+      {listing && (
+        listing.folders.length === 0 ? <p className="cell-sub">No subfolders here.</p> : (
+          <ul className="fs-list" aria-label={path === null ? "Starting folders" : "Subfolders"}>
+            {listing.folders.map((folder) => (
+              <li key={folder.path}>
+                <button type="button" className="fs-item" onClick={() => go(folder.path)}>
+                  <Folder aria-hidden="true" /><span>{folder.name}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+      {listing?.truncated && <p className="cell-sub">This folder is large: not every subfolder is shown.</p>}
+      <div className="field">
+        <label htmlFor="fs-name" className="field-label">Source name</label>
+        <Input id="fs-name" value={name} maxLength={100} aria-invalid={name !== "" && !validName}
+               onChange={(e: { target: { value: string } }) => { setName(e.target.value); setRenamed(true); }} />
+        <span className="cell-sub">Letters, digits, dots, dashes and underscores. It names the source in scans and reports.</span>
+      </div>
+      <div className="field">
+        <span id="fs-rescan" className="field-label">Scan again</span>
+        <Select size="lg" aria-labelledby="fs-rescan" value={rescan} onValueChange={setRescan}
+                options={RESCAN.map((r) => ({ value: r.value, label: r.label }))} />
+        <span className="cell-sub">Later scans skip files that haven't changed.</span>
+      </div>
+      {failed && <p role="alert" className="inline-error">{failed.title} {failed.fix}</p>}
+    </AccessibleDialog>
+  );
+}
+
 function statusBadge(s: SourceView) {
   if (s.status === "failing") return <Badge variant="destructive">Last run failed</Badge>;
   if (s.status === "never_run") return <Badge variant="secondary">Not run yet</Badge>;
@@ -205,8 +340,21 @@ function statusBadge(s: SourceView) {
 }
 
 export function Sources() {
-  const { data, error } = usePoll(api.sources, 30_000);
+  const { data, error, refresh } = usePoll(api.sources, 30_000);
+  const announce = useAnnounce();
+  const can = useCan();
   const [drawer, setDrawer] = useState<{ connector: Connector | null; sourceName?: string } | null>(null);
+  const [picking, setPicking] = useState(false);
+  async function scanNow(s: SourceView) {
+    try {
+      await api.scanFolderSource(s.name);
+      announce(`Scan of ${s.name} requested.`);
+      void refresh();
+    } catch (caught) {
+      const copy = errorCopy(codeOf(caught));
+      announce(`${copy.title} ${copy.fix}`);
+    }
+  }
   const [query, setQuery] = useState("");
   const all = data?.sources ?? [];
   const list = all.filter((s) => s.name.toLowerCase().includes(query.trim().toLowerCase()));
@@ -219,13 +367,19 @@ export function Sources() {
           <h1 className="page-title">Sources</h1>
           <p className="page-lede">Connect the places your files and records live, so you can scan them for sensitive data. The scanner only reads them.</p>
         </div>
-        <Button variant="default" onClick={() => setDrawer({ connector: null })}><Plus aria-hidden="true" />Add Source</Button>
+        <span className="src-header-actions">
+          <Button variant="outline" disabled={!can("admin")} aria-describedby={can("admin") ? undefined : "fs-admin"}
+                  onClick={() => setPicking(true)}><FolderSearch aria-hidden="true" />Scan a Folder</Button>
+          <Button variant="default" onClick={() => setDrawer({ connector: null })}><Plus aria-hidden="true" />Add Source</Button>
+        </span>
       </header>
+      {!can("admin") && <p id="fs-admin" className="cell-sub">Scanning a folder on this server needs an administrator.</p>}
 
       <div role="note" className="card src-interim">
         <Info aria-hidden="true" />
-        <span><strong>Sources are set up with job files for now.</strong> Each source, its schedule and its packs live in
-          a job file on the scanning server. Use Add Source to get the file; scans run on the schedule in it.</span>
+        <span><strong>Most sources are set up with job files for now.</strong> Each source, its schedule and its packs live in
+          a job file on the scanning server. Use Add Source to get the file; scans run on the schedule in it. A folder on
+          this server needs no file: use Scan a Folder.</span>
       </div>
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
@@ -279,6 +433,7 @@ export function Sources() {
                       <TableCell>
                         <span className="cell-stack src-status">
                           {statusBadge(s)}
+                          {s.scan_requested && <Badge variant="outline">Scan requested</Badge>}
                           {problem && <span className="src-problem">{problem.title} {problem.fix}</span>}
                         </span>
                       </TableCell>
@@ -287,12 +442,16 @@ export function Sources() {
                       <TableCell>
                         <span className="cell-stack">
                           <span>{s.latest_run ? formatDateTime(s.latest_run.started_ms) : "—"}</span>
-                          <span className="cell-sub">{scheduleText(s.schedule)} · from job file</span>
+                          <span className="cell-sub">{scheduleText(s.schedule)} · {s.folder_source ? "chosen in this app" : "from job file"}</span>
                         </span>
                       </TableCell>
                       <TableCell className="cell-last">
                         <span className="src-actions">
-                          {connector && (
+                          {s.folder_source && (
+                            <Button variant="outline" aria-label={`Scan ${s.name} now`}
+                                    disabled={!can("admin") || s.scan_requested} onClick={() => void scanNow(s)}>Scan Now</Button>
+                          )}
+                          {connector && !s.folder_source && (
                             <Button variant="outline" aria-label={`View job file for ${s.name}`}
                                     onClick={() => setDrawer({ connector, sourceName: s.name })}>View Job File</Button>
                           )}
@@ -333,6 +492,7 @@ export function Sources() {
       </section>
 
       {drawer && <ConnectDrawer connector={drawer.connector} sourceName={drawer.sourceName} onClose={() => setDrawer(null)} />}
+      {picking && <ScanFolderDialog onClose={() => setPicking(false)} onCreated={() => void refresh()} />}
     </>
   );
 }
