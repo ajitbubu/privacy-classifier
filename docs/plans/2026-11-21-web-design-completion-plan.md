@@ -232,6 +232,10 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   Steps: W24a backend (key, saved sources of every kind in the folder_sources table, the
   routes, Test Connection, the worker); W24b the panel's forms; W24c the security review
   before release.
+  W24b built 2026-11-22 (web/src/pages/SourceForm.tsx): for an admin, Add Source opens the
+  connector's form (a folder opens the folder picker), with Test Connection, a trust step for
+  an SFTP host key, the schedule and Save; Edit with credentials left blank to keep them;
+  sources added but not yet scanned are listed. Other roles get the job file, as before.
 - [~] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
   fingerprint (K7), export. Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 04 Findings):
   GET /v1/findings (api/findings.py), /v1/findings/export (CSV, formulas neutralised) and
