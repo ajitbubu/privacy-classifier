@@ -144,9 +144,15 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   finished steps link to their page); every page header is a card with a 24px title, on the
   canvas's muted background with 16px gaps. The rail already is the design system's Sidebar; its
   sections are enabled as their pages land (W21-W28).
-- [ ] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
+- [x] **W7** Upload: cancel and remove while uploading, folder rows with combined progress, upload-size
   meter, Not Added panel, name the upload, continue while uploading (`/start` refuses incomplete files).
-  (U4, U9)
+  (U4, U9) Done 2026-11-22: the files live in an uploads store above the pages
+  (web/src/upload-queue/UploadQueue.tsx), so uploads keep running on Configure, whose Start Detection waits
+  for them; the server holds a reservation per file still streaming (migration 0024, renewed every
+  30 s, given up after 120 s), refuses `/start` while one is live (`uploads_in_progress`) and counts
+  them in the upload's size limit; `PATCH /v1/upload-scans/{id}` renames the upload. Files the
+  server cannot take go to the Not Added panel with the reason and the fix. PRD U4 Built; U9 stays
+  Partial (no scan groups).
 - [ ] **W8** Configure: pack descriptions, collapsible category groups with counts, custom group always
   shown, search and filter data types, sticky summary bar. (C5)
 - [ ] **W9** Redaction Style: options for the chosen style only, live example, fixed length 8. (X3 note)
@@ -199,13 +205,43 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   T59 (2026-11-22): a folder on the scanning machine chosen in the UI, run by the upload worker.
 - [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
-- [ ] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
+- [~] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
   allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
   before release.
   Until then (2026-11-21): the Sources page's Add Source drawer offers only the connectors that
   exist (K13: folder or share, PostgreSQL, S3, SFTP, SharePoint Online) and gives each one's job
   file, secrets as file paths the job names, never typed into the page, with the commands to test,
   run and serve it; the templates are valid jobs. The other connectors are named as not available.
+  Decided 2026-11-22 (user): build it now, for every connector, in steps.
+  - Every connector: folder, PostgreSQL / MySQL / MariaDB, MongoDB, S3, SFTP, SharePoint Online,
+    Salesforce, Google Drive, DB2 for i. Job-file sources stay, listed read-only.
+  - Databases are entered as separate fields (host, port, database, user, password, TLS); the
+    server builds the URL, so no URL option (`sslmode=disable`) or `sqlite:///` path can be
+    slipped in.
+  - Any host the server can reach, admins only; PII_SOURCE_HOSTS (optional, comma-separated
+    host patterns) limits the hosts a form may name, as PII_SCAN_ROOTS limits folders.
+  - Saved sources are run by the upload worker, uploads first, as folder sources are (T59).
+  Rules:
+  - Credentials are encrypted (AES-GCM) under their own key, PII_SOURCE_KEY_FILE (never the
+    storage, fingerprint, pseudonym or vault key), bound to the source's name and kind.
+    Write-only: no route returns them; the browser learns only "set, by whom, when".
+  - Decrypted only in memory for a test or a run, handed to the connector as an in-memory
+    secret reference (connectors/base.read_secret); never written to disk or logged.
+  - Changing where a source connects (host, port, user, endpoint, login URL, tenant, client id)
+    needs the credentials entered again, so a stored password is never sent to a new host.
+  - SFTP: Test Connection shows the server's host-key fingerprint; it is pinned only when the
+    admin confirms it.
+  - Test Connection lists the source and reads one item; it returns counts and fixed codes,
+    never names, values or the server's own error text.
+  - Every create, change, credential set, test, run request and delete is recorded in
+    source_events (who, when, kind, outcome code), never a value.
+  Steps: W24a backend (key, saved sources of every kind in the folder_sources table, the
+  routes, Test Connection, the worker); W24b the panel's forms; W24c the security review
+  before release.
+  W24b built 2026-11-22 (web/src/pages/SourceForm.tsx): for an admin, Add Source opens the
+  connector's form (a folder opens the folder picker), with Test Connection, a trust step for
+  an SFTP host key, the schedule and Save; Edit with credentials left blank to keep them;
+  sources added but not yet scanned are listed. Other roles get the job file, as before.
 - [~] **W25** Findings page: findings across sources and uploads, status, Not Sensitive, allow list by
   fingerprint (K7), export. Partly done 2026-11-21 (canvas 6NRRUQq91XS6ZETLhCWQZL, 04 Findings):
   GET /v1/findings (api/findings.py), /v1/findings/export (CSV, formulas neutralised) and
@@ -332,7 +368,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   - **Layout:** the page is the list only. Title "Running Scans"; no number tiles, weekly chart or
     Scheduled Scans list. Scheduled sources stay on Sources; the W39 tiles stay on Overview and
     Findings.
-  - [x] **Backend** (migration 0024):
+  - [x] **Backend** (migration 0025):
     - A run records as it goes the files it listed, how many it has read, the findings those held,
       and who asked for it.
     - `GET /v1/source-runs` lists the runs: source names and counts only, never a file's name.

@@ -38,6 +38,37 @@ test("1. upload → configure → start detection", async ({ page }) => {
   await noRawValues(page);
 });
 
+// web W7 (PRD U4, U9): the upload is named, the person continues while a file still uploads,
+// and Start Detection waits for it.
+test("1b. name the upload and continue while a file uploads", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/v1/upload-scans/*/files", async (route) => {
+    if (route.request().method() === "PUT" && route.request().headers()["x-file-name"] === "late.txt") {
+      await held;  // the browser is still sending this file
+    }
+    await route.continue();
+  });
+  await page.goto("/scans/new");
+  await page.getByLabel("Upload name").fill("W7 branch files");
+  await page.locator("label", { hasText: "Browse Files" }).locator("input")
+    .setInputFiles([file("notes.txt", SAMPLE_TXT), file("late.txt", SAMPLE_TXT)]);
+  await expect(page.getByText("Uploaded", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
+  await expect(page.getByText("1 file is still uploading. Detection can start once it has.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Start Detection/ }).first()).toBeDisabled();
+
+  release();
+  await expect(page.getByRole("button", { name: /Start Detection/ }).first()).toBeEnabled();
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("W7 branch files");
+  await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
+  await page.goto("/scans");
+  await page.getByRole("tab", { name: /^Completed/ }).click();
+  await expect(page.getByText("W7 branch files")).toBeVisible();
+});
+
 async function startMany(page: Page, count: number) {
   const many = Array.from({ length: count }, (_, i) => file(`batch-${i}.txt`, SAMPLE_TXT));
   await uploadAndConfigure(page, many);

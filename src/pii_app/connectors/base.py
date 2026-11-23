@@ -7,7 +7,9 @@ The tag is a keyed-hash prefix, so the same value masks the same way across
 runs without being recoverable from the store.
 """
 
+import secrets
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -97,10 +99,36 @@ class Selection:
         return True
 
 
+# web W24: credentials saved in the UI are decrypted into memory for one test or run and
+# handed to the connector as a reference, so they never reach a file. A reference that is
+# not held (any more) fails like a missing file; it never falls back to a file of that name.
+MEMORY_PREFIX = "memory:"
+_MEMORY: dict[str, str] = {}
+
+
+@contextmanager
+def secrets_in_memory(values: dict[str, str]) -> Iterator[dict[str, str]]:
+    """References (MEMORY_PREFIX + a random token) for these values, held until the block
+    ends: {name: reference}. read_secret returns the value for its reference."""
+    refs = {name: MEMORY_PREFIX + secrets.token_hex(16) for name in values}
+    for name, ref in refs.items():
+        _MEMORY[ref] = values[name]
+    try:
+        yield refs
+    finally:
+        for ref in refs.values():
+            _MEMORY.pop(ref, None)
+
+
 def read_secret(path: str, code: str) -> str:
-    """A credential from a mounted secret file; the error never names the file."""
+    """A credential from a mounted secret file, or held in memory (web W24); the error never
+    names the file."""
     from pathlib import Path
 
+    if path.startswith(MEMORY_PREFIX):
+        if path not in _MEMORY:
+            raise SourceError(code)
+        return _MEMORY[path].strip()
     try:
         return Path(path).read_text(encoding="utf-8").strip()
     except OSError:

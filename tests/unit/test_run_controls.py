@@ -65,6 +65,8 @@ def test_pause_then_resume_goes_on_from_the_files_not_read(env, share, monkeypat
     assert store.latest_run(source_id, ("completed", "partial")) is None  # nothing taken as gone
 
     assert store.control_run(paused["id"], "resume", "sam") == "resumed"
+    # The source's history says who resumed it (web W24's source events)
+    assert [(e["action"], e["actor"]) for e in store.source_events("share")][0] == ("scan_resumed", "sam")
     # Until the worker starts it, the scan is still on the list, waiting (not gone)
     [waiting] = store.source_runs(0)[0]
     assert (waiting["id"], waiting["status"]) == (paused["id"], "resumed")
@@ -113,6 +115,8 @@ def test_a_folder_run_gives_way_to_a_queued_upload(env, share, monkeypatch):  # 
     [paused] = store.source_runs(0)[0]
     assert (paused["status"], paused["reason"], paused["control"]) == ("paused", "uploads_first", None)
     assert store.folder_sources()[0]["requested_by"] == "alex"  # asked for again, as before
+    assert [(e["action"], e["actor"]) for e in store.source_events("share")][0] == (
+        "gave_way_to_uploads", "worker")
 
 
 # web W41: a job run from the CLI does not give way, and can't be resumed from the page

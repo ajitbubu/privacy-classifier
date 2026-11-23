@@ -429,6 +429,33 @@ class _Heartbeat(threading.Thread):
                 return
 
 
+def probe_source(connector: Any, limit: int | None = None) -> dict[str, Any]:
+    """List the source and read its first asset, scanning and storing nothing: `sources
+    test`, and Test Connection in the web UI (web W24). Counts and fixed codes only, never a
+    name. With a limit, listing stops after that many assets ("more": True). Returns
+    {"error": code} when the source cannot be listed, else {"status": "ok" | "failed",
+    "assets", "more", "first_asset_read": None | "ok" | code}."""
+    first, count, more = None, 0, False
+    try:
+        for ref in connector.list_assets():
+            first = first or ref
+            count += 1
+            if limit is not None and count >= limit:
+                more = True
+                break
+    except SourceError as exc:
+        return {"error": exc.code}
+    read = None
+    if first is not None:
+        try:
+            getattr(connector, "probe", connector.read)(first)
+            read = "ok"
+        except AssetReadError as exc:
+            read = exc.code
+    return {"status": "ok" if read in (None, "ok") else "failed", "assets": count,
+            "more": more, "first_asset_read": read}
+
+
 def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
     source = job.source
     if source.kind == "sql":
@@ -662,7 +689,7 @@ def run_job(
                                              "reason": reason}
                     store.finish_run(lease, status, early)
                     if reason == "uploads_first":  # asked for again: it goes on after them
-                        store.request_folder_scan(job.name, started_by)
+                        store.request_after_uploads(job.name, started_by)
                     log.info("run ended early", extra={"run_id": run_id, "status": status})
                     return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, early)
             locator = mask_locator(ref.locator, keyring.fingerprint)
