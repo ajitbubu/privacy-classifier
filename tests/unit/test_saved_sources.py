@@ -534,3 +534,76 @@ def test_saved_sources_never_list_credentials_and_folders_stay_folders(tmp_path)
     assert row["credentials_set_ms"] >= int(before * 1000) - 1000
     assert not store.update_saved_source("nope", settings={}, interval_minutes=None, actor="x")
     store.close()
+
+
+# --- sign-in methods (web W43a) -----------------------------------------------------------
+
+# web W43a: every connector names how it signs in; each method's fields and secrets are the
+# form's own, its fields are shown under it, and what to scan is its own section.
+def test_every_kind_names_its_sign_in_methods():
+    for kind in saved.form_schema()["kinds"]:
+        fields = {f["name"]: f for f in kind["fields"]}
+        secrets = {f["name"] for f in kind["credentials"]}
+        assert kind["methods"], kind["kind"]
+        for method in kind["methods"]:
+            assert method["label"] and method["setup"]
+            assert all(fields[name]["section"] == "auth" for name in method["fields"])
+            assert set(method["credentials"]) <= secrets
+        assert {f["section"] for f in kind["fields"]} <= {"auth", "connection", "scan"}
+    kinds = {k["kind"]: k for k in saved.form_schema()["kinds"]}
+    assert [m["id"] for m in kinds["sftp"]["methods"]] == ["ssh_key", "password"]
+    assert [m["id"] for m in kinds["s3"]["methods"]] == ["access_key", "server_role"]
+    sql = {f["name"]: f for f in kinds["sql"]["fields"]}
+    assert sql["engine"]["option_labels"]["postgresql"] == "PostgreSQL"
+    assert sql["tls"]["option_labels"]["off"].startswith("Not encrypted")
+    assert sql["mode"]["section"] == "scan" and sql["host"]["section"] == "connection"
+    assert sql["username"]["section"] == "auth"
+
+
+@pytest.mark.parametrize("kind, settings, credentials", [
+    ("sftp", {"host": "files.internal", "username": "u", "auth_method": "ssh_key"}, {"password": "p"}),
+    ("sftp", {"host": "files.internal", "username": "u", "auth_method": "password"},
+     {"password": "p", "private_key": "k"}),
+    ("s3", {"bucket": "scans-1", "auth_method": "server_role"},
+     {"access_key_id": "A" * 20, "secret_access_key": "s" * 40}),
+    ("gdrive", {"auth_method": "delegation"}, {"service_account_json": "{}"}),
+])
+def test_credentials_and_fields_must_be_the_methods(kind, settings, credentials):
+    with pytest.raises(saved.SavedSourceError) as error:
+        saved.parse(kind, settings, credentials)
+    assert error.value.code in ("source_credentials_invalid", "source_settings_invalid")
+
+
+def test_a_method_keeps_only_its_own_fields_and_secrets():
+    form, creds = saved.parse("gdrive", {"subject": "alex@example.com", "auth_method": "service_account"},
+                              {"service_account_json": "{}"})
+    assert form["subject"] is None and form["auth_method"] == "service_account"
+    form, _ = saved.parse("s3", {"bucket": "scans-1", "auth_method": "server_role"}, None)
+    source, secrets = saved._source("s3", form, {"access_key_id": "A" * 20})  # stored earlier
+    assert secrets == {} and source["bucket"] == "scans-1"
+    with pytest.raises(saved.SavedSourceError) as error:
+        saved.parse("sftp", {"host": "h.internal", "username": "u", "auth_method": "kerberos"}, None)
+    assert error.value.code == "source_auth_method_unknown"
+
+
+# web W43a: a source saved before W43 keeps working; its method is the one its settings imply.
+def test_a_source_saved_before_methods_keeps_its_settings():
+    assert saved.method_of("gdrive", {"subject": "alex@example.com"}).id == "delegation"
+    assert saved.method_of("gdrive", {"folder_id": "root"}).id == "service_account"
+    assert saved.method_of("sftp", {"host": "h"}).id == "ssh_key"
+    form, _ = saved.parse("gdrive", {"subject": "alex@example.com"}, None)
+    assert form["subject"] == "alex@example.com" and "auth_method" not in form
+    source, secrets = saved._source("sftp", {"host": "h", "port": 22, "username": "u", "root": ".",
+                                             "host_key": "ssh-ed25519 AAAA", "include": ["**"],
+                                             "exclude": []}, {"password": "p"})
+    assert secrets["password_secret"] == "p"  # not dropped for want of a method
+
+
+# web W43a: another way in needs its own credentials, except the server's role, which needs none.
+def test_changing_the_method_needs_its_credentials():
+    before = {"host": "h", "username": "u", "auth_method": "ssh_key"}
+    with pytest.raises(saved.SavedSourceError) as error:
+        saved.check_change("sftp", before, {**before, "auth_method": "password"}, False)
+    assert error.value.code == "source_credentials_required"
+    saved.check_change("sftp", before, {**before, "auth_method": "password"}, True)
+    saved.check_change("s3", {"bucket": "b"}, {"bucket": "b", "auth_method": "server_role"}, False)

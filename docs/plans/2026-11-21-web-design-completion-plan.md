@@ -488,6 +488,46 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     - credentials are typed, kept encrypted and never shown again, not a secret's name;
     - Salesforce uses the client credentials flow, so it has no callback URL or scopes;
     - HubSpot isn't a connector this release has.
+    The first two are overridden by W43 (2026-11-23).
+- [ ] **W43** The configuration panel organised around how each connector signs in (asked 2026-11-23
+  with the same screenshot: "the connector parameter should follow oauth, key etc like the
+  screenshot ... it should be easier for the user to config"; /product-discovery). Decided
+  2026-11-23: add interactive sign-in alongside app credentials; secrets pasted or referenced,
+  chosen per connection; this before gap T62-T64, which are then built into the new panel.
+  - Today (audit of /v1/source-forms, 2026-11-23): a connector's identity fields (tenant ID, client
+    ID, consumer key, user) sit at the top while its secret sits in a separate Credentials block
+    after Include, Exclude and sampling; a connector with two ways in (SFTP password or key, S3 key
+    or the server's role, Google Drive shared folder or delegation) shows both at once with no
+    choice; options are raw values (postgresql, verify/require/off, sampled/full/metadata_only,
+    mongodb+srv).
+  - **W43a, auth first** (web and the form schema; no new way to sign in; built 2026-11-23,
+    jobs/saved.py METHODS and SourceForm.tsx; Salesforce's login URL sits under its method, as the
+    screenshot's org login URL does, and its secret is the consumer secret):
+    - each connector names its sign-in methods; the panel shows a chooser when there is more than
+      one, the method's box ("OAuth 2.0 · client credentials", "Access key", "SSH key", "Password",
+      "Service account key", "The server's own role") with its setup requirements, and that
+      method's fields, secrets included, directly under it;
+    - then where to connect (host, site, bucket...), then What to Scan (schemas, objects,
+      include, exclude, what to read, rows to sample) closed by default;
+    - options in words (PostgreSQL; Verify the certificate; Some rows), the values unchanged;
+    - the chosen method is kept with the source (settings `auth_method`); its credentials are
+      checked against it; a source saved before W43 gets the method its credentials imply.
+  - **W43b, secret references:** each secret is pasted (encrypted under PII_SOURCE_KEY_FILE, as
+    W24) or "a secret on the server": an environment variable or a file the worker reads when it
+    runs the source, never stored or shown. Off unless the server names what may be referenced
+    (a variable prefix, a folder), because the value goes to the host the admin names: without the
+    limit an admin could send the server's own keys there. A reference outside it is refused.
+  - **W43c, interactive sign-in** (authorization code with PKCE, confidential client): for
+    Salesforce, SharePoint Online and OneDrive (Microsoft) and Google Drive, the method "Sign in
+    with ...": the admin gives the app's client ID and secret (pasted or referenced), sees the
+    callback URL to register and the scopes asked for (least: Salesforce `api refresh_token`,
+    Microsoft delegated `Files.Read.All Sites.Read.All offline_access`, Google `drive.readonly`),
+    and signs in in the browser. The server checks the state (random, single use, bound to the
+    session, ten minutes), exchanges the code, keeps the refresh token encrypted as the source's
+    credential, and shows who signed in. Scans then read as that person and fail with
+    `*_auth_failed` when the token is revoked or expires; the panel offers Sign In Again. The code
+    and tokens are never logged or returned.
+  - Order: W43a, W43b, W43c (one PR each; W43c one provider at a time, Salesforce first).
 
 ## PRD coverage
 

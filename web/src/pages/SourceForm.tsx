@@ -13,12 +13,17 @@
  *
  * web W42: laid out as the catalog's configuration panel: the connector's icon and category,
  * Connection Details, the access it needs with its setup requirements, then the fields.
+ *
+ * web W43a: organised around how the connector signs in. A chooser when it has more than one
+ * way (SSH key or password; an access key or the server's role), the method's box with its
+ * setup requirements, and that method's fields and secrets directly under it; then where to
+ * connect; then What to Scan, closed. Options are shown in words.
  */
 import { CheckCircle2, KeyRound, Lock, ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
-import type { SavedSource, SourceForm, SourceFormField, SourceTestResult } from "../api/types";
+import type { SavedSource, SourceAuthMethod, SourceForm, SourceFormField, SourceTestResult } from "../api/types";
 import type { Connector } from "./Sources";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
@@ -48,9 +53,32 @@ function initial(field: SourceFormField, stored: unknown): string | boolean {
   return value === null || value === undefined ? "" : String(value);
 }
 
-/** The settings the API takes: lists split on commas, empty fields left to their defaults. */
-export function toSettings(form: SourceForm, values: Values): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
+/** web W43a: the method a source signs in with: the one it was saved with; for a source saved
+ *  before methods, the one its settings imply (as the server infers it), or the one that needs
+ *  no secret when none was saved; else the connector's first. */
+export function initialMethod(form: SourceForm, existing?: SavedSource): SourceAuthMethod {
+  const { methods } = form;
+  const saved = methods.find((m) => m.id === existing?.settings.auth_method);
+  if (saved) return saved;
+  if (existing) {
+    const shared = methods.slice(1).reduce(
+      (common, m) => new Set([...common].filter((f) => m.fields.includes(f))), new Set(methods[0].fields));
+    const implied = methods.find((m) => {
+      const own = m.fields.filter((f) => !shared.has(f));
+      return own.length > 0 && own.every((f) => existing.settings[f] !== null && existing.settings[f] !== undefined
+                                                 && existing.settings[f] !== "");
+    });
+    if (implied) return implied;
+    const none = methods.find((m) => m.credentials.length === 0);
+    if (!existing.credentials.set && none) return none;
+  }
+  return methods[0];
+}
+
+/** The settings the API takes: lists split on commas, empty fields left to their defaults;
+ *  with the sign-in method chosen (web W43a). */
+export function toSettings(form: SourceForm, values: Values, method?: string): Record<string, unknown> {
+  const out: Record<string, unknown> = method ? { auth_method: method } : {};
   for (const field of form.fields) {
     const raw = values[field.name];
     if (field.type === "bool") { out[field.name] = Boolean(raw); continue; }
@@ -67,10 +95,13 @@ export function toSettings(form: SourceForm, values: Values): Record<string, unk
   return out;
 }
 
-/** The credentials typed, or null when none were (editing: keep the saved ones). */
-export function toCredentials(form: SourceForm, values: Values): Record<string, string> | null {
+/** The credentials typed for the chosen method, or null when none were (editing: keep the
+ *  saved ones). */
+export function toCredentials(form: SourceForm, values: Values,
+                              method?: SourceAuthMethod): Record<string, string> | null {
   const out: Record<string, string> = {};
   for (const field of form.credentials) {
+    if (method && !method.credentials.includes(field.name)) continue;
     const text = String(values[`secret:${field.name}`] ?? "");
     if (text.trim() !== "") out[field.name] = text;
   }
@@ -88,7 +119,7 @@ function FieldInput({ field, id, value, onChange, secret }: {
   if (field.type === "select" && field.options) {
     return <Select size="lg" aria-labelledby={`${id}-label`} value={String(value)}
                    onValueChange={(v: string) => onChange(v)}
-                   options={field.options.map((o) => ({ value: o, label: o }))} />;
+                   options={field.options.map((o) => ({ value: o, label: field.option_labels?.[o] ?? o }))} />;
   }
   if (field.multiline) {
     return (
@@ -127,8 +158,10 @@ export function SourceDialog({ form, connector, existing, keyConfigured, onClose
     if (result || error) outcomeRef.current?.scrollIntoView?.({ block: "nearest" });
   }, [result, error]);
 
-  const needsCredentials = form.credentials.length > 0;
-  const blocked = needsCredentials && !keyConfigured && !form.credentials_optional;
+  const [method, setMethod] = useState<SourceAuthMethod>(() => initialMethod(form, existing));
+  const methodSecrets = form.credentials.filter((f) => method.credentials.includes(f.name));
+  const needsCredentials = methodSecrets.length > 0;
+  const blocked = needsCredentials && !keyConfigured;
   const set = (key: string, value: string | boolean) => {
     setResult(null);
     setValues((now) => {
@@ -139,8 +172,12 @@ export function SourceDialog({ form, connector, existing, keyConfigured, onClose
       return next;
     });
   };
-  const settings = () => toSettings(form, values);
-  const credentials = () => toCredentials(form, values);
+  const settings = () => toSettings(form, values, method.id);
+  const credentials = () => toCredentials(form, values, method);
+  function choose(id: string) {
+    const next = form.methods.find((m) => m.id === id);
+    if (next && next.id !== method.id) { setMethod(next); setResult(null); }
+  }
   const validName = existing !== undefined || SOURCE_NAME.test(name.trim());
 
   async function test() {
@@ -189,6 +226,29 @@ export function SourceDialog({ form, connector, existing, keyConfigured, onClose
   const tested = result && !result.ok && result.code !== "sftp_host_key_unconfirmed"
     ? connectionCopy(result.code ?? "source_test_failed") : null;
   const pinned = form.kind === "sftp" && String(values.host_key ?? "") !== "";
+  /** One group of the settings fields; another method's fields are never shown (web W43a). */
+  const others = new Set(form.methods.flatMap((m) => m.fields).filter((f) => !method.fields.includes(f)));
+  const fieldsOf = (pick: (field: SourceFormField) => boolean) => (
+    <fieldset className="sf-group">
+      <legend className="sr-only">Settings</legend>
+      {form.fields.filter((f) => !HIDDEN.has(f.name) && !others.has(f.name) && pick(f)).map((field) => {
+        const id = `sf-${field.name}`;
+        return (
+          <div className="field" key={field.name}>
+            <label id={`${id}-label`} htmlFor={id} className="field-label">
+              {field.label}{optional(field) && <span className="muted"> · optional</span>}
+            </label>
+            <FieldInput field={field} id={id} value={values[field.name]} secret={false}
+                        onChange={(v) => set(field.name, v)} />
+            {(field.hint || field.type === "list") && (
+              <span className="cell-sub">{field.hint}{field.type === "list" ? `${field.hint ? " · " : ""}separate with commas` : ""}</span>
+            )}
+            {existing && field.bound && <span className="cell-sub">Changing this needs the credentials again.</span>}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
   return (
     <AccessibleDialog open drawer onClose={onClose} icon={<connector.icon aria-hidden="true" />}
       eyebrow={`${connector.category} connector`}
@@ -221,54 +281,60 @@ export function SourceDialog({ form, connector, existing, keyConfigured, onClose
           <span className="cell-sub">Letters, digits, dots, dashes and underscores. It names the source in scans and reports.</span>
         </div>
       )}
-      {/* web W42: the access the connector needs, and what to set up before this form */}
+      {/* web W43a: how it signs in, with that method's fields and secrets under it */}
+      <h3 className="sf-section">Sign In</h3>
+      {form.methods.length > 1 && (
+        <div role="radiogroup" aria-label="How it signs in" className="sf-methods">
+          {form.methods.map((m) => (
+            <label key={m.id} className={`sf-method${m.id === method.id ? " is-on" : ""}`}>
+              <input type="radio" name="sf-method" value={m.id} checked={m.id === method.id}
+                     onChange={() => choose(m.id)} />
+              <span>{m.label}</span>
+            </label>
+          ))}
+        </div>
+      )}
       <div className="sf-auth">
-        <span className="sf-auth-title">{connector.access}</span>
+        <span className="sf-auth-title">{method.label}</span>
         <details className="sf-setup">
           <summary>Setup requirements</summary>
-          <ul>{connector.setup.map((step) => <li key={step}>{step}</li>)}</ul>
+          <ul>{method.setup.map((step) => <li key={step}>{step}</li>)}</ul>
         </details>
       </div>
-      <fieldset className="sf-group">
-        <legend className="sr-only">Connection</legend>
-        {form.fields.filter((f) => !HIDDEN.has(f.name)).map((field) => {
-          const id = `sf-${field.name}`;
-          return (
-            <div className="field" key={field.name}>
-              <label id={`${id}-label`} htmlFor={id} className="field-label">
-                {field.label}{optional(field) && <span className="muted"> · optional</span>}
-              </label>
-              <FieldInput field={field} id={id} value={values[field.name]} secret={false}
-                          onChange={(v) => set(field.name, v)} />
-              {(field.hint || field.type === "list") && (
-                <span className="cell-sub">{field.hint}{field.type === "list" ? `${field.hint ? " · " : ""}separate with commas` : ""}</span>
-              )}
-              {existing && field.bound && <span className="cell-sub">Changing this needs the credentials again.</span>}
-            </div>
-          );
-        })}
-      </fieldset>
+      {fieldsOf((f) => method.fields.includes(f.name))}
       {needsCredentials && (
         <fieldset className="sf-group">
-          <legend className="field-label"><Lock aria-hidden="true" className="sf-icon" />Credentials</legend>
-          <p className="cell-sub">
-            {existing?.credentials.set
-              ? `Saved by ${existing.credentials.set_by ?? "an admin"}${existing.credentials.set_ms ? ` on ${formatDateTime(existing.credentials.set_ms)}` : ""}. Leave blank to keep them.`
-              : form.credentials_optional ? "Leave blank to use the server's own access (its role)."
-              : "Kept encrypted on the server and never shown again."}
-          </p>
-          {form.credentials.map((field) => {
+          <legend className="sr-only">Secrets</legend>
+          {methodSecrets.map((field) => {
             const id = `sf-secret-${field.name}`;
             return (
               <div className="field" key={field.name}>
-                <label id={`${id}-label`} htmlFor={id} className="field-label">{field.label}</label>
+                <label id={`${id}-label`} htmlFor={id} className="field-label">
+                  <Lock aria-hidden="true" className="sf-icon" />{field.label}</label>
                 <FieldInput field={field} id={id} value={values[`secret:${field.name}`] ?? ""} secret
                             onChange={(v) => set(`secret:${field.name}`, v)} />
                 {field.hint && <span className="cell-sub">{field.hint}</span>}
               </div>
             );
           })}
+          <p className="cell-sub">
+            {existing?.credentials.set
+              ? `Saved by ${existing.credentials.set_by ?? "an admin"}${existing.credentials.set_ms ? ` on ${formatDateTime(existing.credentials.set_ms)}` : ""}. Leave blank to keep them.`
+              : "Kept encrypted on the server and never shown again."}
+          </p>
         </fieldset>
+      )}
+      {form.fields.some((f) => (f.section ?? "connection") === "connection" && !HIDDEN.has(f.name)) && (
+        <>
+          <h3 className="sf-section">Connection</h3>
+          {fieldsOf((f) => (f.section ?? "connection") === "connection")}
+        </>
+      )}
+      {form.fields.some((f) => f.section === "scan") && (
+        <details className="sf-scan">
+          <summary>What to Scan</summary>
+          {fieldsOf((f) => f.section === "scan")}
+        </details>
       )}
       {pinned && (
         <p className="cell-sub sf-pinned"><KeyRound aria-hidden="true" className="sf-icon" />Host key trusted: {String(values.host_key).split(" ")[0]}</p>
