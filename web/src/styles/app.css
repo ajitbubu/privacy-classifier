@@ -1025,6 +1025,7 @@ td .cell-sub { display: block; font-size: 12px; }
 .sf-scan > summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 .sf-scan[open] > summary { margin-bottom: 12px; }
 /* gap T59: Scan a Folder, one level of the scanning machine's folders at a time */
+.fs-picker { display: flex; flex-direction: column; gap: 8px; }  /* web W44: in the panel */
 .fs-current { display: flex; flex-direction: column; gap: 4px; }
 .fs-path { overflow-wrap: anywhere; }
 .fs-nav { display: flex; flex-wrap: wrap; gap: 8px; }

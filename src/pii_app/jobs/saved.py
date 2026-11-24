@@ -448,7 +448,20 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             "It reaches every mailbox in the tenant.",
             "Narrow it to the mailboxes listed below with an Exchange Online application access "
             "policy (New-ApplicationAccessPolicy, RestrictAccess, a mail-enabled security group).",
-            _ENTRA_SECRET)),),
+            _ENTRA_SECRET)),
+        # web W44 (decided 2026-11-24): a person's sign-in reads what that person may open: their
+        # own mailbox, and shared mailboxes they have been given access to; no other mailbox
+        AuthMethod(
+            "sign_in", "OAuth 2.0 · sign in with Microsoft (delegated)",
+            ("tenant_id", "client_id"), ("client_secret", "refresh_token"), (*_ENTRA,
+                "Add a Web platform with the callback URL below as a redirect URI.",
+                "Give it the Microsoft Graph delegated permissions in the scopes below "
+                "(Mail.Read for the person's own mailbox, Mail.Read.Shared for mailboxes shared "
+                "with them).", _ENTRA_SECRET,
+                "Sign in as the person whose mail is scanned. List their address, and any shared "
+                "mailbox they have Read access to: no other mailbox can be opened this way."),
+            sign_in="microsoft",
+            scopes=("offline_access", "User.Read", "Mail.Read", "Mail.Read.Shared"))),
     "salesforce": (AuthMethod(
         "client_credentials", "OAuth 2.0 · client credentials flow (Connected App)",
         ("login_url", "client_id"), ("client_secret",), (
@@ -905,9 +918,11 @@ def _source(kind: str, form: dict[str, Any],
                  "tls_verify": form["tls"] == "verify", **common},
                 {"password_secret": credentials["password"]})
     if kind == "m365mail":  # gap T63
+        secret_fields = {"client_secret_secret": credentials["client_secret"]}
+        if "refresh_token" in credentials:  # web W44: signed in, reads as that person
+            secret_fields["refresh_token_secret"] = credentials["refresh_token"]
         return ({"kind": "m365mail", "tenant_id": form["tenant_id"], "client_id": form["client_id"],
-                 "mailboxes": form["mailboxes"], "since_days": form["since_days"]},
-                {"client_secret_secret": credentials["client_secret"]})
+                 "mailboxes": form["mailboxes"], "since_days": form["since_days"]}, secret_fields)
     if kind in ("sharepoint", "onedrive"):  # gap T60: OneDrive reads as SharePoint does
         where = (("site_hostname", "site_path", "drive", "folder") if kind == "sharepoint"
                  else ("user", "folder"))

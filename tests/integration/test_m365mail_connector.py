@@ -45,6 +45,7 @@ class Graph:
                       "alex@contoso.example": {"m9": _mime(9)}}
         self.listed, self.queries, self.read = [], [], []
         self.bad_secret = self.forbid = self.foreign_next = False
+        self.grants: list[str] = []  # web W44: the token grant each request used
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -60,6 +61,10 @@ class Graph:
                 body = self.rfile.read(int(self.headers["Content-Length"])).decode()
                 if outer.bad_secret or "client_secret=s3cret" not in body:
                     return self._send(401, {"error": "invalid_client"})
+                grant = "refresh_token" if "grant_type=refresh_token" in body else "client_credentials"
+                outer.grants.append(grant)
+                if grant == "refresh_token" and "refresh_token=rt-ok" not in body:
+                    return self._send(400, {"error": "invalid_grant"})
                 self._send(200, {"access_token": TOKEN, "expires_in": 3599})
 
             def do_GET(self):
@@ -195,3 +200,18 @@ def test_plain_http_endpoints_are_refused(tmp_path):
                     "client_secret_secret: x, mailboxes: [a@b.c], graph_url: 'http://graph.example/v1.0'}\n")
     with pytest.raises(JobConfigError):
         load_job(str(path))
+
+
+# web W44: mail someone signed in to is read with their refresh token (delegated); a revoked one
+# fails with the connector's auth code, never as zero findings.
+def test_a_signed_in_mailbox_reads_with_its_refresh_token(graph, tmp_path):
+    from pii_app.connectors.base import SourceError
+
+    token = tmp_path / "refresh.token"
+    token.write_text("rt-ok\n")
+    assert list(connector(graph, refresh_token_secret=str(token)).list_assets())
+    assert graph.grants == ["refresh_token"]
+    token.write_text("rt-revoked")
+    with pytest.raises(SourceError) as error:
+        list(connector(graph, refresh_token_secret=str(token)).list_assets())
+    assert error.value.code == "m365mail_auth_failed"

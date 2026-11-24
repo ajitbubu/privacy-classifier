@@ -387,13 +387,6 @@ export interface FolderListing {
   path: string | null; parent: string | null; supported_files: number; truncated: boolean;
   folders: { name: string; path: string }[];
 }
-export interface NewFolderSource {
-  name: string; path: string; interval_minutes: number | null; scan_now: boolean;
-}
-export interface FolderSource extends NewFolderSource {
-  root: string; created_by: string; created_ms: number;
-  requested_by: string | null; requested_ms: number | null;
-}
 
 /** web W21: a generated report, without its content. */
 export type ReportKind = "summary" | "inventory" | "record" | "risk";

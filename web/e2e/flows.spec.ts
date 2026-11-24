@@ -440,8 +440,8 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
   }
   // Each connector's dialog stays inside the panel: a job file's long lines scroll, never widen
   // it (the dialog grid's column grew to the longest line and the content spilled out). For an
-  // administrator a connector opens its form (web W24), a folder the folder picker; the job
-  // file is one click away.
+  // administrator a connector opens its form (web W24; a folder too, web W44); the job file is
+  // one click away.
   await rail.getByRole("link", { name: /^Sources/ }).click();
   const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
     el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
@@ -449,12 +449,9 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
     // web W42: from the catalog's card
     await page.getByRole("region", { name: "Available Connectors" })
       .getByRole("button", { name: new RegExp(`^Set up ${connector}`) }).click();
-    if (connector === "Folder or file share") {
-      const picker = page.getByRole("dialog", { name: "Scan a Folder on This Server" });
-      await expect(picker).toBeVisible();
-      expect(await fits(picker)).toBe(0);
-      await picker.getByRole("button", { name: "Close" }).click();
-      continue;
+    if (connector === "Folder or file share") {  // web W44: the same panel, the folder picker in it
+      const panel = page.getByRole("dialog", { name: "Folder on this server configuration" });
+      await expect(panel.getByRole("group", { name: "Folder" })).toBeVisible();
     }
     const form = page.getByRole("dialog", { name: / configuration$/ });
     await expect(form.getByRole("button", { name: "Test Connection" })).toBeEnabled();

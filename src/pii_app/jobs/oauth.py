@@ -83,6 +83,7 @@ PROVIDERS = {
                        "consent select_account", False, (("access_type", "offline"),)),
 }
 KIND_PROVIDER = {"salesforce": "salesforce", "sharepoint": "microsoft", "onedrive": "microsoft",
+                 "m365mail": "microsoft",  # web W44
                  "gdrive": "google"}
 GOOGLE_SIGN_IN = "https://accounts.google.com"
 MICROSOFT_AUTHORITY = "https://login.microsoftonline.com"
