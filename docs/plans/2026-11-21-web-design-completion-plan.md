@@ -605,15 +605,17 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     the scanner's own account · read access, the folder, What to Scan, Scan again, Test
     Connection, Save Configuration, the job file one click away), with the folder picker as its
     Folder field (web/src/pages/FolderPicker.tsx); the connection's name follows the folder until
-    it is typed. It saves through /v1/saved-sources (kind fs; the folder is checked against
-    PII_SCAN_ROOTS on test, save and every run, as before). Folder sources made with the old
-    dialog keep working and scanning; /v1/folder-sources stays for them.
+    it is typed, and a new folder is scanned once unless a schedule is chosen, as before (decided
+    by the user 2026-11-24). It saves through /v1/saved-sources (kind fs; the folder is checked
+    against PII_SCAN_ROOTS on test, save and every run, as before). Folder sources made with the
+    old dialog keep working and scanning; /v1/folder-sources stays for them.
   - **Microsoft 365 Mail** had app registration (client credentials) only. It now also has
     "OAuth 2.0 · sign in with Microsoft (delegated)", as SharePoint Online and OneDrive do: scopes
     offline_access User.Read Mail.Read Mail.Read.Shared, so it reads the signed-in person's own
     mailbox and the shared mailboxes they may open, of those listed (decided by the user
-    2026-11-24); any other listed mailbox fails with m365mail_mailbox_missing. App registration
-    stays the way to scan many mailboxes.
+    2026-11-24); a listed mailbox they may not open fails with m365mail_access_denied (one that
+    does not exist, m365mail_mailbox_missing). App registration stays the way to scan many
+    mailboxes.
   - SQL, MongoDB, SFTP, S3 and SharePoint Server have no OAuth: they sign in with a database user,
     a key or NTLM, which the panel's Sign In section says.
 

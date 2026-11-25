@@ -9,8 +9,9 @@
  * Credentials are write-only and kept encrypted on the server. The job file stays one click
  * away, and is what other roles see.
  *
- * gap T59: a folder on the scanning machine needs no job file: an administrator picks it
- * (Scan a Folder) and the worker reads it in place, now and optionally on an interval.
+ * gap T59, web W44: a folder on the scanning machine needs no job file: an administrator sets it
+ * up in the same panel, picking the folder there (FolderPicker.tsx), and the worker reads it in
+ * place, now and optionally on an interval.
  */
 import { CircleCheck, Cloud, Copy, Database, Download, Folder, FolderOpen, Lock, Mail, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";

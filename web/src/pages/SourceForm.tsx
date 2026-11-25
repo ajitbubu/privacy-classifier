@@ -169,7 +169,10 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
     form.fields.map((f) => [f.name, initial(f, existing?.settings[f.name])])));
   const [name, setName] = useState(existing?.name ?? "");
   const [renamed, setRenamed] = useState(false);  // web W44: a folder names the connection until typed
-  const [rescan, setRescan] = useState(String(existing?.interval_minutes ?? (existing ? "none" : "1440")));
+  // web W44 (decided 2026-11-24): a new folder is scanned once unless a schedule is chosen, as the
+  // old Scan a Folder dialog did; other new sources are scanned daily
+  const [rescan, setRescan] = useState(String(existing?.interval_minutes
+    ?? (existing || form.kind === "fs" ? "none" : "1440")));
   const [scanNow, setScanNow] = useState(true);
   const [result, setResult] = useState<SourceTestResult | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
