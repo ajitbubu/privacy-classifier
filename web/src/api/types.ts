@@ -135,6 +135,9 @@ export interface PreviewRow {
   /** web W15: its place in the file (a page, message part, block of rows), the place's id
    *  for ?place=, and its own position there ("Page 2 · form fields", "Row 14"). */
   place: string; place_key: string; where: string;
+  /** web W15: with ?compare=: what the copy would hold with that default style, and the
+   *  style the finding would get (a type rule or Keep comes out the same). */
+  after_compare?: string | null; style_compare?: Style | null;
 }
 /** web W15: one page, message part or block of rows of a file, with its findings. */
 export interface PreviewPlace { key: string; label: string; count: number; redact: number; keep: number }
@@ -148,6 +151,8 @@ export interface Preview {
   /** web W15: how many findings these pages are cut from (all, a file's, a place's, or the
    *  first of every place), and every file's places in document order. */
   rows_total: number; places: PreviewFilePlaces[];
+  /** web W15: the style shown beside the one to apply; never part of `hashes`. */
+  compare: Style | null;
   hashes: Record<string, string>; totals: { redact: number; keep: number; keep_needs_review: number };
   types: { entity: string; type_name: string; count: number; redact: number; keep: number;
            rule: { decision: "redact" | "keep"; style: Style | null; reason: string | null } | null }[];

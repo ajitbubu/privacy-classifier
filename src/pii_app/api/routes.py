@@ -1596,20 +1596,24 @@ def get_preview(scan_id: str, request: Request, page: int = Query(1, ge=1),
                 style: str | None = None, file: str | None = Query(None, max_length=64),
                 place: str | None = Query(None, max_length=200),
                 first: int | None = Query(None, ge=1, le=MAX_FIRST),
-                up: Uploads = Depends(uploads)) -> Any:
+                compare: str | None = None, up: Uploads = Depends(uploads)) -> Any:
     """One page (25 rows) of findings with masked values, their effective
     decisions, the per-type Decisions table, and the hashes to send back on
     approval. Masked strings are computed now and never stored.
     web W15: file= and place= narrow the rows to one file or one of its places (from
-    `places`); first=N gives the first N findings of every place instead."""
+    `places`); first=N gives the first N findings of every place instead; compare=<style>
+    adds what each row would be with that default style (offered as styles are: a keyed or
+    vault style only where it is configured), never part of the hashes."""
     scan = _scan(up, scan_id)
     settings = request.app.state.settings
     chosen = _style(scan, style)
     _check_style(chosen, up)
+    if compare is not None:
+        _check_style(compare, up)
     try:
         return build_preview(up.store, up.storage, scan_id, page, chosen,
                              PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
-                             file=file, place=place, first=first)
+                             file=file, place=place, first=first, compare=compare)
     except PreviewInputError as exc:
         raise HTTPException(422, str(exc)) from None
 

@@ -503,15 +503,27 @@ def after_text(value: str, entity: str, effective: str | None, options: StyleOpt
                 options, label_number, b"", PREVIEW_TOKEN if effective in VAULT_STYLES else "")
 
 
+def _after(value: str, r: Any, effective: str | None, output: str, options: StyleOptions) -> str | None:
+    # web W36: a PDF copy draws a black box whatever the style, and leaves its form fields
+    # out, so After shows that, not the style's output.
+    return (None if output == "removed" else
+            after_text(value, r["entity"], effective if output == "text" or effective is None
+                       else "blackout", options, r["label_number"]))
+
+
 def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partly: set[str], style: str,
-          options: StyleOptions, config: dict[str, Any]) -> list[dict[str, Any]]:
+          options: StyleOptions, config: dict[str, Any], compare: str | None = None) -> list[dict[str, Any]]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
         place = place_of(r["locus"])  # web W15
         effective = effective_style(r["decision"], r["style"], r["entity"], config, style)
+        # web W15: the same finding with another default style; a per-type or per-finding
+        # style, or Keep, comes out the same in both.
+        compared = (effective_style(r["decision"], r["style"], r["entity"], config, compare)
+                    if compare is not None else None)
         output = section_output(files[r["scan_file_id"]]["extension"], _locus(r["locus"]))
-        masked = after = None
+        masked = after = after_compare = None
         unavailable = source if isinstance(source, str) else None
         if unavailable is None:
             try:
@@ -522,11 +534,9 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
                 unavailable = "source_unavailable"
             else:
                 masked = shape(value, r["entity"])  # web K1
-                # web W36: a PDF copy draws a black box whatever the style, and leaves its
-                # form fields out, so After shows that, not the style's output.
-                after = (None if output == "removed" else
-                         after_text(value, r["entity"], effective if output == "text" or effective is None
-                                    else "blackout", options, r["label_number"]))
+                after = _after(value, r, effective, output, options)
+                if compare is not None:
+                    after_compare = _after(value, r, compared, output, options)
                 del value
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
@@ -534,6 +544,7 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
             "place": place.label, "place_key": place.key, "where": place.where,
             "entity": r["entity"], "type_name": DATA_TYPES.get(r["entity"], ("", r["entity"]))[1],
             "masked": masked, "after": after, "unavailable_reason": unavailable, "output": output,
+            **({"after_compare": after_compare, "style_compare": compared} if compare is not None else {}),
             "decision": r["decision"], "style": effective, "reason": r["reason"],
             "provenance": r["provenance"],
             "partly_redacted": r["occurrence_id"] in partly,
@@ -620,8 +631,9 @@ def _select(resolved: list[Any], files: dict[str, Any], file: str | None, place:
 
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
                   style: str, limits: PreviewLimits | None = None, *, file: str | None = None,
-                  place: str | None = None, first: int | None = None) -> dict[str, Any]:
-    if style not in STYLES:
+                  place: str | None = None, first: int | None = None,
+                  compare: str | None = None) -> dict[str, Any]:
+    if style not in STYLES or (compare is not None and compare not in STYLES):
         raise ValueError("unknown_style")
     if first is not None and not 1 <= first <= MAX_FIRST:
         raise PreviewInputError("first_out_of_range")
@@ -637,7 +649,7 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     with ExitStack() as stack:
         sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
         out_rows = _rows(rows, sources, files, partly, style,
-                         style_options(scan["config"].get("style_options")), scan["config"])
+                         style_options(scan["config"].get("style_options")), scan["config"], compare)
 
     types: dict[str, dict[str, Any]] = {}
     for r in resolved:
@@ -655,6 +667,8 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     log.info("preview viewed", extra={"scan_id": scan_id, "page": page, "rows": len(out_rows)})
     return {
         "page": page, "page_size": PAGE_SIZE, "total": len(resolved), "style": style,
+        # web W15: the style shown beside it for comparison; never part of `hashes`.
+        "compare": compare,
         # web W15: how many findings the pages are cut from (all, a file's, a place's, or the
         # first of every place), and each file's places.
         "rows_total": len(selected), "places": _places(resolved, files, scan),

@@ -17,7 +17,7 @@ const HASHES = { occurrences: "o", config: "c", style: "s1", sources: "x" };
 
 function preview(extra: Partial<Preview> = {}): Preview {
   return {
-    page: 1, page_size: 25, total: 2, rows_total: 2, style: "label", hashes: HASHES,
+    page: 1, page_size: 25, total: 2, rows_total: 2, style: "label", compare: null, hashes: HASHES,
     places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null,
                places: [{ key: "text", label: "Text", count: 2, redact: 1, keep: 1 }] }], totals: { redact: 2, keep: 0, keep_needs_review: 0 },
     types: [{ entity: "EMAIL", type_name: "Email address", count: 1, redact: 1, keep: 0, rule: null },
@@ -180,6 +180,46 @@ describe("Samples by page or message", () => {
     expect(screen.getByRole("button", { name: "form.pdf, Page 1: 4 findings, looked at" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "form.pdf, Page 2: 1 finding" })).toBeTruthy();
     expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  });
+});
+
+// web W15
+describe("Compare with", () => {
+  const compared = preview({ compare: "asterisks", rows: preview().rows.map((r) => ({
+    ...r, after_compare: r.decision === "keep" ? null : "****.******@*******.***", style_compare: r.style && "asterisks" })) });
+
+  it("shows a second style beside the one to apply, and keeps the approval as it is", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({ "POST /v1/upload-scans/s1/approve": { run_id: "r1", state: "queued" } });
+    await user.click(await screen.findByRole("checkbox"));
+    const group = screen.getByRole("group", { name: "Compare with" });
+    await user.click(within(group).getByRole("button"));
+    await user.click(within(group).getByRole("option", { name: "Compare with Asterisks" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("compare=asterisks"))).toBe(true));
+    expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");  // still ticked
+    await user.click(screen.getByRole("button", { name: /Approve and Redact/ }));
+    await screen.findByText("Results page");
+    expect(bodyOf(fetchMock, "POST", "/approve")).toEqual({ style: "label", hashes: HASHES, confirm: true });
+  });
+
+  it("adds a With column, and a kept finding is as is in both", async () => {
+    renderScreen({ "GET /v1/upload-scans/s1/preview": compared });
+    const table = await screen.findByRole("table", { name: "Findings" });
+    expect(within(table).getByRole("columnheader", { name: "With Asterisks" })).toBeTruthy();
+    expect(within(table).getByText("****.******@*******.***")).toBeTruthy();
+    expect(within(table).getAllByText("Kept as is")).toHaveLength(2);
+  });
+
+  it("offers no comparison with the style already applied, and drops it when that style is applied", async () => {
+    const user = userEvent.setup();
+    renderScreen({});
+    const group = await screen.findByRole("group", { name: "Compare with" });
+    await user.click(within(group).getByRole("button"));
+    expect(within(group).queryByRole("option", { name: "Compare with Label" })).toBeNull();
+    await user.click(within(group).getByRole("option", { name: "Compare with Black Out" }));
+    await user.click(screen.getByRole("tab", { name: "Black Out" }));
+    expect(within(screen.getByRole("group", { name: "Compare with" })).getByRole("button").textContent)
+      .toContain("Compare with: nothing");
   });
 });
 

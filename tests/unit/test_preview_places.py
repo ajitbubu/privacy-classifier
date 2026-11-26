@@ -163,3 +163,45 @@ def test_the_detection_viewer_names_places_with_the_same_words(client):  # noqa:
     spans = {span["occurrence_id"]: span["where"] for s in doc["sections"] for span in s["spans"]}
     assert all(spans[r["occurrence_id"]] == r["where"] for r in body["rows"] if r["occurrence_id"] in spans)
     assert spans and "sam.lee" not in json.dumps(doc)
+
+
+# web W15: compare another default style without changing what is approved.
+def test_compare_shows_another_style_beside_the_one_to_apply(client):  # noqa: F811
+    scan_id = scanned(client)
+    plain = preview(client, scan_id, style="label")
+    body = preview(client, scan_id, style="label", compare="asterisks")
+    assert body["compare"] == "asterisks" and plain["compare"] is None
+    assert body["hashes"] == plain["hashes"]  # compare is never part of the approval
+    assert [r["after"] for r in body["rows"]] == [r["after"] for r in plain["rows"]]
+    for row in body["rows"]:
+        assert row["after_compare"] and set(row["after_compare"]) <= {"*", "@", ".", " ", "+"}, row
+        assert row["style_compare"] == "asterisks"
+    assert "after_compare" not in plain["rows"][0]
+    assert "alex.morgan" not in json.dumps(body)
+
+
+def test_a_type_rule_or_keep_looks_the_same_in_both(client):  # noqa: F811
+    scan_id = scanned(client)
+    rows = preview(client, scan_id)["rows"]
+    email = next(r for r in rows if r["entity"] == "EMAIL")
+    other = next(r for r in rows if r["entity"] != "EMAIL")
+    assert client.put(f"/v1/upload-scans/{scan_id}/decisions/types/EMAIL",
+                      json={"decision": "redact", "style": "blackout"}, headers=NAMED).status_code == 200
+    assert client.put(f"/v1/upload-scans/{scan_id}/decisions/findings/{other['occurrence_id']}",
+                      json={"decision": "keep", "reason": "Helpline"}, headers=NAMED).status_code == 200
+    rows = {r["occurrence_id"]: r for r in preview(client, scan_id, style="label", compare="asterisks")["rows"]}
+    assert rows[email["occurrence_id"]]["after_compare"] == rows[email["occurrence_id"]]["after"]
+    assert rows[email["occurrence_id"]]["style_compare"] == "blackout"
+    kept = rows[other["occurrence_id"]]
+    assert kept["after"] is None and kept["after_compare"] is None and kept["style_compare"] is None
+
+
+@pytest.mark.parametrize("compare, status, code", [
+    ("hash", 409, "pseudonym_key_not_configured"),
+    ("tokenize", 409, "vault_not_configured"),
+    ("rainbow", 422, "unknown_style"),
+])
+def test_compare_is_refused_for_a_style_this_server_cannot_write(client, compare, status, code):  # noqa: F811
+    scan_id = scanned(client)
+    response = client.get(f"/v1/upload-scans/{scan_id}/preview", params={"compare": compare}, headers=NAMED)
+    assert response.status_code == status and response.json()["detail"] == code

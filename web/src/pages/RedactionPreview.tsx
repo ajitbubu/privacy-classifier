@@ -9,7 +9,9 @@
  *  - per-file "Will also be removed" panel; Approve and Redact sends the hashes
  *    of what is on screen, and a stale snapshot opens "Something changed";
  *  - web W15: Samples by page or message: the first findings of every place by default, or
- *    one place's; the places shown are counted for this visit only, never stored.
+ *    one place's; the places shown are counted for this visit only, never stored. "Style to
+ *    apply" is what the approval sends; "Compare with" shows a second style beside it and
+ *    never changes the approval.
  */
 import { ArrowLeft, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -55,8 +57,10 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const [style, setStyle] = useState<Style>(scan.config.style ?? "label");
   // web W15: null shows the first SAMPLES_PER_PLACE findings of every place; else one file or place
   const [sample, setSample] = useState<{ file: string; place?: string } | null>(null);
-  const preview = usePoll(() => api.preview(scan.id, page, style, sample ?? { first: SAMPLES_PER_PLACE }), null,
-                          [scan.id, page, style, sample?.file, sample?.place]);
+  const [compare, setCompare] = useState<Style | null>(null);
+  const preview = usePoll(() => api.preview(scan.id, page, style,
+                                            { ...(sample ?? { first: SAMPLES_PER_PLACE }), ...(compare ? { compare } : {}) }),
+                          null, [scan.id, page, style, sample?.file, sample?.place, compare]);
   const seen = useSeenPlaces(preview.data);
   // gap T26b: hash and pseudonymize only where the server has their key.
   const limits = usePoll(api.limits, null);
@@ -124,13 +128,18 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
       {preview.error && !data && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}</p>}
 
       <div className="style-bar">
-        <span id="style-label" className="field-label">Default style</span>
+        <span id="style-label" className="field-label">Style to apply</span>
         <TabsList variant="line" className="tabs44" aria-labelledby="style-label">
           {styles.map((s) => (
             <TabsTrigger key={s} active={style === s}
-                         onSelect={() => { setStyle(s); setChecked(false); }}>{STYLE_NAMES[s]}</TabsTrigger>
+                         onSelect={() => { setStyle(s); setChecked(false); if (compare === s) setCompare(null); }}>{STYLE_NAMES[s]}</TabsTrigger>
           ))}
         </TabsList>
+        {/* web W15: a second style to look at; the approval and the tick box stay as they are */}
+        <Select className="h44" size="lg" aria-label="Compare with" value={compare ?? "none"}
+                options={[{ value: "none", label: "Compare with: nothing" },
+                          ...styles.filter((s) => s !== style).map((s) => ({ value: s, label: `Compare with ${STYLE_NAMES[s]}` }))]}
+                onValueChange={(v: string) => setCompare(v === "none" ? null : v as Style)} />
       </div>
 
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
@@ -369,6 +378,7 @@ function FindingsTable({ data, page, onPage, readOnly, sampled, onSet }: {
         <TableHeader><TableRow>
           <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Where</TableHead><TableHead>Data Type</TableHead>
           <TableHead>Before</TableHead><TableHead>After</TableHead>
+          {data.compare && <TableHead>With {STYLE_NAMES[data.compare]}</TableHead>}
           <TableHead style={{ paddingRight: 20 }}>Decision</TableHead>
         </TableRow></TableHeader>
         <TableBody>
@@ -379,16 +389,12 @@ function FindingsTable({ data, page, onPage, readOnly, sampled, onSet }: {
               <TableCell>{r.type_name}</TableCell>
               <TableCell className="ex">{r.masked ?? <span className="muted">{UNAVAILABLE[r.unavailable_reason ?? ""] ?? "—"}</span>}</TableCell>
               <TableCell className="ex">
-                {r.output === "removed" ? <span className="muted">Left out of the copy (form field)</span>
-                  : r.decision === "keep" ? <span className="muted">Kept as is</span>
-                  : (r.after ?? <span className="muted">—</span>)}
-                {r.output === "boxes" && r.decision === "redact" && r.after && (
-                  <span className="muted" style={{ display: "block", fontSize: 12 }}>A black box: PDF pages become images</span>
-                )}
+                <Written row={r} after={r.after} />
                 {r.partly_redacted && (
                   <span className="partly">Partly redacted: overlaps a redacted finding</span>
                 )}
               </TableCell>
+              {data.compare && <TableCell className="ex"><Written row={r} after={r.after_compare ?? null} /></TableCell>}
               <TableCell style={{ paddingRight: 20, minWidth: 220, whiteSpace: "normal" }}>
                 {r.provenance === "occurrence" ? (
                   <>
@@ -427,6 +433,20 @@ function FindingsTable({ data, page, onPage, readOnly, sampled, onSet }: {
       <p className="table-note">
         {sampled ? `${data.rows_total} samples` : `${data.rows_total} findings here`} · {data.total} findings in all · {data.page_size} per page.</p>
     </section>
+  );
+}
+
+/** What the copy holds for a finding: the style's output, a black box, left out, or as is. */
+function Written({ row, after }: { row: PreviewRow; after: string | null }) {
+  return (
+    <>
+      {row.output === "removed" ? <span className="muted">Left out of the copy (form field)</span>
+        : row.decision === "keep" ? <span className="muted">Kept as is</span>
+        : (after ?? <span className="muted">—</span>)}
+      {row.output === "boxes" && row.decision === "redact" && after && (
+        <span className="muted" style={{ display: "block", fontSize: 12 }}>A black box: PDF pages become images</span>
+      )}
+    </>
   );
 }
 
