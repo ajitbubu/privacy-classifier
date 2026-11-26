@@ -197,3 +197,14 @@ def test_only_the_owner_controls_a_run_when_owners_are_asked(env, share, monkeyp
     with pytest.raises(ValueError, match="owner_required"):
         store.control_run(run["id"], "stop", "sam", only_owner=True)
     assert store.control_run(run["id"], "stop", "alex", only_owner=True) == "stopped"
+
+
+# web W46: a run names its source by the id the Findings page filters on (?source=)
+def test_a_run_gives_its_sources_id_as_findings_name_it(env, share):  # noqa: F811
+    store, _storage = env
+    store.add_folder_source("share", str(share), None, "alex", scan_now=True)
+    folders(store).run_once()
+    [run] = store.source_runs(0)[0]
+    found = store.source_findings()
+    assert run["status"] == "completed" and found
+    assert {f["source_id"] for f in found} == {run["source_id"]}

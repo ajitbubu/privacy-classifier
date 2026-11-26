@@ -988,6 +988,7 @@ class Store:
                           runs.c.assets_total, runs.c.assets_done, runs.c.findings_found,
                           runs.c.started_by, runs.c.control, runs.c.control_by, runs.c.error_code,
                           runs.c.summary, sources.c.name, sources.c.kind,
+                          sources.c.id.label("source_id"),
                           folder_sources.c.name.label("folder"))
                 .join(sources, runs.c.source_id == sources.c.id)
                 .outerjoin(folder_sources, folder_sources.c.name == sources.c.name)
@@ -1006,6 +1007,7 @@ class Store:
         found = [r for r in found if r.status != "resumed" or r.started_ms == newest[r.name]]
         rows = [{
             "id": r.id, "source": r.name, "kind": r.kind, "status": r.status,
+            "source_id": r.source_id,  # web W46: its findings are /findings?source=<this>
             "started_ms": r.started_ms, "finished_ms": r.finished_ms,
             "assets_total": r.assets_total, "assets_done": r.assets_done,
             "findings_found": r.findings_found, "started_by": r.started_by,

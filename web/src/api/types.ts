@@ -250,6 +250,8 @@ export interface FileDocument {
  *  Names of the source and of who asked; counts only, never a file's name. */
 export interface SourceRun {
   id: string; source: string; kind: string;
+  /** web W46: the source's id, as the Findings page's source filter takes it. */
+  source_id: string;
   /** "resumed": asked for again after a pause, until the run that goes on has started. */
   status: "running" | "paused" | "resumed" | "stopped" | "completed" | "partial" | "failed" | "abandoned" | "superseded";
   started_ms: number; finished_ms: number | null;

@@ -66,6 +66,13 @@ export function scanLink(scan: Scan): string {
   return `/scans/${scan.id}`;
 }
 
+/** web W46: a finished source run's results: the Findings page narrowed to its source (a
+ *  source's findings are its current ones across runs). null while it is still going. */
+export function runLink(run: SourceRun): string | null {
+  return runState(run).tab === "active" ? null
+    : `/findings?scope=sources&source=${encodeURIComponent(run.source_id)}`;
+}
+
 const SOURCE_KINDS: Record<string, string> = {
   fs: "Folder", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3", sftp: "SFTP",
   sharepoint: "SharePoint", gdrive: "Google Drive", salesforce: "Salesforce", mongodb: "MongoDB",
@@ -216,7 +223,7 @@ export function RunningScans() {
       const ended = run.finished_ms ?? now;
       const elapsed = formatDuration(ended - run.started_ms);
       return {
-        key: `run:${run.id}`, tab: under, name: run.source, link: null,
+        key: `run:${run.id}`, tab: under, name: run.source, link: runLink(run),
         sub: [kindName(run.kind), total != null ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}` : null]
           .filter(Boolean).join(" · "),
         source: run.kind, state,
@@ -366,6 +373,11 @@ export function RunningScans() {
         {(run.status === "paused" || (run.status === "running" && !asked)) && (
           <Button variant="outline" aria-label={`Stop ${run.source}`} disabled={!canRun}
                   onClick={() => setStoppingRun(run)}><CircleStop aria-hidden="true" className="sc-stop" />Stop</Button>
+        )}
+        {runLink(run) && (
+          <Button variant="outline" as={Link} to={runLink(run)!} aria-label={`View Results: ${run.source}`}>
+            View Results
+          </Button>
         )}
       </>
     );
