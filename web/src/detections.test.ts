@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentSpan } from "./api/types";
-import { confidence, foundBy, lines, pieces, sectionTitle, why } from "./detections";
+import { confidence, foundBy, lines, pieces, why } from "./detections";
 
 const span = (start: number, end: number, extra: Partial<DocumentSpan> = {}): DocumentSpan => ({
   occurrence_id: `o${start}`, start, end, entity: "EMAIL", type_name: "Email address", category: "pi",
   detectors: ["rules/0.4.0"], validation: "format", score: null, decision: "redact", needs_review: false,
-  ...extra,
+  where: "Text", ...extra,
 });
 
 // web W33 (K20)
@@ -45,11 +45,7 @@ describe("detection viewer helpers", () => {
     expect(lines(pieces(text, [])).length).toBe(out.length);
   });
 
-  it("names sections, finders, confidence and reasons", () => {
-    expect(sectionTitle("pdf/page/2/form")).toBe("Page 2 · form fields");
-    expect(sectionTitle("pdf/page/1")).toBe("Page 1 · page text");
-    expect(sectionTitle("csv/row/14")).toBe("Row 14");
-    expect(sectionTitle("text")).toBe("Text");
+  it("names finders, confidence and reasons", () => {
     expect(foundBy(["gliner2/2.1.0+labels@870c"])).toBe("Model");
     expect(foundBy(["rules/0.4.0", "gliner2/2.1.0"])).toBe("Model + Rules");
     expect(confidence(0.936)).toBe("94%");

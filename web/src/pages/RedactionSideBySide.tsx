@@ -11,9 +11,12 @@
  *
  * web W40: an image or PDF can be shown as its pages instead (components/PageView.tsx), the
  * page as it looks before and after, for a reviewer who asks.
+ *
+ * web W15: `focus` (Preview's "Show in context", reviewers and admins only, K6) moves the view
+ * to a file and selects a detection; for a page format it opens that page.
  */
 import { Eye, EyeOff, FileImage, Info, TextQuote } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { DocumentSpan, FileDocument, FilePage, Scan, Style } from "../api/types";
@@ -21,7 +24,7 @@ import { PAGE_EXTENSIONS, PageView } from "../components/PageView";
 import { SideBySide, type SideRow } from "../components/SideBySide";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, lines, pieces, sectionTitle, why } from "../detections";
+import { confidence, foundBy, lines, pieces, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { STYLE_NAMES } from "../styleSamples";
 
@@ -34,9 +37,12 @@ const CATEGORY: Record<string, string> = {
   sens: "Sensitive category", oid: "Online identifier", cred: "Credential", custom: "Custom",
 };
 
-export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOriginal, onSet }: {
+/** web W15: where Preview asked the view to go; `seq` makes the same place askable twice. */
+export type Focus = { fileId: string; occurrenceId: string; page: number | null; seq: number };
+
+export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOriginal, onSet, focus = null }: {
   scan: Scan; style: Style; version: number; readOnly: boolean; canSeeOriginal: boolean;
-  onSet: (occurrenceId: string, body: Decision) => void;
+  onSet: (occurrenceId: string, body: Decision) => void; focus?: Focus | null;
 }) {
   const files = scan.files ?? [];
   const [fileId, setFileId] = useState(files.find((f) => f.findings_count > 0)?.id ?? files[0]?.id ?? "");
@@ -51,6 +57,25 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
   // web W40: the page view, a reviewer's choice kept while moving between files
   const [asPage, setAsPage] = useState(false);
   const [page, setPage] = useState<FilePage | null>(null);
+  const [firstPage, setFirstPage] = useState(1);
+  const top = useRef<HTMLElement>(null);
+
+  // web W15 (K6): only a reviewer gets a focus with a page; the page is the original, so
+  // opening it goes through the page route, which records it.
+  useEffect(() => {
+    if (!focus) return;
+    const target = files.find((f) => f.id === focus.fileId);
+    setFileId(focus.fileId);
+    setSelected(focus.occurrenceId);
+    setKeeping(false);
+    if (focus.page && canSeeOriginal && target && PAGE_EXTENSIONS.includes(target.extension)) {
+      setAsPage(true);
+      setFirstPage(focus.page);
+    } else {
+      setFirstPage(1);  // the page view stays the reviewer's choice (review of PR #57)
+    }
+    top.current?.scrollIntoView?.({ block: "start" });
+  }, [focus?.seq]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   const data = doc.data && doc.data.file_id === fileId ? doc.data : null;
   const file = files.find((f) => f.id === fileId);
@@ -82,7 +107,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
     setLoadingOriginal(false);
   }
   const hideOriginal = () => setOriginals((now) => { const next = { ...now }; delete next[fileId]; return next; });
-  const chooseFile = (next: string) => { setFileId(next); setSelected(null); setKeeping(false); };
+  const chooseFile = (next: string) => { setFileId(next); setSelected(null); setKeeping(false); setFirstPage(1); };
   const isOn = (span: DocumentSpan, locus: string) => !!chosen && chosen.locus === locus &&
     span.start <= chosen.span.start && chosen.span.end <= span.end;
 
@@ -139,7 +164,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
 
   const rows: SideRow[] = (data?.sections ?? []).flatMap((section) => {
     const text = original?.[section.locus] ?? section.text;
-    const title = <span className="dv-section-title">{sectionTitle(section.locus)}</span>;
+    const title = <span className="dv-section-title">{section.where}</span>;
     const left = lines(pieces(text, section.spans));
     const redactions = section.redactions ?? [];
     const items: Item[] = [
@@ -183,7 +208,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       </div>
       <dl className="rv-dl">
         <dt>Category</dt><dd>{CATEGORY[d.category] ?? d.category}</dd>
-        <dt>Where</dt><dd>{sectionTitle(chosen.locus)}</dd>
+        <dt>Where</dt><dd>{chosen.span.where}</dd>
         <dt>Found by</dt><dd>{foundBy(d.detectors)}</dd>
         <dt>Confidence</dt><dd>{confidence(d.score) ?? "Rule match"}</dd>
         <dt>Why</dt><dd>{why(d.validation)}</dd>
@@ -217,7 +242,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
     </aside>
   );
   return (
-    <section aria-labelledby="sbs-title" className="rv">
+    <section ref={top} aria-labelledby="sbs-title" className="rv">
       <div className="card dv-bar">
         <div className="section-head">
           <h2 id="sbs-title" className="section-title">Side by Side</h2>
@@ -254,7 +279,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {showPage && (
         <div className="dv-panes">
-          <PageView key={fileId} scanId={scan.id} fileId={fileId} style={style} version={version}
+          <PageView key={`${fileId}:${firstPage}:${focus?.seq ?? 0}`} firstPage={firstPage} scanId={scan.id} fileId={fileId} style={style} version={version}
                     selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage} />
           {detail()}
         </div>
@@ -304,11 +329,11 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
             (for example a page the scan read with OCR). They are redacted or kept as decided; select one
             to see it and decide.</p>
           <ul className="rv-unplaced">
-            {unplaced.map(({ span, locus }) => (
+            {unplaced.map(({ span }) => (
               <li key={span.occurrence_id}>
                 <button type="button" className="dv-row-pick" aria-pressed={chosen?.span.occurrence_id === span.occurrence_id}
                         onClick={() => pick(span.occurrence_id)}>{span.type_name}</button>
-                <span className="muted"> · {sectionTitle(locus)} · {span.decision === "keep" ? "Keep" : "Redact"}</span>
+                <span className="muted"> · {span.where} · {span.decision === "keep" ? "Keep" : "Redact"}</span>
               </li>
             ))}
           </ul>

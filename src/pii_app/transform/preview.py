@@ -21,7 +21,7 @@ import itertools
 import logging
 import multiprocessing
 import threading
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
@@ -127,6 +127,88 @@ def section_output(extension: str, locus: str) -> str:
     if extension == ".pdf":
         return "removed" if locus.endswith("/form") else "boxes"
     return "text"
+
+
+# web W15: where a finding is in its file, in words both Preview and the detection viewer use.
+# A place is a position (page, message part, slide, block of rows), never a name from inside
+# the file: JSON, YAML and XML keys, sheet names and member names stay out of it. Tables, JSON
+# Lines and COBOL records are grouped in blocks of PLACE_ROWS, so a long file has a few places.
+PLACE_ROWS = 1000
+
+
+class Place:
+    """key: the place's id within its file (what ?place= sends back); label: its name;
+    where: the finding's own position inside it; order: document order within the file."""
+
+    def __init__(self, key: str, label: str, where: str, order: tuple[Any, ...]):
+        self.key, self.label, self.where, self.order = key, label, where, order
+
+
+def _block(n: int) -> tuple[int, str]:
+    start = (n - 1) // PLACE_ROWS * PLACE_ROWS + 1
+    return start, f"{start:,}–{start + PLACE_ROWS - 1:,}"
+
+
+def _message(kind: str, parts: list[str]) -> Place | None:
+    """eml/... and msg/...: headers, body N, attachment N (with the place inside it)."""
+    if parts == ["headers"]:
+        return Place(f"{kind}/headers", "Email headers", "Email headers", (0,))
+    if len(parts) == 2 and parts[0] == "body" and parts[1].isdigit():
+        n = int(parts[1])
+        return Place(f"{kind}/body/{n}", f"Email body {n}", f"Email body {n}", (1, n))
+    if len(parts) >= 2 and parts[0] == "attachment" and parts[1].isdigit():
+        n = int(parts[1])
+        inner = _place(parts[2:]) if len(parts) > 2 else None
+        return Place(f"{kind}/attachment/{n}", f"Attachment {n}",
+                     f"Attachment {n}" + (f" · {inner.where}" if inner else ""), (2, n))
+    return None
+
+
+def _place(parts: list[str]) -> Place:
+    kind, rest = (parts[0], parts[1:]) if parts else ("", [])
+    digits = [int(p) for p in rest if p.isdigit()]
+    if kind == "zip" and rest and rest[0].isdigit():
+        n, inner = int(rest[0]), _place(rest[1:])
+        return Place(f"zip/{n}/{inner.key}", f"Member {n} · {inner.label}",
+                     f"Member {n} · {inner.where}", (n, *inner.order))
+    if kind in ("eml", "msg") and (message := _message(kind, rest)):
+        return message
+    if kind in ("pdf", "image") and len(rest) >= 2 and rest[0] in ("page", "frame") and rest[1].isdigit():
+        n = int(rest[1])
+        part = ("read from the picture" if kind == "image"
+                else "form fields" if rest[2:] == ["form"] else "page text")
+        return Place(f"page/{n}", f"Page {n}", f"Page {n} · {part}", (n,))
+    if kind == "pptx" and len(rest) >= 2 and rest[0] == "slide" and rest[1].isdigit():
+        n = int(rest[1])
+        return Place(f"slide/{n}", f"Slide {n}", f"Slide {n}" + (" · notes" if "notes" in rest else ""), (n,))
+    if kind in ("xlsx", "xls") and len(rest) == 4 and rest[0] == "sheet" and rest[2] == "row" \
+            and rest[1].isdigit() and rest[3].isdigit():
+        sheet, row = int(rest[1]), int(rest[3])
+        start, span = _block(row)
+        return Place(f"sheet/{sheet}/rows/{start}", f"Sheet {sheet} · Rows {span}",
+                     f"Sheet {sheet} · Row {row:,}", (sheet, start))
+    if len(rest) == 2 and rest[0] == "row" and rest[1].isdigit():  # CSV, Parquet
+        start, span = _block(int(rest[1]))
+        return Place(f"rows/{start}", f"Rows {span}", f"Row {int(rest[1]):,}", (start,))
+    if kind in ("jsonl", "cobol", "avro") and digits:  # avro/<record>/<field>...
+        n = digits[0]
+        start, span = _block(n)
+        noun = "Line" if kind == "jsonl" else "Record"
+        return Place(f"{noun.lower()}s/{start}", f"{noun}s {span}", f"{noun} {n:,}", (start,))
+    if kind == "docx" and rest[:1] == ["section"] and len(rest) >= 3 and rest[1].isdigit():
+        n, part = int(rest[1]) + 1, rest[2].replace("_", " ")
+        label = f"Section {n} · {part}"
+        return Place(f"section/{n}/{rest[2]}", label, label, (1, n, rest[2]))
+    named = {"docx": "Body", "json": "Fields", "yaml": "Fields", "xml": "Fields",
+             "text": "Text", "txt": "Text", "log": "Log", "html": "Page text", "rtf": "Text"}
+    if kind in named:
+        return Place(kind if kind != "txt" else "text", named[kind], named[kind], (0,))
+    return Place("other", "Other parts", "Other parts", (float("inf"),))  # last in its file
+
+
+def place_of(locus: str) -> Place:
+    """web W15: the place of a finding at this locus (see Place)."""
+    return _place(_locus(locus).split("/"))
 
 
 def pdf_texts(data: bytes) -> dict[str, str]:
@@ -421,14 +503,27 @@ def after_text(value: str, entity: str, effective: str | None, options: StyleOpt
                 options, label_number, b"", PREVIEW_TOKEN if effective in VAULT_STYLES else "")
 
 
+def _after(value: str, r: Any, effective: str | None, output: str, options: StyleOptions) -> str | None:
+    # web W36: a PDF copy draws a black box whatever the style, and leaves its form fields
+    # out, so After shows that, not the style's output.
+    return (None if output == "removed" else
+            after_text(value, r["entity"], effective if output == "text" or effective is None
+                       else "blackout", options, r["label_number"]))
+
+
 def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partly: set[str], style: str,
-          options: StyleOptions, config: dict[str, Any]) -> list[dict[str, Any]]:
+          options: StyleOptions, config: dict[str, Any], compare: str | None = None) -> list[dict[str, Any]]:
     out_rows = []
     for r in rows:
         source = sources[r["scan_file_id"]]
+        place = place_of(r["locus"])  # web W15
         effective = effective_style(r["decision"], r["style"], r["entity"], config, style)
+        # web W15: the same finding with another default style; a per-type or per-finding
+        # style, or Keep, comes out the same in both.
+        compared = (effective_style(r["decision"], r["style"], r["entity"], config, compare)
+                    if compare is not None else None)
         output = section_output(files[r["scan_file_id"]]["extension"], _locus(r["locus"]))
-        masked = after = None
+        masked = after = after_compare = None
         unavailable = source if isinstance(source, str) else None
         if unavailable is None:
             try:
@@ -439,17 +534,17 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
                 unavailable = "source_unavailable"
             else:
                 masked = shape(value, r["entity"])  # web K1
-                # web W36: a PDF copy draws a black box whatever the style, and leaves its
-                # form fields out, so After shows that, not the style's output.
-                after = (None if output == "removed" else
-                         after_text(value, r["entity"], effective if output == "text" or effective is None
-                                    else "blackout", options, r["label_number"]))
+                after = _after(value, r, effective, output, options)
+                if compare is not None:
+                    after_compare = _after(value, r, compared, output, options)
                 del value
         out_rows.append({
             "occurrence_id": r["occurrence_id"], "file_id": r["scan_file_id"],
             "file_name": files[r["scan_file_id"]]["display_name"],
+            "place": place.label, "place_key": place.key, "where": place.where,
             "entity": r["entity"], "type_name": DATA_TYPES.get(r["entity"], ("", r["entity"]))[1],
             "masked": masked, "after": after, "unavailable_reason": unavailable, "output": output,
+            **({"after_compare": after_compare, "style_compare": compared} if compare is not None else {}),
             "decision": r["decision"], "style": effective, "reason": r["reason"],
             "provenance": r["provenance"],
             "partly_redacted": r["occurrence_id"] in partly,
@@ -457,10 +552,102 @@ def _rows(rows: list[Any], sources: dict[str, Any], files: dict[str, Any], partl
     return out_rows
 
 
+# Formats Preview can read values from (source_texts, pdf_texts); the rest say why not.
+SOURCE_MAP_TYPES = frozenset({".txt", ".md", ".log", ".eml", ".xlsx", ".docx", ".json", ".csv", ".pdf"})
+MAX_FIRST = 10
+
+
+class PreviewInputError(ValueError):
+    """web W15: a file, place or first= the scan doesn't have (the API's 422)."""
+
+
+def file_unavailable(scan: dict[str, Any], file: dict[str, Any]) -> str | None:
+    """web W15: why a file's values can't be shown, known without reading it (a file that
+    fails when read is found out only then: source_unavailable)."""
+    if scan["files_state"] != "present":
+        return "files_deleted"
+    if file["size_bytes"] > LARGE_PREVIEW_BYTES:
+        return None if file["extension"] in LARGE_PREVIEW_TYPES else "file_too_large_to_preview"
+    return None if file["extension"] in SOURCE_MAP_TYPES else "format_not_previewable"
+
+
+def _natural(locus: str) -> tuple[tuple[int, int | str], ...]:
+    """A locus in document order: page 2 before page 10 (the store sorts loci as text)."""
+    return tuple((0, int(p)) if p.isdigit() else (1, p) for p in _locus(locus).split("/"))
+
+
+def _places(resolved: list[Any], files: dict[str, Any], scan: dict[str, Any]) -> list[dict[str, Any]]:
+    """web W15: per file, its places in document order with their counts."""
+    from .redaction_service import refusal  # the redaction run's own rule
+
+    out: dict[str, dict[str, Any]] = {
+        f["id"]: {"file_id": f["id"], "name": f["display_name"],
+                  "unavailable_reason": file_unavailable(scan, f),
+                  # why the approval will not give this file a redacted copy, if it won't
+                  "not_redacted_reason": ("files_deleted" if scan["files_state"] != "present"
+                                          else refusal(f)),
+                  # Review of PR #57: a partly scanned email passes that rule, and the run reads
+                  # it to see whether its copy would keep an unscanned attachment (refused if so);
+                  # Preview does not parse it here, so it says the check is still to come.
+                  "checked_on_redaction": (f["coverage"] != "scanned" and scan["files_state"] == "present"
+                                           and refusal(f) is None),
+                  "places": {}}
+        for f in files.values()}
+    for r in resolved:
+        place = place_of(r["locus"])
+        entry = out[r["scan_file_id"]]["places"].setdefault(place.key, {
+            "key": place.key, "label": place.label, "order": place.order,
+            "count": 0, "redact": 0, "keep": 0})
+        entry["count"] += 1
+        entry[r["decision"]] += 1
+    for f in out.values():
+        f["places"] = [{k: v for k, v in p.items() if k != "order"}
+                       for p in sorted(f["places"].values(), key=lambda p: (p["order"], p["key"]))]
+    return [f for f in out.values() if f["places"]]
+
+
+def _select(resolved: list[Any], files: dict[str, Any], file: str | None, place: str | None,
+            first: int | None) -> list[Any]:
+    """web W15: the findings a page is cut from: all of them in the store's order, or one
+    file's, or one place's, or the first `first` of every place, in document order."""
+    if file is None and place is None and first is None:
+        return resolved
+    if file is not None and file not in files:
+        raise PreviewInputError("unknown_file")
+    if place is not None and file is None:
+        raise PreviewInputError("place_needs_file")
+    rank = {file_id: index for index, file_id in enumerate(files)}
+    picked = []
+    for r in resolved:
+        if file is not None and r["scan_file_id"] != file:
+            continue
+        p = place_of(r["locus"])
+        if place is not None and p.key != place:
+            continue
+        picked.append(((rank[r["scan_file_id"]], p.order, p.key, _natural(r["locus"]),
+                        r["locus_start"]), r))
+    if place is not None and not picked:
+        raise PreviewInputError("unknown_place")
+    picked.sort(key=lambda item: item[0])
+    if first is None:
+        return [r for _key, r in picked]
+    out, seen = [], Counter[tuple[str, str]]()
+    for key, r in picked:
+        group = (r["scan_file_id"], key[2])
+        if seen[group] < first:
+            seen[group] += 1
+            out.append(r)
+    return out
+
+
 def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: int,
-                  style: str, limits: PreviewLimits | None = None) -> dict[str, Any]:
-    if style not in STYLES:
+                  style: str, limits: PreviewLimits | None = None, *, file: str | None = None,
+                  place: str | None = None, first: int | None = None,
+                  compare: str | None = None) -> dict[str, Any]:
+    if style not in STYLES or (compare is not None and compare not in STYLES):
         raise ValueError("unknown_style")
+    if first is not None and not 1 <= first <= MAX_FIRST:
+        raise PreviewInputError("first_out_of_range")
     hashes, resolved = store.preview_state(scan_id, style)
     scan = store.get_scan(scan_id)
     if scan is None:  # callers look the scan up first
@@ -468,11 +655,12 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     files = {f["id"]: f for f in store.list_scan_files(scan_id)}
     partly = partly_redacted(resolved)  # per file and locus inside, in O(n log n)
 
-    rows = resolved[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
+    selected = _select(resolved, files, file, place, first)
+    rows = selected[(page - 1) * PAGE_SIZE: page * PAGE_SIZE]
     with ExitStack() as stack:
         sources = _sources(storage, scan, files, rows, stack, limits or PreviewLimits())
         out_rows = _rows(rows, sources, files, partly, style,
-                         style_options(scan["config"].get("style_options")), scan["config"])
+                         style_options(scan["config"].get("style_options")), scan["config"], compare)
 
     types: dict[str, dict[str, Any]] = {}
     for r in resolved:
@@ -490,6 +678,11 @@ def build_preview(store: Store, storage: EncryptedStorage, scan_id: str, page: i
     log.info("preview viewed", extra={"scan_id": scan_id, "page": page, "rows": len(out_rows)})
     return {
         "page": page, "page_size": PAGE_SIZE, "total": len(resolved), "style": style,
+        # web W15: the style shown beside it for comparison; never part of `hashes`.
+        "compare": compare,
+        # web W15: how many findings the pages are cut from (all, a file's, a place's, or the
+        # first of every place), and each file's places.
+        "rows_total": len(selected), "places": _places(resolved, files, scan),
         "hashes": hashes,
         "totals": {"redact": sum(r["decision"] == "redact" for r in resolved),
                    "keep": sum(r["decision"] == "keep" for r in resolved),

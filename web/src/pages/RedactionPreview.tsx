@@ -7,20 +7,25 @@
  *    and Keep with a reason on any single finding; "Partly redacted" when a kept
  *    finding overlaps a redacted one;
  *  - per-file "Will also be removed" panel; Approve and Redact sends the hashes
- *    of what is on screen, and a stale snapshot opens "Something changed".
+ *    of what is on screen, and a stale snapshot opens "Something changed";
+ *  - web W15: Samples by page or message: the first findings of every place by default, or
+ *    one place's; the places shown are counted for this visit only, never stored. "Style to
+ *    apply" is what the approval sends; "Compare with" shows a second style beside it and
+ *    never changes the approval.
  */
 import { ArrowLeft, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Preview, PreviewRow, Scan, Style } from "../api/types";
+import type { Preview, PreviewFilePlaces, PreviewRow, Scan, Style } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
-import { RedactionSideBySide } from "./RedactionSideBySide";
+import { type Focus, RedactionSideBySide } from "./RedactionSideBySide";
 import { errorCopy } from "../copy/errors";
+import { reasonCopy } from "../copy/reasons";
 import { Button, Checkbox, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
 import { usePoll } from "../hooks/usePoll";
@@ -51,7 +56,15 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const announce = useAnnounce();
   const [page, setPage] = useState(1);
   const [style, setStyle] = useState<Style>(scan.config.style ?? "label");
-  const preview = usePoll(() => api.preview(scan.id, page, style), null, [scan.id, page, style]);
+  // web W15: null shows the first SAMPLES_PER_PLACE findings of every place; else one file or place
+  const [sample, setSample] = useState<{ file: string; place?: string } | null>(null);
+  const [compare, setCompare] = useState<Style | null>(null);
+  // web W15 (K6): "Show in context" moves the side by side; reviewers and admins only
+  const [focus, setFocus] = useState<Focus | null>(null);
+  const preview = usePoll(() => api.preview(scan.id, page, style,
+                                            { ...(sample ?? { first: SAMPLES_PER_PLACE }), ...(compare ? { compare } : {}) }),
+                          null, [scan.id, page, style, sample?.file, sample?.place, compare]);
+  const seen = useSeenPlaces(preview.data);
   // gap T26b: hash and pseudonymize only where the server has their key.
   const limits = usePoll(api.limits, null);
   const styles = availableStyles(limits.data);
@@ -115,37 +128,47 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
       <Steps current={2} scanId={scan.id} flow="redaction" />
       <RoleBanner need="reviewer" what="Changing a decision or approving a redaction" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
-      {preview.error && !data && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}</p>}
+      {/* Review of PR #57: a later request can fail too (a style, place or file it can't show) */}
+      {preview.error && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}
+        {data && " The findings below are from before that change."}</p>}
 
       <div className="style-bar">
-        <span id="style-label" className="field-label">Default style</span>
+        <span id="style-label" className="field-label">Style to apply</span>
         <TabsList variant="line" className="tabs44" aria-labelledby="style-label">
           {styles.map((s) => (
             <TabsTrigger key={s} active={style === s}
-                         onSelect={() => { setStyle(s); setChecked(false); }}>{STYLE_NAMES[s]}</TabsTrigger>
+                         onSelect={() => { setStyle(s); setChecked(false); if (compare === s) setCompare(null); }}>{STYLE_NAMES[s]}</TabsTrigger>
           ))}
         </TabsList>
+        {/* web W15: a second style to look at; the approval and the tick box stay as they are */}
+        <Select className="h44" size="lg" aria-label="Compare with" value={compare ?? "none"}
+                options={[{ value: "none", label: "Compare with: nothing" },
+                          ...styles.filter((s) => s !== style).map((s) => ({ value: s, label: `Compare with ${STYLE_NAMES[s]}` }))]}
+                onValueChange={(v: string) => setCompare(v === "none" ? null : v as Style)} />
       </div>
 
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
           <RedactionSideBySide scan={scan} style={style} version={version} readOnly={readOnly}
-                               canSeeOriginal={!readOnly}
+                               canSeeOriginal={!readOnly} focus={focus}
                                onSet={(occurrence, body) => void act(() => api.setFindingDecision(scan.id, occurrence, body))} />
+          <Samples data={data} sample={sample} seen={seen}
+                   onPick={(next) => { setSample(next); setPage(1); }} />
           <DecisionsTable data={data} styles={styles} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
                           onClear={(entity) => act(() => api.clearTypeDecision(scan.id, entity))} />
-          <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly}
+          <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly} sampled={sample === null}
+                         onContext={readOnly ? undefined : (r) => setFocus((before) => ({
+                           fileId: r.file_id, occurrenceId: r.occurrence_id, seq: (before?.seq ?? 0) + 1,
+                           page: Number(/^page\/(\d+)$/.exec(r.place_key)?.[1]) || null }))}
                          onSet={(row, body) => act(() => api.setFindingDecision(scan.id, row.occurrence_id, body))} />
           <Removals data={data} />
           <section aria-labelledby="approve-title" className="card section-pad">
             <h2 id="approve-title" className="section-title">Approve Redaction</h2>
             <label className="approve-check">
               <Checkbox checked={checked} onCheckedChange={setChecked} aria-describedby="approve-text" />
-              <span id="approve-text">I've checked these samples. Redact the <strong>{data.totals.redact} findings</strong> and
-                keep <strong>{data.totals.keep}</strong> in <strong>{data.removals.length} files</strong> using{" "}
-                {STYLE_NAMES[style]} as the default style, and remove the parts listed.</span>
+              <ApprovalText data={data} style={style} seen={seen} />
             </label>
-            <p className="muted" style={{ margin: 0 }}>{data.totals.redact} findings will be redacted, {data.totals.keep} kept.</p>
+            <NotPreviewed data={data} />
             {data.totals.keep_needs_review > 0 && (
               <p role="note" style={{ margin: 0 }}>
                 <strong>{data.totals.keep_needs_review} of the kept findings need review.</strong>{" "}
@@ -173,6 +196,93 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
         <p className="muted" style={{ margin: 0 }}>Your decisions are kept wherever the same finding still exists.</p>
       </AccessibleDialog>
     </>
+  );
+}
+
+// web W15: how many findings of each place the default view shows
+const SAMPLES_PER_PLACE = 3;
+// A file with more places than this lists them on request
+const PLACES_SHOWN = 50;
+const placeId = (fileId: string, key: string) => `${fileId}|${key}`;
+
+const shownRows = (data: Preview | null) => (data?.rows ?? []).filter((r) => r.masked !== null);
+
+/** web W15: the places whose findings this visit has shown (never stored), and how many
+ *  places there are. */
+function useSeenPlaces(data: Preview | null) {
+  const [shown, setShown] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!data) return;
+    setShown((before) => {
+      const ids = shownRows(data).map((r) => placeId(r.file_id, r.place_key)).filter((id) => !before.has(id));
+      return ids.length ? new Set([...before, ...ids]) : before;
+    });
+  }, [data]);
+  // The rows on screen count at once, before the effect above has kept them. Only rows whose
+  // value was shown count: a place whose values can't be read has not been looked at.
+  const onScreen = new Set(shownRows(data).map((r) => placeId(r.file_id, r.place_key)));
+  const has = (id: string) => shown.has(id) || onScreen.has(id);
+  // A file Preview can't read has no place that can be looked at, so none of its places count.
+  const all = (data?.places ?? []).filter((f) => !f.unavailable_reason)
+    .flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
+  return { has, count: all.filter(has).length, total: all.length };
+}
+
+function Samples({ data, sample, seen, onPick }: {
+  data: Preview; sample: { file: string; place?: string } | null; seen: ReturnType<typeof useSeenPlaces>;
+  onPick: (next: { file: string; place?: string } | null) => void;
+}) {
+  return (
+    <section aria-labelledby="samples-title" className="card section-pad samples">
+      <div className="section-head">
+        <h2 id="samples-title" className="section-title">Samples</h2>
+        <p className="muted section-lede">Check each file page by page or message by message. By default the
+          findings below are the first {SAMPLES_PER_PLACE} of every page, message part or block of rows.</p>
+      </div>
+      <p className="samples-seen" role="status">You have looked at <strong>{seen.count} of {seen.total}</strong> pages
+        and messages.</p>
+      <div>
+        <button type="button" className="sample-pick" aria-pressed={sample === null} onClick={() => onPick(null)}>
+          First from each place</button>
+      </div>
+      {data.places.map((f) => <FilePlaces key={f.file_id} file={f} sample={sample} seen={seen} onPick={onPick} />)}
+    </section>
+  );
+}
+
+function FilePlaces({ file, sample, seen, onPick }: {
+  file: PreviewFilePlaces; sample: { file: string; place?: string } | null; seen: ReturnType<typeof useSeenPlaces>;
+  onPick: (next: { file: string; place?: string }) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const places = all ? file.places : file.places.slice(0, PLACES_SHOWN);
+  const count = (n: number) => `${n} finding${n === 1 ? "" : "s"}`;
+  return (
+    <div className="sample-file">
+      <h3 className="sample-file-name">
+        <button type="button" className="sample-pick" aria-pressed={sample?.file === file.file_id && !sample.place}
+                onClick={() => onPick({ file: file.file_id })}>{file.name}</button>
+        {file.unavailable_reason && <span className="muted"> · {UNAVAILABLE[file.unavailable_reason] ?? "Preview isn't available"}</span>}
+      </h3>
+      <ul className="sample-places">
+        {places.map((p) => {
+          const looked = seen.has(placeId(file.file_id, p.key));
+          return (
+            <li key={p.key}>
+              <button type="button" className="sample-pick" aria-pressed={sample?.file === file.file_id && sample.place === p.key}
+                      aria-label={`${file.name}, ${p.label}: ${count(p.count)}${looked ? ", looked at" : ""}`}
+                      onClick={() => onPick({ file: file.file_id, place: p.key })}>
+                {p.label} <span className="muted">· {count(p.count)}</span>{looked && <span className="sample-seen" aria-hidden="true"> ✓</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {file.places.length > PLACES_SHOWN && (
+        <Button variant="ghost" className="h44" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${file.places.length} places`}</Button>
+      )}
+    </div>
   );
 }
 
@@ -256,13 +366,15 @@ function ReasonForm({ label, value, onChange, onSave, onCancel }: {
   );
 }
 
-function FindingsTable({ data, page, onPage, readOnly, onSet }: {
-  data: Preview; page: number; onPage: (p: number) => void; readOnly: boolean;
+function FindingsTable({ data, page, onPage, readOnly, sampled, onContext, onSet }: {
+  data: Preview; page: number; onPage: (p: number) => void; readOnly: boolean; sampled: boolean;
+  /** web W15 (K6): reviewers and admins only; a viewer keeps the table with shapes. */
+  onContext?: (row: PreviewRow) => void;
   onSet: (row: PreviewRow, body: { decision: "redact" | "keep" | null; reason?: string | null }) => void;
 }) {
   const [keeping, setKeeping] = useState<string | null>(null);
   const [reason, setReason] = useState("");
-  const pages = Math.max(1, Math.ceil(data.total / data.page_size));
+  const pages = Math.max(1, Math.ceil(data.rows_total / data.page_size));
   return (
     <section aria-labelledby="find-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ padding: "0 20px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -280,27 +392,32 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
       </div>
       <Table aria-labelledby="find-title">
         <TableHeader><TableRow>
-          <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Data Type</TableHead>
+          <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Where</TableHead><TableHead>Data Type</TableHead>
           <TableHead>Before</TableHead><TableHead>After</TableHead>
+          {data.compare && <TableHead>With {STYLE_NAMES[data.compare]}</TableHead>}
           <TableHead style={{ paddingRight: 20 }}>Decision</TableHead>
         </TableRow></TableHeader>
         <TableBody>
           {data.rows.map((r) => (
             <TableRow key={r.occurrence_id}>
               <TableCell style={{ paddingLeft: 20 }}>{r.file_name}</TableCell>
+              <TableCell>
+                {r.where}
+                {onContext && (
+                  <Button variant="ghost" className="h44" style={{ display: "block", paddingLeft: 0 }}
+                          aria-label={`Show this ${r.type_name} in context, ${r.file_name}, ${r.where}`}
+                          onClick={() => onContext(r)}>Show in context</Button>
+                )}
+              </TableCell>
               <TableCell>{r.type_name}</TableCell>
               <TableCell className="ex">{r.masked ?? <span className="muted">{UNAVAILABLE[r.unavailable_reason ?? ""] ?? "—"}</span>}</TableCell>
               <TableCell className="ex">
-                {r.output === "removed" ? <span className="muted">Left out of the copy (form field)</span>
-                  : r.decision === "keep" ? <span className="muted">Kept as is</span>
-                  : (r.after ?? <span className="muted">—</span>)}
-                {r.output === "boxes" && r.decision === "redact" && r.after && (
-                  <span className="muted" style={{ display: "block", fontSize: 12 }}>A black box: PDF pages become images</span>
-                )}
+                <Written row={r} after={r.after} />
                 {r.partly_redacted && (
                   <span className="partly">Partly redacted: overlaps a redacted finding</span>
                 )}
               </TableCell>
+              {data.compare && <TableCell className="ex"><Written row={r} after={r.after_compare ?? null} /></TableCell>}
               <TableCell style={{ paddingRight: 20, minWidth: 220, whiteSpace: "normal" }}>
                 {r.provenance === "occurrence" ? (
                   <>
@@ -336,8 +453,86 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
           ))}
         </TableBody>
       </Table>
-      <p className="table-note">{data.total} findings in all · {data.page_size} per page.</p>
+      <p className="table-note">
+        {sampled ? `${data.rows_total} samples` : `${data.rows_total} findings here`} · {data.total} findings in all · {data.page_size} per page.</p>
     </section>
+  );
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** web W15: the approval names what is approved, from the preview answer. */
+function ApprovalText({ data, style, seen }: { data: Preview; style: Style; seen: ReturnType<typeof useSeenPlaces> }) {
+  // Review of PR #57: findings in a file that gets no redacted copy are not counted as redacted.
+  const copied = data.places.filter((f) => !f.not_redacted_reason);
+  const redact = (files: PreviewFilePlaces[]) => files.flatMap((f) => f.places).reduce((n, p) => n + p.redact, 0);
+  const files = copied.filter((f) => f.places.some((p) => p.redact > 0)).length;
+  const stuck = redact(data.places) - redact(copied);
+  // A type rule sets a type otherwise when it keeps it or redacts it in another style.
+  const otherwise = data.types.filter((t) => t.rule && (t.rule.decision === "keep"
+    || (t.rule.style !== null && t.rule.style !== style))).length;
+  const review = data.totals.keep_needs_review;
+  return (
+    <span id="approve-text">
+      Redact <strong>{plural(redact(copied), "finding")}</strong> in <strong>{plural(files, "file")}</strong> with{" "}
+      {STYLE_NAMES[style]}{otherwise > 0 && ` (${plural(otherwise, "data type")} set otherwise)`}, keep{" "}
+      <strong>{plural(data.totals.keep, "finding")}</strong>{review > 0 && ` (${review} of them still need review)`},
+      and remove the parts listed.{stuck > 0 && <> <strong>{plural(stuck, "finding")} marked Redact
+      {stuck === 1 ? " is" : " are"} in files that get no redacted copy</strong> (listed below).</>} You have
+      looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}.
+    </span>
+  );
+}
+
+/** web W15: files that get no redacted copy, and files that can't be previewed but are still
+ *  redacted (review of PR #57: never "redacted all the same" for a file the run refuses). */
+function NotPreviewed({ data }: { data: Preview }) {
+  const refused = data.places.filter((f) => f.not_redacted_reason);
+  const unseen = data.places.filter((f) => f.unavailable_reason && !f.not_redacted_reason);
+  const checked = data.places.filter((f) => f.checked_on_redaction);
+  const list = (files: PreviewFilePlaces[], why: (f: PreviewFilePlaces) => string) => (
+    <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+      {files.map((f) => <li key={f.file_id}><strong>{f.name}:</strong> {why(f)}</li>)}
+    </ul>
+  );
+  return (
+    <>
+      {refused.length > 0 && (
+        <div role="note" aria-label="Files that won't be redacted">
+          <p style={{ margin: 0 }}><strong>These files won't be redacted:</strong> approving gives them no redacted copy,
+            so their findings stay in the original.</p>
+          {list(refused, (f) => f.not_redacted_reason === "files_deleted" ? UNAVAILABLE.files_deleted
+            : reasonCopy(f.not_redacted_reason!).text)}
+        </div>
+      )}
+      {checked.length > 0 && (
+        <div>
+          <p style={{ margin: 0 }}>Part of these files wasn't scanned. Each is redacted only if its copy leaves
+            out every unscanned part; if not, it is not redacted and the results say why:</p>
+          {list(checked, () => reasonCopy("file_not_fully_scanned").text)}
+        </div>
+      )}
+      {unseen.length > 0 && (
+        <div>
+          <p style={{ margin: 0 }}>These files can't be previewed; their findings are redacted all the same:</p>
+          {list(unseen, (f) => UNAVAILABLE[f.unavailable_reason!] ?? "Preview isn't available")}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** What the copy holds for a finding: the style's output, a black box, left out, or as is. */
+function Written({ row, after }: { row: PreviewRow; after: string | null }) {
+  return (
+    <>
+      {row.output === "removed" ? <span className="muted">Left out of the copy (form field)</span>
+        : row.decision === "keep" ? <span className="muted">Kept as is</span>
+        : (after ?? <span className="muted">—</span>)}
+      {row.output === "boxes" && row.decision === "redact" && after && (
+        <span className="muted" style={{ display: "block", fontSize: 12 }}>A black box: PDF pages become images</span>
+      )}
+    </>
   );
 }
 

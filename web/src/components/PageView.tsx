@@ -53,14 +53,17 @@ const READ: Record<string, string> = {
 };
 const ZOOMS = [1, 1.5, 2, 3];
 
-export function PageView({ scanId, fileId, style, version, selection, onPick, onLoad, showAfter = true }: {
+export function PageView({ scanId, fileId, style, version, selection, onPick, onLoad, showAfter = true,
+                          firstPage = 1 }: {
   scanId: string; fileId: string; style?: Style; version?: number;
   selection: string | null; onPick: (occurrenceId: string) => void;
   /** The page's detections, for the detail panel and the decisions (null while loading). */
   onLoad?: (page: FilePage | null) => void;
   showAfter?: boolean;
+  /** web W15: the page to open at (Preview's "Show in context"). */
+  firstPage?: number;
 }) {
-  const [number, setNumber] = useState(1);
+  const [number, setNumber] = useState(firstPage);
   const [page, setPage] = useState<FilePage | null>(null);
   const [urls, setUrls] = useState<{ before: string | null; after: string | null }>({ before: null, after: null });
   const [problem, setProblem] = useState<string | null>(null);

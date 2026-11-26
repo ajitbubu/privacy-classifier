@@ -8,7 +8,8 @@ import { mockFetch } from "../test/mockApi";
 import { lineBoxes, PageView } from "./PageView";
 
 const PIXEL = btoa("jpeg-bytes");
-const span = { start: 0, end: 5, detectors: ["rules"], validation: "checksum", needs_review: false };
+const span = { start: 0, end: 5, detectors: ["rules"], validation: "checksum", needs_review: false,
+               where: "Page 1 · read from the picture" };
 const PAGE: FilePage = {
   file_id: "f1", name: "scan.png", page: 1, pages: 2, method: "image_ocr", width: 1000, height: 800,
   before: PIXEL, after: PIXEL, after_reason: null,

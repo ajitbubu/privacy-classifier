@@ -17,15 +17,16 @@ const SCAN = { id: "s1", name: "Form review", state: "completed", files_state: "
     { id: "f2", name: "form.pdf", findings_count: 2 }] };
 const SPANS = [
   { occurrence_id: "o1", start: 11, end: 21, entity: "PERSON", type_name: "Person", category: "pi",
-    detectors: ["gliner2/2.1.0"], validation: "label_nearby", score: 0.94, decision: "redact", needs_review: false },
+    detectors: ["gliner2/2.1.0"], validation: "label_nearby", score: 0.94, decision: "redact", needs_review: false,
+    where: "Page 1 · form fields" },
   { occurrence_id: "o2", start: 32, end: 42, entity: "PAYMENT_CARD", type_name: "Payment card number",
     category: "pfi", detectors: ["gliner2/2.1.0"], validation: "review_band", score: 0.58, decision: "keep",
-    needs_review: true },
+    needs_review: true, where: "Page 1 · form fields" },
 ];
 const TEXT = "Full name: Asha Verma\nServices: Debit card";
 const SHAPED = "XXXX XXXX: XXXX XXXXX\nXXXXXXXX: XXXXX XXXX";
 const doc = (original: boolean): FileDocument => ({ file_id: "f2", name: "form.pdf", original,
-  sections: [{ locus: "pdf/page/1/form", text: original ? TEXT : SHAPED, spans: SPANS as FileDocument["sections"][0]["spans"] }],
+  sections: [{ locus: "pdf/page/1/form", where: "Page 1 · form fields", text: original ? TEXT : SHAPED, spans: SPANS as FileDocument["sections"][0]["spans"] }],
   unplaced: [], unavailable_reason: null });
 
 function renderPage(role: "viewer" | "reviewer" = "reviewer") {
@@ -83,7 +84,7 @@ describe("Detection Review", () => {
     const many = Array.from({ length: 300 }, (_, n) => `Line ${n}: Asha Verma`).join("\n");
     const last = many.length - "Asha Verma".length;
     const longDoc = (original: boolean): FileDocument => ({ ...doc(original), sections: [{
-      locus: "text", text: original ? many : many.replace(/[A-Za-z0-9]/g, "X"),
+      locus: "text", where: "Text", text: original ? many : many.replace(/[A-Za-z0-9]/g, "X"),
       spans: [{ ...SPANS[0], start: last, end: many.length }] as FileDocument["sections"][0]["spans"] }] });
     const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": SCAN,
                                   "GET /v1/upload-scans/s1/files/f2/document": () => longDoc(false) });
@@ -117,7 +118,7 @@ describe("Detection Review", () => {
     const user = userEvent.setup();
     const first = { ...SPANS[0], occurrence_id: "o3", start: 11, end: 15, entity: "FIRST_NAME", type_name: "First name" };
     mockFetch({ "GET /v1/upload-scans/s1": SCAN, "GET /v1/upload-scans/s1/files/f2/document": () => ({
-      ...doc(false), sections: [{ locus: "pdf/page/1/form", text: SHAPED, spans: [SPANS[0], first, SPANS[1]] }] }) });
+      ...doc(false), sections: [{ locus: "pdf/page/1/form", where: "Page 1 · form fields", text: SHAPED, spans: [SPANS[0], first, SPANS[1]] }] }) });
     renderPage();
     const table = await screen.findByRole("table");
     await user.click(within(table).getByRole("button", { name: "First name" }));
@@ -160,7 +161,7 @@ describe("Detection Review", () => {
 
   it("names every category in the legend, health as health", async () => {
     mockFetch({ "GET /v1/upload-scans/s1": SCAN, "GET /v1/upload-scans/s1/files/f2/document": () => ({
-      ...doc(false), sections: [{ locus: "pdf/page/1/form", text: SHAPED,
+      ...doc(false), sections: [{ locus: "pdf/page/1/form", where: "Page 1 · form fields", text: SHAPED,
         spans: [{ ...SPANS[0], category: "phi", type_name: "Medical record number" }] }] }) });
     renderPage();
     const legend = await screen.findByRole("list", { name: "Legend" });
@@ -209,7 +210,7 @@ describe("Detection Review", () => {
     const scan = { ...SCAN, files: [{ id: "f3", name: "scan.png", extension: ".png", findings_count: 1 }] };
     const page = { file_id: "f3", name: "scan.png", page: 1, pages: 1, method: "image_ocr", width: 10, height: 10,
       before: btoa("x"), after: btoa("x"), after_reason: null, unplaced: [], unavailable_reason: null,
-      detections: [{ ...SPANS[0], shape: "XXXX XXXXX", rects: [[0.1, 0.1, 0.5, 0.2]] }],
+      detections: [{ ...SPANS[0], where: "Page 1 · read from the picture", shape: "XXXX XXXXX", rects: [[0.1, 0.1, 0.5, 0.2]] }],
       redactions: [{ entity: "PERSON", rects: [[0.1, 0.1, 0.5, 0.2]], occurrence_ids: ["o1"] }] };
     const fetchMock = mockFetch({
       "GET /v1/upload-scans/s1": scan,

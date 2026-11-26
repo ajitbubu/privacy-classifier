@@ -137,9 +137,14 @@ export const api = {
   deleteFiles: (id: string) => request<Scan>("DELETE", `/v1/upload-scans/${id}/files`),
   removeDraftFile: (id: string, fileId: string) =>
     request<Scan>("DELETE", `/v1/upload-scans/${id}/files/${fileId}`),
-  preview: (id: string, page: number, style?: Style) =>
-    request<Preview>("GET", `/v1/upload-scans/${id}/preview?page=${page}` +
-      (style ? `&style=${style}` : "")),
+  /** web W15: file and place narrow the rows; first gives the first N of every place;
+   *  compare adds each row as another default style would write it. */
+  preview: (id: string, page: number, style?: Style,
+            view: { file?: string; place?: string; first?: number; compare?: Style } = {}) =>
+    request<Preview>("GET", `/v1/upload-scans/${id}/preview?` + new URLSearchParams({
+      page: String(page), ...(style ? { style } : {}), ...(view.file ? { file: view.file } : {}),
+      ...(view.place ? { place: view.place } : {}), ...(view.first ? { first: String(view.first) } : {}),
+      ...(view.compare ? { compare: view.compare } : {}) })),
   setTypeDecision: (id: string, entity: string,
                     body: { decision: "redact" | "keep"; style?: Style | null; reason?: string | null }) =>
     request("PUT", `/v1/upload-scans/${id}/decisions/types/${encodeURIComponent(entity)}`, body),

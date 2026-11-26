@@ -204,8 +204,20 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   at the first; the refused file's row keeps {code, entity, locus, count} (migration 0028,
   redaction_files.residuals; at most 200 places, then one entry counts the rest). The Not
   Redacted tab lists them under Left After Verification. Images and PDF pages: code only.
-- [ ] **W15** Preview: samples by page or message, compare styles without changing the approval, page
-  context for reviewers (K6), approval copy.
+- [x] **W15** Preview: samples by page or message, compare styles without changing the approval, page
+  context for reviewers (K6), approval copy. Built 2026-11-26 (docs/plans/2026-11-24-w15-preview-plan.md):
+  - **Samples:** each preview row names its place and its position there from one server rule
+    (transform/preview.place_of), which the detection viewer now uses too (its own wording is gone).
+    A place is a position, never a key or name from inside the file. GET /preview takes file=,
+    place= and first=N and lists every file's places with counts; the Samples panel shows the
+    first 3 findings of every place by default, or one file's or place's, and counts the places
+    this visit has shown (in the browser only).
+  - **Compare:** "Style to apply" (what the approval sends) and "Compare with" (a With column,
+    compare=<style>, after_compare per row); comparing never unticks the box or enters the hashes.
+  - **Context (K6):** "Show in context" for reviewers and admins moves the side by side to the
+    finding, and opens a PDF's or image's page; the original only through the recorded routes.
+  - **Approval copy:** names the findings, files, style, types set otherwise, kept and still to
+    review, the places looked at, and the files that can't be previewed (redacted all the same).
 - [x] **W16** Per-file progress and the OCR stage; retry a failed file. (P5, P6, P9) Built 2026-11-23:
   - **The OCR stage (P5):** the isolated child says when it reads a page with OCR. The file's stage
     is "Reading image (OCR)" while scanned pages are read, Detecting while their text is detected,

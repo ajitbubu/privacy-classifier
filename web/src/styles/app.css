@@ -393,6 +393,17 @@ body { background: var(--muted); }  /* web W6: the canvas App Shell */
 .reason-form { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; max-width: 360px; }
 .partly { display: block; margin-top: 4px; font-family: var(--font-sans); font-size: 12px; font-weight: 600;
   color: var(--warning); }
+/* web W15: Samples by page or message */
+.samples { display: flex; flex-direction: column; gap: 12px; }
+.samples-seen { margin: 0; }
+.sample-file { display: flex; flex-direction: column; gap: 6px; }
+.sample-file-name { margin: 0; font-size: 14px; font-weight: 600; }
+.sample-places { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.sample-pick { min-height: 44px; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--background); font: inherit; color: inherit; cursor: pointer; text-align: left; }
+.sample-pick[aria-pressed="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.sample-pick:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+.sample-seen { color: var(--success, var(--accent)); font-weight: 600; }
 .approve-check { display: flex; align-items: flex-start; gap: 12px; min-height: 44px; cursor: pointer; }
 .approve-check .dsg-checkbox { margin-top: 2px; flex-shrink: 0; }
 .ovr > summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px;

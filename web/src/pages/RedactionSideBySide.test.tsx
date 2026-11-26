@@ -15,7 +15,7 @@ const SCAN = { id: "s1", name: "Form review", state: "completed", files_state: "
 const TEXT = "Full name: Asha Verma\nServices: Debit card";
 const SHAPED = "XXXX XXXX: XXXX XXXXX\nXXXXXXXX: XXXXX XXXX";
 const span = (extra: object) => ({ detectors: ["gliner2/2.1.0"], validation: "model_candidate", category: "pi",
-  needs_review: false, reason: null, ...extra });
+  needs_review: false, reason: null, where: "Page 1 · form fields", ...extra });
 const SPANS = [
   span({ occurrence_id: "o1", start: 11, end: 21, entity: "PERSON", type_name: "Person", score: 0.94,
          decision: "redact", style: "label", after: "[PERSON]" }),
@@ -26,7 +26,7 @@ const SPANS = [
 const REDACTIONS = [{ start: 11, end: 21, entity: "PERSON", after: "[PERSON]", occurrence_ids: ["o1"] }];
 const doc = (original: boolean, output = "text") => ({ file_id: "f2", name: "form.pdf", original, unplaced: [],
   unavailable_reason: null,
-  sections: [{ locus: "pdf/page/1/form", text: original ? TEXT : SHAPED, spans: SPANS, output,
+  sections: [{ locus: "pdf/page/1/form", where: "Page 1 · form fields", text: original ? TEXT : SHAPED, spans: SPANS, output,
                redactions: REDACTIONS }] }) as unknown as FileDocument;
 
 function show(onSet = vi.fn(), readOnly = false) {
@@ -88,9 +88,9 @@ describe("Redaction job, side by side", () => {
   it("shows a PDF's black boxes and left-out form fields as the copy has them", async () => {
     mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({
       ...doc(false), sections: [
-        { locus: "pdf/page/1", text: SHAPED, spans: SPANS, output: "boxes",
+        { locus: "pdf/page/1", where: "Page 1 · page text", text: SHAPED, spans: SPANS, output: "boxes",
           redactions: [{ ...REDACTIONS[0], after: "█".repeat(10) }] },
-        { locus: "pdf/page/1/form", text: SHAPED, spans: SPANS, output: "removed", redactions: [] }] }) });
+        { locus: "pdf/page/1/form", where: "Page 1 · form fields", text: SHAPED, spans: SPANS, output: "removed", redactions: [] }] }) });
     show();
     const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
     expect(within(redacted).getByRole("button", { name: "Person, covered by a black box" })).toBeTruthy();
@@ -106,9 +106,9 @@ describe("Redaction job, side by side", () => {
     const outer = { ...SPANS[0], occurrence_id: "outer", decision: "keep", style: null, after: null };
     const inner = { ...SPANS[0], occurrence_id: "inner", start: 11, end: 15, entity: "FIRST_NAME",
                     type_name: "First name", after: "[FIRST NAME]" };
-    const lost = { ...SPANS[0], occurrence_id: "lost", locus: "pdf/page/2", type_name: "Email address" };
+    const lost = { ...SPANS[0], occurrence_id: "lost", locus: "pdf/page/2", where: "Page 2 · page text", type_name: "Email address" };
     mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({ ...doc(false), unplaced: [lost],
-      sections: [{ locus: "pdf/page/1/form", text: SHAPED, spans: [outer, inner], output: "text",
+      sections: [{ locus: "pdf/page/1/form", where: "Page 1 · form fields", text: SHAPED, spans: [outer, inner], output: "text",
                    redactions: [{ start: 11, end: 15, entity: "FIRST_NAME", after: "[FIRST NAME]",
                                   occurrence_ids: ["inner"] }] }] }) });
     show();
@@ -128,9 +128,9 @@ describe("Redaction job, side by side", () => {
     const shaped = twoLines.replace(/[A-Za-z]/g, "X");
     const person = { ...SPANS[0], start: 6, end: 16 };
     mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({ ...doc(false), sections: [
-      { locus: "text", text: shaped, spans: [person], output: "text",
+      { locus: "text", where: "Text", text: shaped, spans: [person], output: "text",
         redactions: [{ start: 6, end: 16, entity: "PERSON", after: "[PERSON]", occurrence_ids: ["o1"] }] },
-      { locus: "pdf/page/1/form", text: shaped, spans: [], output: "removed", redactions: [] }] }) });
+      { locus: "pdf/page/1/form", where: "Page 1 · form fields", text: shaped, spans: [], output: "removed", redactions: [] }] }) });
     show();
     const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
     const original = screen.getByRole("heading", { name: "Original" }).closest("section")!;

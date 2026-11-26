@@ -316,16 +316,10 @@ class RedactionService:
         """One file's outcome: (status, reason code, output key). web W14 (PRD R7): when the
         re-scan of the copy still finds something, file["residuals"] says what and where."""
         file.pop("residuals", None)
-        if file["coverage"] != "scanned" and not strips_unscanned(file):
-            return "not_redacted", "file_not_fully_scanned", None
-        writer = WRITERS.get(file["extension"])
-        if writer is None:
-            return "not_redacted", "format_not_supported", None
+        if (refused := refusal(file)) is not None:
+            return "not_redacted", refused, None
         if file["size_bytes"] > MAX_REDACT_BYTES:
-            if file["extension"] in LARGE_WRITERS:
-                return self._redact_large(scan_id, file, keep_claim)
-            # The other writers work on the whole file in memory: said, never skipped.
-            return "not_redacted", "file_too_large_to_redact", None
+            return self._redact_large(scan_id, file, keep_claim)
         try:
             data = self.storage.read_all(file["storage_key"])
         except StorageError as exc:
@@ -551,6 +545,19 @@ def _started(chunks: Iterator[bytes]) -> Iterator[bytes]:
         yield from chunks
 
     return rest()
+
+
+def refusal(file: dict[str, Any]) -> str | None:
+    """Why a file gets no redacted copy, known before reading it; None when it may get one.
+    The redaction run and Preview's approval copy (web W15) both ask here."""
+    if file["coverage"] != "scanned" and not strips_unscanned(file):
+        return "file_not_fully_scanned"
+    if file["extension"] not in WRITERS:
+        return "format_not_supported"
+    if file["size_bytes"] > MAX_REDACT_BYTES and file["extension"] not in LARGE_WRITERS:
+        # The other writers work on the whole file in memory: said, never skipped.
+        return "file_too_large_to_redact"
+    return None
 
 
 def strips_unscanned(file: dict[str, Any]) -> bool:
