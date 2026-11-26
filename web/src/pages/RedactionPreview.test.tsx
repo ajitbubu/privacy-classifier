@@ -223,6 +223,60 @@ describe("Compare with", () => {
   });
 });
 
+// web W15 (K6)
+describe("Show in context", () => {
+  const FILES = { ...SCAN, files: [{ id: "f1", name: "notes.txt", extension: ".txt", findings_count: 1 },
+                                   { id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 1 }] } as Scan;
+  const rows = [
+    { ...preview().rows[0] },
+    { ...preview().rows[0], occurrence_id: "p1", file_id: "f2", file_name: "form.pdf", place: "Page 2",
+      place_key: "page/2", where: "Page 2 · page text", type_name: "Person" }];
+  const doc = (id: string) => ({ file_id: id, name: "x", original: false, unplaced: [], unavailable_reason: null,
+    sections: [{ locus: "text", where: "Text", text: "XXXX", output: "text", redactions: [],
+                 spans: [{ occurrence_id: "o1", start: 0, end: 4, entity: "EMAIL", type_name: "Email address",
+                           category: "pi", detectors: ["rules"], validation: "format", score: null,
+                           decision: "redact", needs_review: false, where: "Text", style: "label", after: "[EMAIL]" }] }] });
+  const page = { file_id: "f2", name: "form.pdf", page: 2, pages: 3, method: "pdf_native", width: 10, height: 10,
+    before: btoa("x"), after: btoa("x"), after_reason: null, detections: [], redactions: [], unplaced: [],
+    unavailable_reason: null };
+  function show(role: "reviewer" | "viewer") {
+    const fetchMock = mockFetch({
+      "GET /v1/upload-scans/s1/preview": preview({ rows }),
+      "GET /v1/upload-scans/s1/files/f1/document": doc("f1"), "GET /v1/upload-scans/s1/files/f2/document": doc("f2"),
+      "GET /v1/upload-scans/s1/files/f2/pages/2": page,
+    });
+    render(<AsRole role={role}><MemoryRouter><AnnouncerProvider><PreviewScreen scan={FILES} /></AnnouncerProvider></MemoryRouter></AsRole>);
+    return fetchMock;
+  }
+  const urls = (fetchMock: ReturnType<typeof mockFetch>) => fetchMock.mock.calls.map(([u]) => String(u));
+
+  it("opens a PDF finding's page in the side by side, through the recorded page route", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const fetchMock = show("reviewer");
+    expect(urls(fetchMock).some((u) => u.includes("/pages/"))).toBe(false);  // never without asking
+    await userEvent.setup().click(await screen.findByRole("button",
+      { name: "Show this Person in context, form.pdf, Page 2 · page text" }));
+    await waitFor(() => expect(urls(fetchMock).some((u) => u.includes("/files/f2/pages/2"))).toBe(true));
+    expect(screen.getByRole("tab", { name: /form\.pdf/ }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("selects a text finding in its file, as shapes", async () => {
+    const fetchMock = show("reviewer");
+    await screen.findByRole("tab", { name: /notes\.txt/ });
+    await userEvent.setup().click(await screen.findByRole("button",
+      { name: "Show this Email address in context, notes.txt, Text" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /XXXX \(Email address\)/ })
+      .getAttribute("aria-pressed")).toBe("true"));
+    expect(urls(fetchMock).some((u) => u.includes("original=true") || u.includes("/pages/"))).toBe(false);
+  });
+
+  it("is not offered to a viewer", async () => {
+    show("viewer");
+    await screen.findByRole("table", { name: "Findings" });
+    expect(screen.queryByRole("button", { name: /in context/ })).toBeNull();
+  });
+});
+
 // gap T33
 describe("Findings that need review", () => {
   const unsure = preview({ totals: { redact: 1, keep: 1, keep_needs_review: 1 } });

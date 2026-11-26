@@ -23,7 +23,7 @@ import type { Preview, PreviewFilePlaces, PreviewRow, Scan, Style } from "../api
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
-import { RedactionSideBySide } from "./RedactionSideBySide";
+import { type Focus, RedactionSideBySide } from "./RedactionSideBySide";
 import { errorCopy } from "../copy/errors";
 import { Button, Checkbox, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
@@ -58,6 +58,8 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   // web W15: null shows the first SAMPLES_PER_PLACE findings of every place; else one file or place
   const [sample, setSample] = useState<{ file: string; place?: string } | null>(null);
   const [compare, setCompare] = useState<Style | null>(null);
+  // web W15 (K6): "Show in context" moves the side by side; reviewers and admins only
+  const [focus, setFocus] = useState<Focus | null>(null);
   const preview = usePoll(() => api.preview(scan.id, page, style,
                                             { ...(sample ?? { first: SAMPLES_PER_PLACE }), ...(compare ? { compare } : {}) }),
                           null, [scan.id, page, style, sample?.file, sample?.place, compare]);
@@ -145,13 +147,16 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
           <RedactionSideBySide scan={scan} style={style} version={version} readOnly={readOnly}
-                               canSeeOriginal={!readOnly}
+                               canSeeOriginal={!readOnly} focus={focus}
                                onSet={(occurrence, body) => void act(() => api.setFindingDecision(scan.id, occurrence, body))} />
           <Samples data={data} sample={sample} seen={seen}
                    onPick={(next) => { setSample(next); setPage(1); }} />
           <DecisionsTable data={data} styles={styles} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
                           onClear={(entity) => act(() => api.clearTypeDecision(scan.id, entity))} />
           <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly} sampled={sample === null}
+                         onContext={readOnly ? undefined : (r) => setFocus((before) => ({
+                           fileId: r.file_id, occurrenceId: r.occurrence_id, seq: (before?.seq ?? 0) + 1,
+                           page: Number(/^page\/(\d+)$/.exec(r.place_key)?.[1]) || null }))}
                          onSet={(row, body) => act(() => api.setFindingDecision(scan.id, row.occurrence_id, body))} />
           <Removals data={data} />
           <section aria-labelledby="approve-title" className="card section-pad">
@@ -352,8 +357,10 @@ function ReasonForm({ label, value, onChange, onSave, onCancel }: {
   );
 }
 
-function FindingsTable({ data, page, onPage, readOnly, sampled, onSet }: {
+function FindingsTable({ data, page, onPage, readOnly, sampled, onContext, onSet }: {
   data: Preview; page: number; onPage: (p: number) => void; readOnly: boolean; sampled: boolean;
+  /** web W15 (K6): reviewers and admins only; a viewer keeps the table with shapes. */
+  onContext?: (row: PreviewRow) => void;
   onSet: (row: PreviewRow, body: { decision: "redact" | "keep" | null; reason?: string | null }) => void;
 }) {
   const [keeping, setKeeping] = useState<string | null>(null);
@@ -385,7 +392,14 @@ function FindingsTable({ data, page, onPage, readOnly, sampled, onSet }: {
           {data.rows.map((r) => (
             <TableRow key={r.occurrence_id}>
               <TableCell style={{ paddingLeft: 20 }}>{r.file_name}</TableCell>
-              <TableCell>{r.where}</TableCell>
+              <TableCell>
+                {r.where}
+                {onContext && (
+                  <Button variant="ghost" className="h44" style={{ display: "block", paddingLeft: 0 }}
+                          aria-label={`Show this ${r.type_name} in context, ${r.file_name}, ${r.where}`}
+                          onClick={() => onContext(r)}>Show in context</Button>
+                )}
+              </TableCell>
               <TableCell>{r.type_name}</TableCell>
               <TableCell className="ex">{r.masked ?? <span className="muted">{UNAVAILABLE[r.unavailable_reason ?? ""] ?? "—"}</span>}</TableCell>
               <TableCell className="ex">
