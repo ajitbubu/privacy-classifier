@@ -630,6 +630,13 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     mailboxes.
   - SQL, MongoDB, SFTP, S3 and SharePoint Server have no OAuth: they sign in with a database user,
     a key or NTLM, which the panel's Sign In section says.
+- [x] **W45** A PDF's or image's original is its page (asked 2026-11-26 with a screenshot: "the pdf
+  is not viewing like PDF viewer"). Decided by the user 2026-11-26: in the detection view (W33)
+  and the redaction job's side by side (W34), a reviewer's Show Original on a PDF or image opens
+  the page view (W40), the page as it looks with what was found marked, not the text the scan
+  read. Still K6: reviewers and admins only, on request, recorded through the page route; viewers
+  keep the shapes; Show as Text goes back to the text as shapes. Other files keep the original
+  text. Built 2026-11-26 (DetectionReview.tsx, RedactionSideBySide.tsx); no API change.
 
 ## PRD coverage
 

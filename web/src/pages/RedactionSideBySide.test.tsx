@@ -186,4 +186,18 @@ describe("Redaction job, side by side", () => {
     await screen.findByRole("heading", { name: "Redacted" });
     expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
   });
+
+  // web W45 (K6): in the redaction job too, a PDF's original is its page
+  it("opens a PDF's page beside the copy when a reviewer shows the original", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
+      "GET /v1/upload-scans/s1/files/f2/pages/1": { file_id: "f2", name: "form.pdf", page: 1, pages: 1, method: "pdf_native", width: 10, height: 10,
+      before: btoa("x"), after: btoa("x"), after_reason: null, unplaced: [], unavailable_reason: null,
+      detections: [], redactions: [] } });
+    render(<RedactionSideBySide scan={{ ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] } as Scan}
+                                style="label" version={0} readOnly={false} canSeeOriginal onSet={vi.fn()} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: /Show Original/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/files/f2/pages/1"))).toBe(true));
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("original=true"))).toBe(false);
+  });
 });
