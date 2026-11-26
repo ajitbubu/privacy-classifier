@@ -128,7 +128,9 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
       <Steps current={2} scanId={scan.id} flow="redaction" />
       <RoleBanner need="reviewer" what="Changing a decision or approving a redaction" />
       {problem && <p role="alert" className="inline-error">{problem}</p>}
-      {preview.error && !data && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}</p>}
+      {/* Review of PR #57: a later request can fail too (a style, place or file it can't show) */}
+      {preview.error && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}
+        {data && " The findings below are from before that change."}</p>}
 
       <div className="style-bar">
         <span id="style-label" className="field-label">Style to apply</span>
@@ -220,7 +222,9 @@ function useSeenPlaces(data: Preview | null) {
   // value was shown count: a place whose values can't be read has not been looked at.
   const onScreen = new Set(shownRows(data).map((r) => placeId(r.file_id, r.place_key)));
   const has = (id: string) => shown.has(id) || onScreen.has(id);
-  const all = (data?.places ?? []).flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
+  // A file Preview can't read has no place that can be looked at, so none of its places count.
+  const all = (data?.places ?? []).filter((f) => !f.unavailable_reason)
+    .flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
   return { has, count: all.filter(has).length, total: all.length };
 }
 
@@ -485,6 +489,7 @@ function ApprovalText({ data, style, seen }: { data: Preview; style: Style; seen
 function NotPreviewed({ data }: { data: Preview }) {
   const refused = data.places.filter((f) => f.not_redacted_reason);
   const unseen = data.places.filter((f) => f.unavailable_reason && !f.not_redacted_reason);
+  const checked = data.places.filter((f) => f.checked_on_redaction);
   const list = (files: PreviewFilePlaces[], why: (f: PreviewFilePlaces) => string) => (
     <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
       {files.map((f) => <li key={f.file_id}><strong>{f.name}:</strong> {why(f)}</li>)}
@@ -498,6 +503,13 @@ function NotPreviewed({ data }: { data: Preview }) {
             so their findings stay in the original.</p>
           {list(refused, (f) => f.not_redacted_reason === "files_deleted" ? UNAVAILABLE.files_deleted
             : reasonCopy(f.not_redacted_reason!).text)}
+        </div>
+      )}
+      {checked.length > 0 && (
+        <div>
+          <p style={{ margin: 0 }}>Part of these files wasn't scanned. Each is redacted only if its copy leaves
+            out every unscanned part; if not, it is not redacted and the results say why:</p>
+          {list(checked, () => reasonCopy("file_not_fully_scanned").text)}
         </div>
       )}
       {unseen.length > 0 && (

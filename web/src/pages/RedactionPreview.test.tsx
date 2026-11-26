@@ -18,7 +18,7 @@ const HASHES = { occurrences: "o", config: "c", style: "s1", sources: "x" };
 function preview(extra: Partial<Preview> = {}): Preview {
   return {
     page: 1, page_size: 25, total: 2, rows_total: 2, style: "label", compare: null, hashes: HASHES,
-    places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null, not_redacted_reason: null,
+    places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null, not_redacted_reason: null, checked_on_redaction: false,
                places: [{ key: "text", label: "Text", count: 2, redact: 2, keep: 0 }] }], totals: { redact: 2, keep: 0, keep_needs_review: 0 },
     types: [{ entity: "EMAIL", type_name: "Email address", count: 1, redact: 1, keep: 0, rule: null },
             { entity: "PHONE", type_name: "Phone number", count: 1, redact: 1, keep: 0, rule: null }],
@@ -142,10 +142,10 @@ describe("Redaction Preview", () => {
 
 // web W15
 describe("Samples by page or message", () => {
-  const PLACES = [{ file_id: "f2", name: "form.pdf", unavailable_reason: null, not_redacted_reason: null, places: [
+  const PLACES = [{ file_id: "f2", name: "form.pdf", unavailable_reason: null, not_redacted_reason: null, checked_on_redaction: false, places: [
     { key: "page/1", label: "Page 1", count: 4, redact: 4, keep: 0 },
     { key: "page/2", label: "Page 2", count: 1, redact: 1, keep: 0 }] },
-    { file_id: "f3", name: "bundle.zip", unavailable_reason: "format_not_previewable", not_redacted_reason: null, places: [
+    { file_id: "f3", name: "bundle.zip", unavailable_reason: "format_not_previewable", not_redacted_reason: null, checked_on_redaction: false, places: [
       { key: "zip/1/text", label: "Member 1 · Text", count: 1, redact: 1, keep: 0 }] }];
   const row = (o: string, file: string, key: string, where: string) => ({ ...preview().rows[0], occurrence_id: o,
     file_id: file, place_key: key, place: key, where });
@@ -179,8 +179,9 @@ describe("Samples by page or message", () => {
   it("counts the places this visit has shown, never storing them", async () => {
     const fetchMock = renderScreen({ "GET /v1/upload-scans/s1/preview": answer([
       row("a", "f2", "page/1", "Page 1 · page text"), row("b", "f3", "zip/1/text", "Member 1 · Text")]) });
-    expect(within(await samples()).getByText(/You have looked at/).textContent).toContain("2 of 3 pages and messages");
+    expect(within(await samples()).getByText(/You have looked at/).textContent).toContain("1 of 2 pages and messages");
     expect(screen.getByRole("button", { name: "form.pdf, Page 1: 4 findings, looked at" })).toBeTruthy();
+    // Review of PR #57: bundle.zip can't be previewed, so its places are not in the count.
     expect(screen.getByRole("button", { name: "form.pdf, Page 2: 1 finding" })).toBeTruthy();
     expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
   });
@@ -234,12 +235,12 @@ describe("Approval copy", () => {
               rule: { decision: "redact", style: "blackout", reason: null } },
             { entity: "PHONE", type_name: "Phone number", count: 4, redact: 1, keep: 3,
               rule: { decision: "redact", style: "label", reason: null } }],  // the style applied: not "otherwise"
-    places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null, not_redacted_reason: null,
+    places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null, not_redacted_reason: null, checked_on_redaction: false,
                places: [{ key: "text", label: "Text", count: 7, redact: 4, keep: 3 }] },
-             { file_id: "f2", name: "people.xml", unavailable_reason: "format_not_previewable", not_redacted_reason: null,
+             { file_id: "f2", name: "people.xml", unavailable_reason: "format_not_previewable", not_redacted_reason: null, checked_on_redaction: false,
                places: [{ key: "xml", label: "Fields", count: 1, redact: 1, keep: 0 }] },
              { file_id: "f3", name: "bundle.zip", unavailable_reason: "format_not_previewable",
-               not_redacted_reason: "format_not_supported",
+               not_redacted_reason: "format_not_supported", checked_on_redaction: false,
                places: [{ key: "zip/1/text", label: "Member 1 · Text", count: 1, redact: 1, keep: 0 }] }] });
 
   it("names the style, the types set otherwise, what still needs review and what wasn't seen", async () => {
@@ -247,7 +248,7 @@ describe("Approval copy", () => {
     const text = await screen.findByText(/and remove the parts listed/);
     expect(text.textContent).toBe("Redact 5 findings in 2 files with Label (1 data type set otherwise), keep 3 findings "
       + "(2 of them still need review), and remove the parts listed. 1 finding marked Redact is in files that get "
-      + "no redacted copy (listed below). You have looked at 1 of 3 pages and messages.");
+      + "no redacted copy (listed below). You have looked at 1 of 1 page and message.");
     expect(screen.getByRole("button", { name: "Approve and Redact" })).toBeTruthy();  // the button's name stays
   });
 
@@ -265,11 +266,34 @@ describe("Approval copy", () => {
   // Review of PR #57: a place whose values couldn't be read hasn't been looked at.
   it("counts only places whose values were shown", async () => {
     const row = preview().rows[0];
-    renderScreen({ "GET /v1/upload-scans/s1/preview": { ...answer, rows: [
+    const readable = answer.places.map((f) => f.file_id === "f2" ? { ...f, unavailable_reason: null } : f);
+    renderScreen({ "GET /v1/upload-scans/s1/preview": { ...answer, places: readable, rows: [
       row, { ...row, occurrence_id: "x", file_id: "f2", place_key: "xml", masked: null,
-             unavailable_reason: "format_not_previewable" }] } });
+             unavailable_reason: "source_unavailable" }] } });  // read, but the read failed
     expect((await screen.findByText(/and remove the parts listed/)).textContent)
-      .toContain("You have looked at 1 of 3 pages and messages.");
+      .toContain("You have looked at 1 of 2 pages and messages.");
+  });
+
+  // Review of PR #57: a partly scanned file is checked only when its copy is made.
+  it("says a partly scanned file is redacted only if its copy leaves out what wasn't scanned", async () => {
+    renderScreen({ "GET /v1/upload-scans/s1/preview": { ...answer, places: [...answer.places,
+      { file_id: "f4", name: "thread.eml", unavailable_reason: null, not_redacted_reason: null,
+        checked_on_redaction: true, places: [{ key: "eml/headers", label: "Email headers", count: 1, redact: 1, keep: 0 }] }] } });
+    const note = (await screen.findByText(/Part of these files wasn't scanned/)).closest("div")!;
+    expect(note.textContent).toContain("thread.eml: Part of the file wasn't scanned");
+    expect(note.textContent).not.toContain("notes.txt");
+  });
+
+  // Review of PR #57: a request that fails after the first one is said, not hidden.
+  it("says when a later preview request fails, and that the rows are from before", async () => {
+    const user = userEvent.setup();
+    let calls = 0;
+    renderScreen({ "GET /v1/upload-scans/s1/preview": () => (++calls === 1 ? answer
+      : new Response(JSON.stringify({ detail: "pseudonym_key_not_configured" }), { status: 409 })) });
+    const group = await screen.findByRole("group", { name: "Compare with" });
+    await user.click(within(group).getByRole("button"));
+    await user.click(within(group).getByRole("option", { name: "Compare with Black Out" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("The findings below are from before that change.");
   });
 });
 
@@ -295,6 +319,7 @@ describe("Show in context", () => {
       "GET /v1/upload-scans/s1/files/f1/document": doc("f1"), "GET /v1/upload-scans/s1/files/f2/document": doc("f2"),
       "GET /v1/upload-scans/s1/files/f2/pages/2": page,
       "GET /v1/upload-scans/s1/files/f2/pages/3": { ...page, page: 3 },
+      "GET /v1/upload-scans/s1/files/f2/pages/1": { ...page, page: 1 },
     });
     render(<AsRole role={role}><MemoryRouter><AnnouncerProvider><PreviewScreen scan={FILES} /></AnnouncerProvider></MemoryRouter></AsRole>);
     return fetchMock;
@@ -324,6 +349,18 @@ describe("Show in context", () => {
     const before = urls(fetchMock).filter((u) => u.includes("/pages/2")).length;
     await user.click(context);
     await waitFor(() => expect(urls(fetchMock).filter((u) => u.includes("/pages/2")).length).toBe(before + 1));
+  });
+
+  // Review of PR #57: the page view is the reviewer's choice; a text finding doesn't turn it off.
+  it("keeps the page view on after showing a text finding, and opens a PDF at page 1 again", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const fetchMock = show("reviewer");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Show this Person in context, form.pdf, Page 2 · page text" }));
+    await waitFor(() => expect(urls(fetchMock).some((u) => u.includes("/files/f2/pages/2"))).toBe(true));
+    await user.click(screen.getByRole("button", { name: "Show this Email address in context, notes.txt, Text" }));
+    await user.click(screen.getByRole("tab", { name: /form\.pdf/ }));
+    await waitFor(() => expect(urls(fetchMock).some((u) => u.includes("/files/f2/pages/1"))).toBe(true));
   });
 
   it("selects a text finding in its file, as shapes", async () => {

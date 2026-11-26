@@ -256,3 +256,21 @@ def test_the_refusal_rule_is_the_redaction_runs(file, reason):
     from pii_app.transform.redaction_service import refusal
 
     assert refusal(file) == reason
+
+
+# Review of PR #57: a partly scanned email passes the up-front rule; the run reads it to see
+# whether its copy would keep an unscanned attachment, so Preview says that check is to come.
+def test_a_partly_scanned_file_is_said_to_be_checked_when_redacted():
+    def file(file_id, extension, coverage, reasons=None):
+        return {"id": file_id, "display_name": file_id, "extension": extension, "size_bytes": 10,
+                "coverage": coverage, "coverage_reasons": reasons}
+    files = {f["id"]: f for f in [
+        file("mail", ".eml", "partial", [{"locus": "eml/attachment/1"}]),
+        file("whole", ".txt", "scanned"),
+        file("part", ".pdf", "partial", [{"locus": "pdf/page/2"}])]}
+    resolved = [{"scan_file_id": f, "locus": "text", "decision": "redact"} for f in files]
+    places = {p["file_id"]: p for p in preview_mod._places(resolved, files, {"files_state": "present"})}
+    assert (places["mail"]["checked_on_redaction"], places["mail"]["not_redacted_reason"]) == (True, None)
+    assert (places["whole"]["checked_on_redaction"], places["whole"]["not_redacted_reason"]) == (False, None)
+    assert (places["part"]["checked_on_redaction"],
+            places["part"]["not_redacted_reason"]) == (False, "file_not_fully_scanned")

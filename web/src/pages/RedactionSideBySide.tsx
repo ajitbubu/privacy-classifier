@@ -72,7 +72,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       setAsPage(true);
       setFirstPage(focus.page);
     } else {
-      setAsPage(false);
+      setFirstPage(1);  // the page view stays the reviewer's choice (review of PR #57)
     }
     top.current?.scrollIntoView?.({ block: "start" });
   }, [focus?.seq]);  // eslint-disable-line react-hooks/exhaustive-deps

@@ -147,6 +147,9 @@ export interface PreviewFilePlaces {
   unavailable_reason: string | null;
   /** Why approving gives this file no redacted copy (the redaction run's rule); null: it gets one. */
   not_redacted_reason: string | null;
+  /** Partly scanned, so the run checks on reading whether it can redact it (an email whose
+   *  unscanned attachment its copy would keep is refused then). */
+  checked_on_redaction: boolean;
 }
 export interface Preview {
   page: number; page_size: number; total: number; style: Style;

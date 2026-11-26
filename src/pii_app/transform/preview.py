@@ -586,6 +586,11 @@ def _places(resolved: list[Any], files: dict[str, Any], scan: dict[str, Any]) ->
                   # why the approval will not give this file a redacted copy, if it won't
                   "not_redacted_reason": ("files_deleted" if scan["files_state"] != "present"
                                           else refusal(f)),
+                  # Review of PR #57: a partly scanned email passes that rule, and the run reads
+                  # it to see whether its copy would keep an unscanned attachment (refused if so);
+                  # Preview does not parse it here, so it says the check is still to come.
+                  "checked_on_redaction": (f["coverage"] != "scanned" and scan["files_state"] == "present"
+                                           and refusal(f) is None),
                   "places": {}}
         for f in files.values()}
     for r in resolved:
