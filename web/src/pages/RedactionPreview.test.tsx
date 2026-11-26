@@ -96,7 +96,9 @@ describe("Redaction Preview", () => {
     const approve = await screen.findByRole("button", { name: /Approve and Redact/ });
     expect((approve as HTMLButtonElement).disabled).toBe(true);
     const box = screen.getByRole("checkbox");
-    expect(screen.getByText(/and remove the parts listed/).textContent).toContain("Redact the 2 findings and keep 0");
+    expect(screen.getByText(/and remove the parts listed/).textContent).toBe(
+      "Redact 2 findings in 1 file with Label, keep 0 findings, and remove the parts listed. "
+      + "You have looked at 1 of 1 page and message.");
     await user.click(box);
     await user.click(approve);
     expect(await screen.findByText("Results page")).toBeTruthy();
@@ -148,6 +150,7 @@ describe("Samples by page or message", () => {
   const row = (o: string, file: string, key: string, where: string) => ({ ...preview().rows[0], occurrence_id: o,
     file_id: file, place_key: key, place: key, where });
   const answer = (rows = [row("a", "f2", "page/1", "Page 1 · page text")]) => preview({ places: PLACES, rows, rows_total: rows.length });
+  const samples = async () => (await screen.findByRole("heading", { name: "Samples" })).closest("section")!;
   const calls = (fetchMock: ReturnType<typeof mockFetch>) =>
     fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/preview?"));
 
@@ -157,7 +160,7 @@ describe("Samples by page or message", () => {
     expect(within(table).getByText("Page 1 · page text")).toBeTruthy();
     expect(calls(fetchMock)[0]).toContain("first=3");
     expect(screen.getByRole("button", { name: "First from each place" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(/Preview isn't available for this file type/)).toBeTruthy();  // bundle.zip, named
+    expect(within(await samples()).getByText(/Preview isn't available for this file type/)).toBeTruthy();  // bundle.zip
   });
 
   it("shows one place's findings when a reviewer picks it, from its first page", async () => {
@@ -176,7 +179,7 @@ describe("Samples by page or message", () => {
   it("counts the places this visit has shown, never storing them", async () => {
     const fetchMock = renderScreen({ "GET /v1/upload-scans/s1/preview": answer([
       row("a", "f2", "page/1", "Page 1 · page text"), row("b", "f3", "zip/1/text", "Member 1 · Text")]) });
-    expect((await screen.findByText(/You have looked at/)).textContent).toContain("2 of 3 pages and messages");
+    expect(within(await samples()).getByText(/You have looked at/).textContent).toContain("2 of 3 pages and messages");
     expect(screen.getByRole("button", { name: "form.pdf, Page 1: 4 findings, looked at" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "form.pdf, Page 2: 1 finding" })).toBeTruthy();
     expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
@@ -220,6 +223,27 @@ describe("Compare with", () => {
     await user.click(screen.getByRole("tab", { name: "Black Out" }));
     expect(within(screen.getByRole("group", { name: "Compare with" })).getByRole("button").textContent)
       .toContain("Compare with: nothing");
+  });
+});
+
+// web W15
+describe("Approval copy", () => {
+  it("names the style, the types set otherwise, what still needs review and what wasn't previewed", async () => {
+    renderScreen({ "GET /v1/upload-scans/s1/preview": preview({
+      totals: { redact: 5, keep: 3, keep_needs_review: 2 },
+      types: [{ entity: "EMAIL", type_name: "Email address", count: 4, redact: 4, keep: 0,
+                rule: { decision: "redact", style: "blackout", reason: null } },
+              { entity: "PHONE", type_name: "Phone number", count: 4, redact: 1, keep: 3, rule: null }],
+      places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null,
+                 places: [{ key: "text", label: "Text", count: 7, redact: 4, keep: 3 }] },
+               { file_id: "f3", name: "bundle.zip", unavailable_reason: "format_not_previewable",
+                 places: [{ key: "zip/1/text", label: "Member 1 · Text", count: 1, redact: 1, keep: 0 }] }] }) });
+    const text = await screen.findByText(/and remove the parts listed/);
+    expect(text.textContent).toBe("Redact 5 findings in 2 files with Label (1 data type set otherwise), keep 3 findings "
+      + "(2 of them still need review), and remove the parts listed. You have looked at 1 of 2 pages and messages.");
+    expect(screen.getByText(/their findings are redacted all the same/).closest("div")!.textContent)
+      .toContain("bundle.zip: Preview isn't available for this file type");
+    expect(screen.getByRole("button", { name: "Approve and Redact" })).toBeTruthy();  // the button's name stays
   });
 });
 

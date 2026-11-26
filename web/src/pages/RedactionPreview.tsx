@@ -163,11 +163,9 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
             <h2 id="approve-title" className="section-title">Approve Redaction</h2>
             <label className="approve-check">
               <Checkbox checked={checked} onCheckedChange={setChecked} aria-describedby="approve-text" />
-              <span id="approve-text">I've checked these samples. Redact the <strong>{data.totals.redact} findings</strong> and
-                keep <strong>{data.totals.keep}</strong> in <strong>{data.removals.length} files</strong> using{" "}
-                {STYLE_NAMES[style]} as the default style, and remove the parts listed.</span>
+              <ApprovalText data={data} style={style} seen={seen} />
             </label>
-            <p className="muted" style={{ margin: 0 }}>{data.totals.redact} findings will be redacted, {data.totals.keep} kept.</p>
+            <NotPreviewed data={data} />
             {data.totals.keep_needs_review > 0 && (
               <p role="note" style={{ margin: 0 }}>
                 <strong>{data.totals.keep_needs_review} of the kept findings need review.</strong>{" "}
@@ -450,6 +448,37 @@ function FindingsTable({ data, page, onPage, readOnly, sampled, onContext, onSet
       <p className="table-note">
         {sampled ? `${data.rows_total} samples` : `${data.rows_total} findings here`} · {data.total} findings in all · {data.page_size} per page.</p>
     </section>
+  );
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** web W15: the approval names what is approved, from the preview answer. */
+function ApprovalText({ data, style, seen }: { data: Preview; style: Style; seen: ReturnType<typeof useSeenPlaces> }) {
+  const files = data.places.filter((f) => f.places.some((p) => p.redact > 0)).length;
+  const otherwise = data.types.filter((t) => t.rule).length;
+  const review = data.totals.keep_needs_review;
+  return (
+    <span id="approve-text">
+      Redact <strong>{plural(data.totals.redact, "finding")}</strong> in <strong>{plural(files, "file")}</strong> with{" "}
+      {STYLE_NAMES[style]}{otherwise > 0 && ` (${plural(otherwise, "data type")} set otherwise)`}, keep{" "}
+      <strong>{plural(data.totals.keep, "finding")}</strong>{review > 0 && ` (${review} of them still need review)`},
+      and remove the parts listed. You have looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}.
+    </span>
+  );
+}
+
+/** web W15: files whose values can't be shown here, and that their findings are redacted anyway. */
+function NotPreviewed({ data }: { data: Preview }) {
+  const files = data.places.filter((f) => f.unavailable_reason);
+  if (!files.length) return null;
+  return (
+    <div>
+      <p style={{ margin: 0 }}>These files can't be previewed; their findings are redacted all the same:</p>
+      <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+        {files.map((f) => <li key={f.file_id}><strong>{f.name}:</strong> {UNAVAILABLE[f.unavailable_reason!] ?? "Preview isn't available"}</li>)}
+      </ul>
+    </div>
   );
 }
 

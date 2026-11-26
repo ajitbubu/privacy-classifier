@@ -137,7 +137,25 @@ test("3. preview → approve → run → download", async ({ page }) => {
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByText("Reason: Company helpline")).toBeVisible();
 
+  // web W15: samples by page or message, a second style to compare, the approval in words
+  const samples = page.locator("section", { has: page.getByRole("heading", { name: "Samples" }) });
+  await expect(samples.getByRole("button", { name: "First from each place" })).toHaveAttribute("aria-pressed", "true");
+  await samples.getByRole("button", { name: /^people\.csv, Rows 1–1,000: / }).click();
+  const findings = page.getByRole("table", { name: "Findings" });
+  await expect(findings.getByRole("cell", { name: /^Row \d+/ }).first()).toBeVisible();
+  await expect(findings).not.toContainText("notes.txt");
+  await samples.getByRole("button", { name: "First from each place" }).click();
   await page.getByRole("checkbox").click();
+  const compare = page.getByRole("group", { name: "Compare with" });
+  await compare.getByRole("button").click();
+  await compare.getByRole("option", { name: "Compare with Asterisks" }).click();
+  await expect(findings.getByRole("columnheader", { name: "With Asterisks" })).toBeVisible();
+  await expect(page.getByRole("checkbox")).toHaveAttribute("aria-checked", "true");  // comparing changes nothing
+  await expect(page.locator("#approve-text")).toContainText(/Redact \d+ findings? in 2 files with Label \(1 data type set otherwise\)/);
+  await expect(page.locator("#approve-text")).toContainText("You have looked at 2 of 2 pages and messages");
+  await noRawValues(page);
+  await shot(page, "10b-preview-compare");
+
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
   await shot(page, "11-results-after");
