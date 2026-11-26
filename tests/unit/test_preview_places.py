@@ -205,3 +205,17 @@ def test_compare_is_refused_for_a_style_this_server_cannot_write(client, compare
     scan_id = scanned(client)
     response = client.get(f"/v1/upload-scans/{scan_id}/preview", params={"compare": compare}, headers=NAMED)
     assert response.status_code == status and response.json()["detail"] == code
+
+
+def test_an_email_part_of_no_known_kind_is_another_part():
+    assert place_of("eml/unknown/1").key == "other"
+
+
+# web W15: build_preview checks compare and first itself, for callers other than the API.
+@pytest.mark.parametrize("kwargs, error", [
+    ({"compare": "rainbow"}, ValueError), ({"first": 0}, preview_mod.PreviewInputError),
+    ({"first": preview_mod.MAX_FIRST + 1}, preview_mod.PreviewInputError),
+])
+def test_build_preview_refuses_bad_options_before_reading(kwargs, error):
+    with pytest.raises(error):
+        preview_mod.build_preview(None, None, "scan", 1, "label", **kwargs)  # type: ignore[arg-type]
