@@ -36,6 +36,7 @@ CSV = ("name,email\n" + "".join(f"Person {n},p{n}@example.com\n" for n in range(
      "Section 1 · first page header", "Section 1 · first page header"),
     ("jsonl/12/name", "lines/1", "Lines 1–1,000", "Line 12"),
     ("cobol/record/3", "records/1", "Records 1–1,000", "Record 3"),
+    ("avro/7/name", "records/1", "Records 1–1,000", "Record 7"),
     ("text", "text", "Text", "Text"),
     ("txt/chars", "text", "Text", "Text"),
     ("log", "log", "Log", "Log"),
@@ -131,6 +132,15 @@ def test_a_file_of_another_scan_is_unknown(client):  # noqa: F811
     assert response.status_code == 422 and response.json()["detail"] == "unknown_file"
 
 
+def test_other_parts_come_after_every_numbered_place():
+    files = {"f": {"id": "f"}}
+    resolved = [{"scan_file_id": "f", "locus": locus, "locus_start": 0, "decision": "redact"}
+                for locus in ["zip/10/text", "zip/1/new/kind", "zip/9/text", "somewhere/new"]]
+    rows = preview_mod._select(resolved, files, None, None, 5)
+    assert [place_of(r["locus"]).label for r in rows] == [
+        "Member 1 · Other parts", "Member 9 · Text", "Member 10 · Text", "Other parts"]
+
+
 def test_rows_of_a_place_follow_document_order_not_text_order():
     files = {"f": {"id": "f"}}
     resolved = [{"scan_file_id": "f", "locus": locus, "locus_start": start, "decision": "redact"}
@@ -219,3 +229,30 @@ def test_an_email_part_of_no_known_kind_is_another_part():
 def test_build_preview_refuses_bad_options_before_reading(kwargs, error):
     with pytest.raises(error):
         preview_mod.build_preview(None, None, "scan", 1, "label", **kwargs)  # type: ignore[arg-type]
+
+
+# web W15 (review of PR #57): the approval says which files get no redacted copy, by the
+# redaction run's own rule, so a file that can't be previewed is never said to be redacted.
+def test_places_say_which_files_the_approval_will_not_redact(client):  # noqa: F811
+    yaml = b"owner:\n  email: alex.morgan@example.com\n"
+    scan_id = scanned(client, [("notes.txt", TXT), ("config.yaml", yaml)])
+    places = {f["name"]: f for f in preview(client, scan_id)["places"]}
+    assert places["notes.txt"]["not_redacted_reason"] is None
+    assert places["config.yaml"]["unavailable_reason"] == "format_not_previewable"
+    assert places["config.yaml"]["not_redacted_reason"] == "format_not_supported"
+
+
+@pytest.mark.parametrize("file, reason", [
+    ({"coverage": "scanned", "extension": ".txt", "size_bytes": 10}, None),
+    ({"coverage": "scanned", "extension": ".pptx", "size_bytes": 10}, "format_not_supported"),
+    ({"coverage": "partial", "extension": ".pdf", "size_bytes": 10, "coverage_reasons": [{"locus": "pdf/page/2"}]},
+     "file_not_fully_scanned"),
+    ({"coverage": "partial", "extension": ".eml", "size_bytes": 10,
+      "coverage_reasons": [{"locus": "eml/attachment/1"}]}, None),
+    ({"coverage": "scanned", "extension": ".docx", "size_bytes": preview_mod.MAX_BYTES + 1}, "file_too_large_to_redact"),
+    ({"coverage": "scanned", "extension": ".csv", "size_bytes": preview_mod.MAX_BYTES + 1}, None),
+])
+def test_the_refusal_rule_is_the_redaction_runs(file, reason):
+    from pii_app.transform.redaction_service import refusal
+
+    assert refusal(file) == reason

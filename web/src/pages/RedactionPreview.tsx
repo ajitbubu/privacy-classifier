@@ -25,6 +25,7 @@ import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
 import { type Focus, RedactionSideBySide } from "./RedactionSideBySide";
 import { errorCopy } from "../copy/errors";
+import { reasonCopy } from "../copy/reasons";
 import { Button, Checkbox, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow, TabsList, TabsTrigger } from "../ds";
 import { usePoll } from "../hooks/usePoll";
@@ -202,6 +203,8 @@ const SAMPLES_PER_PLACE = 3;
 const PLACES_SHOWN = 50;
 const placeId = (fileId: string, key: string) => `${fileId}|${key}`;
 
+const shownRows = (data: Preview | null) => (data?.rows ?? []).filter((r) => r.masked !== null);
+
 /** web W15: the places whose findings this visit has shown (never stored), and how many
  *  places there are. */
 function useSeenPlaces(data: Preview | null) {
@@ -209,12 +212,13 @@ function useSeenPlaces(data: Preview | null) {
   useEffect(() => {
     if (!data) return;
     setShown((before) => {
-      const ids = data.rows.map((r) => placeId(r.file_id, r.place_key)).filter((id) => !before.has(id));
+      const ids = shownRows(data).map((r) => placeId(r.file_id, r.place_key)).filter((id) => !before.has(id));
       return ids.length ? new Set([...before, ...ids]) : before;
     });
   }, [data]);
-  // The rows on screen count at once, before the effect above has kept them.
-  const onScreen = new Set((data?.rows ?? []).map((r) => placeId(r.file_id, r.place_key)));
+  // The rows on screen count at once, before the effect above has kept them. Only rows whose
+  // value was shown count: a place whose values can't be read has not been looked at.
+  const onScreen = new Set(shownRows(data).map((r) => placeId(r.file_id, r.place_key)));
   const has = (id: string) => shown.has(id) || onScreen.has(id);
   const all = (data?.places ?? []).flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
   return { has, count: all.filter(has).length, total: all.length };
@@ -455,30 +459,54 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 /** web W15: the approval names what is approved, from the preview answer. */
 function ApprovalText({ data, style, seen }: { data: Preview; style: Style; seen: ReturnType<typeof useSeenPlaces> }) {
-  const files = data.places.filter((f) => f.places.some((p) => p.redact > 0)).length;
-  const otherwise = data.types.filter((t) => t.rule).length;
+  // Review of PR #57: findings in a file that gets no redacted copy are not counted as redacted.
+  const copied = data.places.filter((f) => !f.not_redacted_reason);
+  const redact = (files: PreviewFilePlaces[]) => files.flatMap((f) => f.places).reduce((n, p) => n + p.redact, 0);
+  const files = copied.filter((f) => f.places.some((p) => p.redact > 0)).length;
+  const stuck = redact(data.places) - redact(copied);
+  // A type rule sets a type otherwise when it keeps it or redacts it in another style.
+  const otherwise = data.types.filter((t) => t.rule && (t.rule.decision === "keep"
+    || (t.rule.style !== null && t.rule.style !== style))).length;
   const review = data.totals.keep_needs_review;
   return (
     <span id="approve-text">
-      Redact <strong>{plural(data.totals.redact, "finding")}</strong> in <strong>{plural(files, "file")}</strong> with{" "}
+      Redact <strong>{plural(redact(copied), "finding")}</strong> in <strong>{plural(files, "file")}</strong> with{" "}
       {STYLE_NAMES[style]}{otherwise > 0 && ` (${plural(otherwise, "data type")} set otherwise)`}, keep{" "}
       <strong>{plural(data.totals.keep, "finding")}</strong>{review > 0 && ` (${review} of them still need review)`},
-      and remove the parts listed. You have looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}.
+      and remove the parts listed.{stuck > 0 && <> <strong>{plural(stuck, "finding")} marked Redact
+      {stuck === 1 ? " is" : " are"} in files that get no redacted copy</strong> (listed below).</>} You have
+      looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}.
     </span>
   );
 }
 
-/** web W15: files whose values can't be shown here, and that their findings are redacted anyway. */
+/** web W15: files that get no redacted copy, and files that can't be previewed but are still
+ *  redacted (review of PR #57: never "redacted all the same" for a file the run refuses). */
 function NotPreviewed({ data }: { data: Preview }) {
-  const files = data.places.filter((f) => f.unavailable_reason);
-  if (!files.length) return null;
+  const refused = data.places.filter((f) => f.not_redacted_reason);
+  const unseen = data.places.filter((f) => f.unavailable_reason && !f.not_redacted_reason);
+  const list = (files: PreviewFilePlaces[], why: (f: PreviewFilePlaces) => string) => (
+    <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
+      {files.map((f) => <li key={f.file_id}><strong>{f.name}:</strong> {why(f)}</li>)}
+    </ul>
+  );
   return (
-    <div>
-      <p style={{ margin: 0 }}>These files can't be previewed; their findings are redacted all the same:</p>
-      <ul style={{ margin: "4px 0 0", paddingLeft: 20 }}>
-        {files.map((f) => <li key={f.file_id}><strong>{f.name}:</strong> {UNAVAILABLE[f.unavailable_reason!] ?? "Preview isn't available"}</li>)}
-      </ul>
-    </div>
+    <>
+      {refused.length > 0 && (
+        <div role="note" aria-label="Files that won't be redacted">
+          <p style={{ margin: 0 }}><strong>These files won't be redacted:</strong> approving gives them no redacted copy,
+            so their findings stay in the original.</p>
+          {list(refused, (f) => f.not_redacted_reason === "files_deleted" ? UNAVAILABLE.files_deleted
+            : reasonCopy(f.not_redacted_reason!).text)}
+        </div>
+      )}
+      {unseen.length > 0 && (
+        <div>
+          <p style={{ margin: 0 }}>These files can't be previewed; their findings are redacted all the same:</p>
+          {list(unseen, (f) => UNAVAILABLE[f.unavailable_reason!] ?? "Preview isn't available")}
+        </div>
+      )}
+    </>
   );
 }
 

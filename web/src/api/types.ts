@@ -145,6 +145,8 @@ export interface PreviewFilePlaces {
   file_id: string; name: string; places: PreviewPlace[];
   /** Why this file's values can't be shown, when known before reading it. */
   unavailable_reason: string | null;
+  /** Why approving gives this file no redacted copy (the redaction run's rule); null: it gets one. */
+  not_redacted_reason: string | null;
 }
 export interface Preview {
   page: number; page_size: number; total: number; style: Style;

@@ -187,10 +187,10 @@ def _place(parts: list[str]) -> Place:
         start, span = _block(row)
         return Place(f"sheet/{sheet}/rows/{start}", f"Sheet {sheet} · Rows {span}",
                      f"Sheet {sheet} · Row {row:,}", (sheet, start))
-    if len(rest) == 2 and rest[0] == "row" and rest[1].isdigit():  # CSV, Parquet, Avro
+    if len(rest) == 2 and rest[0] == "row" and rest[1].isdigit():  # CSV, Parquet
         start, span = _block(int(rest[1]))
         return Place(f"rows/{start}", f"Rows {span}", f"Row {int(rest[1]):,}", (start,))
-    if kind in ("jsonl", "cobol") and digits:
+    if kind in ("jsonl", "cobol", "avro") and digits:  # avro/<record>/<field>...
         n = digits[0]
         start, span = _block(n)
         noun = "Line" if kind == "jsonl" else "Record"
@@ -203,7 +203,7 @@ def _place(parts: list[str]) -> Place:
              "text": "Text", "txt": "Text", "log": "Log", "html": "Page text", "rtf": "Text"}
     if kind in named:
         return Place(kind if kind != "txt" else "text", named[kind], named[kind], (0,))
-    return Place("other", "Other parts", "Other parts", (9,))
+    return Place("other", "Other parts", "Other parts", (float("inf"),))  # last in its file
 
 
 def place_of(locus: str) -> Place:
@@ -578,9 +578,15 @@ def _natural(locus: str) -> tuple[tuple[int, int | str], ...]:
 
 def _places(resolved: list[Any], files: dict[str, Any], scan: dict[str, Any]) -> list[dict[str, Any]]:
     """web W15: per file, its places in document order with their counts."""
+    from .redaction_service import refusal  # the redaction run's own rule
+
     out: dict[str, dict[str, Any]] = {
         f["id"]: {"file_id": f["id"], "name": f["display_name"],
-                  "unavailable_reason": file_unavailable(scan, f), "places": {}}
+                  "unavailable_reason": file_unavailable(scan, f),
+                  # why the approval will not give this file a redacted copy, if it won't
+                  "not_redacted_reason": ("files_deleted" if scan["files_state"] != "present"
+                                          else refusal(f)),
+                  "places": {}}
         for f in files.values()}
     for r in resolved:
         place = place_of(r["locus"])

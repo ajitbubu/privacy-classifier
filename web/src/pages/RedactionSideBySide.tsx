@@ -279,7 +279,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {showPage && (
         <div className="dv-panes">
-          <PageView key={`${fileId}:${firstPage}`} firstPage={firstPage} scanId={scan.id} fileId={fileId} style={style} version={version}
+          <PageView key={`${fileId}:${firstPage}:${focus?.seq ?? 0}`} firstPage={firstPage} scanId={scan.id} fileId={fileId} style={style} version={version}
                     selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage} />
           {detail()}
         </div>
