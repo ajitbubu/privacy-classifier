@@ -215,8 +215,11 @@ function useSeenPlaces(data: Preview | null) {
       return ids.length ? new Set([...before, ...ids]) : before;
     });
   }, [data]);
+  // The rows on screen count at once, before the effect above has kept them.
+  const onScreen = new Set((data?.rows ?? []).map((r) => placeId(r.file_id, r.place_key)));
+  const has = (id: string) => shown.has(id) || onScreen.has(id);
   const all = (data?.places ?? []).flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
-  return { has: (id: string) => shown.has(id), count: all.filter((id) => shown.has(id)).length, total: all.length };
+  return { has, count: all.filter(has).length, total: all.length };
 }
 
 function Samples({ data, sample, seen, onPick }: {
