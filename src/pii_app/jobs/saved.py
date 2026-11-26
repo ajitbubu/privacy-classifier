@@ -158,16 +158,22 @@ class SqlSecrets(_Form):
 
 
 class MongoForm(_Rows):
+    # web W47: the choices name their scheme, so an Atlas cluster name is not tried as a host
     scheme: Literal["mongodb", "mongodb+srv"] = Field("mongodb", json_schema_extra=_meta(
-        "Connection", bound=True, options={"mongodb": "A host and port",
-                                           "mongodb+srv": "A DNS seed list (Atlas)"}))
-    host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
-    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
+        "Connection", bound=True, options={
+            "mongodb": "Host and port (mongodb://)",
+            "mongodb+srv": "Atlas cluster or SRV name (mongodb+srv://)"}))
+    host: str = Field(json_schema_extra=_meta(
+        "Host", bound=True, host=True,
+        hint="For Atlas (mongodb+srv://): the cluster name, such as cluster0.abcde.mongodb.net"))
+    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta(
+        "Port", bound=True, hint="Not used with mongodb+srv://"))
     username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
     auth_database: str = Field("admin", pattern=r'^[^/\\. "$*<>:|?]{1,63}$',
                                json_schema_extra=_meta("Authentication database", bound=True))
     replica_set: str | None = Field(None, pattern=r"^[A-Za-z0-9_.-]{1,64}$",
-                                    json_schema_extra=_meta("Replica set"))
+                                    json_schema_extra=_meta(
+                                        "Replica set", hint="Not needed with mongodb+srv://: DNS gives it"))
     tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta(
         "TLS", bound=True, options=TLS_WORDS))
     databases: list[Annotated[str, Field(pattern=r'^[^/\\. "$*<>:|?]{1,63}$')]] | None = \
