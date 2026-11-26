@@ -31,13 +31,12 @@ and is not found; a PDF whose text PDFium orders differently from the scan
 """
 
 import io
-import unicodedata
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 from PIL import Image, ImageDraw
 
-from ..extract.core import MAX_PIXELS, extract
+from ..extract.core import MAX_PIXELS, extract, plain_chars
 from ..schema import ScanError
 from ..settings import load_settings
 from .redact_image import PAD, _cover, _is_black, _legible, _padded, _words, check_source
@@ -56,11 +55,7 @@ PDF_REMOVALS = [
 ]
 
 
-def _plain(char: str) -> list[str]:
-    """The characters that count when two readings of a page are compared:
-    compatibility forms unfolded ("ﬁ" -> "f", "i"), no spaces, no controls."""
-    return [c for c in unicodedata.normalize("NFKC", char)
-            if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf", "Cn", "Co")]
+_plain = plain_chars  # gap T65: one rule for scanning and placing (extract.core)
 
 
 def _native_rects(text: str, spans: "list[Span]", textpage: Any, conv: Any,
