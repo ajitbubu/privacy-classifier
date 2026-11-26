@@ -7,15 +7,17 @@
  *    and Keep with a reason on any single finding; "Partly redacted" when a kept
  *    finding overlaps a redacted one;
  *  - per-file "Will also be removed" panel; Approve and Redact sends the hashes
- *    of what is on screen, and a stale snapshot opens "Something changed".
+ *    of what is on screen, and a stale snapshot opens "Something changed";
+ *  - web W15: Samples by page or message: the first findings of every place by default, or
+ *    one place's; the places shown are counted for this visit only, never stored.
  */
 import { ArrowLeft, ChevronLeft, ChevronRight, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Preview, PreviewRow, Scan, Style } from "../api/types";
+import type { Preview, PreviewFilePlaces, PreviewRow, Scan, Style } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
@@ -51,7 +53,11 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const announce = useAnnounce();
   const [page, setPage] = useState(1);
   const [style, setStyle] = useState<Style>(scan.config.style ?? "label");
-  const preview = usePoll(() => api.preview(scan.id, page, style), null, [scan.id, page, style]);
+  // web W15: null shows the first SAMPLES_PER_PLACE findings of every place; else one file or place
+  const [sample, setSample] = useState<{ file: string; place?: string } | null>(null);
+  const preview = usePoll(() => api.preview(scan.id, page, style, sample ?? { first: SAMPLES_PER_PLACE }), null,
+                          [scan.id, page, style, sample?.file, sample?.place]);
+  const seen = useSeenPlaces(preview.data);
   // gap T26b: hash and pseudonymize only where the server has their key.
   const limits = usePoll(api.limits, null);
   const styles = availableStyles(limits.data);
@@ -132,9 +138,11 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
           <RedactionSideBySide scan={scan} style={style} version={version} readOnly={readOnly}
                                canSeeOriginal={!readOnly}
                                onSet={(occurrence, body) => void act(() => api.setFindingDecision(scan.id, occurrence, body))} />
+          <Samples data={data} sample={sample} seen={seen}
+                   onPick={(next) => { setSample(next); setPage(1); }} />
           <DecisionsTable data={data} styles={styles} readOnly={readOnly} onSet={(entity, body) => act(() => api.setTypeDecision(scan.id, entity, body))}
                           onClear={(entity) => act(() => api.clearTypeDecision(scan.id, entity))} />
-          <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly}
+          <FindingsTable data={data} page={page} onPage={setPage} readOnly={readOnly} sampled={sample === null}
                          onSet={(row, body) => act(() => api.setFindingDecision(scan.id, row.occurrence_id, body))} />
           <Removals data={data} />
           <section aria-labelledby="approve-title" className="card section-pad">
@@ -173,6 +181,85 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
         <p className="muted" style={{ margin: 0 }}>Your decisions are kept wherever the same finding still exists.</p>
       </AccessibleDialog>
     </>
+  );
+}
+
+// web W15: how many findings of each place the default view shows
+const SAMPLES_PER_PLACE = 3;
+// A file with more places than this lists them on request
+const PLACES_SHOWN = 50;
+const placeId = (fileId: string, key: string) => `${fileId}|${key}`;
+
+/** web W15: the places whose findings this visit has shown (never stored), and how many
+ *  places there are. */
+function useSeenPlaces(data: Preview | null) {
+  const [shown, setShown] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    if (!data) return;
+    setShown((before) => {
+      const ids = data.rows.map((r) => placeId(r.file_id, r.place_key)).filter((id) => !before.has(id));
+      return ids.length ? new Set([...before, ...ids]) : before;
+    });
+  }, [data]);
+  const all = (data?.places ?? []).flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
+  return { has: (id: string) => shown.has(id), count: all.filter((id) => shown.has(id)).length, total: all.length };
+}
+
+function Samples({ data, sample, seen, onPick }: {
+  data: Preview; sample: { file: string; place?: string } | null; seen: ReturnType<typeof useSeenPlaces>;
+  onPick: (next: { file: string; place?: string } | null) => void;
+}) {
+  return (
+    <section aria-labelledby="samples-title" className="card section-pad samples">
+      <div className="section-head">
+        <h2 id="samples-title" className="section-title">Samples</h2>
+        <p className="muted section-lede">Check each file page by page or message by message. By default the
+          findings below are the first {SAMPLES_PER_PLACE} of every page, message part or block of rows.</p>
+      </div>
+      <p className="samples-seen" role="status">You have looked at <strong>{seen.count} of {seen.total}</strong> pages
+        and messages.</p>
+      <div>
+        <button type="button" className="sample-pick" aria-pressed={sample === null} onClick={() => onPick(null)}>
+          First from each place</button>
+      </div>
+      {data.places.map((f) => <FilePlaces key={f.file_id} file={f} sample={sample} seen={seen} onPick={onPick} />)}
+    </section>
+  );
+}
+
+function FilePlaces({ file, sample, seen, onPick }: {
+  file: PreviewFilePlaces; sample: { file: string; place?: string } | null; seen: ReturnType<typeof useSeenPlaces>;
+  onPick: (next: { file: string; place?: string }) => void;
+}) {
+  const [all, setAll] = useState(false);
+  const places = all ? file.places : file.places.slice(0, PLACES_SHOWN);
+  const count = (n: number) => `${n} finding${n === 1 ? "" : "s"}`;
+  return (
+    <div className="sample-file">
+      <h3 className="sample-file-name">
+        <button type="button" className="sample-pick" aria-pressed={sample?.file === file.file_id && !sample.place}
+                onClick={() => onPick({ file: file.file_id })}>{file.name}</button>
+        {file.unavailable_reason && <span className="muted"> · {UNAVAILABLE[file.unavailable_reason] ?? "Preview isn't available"}</span>}
+      </h3>
+      <ul className="sample-places">
+        {places.map((p) => {
+          const looked = seen.has(placeId(file.file_id, p.key));
+          return (
+            <li key={p.key}>
+              <button type="button" className="sample-pick" aria-pressed={sample?.file === file.file_id && sample.place === p.key}
+                      aria-label={`${file.name}, ${p.label}: ${count(p.count)}${looked ? ", looked at" : ""}`}
+                      onClick={() => onPick({ file: file.file_id, place: p.key })}>
+                {p.label} <span className="muted">· {count(p.count)}</span>{looked && <span className="sample-seen" aria-hidden="true"> ✓</span>}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      {file.places.length > PLACES_SHOWN && (
+        <Button variant="ghost" className="h44" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${file.places.length} places`}</Button>
+      )}
+    </div>
   );
 }
 
@@ -256,13 +343,13 @@ function ReasonForm({ label, value, onChange, onSave, onCancel }: {
   );
 }
 
-function FindingsTable({ data, page, onPage, readOnly, onSet }: {
-  data: Preview; page: number; onPage: (p: number) => void; readOnly: boolean;
+function FindingsTable({ data, page, onPage, readOnly, sampled, onSet }: {
+  data: Preview; page: number; onPage: (p: number) => void; readOnly: boolean; sampled: boolean;
   onSet: (row: PreviewRow, body: { decision: "redact" | "keep" | null; reason?: string | null }) => void;
 }) {
   const [keeping, setKeeping] = useState<string | null>(null);
   const [reason, setReason] = useState("");
-  const pages = Math.max(1, Math.ceil(data.total / data.page_size));
+  const pages = Math.max(1, Math.ceil(data.rows_total / data.page_size));
   return (
     <section aria-labelledby="find-title" className="card" style={{ padding: "20px 0 8px", display: "flex", flexDirection: "column", gap: 12 }}>
       <div style={{ padding: "0 20px", display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
@@ -280,7 +367,7 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
       </div>
       <Table aria-labelledby="find-title">
         <TableHeader><TableRow>
-          <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Data Type</TableHead>
+          <TableHead style={{ paddingLeft: 20 }}>File</TableHead><TableHead>Where</TableHead><TableHead>Data Type</TableHead>
           <TableHead>Before</TableHead><TableHead>After</TableHead>
           <TableHead style={{ paddingRight: 20 }}>Decision</TableHead>
         </TableRow></TableHeader>
@@ -288,6 +375,7 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
           {data.rows.map((r) => (
             <TableRow key={r.occurrence_id}>
               <TableCell style={{ paddingLeft: 20 }}>{r.file_name}</TableCell>
+              <TableCell>{r.where}</TableCell>
               <TableCell>{r.type_name}</TableCell>
               <TableCell className="ex">{r.masked ?? <span className="muted">{UNAVAILABLE[r.unavailable_reason ?? ""] ?? "—"}</span>}</TableCell>
               <TableCell className="ex">
@@ -336,7 +424,8 @@ function FindingsTable({ data, page, onPage, readOnly, onSet }: {
           ))}
         </TableBody>
       </Table>
-      <p className="table-note">{data.total} findings in all · {data.page_size} per page.</p>
+      <p className="table-note">
+        {sampled ? `${data.rows_total} samples` : `${data.rows_total} findings here`} · {data.total} findings in all · {data.page_size} per page.</p>
     </section>
   );
 }

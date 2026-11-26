@@ -31,6 +31,7 @@ from .preview import (
     _locus,
     after_text,
     pdf_texts,
+    place_of,
     scanned_texts,
     section_output,
     source_texts,
@@ -116,6 +117,7 @@ def file_detections(store: Store, scan: dict[str, Any], file: dict[str, Any],
             # web W34: the redaction job's view of the same detection
             "style": effective_style(row["decision"], row["style"], entity, config, default_style),
             "reason": row["reason"], "label_number": row["label_number"],
+            "where": place_of(row["locus"]).where,  # web W15: the server names places
         })
     return by_locus
 
@@ -166,7 +168,8 @@ def file_document(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
         for span in spans:  # web W34; the value is shaped first and never kept
             span["after"] = _written(text[span["start"]:span["end"]], span["entity"],
                                      span["style"], output, options, span["label_number"])
-        sections.append({"locus": locus, "text": text if original else shape_text(text),
+        sections.append({"locus": locus, "where": place_of(locus).where,
+                         "text": text if original else shape_text(text),
                          "spans": spans, "output": output,
                          "redactions": _redactions(text, locus, spans, output, options)})
         for span in spans:

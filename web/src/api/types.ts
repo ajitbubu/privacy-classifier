@@ -132,9 +132,22 @@ export interface PreviewRow {
   partly_redacted: boolean;
   /** web W36: how the copy writes it: the style's output, a black box (PDF pages), or not at all. */
   output?: "text" | "boxes" | "removed";
+  /** web W15: its place in the file (a page, message part, block of rows), the place's id
+   *  for ?place=, and its own position there ("Page 2 · form fields", "Row 14"). */
+  place: string; place_key: string; where: string;
+}
+/** web W15: one page, message part or block of rows of a file, with its findings. */
+export interface PreviewPlace { key: string; label: string; count: number; redact: number; keep: number }
+export interface PreviewFilePlaces {
+  file_id: string; name: string; places: PreviewPlace[];
+  /** Why this file's values can't be shown, when known before reading it. */
+  unavailable_reason: string | null;
 }
 export interface Preview {
   page: number; page_size: number; total: number; style: Style;
+  /** web W15: how many findings these pages are cut from (all, a file's, a place's, or the
+   *  first of every place), and every file's places in document order. */
+  rows_total: number; places: PreviewFilePlaces[];
   hashes: Record<string, string>; totals: { redact: number; keep: number; keep_needs_review: number };
   types: { entity: string; type_name: string; count: number; redact: number; keep: number;
            rule: { decision: "redact" | "keep"; style: Style | null; reason: string | null } | null }[];
@@ -201,6 +214,8 @@ export interface DocumentSpan {
   occurrence_id: string; start: number; end: number; entity: string; type_name: string;
   category: string; detectors: string[]; validation: string; score: number | null;
   decision: "redact" | "keep"; needs_review: boolean;
+  /** web W15: where it is, in the server's words ("Page 2 · form fields", "Row 14"). */
+  where: string;
   /** web W34: the redaction job's style for it (null: kept), what the copy writes, and why kept. */
   style?: Style | null; after?: string | null; reason?: string | null;
 }
@@ -214,7 +229,7 @@ export interface FileDocument {
   file_id: string; name: string; original: boolean;
   /** web W34: how the copy writes a section: each value's style output ("text"), a black box
    *  whatever the style ("boxes": a PDF's pages become images), or not at all ("removed"). */
-  sections: { locus: string; text: string; spans: DocumentSpan[]; output?: "text" | "boxes" | "removed";
+  sections: { locus: string; where: string; text: string; spans: DocumentSpan[]; output?: "text" | "boxes" | "removed";
                 /** Review of PR #9: what the writer redacts, merged as it merges (kept ones ignored). */
                 redactions?: DocumentRedaction[] }[];
   unplaced: (DocumentSpan & { locus: string })[];

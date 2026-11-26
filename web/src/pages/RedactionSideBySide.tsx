@@ -21,7 +21,7 @@ import { PAGE_EXTENSIONS, PageView } from "../components/PageView";
 import { SideBySide, type SideRow } from "../components/SideBySide";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, lines, pieces, sectionTitle, why } from "../detections";
+import { confidence, foundBy, lines, pieces, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { STYLE_NAMES } from "../styleSamples";
 
@@ -139,7 +139,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
 
   const rows: SideRow[] = (data?.sections ?? []).flatMap((section) => {
     const text = original?.[section.locus] ?? section.text;
-    const title = <span className="dv-section-title">{sectionTitle(section.locus)}</span>;
+    const title = <span className="dv-section-title">{section.where}</span>;
     const left = lines(pieces(text, section.spans));
     const redactions = section.redactions ?? [];
     const items: Item[] = [
@@ -183,7 +183,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       </div>
       <dl className="rv-dl">
         <dt>Category</dt><dd>{CATEGORY[d.category] ?? d.category}</dd>
-        <dt>Where</dt><dd>{sectionTitle(chosen.locus)}</dd>
+        <dt>Where</dt><dd>{chosen.span.where}</dd>
         <dt>Found by</dt><dd>{foundBy(d.detectors)}</dd>
         <dt>Confidence</dt><dd>{confidence(d.score) ?? "Rule match"}</dd>
         <dt>Why</dt><dd>{why(d.validation)}</dd>
@@ -304,11 +304,11 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
             (for example a page the scan read with OCR). They are redacted or kept as decided; select one
             to see it and decide.</p>
           <ul className="rv-unplaced">
-            {unplaced.map(({ span, locus }) => (
+            {unplaced.map(({ span }) => (
               <li key={span.occurrence_id}>
                 <button type="button" className="dv-row-pick" aria-pressed={chosen?.span.occurrence_id === span.occurrence_id}
                         onClick={() => pick(span.occurrence_id)}>{span.type_name}</button>
-                <span className="muted"> · {sectionTitle(locus)} · {span.decision === "keep" ? "Keep" : "Redact"}</span>
+                <span className="muted"> · {span.where} · {span.decision === "keep" ? "Keep" : "Redact"}</span>
               </li>
             ))}
           </ul>

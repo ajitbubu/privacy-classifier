@@ -1,6 +1,6 @@
 /**
- * The detection viewer's helpers (web W33; K20): split a section's text at its detections,
- * name sections and say how each detection was found. No value passes through here that
+ * The detection viewer's helpers (web W33; K20): split a section's text at its detections
+ * and say how each detection was found (web W15: the server names sections). No value passes through here that
  * the API did not send (shapes by default, the original only on a reviewer's request).
  */
 import type { DocumentSpan } from "./api/types";
@@ -41,22 +41,6 @@ export function lines<S>(all: { text: string; span: S | null }[]):
     });
   }
   return out;
-}
-
-/** "Page 2 · form fields", "Row 14", "Text". */
-export function sectionTitle(locus: string): string {
-  const page = /^pdf\/page\/(\d+)(\/form)?$/.exec(locus);
-  if (page) return `Page ${page[1]} · ${page[2] ? "form fields" : "page text"}`;
-  const frame = /^image\/frame\/(\d+)$/.exec(locus);  // web W40
-  if (frame) return `Page ${frame[1]} · read from the picture`;
-  const row = /^csv\/row\/(\d+)$/.exec(locus);
-  if (row) return `Row ${row[1]}`;
-  const body = /^eml\/body\/(\d+)$/.exec(locus);
-  if (body) return `Email body ${body[1]}`;
-  if (locus === "eml/headers") return "Email headers";
-  if (locus === "text") return "Text";
-  if (locus === "log") return "Log";
-  return locus.replace(/\//g, " / ");
 }
 
 /** "Model" or "Rules" (or both), from the detector names the scan recorded. */

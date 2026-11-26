@@ -17,17 +17,21 @@ const HASHES = { occurrences: "o", config: "c", style: "s1", sources: "x" };
 
 function preview(extra: Partial<Preview> = {}): Preview {
   return {
-    page: 1, page_size: 25, total: 2, style: "label", hashes: HASHES, totals: { redact: 2, keep: 0, keep_needs_review: 0 },
+    page: 1, page_size: 25, total: 2, rows_total: 2, style: "label", hashes: HASHES,
+    places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null,
+               places: [{ key: "text", label: "Text", count: 2, redact: 1, keep: 1 }] }], totals: { redact: 2, keep: 0, keep_needs_review: 0 },
     types: [{ entity: "EMAIL", type_name: "Email address", count: 1, redact: 1, keep: 0, rule: null },
             { entity: "PHONE", type_name: "Phone number", count: 1, redact: 1, keep: 0, rule: null }],
     removals: [{ file_id: "f1", name: "notes.txt", items: [] }],
     rows: [
       { occurrence_id: "o1", file_id: "f1", file_name: "notes.txt", entity: "EMAIL", type_name: "Email address",
         masked: "XXXX.XXXXXX@XXXXXXX.XXX", after: "[EMAIL ADDRESS]", unavailable_reason: null,
-        decision: "redact", style: "label", reason: null, provenance: "default", partly_redacted: false },
+        decision: "redact", style: "label", reason: null, provenance: "default", partly_redacted: false,
+        place: "Text", place_key: "text", where: "Text" },
       { occurrence_id: "o2", file_id: "f1", file_name: "notes.txt", entity: "PHONE", type_name: "Phone number",
         masked: "+XX XXXXX XXXXX", after: "[PHONE NUMBER]", unavailable_reason: null,
-        decision: "keep", style: null, reason: "Helpline", provenance: "occurrence", partly_redacted: true },
+        decision: "keep", style: null, reason: "Helpline", provenance: "occurrence", partly_redacted: true,
+        place: "Text", place_key: "text", where: "Text" },
     ], ...extra };
 }
 
@@ -54,7 +58,8 @@ describe("Redaction Preview", () => {
     const pdf = (o: string, output: "boxes" | "removed", after: string | null) => ({
       occurrence_id: o, file_id: "f2", file_name: "form.pdf", entity: "PERSON", type_name: "Person",
       masked: "XXXX XXXXX", after, unavailable_reason: null, decision: "redact" as const, style: "label" as const,
-      reason: null, provenance: "default", partly_redacted: false, output });
+      reason: null, provenance: "default", partly_redacted: false, output,
+      place: "Page 1", place_key: "page/1", where: "Page 1 · page text" });
     renderScreen({ "GET /v1/upload-scans/s1/preview": preview({
       rows: [pdf("p1", "boxes", "██████████"), pdf("p2", "removed", null)] }) });
     const table = await screen.findByRole("table", { name: "Findings" });
@@ -130,6 +135,51 @@ describe("Redaction Preview", () => {
     const fetchMock = renderScreen({});
     await user.click(await screen.findByRole("tab", { name: "Black Out" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("style=blackout"))).toBe(true));
+  });
+});
+
+// web W15
+describe("Samples by page or message", () => {
+  const PLACES = [{ file_id: "f2", name: "form.pdf", unavailable_reason: null, places: [
+    { key: "page/1", label: "Page 1", count: 4, redact: 4, keep: 0 },
+    { key: "page/2", label: "Page 2", count: 1, redact: 1, keep: 0 }] },
+    { file_id: "f3", name: "bundle.zip", unavailable_reason: "format_not_previewable", places: [
+      { key: "zip/1/text", label: "Member 1 · Text", count: 1, redact: 1, keep: 0 }] }];
+  const row = (o: string, file: string, key: string, where: string) => ({ ...preview().rows[0], occurrence_id: o,
+    file_id: file, place_key: key, place: key, where });
+  const answer = (rows = [row("a", "f2", "page/1", "Page 1 · page text")]) => preview({ places: PLACES, rows, rows_total: rows.length });
+  const calls = (fetchMock: ReturnType<typeof mockFetch>) =>
+    fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/preview?"));
+
+  it("shows the first findings of every place by default, and where each one is", async () => {
+    const fetchMock = renderScreen({ "GET /v1/upload-scans/s1/preview": answer() });
+    const table = await screen.findByRole("table", { name: "Findings" });
+    expect(within(table).getByText("Page 1 · page text")).toBeTruthy();
+    expect(calls(fetchMock)[0]).toContain("first=3");
+    expect(screen.getByRole("button", { name: "First from each place" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByText(/Preview isn't available for this file type/)).toBeTruthy();  // bundle.zip, named
+  });
+
+  it("shows one place's findings when a reviewer picks it, from its first page", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({ "GET /v1/upload-scans/s1/preview": answer() });
+    const pick = await screen.findByRole("button", { name: "form.pdf, Page 2: 1 finding" });
+    await user.click(pick);
+    await waitFor(() => expect(calls(fetchMock).at(-1)).toContain("file=f2&place=page%2F2"));
+    expect(calls(fetchMock).at(-1)).toContain("page=1");
+    expect(calls(fetchMock).at(-1)).not.toContain("first=");
+    expect(pick.getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "form.pdf" }));
+    await waitFor(() => expect(calls(fetchMock).at(-1)).toMatch(/file=f2$/));
+  });
+
+  it("counts the places this visit has shown, never storing them", async () => {
+    const fetchMock = renderScreen({ "GET /v1/upload-scans/s1/preview": answer([
+      row("a", "f2", "page/1", "Page 1 · page text"), row("b", "f3", "zip/1/text", "Member 1 · Text")]) });
+    expect((await screen.findByText(/You have looked at/)).textContent).toContain("2 of 3 pages and messages");
+    expect(screen.getByRole("button", { name: "form.pdf, Page 1: 4 findings, looked at" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "form.pdf, Page 2: 1 finding" })).toBeTruthy();
+    expect(fetchMock.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
   });
 });
 

@@ -21,7 +21,7 @@ import { PAGE_EXTENSIONS, PageView } from "../components/PageView";
 import { SideBySide, type SideRow } from "../components/SideBySide";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, lines, pieces, sectionTitle, why } from "../detections";
+import { confidence, foundBy, lines, pieces, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
 
@@ -76,11 +76,10 @@ export function DetectionReview() {
   const file = files.find((f) => f.id === fileId);
   const showPage = asPage && can("reviewer") && !!file && PAGE_EXTENSIONS.includes(file.extension);
   const shownPage = showPage && page && page.file_id === fileId && !page.unavailable_reason ? page : null;
-  const pageLocus = shownPage && (file?.extension === ".pdf" ? `pdf/page/${shownPage.page}` : `image/frame/${shownPage.page}`);
   const spans: DocumentSpan[] = shownPage ? [...shownPage.detections, ...shownPage.unplaced]
     : showPage ? [] : data ? [...data.sections.flatMap((s) => s.spans), ...data.unplaced] : [];
-  const where = (span: DocumentSpan) => "locus" in span ? `${sectionTitle(String(span.locus))} (not placed)`
-    : sectionTitle(pageLocus || data?.sections.find((s) => s.spans.includes(span))?.locus || "");
+  // web W15: the server names the place
+  const where = (span: DocumentSpan) => "locus" in span ? `${span.where} (not placed)` : span.where;
   const review = spans.filter((s) => s.needs_review).length;
   const pick = (span: DocumentSpan) => setSelected(span.occurrence_id);
   // A detection inside another (First name inside Person) is drawn as the outer one, so
@@ -120,7 +119,7 @@ export function DetectionReview() {
     );
   };
   const rows: SideRow[] = (data?.sections ?? []).flatMap((section) => {
-    const title = <span className="dv-section-title">{sectionTitle(section.locus)}</span>;
+    const title = <span className="dv-section-title">{section.where}</span>;
     return [{ key: `${section.locus}#title`, kind: "title" as const, left: title, right: title },
       ...lines(pieces(section.text, section.spans)).map((line, n) => ({
         key: `${section.locus}#${n}`, kind: "line" as const,
