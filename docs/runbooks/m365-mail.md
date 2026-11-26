@@ -13,6 +13,14 @@ is:
 The app signs in as SharePoint Online's does ([onedrive.md](onedrive.md) has the shared
 details).
 
+In the web UI it can also sign in as a person (web W44): **OAuth 2.0 · sign in with Microsoft
+(delegated)**, with the delegated scopes `offline_access User.Read Mail.Read Mail.Read.Shared`.
+Scans then read only the listed mailboxes that person may open: their own, and shared mailboxes
+they have Read access to; any other listed mailbox fails with `m365mail_access_denied`. The
+steps and the refresh token's handling are OneDrive's ([onedrive.md](onedrive.md), "Signing in
+as a person instead"). App registration with client credentials stays the way to scan many
+mailboxes.
+
 Written from the code and its tests against a fake of Microsoft Graph. It has not yet been run
 against a real tenant (that test is T58).
 

@@ -151,59 +151,137 @@ describe("Sources", () => {
     expect(slug("  Finance Share!! ")).toBe("finance-share");
   });
 
-  // gap T59: an administrator picks a folder on the scanning machine, one level at a time,
-  // and scans it in place; the name follows the folder until it is typed.
-  it("scans a folder on this server where it is", async () => {
+  // gap T59, web W44: an administrator sets a folder up in the same configuration panel as every
+  // other connector, picking it on the scanning machine one level at a time; the connection's name
+  // follows the folder until it is typed.
+  it("sets a folder on this server up in the configuration panel", async () => {
     const listings = [
       { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
       { path: "/srv", parent: null, supported_files: 0, truncated: false,
         folders: [{ name: "Finance Share", path: "/srv/Finance Share" }] },
       { path: "/srv/Finance Share", parent: "/srv", supported_files: 7, truncated: true, folders: [] },
     ];
-    let created: unknown = null;
+    let created: Record<string, unknown> | null = null;
     const fetchMock = mockFetch({
-      "GET /v1/sources": { sources: [] },
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, FS_FORM] },
       "GET /v1/folders": () => listings.shift(),
-      "POST /v1/folder-sources": (init: RequestInit) => { created = JSON.parse(String(init.body)); return { ...(created as object) }; },
+      "POST /v1/saved-sources": (init: RequestInit) => { created = body(init); return {}; },
     });
     renderPage("admin");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
-    const drawer = await screen.findByRole("dialog", { name: "Scan a Folder on This Server" });
-    const scan = within(drawer).getByRole("button", { name: "Scan This Folder" });
-    expect(scan.hasAttribute("disabled")).toBe(true);  // no folder chosen yet
-    await user.click(await within(drawer).findByRole("button", { name: "/srv" }));
-    await user.click(await within(drawer).findByRole("button", { name: "Finance Share" }));
-    expect(await within(drawer).findByText(/7 files here of a type the scanner reads/)).toBeTruthy();
-    expect(drawer.textContent).toContain("not every subfolder is shown");
-    expect(drawer.textContent).toContain("No subfolders here.");
-    expect((within(drawer).getByRole("textbox", { name: "Source name" }) as HTMLInputElement).value).toBe("finance-share");
+    const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
+    expect(screen.queryByRole("dialog", { name: "Scan a Folder on This Server" })).toBeNull();  // the old dialog is gone
+    expect(within(panel).getByRole("heading", { name: "Sign In" })).toBeTruthy();
+    expect(panel.textContent).toContain("Read access · the scanner's own account");
+    await user.click(await within(panel).findByRole("button", { name: "/srv" }));
+    await user.click(await within(panel).findByRole("button", { name: "Finance Share" }));
+    expect(await within(panel).findByText(/7 files here of a type the scanner reads/)).toBeTruthy();
+    expect(panel.textContent).toContain("not every subfolder is shown");
+    expect(panel.textContent).toContain("No subfolders here.");
+    expect((within(panel).getByLabelText(/^Connection name/) as HTMLInputElement).value).toBe("finance-share");
     const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/v1/folders"));
     expect(urls).toEqual(["/api/v1/folders", "/api/v1/folders?path=%2Fsrv", "/api/v1/folders?path=%2Fsrv%2FFinance+Share"]);
-    await user.click(within(drawer).getByRole("button", { name: "Scan This Folder" }));
-    expect(created).toEqual({ name: "finance-share", path: "/srv/Finance Share", scan_now: true, interval_minutes: null });
-    expect(screen.queryByRole("dialog")).toBeNull();
+    await user.click(within(panel).getByRole("button", { name: "Save Configuration" }));
+    await vi.waitFor(() => expect(created).not.toBeNull());
+    expect(created).toMatchObject({ name: "finance-share", kind: "fs", scan_now: true,
+                                    interval_minutes: null,  // web W44: scanned once unless a schedule is chosen
+                                    settings: { root: "/srv/Finance Share", auth_method: "server_account" } });
   });
 
-  it("says why a folder can't be scanned, with its fix", async () => {
+  it("keeps a typed name when the folder changes", async () => {
     mockFetch({
-      "GET /v1/sources": { sources: [] },
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, FS_FORM] },
       "GET /v1/folders": { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
-      "POST /v1/folder-sources": () => json(409, { detail: "source_name_taken" }),
     });
     renderPage("admin");
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
-    const drawer = await screen.findByRole("dialog", { name: "Scan a Folder on This Server" });
-    await user.click(await within(drawer).findByRole("button", { name: "/srv" }));
-    const name = within(drawer).getByRole("textbox", { name: "Source name" });
-    await user.clear(name);
-    await user.type(name, "has space");
-    expect(within(drawer).getByRole("button", { name: "Scan This Folder" }).hasAttribute("disabled")).toBe(true);
-    await user.clear(name);
-    await user.type(name, "srv");
-    await user.click(within(drawer).getByRole("button", { name: "Scan This Folder" }));
-    expect((await within(drawer).findByRole("alert")).textContent).toContain("A source already has that name.");
+    const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
+    await user.type(within(panel).getByLabelText(/^Connection name/), "payroll");
+    await user.click(await within(panel).findByRole("button", { name: "/srv" }));
+    expect((within(panel).getByLabelText(/^Connection name/) as HTMLInputElement).value).toBe("payroll");
+  });
+
+  // web W44 (generated by /ship step 7)
+  // Value: protects=a folder the server refuses shows its error and fix in the panel, and Starting
+  // Folders recovers; fails_when=FolderPicker's catch/alert or reset is dropped; why_new=no test
+  // hit the picker's error path; seam=none; no_claim=real server codes (mocked fetch; unit only)
+  it("says why a folder can't be listed, and goes back to the starting folders", async () => {
+    const listings: unknown[] = [
+      { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
+      json(403, { detail: "folder_outside_roots" }),
+      { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
+    ];
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, FS_FORM] },
+      "GET /v1/folders": () => listings.shift(),
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
+    const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
+    await user.click(await within(panel).findByRole("button", { name: "/srv" }));
+    const alert = await within(panel).findByRole("alert");
+    expect(alert.textContent).toContain("outside the ones this server allows");
+    expect(alert.textContent).toContain("PII_SCAN_ROOTS");
+    await user.click(within(panel).getByRole("button", { name: "Starting Folders" }));
+    expect(await within(panel).findByRole("button", { name: "/srv" })).toBeTruthy();
+    expect(within(panel).queryByRole("alert")).toBeNull();
+  });
+
+  // web W44 (generated by /ship step 7)
+  // Value: protects=Up goes to the listing's parent folder; fails_when=onChange(parent) is replaced
+  // by '' or Up stops using listing.parent; why_new=no test clicked Up; seam=none;
+  // no_claim=server listing (mocked fetch; unit only)
+  it("goes up one folder to the listing's parent", async () => {
+    const listings = [
+      { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
+      { path: "/srv", parent: null, supported_files: 0, truncated: false, folders: [{ name: "Share", path: "/srv/Share" }] },
+      { path: "/srv/Share", parent: "/srv", supported_files: 0, truncated: false, folders: [] },
+      { path: "/srv", parent: null, supported_files: 0, truncated: false, folders: [{ name: "Share", path: "/srv/Share" }] },
+    ];
+    const fetchMock = mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, FS_FORM] },
+      "GET /v1/folders": () => listings.shift(),
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
+    const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
+    await user.click(await within(panel).findByRole("button", { name: "/srv" }));
+    await user.click(await within(panel).findByRole("button", { name: "Share" }));
+    await within(panel).findByText("No subfolders here.");
+    await user.click(within(panel).getByRole("button", { name: "Up" }));
+    expect(await within(panel).findByRole("button", { name: "Share" })).toBeTruthy();
+    const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => url.includes("/v1/folders"));
+    expect(urls.at(-1)).toBe("/api/v1/folders?path=%2Fsrv");
+  });
+
+  // web W44 (generated by /ship step 7)
+  // Value: protects=409 source_name_taken is shown with its fix in the folder panel; fails_when=the
+  // save error is not surfaced for fs; why_new=the old dialog's test was removed; seam=none;
+  // no_claim=real API conflict rules (mocked fetch; unit only)
+  it("says a folder connection's name is taken", async () => {
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, FS_FORM] },
+      "GET /v1/folders": { path: null, parent: null, supported_files: 0, truncated: false, folders: [{ name: "/srv", path: "/srv" }] },
+      "POST /v1/saved-sources": () => json(409, { detail: "source_name_taken" }),
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
+    const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
+    await user.click(await within(panel).findByRole("button", { name: "/srv" }));
+    await user.click(within(panel).getByRole("button", { name: "Save Configuration" }));
+    const alert = await within(panel).findByRole("alert");
+    expect(alert.textContent).toContain("A source already has that name.");
+    expect(alert.textContent).toContain("Choose another name.");
   });
 
   // gap T59: Scan Now on a folder source (not on a job-file source), off while one is asked for;
@@ -277,6 +355,13 @@ const FORMS = {
       ] },
   ],
 };
+// web W44: the folder connector's form, as /v1/source-forms gives it
+const FS_FORM = { kind: "fs", label: "Folder on this server", credentials_optional: true,
+  fields: [{ ...FIELD, name: "root", label: "Folder", type: "text", required: true, section: "connection" },
+           { ...FIELD, name: "include", label: "Include", type: "list", default: ["**"], section: "scan" }],
+  credentials: [],
+  methods: [{ id: "server_account", label: "Read access · the scanner's own account", fields: [], credentials: [],
+              setup: ["The folder is on this server, or an SMB or NFS share mounted on it."] }] };
 const body = (init: RequestInit) => JSON.parse(String(init.body));
 
 describe("Sources: connect with credentials (web W24)", () => {

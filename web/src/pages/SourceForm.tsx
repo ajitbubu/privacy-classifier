@@ -36,6 +36,8 @@ import type {
   SavedSource, SecretRefLimits, SourceAuthMethod, SourceForm, SourceFormField, SourceTestResult,
 } from "../api/types";
 import type { Connector } from "./Sources";
+import { slug } from "./Sources";
+import { baseName, FolderPicker } from "./FolderPicker";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { connectionCopy, errorCopy } from "../copy/errors";
@@ -166,7 +168,11 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
   const [values, setValues] = useState<Values>(() => Object.fromEntries(
     form.fields.map((f) => [f.name, initial(f, existing?.settings[f.name])])));
   const [name, setName] = useState(existing?.name ?? "");
-  const [rescan, setRescan] = useState(String(existing?.interval_minutes ?? (existing ? "none" : "1440")));
+  const [renamed, setRenamed] = useState(false);  // web W44: a folder names the connection until typed
+  // web W44 (decided 2026-11-24): a new folder is scanned once unless a schedule is chosen, as the
+  // old Scan a Folder dialog did; other new sources are scanned daily
+  const [rescan, setRescan] = useState(String(existing?.interval_minutes
+    ?? (existing || form.kind === "fs" ? "none" : "1440")));
   const [scanNow, setScanNow] = useState(true);
   const [result, setResult] = useState<SourceTestResult | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
@@ -218,6 +224,9 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
       if (field?.bound && !HIDDEN.has(key) && "host_key" in next) next.host_key = "";
       return next;
     });
+    if (form.kind === "fs" && key === "root" && !existing && !renamed) {
+      setName(typeof value === "string" && value ? slug(baseName(value)) : "");
+    }
   };
   const settings = () => toSettings(form, values, method.id, refsSent());
   const credentials = () => {
@@ -318,11 +327,13 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
         const id = `sf-${field.name}`;
         return (
           <div className="field" key={field.name}>
-            <label id={`${id}-label`} htmlFor={id} className="field-label">
+            <label id={`${id}-label`} htmlFor={form.kind === "fs" && field.name === "root" ? undefined : id} className="field-label">
               {field.label}{optional(field) && <span className="muted"> · optional</span>}
             </label>
-            <FieldInput field={field} id={id} value={values[field.name]} secret={false}
-                        onChange={(v) => set(field.name, v)} />
+            {form.kind === "fs" && field.name === "root"  // web W44: chosen, not typed
+              ? <FolderPicker value={String(values.root ?? "")} labelId={`${id}-label`} onChange={(v) => set("root", v)} />
+              : <FieldInput field={field} id={id} value={values[field.name]} secret={false}
+                            onChange={(v) => set(field.name, v)} />}
             {(field.hint || field.type === "list") && (
               <span className="cell-sub">{field.hint}{field.type === "list" ? `${field.hint ? " · " : ""}separate with commas` : ""}</span>
             )}
@@ -360,7 +371,7 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
         <div className="field">
           <label htmlFor="sf-name" className="field-label">Connection name</label>
           <Input id="sf-name" value={name} maxLength={100} aria-invalid={name !== "" && !validName}
-                 onChange={(e: { target: { value: string } }) => setName(e.target.value)} />
+                 onChange={(e: { target: { value: string } }) => { setName(e.target.value); setRenamed(true); }} />
           <span className="cell-sub">Letters, digits, dots, dashes and underscores. It names the source in scans and reports.</span>
         </div>
       )}

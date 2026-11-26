@@ -323,6 +323,44 @@ def test_the_api_saves_a_signed_in_onedrive(monkeypatch, tmp_path):
         assert secrets == {"client_secret_secret": SECRET, "refresh_token_secret": REFRESH}
 
 
+# web W44 (decided 2026-11-24): Microsoft 365 Mail signed in as a person: the scopes read that
+# person's mailbox and the shared ones they may open; the job reads as them (the refresh token),
+# and the app-only method is still the default for a source saved without one.
+def test_the_api_saves_a_signed_in_m365_mail(monkeypatch, tmp_path):
+    from urllib.parse import parse_qs, urlparse
+
+    from pii_app.jobs import oauth
+
+    monkeypatch.setattr(oauth.SignIns, "_exchange", lambda self, item, code: (REFRESH, "alex@contoso.example"))
+    settings = {"tenant_id": "contoso.onmicrosoft.com", "client_id": "app-1", "auth_method": "sign_in",
+                "mailboxes": ["alex@contoso.example", "hr@contoso.example"]}
+    with _source_client(monkeypatch, tmp_path) as client:
+        forms = client.get("/v1/source-forms", headers=as_("admin")).json()["kinds"]
+        [mail] = [f for f in forms if f["kind"] == "m365mail"]
+        assert [m["id"] for m in mail["methods"]] == ["client_secret", "sign_in"]
+        started = client.post("/v1/oauth/sign-ins", headers=as_("admin"), json={
+            "kind": "m365mail", "settings": settings, "credentials": {"client_secret": SECRET},
+            "redirect_uri": CALLBACK})
+        assert started.status_code == 200, started.text
+        url = started.json()["authorize_url"]
+        assert url.startswith("https://login.microsoftonline.com/contoso.onmicrosoft.com/oauth2/v2.0/authorize?")
+        assert parse_qs(urlparse(url).query)["scope"] == ["offline_access User.Read Mail.Read Mail.Read.Shared"]
+        state = started.json()["state"]
+        client.post(f"/v1/oauth/sign-ins/{state}/finish", headers=as_("admin"), json={"code": "c"})
+        created = client.post("/v1/saved-sources", headers=as_("admin"), json={
+            "name": "alex-mail", "kind": "m365mail", "interval_minutes": 1440, "settings": settings,
+            "credentials": {"client_secret": SECRET, "refresh_token": f"grant:{state}"}})
+        assert created.status_code == 201, created.text
+        assert created.json()["settings"]["signed_in_as"] == "alex@contoso.example"
+        row = client.app.state.store.saved_source("alex-mail")
+        stored = saved.unseal(client.app.state.source_key, "alex-mail", "m365mail", row["credentials"])
+        source, secrets = saved._source("m365mail", dict(row["settings"]), stored)
+        assert secrets == {"client_secret_secret": SECRET, "refresh_token_secret": REFRESH}
+        assert source["mailboxes"] == ["alex@contoso.example", "hr@contoso.example"]
+    app_only = {"tenant_id": "t", "client_id": "c", "mailboxes": ["a@b.example"], "since_days": None}
+    assert saved._source("m365mail", app_only, {"client_secret": SECRET})[1] == {"client_secret_secret": SECRET}
+
+
 # web W43c: Google: its sign-in and token hosts differ; a refresh token needs access_type=offline
 # and consent asked; the user's email from OpenID Connect's userinfo.
 def test_a_google_sign_in(monkeypatch):

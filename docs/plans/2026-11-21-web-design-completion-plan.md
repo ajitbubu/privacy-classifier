@@ -598,6 +598,26 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
     they are still the ones the run started with, so an admin's newer sign-in is never
     overwritten. A Test Connection with a new, unsaved sign-in gives it back to that sign-in, so
     the save stores the live token. Recorded as `credentials_rotated`.
+- [x] **W44** The two connectors W43 left behind (asked 2026-11-24, "why it's still showing the old
+  connector, OAuth is missing"; built 2026-11-24):
+  - **Folder or file share** opened gap T59's own "Scan a Folder on This Server" dialog, not the
+    configuration panel. It now opens the panel like every connector (Connection Details, Sign In:
+    the scanner's own account · read access, the folder, What to Scan, Scan again, Test
+    Connection, Save Configuration, the job file one click away), with the folder picker as its
+    Folder field (web/src/pages/FolderPicker.tsx); the connection's name follows the folder until
+    it is typed, and a new folder is scanned once unless a schedule is chosen, as before (decided
+    by the user 2026-11-24). It saves through /v1/saved-sources (kind fs; the folder is checked
+    against PII_SCAN_ROOTS on test, save and every run, as before). Folder sources made with the
+    old dialog keep working and scanning; /v1/folder-sources stays for them.
+  - **Microsoft 365 Mail** had app registration (client credentials) only. It now also has
+    "OAuth 2.0 · sign in with Microsoft (delegated)", as SharePoint Online and OneDrive do: scopes
+    offline_access User.Read Mail.Read Mail.Read.Shared, so it reads the signed-in person's own
+    mailbox and the shared mailboxes they may open, of those listed (decided by the user
+    2026-11-24); a listed mailbox they may not open fails with m365mail_access_denied (one that
+    does not exist, m365mail_mailbox_missing). App registration stays the way to scan many
+    mailboxes.
+  - SQL, MongoDB, SFTP, S3 and SharePoint Server have no OAuth: they sign in with a database user,
+    a key or NTLM, which the panel's Sign In section says.
 
 ## PRD coverage
 

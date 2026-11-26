@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, FolderSource, Health, Limits, NewCustomType, NewFolderSource, NewReport, NewSavedSource, Overview, Policy, Notice, Preview, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, Policy, Notice, Preview, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -83,7 +83,6 @@ export const api = {
   // gap T59: folders on the scanning machine, scanned in place (admin only)
   folders: (path: string | null) =>
     request<FolderListing>("GET", path === null ? "/v1/folders" : `/v1/folders?${new URLSearchParams({ path })}`),
-  createFolderSource: (body: NewFolderSource) => request<FolderSource>("POST", "/v1/folder-sources", body),
   // web W24: sources added here with their credentials (admin only; credentials write-only)
   sourceForms: () => request<SourceForms>("GET", "/v1/source-forms"),
   testSource: (body: { kind: string; settings: Record<string, unknown>; credentials: Record<string, string> | null }) =>

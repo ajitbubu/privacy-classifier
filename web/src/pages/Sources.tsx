@@ -9,15 +9,16 @@
  * Credentials are write-only and kept encrypted on the server. The job file stays one click
  * away, and is what other roles see.
  *
- * gap T59: a folder on the scanning machine needs no job file: an administrator picks it
- * (Scan a Folder) and the worker reads it in place, now and optionally on an interval.
+ * gap T59, web W44: a folder on the scanning machine needs no job file: an administrator sets it
+ * up in the same panel, picking the folder there (FolderPicker.tsx), and the worker reads it in
+ * place, now and optionally on an interval.
  */
-import { CircleCheck, Cloud, Copy, Database, Download, Folder, FolderOpen, FolderUp, Lock, Mail, Server, X } from "lucide-react";
+import { CircleCheck, Cloud, Copy, Database, Download, Folder, FolderOpen, Lock, Mail, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { FolderListing, SavedSource, SourceForm, SourceForms, SourceView } from "../api/types";
+import type { SavedSource, SourceForm, SourceForms, SourceView } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { SourceDialog } from "./SourceForm";
 import { useAnnounce } from "../components/Announcer";
@@ -212,120 +213,7 @@ function JobFileDrawer({ connector, sourceName, onClose }: {
   );
 }
 
-// gap T59: how often a folder source is scanned again (the API takes 15 minutes or more).
-export const RESCAN = [
-  { value: "none", label: "Only now", minutes: null },
-  { value: "60", label: "Every hour", minutes: 60 },
-  { value: "1440", label: "Every day", minutes: 1440 },
-  { value: "10080", label: "Every week", minutes: 10080 },
-];
-const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;  // the API's (a job name)
-const baseName = (path: string) => path.split("/").filter(Boolean).pop() ?? "";
 const codeOf = (caught: unknown) => (caught instanceof ApiError ? caught.code : "unexpected_error");
-
-/** gap T59: choose a folder on the scanning machine, one level at a time (the server lists
- *  subfolders by name only, never a link), and scan it where it is. */
-export function ScanFolderDialog({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const announce = useAnnounce();
-  const [path, setPath] = useState<string | null>(null);
-  const [listing, setListing] = useState<FolderListing | null>(null);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const [name, setName] = useState("");
-  const [renamed, setRenamed] = useState(false);
-  const [rescan, setRescan] = useState("none");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let live = true;
-    setListing(null);
-    setLoadError(null);
-    api.folders(path).then((found) => { if (live) setListing(found); })
-      .catch((caught) => { if (live) setLoadError(codeOf(caught)); });
-    return () => { live = false; };
-  }, [path]);
-
-  function go(next: string | null) {
-    setPath(next);
-    setError(null);
-    if (!renamed) setName(next ? slug(baseName(next)) : "");
-  }
-  const validName = SOURCE_NAME.test(name.trim());
-  async function scan() {
-    if (path === null || !validName) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.createFolderSource({ name: name.trim(), path, scan_now: true,
-                                     interval_minutes: RESCAN.find((r) => r.value === rescan)?.minutes ?? null });
-      announce(`Scanning ${name.trim()}. It shows in the list when its scan starts.`);
-      onCreated();
-      onClose();
-    } catch (caught) {
-      setError(codeOf(caught));
-    } finally {
-      setBusy(false);
-    }
-  }
-  const problem = loadError ? errorCopy(loadError) : null;
-  const failed = error ? errorCopy(error) : null;
-  return (
-    <AccessibleDialog open drawer onClose={onClose} title="Scan a Folder on This Server"
-      description="Choose a folder on the machine the scanner runs on. It is read where it is: nothing is uploaded or copied, and no file is changed."
-      footer={
-        <>
-          <Button variant="outline" onClick={onClose}>Cancel</Button>
-          <Button variant="default" data-autofocus disabled={busy || path === null || !validName}
-                  onClick={() => void scan()}>Scan This Folder</Button>
-        </>
-      }>
-      <div className="fs-current" aria-live="polite">
-        <span className="field-label">Folder</span>
-        <span className="mono fs-path">{path ?? "Choose a starting folder"}</span>
-        {listing && path !== null && (
-          <span className="cell-sub">
-            {format(listing.supported_files)} {listing.supported_files === 1 ? "file" : "files"} here of a type the
-            scanner reads. Subfolders are scanned too.
-          </span>
-        )}
-      </div>
-      <div className="fs-nav">
-        <Button variant="outline" size="sm" disabled={path === null}
-                onClick={() => go(listing?.parent ?? null)}><FolderUp aria-hidden="true" />Up</Button>
-        {path !== null && <Button variant="ghost" size="sm" onClick={() => go(null)}>Starting Folders</Button>}
-      </div>
-      {problem && <p role="alert" className="inline-error">{problem.title} {problem.fix}</p>}
-      {!listing && !problem && <p className="cell-sub" aria-busy="true">Loading folders…</p>}
-      {listing && (
-        listing.folders.length === 0 ? <p className="cell-sub">No subfolders here.</p> : (
-          <ul className="fs-list" aria-label={path === null ? "Starting folders" : "Subfolders"}>
-            {listing.folders.map((folder) => (
-              <li key={folder.path}>
-                <button type="button" className="fs-item" onClick={() => go(folder.path)}>
-                  <Folder aria-hidden="true" /><span>{folder.name}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        )
-      )}
-      {listing?.truncated && <p className="cell-sub">This folder is large: not every subfolder is shown.</p>}
-      <div className="field">
-        <label htmlFor="fs-name" className="field-label">Source name</label>
-        <Input id="fs-name" value={name} maxLength={100} aria-invalid={name !== "" && !validName}
-               onChange={(e: { target: { value: string } }) => { setName(e.target.value); setRenamed(true); }} />
-        <span className="cell-sub">Letters, digits, dots, dashes and underscores. It names the source in scans and reports.</span>
-      </div>
-      <div className="field">
-        <span id="fs-rescan" className="field-label">Scan again</span>
-        <Select size="lg" aria-labelledby="fs-rescan" value={rescan} onValueChange={setRescan}
-                options={RESCAN.map((r) => ({ value: r.value, label: r.label }))} />
-        <span className="cell-sub">Later scans skip files that haven't changed.</span>
-      </div>
-      {failed && <p role="alert" className="inline-error">{failed.title} {failed.fix}</p>}
-    </AccessibleDialog>
-  );
-}
 
 function statusBadge(s: SourceView) {
   if (s.status === "failing") return <Badge variant="destructive">Last run failed</Badge>;
@@ -350,7 +238,6 @@ export function Sources() {
   const admin = can("admin");
   const [tab, setTab] = useState<Tab>("catalog");
   const [jobFor, setJobFor] = useState<{ connector: Connector; sourceName?: string } | null>(null);
-  const [picking, setPicking] = useState(false);
   // web W24: an admin's forms and saved sources
   const [forms, setForms] = useState<SourceForms | null>(null);
   const [saved, setSaved] = useState<SavedSource[]>([]);
@@ -362,12 +249,11 @@ export function Sources() {
     loadSaved();
   }, [admin]);  // eslint-disable-line react-hooks/exhaustive-deps
   const formFor = (kind: string) => forms?.kinds.find((f) => f.kind === kind);
-  /** An admin sets a source up with its form (a folder with the picker); anyone else, or an
-   *  admin without the forms, gets the job file. */
+  /** An admin sets a source up with its form (web W44: a folder too, the picker in its panel);
+   *  anyone else, or an admin without the forms, gets the job file. */
   function setUp(c: Connector) {
     const form = formFor(c.kind);
-    if (admin && c.kind === "fs") setPicking(true);
-    else if (admin && form) setEditing({ form, connector: c });
+    if (admin && form) setEditing({ form, connector: c });
     else setJobFor({ connector: c });
   }
   function edit(name: string) {
@@ -610,7 +496,6 @@ export function Sources() {
       )}
 
       {jobFor && <JobFileDrawer connector={jobFor.connector} sourceName={jobFor.sourceName} onClose={() => setJobFor(null)} />}
-      {picking && <ScanFolderDialog onClose={() => setPicking(false)} onCreated={refreshAll} />}
       {editing && (
         <SourceDialog form={editing.form} connector={editing.connector} existing={editing.existing}
                       keyConfigured={forms?.key_configured ?? false} refLimits={forms?.secret_refs}
