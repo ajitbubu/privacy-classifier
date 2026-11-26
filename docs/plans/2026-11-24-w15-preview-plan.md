@@ -104,3 +104,18 @@ redaction job's side by side), ui eng D17 (Approve and Redact runs exactly the p
 - Changing how the redacted copy is written.
 
 ## Review record
+
+Built 2026-11-26 on feat/w15-preview (PR #57), one piece per commit. Where the build departs from
+the plan above:
+
+- Rows of a table (CSV, Parquet, Avro, XLSX/XLS sheets), JSON Lines and COBOL records are grouped
+  into places of 1,000 (`PLACE_ROWS`; "Sheet 2 · Rows 1–1,000"), not one place per row: a long
+  table would otherwise have as many places as rows. Each row still says its own row ("Row 14").
+- Text and logs are one place each ("Text", "Log"), not one per line: the places are built from
+  the findings alone (no extra file read), and a finding's line is not known without the text.
+- JSON, YAML and XML are one place ("Fields"): their loci hold key names from inside the file.
+- A file's unavailability is listed in `places` when it is known without reading the file
+  (files deleted, a type or size Preview can't read); "the file couldn't be read" is still found
+  only when a page of rows reads it.
+- `first=N` (1 to 10) is a query parameter; the page asks for 3. `rows_total` is the number the
+  pages are cut from; `total` stays every finding.
