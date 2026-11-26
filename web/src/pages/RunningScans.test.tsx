@@ -355,3 +355,28 @@ describe("A source's run", () => {
     expect(runLink(run("x", status))).toBeNull();
   });
 });
+
+// web W48: a source asked to scan waits under Active, saying what it waits for
+describe("A queued source", () => {
+  it("is listed under Active as queued, waiting for the source being scanned", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [], truncated: false }, "GET /v1/health": HEALTH_OK,
+                "GET /v1/source-runs": { runs: [run("d", "running", { source: "my-drive", kind: "gdrive" })], truncated: false,
+                                         queued: [{ source: "mongo-leave-planner", kind: "mongodb", requested_by: "Priya Menon",
+                                                    requested_ms: now - 60_000 }] } });
+    renderPage();
+    const row = (await screen.findByText("mongo-leave-planner")).closest("tr")!;
+    expect(row.textContent).toContain("Waits for my-drive to finish");
+    expect(row.textContent).toContain("Waiting in the queue");
+    expect(within(row).queryByRole("button")).toBeNull();  // nothing to pause or stop yet
+  });
+
+  it("starts when the worker is free when nothing else is being scanned", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [], truncated: false }, "GET /v1/health": HEALTH_OK,
+                "GET /v1/source-runs": { runs: [], truncated: false, queued: [
+                  { source: "mongo-leave-planner", kind: "mongodb", requested_by: null, requested_ms: now }] } });
+    renderPage();
+    expect((await screen.findByText("mongo-leave-planner")).closest("tr")!.textContent)
+      .toContain("Starts when the worker is free");
+  });
+});
+

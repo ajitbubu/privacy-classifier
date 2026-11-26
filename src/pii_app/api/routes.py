@@ -660,7 +660,11 @@ def delete_folder_source(name: str, actor: str = Depends(authenticate),
 @app.get("/v1/source-runs", dependencies=[Depends(authenticate)], response_model=None)
 def get_source_runs(days: int = Query(7, ge=1, le=3650), up: Uploads = Depends(uploads)) -> Any:
     rows, truncated = up.store.source_runs(up.store.clock() - days * 86_400_000)
-    return {"runs": rows, "truncated": truncated}
+    # web W48: sources asked to scan that wait for the worker; one listed as a paused run (it
+    # gave way to an upload and is asked for again) is that run's row already
+    going = {r["source"] for r in rows if r["status"] in ("running", "paused", "resumed")}
+    queued = [q for q in up.store.queued_sources() if q["source"] not in going]
+    return {"runs": rows, "truncated": truncated, "queued": queued}
 
 
 class RunControl(BaseModel):

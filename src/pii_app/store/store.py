@@ -1562,6 +1562,18 @@ class Store:
             self._source_event(conn, name, row.kind, "credentials_rotated", None, "worker")
         return True
 
+    def queued_sources(self) -> list[dict[str, Any]]:
+        """web W48: saved sources asked to scan that have not started yet (a run's start clears
+        the request), oldest request first. Names, kinds and who asked; nothing else."""
+        with self._read() as conn:
+            rows = conn.execute(
+                sa.select(folder_sources.c.name, folder_sources.c.kind,
+                          folder_sources.c.requested_by, folder_sources.c.requested_ms)
+                .where(folder_sources.c.requested_ms.is_not(None))
+                .order_by(folder_sources.c.requested_ms)).all()
+        return [{"source": r.name, "kind": r.kind, "requested_by": r.requested_by,
+                 "requested_ms": r.requested_ms} for r in rows]
+
     def folder_sources(self) -> list[dict[str, Any]]:
         """Folder sources only (gap T59's list)."""
         return [row for row in self.saved_sources() if row["kind"] == "fs"]

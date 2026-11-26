@@ -649,6 +649,14 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   SRV name (mongodb+srv://)"; Host says what an Atlas name looks like, Port and Replica set say
   mongodb+srv:// needs neither. The mongodb+srv:// connection itself was already built (gap
   T56). Built 2026-11-26.
+- [x] **W48** A queued source scan is shown, with what it waits for (asked 2026-11-26: "i have a
+  mongodb connection but i dont have option to scan mongodb"; its Scan Now was greyed out
+  because its scan was queued behind a long Google Drive run, and nothing said so). The worker
+  scans one saved source at a time. /v1/source-runs also gives `queued`: saved sources asked to
+  scan and not started (names, kinds, who asked and when; not one already listed as a paused
+  run). The Scans page lists them under Active as Queued, "Waits for <source> to finish" (the
+  one running) or "Starts when the worker is free"; on Sources, "Scan queued" says the same.
+  Built 2026-11-26.
 
 ## PRD coverage
 

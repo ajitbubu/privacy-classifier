@@ -192,6 +192,8 @@ export function RunningScans() {
   // A draft whose files were deleted (Cancel on Upload) is gone for the user.
   const scans = (data?.scans ?? []).filter((s) => !(s.state === "draft" && s.files_state !== "present"));
 
+  // The source the worker is scanning now: what a queued source waits for (one at a time)
+  const going = (runs.data?.runs ?? []).find((r) => r.status === "running")?.source;
   const all: Row[] = [
     ...scans.map((scan): Row => {
       const finished = scan.progress?.files_finished ?? 0;
@@ -240,6 +242,14 @@ export function RunningScans() {
         startedBy: run.started_by, startedMs: run.started_ms, run, left: runLeftMs(run, now),
       };
     }),
+    // web W48: sources asked to scan that wait for the worker, under Active, saying for what
+    ...(runs.data?.queued ?? []).map((q): Row => ({
+      key: `queued:${q.source}`, tab: "active", name: q.source, link: null, sub: kindName(q.kind),
+      source: q.kind, state: "queued",
+      note: going ? `Waits for ${going} to finish` : "Starts when the worker is free",
+      pct: null, findings: null, timeMain: "Waiting in the queue", timeSub: `Asked ${formatDateTime(q.requested_ms)}`,
+      startedBy: q.requested_by, startedMs: q.requested_ms, left: null,
+    })),
   ];
 
   const people = [...new Set(all.map((r) => r.startedBy).filter((p): p is string => Boolean(p)))].sort();
