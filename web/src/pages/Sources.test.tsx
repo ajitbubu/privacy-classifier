@@ -305,7 +305,8 @@ describe("Sources", () => {
     expect(table.textContent).toContain("added in this app");
   });
 
-  // web W49: MongoDB, Google Drive, Salesforce and S3 show their own logos; the rest keep an icon.
+  // web W49: MongoDB, Google Drive, Salesforce, S3 and Microsoft 365 Mail show their own logos;
+  // the rest keep an icon.
   it("shows the logo of a connector that has one, as decoration", async () => {
     mockFetch({ "GET /v1/sources": { sources: [] } });
     renderPage();
@@ -313,7 +314,8 @@ describe("Sources", () => {
     const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
     const card = (name: string) => cards.find((c) => c.querySelector(".src-cat-name")?.textContent === name)!;
     for (const [name, file] of [["MongoDB", "mongodb"], ["Google Drive", "gdrive"], ["Salesforce", "salesforce"],
-                              ["Amazon S3 and compatible stores", "s3"]]) {
+                              ["Amazon S3 and compatible stores", "s3"],
+                              ["Microsoft 365 Mail", "m365mail"]]) {
       const img = card(name).querySelector<HTMLImageElement>(".src-cat-icon img")!;
       expect(img.getAttribute("src")).toContain(file);
       expect(img.getAttribute("alt")).toBe("");  // the name is next to it

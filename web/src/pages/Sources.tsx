@@ -13,7 +13,7 @@
  * up in the same panel, picking the folder there (FolderPicker.tsx), and the worker reads it in
  * place, now and optionally on an interval.
  */
-import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Mail, Server, X } from "lucide-react";
+import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -30,6 +30,7 @@ import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
 import gdriveLogo from "../assets/connectors/gdrive.png";
+import m365mailLogo from "../assets/connectors/m365mail.png";
 import mongodbLogo from "../assets/connectors/mongodb.png";
 import s3Logo from "../assets/connectors/s3.png";
 import salesforceLogo from "../assets/connectors/salesforce.png";
@@ -96,7 +97,7 @@ export const CONNECTORS: Connector[] = [
     auth: "A service account with Read on the library (NTLM, over https)",
     template: JOB("<site-name>", "  kind: spserver\n  site_url: https://<sharepoint-host>/sites/<site>\n  username: '<DOMAIN>\\<service-account>'\n  password_secret: /run/secrets/<password-file>\n  library: Shared Documents") },
   // gap T63
-  { kind: "m365mail", category: "Email", name: "Microsoft 365 Mail", group: "cloud", icon: Mail,
+  { kind: "m365mail", category: "Email", name: "Microsoft 365 Mail", group: "cloud", icon: logo(m365mailLogo),
     examples: "The mailboxes you list: each message, its bodies and its attachments",
     auth: "An app registration with Mail.Read, narrowed to those mailboxes",
     template: JOB("<mailboxes-name>", "  kind: m365mail\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  mailboxes: [<hr>@<tenant>.com]") },
