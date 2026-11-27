@@ -254,6 +254,16 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   size, scanned, skipped or failed with its reason, findings. Scan only (no redacted archive).
 - [ ] **W20** Resumable chunked upload; 2 GB / 20 GB where the format streams; file-count limit.
   (U5, U6)
+  Design (2026-11-27): a file over 8 MiB is sent in 8 MiB pieces to an upload opened for it
+  (POST .../uploads with its name and size; PATCH .../uploads/{id} with Upload-Offset; GET
+  says how far the server got; DELETE cancels). Each 64 KiB block is sealed as it arrives in
+  the same streaming AEAD as every object, so no plaintext reaches the disk; a piece cut off
+  keeps only its whole sealed blocks and the browser resends from the offset the server
+  gives. The last piece finishes the file: read back once for its SHA-256, then added as a
+  PUT's file is. An open upload is an upload reservation with the object's key and the masked
+  name (migration 0030): it holds its room while it sends (2 minutes, as W7), and can be
+  resumed for an hour, rechecking the room. 5,000 files per upload (stored and sending),
+  shown in /v1/limits. Smaller files keep the single PUT. 2 GB / 20 GB were already built.
 
 ### Phase 3 — new sections
 

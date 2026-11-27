@@ -22,6 +22,7 @@ can read (or write) that object and decrypt nothing else.
 Errors are codes, never paths or names (CLAUDE.md: never log filenames).
 """
 
+import fcntl
 import hashlib
 import hmac
 import io
@@ -254,6 +255,49 @@ class EncryptedStorage:
     def scan_ids(self) -> list[str]:
         return sorted(p.name for p in self.root.iterdir() if p.is_dir() and _ID.match(p.name))
 
+    # --- web W20 (PRD U6): an object that arrives in pieces --------------------
+
+    def begin_upload(self, scan_id: str) -> str:
+        """Start an object whose plaintext arrives over several requests: its header is
+        written to the object's .part file now, UploadAppender adds sealed blocks to it, and
+        UploadAppender.finish gives it its name. Returns the object's storage key."""
+        access = self.new_access(scan_id)
+        assert access.salt is not None  # a new object's access always has one
+        fd = os.open(_part_path(access.path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, MAGIC + access.salt + secrets.token_bytes(PREFIX_BYTES))
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        return access.storage_key
+
+    def _part_access(self, storage_key: str) -> ObjectAccess:
+        path = self._path(storage_key)
+        try:
+            with open(_part_path(path), "rb") as handle:
+                header = handle.read(HEADER_BYTES)
+        except FileNotFoundError:
+            raise StorageError("upload_part_missing") from None
+        if len(header) != HEADER_BYTES or not header.startswith(MAGIC):
+            raise StorageError("storage_object_corrupt")
+        return ObjectAccess(path, storage_key,
+                            self._derive(header[len(MAGIC):len(MAGIC) + SALT_BYTES], storage_key))
+
+    def upload_appender(self, storage_key: str, size: int) -> "UploadAppender":
+        return UploadAppender(self._part_access(storage_key), size)
+
+    def upload_offset(self, storage_key: str, size: int) -> int:
+        """Bytes of the object the server holds, so the sender resends from there."""
+        try:
+            sealed = _part_path(self._path(storage_key)).stat().st_size - HEADER_BYTES
+        except FileNotFoundError:
+            raise StorageError("upload_part_missing") from None
+        return _committed(sealed, size)
+
+    def discard_upload(self, storage_key: str) -> None:
+        """Remove an object that will not be finished. Missing is fine."""
+        _part_path(self._path(storage_key)).unlink(missing_ok=True)
+
 
 class ObjectWriter:
     """Streams plaintext into one encrypted object. Use as a context manager;
@@ -263,7 +307,7 @@ class ObjectWriter:
     def __init__(self, access: ObjectAccess):
         self.storage_key = access.storage_key
         self._final = access.path
-        self._tmp = self._final.with_name(f".{self._final.name}.part")
+        self._tmp = _part_path(self._final)
         self._prefix = secrets.token_bytes(PREFIX_BYTES)
         if access.salt is None:  # an ObjectAccess for reading only has no salt to write
             raise StorageError("storage_object_unwritable")
@@ -319,6 +363,122 @@ class ObjectWriter:
             return False
         os.replace(self._tmp, self._final)
         self.result = StoredObject(self.storage_key, self._size, self._digest.hexdigest())
+        return False
+
+
+def _part_path(path: Path) -> Path:
+    """Where an object is written before it is whole: it appears under its own name only
+    when complete."""
+    return path.with_name(f".{path.name}.part")
+
+
+_SEALED_BLOCK = CHUNK_BYTES + TAG_BYTES
+
+
+def _sealed_length(offset: int, size: int) -> int:
+    """Bytes after the header that hold the first `offset` plaintext bytes of an object
+    of `size`: whole blocks, and the last (shorter) one once the object is complete."""
+    if offset < size:
+        return offset // CHUNK_BYTES * _SEALED_BLOCK
+    blocks = max(1, -(-size // CHUNK_BYTES))
+    return (blocks - 1) * _SEALED_BLOCK + size - (blocks - 1) * CHUNK_BYTES + TAG_BYTES
+
+
+def _committed(sealed: int, size: int) -> int:
+    """Plaintext bytes that `sealed` bytes after the header hold: the whole object once its
+    last block is in, else whole blocks only (a block cut off mid-write counts for nothing)."""
+    if sealed == _sealed_length(size, size):
+        return size
+    blocks = max(1, -(-size // CHUNK_BYTES))
+    return min(sealed // _SEALED_BLOCK, blocks - 1) * CHUNK_BYTES
+
+
+class UploadAppender:
+    """Adds plaintext to an object begun with EncryptedStorage.begin_upload (web W20, PRD U6).
+    Use as a context manager. One at a time: while one is open, another on the same object is
+    refused (upload_busy). Opening it cuts off a block left half written by a broken request.
+    Each whole 64 KiB block is sealed with its place in the object as it arrives, the object's
+    last block marked last, so the result is exactly what ObjectWriter writes. Bytes of a
+    block not yet whole when it closes are dropped, never written: `offset` says where the
+    sender resumes."""
+
+    def __init__(self, access: ObjectAccess, size: int):
+        self.storage_key = access.storage_key
+        self._final = access.path
+        self._part = _part_path(access.path)
+        self._subkey = access.subkey
+        self.size = size
+        self.offset = 0
+        self._buffer = bytearray()
+        self._fd: int | None = None
+
+    def __enter__(self) -> "UploadAppender":
+        try:
+            fd = os.open(self._part, os.O_RDWR)
+        except FileNotFoundError:
+            raise StorageError("upload_part_missing") from None
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            raise StorageError("upload_busy") from None
+        header = os.pread(fd, HEADER_BYTES, 0)
+        if len(header) != HEADER_BYTES or not header.startswith(MAGIC):
+            os.close(fd)
+            raise StorageError("storage_object_corrupt")
+        self._fd = fd
+        self._header = header
+        self._prefix = header[len(MAGIC) + SALT_BYTES:]
+        self._aead = AESGCM(self._subkey)
+        self.offset = _committed(os.fstat(fd).st_size - HEADER_BYTES, self.size)
+        end = HEADER_BYTES + _sealed_length(self.offset, self.size)
+        os.ftruncate(fd, end)
+        os.lseek(fd, end, os.SEEK_SET)
+        return self
+
+    def _open_fd(self) -> int:
+        if self._fd is None:
+            raise StorageError("storage_writer_not_open")
+        return self._fd
+
+    def write(self, data: bytes) -> None:
+        if self.offset + len(self._buffer) + len(data) > self.size:
+            raise StorageError("upload_exceeds_size")
+        self._buffer += data
+        while self._buffer and (len(self._buffer) >= CHUNK_BYTES
+                                or self.offset + len(self._buffer) == self.size):
+            block = bytes(self._buffer[:CHUNK_BYTES])
+            last = self.offset + len(block) == self.size
+            nonce = _nonce(self._prefix, self.offset // CHUNK_BYTES, last)
+            os.write(self._open_fd(), self._aead.encrypt(nonce, block, self._header))
+            del self._buffer[:len(block)]
+            self.offset += len(block)
+
+    def finish(self) -> StoredObject:
+        """Name the complete object, after reading it back once: every block must open,
+        and the bytes give its SHA-256 (the hash cannot be carried between requests)."""
+        if self.offset != self.size:
+            raise StorageError("upload_incomplete")
+        os.fsync(self._open_fd())
+        digest, length = hashlib.sha256(), 0
+        with DecryptingReader(self._part, self._subkey) as reader:
+            while piece := reader.read(1024 * 1024):
+                digest.update(piece)
+                length += len(piece)
+        if length != self.size:
+            raise StorageError("storage_object_corrupt")
+        os.replace(self._part, self._final)
+        return StoredObject(self.storage_key, self.size, digest.hexdigest())
+
+    def __exit__(self, exc_type: type[BaseException] | None, exc: BaseException | None,
+                 tb: object) -> Literal[False]:
+        self._buffer.clear()
+        fd = self._open_fd()
+        self._fd = None
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)  # the lock goes with it
         return False
 
 
