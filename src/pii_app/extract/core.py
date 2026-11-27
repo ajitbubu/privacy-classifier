@@ -132,6 +132,54 @@ def _page_progress(number: int, total: int) -> None:
         report(number, total)
 
 
+def plain_chars(char: str) -> list[str]:
+    """The characters that count when two readings of a page are compared:
+    compatibility forms unfolded ("ﬁ" -> "f", "i"), no spaces, no controls."""
+    return [c for c in unicodedata.normalize("NFKC", char)
+            if not c.isspace() and unicodedata.category(c) not in ("Cc", "Cf", "Cn", "Co")]
+
+
+def fuller_text(pypdf_text: str, pdfium_text: str) -> str:
+    """gap T65: PDFium's text for a page when pypdf's reading of it lost characters (seen:
+    "+" and "-" gone from phone numbers): pypdf's characters are PDFium's with some missing,
+    in the same order. Any other difference keeps pypdf's text."""
+    ours = [c for char in pypdf_text for c in plain_chars(char)]
+    theirs = [c for char in pdfium_text for c in plain_chars(char)]
+    if len(theirs) <= len(ours):
+        return pypdf_text
+    remaining = iter(theirs)
+    return pdfium_text.replace("\r\n", "\n") if all(c in remaining for c in ours) else pypdf_text
+
+
+def _open_pdfium(source: Any) -> Any:
+    """The PDF opened with PDFium, or None when PDFium can't open it (gap T65: pypdf's text
+    is then kept, as before)."""
+    import pypdfium2 as pdfium
+
+    try:
+        return pdfium.PdfDocument(source)
+    except pdfium.PdfiumError:
+        return None
+
+
+def _pdfium_page_text(document: Any, index: int) -> str | None:
+    """A page's text as PDFium reads it; None when PDFium can't read the page."""
+    import pypdfium2 as pdfium
+
+    try:
+        page = document[index]
+        try:
+            textpage = page.get_textpage()
+            try:
+                return str(textpage.get_text_range())
+            finally:
+                textpage.close()
+        finally:
+            page.close()
+    except pdfium.PdfiumError:
+        return None
+
+
 def pdf_pages(reader: Any, source: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_lang: str,
               ocr_engine: Any) -> Iterator[tuple[int, str | None, str | None, str | None, Skip | None]]:
     """Per page: (index, text or None, method, note or None, skip or None).
@@ -146,6 +194,11 @@ def pdf_pages(reader: Any, source: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_l
             _page_progress(index + 1, total)
             text = "" if force_pdf_ocr else page.extract_text() or ""
             if text.strip():
+                # gap T65: the characters pypdf lost, from PDFium, which places findings
+                if rendered is None:
+                    rendered = _open_pdfium(source)
+                if rendered is not None and (full := _pdfium_page_text(rendered, index)) is not None:
+                    text = fuller_text(text, full)
                 yield index, text, "pdf_native", None, None
                 continue
             if not ocr:
@@ -177,8 +230,9 @@ def pdf_pages(reader: Any, source: Any, *, ocr: bool, force_pdf_ocr: bool, ocr_l
 
 
 # Bump on any change to what extraction reads, so scheduled sources rescan unchanged files
-# (jobs.scan_config_hash). 2: a PDF's form-field values (web W31).
-EXTRACTION_VERSION = 2
+# (jobs.scan_config_hash). 2: a PDF's form-field values (web W31). 3: PDFium's text for a
+# page whose pypdf text lost characters (gap T65).
+EXTRACTION_VERSION = 3
 
 PDF_NOTE = ("PDF annotations other than form fields, XFA forms, attachments, metadata, and "
             "mixed-page image coverage are not comprehensively analyzed.")
