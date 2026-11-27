@@ -252,9 +252,9 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   members, 2 GiB unpacked, 250:1 per member, 2 levels of nesting, encrypted members skipped;
   folder metadata (__MACOSX, .DS_Store) left out with a note. Each member's row: name, type,
   size, scanned, skipped or failed with its reason, findings. Scan only (no redacted archive).
-- [ ] **W20** Resumable chunked upload; 2 GB / 20 GB where the format streams; file-count limit.
+- [x] **W20** Resumable chunked upload; 2 GB / 20 GB where the format streams; file-count limit.
   (U5, U6)
-  Design (2026-11-27): a file over 8 MiB is sent in 8 MiB pieces to an upload opened for it
+  Built 2026-11-27 (U6 Built; U5 stays Partial: constants, not admin settings). Design: a file over 8 MiB is sent in 8 MiB pieces to an upload opened for it
   (POST .../uploads with its name and size; PATCH .../uploads/{id} with Upload-Offset; GET
   says how far the server got; DELETE cancels). Each 64 KiB block is sealed as it arrives in
   the same streaming AEAD as every object, so no plaintext reaches the disk; a piece cut off
@@ -698,8 +698,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
 | U2 | Partial | W18 | | P10 | Built | W17 |
 | U3 | Partial | W18 | | S2 | Partial | W3 |
 | U4 | Partial | W7 | | S6 | Built | W17 |
-| U5 | Partial | W20 | | S7 | Not built | W4 |
-| U6 | Not built | W20 | | S8 | Built | W11 (K18) |
+| U5 | Partial | W20 (constants) | | S7 | Not built | W4 |
+| U6 | Built | W20 | | S8 | Built | W11 (K18) |
 | U7 | Not built | W19 | | V4 | Built | W26 |
 | U9 | Partial | W7 | | V5 | Built | W11 |
 | C1 | Partial | W29 (K12, legal) | | V6 | Built | W11 |

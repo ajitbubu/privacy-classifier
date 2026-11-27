@@ -93,7 +93,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   cookie plus a per-session CSRF value on every write).
   Saved policies (/v1/policies): named starting points for Configure Detection.
 - store/storage.py: encrypted at-rest storage (AES-GCM-HKDF streaming AEAD);
-  plaintext never touches disk
+  plaintext never touches disk. A file over 8 MiB arrives in pieces (web W20: /uploads,
+  UploadAppender seals whole blocks as they come; resumable for an hour, migration 0030)
   Parser children get an ObjectAccess (one object's subkey), never the master key.
 - server.py: production entry point (`uvicorn pii_app.server:create_app --factory`): the API
   and the built UI (PII_UI_DIR) on one origin, Host must be in PII_UI_HOSTS, /api has the

@@ -141,6 +141,9 @@ export const api = {
   control: (id: string, action: "pause" | "resume" | "stop") =>
     request<Scan>("POST", `/v1/upload-scans/${id}/control`, { action }),
   deleteFiles: (id: string) => request<Scan>("DELETE", `/v1/upload-scans/${id}/files`),
+  // web W20: a file sent in pieces that will not be finished
+  cancelUpload: (id: string, uploadId: string) =>
+    request<null>("DELETE", `/v1/upload-scans/${id}/uploads/${uploadId}`),
   removeDraftFile: (id: string, fileId: string) =>
     request<Scan>("DELETE", `/v1/upload-scans/${id}/files/${fileId}`),
   /** web W15: file and place narrow the rows; first gives the first N of every place;
@@ -206,12 +209,12 @@ export const api = {
   archiveUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/redactions/archive`,
 };
 
-/** Upload one file as a raw body (never multipart), reporting progress. The
- *  name travels URL-encoded in a header, never in the URL. */
-/** signal (web W7, PRD U4): aborting cancels the upload; it rejects with upload_cancelled. */
-export function uploadFile(scanId: string, file: File,
-                           onProgress?: (fraction: number) => void,
-                           signal?: AbortSignal): Promise<ScanFile> {
+/** One request with a file (or a piece of it) as its raw body, reporting progress through
+ *  the body. Resolves with any answer from the server; a request that gets none rejects with
+ *  upload_interrupted, or upload_cancelled once the signal aborts. */
+function send(method: string, path: string, body: Blob, headers: Record<string, string>,
+              onProgress?: (loaded: number) => void,
+              signal?: AbortSignal): Promise<{ status: number; payload: unknown }> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(new ApiError(0, "upload_cancelled"));
@@ -220,21 +223,116 @@ export function uploadFile(scanId: string, file: File,
     const xhr = new XMLHttpRequest();
     signal?.addEventListener("abort", () => xhr.abort(), { once: true });
     xhr.onabort = () => reject(new ApiError(0, "upload_cancelled"));
-    xhr.open("PUT", `${API_BASE}/v1/upload-scans/${scanId}/files`);
-    for (const [name, value] of Object.entries(baseHeaders())) xhr.setRequestHeader(name, value);
-    xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable) onProgress?.(event.loaded / event.total);
-    };
+    xhr.open(method, `${API_BASE}${path}`);
+    for (const [name, value] of Object.entries({ ...baseHeaders(), ...headers })) {
+      xhr.setRequestHeader(name, value);
+    }
+    xhr.upload.onprogress = (event) => onProgress?.(event.loaded);
     xhr.onerror = () => reject(new ApiError(0, "upload_interrupted"));
     xhr.onload = () => {
-      let payload: { detail?: unknown } | null = null;
+      let payload: unknown = null;
       try { payload = JSON.parse(xhr.responseText); } catch { /* not JSON */ }
       if (xhr.status === 401) unauthorized?.();
-      if (xhr.status >= 200 && xhr.status < 300) resolve(payload as unknown as ScanFile);
-      else reject(new ApiError(xhr.status,
-        typeof payload?.detail === "string" ? payload.detail : `http_${xhr.status}`));
+      resolve({ status: xhr.status, payload });
     };
-    xhr.send(file);
+    xhr.send(body);
   });
+}
+
+function failure(status: number, payload: unknown): ApiError {
+  const detail = (payload as { detail?: unknown } | null)?.detail;
+  return new ApiError(status, typeof detail === "string" ? detail : `http_${status}`);
+}
+
+/** web W20 (PRD U6): a file over this size is sent in pieces of it, and resumed after a
+ *  dropped connection. The server keeps whole 64 KiB blocks, so this is a multiple of them. */
+export const PIECE_BYTES = 8 * 1024 * 1024;
+/** How long to wait before each new try after a dropped connection: about four minutes in
+ *  all. The server keeps an unfinished file for an hour, so the person's Retry resumes too. */
+export const RESUME_WAITS_MS = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 30_000,
+                                30_000, 30_000, 30_000];
+
+/** Where a file sent in pieces is on the server: kept by the caller between tries, so a
+ *  Retry resumes it rather than sending it again from the start. */
+export interface PieceUpload { id?: string }
+
+interface UploadState { id: string; offset: number; size: number }
+
+// Answers that mean "ask where to resume, then try again": the connection, or the server busy.
+const resumable = (caught: ApiError) => caught.status === 0
+  || caught.code === "upload_offset_mismatch" || caught.code === "upload_busy"
+  || (caught.status >= 500 && caught.code !== "storage_full");
+
+const wait = (ms: number, signal?: AbortSignal) => new Promise<void>((resolve, reject) => {
+  const timer = setTimeout(resolve, ms);
+  signal?.addEventListener("abort", () => {
+    clearTimeout(timer);
+    reject(new ApiError(0, "upload_cancelled"));
+  }, { once: true });
+});
+
+async function sendInPieces(scanId: string, file: File, onProgress?: (fraction: number) => void,
+                            signal?: AbortSignal, place: PieceUpload = {}): Promise<ScanFile> {
+  try {
+    return await sendPieces(scanId, file, place, onProgress, signal);
+  } catch (caught) {
+    // Cancelled while sending or while waiting to resume: the server lets go of it too.
+    if (caught instanceof ApiError && caught.code === "upload_cancelled" && place.id) {
+      void api.cancelUpload(scanId, place.id).catch(() => undefined);
+      place.id = undefined;
+    }
+    throw caught;
+  }
+}
+
+async function sendPieces(scanId: string, file: File, place: PieceUpload,
+                          onProgress?: (fraction: number) => void,
+                          signal?: AbortSignal): Promise<ScanFile> {
+  const base = `/v1/upload-scans/${scanId}/uploads`;
+  let tries = 0;
+  for (;;) {
+    try {
+      let offset = 0;
+      if (place.id) {
+        offset = (await request<UploadState>("GET", `${base}/${place.id}`)).offset;
+      } else {
+        place.id = (await request<UploadState>("POST", base, { name: file.name, size: file.size })).id;
+      }
+      for (;;) {
+        const end = Math.min(file.size, offset + PIECE_BYTES);
+        const start = offset;
+        const answer = await send("PATCH", `${base}/${place.id}`, file.slice(start, end),
+                                  { "Upload-Offset": String(start) },
+                                  (loaded) => onProgress?.((start + loaded) / file.size), signal);
+        if (answer.status === 201) {
+          place.id = undefined;
+          return answer.payload as ScanFile;
+        }
+        if (answer.status !== 200) throw failure(answer.status, answer.payload);
+        offset = (answer.payload as UploadState).offset;
+        tries = 0;  // it moved: the waits start again
+      }
+    } catch (caught) {
+      if (!(caught instanceof ApiError) || caught.code === "upload_cancelled") throw caught;
+      if (caught.code === "upload_not_found") place.id = undefined;  // expired: from the start
+      else if (!resumable(caught)) throw caught;
+      if (tries >= RESUME_WAITS_MS.length) throw new ApiError(0, "upload_interrupted");
+      await wait(RESUME_WAITS_MS[tries++], signal);
+    }
+  }
+}
+
+/** Upload one file as a raw body (never multipart), reporting progress. The name travels
+ *  URL-encoded in a header, or in a JSON body for a file sent in pieces, never in the URL.
+ *  signal (web W7, PRD U4): aborting cancels the upload; it rejects with upload_cancelled.
+ *  place (web W20): for a file over PIECE_BYTES, where it got to on the server. */
+export async function uploadFile(scanId: string, file: File,
+                                 onProgress?: (fraction: number) => void,
+                                 signal?: AbortSignal, place?: PieceUpload): Promise<ScanFile> {
+  if (file.size > PIECE_BYTES) return sendInPieces(scanId, file, onProgress, signal, place);
+  const answer = await send("PUT", `/v1/upload-scans/${scanId}/files`, file,
+                            { "X-File-Name": encodeURIComponent(file.name) },
+                            (loaded) => onProgress?.(file.size ? loaded / file.size : 1), signal);
+  if (answer.status >= 200 && answer.status < 300) return answer.payload as ScanFile;
+  throw failure(answer.status, answer.payload);
 }

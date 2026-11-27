@@ -120,6 +120,8 @@ export interface Limits {
   large_file_extensions: string[]; max_large_file_bytes: number;
   /** All files of one upload scan together. */
   max_upload_bytes: number;
+  /** web W20 (PRD U5): files of one upload scan, stored and still sending. */
+  max_upload_files: number;
   /** Redacted copies are made of files up to this size. */
   max_redact_bytes: number;
   /** ...except these, redacted at any accepted size. */

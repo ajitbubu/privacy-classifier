@@ -226,7 +226,8 @@ export function Upload() {
               this release; other types are scanned only.</span>
             <span><strong className="em">Limit:</strong> {formatBytes(limits.max_file_bytes)} per file,
               or {formatBytes(limits.max_large_file_bytes)} for {listTypes(limits.large_file_extensions)};
-              {" "}{formatBytes(limits.max_upload_bytes)} per upload.</span>
+              {" "}{formatBytes(limits.max_upload_bytes)} and {limits.max_upload_files.toLocaleString("en-US")} files
+              per upload.</span>
           </div>
         )}
       </section>

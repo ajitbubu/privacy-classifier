@@ -18,6 +18,9 @@ const TABLE: Record<string, ErrorCopy> = {
                      fix: "Split it into smaller files, then add the parts." },
   upload_size_limit: { title: "This upload is over its total size limit.",
                        fix: "Remove some files, or start a second scan for the rest." },
+  // web W20 (PRD U5)
+  upload_file_count_limit: { title: "This upload has as many files as it can take.",
+                             fix: "Remove some files, or start a second scan for the rest." },
   unsupported_file_type: { title: "This file type can't be scanned.",
                            fix: "Save it as one of the accepted types, then add it again." },
   invalid_filename: { title: "This file name can't be used.",
