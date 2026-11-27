@@ -10,7 +10,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef,
          useState } from "react";
 
-import { api, ApiError, uploadFile } from "../api/client";
+import { api, ApiError, type PieceUpload, uploadFile } from "../api/client";
 import type { Limits } from "../api/types";
 import { errorCopy } from "../copy/errors";
 import { extensionOf, formatBytes, formatDateTime } from "../format";
@@ -46,6 +46,11 @@ export function capabilityOf(name: string, size: number, limits: Limits): Capabi
     && (size <= limits.max_redact_bytes || limits.large_redactable_extensions.includes(ext));
   return redactable ? "scan_and_redact" : "scan_only";
 }
+
+/** web W20 (PRD U5): why a file past the upload's file limit was not added. */
+export const tooManyFiles = (limits: Limits) =>
+  `This upload has ${limits.max_upload_files.toLocaleString("en-US")} files, as many as it can take. `
+  + "Start a second scan for the rest.";
 
 /** Why a file was not added, as a sentence with its fix. */
 function rejection(ext: string, capability: Capability, limits: Limits): string {
@@ -106,6 +111,8 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
   const savedName = useRef<string | null>(null);
   const scanPromise = useRef<Promise<string> | null>(null);
   const controllers = useRef(new Map<number, AbortController>());
+  // web W20: where each file sent in pieces got to on the server, so Retry resumes it
+  const places = useRef(new Map<number, PieceUpload>());
   const running = useRef(false);
   const nextKey = useRef(1);
   const generation = useRef(0);  // bumped by discard/finish: a queue from before stops
@@ -139,8 +146,11 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
         update(item.key, { status: "uploading", pct: 0, code: undefined, startedMs: Date.now() });
         try {
           const id = await ensureScan();
+          const place = places.current.get(item.key) ?? {};
+          places.current.set(item.key, place);
           const stored = await uploadFile(id, item.file,
-            (f) => update(item.key, { pct: Math.round(f * 100) }), controller.signal);
+            (f) => update(item.key, { pct: Math.round(f * 100) }), controller.signal, place);
+          places.current.delete(item.key);
           update(item.key, { status: "done", pct: 100, serverId: stored.id });
         } catch (caught) {
           const code = caught instanceof ApiError ? caught.code : "upload_interrupted";
@@ -173,6 +183,8 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
       const key = nextKey.current++;
       if (capability === "too_large" || capability === "not_accepted") {
         refused.push({ key, name, size: file.size, reason: rejection(ext, capability, limits) });
+      } else if (itemsRef.current.length + accepted.length >= limits.max_upload_files) {
+        refused.push({ key, name, size: file.size, reason: tooManyFiles(limits) });  // PRD U5
       } else {
         accepted.push({ key, file, name, ext, size: file.size, capability, status: "pending", pct: 0,
                         folder: parts.length > 1 ? parts[0] : undefined });
@@ -191,8 +203,12 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
     for (const key of keys) {
       const item = itemsRef.current.find((i) => i.key === key);
       if (!item) continue;
+      const place = places.current.get(key);
+      places.current.delete(key);
       if (item.status === "uploading") {
-        controllers.current.get(key)?.abort();
+        controllers.current.get(key)?.abort();  // a file sent in pieces is cancelled on the server
+      } else if (place?.id && scanPromise.current) {  // web W20: stopped partway
+        void api.cancelUpload(await scanPromise.current, place.id).catch(() => undefined);
       } else if (item.status === "done" && item.serverId && scanPromise.current) {
         try {
           await api.removeDraftFile(await scanPromise.current, item.serverId);
@@ -231,6 +247,7 @@ export function UploadsProvider({ children }: { children: ReactNode }) {
     generation.current += 1;
     for (const controller of controllers.current.values()) controller.abort();
     controllers.current.clear();
+    places.current.clear();
     itemsRef.current = [];
     setItems([]);
     setNotAdded([]);

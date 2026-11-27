@@ -12,7 +12,7 @@ import { capabilityOf, Upload } from "./Upload";
 const LIMITS: Limits = { max_file_bytes: 10 * 1024 * 1024, max_pdf_pages: 500,
   max_extracted_chars: 1, max_image_pixels: 1, accepted_extensions: [".csv", ".pdf", ".txt"],
   redactable_extensions: [".csv", ".txt"], large_file_extensions: [".csv", ".txt"],
-  max_large_file_bytes: 2 * 1024 ** 3, max_upload_bytes: 20 * 1024 ** 3,
+  max_large_file_bytes: 2 * 1024 ** 3, max_upload_bytes: 20 * 1024 ** 3, max_upload_files: 5_000,
   max_redact_bytes: 10 * 1024 * 1024, large_redactable_extensions: [".txt"] };  // .csv left out: covers "scan only"
 
 const uploadFile = vi.fn();
@@ -132,7 +132,7 @@ describe("Upload", () => {
     renderPage();
     const line = (await screen.findByText("Limit:")).parentElement!;
     expect(line.textContent!.replace(/\s+/g, " "))
-      .toBe("Limit: 10 MB per file, or 2.0 GB for CSV and TXT; 20 GB per upload.");
+      .toBe("Limit: 10 MB per file, or 2.0 GB for CSV and TXT; 20 GB and 5,000 files per upload.");
   });
 
   // web W7: the upload's size against its limit
@@ -216,5 +216,37 @@ describe("Upload", () => {
     expect(within(notAdded).getByText("b.txt").closest("li")!.textContent).toMatch(/This file is empty/);
     await userEvent.setup().click(within(table).getByRole("button", { name: "Retry upload of a.txt" }));
     await waitFor(() => expect(within(table).getByText("Uploaded")).toBeTruthy());
+  });
+
+  // web W20 (PRD U6): Retry hands back where the file got to, so it resumes
+  it("resumes a file sent in pieces where it stopped when Retry is selected", async () => {
+    uploadFile.mockImplementationOnce(async (_id: string, _f: File, _p: unknown, _s: unknown,
+                                             place: { id?: string }) => {
+      place.id = "u1";  // the server holds part of it
+      throw new ApiError(0, "upload_interrupted");
+    });
+    renderPage();
+    await add(file("big.csv"));
+    const table = await screen.findByRole("table", { name: "Added files" });
+    await userEvent.setup().click(
+      await within(table).findByRole("button", { name: "Retry upload of big.csv" }));
+    await waitFor(() => expect(within(table).getByText("Uploaded")).toBeTruthy());
+    expect(uploadFile.mock.calls[1][4]).toEqual({ id: "u1" });
+  });
+
+  // web W20 (PRD U5)
+  it("does not add files past the upload's file limit", async () => {
+    LIMITS.max_upload_files = 2;
+    try {
+      renderPage();
+      await add(file("a.txt"), file("b.txt"), file("c.txt"));
+      const table = await screen.findByRole("table", { name: "Added files" });
+      await waitFor(() => expect(within(table).getAllByText("Uploaded")).toHaveLength(2));
+      const notAdded = await screen.findByRole("group", { name: "1 file not added" });
+      expect(within(notAdded).getByText("c.txt").closest("li")!.textContent)
+        .toMatch(/This upload has 2 files, as many as it can take/);
+    } finally {
+      LIMITS.max_upload_files = 5_000;
+    }
   });
 });

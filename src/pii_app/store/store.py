@@ -37,13 +37,13 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import sqlalchemy as sa
 from sqlalchemy import event
 
 from ..audit.keys import IDENTITY_COLUMNS
-from ..extract.core import UPLOAD_MAX_BYTES
+from ..extract.core import UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES
 from ..resolution.resolve import NEEDS_PERSON, _settled
 from ..schema import Fingerprint, StoredFinding
 
@@ -527,15 +527,21 @@ source_events = sa.Table(
 
 # web W7 (migration 0024): a file still streaming into a draft scan. Renewed as its bytes
 # arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
+# web W20 (migration 0030): a file sent in pieces is one too, with its object's key and its
+# masked name; quiet, it holds nothing, but it can be resumed for UPLOAD_SESSION_TTL_MS.
 upload_reservations = sa.Table(
     "upload_reservations", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
     sa.Column("scan_id", sa.String(36), nullable=False),
     sa.Column("size_bytes", sa.BigInteger, nullable=False),
     sa.Column("touched_ms", sa.BigInteger, nullable=False),
+    sa.Column("storage_key", sa.String(80), nullable=True),
+    sa.Column("display_name", sa.String(1000), nullable=True),
+    sa.Column("extension", sa.String(20), nullable=True),
     sa.Index("ix_upload_reservations_scan", "scan_id"),
 )
 UPLOAD_RESERVATION_TTL_MS = 120_000  # an upload silent this long is given up
+UPLOAD_SESSION_TTL_MS = 3_600_000  # web W20: a file sent in pieces can be resumed this long
 
 workers = sa.Table(
     "workers", metadata,
@@ -2080,11 +2086,29 @@ class Store:
             live = live.where(upload_reservations.c.id != except_reservation)
         return int(stored) + int(conn.execute(live).scalar() or 0)
 
+    def _check_room(self, conn: sa.Connection, scan_id: str, now: int, size_bytes: int,
+                    except_reservation: str | None = None) -> None:
+        """One more file of this size fits the upload: UPLOAD_MAX_BYTES and (web W20, PRD
+        U5) UPLOAD_MAX_FILES, counting the files stored and the uploads still sending."""
+        if self._upload_bytes(conn, scan_id, now, except_reservation) + size_bytes > UPLOAD_MAX_BYTES:
+            raise StoreError("upload_size_limit")
+        stored = conn.execute(sa.select(scans.c.files_total)
+                              .where(scans.c.id == scan_id)).scalar() or 0
+        sending = sa.select(sa.func.count()).select_from(upload_reservations) \
+            .where(upload_reservations.c.scan_id == scan_id) \
+            .where(upload_reservations.c.touched_ms > now - UPLOAD_RESERVATION_TTL_MS)
+        if except_reservation is not None:
+            sending = sending.where(upload_reservations.c.id != except_reservation)
+        if int(stored) + int(conn.execute(sending).scalar() or 0) + 1 > UPLOAD_MAX_FILES:
+            raise StoreError("upload_file_count_limit")
+
     # web W7: an upload in progress holds its room, and keeps the scan from starting
-    def reserve_upload(self, scan_id: str, size_bytes: int) -> str:
+    def reserve_upload(self, scan_id: str, size_bytes: int,
+                       session: "UploadSession | None" = None) -> str:
         """Hold room for one file about to stream into a draft scan. Refused when the scan
-        is not a draft, or when the file would take the upload over UPLOAD_MAX_BYTES with
-        the files stored and the uploads still running."""
+        is not a draft, or when the file would take the upload over UPLOAD_MAX_BYTES or
+        UPLOAD_MAX_FILES with the files stored and the uploads still running. With a
+        session (web W20), the file arrives in pieces and can be resumed."""
         reservation_id, now = str(uuid.uuid4()), self.clock()
         with self.engine.begin() as conn:
             scan = conn.execute(sa.select(scans.c.state, scans.c.files_state)
@@ -2093,13 +2117,49 @@ class Store:
                 raise StoreError("scan_not_found")
             if scan.state != "draft" or scan.files_state != "present":
                 raise StoreError("scan_not_draft")
-            conn.execute(upload_reservations.delete().where(
-                upload_reservations.c.touched_ms <= now - UPLOAD_RESERVATION_TTL_MS))
-            if self._upload_bytes(conn, scan_id, now) + size_bytes > UPLOAD_MAX_BYTES:
-                raise StoreError("upload_size_limit")
+            conn.execute(upload_reservations.delete().where(sa.or_(
+                sa.and_(upload_reservations.c.storage_key.is_(None),
+                        upload_reservations.c.touched_ms <= now - UPLOAD_RESERVATION_TTL_MS),
+                upload_reservations.c.touched_ms <= now - UPLOAD_SESSION_TTL_MS)))
+            self._check_room(conn, scan_id, now, size_bytes)
             conn.execute(upload_reservations.insert().values(
-                id=reservation_id, scan_id=scan_id, size_bytes=size_bytes, touched_ms=now))
+                id=reservation_id, scan_id=scan_id, size_bytes=size_bytes, touched_ms=now,
+                **(session._asdict() if session else {})))
         return reservation_id
+
+    def upload_session(self, reservation_id: str, scan_id: str) -> dict[str, Any] | None:
+        """A file of this scan being sent in pieces (web W20), while it can be resumed."""
+        with self._read() as conn:
+            row = conn.execute(sa.select(upload_reservations).where(
+                upload_reservations.c.id == reservation_id,
+                upload_reservations.c.scan_id == scan_id,
+                upload_reservations.c.storage_key.is_not(None),
+                upload_reservations.c.touched_ms > self.clock() - UPLOAD_SESSION_TTL_MS)).first()
+        return dict(row._mapping) if row else None
+
+    def resume_upload(self, reservation_id: str, scan_id: str) -> dict[str, Any]:
+        """Another piece of a file sent in pieces is arriving (web W20): renew it. Refused
+        when it is gone or past UPLOAD_SESSION_TTL_MS (upload_not_found) or the scan is no
+        longer a draft. One that went quiet gave up its room, so the room is checked again."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            scan = conn.execute(sa.select(scans.c.state, scans.c.files_state)
+                                .where(scans.c.id == scan_id).with_for_update()).first()
+            row = conn.execute(sa.select(upload_reservations).where(
+                upload_reservations.c.id == reservation_id,
+                upload_reservations.c.scan_id == scan_id,
+                upload_reservations.c.storage_key.is_not(None),
+                upload_reservations.c.touched_ms > now - UPLOAD_SESSION_TTL_MS)).first()
+            if scan is None or row is None:
+                raise StoreError("upload_not_found")
+            if scan.state != "draft" or scan.files_state != "present":
+                raise StoreError("scan_not_draft")
+            if row.touched_ms <= now - UPLOAD_RESERVATION_TTL_MS:
+                self._check_room(conn, scan_id, now, row.size_bytes, reservation_id)
+            conn.execute(upload_reservations.update()
+                         .where(upload_reservations.c.id == reservation_id)
+                         .values(touched_ms=now))
+        return {**row._mapping, "touched_ms": now}
 
     def touch_upload(self, reservation_id: str) -> None:
         """The upload is still sending (web W7)."""
@@ -2131,9 +2191,7 @@ class Store:
             if reservation_id is not None:
                 conn.execute(upload_reservations.delete()
                              .where(upload_reservations.c.id == reservation_id))
-            if (self._upload_bytes(conn, scan_id, self.clock(), reservation_id)
-                    + upload.size_bytes > UPLOAD_MAX_BYTES):
-                raise StoreError("upload_size_limit")
+            self._check_room(conn, scan_id, self.clock(), upload.size_bytes, reservation_id)
             # Next position after the highest so far: files can be removed from a
             # draft, so the count is not a free position.
             last = conn.execute(sa.select(sa.func.max(scan_files.c.ordinal))
@@ -3392,6 +3450,13 @@ class Store:
             rows = conn.execute(sa.select(scans).where(scans.c.expires_ms <= self.clock())
                                 .where(scans.c.files_state != "deleted")).all()
         return [dict(r._mapping) for r in rows]
+
+
+class UploadSession(NamedTuple):
+    """A file sent in pieces (web W20): where its object is and what it will be called."""
+    storage_key: str
+    display_name: str  # masked before it gets here
+    extension: str
 
 
 @dataclass(frozen=True)

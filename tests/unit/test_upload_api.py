@@ -457,6 +457,8 @@ ROUTES_NEEDING_A_KEY = [
     ("PATCH", "/v1/upload-scans/s"),  # PRD U9, web W7
     ("DELETE", "/v1/upload-scans/s/files"), ("GET", "/v1/upload-scans/s"),
     ("PUT", "/v1/upload-scans/s/files"), ("DELETE", "/v1/upload-scans/s/files/f"),
+    ("POST", "/v1/upload-scans/s/uploads"), ("GET", "/v1/upload-scans/s/uploads/u"),  # web W20
+    ("PATCH", "/v1/upload-scans/s/uploads/u"), ("DELETE", "/v1/upload-scans/s/uploads/u"),
     ("POST", "/v1/upload-scans/s/start"), ("POST", "/v1/upload-scans/s/control"),
     ("GET", "/v1/upload-scans/s/results"), ("POST", "/v1/upload-scans/s/rescan"),
     ("POST", "/v1/upload-scans/s/files/f/retry"),  # web W16
@@ -509,7 +511,7 @@ def test_the_route_list_covers_every_v1_route():
     """A new route must be added to ROUTES_NEEDING_A_KEY (or this fails)."""
     names = {"{scan_id}": "s", "{scan_file_id}": "f", "{entity}": "EMAIL", "{occurrence_id}": "o",
              "{finding_id}": "x", "{scope}": "uploads", "{source}": "share", "{policy_id}": "p", "{custom_type_id}": "c", "{report_id}": "r",
-             "{name}": "n"}
+             "{name}": "n", "{upload_id}": "u"}
     routes = set()
     for route in api.app.routes:
         if not route.path.startswith("/v1/"):

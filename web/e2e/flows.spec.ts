@@ -71,6 +71,30 @@ test("1b. name the upload and continue while a file uploads", async ({ page }) =
   await expect(page.getByRole("region", { name: "Notices" })).toContainText("W7 branch files finished.");
 });
 
+// web W20 (PRD U6): a file over 8 MiB goes in pieces; a piece lost to a dropped connection is
+// sent again from where the server got to, and the file arrives whole.
+test("1c. a large file goes in pieces and resumes after a dropped connection", async ({ page }) => {
+  const offsets: string[] = [];
+  let dropped = false;
+  await page.route("**/api/v1/upload-scans/*/uploads/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    offsets.push(route.request().headers()["upload-offset"]);
+    if (!dropped && offsets.length === 2) {
+      dropped = true;
+      return route.abort("connectionreset");  // the second piece never reaches the server
+    }
+    return route.continue();
+  });
+  const big = SAMPLE_TXT + "Nothing personal on this line.\n".repeat(300_000);  // about 9.3 MB
+  await page.goto("/scans/new");
+  await page.locator("label", { hasText: "Browse Files" }).locator("input")
+    .setInputFiles([file("large-notes.txt", big)]);
+  await expect(page.getByText("Uploaded", { exact: true })).toHaveCount(1, { timeout: 30_000 });
+  const piece = String(8 * 1024 * 1024);
+  expect(offsets).toEqual(["0", piece, piece]);
+  await expect(page.getByRole("table", { name: "Added files" })).toContainText("large-notes.txt");
+});
+
 async function startMany(page: Page, count: number) {
   const many = Array.from({ length: count }, (_, i) => file(`batch-${i}.txt`, SAMPLE_TXT));
   await uploadAndConfigure(page, many);
