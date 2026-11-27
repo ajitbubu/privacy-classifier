@@ -305,14 +305,15 @@ describe("Sources", () => {
     expect(table.textContent).toContain("added in this app");
   });
 
-  // web W49: MongoDB, Google Drive and Salesforce show their own logos; the rest keep an icon.
+  // web W49: MongoDB, Google Drive, Salesforce and S3 show their own logos; the rest keep an icon.
   it("shows the logo of a connector that has one, as decoration", async () => {
     mockFetch({ "GET /v1/sources": { sources: [] } });
     renderPage();
     const section = await screen.findByRole("region", { name: "Available Connectors" });
     const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
     const card = (name: string) => cards.find((c) => c.querySelector(".src-cat-name")?.textContent === name)!;
-    for (const [name, file] of [["MongoDB", "mongodb"], ["Google Drive", "gdrive"], ["Salesforce", "salesforce"]]) {
+    for (const [name, file] of [["MongoDB", "mongodb"], ["Google Drive", "gdrive"], ["Salesforce", "salesforce"],
+                              ["Amazon S3 and compatible stores", "s3"]]) {
       const img = card(name).querySelector<HTMLImageElement>(".src-cat-icon img")!;
       expect(img.getAttribute("src")).toContain(file);
       expect(img.getAttribute("alt")).toBe("");  // the name is next to it

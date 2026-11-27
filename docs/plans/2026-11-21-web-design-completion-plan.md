@@ -657,8 +657,8 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   run). The Scans page lists them under Active as Queued, "Waits for <source> to finish" (the
   one running) or "Starts when the worker is free"; on Sources, "Scan queued" says the same.
   Built 2026-11-26.
-- [x] **W49** MongoDB, Google Drive and Salesforce show their own logos on the connector cards and
-  in the set-up panel (asked 2026-11-26, with the three images). The logos are files of the
+- [x] **W49** MongoDB, Google Drive, Salesforce and Amazon S3 show their own logos on the connector
+  cards and in the set-up panel (asked 2026-11-26, with the images). The logos are files of the
   built UI (web/src/assets/connectors/), shown on a plain tile with alt="" since the name is
   beside them; the build keeps every image a file, never a data: URL, because the production
   CSP allows images only from 'self' and blob:. The other connectors keep their icons.

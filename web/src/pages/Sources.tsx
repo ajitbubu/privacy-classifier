@@ -13,7 +13,7 @@
  * up in the same panel, picking the folder there (FolderPicker.tsx), and the worker reads it in
  * place, now and optionally on an interval.
  */
-import { CircleCheck, Cloud, Copy, Database, Download, Folder, FolderOpen, Lock, Mail, Server, X } from "lucide-react";
+import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Mail, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -31,6 +31,7 @@ import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
 import gdriveLogo from "../assets/connectors/gdrive.png";
 import mongodbLogo from "../assets/connectors/mongodb.png";
+import s3Logo from "../assets/connectors/s3.png";
 import salesforceLogo from "../assets/connectors/salesforce.png";
 
 const format = (n: number) => n.toLocaleString("en-US");
@@ -74,7 +75,7 @@ export const CONNECTORS: Connector[] = [
     auth: "A read-only database user",
     template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://, mysql://, oracle:// or mssql://...\n  include: [\"*\"]") },
   { kind: "s3", category: "Storage",
-    name: "Amazon S3 and compatible stores", group: "cloud", icon: Cloud,
+    name: "Amazon S3 and compatible stores", group: "cloud", icon: logo(s3Logo),
     examples: "S3, MinIO, Ceph",
     auth: "A read-only key in a JSON file, or the default credential chain",
     template: JOB("<bucket-name>", "  kind: s3\n  bucket: <bucket>\n  prefix: \"\"\n  region: <region>\n  credentials_secret: /run/secrets/<key-file>.json") },
