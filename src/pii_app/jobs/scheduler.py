@@ -17,7 +17,10 @@ Jobs with `watch: true` are also read as their files change (gap C2):
     a full run forgets the job's pending changes first: it reads every file
 
 Due times come from the store (the latest full run start for the source), so a
-restart neither reruns every job nor forgets an overdue one. A changes run
+restart neither reruns every job nor forgets an overdue one. web W23: the scheduler records
+its jobs' sources and schedules as it starts, and says it is still looking at every pass; a
+Scan Now asked for one of them in the web UI makes that job due at once, run for whoever
+asked. A changes run
 never pushes a full run back. Source leases
 still keep a second scheduler or a manual `run` from overlapping a run.
 
@@ -33,7 +36,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
-from ..store.store import Store, StoreError
+from ..store.store import SCHEDULE_FIELDS, Store, StoreError
 from .jobs import Job, JobConfigError, RunOutcome
 
 log = logging.getLogger(__name__)
@@ -52,7 +55,7 @@ def check_jobs(jobs: list[Job]) -> None:
 
 
 class Scheduler:
-    def __init__(self, jobs: list[Job], store: Store, run_one: Callable[[Job], RunOutcome],
+    def __init__(self, jobs: list[Job], store: Store, run_one: Callable[..., RunOutcome],
                  on_outcome: Callable[[Job, RunOutcome | None], None] = lambda job, out: None,
                  watchers: dict[str, Any] | None = None,
                  run_changes: Callable[[Job, set[str]], RunOutcome] | None = None):
@@ -62,11 +65,17 @@ class Scheduler:
         self.watchers, self.run_changes = watchers or {}, run_changes
         self.source_ids = {job.name: store.ensure_source(job.name, job.source.kind)
                            for job in jobs}
+        store.register_job_sources({  # web W23: listed in the web UI, read-only
+            self.source_ids[job.name]: {key: getattr(job, key) for key in SCHEDULE_FIELDS}
+            for job in jobs})
+        self.requested: dict[str, int] = {}  # web W23: source id -> when Scan Now was asked
         # A run can fail before it records anything in the store; remembering
         # local attempts keeps such a job from retrying in a tight loop.
         self.attempted_ms: dict[str, int] = {}
 
     def due_ms(self, job: Job) -> int:
+        if self.source_ids[job.name] in self.requested:
+            return 0  # web W23: asked for in the web UI
         recorded = self.store.last_run_started_ms(self.source_ids[job.name])
         last = max(recorded or 0, self.attempted_ms.get(job.name, 0))
         if job.interval_minutes is None:  # check_jobs refuses such a job up front
@@ -75,6 +84,7 @@ class Scheduler:
 
     def run_pending(self, stop: threading.Event | None = None) -> int:
         """Run every job that is due now, most overdue first. Returns runs started."""
+        self.requested = self.store.job_sources_seen(list(self.source_ids.values()))
         now = self.store.clock()
         due = sorted((self.due_ms(job), job.name, job) for job in self.jobs)
         started = 0
@@ -85,7 +95,12 @@ class Scheduler:
             self.attempted_ms[job.name] = self.store.clock()
             if job.name in self.watchers:
                 self.watchers[job.name].discard()  # this run reads every file
-            self.on_outcome(job, self._guarded(job, partial(self.run_one, job)))
+            run = partial(self.run_one, job)
+            if self.source_ids[job.name] in self.requested:
+                taken, asked_by = self.store.take_job_request(self.source_ids[job.name])
+                if taken:  # web W23: the run is the asker's (they may pause or stop it)
+                    run = partial(self.run_one, job, started_by=asked_by)
+            self.on_outcome(job, self._guarded(job, run))
         return started
 
     def _guarded(self, job: Job, run: Callable[[], RunOutcome]) -> RunOutcome | None:
