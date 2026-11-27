@@ -643,6 +643,12 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   Findings page narrowed to that source (/findings?scope=sources&source=<id>; /v1/source-runs
   gives `source_id`), as an upload's row goes to its results. A source's findings are its
   current ones across runs (jobs/diff.py), not one run's. Built 2026-11-26.
+- [x] **W47** The MongoDB connection choice names its scheme (asked 2026-11-26: an Atlas cluster
+  name tried under "A host and port" gave "MongoDB didn't answer", since an SRV name has no
+  address of its own). The choices are now "Host and port (mongodb://)" and "Atlas cluster or
+  SRV name (mongodb+srv://)"; Host says what an Atlas name looks like, Port and Replica set say
+  mongodb+srv:// needs neither. The mongodb+srv:// connection itself was already built (gap
+  T56). Built 2026-11-26.
 
 ## PRD coverage
 

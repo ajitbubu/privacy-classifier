@@ -133,6 +133,22 @@ def test_the_mongodb_url_is_built_on_the_server():
     assert saved.mongo_url(srv, "p") == "mongodb+srv://u:p@c.example.net/?authSource=admin&tls=false"
 
 
+# web W47: the connection choice names its scheme, and the fields say what mongodb+srv:// needs
+def test_the_mongodb_form_says_which_choice_is_an_atlas_cluster_name():
+    form = next(k for k in saved.form_schema()["kinds"] if k["kind"] == "mongodb")
+    fields = {f["name"]: f for f in form["fields"]}
+    assert fields["scheme"]["option_labels"] == {
+        "mongodb": "Host and port (mongodb://)",
+        "mongodb+srv": "Atlas cluster or SRV name (mongodb+srv://)"}
+    assert "mongodb+srv://" in fields["host"]["hint"] and "mongodb.net" in fields["host"]["hint"]
+    assert "Not used with mongodb+srv://" in fields["port"]["hint"]
+    assert "mongodb+srv://" in fields["replica_set"]["hint"]
+    atlas, _ = saved.parse("mongodb", {"scheme": "mongodb+srv", "host": "cluster0.abcde.mongodb.net",
+                                       "username": "scanner"}, None)
+    assert saved.mongo_url(atlas, "p") == (
+        "mongodb+srv://scanner:p@cluster0.abcde.mongodb.net/?authSource=admin&tls=true")
+
+
 # gap T60: a OneDrive source names one user; the secret is only the client secret.
 def test_a_onedrive_source_names_one_user():
     form, credentials = saved.parse("onedrive", {"tenant_id": "contoso.onmicrosoft.com",
