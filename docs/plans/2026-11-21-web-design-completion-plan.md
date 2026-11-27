@@ -664,6 +664,22 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   beside them; the build keeps every image a file, never a data: URL, because the production
   CSP allows images only from 'self' and blob:. The other connectors keep their icons.
   Built 2026-11-26.
+- [x] **W50** A saved policy and a custom data type are edited in place (asked 2026-11-27, from
+  TODOS.md: "editing a saved policy or a custom data type in place (delete and add again)").
+  On Configure Detection, a policy's pencil replaces what it holds with the current choices
+  and may rename it (PUT /v1/policies/{id}, checked as a new policy is; the name stays unique);
+  a custom type's pencil edits its pattern, label, check and description (PUT
+  /v1/custom-types/{id}, named key, the expressions must compile). A custom type's name and
+  entity stay: scans, policies and decisions know it by them. Scans that already started keep
+  what they copied; the next scan uses the edit. Both record who changed them last and when
+  (migration 0029: updated_by, updated_ms). Admin only, as saving is. Built 2026-11-27.
+- [x] **W51** A pattern is tried on sample text before it is saved (asked 2026-11-27, from
+  TODOS.md). The add and edit dialogs have "Try it": POST /v1/custom-types/try runs the scan's
+  own detector (label, check and time limit) on up to 5,000 characters the person typed and
+  answers with positions only (at most 100, Python character offsets), never a value; the
+  page marks them in its own copy of the text, split by code point. Nothing is stored or
+  logged; a pattern too slow on the sample is refused (custom_type_pattern_too_slow), as a
+  scan would fail the file. Named key, admin only. Built 2026-11-27.
 
 ## PRD coverage
 

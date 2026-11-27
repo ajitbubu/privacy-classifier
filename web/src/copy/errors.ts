@@ -50,6 +50,11 @@ const TABLE: Record<string, ErrorCopy> = {
                         fix: "Choose another name." },
   custom_type_limit: { title: "There are already 100 custom data types.",
                        fix: "Delete one you no longer use." },
+  // web W50, W51
+  custom_type_pattern_too_slow: { title: "That pattern took too long on the sample.",
+                                  fix: "A scan would fail a file the same way. Make it simpler, then try again." },
+  custom_type_not_found: { title: "That custom data type was deleted.", fix: "Close this and add it again." },
+  policy_not_found: { title: "That policy was deleted.", fix: "Save the current choices as a new policy." },
   policy_name_taken: { title: "A policy with that name already exists.", fix: "Choose another name." },
   policy_name_required: { title: "Give the policy a name.", fix: "" },
   nothing_to_scan: { title: "Every file has already been scanned.",

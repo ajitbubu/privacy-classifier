@@ -33,6 +33,8 @@ export interface ArchiveMember {
 /** A saved policy (PRD C8): a named selection of data types and settings. */
 export interface Policy {
   id: string; name: string; created_by: string; created_ms: number;
+  /** web W50: who last changed it in place, and when; null until then */
+  updated_by: string | null; updated_ms: number | null;
   pack: string; data_types: string[]; mode: "strict" | "balanced"; style: Style;
   style_options: StyleOptions; overrides: Record<string, Style>;
 }
@@ -93,8 +95,14 @@ export interface CustomType {
   id: string; entity: string; name: string; description: string; pattern: string;
   label_regex: string | null; validator: "none" | "luhn" | "verhoeff" | "mod36"; window: number;
   created_by: string; created_ms: number;
+  updated_by: string | null; updated_ms: number | null;  // web W50
 }
 export type NewCustomType = Pick<CustomType, "name" | "description" | "pattern" | "label_regex" | "validator">;
+/** web W50: what an edit changes; the name stays. */
+export type CustomTypeEdit = Omit<NewCustomType, "name">;
+/** web W51: where a pattern finds something in sample text: Python character offsets (code
+ *  points), never the values. */
+export interface PatternTry { matches: { start: number; end: number }[]; more: boolean }
 export interface Catalog {
   policy_version: string;
   /** description: one line per category (web W8). */

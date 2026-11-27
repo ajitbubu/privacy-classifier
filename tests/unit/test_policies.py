@@ -69,3 +69,40 @@ def test_malformed_policies_are_refused(client, change):
 def test_saving_from_a_browser_needs_the_csrf_header(client):
     response = client.post("/v1/policies", json=POLICY, headers={"X-API-Key": KEY})
     assert (response.status_code, response.json()["detail"]) == (403, "csrf_header_required")
+
+
+# web W50: a policy is edited in place
+def test_a_policy_is_updated_in_place(client):
+    saved = client.post("/v1/policies", json=POLICY, headers=AUTH).json()
+    assert (saved["updated_by"], saved["updated_ms"]) == (None, None)
+    changed = {**POLICY, "name": "HR and payroll", "data_types": ["EMAIL"], "mode": "balanced",
+               "overrides": {}}
+    response = client.put(f"/v1/policies/{saved['id']}", json=changed, headers=AUTH)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["id"], body["name"], body["data_types"], body["mode"], body["overrides"]) == (
+        saved["id"], "HR and payroll", ["EMAIL"], "balanced", {})
+    assert (body["created_by"], body["created_ms"]) == (saved["created_by"], saved["created_ms"])
+    assert body["updated_by"] == "asha" and body["updated_ms"] is not None
+    assert client.get("/v1/policies", headers=AUTH).json()["policies"] == [body]  # not a copy
+
+
+def test_an_update_is_checked_like_a_new_policy(client):
+    first = client.post("/v1/policies", json=POLICY, headers=AUTH).json()
+    client.post("/v1/policies", json={**POLICY, "name": "Support"}, headers=AUTH)
+    path = f"/v1/policies/{first['id']}"
+    for change, status, code in [({"name": "Support"}, 409, "policy_name_taken"),
+                                 ({"data_types": ["NOT_A_TYPE"]}, 422, "unknown_data_type"),
+                                 ({"name": "  "}, 422, "policy_name_required")]:
+        response = client.put(path, json={**POLICY, **change}, headers=AUTH)
+        assert (response.status_code, response.json()["detail"]) == (status, code)
+    assert client.get("/v1/policies", headers=AUTH).json()["policies"][0] == first  # unchanged
+    gone = client.put("/v1/policies/no-such-id", json=POLICY, headers=AUTH)
+    assert (gone.status_code, gone.json()["detail"]) == (404, "policy_not_found")
+
+
+def test_keeping_its_own_name_is_not_a_clash(client):
+    saved = client.post("/v1/policies", json=POLICY, headers=AUTH).json()
+    response = client.put(f"/v1/policies/{saved['id']}", json={**POLICY, "mode": "balanced"},
+                          headers=AUTH)
+    assert (response.status_code, response.json()["name"]) == (200, "HR records")
