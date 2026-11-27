@@ -29,6 +29,9 @@ import { formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
+import gdriveLogo from "../assets/connectors/gdrive.png";
+import mongodbLogo from "../assets/connectors/mongodb.png";
+import salesforceLogo from "../assets/connectors/salesforce.png";
 
 const format = (n: number) => n.toLocaleString("en-US");
 
@@ -42,6 +45,12 @@ export interface Connector {
    *  form (web W43a). */
   category: Category;
 }
+
+/** web W49: a connector's own logo where we have one, in place of a generic icon. Decorative:
+ *  the connector's name is always next to it. */
+const logo = (src: string) => function Logo(props: { "aria-hidden"?: boolean | "true" }) {
+  return <img src={src} alt="" className="src-logo" {...props} />;
+};
 
 const JOB = (name: string, source: string) =>
   `version: 1\nname: ${name}\nsource:\n${source}\ninterval_minutes: 1440   # privacy-scan serve runs it daily\n`;
@@ -92,19 +101,19 @@ export const CONNECTORS: Connector[] = [
     template: JOB("<mailboxes-name>", "  kind: m365mail\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  mailboxes: [<hr>@<tenant>.com]") },
   // gap T56
   { kind: "mongodb", category: "Database",
-    name: "MongoDB", group: "databases", icon: Database,
+    name: "MongoDB", group: "databases", icon: logo(mongodbLogo),
     examples: "One asset per collection; sampled, full or field names only",
     auth: "A user with the read role, its URL in a file",
     template: JOB("<cluster-name>", "  kind: mongodb\n  url_secret: /run/secrets/<mongodb-url-file>   # holds mongodb://...\n  databases: [<database>]") },
   // gap T55
   { kind: "gdrive", category: "Content",
-    name: "Google Drive", group: "cloud", icon: FolderOpen,
+    name: "Google Drive", group: "cloud", icon: logo(gdriveLogo),
     examples: "A folder or a shared drive; Google Docs, Sheets and Slides are exported to read",
     auth: "A service account with read-only Drive access (its JSON key in a file)",
     template: JOB("<drive-name>", "  kind: gdrive\n  credentials_secret: /run/secrets/<service-account-key>.json\n  folder_id: <folder-id-from-its-url>   # or drive_id: <shared-drive-id>") },
   // gap T54
   { kind: "salesforce", category: "CRM",
-    name: "Salesforce", group: "databases", icon: Cloud,
+    name: "Salesforce", group: "databases", icon: logo(salesforceLogo),
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },

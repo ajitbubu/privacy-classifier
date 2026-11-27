@@ -90,6 +90,9 @@ export default defineConfig(({ command }) => {
     plugins: [react(), guard()],
     server: serving ? { ...shared, proxy: proxy() } : shared,
     preview: { ...shared, proxy: serving ? proxy() : undefined },
+    // web W49: every image is its own file, never a data: URL: the production server's CSP
+    // allows images only from 'self' and blob: (src/pii_app/server.py).
+    build: { assetsInlineLimit: 0 },
     test: { environment: "jsdom", setupFiles: ["./src/test-setup.ts"], include: ["src/**/*.test.{ts,tsx}"] },
   };
 });
