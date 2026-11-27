@@ -9,7 +9,7 @@ import type { Scan, SourceRun } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { HEALTH_OK, mockFetch as mockApi } from "../test/mockApi";
 import { AsRole } from "../test/asRole";
-import { initials, RunningScans, runTimeLeft, scheduleText } from "./RunningScans";
+import { initials, RunningScans, runLink, runTimeLeft, scheduleText } from "./RunningScans";
 import { CATALOG } from "../test/catalog";
 
 const now = Date.now();
@@ -25,7 +25,7 @@ const mockFetch = (routes: Record<string, unknown>) =>
   mockApi({ "GET /v1/source-runs": { runs: [], truncated: false }, ...routes });
 
 function run(id: string, status: SourceRun["status"], extra: Partial<SourceRun> = {}): SourceRun {
-  return { id, source: `share-${id}`, kind: "fs", status, started_ms: now - 600_000, finished_ms: null,
+  return { id, source: `share-${id}`, source_id: `src-${id}`, kind: "fs", status, started_ms: now - 600_000, finished_ms: null,
            assets_total: 10, assets_done: 4, findings_found: 7, started_by: "Priya Menon", control: null,
            control_by: null, error_code: null, reason: null, resumable: true, ...extra };
 }
@@ -330,5 +330,28 @@ describe("Running Scans", () => {
     expect(dialog.textContent).toContain("finishes the file in hand first");
     await user.click(within(dialog).getByRole("button", { name: "Stop Scans" }));
     expect(posts().at(-1)).toEqual(["c", "stop"]);
+  });
+});
+
+// web W46: a finished source run links to its source's findings, as an upload links to its results
+describe("A source's run", () => {
+  it("offers View Results once finished, to the Findings page narrowed to its source", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [], truncated: false }, "GET /v1/health": HEALTH_OK,
+                "GET /v1/source-runs": { runs: [run("sf", "completed", { source: "Salesforce-consent", kind: "salesforce",
+                                                                        source_id: "id/1", finished_ms: now })], truncated: false } });
+    renderPage();
+    await userEvent.setup().click(await screen.findByRole("tab", { name: /Completed/ }));
+    const button = await screen.findByRole("link", { name: "View Results: Salesforce-consent" });
+    expect(button.getAttribute("href")).toBe("/findings?scope=sources&source=id%2F1");
+    expect(screen.getByRole("link", { name: "Salesforce-consent" }).getAttribute("href"))
+      .toBe("/findings?scope=sources&source=id%2F1");
+  });
+
+  it.each(["stopped", "partial", "failed"] as const)("offers it for a %s run too", (status) => {
+    expect(runLink(run("x", status))).toBe("/findings?scope=sources&source=src-x");
+  });
+
+  it.each(["running", "paused", "resumed"] as const)("offers none while it is %s", (status) => {
+    expect(runLink(run("x", status))).toBeNull();
   });
 });

@@ -637,6 +637,12 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   read. Still K6: reviewers and admins only, on request, recorded through the page route; viewers
   keep the shapes; Show as Text goes back to the text as shapes. Other files keep the original
   text. Built 2026-11-26 (DetectionReview.tsx, RedactionSideBySide.tsx); no API change.
+- [x] **W46** View Results for a source's run on the Scans page (asked 2026-11-26 with a screenshot:
+  "when scan complete it should show the result tab here for salesforce"). A finished source
+  run (completed, partial, stopped or failed) gets View Results, and its name links, to the
+  Findings page narrowed to that source (/findings?scope=sources&source=<id>; /v1/source-runs
+  gives `source_id`), as an upload's row goes to its results. A source's findings are its
+  current ones across runs (jobs/diff.py), not one run's. Built 2026-11-26.
 
 ## PRD coverage
 
