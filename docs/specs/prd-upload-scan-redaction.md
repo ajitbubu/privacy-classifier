@@ -64,7 +64,7 @@ The user decides what the scan looks for before it starts, on one screen, withou
 | C5 | Search and filter the data type list | Should | Built | A search over name, description and label, and an All / On / Off filter; a search opens the groups it finds in (web W8) |
 | C6 | Each data type shows a one-line description and an example, so a non-engineer knows what it is | Should | Built | Examples are masked |
 | C7 | Confidence setting per scan: strict (fewer false alarms), balanced (default), broad (catch more, more review) | Should | Partial | Broad was measured and deliberately not offered (ui eng D9; docs/eval/broad-level.md) |
-| C8 | Save the current selection as a named policy for reuse | Must | Built | Admin only; a policy cannot be edited in place (TODOS.md) |
+| C8 | Save the current selection as a named policy for reuse | Must | Built | Admin only; a policy is updated in place with the current choices and may be renamed (web W50) |
 | C9 | The configuration is locked once a scan starts and is stored with the scan, so results can always be traced to what was asked for | Must | Built | No test shows the stored configuration unchanged after start |
 | C10 | Re-scan the same upload with a different configuration without uploading again | Should | Built | web W30: "Change and Scan Again" on Scan Results opens Configure Detection with the scan's own settings (pack, data types, custom types, confidence); the same files are scanned again (POST .../rescan with a config, checked as at start). The redaction style stays the scan's (K19); decisions carry over where a finding is found again. The owner or an admin (K18), while the files exist |
 

@@ -18,14 +18,20 @@
  * the summary bar stays in view while the list scrolls.
  * web W30 (PRD C10): ?again=1 on a finished scan: the same page starts from the scan's own
  * settings and scans the same files again (no upload); the redaction style stays the scan's.
+ * web W50: a saved policy is updated in place with the current choices (and may be renamed);
+ * a custom data type's pattern, label, check and description are edited in place (its name
+ * stays: scans and policies know it by it).
+ * web W51: a pattern is tried on sample text before it is saved; the server runs the scan's
+ * own detector and answers with positions, and the page marks them in the person's own text.
  */
-import { ArrowLeft, ChevronDown, Info, Play, Plus, RotateCcw, Save, Search, Trash2, Undo2 } from "lucide-react";
-import { type ChangeEvent, type FormEvent, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, ChevronDown, FlaskConical, Info, Pencil, Play, Plus, RotateCcw, Save, Search, Trash2,
+         Undo2 } from "lucide-react";
+import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Catalog, CustomType, NewCustomType, Policy } from "../api/types";
+import type { Catalog, CustomType, CustomTypeEdit, NewCustomType, PatternTry, Policy } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
@@ -45,6 +51,22 @@ const CHECKS = {
   none: "No check", luhn: "Luhn check (payment cards)", verhoeff: "Verhoeff check (Aadhaar)",
   mod36: "Mod-36 check (GSTIN)",
 } as const;
+
+/** web W51: the sample text in pieces, the found ones marked. Positions are Python character
+ *  offsets (code points), so the text is split by code point, not by UTF-16 unit. */
+export function markedPieces(text: string, matches: PatternTry["matches"]): { text: string; found: boolean }[] {
+  const chars = Array.from(text);
+  const pieces: { text: string; found: boolean }[] = [];
+  let at = 0;
+  for (const { start, end } of matches) {
+    if (start < at) continue;  // never overlapping; kept safe anyway
+    if (start > at) pieces.push({ text: chars.slice(at, start).join(""), found: false });
+    pieces.push({ text: chars.slice(start, end).join(""), found: true });
+    at = end;
+  }
+  if (at < chars.length) pieces.push({ text: chars.slice(at).join(""), found: false });
+  return pieces;
+}
 
 // PRD C7: confidence setting (Broad not offered)
 export const CONFIDENCE = [
@@ -141,6 +163,13 @@ export function Configure() {
                             return null;
                           } catch (caught) { return problem(caught); }
                         }}
+                        onUpdatePolicy={async (policy, name) => {
+                          try {
+                            await api.updatePolicy(policy.id, policyFromSetup(name, current));
+                            await policies.refresh();
+                            return null;
+                          } catch (caught) { return problem(caught); }
+                        }}
                         onDeletePolicy={async (policy) => {
                           try {
                             await api.deletePolicy(policy.id);
@@ -157,6 +186,16 @@ export function Configure() {
                             setSetup((now) => now && { ...now, selected: [...now.selected, added.entity] });
                             return null;
                           } catch (caught) { return problem(caught); }
+                        }}
+                        onUpdateCustomType={async (custom, edit) => {
+                          try {
+                            await api.updateCustomType(custom.id, edit);
+                            await Promise.all([catalog.refresh(), customTypes.refresh()]);
+                            return null;
+                          } catch (caught) { return problem(caught); }
+                        }}
+                        onTryPattern={async (body) => {
+                          try { return await api.tryPattern(body); } catch (caught) { return problem(caught); }
                         }}
                         onDeleteCustomType={async (custom) => {
                           try {
@@ -176,8 +215,9 @@ export function Configure() {
 
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
                                 starting = false, startProblem = null, uploading = 0,
-                                policies = [], onSavePolicy, onDeletePolicy,
-                                customTypes = [], onAddCustomType, onDeleteCustomType, scanId, again }: {
+                                policies = [], onSavePolicy, onUpdatePolicy, onDeletePolicy,
+                                customTypes = [], onAddCustomType, onUpdateCustomType, onTryPattern,
+                                onDeleteCustomType, scanId, again }: {
   catalog: Catalog; setup: Setup; files: number; undo: Setup | null; scanId?: string;
   /** web W30: scanning a finished scan again; allowed: its owner or an admin (K18) */
   again?: { name: string; allowed: boolean };
@@ -189,8 +229,13 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   /** Both return a problem to show, or null when done. */
   onSavePolicy?: (name: string) => Promise<string | null>;
   onDeletePolicy?: (policy: Policy) => Promise<string | null>;
+  /** web W50: replace what the policy holds with the current choices, under this name. */
+  onUpdatePolicy?: (policy: Policy, name: string) => Promise<string | null>;
   customTypes?: CustomType[];
   onAddCustomType?: (body: NewCustomType) => Promise<string | null>;
+  onUpdateCustomType?: (custom: CustomType, edit: CustomTypeEdit) => Promise<string | null>;
+  /** web W51: the matches in sample text, or a problem to show. */
+  onTryPattern?: (body: Omit<CustomTypeEdit, "description"> & { text: string }) => Promise<PatternTry | string>;
   onDeleteCustomType?: (custom: CustomType) => Promise<string | null>;
 }) {
   const announce = useAnnounce();
@@ -198,6 +243,11 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState<Policy | null>(null);
   const [adding, setAdding] = useState(false);
+  const [updating, setUpdating] = useState<Policy | null>(null);  // web W50
+  const [editing, setEditing] = useState<CustomType | null>(null);  // web W50
+  const [tried, setTried] = useState<{ text: string; result: PatternTry } | null>(null);  // web W51
+  const [trying, setTrying] = useState(false);
+  const customForm = useRef<HTMLFormElement>(null);
   const [check, setCheck] = useState<NewCustomType["validator"]>("none");
   const [removing, setRemoving] = useState<CustomType | null>(null);
   const [dialogProblem, setDialogProblem] = useState<string | null>(null);
@@ -207,23 +257,62 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   const [show, setShow] = useState<"all" | "on" | "off">("all");
   const closeDialogs = () => {
     setSaving(false); setDeleting(null); setAdding(false); setRemoving(null); setDialogProblem(null);
+    setUpdating(null); setEditing(null); setTried(null);
   };
+  const field = (form: HTMLFormElement, name: string) =>
+    (form.elements.namedItem(name) as HTMLInputElement | HTMLTextAreaElement).value.trim();
 
   async function addCustomType(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const field = (name: string) =>
-      (event.currentTarget.elements.namedItem(name) as HTMLInputElement).value.trim();
-    const [name, pattern, label] = [field("custom-name"), field("custom-pattern"), field("custom-label")];
-    if (!name || !pattern) { setDialogProblem("Give it a name and a pattern."); return; }
-    const failed = await onAddCustomType!({
-      name, description: field("custom-description"), pattern, label_regex: label || null,
-      validator: check });
+    const form = event.currentTarget;
+    const [name, pattern, label] = [field(form, "custom-name"), field(form, "custom-pattern"), field(form, "custom-label")];
+    if (!name || !pattern) { setDialogProblem(editing ? "Give it a pattern." : "Give it a name and a pattern."); return; }
+    const edit = { description: field(form, "custom-description"), pattern, label_regex: label || null,
+                   validator: check };
+    if (editing) {  // web W50
+      const failed = await onUpdateCustomType!(editing, edit);
+      if (failed) { setDialogProblem(failed); return; }
+      closeDialogs();
+      setCheck("none");
+      announce(`Custom data type ${editing.name} saved`);
+      return;
+    }
+    const failed = await onAddCustomType!({ name, ...edit });
     if (failed) { setDialogProblem(failed); return; }
     closeDialogs();
     setCheck("none");
     setOpen((current) => new Set(current).add("custom"));  // web W8: show where it went
     announce(`Custom data type ${name} added and switched on`);
   }
+  // web W51: try the pattern as it is in the form, on the sample text
+  async function tryPattern() {
+    const form = customForm.current!;
+    const [pattern, label, text] = [field(form, "custom-pattern"), field(form, "custom-label"),
+                                    (form.elements.namedItem("custom-sample") as HTMLTextAreaElement).value];
+    if (!pattern || !text.trim()) { setTried(null); setDialogProblem("Give it a pattern and some sample text to try."); return; }
+    setTrying(true);
+    const result = await onTryPattern!({ pattern, label_regex: label || null, validator: check, text });
+    setTrying(false);
+    if (typeof result === "string") { setTried(null); setDialogProblem(result); return; }
+    setDialogProblem(null);
+    setTried({ text, result });
+    const n = result.matches.length;
+    announce(n === 0 ? "No match in the sample" : `${n}${result.more ? "+" : ""} ${n === 1 ? "match" : "matches"} in the sample`);
+  }
+  async function updatePolicy(event: FormEvent<HTMLFormElement>) {  // web W50
+    event.preventDefault();
+    const name = field(event.currentTarget, "update-name");
+    if (!name) { setDialogProblem("Give the policy a name."); return; }
+    const failed = await onUpdatePolicy!(updating!, name);
+    if (failed) { setDialogProblem(failed); return; }
+    closeDialogs();
+    announce(`Policy ${name} updated`);
+  }
+  const openCustom = (custom: CustomType | null) => {
+    setDialogProblem(null); setTried(null);
+    setCheck(custom?.validator ?? "none");
+    if (custom) setEditing(custom); else setAdding(true);
+  };
   async function deleteCustomType(custom: CustomType) {
     const failed = await onDeleteCustomType!(custom);
     if (failed) { setDialogProblem(failed); return; }
@@ -360,8 +449,16 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
                           aria-label={`Use policy ${p.name}`}>
                     <span className="pack-name">{p.name}</span>
                     <span className="pack-count">{p.data_types.length} types ·{" "}
-                      {p.mode === "strict" ? "Strict" : "Balanced"} · saved by {p.created_by}</span>
+                      {p.mode === "strict" ? "Strict" : "Balanced"} ·{" "}
+                      {p.updated_by ? `updated by ${p.updated_by}` : `saved by ${p.created_by}`}</span>
                   </button>
+                  {onUpdatePolicy && (
+                    <button type="button" className="policy-delete policy-edit" aria-label={`Update policy ${p.name}`}
+                            title="Update with the current choices" disabled={!canAdmin || chosen.size === 0}
+                            onClick={() => { setDialogProblem(null); setUpdating(p); }}>
+                      <Pencil aria-hidden="true" />
+                    </button>
+                  )}
                   {onDeletePolicy && (
                     <button type="button" className="policy-delete" aria-label={`Delete policy ${p.name}`}
                             disabled={!canAdmin} onClick={() => { setDialogProblem(null); setDeleting(p); }}>
@@ -376,7 +473,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         {modified && <p className="muted" style={{ margin: 0, fontSize: 13 }}>Choosing a pack replaces your current selection.</p>}
       </section>
 
-      <RoleBanner need="admin" what="Saving or deleting a policy or a custom data type" />
+      <RoleBanner need="admin" what="Saving, changing or deleting a policy or a custom data type" />
       <div role="status" aria-live="polite" className="card status-row status-row--sticky">
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 16px" }}>
           <strong>{packLabel}{modified && " · Modified"}</strong>
@@ -512,8 +609,16 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
                     <strong>{c.name}</strong>
                     <span className="muted">Pattern: <span className="ex">{c.pattern}</span>
                       {c.label_regex && <> · after: <span className="ex">{c.label_regex}</span></>}
-                      {c.validator !== "none" && ` · ${CHECKS[c.validator]}`} · added by {c.created_by}</span>
+                      {c.validator !== "none" && ` · ${CHECKS[c.validator]}`} ·{" "}
+                      {c.updated_by ? `changed by ${c.updated_by}` : `added by ${c.created_by}`}</span>
                   </span>
+                  {onUpdateCustomType && (
+                    <button type="button" className="policy-delete policy-edit" style={{ minHeight: 44 }}
+                            aria-label={`Edit custom data type ${c.name}`}
+                            disabled={!canAdmin} onClick={() => openCustom(c)}>
+                      <Pencil aria-hidden="true" />
+                    </button>
+                  )}
                   {onDeleteCustomType && (
                     <button type="button" className="policy-delete" style={{ minHeight: 44 }}
                             aria-label={`Delete custom data type ${c.name}`}
@@ -527,7 +632,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           )}
           <div>
             <Button variant="outline" className="h44" disabled={!canAdmin}
-                    onClick={() => { setDialogProblem(null); setAdding(true); }}>
+                    onClick={() => openCustom(null)}>
               <Plus aria-hidden="true" />Add Custom Data Type
             </Button>
           </div>
@@ -567,28 +672,71 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           {dialogProblem && <p id="policy-problem" role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
         </form>
       </AccessibleDialog>
-      <AccessibleDialog open={adding} onClose={closeDialogs} title="Add a custom data type"
-        description="It is found by its pattern, a regular expression. A pattern that takes too long on a file fails that file with a clear reason; it never hangs the scan."
+      <AccessibleDialog open={adding || editing !== null} onClose={closeDialogs}
+        title={editing ? `Edit ${editing.name}` : "Add a custom data type"}
+        description={editing
+          ? "Scans that already started keep the pattern they started with; the next scan that switches it on uses this one."
+          : "It is found by its pattern, a regular expression. A pattern that takes too long on a file fails that file with a clear reason; it never hangs the scan."}
         footer={<>
           <Button variant="outline" onClick={closeDialogs}>Cancel</Button>
-          <Button variant="default" type="submit" form="custom-form">Add Data Type</Button>
+          <Button variant="default" type="submit" form="custom-form">{editing ? "Save Changes" : "Add Data Type"}</Button>
         </>}>
-        <form id="custom-form" className="custom-form" onSubmit={(event) => void addCustomType(event)}>
-          <label>Name
-            <Input name="custom-name" maxLength={60} data-autofocus autoComplete="off" /></label>
+        <form id="custom-form" ref={customForm} key={editing?.id ?? "new"} className="custom-form"
+              onSubmit={(event) => void addCustomType(event)}>
+          <label>Name {editing && <span className="hint">Can't change: scans and policies know the type by its name.</span>}
+            <Input name="custom-name" maxLength={60} data-autofocus={editing ? undefined : true} autoComplete="off"
+                   defaultValue={editing?.name} readOnly={editing !== null} /></label>
           <label>What it is <span className="hint">Optional. Shown under the name.</span>
-            <Input name="custom-description" maxLength={200} autoComplete="off" /></label>
+            <Input name="custom-description" maxLength={200} autoComplete="off" defaultValue={editing?.description} /></label>
           <label>Pattern <span className="hint">A regular expression, for example EMP-\d{"{6}"}</span>
             <Input name="custom-pattern" maxLength={500} autoComplete="off" spellCheck={false}
+                   data-autofocus={editing ? true : undefined} defaultValue={editing?.pattern}
                    style={{ fontFamily: "var(--font-mono, monospace)" }} /></label>
           <label>Only after these words <span className="hint">Optional. A regular expression for a
             label that must come just before the value, for example employee\s+code</span>
             <Input name="custom-label" maxLength={200} autoComplete="off" spellCheck={false}
+                   defaultValue={editing?.label_regex ?? undefined}
                    style={{ fontFamily: "var(--font-mono, monospace)" }} /></label>
           <label>Check
             <Select className="h44" size="lg" aria-label="Check" value={check}
                     onValueChange={(v: string) => setCheck(v as NewCustomType["validator"])}
                     options={Object.entries(CHECKS).map(([value, label]) => ({ value, label }))} /></label>
+          {onTryPattern && (
+            <div className="custom-try">
+              <label>Try it <span className="hint">Optional. Type or paste made-up sample text; it is checked the
+                way a scan would and is not saved.</span>
+                <textarea name="custom-sample" className="custom-sample" rows={3} maxLength={5000}
+                          spellCheck={false} /></label>
+              <div>
+                <Button type="button" variant="outline" disabled={trying} onClick={() => void tryPattern()}>
+                  <FlaskConical aria-hidden="true" />{trying ? "Trying…" : "Try Pattern"}</Button>
+              </div>
+              {tried && (
+                <div className="custom-tried" role="status">
+                  <strong>{tried.result.matches.length === 0 ? "No match in the sample."
+                    : `${tried.result.matches.length}${tried.result.more ? "+" : ""} ${tried.result.matches.length === 1 ? "match" : "matches"} in the sample:`}</strong>
+                  {tried.result.matches.length > 0 && (
+                    <p className="custom-marked">{markedPieces(tried.text, tried.result.matches).map((piece, index) =>
+                      piece.found ? <mark key={index}>{piece.text}</mark> : <span key={index}>{piece.text}</span>)}</p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+          {dialogProblem && <p role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
+        </form>
+      </AccessibleDialog>
+      <AccessibleDialog open={updating !== null} onClose={closeDialogs} title="Update this policy?"
+        description={`Replaces what "${updating?.name ?? ""}" holds with the ${chosen.size} ${chosen.size === 1 ? "data type that is" : "data types that are"} on now, the confidence level and the redaction style. Scans that started from it keep their own settings.`}
+        footer={<>
+          <Button variant="outline" onClick={closeDialogs}>Cancel</Button>
+          <Button variant="default" type="submit" form="update-form">Update Policy</Button>
+        </>}>
+        <form id="update-form" key={updating?.id ?? "none"} onSubmit={(event) => void updatePolicy(event)}
+              style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+          <label htmlFor="update-name" style={{ fontWeight: 500 }}>Policy name</label>
+          <Input id="update-name" name="update-name" maxLength={100} data-autofocus autoComplete="off"
+                 defaultValue={updating?.name} />
           {dialogProblem && <p role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
         </form>
       </AccessibleDialog>

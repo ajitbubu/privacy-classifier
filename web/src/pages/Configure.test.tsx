@@ -5,17 +5,17 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
 import "../ds";
-import type { CustomType, NewCustomType, Policy } from "../api/types";
+import type { CustomType, CustomTypeEdit, NewCustomType, PatternTry, Policy } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { defaultSetup, saveSetup, type Setup } from "../setup";
 import { DEFAULT_STYLE_OPTIONS } from "../styleSamples";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
-import { Configure, ConfigureForm } from "./Configure";
+import { Configure, ConfigureForm, markedPieces } from "./Configure";
 
 const POLICY: Policy = {
-  id: "p1", name: "HR records", created_by: "asha", created_ms: 1, pack: "GDPR",
+  id: "p1", name: "HR records", created_by: "asha", created_ms: 1, updated_by: null, updated_ms: null, pack: "GDPR",
   data_types: ["EMAIL", "BANK_ACCOUNT", "RETIRED_TYPE"], mode: "strict", style: "partial",
   style_options: { ...DEFAULT_STYLE_OPTIONS, partial_keep: 2 },
   overrides: { EMAIL: "label", PHONE: "blackout" },  // PHONE is not in the policy's types
@@ -24,7 +24,7 @@ const POLICY: Policy = {
 const CUSTOM: CustomType = {
   id: "c1", entity: "CUSTOM_EMPLOYEE_CODE", name: "Employee code", description: "Staff numbers.",
   pattern: "EMP-\\d{6}", label_regex: "employee", validator: "luhn", window: 40,
-  created_by: "asha", created_ms: 1,
+  created_by: "asha", created_ms: 1, updated_by: null, updated_ms: null,
 };
 const CATALOG_WITH_CUSTOM = {
   ...CATALOG, categories: [...CATALOG.categories, { id: "custom", name: "Custom" }],
@@ -35,6 +35,8 @@ const CATALOG_WITH_CUSTOM = {
 
 function CustomHarness({ onAdd = undefined as ((body: NewCustomType) => Promise<string | null>) | undefined,
                          onDelete = undefined as ((custom: CustomType) => Promise<string | null>) | undefined,
+                         onUpdate = undefined as ((custom: CustomType, edit: CustomTypeEdit) => Promise<string | null>) | undefined,
+                         onTry = undefined as ((body: Omit<CustomTypeEdit, "description"> & { text: string }) => Promise<PatternTry | string>) | undefined,
                          customTypes = [CUSTOM], onSetup = (_setup: Setup) => {} }) {
   const [setup, setSetup] = useState<Setup>(defaultSetup(CATALOG_WITH_CUSTOM));
   onSetup(setup);
@@ -43,6 +45,7 @@ function CustomHarness({ onAdd = undefined as ((body: NewCustomType) => Promise<
       <AnnouncerProvider>
         <ConfigureForm catalog={CATALOG_WITH_CUSTOM} setup={setup} files={1} undo={null}
                        customTypes={customTypes} onAddCustomType={onAdd} onDeleteCustomType={onDelete}
+                       onUpdateCustomType={onUpdate} onTryPattern={onTry}
                        onChange={setSetup} onBack={vi.fn()} onContinue={vi.fn()} />
       </AnnouncerProvider>
     </MemoryRouter>);
@@ -51,6 +54,7 @@ function CustomHarness({ onAdd = undefined as ((body: NewCustomType) => Promise<
 function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
                    onSavePolicy = undefined as ((name: string) => Promise<string | null>) | undefined,
                    onDeletePolicy = undefined as ((policy: Policy) => Promise<string | null>) | undefined,
+                   onUpdatePolicy = undefined as ((policy: Policy, name: string) => Promise<string | null>) | undefined,
                    onSetup = (_setup: Setup) => {}, uploading = 0 }) {
   const [setup, setSetup] = useState<Setup>(defaultSetup(CATALOG));
   const [undo, setUndo] = useState<Setup | null>(null);
@@ -59,7 +63,7 @@ function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
     <MemoryRouter>
       <AnnouncerProvider>
         <ConfigureForm catalog={CATALOG} setup={setup} files={3} undo={undo} policies={policies}
-                       onSavePolicy={onSavePolicy} onDeletePolicy={onDeletePolicy}
+                       onSavePolicy={onSavePolicy} onDeletePolicy={onDeletePolicy} onUpdatePolicy={onUpdatePolicy}
                        onChange={(next, previous) => { setUndo(previous ?? null); setSetup(next); }}
                        onBack={vi.fn()} onContinue={onContinue} uploading={uploading} />
       </AnnouncerProvider>
@@ -250,6 +254,111 @@ describe("Configure Detection", () => {
     await waitFor(() => expect(onDeletePolicy).toHaveBeenCalledWith(POLICY));
   });
 
+  // web W50: a policy is updated in place with the current choices, and may be renamed
+  it("updates a saved policy with the current choices", async () => {
+    const user = userEvent.setup();
+    const onUpdatePolicy = vi.fn(async (_policy: Policy, name: string) =>
+      (name === "Taken" ? "A policy with that name already exists. Choose another name." : null));
+    render(<Harness policies={[POLICY, { ...POLICY, id: "p2", name: "Support", updated_by: "ravi", updated_ms: 2 }]}
+                    onUpdatePolicy={onUpdatePolicy} />);
+    expect(screen.getByRole("button", { name: "Use policy Support" }).textContent).toContain("updated by ravi");
+    expect(screen.getByRole("button", { name: "Use policy HR records" }).textContent).toContain("saved by asha");
+
+    await user.click(screen.getByRole("button", { name: "Update policy HR records" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain('Replaces what "HR records" holds with the 3 data types that are on now');
+    expect(dialog.textContent).toContain("Scans that started from it keep their own settings.");
+    const name = within(dialog).getByLabelText("Policy name") as HTMLInputElement;
+    expect(name.value).toBe("HR records");
+
+    await user.clear(name);
+    await user.type(name, "Taken");
+    await user.click(within(dialog).getByRole("button", { name: "Update Policy" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("already exists");
+
+    await user.clear(name);
+    await user.type(name, " HR and payroll ");
+    await user.click(within(dialog).getByRole("button", { name: "Update Policy" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onUpdatePolicy).toHaveBeenLastCalledWith(POLICY, "HR and payroll");
+  });
+
+  it("turns updating a policy off with nothing chosen or for a reviewer", async () => {
+    const user = userEvent.setup();
+    render(<AsRole role="reviewer"><Harness policies={[POLICY]} onUpdatePolicy={vi.fn()} /></AsRole>);
+    expect(screen.getByRole("button", { name: "Update policy HR records" }).hasAttribute("disabled")).toBe(true);
+    await user.click(screen.getByRole("button", { name: "Use policy HR records" }));  // still usable
+  });
+
+  // web W50: a custom type is edited in place; its name stays
+  it("edits a custom data type's pattern, label, check and description", async () => {
+    const user = userEvent.setup();
+    const onUpdate = vi.fn(async () => null);
+    render(<CustomHarness onAdd={vi.fn()} onUpdate={onUpdate}
+                          customTypes={[{ ...CUSTOM, updated_by: "ravi", updated_ms: 2 }]} />);
+    const custom = screen.getByRole("heading", { name: "Custom Data Types" }).closest("section")!;
+    expect(custom.textContent).toContain("changed by ravi");
+    await user.click(screen.getByRole("button", { name: "Edit custom data type Employee code" }));
+    const dialog = screen.getByRole("dialog", { name: "Edit Employee code" });
+    expect(dialog.textContent).toContain("Scans that already started keep the pattern they started with");
+    const name = within(dialog).getByLabelText(/^Name/) as HTMLInputElement;
+    expect(name.readOnly).toBe(true);
+    expect(name.value).toBe("Employee code");
+    expect((within(dialog).getByLabelText(/^Pattern/) as HTMLInputElement).value).toBe("EMP-\\d{6}");
+    expect((within(dialog).getByLabelText(/^Only after these words/) as HTMLInputElement).value).toBe("employee");
+
+    await user.clear(within(dialog).getByLabelText(/^Pattern/));
+    await user.type(within(dialog).getByLabelText(/^Pattern/), "(?:EMP|CON)-\\d{{6}");
+    await user.clear(within(dialog).getByLabelText(/^Only after these words/));
+    await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onUpdate).toHaveBeenLastCalledWith({ ...CUSTOM, updated_by: "ravi", updated_ms: 2 }, {
+      description: "Staff numbers.", pattern: "(?:EMP|CON)-\\d{6}", label_regex: null, validator: "luhn" });
+  });
+
+  // web W51: a pattern is tried on sample text before it is saved
+  it("tries a pattern on sample text and marks what it finds", async () => {
+    const user = userEvent.setup();
+    const onTry = vi.fn(async (body: { pattern: string; text: string }): Promise<PatternTry | string> =>
+      body.pattern === "(" ? "That pattern isn't a valid regular expression."
+        : body.pattern === "none" ? { matches: [], more: false }
+        : { matches: [{ start: 2, end: 12 }], more: false });
+    render(<CustomHarness onAdd={vi.fn()} onTry={onTry} customTypes={[]} />);
+    await user.click(screen.getByRole("button", { name: "Add Custom Data Type" }));
+    const dialog = screen.getByRole("dialog");
+    await user.click(within(dialog).getByRole("button", { name: "Try Pattern" }));
+    expect(within(dialog).getByRole("alert").textContent).toBe("Give it a pattern and some sample text to try.");
+    expect(onTry).not.toHaveBeenCalled();
+
+    await user.type(within(dialog).getByLabelText(/^Pattern/), "EMP-\\d{{6}");
+    await user.type(within(dialog).getByLabelText(/^Only after these words/), "staff");
+    await user.type(within(dialog).getByLabelText(/^Try it/), "😀 EMP-123456 here");
+    await user.click(within(dialog).getByRole("button", { name: "Try Pattern" }));
+    const result = await within(dialog).findByText("1 match in the sample:");
+    expect(onTry).toHaveBeenLastCalledWith({ pattern: "EMP-\\d{6}", label_regex: "staff", validator: "none",
+                                             text: "😀 EMP-123456 here" });
+    // Python offsets count the emoji as one character
+    expect([...result.parentElement!.querySelectorAll("mark")].map((m) => m.textContent)).toEqual(["EMP-123456"]);
+
+    await user.clear(within(dialog).getByLabelText(/^Pattern/));
+    await user.type(within(dialog).getByLabelText(/^Pattern/), "none");
+    await user.click(within(dialog).getByRole("button", { name: "Try Pattern" }));
+    expect(await within(dialog).findByText("No match in the sample.")).toBeTruthy();
+
+    await user.clear(within(dialog).getByLabelText(/^Pattern/));
+    await user.type(within(dialog).getByLabelText(/^Pattern/), "(");
+    await user.click(within(dialog).getByRole("button", { name: "Try Pattern" }));
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("isn't a valid regular expression");
+    expect(within(dialog).queryByText("No match in the sample.")).toBeNull();
+  });
+
+  it("splits sample text by code point to mark matches", () => {
+    expect(markedPieces("😀 ab cd", [{ start: 2, end: 4 }, { start: 5, end: 7 }])).toEqual([
+      { text: "😀 ", found: false }, { text: "ab", found: true }, { text: " ", found: false },
+      { text: "cd", found: true }]);
+    expect(markedPieces("abc", [])).toEqual([{ text: "abc", found: false }]);
+  });
+
   it("lists a custom data type under Custom, off until switched on", async () => {
     const user = userEvent.setup();
     let latest: Setup | null = null;
@@ -318,7 +427,7 @@ describe("Configure Detection", () => {
     render(<AsRole role="reviewer"><Harness onSavePolicy={vi.fn(async () => null)} /></AsRole>);
     await openGroups();
     expect((screen.getByRole("button", { name: "Save as Policy" }) as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText("You are signed in as a reviewer. Saving or deleting a policy or a custom data type "
+    expect(screen.getByText("You are signed in as a reviewer. Saving, changing or deleting a policy or a custom data type "
       + "needs an administrator.")).toBeTruthy();
     await user.click(screen.getByRole("switch", { name: "Phone number" }));
     expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("false");

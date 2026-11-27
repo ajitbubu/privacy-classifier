@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, Policy, Notice, Preview, QueuedSource, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+  Catalog, CustomType, CustomTypeEdit, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, PatternTry, Policy, Notice, Preview, QueuedSource, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -65,10 +65,16 @@ export const api = {
   customTypes: () => request<{ custom_types: CustomType[] }>("GET", "/v1/custom-types"),
   addCustomType: (body: NewCustomType) => request<CustomType>("POST", "/v1/custom-types", body),
   deleteCustomType: (id: string) => request<null>("DELETE", `/v1/custom-types/${id}`),
+  updateCustomType: (id: string, body: CustomTypeEdit) =>  // web W50
+    request<CustomType>("PUT", `/v1/custom-types/${id}`, body),
+  tryPattern: (body: Omit<CustomTypeEdit, "description"> & { text: string }) =>  // web W51
+    request<PatternTry>("POST", "/v1/custom-types/try", body),
   policies: () => request<{ policies: Policy[] }>("GET", "/v1/policies"),
-  savePolicy: (policy: Omit<Policy, "id" | "created_by" | "created_ms">) =>
+  savePolicy: (policy: Omit<Policy, "id" | "created_by" | "created_ms" | "updated_by" | "updated_ms">) =>
     request<Policy>("POST", "/v1/policies", policy),
   deletePolicy: (id: string) => request<null>("DELETE", `/v1/policies/${id}`),
+  updatePolicy: (id: string, policy: Omit<Policy, "id" | "created_by" | "created_ms" | "updated_by" | "updated_ms">) =>
+    request<Policy>("PUT", `/v1/policies/${id}`, policy),  // web W50
   health: () => request<Health>("GET", "/v1/health"),
   // web W26 (PRD V4)
   overview: (weeks: number) => request<Overview>("GET", `/v1/overview?weeks=${weeks}`),

@@ -125,6 +125,9 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         ("GET", "/v1/lookups"), ("POST", "/v1/lookup"),
         ("POST", "/v1/policies"), ("DELETE", "/v1/policies/{policy_id}"),
         ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/{custom_type_id}"),
+        # web W50, W51: editing both in place, and trying a pattern before saving it
+        ("PUT", "/v1/policies/{policy_id}"), ("PUT", "/v1/custom-types/{custom_type_id}"),
+        ("POST", "/v1/custom-types/try"),
         ("POST", "/v1/vault/erase"),  # gap T26c
         # gap T59: the scanning machine's folders, and folder sources read in place
         ("GET", "/v1/folders"), ("GET", "/v1/folder-sources"), ("POST", "/v1/folder-sources"),

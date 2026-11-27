@@ -194,3 +194,111 @@ def test_patterns_are_stored_but_never_a_value(client):  # noqa: F811
         dump = " ".join(str(conn.execute(sa.text(f"SELECT * FROM {table}")).all())
                         for table in ("custom_types", "scans", "findings", "occurrences"))
     assert "EMP-123456" not in dump and "EMP-654321" not in dump
+
+
+# web W50: a custom type is edited in place; its name and entity stay
+def test_a_custom_type_is_edited_in_place(client):  # noqa: F811
+    added = add(client).json()
+    edit = {"description": "Staff and contractor numbers.", "pattern": r"(?:EMP|CON)-\d{6}",
+            "label_regex": None, "validator": "none", "window": 40}
+    response = client.put(f"/v1/custom-types/{added['id']}", json=edit, headers=NAMED)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (body["id"], body["entity"], body["name"]) == (added["id"], added["entity"], added["name"])
+    assert (body["pattern"], body["description"]) == (edit["pattern"], edit["description"])
+    assert body["updated_by"] == "alex" and body["updated_ms"] is not None
+    assert (body["created_by"], body["created_ms"]) == (added["created_by"], added["created_ms"])
+    assert client.get("/v1/custom-types", headers=NAMED).json() == {"custom_types": [body]}
+    [listed] = [t for t in client.get("/v1/catalog", headers=NAMED).json()["data_types"]
+                if t["category"] == "custom"]
+    assert listed["description"] == "Staff and contractor numbers."
+
+
+def test_the_next_scan_uses_the_edited_pattern_and_a_started_one_keeps_its_own(client):  # noqa: F811
+    custom_id = add(client).json()["id"]
+    before, _ = start(client, ["CUSTOM_EMPLOYEE_CODE"])
+    edit = {"pattern": r"EMP-\d{3}(?=\d{3})", "label_regex": None, "validator": "none"}
+    assert client.put(f"/v1/custom-types/{custom_id}", json=edit, headers=NAMED).status_code == 200
+    after, _ = start(client, ["CUSTOM_EMPLOYEE_CODE"])
+    store = api.app.state.uploads.store
+    patterns = [store.get_scan(s)["config"]["custom_types"][0]["pattern"] for s in (before, after)]
+    assert patterns == [r"EMP-\d{6}", r"EMP-\d{3}(?=\d{3})"]
+
+
+@pytest.mark.parametrize("edit, status, code", [
+    ({"pattern": "EMP-("}, 422, "custom_type_pattern_invalid"),
+    ({"pattern": "x", "name": "Renamed"}, 422, None),  # the name is not something an edit changes
+])
+def test_an_edit_is_checked_before_it_is_stored(client, edit, status, code):  # noqa: F811
+    added = add(client).json()
+    response = client.put(f"/v1/custom-types/{added['id']}", json=edit, headers=NAMED)
+    assert response.status_code == status
+    if code:
+        assert response.json()["detail"] == code
+    assert client.get("/v1/custom-types", headers=NAMED).json() == {"custom_types": [added]}
+
+
+def test_editing_a_missing_custom_type_or_with_the_shared_key_is_refused(client, monkeypatch):  # noqa: F811
+    missing = client.put("/v1/custom-types/no-such-id", json={"pattern": "x"}, headers=NAMED)
+    assert (missing.status_code, missing.json()["detail"]) == (404, "custom_type_not_found")
+    custom_id = add(client).json()["id"]
+    monkeypatch.setattr(api.app.state, "api_keys", None)  # the shared PII_API_KEY mode
+    monkeypatch.setenv("PII_API_KEY", KEY)
+    for response in (client.put(f"/v1/custom-types/{custom_id}", json={"pattern": "x"}, headers=NAMED),
+                     client.post("/v1/custom-types/try", json={"pattern": "x", "text": "x"},
+                                 headers=NAMED)):
+        assert (response.status_code, response.json()["detail"]) == (403, "named_actor_required")
+
+
+# web W51: a pattern is tried on sample text before it is saved
+def try_(client, text, **pattern):  # noqa: F811
+    return client.post("/v1/custom-types/try", json={"pattern": r"EMP-\d{6}", **pattern,
+                                                    "text": text}, headers=NAMED)
+
+
+def test_trying_a_pattern_gives_positions_never_values(client):  # noqa: F811
+    text = "Staff EMP-123456 and EMP-654321, not EMP-12"
+    response = try_(client, text)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"matches": [{"start": 6, "end": 16}, {"start": 21, "end": 31}],
+                               "more": False}
+    assert "EMP-123456" not in response.text  # positions only
+    assert client.get("/v1/custom-types", headers=NAMED).json() == {"custom_types": []}  # nothing saved
+
+
+def test_trying_uses_the_label_and_check_the_scan_would(client):  # noqa: F811
+    text = "employee code EMP-123456; EMP-654321"
+    assert [m["start"] for m in try_(client, text, label_regex=r"employee\s+code").json()["matches"]] == [14]
+    card = "Card 4111 1111 1111 1111 or 4111 1111 1111 1112"
+    found = try_(client, card, pattern=r"\d{4}(?: \d{4}){3}", validator="luhn").json()["matches"]
+    assert found == [{"start": 5, "end": 24}]
+
+
+def test_positions_are_python_character_offsets(client):  # noqa: F811
+    text = "😀 Staff EMP-123456"  # one code point before the value, two UTF-16 units
+    assert try_(client, text).json()["matches"] == [{"start": 8, "end": 18}]
+
+
+def test_matches_are_capped(client):  # noqa: F811
+    body = try_(client, "a" * 150, pattern="a").json()
+    assert (len(body["matches"]), body["more"]) == (100, True)
+
+
+@pytest.mark.parametrize("change, code", [
+    ({"pattern": "EMP-("}, "custom_type_pattern_invalid"),
+    ({"text": "x" * 5001}, None),
+    ({"text": ""}, None),
+])
+def test_a_bad_pattern_or_text_is_refused(client, change, code):  # noqa: F811
+    response = client.post("/v1/custom-types/try", json={"pattern": "x", "text": "x", **change},
+                           headers=NAMED)
+    assert response.status_code == 422
+    if code:
+        assert response.json()["detail"] == code
+
+
+def test_a_slow_pattern_is_refused_when_tried(client, monkeypatch):  # noqa: F811
+    from pii_app.detectors import dictionary
+    monkeypatch.setattr(dictionary, "MATCH_TIMEOUT_SECONDS", 1e-6)  # as the scan test above
+    response = try_(client, "word " * 999, pattern=r"(?:\w+\s?)*X")
+    assert (response.status_code, response.json()["detail"]) == (422, "custom_type_pattern_too_slow")

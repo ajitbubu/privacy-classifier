@@ -61,7 +61,7 @@ from ..providers import (
     build_ocr_engine,
     build_verifier,
 )
-from ..schema import ScanError, ScanResult
+from ..schema import Anchor, ScanError, ScanResult, Segment
 from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
@@ -2020,7 +2020,20 @@ class PolicyBody(ScanConfig):
 
 def _policy_view(row: dict[str, Any]) -> dict[str, Any]:
     return {"id": row["id"], "name": row["name"], "created_by": row["created_by"],
-            "created_ms": row["created_ms"], **row["config"]}
+            "created_ms": row["created_ms"], "updated_by": row["updated_by"],
+            "updated_ms": row["updated_ms"], **row["config"]}
+
+
+def _checked_policy(body: PolicyBody) -> tuple[str, dict[str, Any]]:
+    """The policy's name and the configuration it stores, checked as a scan's would be."""
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "policy_name_required")
+    _check_scan_config(body)
+    if not all(is_data_type(e) for e in body.overrides) \
+            or not set(body.overrides.values()) <= set(STYLES):
+        raise HTTPException(422, "unknown_style")
+    return name, body.model_dump(exclude={"name"})
 
 
 @app.get("/v1/policies", dependencies=[Depends(authenticate)], response_model=None)
@@ -2031,15 +2044,21 @@ def list_policies(store: Store = Depends(job_store)) -> Any:
 @app.post("/v1/policies", status_code=201, response_model=None)
 def save_policy(body: PolicyBody, actor: str = Depends(authenticate),
                 store: Store = Depends(job_store)) -> Any:
-    name = body.name.strip()
-    if not name:
-        raise HTTPException(422, "policy_name_required")
-    _check_scan_config(body)
-    if not all(is_data_type(e) for e in body.overrides) \
-            or not set(body.overrides.values()) <= set(STYLES):
-        raise HTTPException(422, "unknown_style")
+    name, config = _checked_policy(body)
     try:
-        return _policy_view(store.create_policy(name, body.model_dump(exclude={"name"}), actor))
+        return _policy_view(store.create_policy(name, config, actor))
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+
+
+@app.put("/v1/policies/{policy_id}", response_model=None)
+def update_policy(policy_id: str, body: PolicyBody, actor: str = Depends(authenticate),
+                  store: Store = Depends(job_store)) -> Any:
+    """web W50: a policy edited in place: its name and everything it holds are replaced.
+    Scans that started from it keep their own configuration."""
+    name, config = _checked_policy(body)
+    try:
+        return _policy_view(store.update_policy(policy_id, name, config, actor))
     except StoreError as exc:
         raise _http_error(exc.code) from None
 
@@ -2062,15 +2081,43 @@ def delete_policy(policy_id: str, store: Store = Depends(job_store)) -> Any:
 #     fails that file explicitly (dictionary_timeout) instead of hanging it;
 #   - patterns are returned to signed-in people, and never logged.
 
-class CustomTypeBody(BaseModel):
+class PatternBody(BaseModel):
+    """How a custom type is found: dictionary.Entry without its entity."""
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=60)
-    description: str = Field(default="", max_length=200)
     pattern: str = Field(min_length=1, max_length=500)
     label_regex: str | None = Field(default=None, min_length=1, max_length=200)
     validator: Literal["none", "luhn", "verhoeff", "mod36"] = "none"
     window: int = Field(default=40, ge=1, le=200)
+
+
+class CustomTypeEdit(PatternBody):
+    """web W50: what an edit may change. The name stays (the entity is made from it)."""
+    description: str = Field(default="", max_length=200)
+
+
+class CustomTypeBody(CustomTypeEdit):
+    name: str = Field(min_length=1, max_length=60)
+
+
+# web W51: trying a pattern on sample text before saving it
+TRY_TEXT_MAX = 5000
+TRY_MATCHES_MAX = 100
+
+
+class PatternTryBody(PatternBody):
+    text: str = Field(min_length=1, max_length=TRY_TEXT_MAX)
+
+
+def _definition(entity: str, body: PatternBody) -> dict[str, Any]:
+    """A custom type's definition, its expressions compiled (422 when one does not)."""
+    definition = {"entity": entity, "pattern": body.pattern, "label_regex": body.label_regex,
+                  "validator": body.validator, "window": body.window}
+    try:
+        custom_detector({"custom_types": [definition]})
+    except DictionaryError:
+        raise HTTPException(422, "custom_type_pattern_invalid") from None
+    return definition
 
 
 def _custom_type_view(row: dict[str, Any]) -> dict[str, Any]:
@@ -2079,7 +2126,8 @@ def _custom_type_view(row: dict[str, Any]) -> dict[str, Any]:
             "description": row["description"], "pattern": definition["pattern"],
             "label_regex": definition["label_regex"], "validator": definition["validator"],
             "window": definition["window"], "created_by": row["created_by"],
-            "created_ms": row["created_ms"]}
+            "created_ms": row["created_ms"], "updated_by": row["updated_by"],
+            "updated_ms": row["updated_ms"]}
 
 
 @app.get("/v1/custom-types", dependencies=[Depends(authenticate)], response_model=None)
@@ -2094,17 +2142,45 @@ def add_custom_type(body: CustomTypeBody, actor: str = Depends(named_actor),
     entity = "CUSTOM_" + re.sub(r"[^A-Z0-9]+", "_", name.upper()).strip("_")[:40].strip("_")
     if not CUSTOM_ENTITY.match(entity):
         raise HTTPException(422, "custom_type_name_invalid")
-    definition = {"entity": entity, "pattern": body.pattern, "label_regex": body.label_regex,
-                  "validator": body.validator, "window": body.window}
-    try:
-        custom_detector({"custom_types": [definition]})  # the expressions must compile
-    except DictionaryError:
-        raise HTTPException(422, "custom_type_pattern_invalid") from None
+    definition = _definition(entity, body)
     try:
         row = store.create_custom_type(entity, name, body.description.strip(), definition, actor)
     except StoreError as exc:
         raise _http_error(exc.code) from None
     return _custom_type_view(row)
+
+
+@app.put("/v1/custom-types/{custom_type_id}", response_model=None)
+def update_custom_type(custom_type_id: str, body: CustomTypeEdit,
+                       actor: str = Depends(named_actor), store: Store = Depends(job_store)) -> Any:
+    """web W50: edited in place. Scans that already started keep the definition they copied;
+    the next scan that switches it on copies this one."""
+    existing = store.custom_type(custom_type_id)
+    if existing is None:
+        raise _http_error("custom_type_not_found")
+    definition = _definition(existing["entity"], body)
+    try:
+        row = store.update_custom_type(custom_type_id, body.description.strip(), definition, actor)
+    except StoreError as exc:
+        raise _http_error(exc.code) from None
+    return _custom_type_view(row)
+
+
+@app.post("/v1/custom-types/try", response_model=None, dependencies=[Depends(named_actor)])
+def try_custom_type(body: PatternTryBody) -> Any:
+    """web W51: where a pattern finds something in sample text a person typed, before it is
+    saved: the scan's own detector (label, check, time limit), positions only. The text is
+    the person's own and is never stored or logged; no value is returned. Positions are
+    Python character offsets (code points)."""
+    detector = custom_detector({"custom_types": [_definition("CUSTOM_TRY", body)]})
+    assert detector is not None  # one definition was given
+    try:
+        found = detector.detect(Segment(id="try", text=body.text, method="text",
+                                        anchor=Anchor(path="try")))
+    except ScanError:
+        raise HTTPException(422, "custom_type_pattern_too_slow") from None
+    return {"matches": [{"start": d.start, "end": d.end} for d in found[:TRY_MATCHES_MAX]],
+            "more": len(found) > TRY_MATCHES_MAX}
 
 
 @app.delete("/v1/custom-types/{custom_type_id}", status_code=204,

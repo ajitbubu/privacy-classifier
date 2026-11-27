@@ -195,6 +195,9 @@ custom_types = sa.Table(
     sa.Column("definition", sa.JSON, nullable=False),
     sa.Column("created_by", sa.String(200), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
+    # web W50: edited in place; who last changed it and when (null until then)
+    sa.Column("updated_by", sa.String(200), nullable=True),
+    sa.Column("updated_ms", sa.BigInteger, nullable=True),
 )
 
 # Saved policies (PRD C8): a named selection of data types and settings.
@@ -207,6 +210,8 @@ policies = sa.Table(
     sa.Column("config", sa.JSON, nullable=False),
     sa.Column("created_by", sa.String(200), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("updated_by", sa.String(200), nullable=True),  # web W50
+    sa.Column("updated_ms", sa.BigInteger, nullable=True),
 )
 
 # Browser sessions. token_hash is the SHA-256 of the cookie's token; the token
@@ -1743,7 +1748,8 @@ class Store:
     def create_custom_type(self, entity: str, name: str, description: str,
                            definition: dict[str, Any], actor: str) -> dict[str, Any]:
         values = dict(id=str(uuid.uuid4()), entity=entity, name=name, description=description,
-                      definition=definition, created_by=actor, created_ms=self.clock())
+                      definition=definition, created_by=actor, created_ms=self.clock(),
+                      updated_by=None, updated_ms=None)
         try:
             with self.engine.begin() as conn:
                 count = conn.execute(sa.select(sa.func.count()).select_from(custom_types)
@@ -1760,6 +1766,27 @@ class Store:
             rows = conn.execute(sa.select(custom_types).order_by(custom_types.c.name)).all()
         return [dict(row._mapping) for row in rows]
 
+    def update_custom_type(self, custom_type_id: str, description: str,
+                           definition: dict[str, Any], actor: str) -> dict[str, Any]:
+        """web W50: a custom type's pattern, label, check and description, changed in place.
+        Its name and entity stay: scans, policies and decisions know it by them."""
+        with self.engine.begin() as conn:
+            changed = conn.execute(
+                custom_types.update().where(custom_types.c.id == custom_type_id)
+                .values(description=description, definition=definition, updated_by=actor,
+                        updated_ms=self.clock())).rowcount
+            row = conn.execute(sa.select(custom_types)
+                               .where(custom_types.c.id == custom_type_id)).first()
+        if not changed or row is None:
+            raise StoreError("custom_type_not_found")
+        return dict(row._mapping)
+
+    def custom_type(self, custom_type_id: str) -> dict[str, Any] | None:
+        with self._read() as conn:
+            row = conn.execute(sa.select(custom_types)
+                               .where(custom_types.c.id == custom_type_id)).first()
+        return dict(row._mapping) if row is not None else None
+
     def delete_custom_type(self, custom_type_id: str) -> None:
         with self.engine.begin() as conn:
             removed = conn.execute(custom_types.delete()
@@ -1771,7 +1798,7 @@ class Store:
 
     def create_policy(self, name: str, config: dict[str, Any], actor: str) -> dict[str, Any]:
         values = dict(id=str(uuid.uuid4()), name=name, config=config, created_by=actor,
-                      created_ms=self.clock())
+                      created_ms=self.clock(), updated_by=None, updated_ms=None)
         try:
             with self.engine.begin() as conn:
                 conn.execute(policies.insert().values(**values))
@@ -1783,6 +1810,23 @@ class Store:
         with self._read() as conn:
             rows = conn.execute(sa.select(policies).order_by(policies.c.name)).all()
         return [dict(row._mapping) for row in rows]
+
+    def update_policy(self, policy_id: str, name: str, config: dict[str, Any],
+                      actor: str) -> dict[str, Any]:
+        """web W50: a saved policy's name and settings, replaced in place. Scans that started
+        from it keep their own configuration."""
+        try:
+            with self.engine.begin() as conn:
+                changed = conn.execute(
+                    policies.update().where(policies.c.id == policy_id)
+                    .values(name=name, config=config, updated_by=actor,
+                            updated_ms=self.clock())).rowcount
+                row = conn.execute(sa.select(policies).where(policies.c.id == policy_id)).first()
+        except sa.exc.IntegrityError:  # the unique name
+            raise StoreError("policy_name_taken") from None
+        if not changed or row is None:
+            raise StoreError("policy_not_found")
+        return dict(row._mapping)
 
     def delete_policy(self, policy_id: str) -> None:
         with self.engine.begin() as conn:

@@ -102,8 +102,8 @@
     Configure Detection appears under Custom, off until switched on, in no pack. A scan copies the
     definitions it uses, so a later delete does not change it. Adding or deleting needs a named
     key; every match runs under a time limit. `GET/POST/DELETE /v1/custom-types`.)
-    Still open: editing a saved policy or a custom data type in place (delete and add again);
-    trying a pattern against sample text before saving it.
+    Done 2026-11-27: editing a saved policy or a custom data type in place (web W50); trying a
+    pattern against sample text before saving it (web W51).
 
 
 ## From /review + /qa of PR #1, 2026-11-14 (deferred; the critical findings were fixed on the branch)

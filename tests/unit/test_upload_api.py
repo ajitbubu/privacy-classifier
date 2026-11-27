@@ -478,6 +478,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/lookups"), ("GET", "/v1/session"), ("DELETE", "/v1/session"),
     ("GET", "/v1/policies"), ("POST", "/v1/policies"), ("DELETE", "/v1/policies/p"),
     ("GET", "/v1/custom-types"), ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/c"),
+    ("PUT", "/v1/policies/p"), ("PUT", "/v1/custom-types/c"), ("POST", "/v1/custom-types/try"),  # web W50, W51
     ("GET", "/v1/overview"),  # web W26
     ("GET", "/v1/findings"), ("GET", "/v1/findings/export"),  # web W25
     ("GET", "/v1/findings/uploads/x"), ("GET", "/v1/sources"),  # web W22
