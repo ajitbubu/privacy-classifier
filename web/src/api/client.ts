@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, Policy, Notice, Preview, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+  Catalog, CustomType, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, Policy, Notice, Preview, QueuedSource, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -129,7 +129,7 @@ export const api = {
     request<Scan>("POST", `/v1/upload-scans/${id}/start`, config),
   // web W41: source runs on the Scans page, and their controls (a named reviewer)
   sourceRuns: (days = 7) =>
-    request<{ runs: SourceRun[]; truncated: boolean }>("GET", `/v1/source-runs?days=${days}`),
+    request<{ runs: SourceRun[]; truncated: boolean; queued?: QueuedSource[] }>("GET", `/v1/source-runs?days=${days}`),
   controlSourceRun: (id: string, action: "pause" | "resume" | "stop") =>
     request<{ state: string }>("POST", `/v1/source-runs/${encodeURIComponent(id)}/control`, { action }),
   control: (id: string, action: "pause" | "resume" | "stop") =>

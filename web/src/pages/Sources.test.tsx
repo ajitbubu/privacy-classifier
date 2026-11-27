@@ -8,7 +8,7 @@ import type { SourceView } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { SessionContext } from "../session/SessionGate";
 import { mockFetch } from "../test/mockApi";
-import { CONNECTORS, jobFile, NOT_AVAILABLE, slug, Sources } from "./Sources";
+import { CONNECTORS, jobFile, NOT_AVAILABLE, queuedText, slug, Sources } from "./Sources";
 
 function source(id: string, extra: Partial<SourceView> = {}): SourceView {
   return { id, name: `src-${id}`, kind: "fs", created_ms: 1, status: "ok",
@@ -643,3 +643,13 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect(await screen.findByRole("dialog", { name: "Add SQL database With a Job File" })).toBeTruthy();
   });
 });
+
+// web W48: a queued scan says what it waits for (the worker scans one source at a time)
+describe("queuedText", () => {
+  it("names the source being scanned, unless it is this one or there is none", () => {
+    expect(queuedText("mongo", "my-drive")).toBe("Scan queued · waits for my-drive to finish");
+    expect(queuedText("mongo", undefined)).toBe("Scan queued");
+    expect(queuedText("mongo", "mongo")).toBe("Scan queued");
+  });
+});
+

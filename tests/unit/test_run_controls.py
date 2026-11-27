@@ -208,3 +208,30 @@ def test_a_run_gives_its_sources_id_as_findings_name_it(env, share):  # noqa: F8
     found = store.source_findings()
     assert run["status"] == "completed" and found
     assert {f["source_id"] for f in found} == {run["source_id"]}
+
+
+# web W48: a source asked to scan shows as queued until its run starts
+def test_a_requested_source_is_queued_until_its_run_starts(monkeypatch, tmp_path, share):  # noqa: F811
+    with _client(monkeypatch, tmp_path) as client:
+        up = api.app.state.uploads
+        up.store.add_folder_source("share", str(share), None, "alex", scan_now=True)
+        body = client.get("/v1/source-runs", headers=as_("viewer")).json()
+        assert body["runs"] == []
+        [queued] = body["queued"]
+        assert (queued["source"], queued["kind"], queued["requested_by"]) == ("share", "fs", "alex")
+        assert set(queued) == {"source", "kind", "requested_by", "requested_ms"}  # names, never a place
+        folders(up.store).run_once()
+        body = client.get("/v1/source-runs", headers=as_("viewer")).json()
+        assert body["queued"] == [] and body["runs"][0]["status"] == "completed"
+
+
+# web W48: a run that gave way to an upload is asked for again; it is listed once, as its run
+def test_a_paused_run_asked_for_again_is_not_listed_twice(monkeypatch, tmp_path, share):  # noqa: F811
+    with _client(monkeypatch, tmp_path) as client:
+        up = api.app.state.uploads
+        up.store.add_folder_source("share", str(share), None, "alex", scan_now=True)
+        after_first_file(monkeypatch, lambda: up.store.control_run(running_id(up.store), "pause", "x"))
+        folders(up.store).run_once()
+        up.store.request_after_uploads("share", "alex")
+        body = client.get("/v1/source-runs", headers=as_("viewer")).json()
+        assert [r["status"] for r in body["runs"]] == ["paused"] and body["queued"] == []

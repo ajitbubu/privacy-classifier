@@ -248,6 +248,9 @@ export interface FileDocument {
 
 /** web W41: a run of a source (a folder source or a scheduled job), for the Scans page.
  *  Names of the source and of who asked; counts only, never a file's name. */
+/** web W48: a saved source asked to scan that the worker hasn't started yet. */
+export interface QueuedSource { source: string; kind: string; requested_by: string | null; requested_ms: number }
+
 export interface SourceRun {
   id: string; source: string; kind: string;
   /** web W46: the source's id, as the Findings page's source filter takes it. */

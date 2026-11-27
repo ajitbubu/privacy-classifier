@@ -221,10 +221,15 @@ function statusBadge(s: SourceView) {
   return <Badge variant="success">Working</Badge>;
 }
 
+/** web W48: a queued scan says what it waits for: the worker scans one source at a time. */
+export function queuedText(name: string, going: string | undefined): string {
+  return going && going !== name ? `Scan queued · waits for ${going} to finish` : "Scan queued";
+}
+
 /** web W42: a connection's state in a catalog card's footer. */
-function stateOf(s: SourceView): { text: string; bad: boolean } {
+function stateOf(s: SourceView, going?: string): { text: string; bad: boolean } {
   if (s.status === "failing") return { text: "Last run failed", bad: true };
-  if (s.scan_requested) return { text: "Scan queued", bad: false };
+  if (s.scan_requested) return { text: queuedText(s.name, going), bad: false };
   if (s.status === "never_run") return { text: "Not run yet", bad: false };
   return { text: "Working", bad: false };
 }
@@ -233,6 +238,8 @@ type Tab = "catalog" | "connections";
 
 export function Sources() {
   const { data, error, refresh } = usePoll(api.sources, 30_000);
+  // web W48: the source being scanned now, which a queued one waits for
+  const going = usePoll(() => api.sourceRuns(1), 10_000).data?.runs.find((r) => r.status === "running")?.source;
   const announce = useAnnounce();
   const can = useCan();
   const admin = can("admin");
@@ -284,9 +291,9 @@ export function Sources() {
   const connections = all.length + waiting.length;
   /** web W42: a connector's connections, as its card's footer says them. */
   const connectionsOf = (kind: string) => [
-    ...all.filter((s) => s.kind === kind).map((s) => ({ name: s.name, ...stateOf(s) })),
+    ...all.filter((s) => s.kind === kind).map((s) => ({ name: s.name, ...stateOf(s, going) })),
     ...waiting.filter((x) => x.kind === kind)
-      .map((x) => ({ name: x.name, text: x.scan_requested ? "Scan queued" : "Not scanned yet", bad: false })),
+      .map((x) => ({ name: x.name, text: x.scan_requested ? queuedText(x.name, going) : "Not scanned yet", bad: false })),
   ];
 
   return (
@@ -480,7 +487,8 @@ export function Sources() {
                   <li key={x.name} className="src-row">
                     <span className="cell-stack src-row-text">
                       <span className="cell-strong">{x.name}</span>
-                      <span className="cell-sub">{formFor(x.kind)?.label ?? x.kind} · {x.scan_requested ? "scan queued" : "no scan yet"}</span>
+                      <span className="cell-sub">{formFor(x.kind)?.label ?? x.kind} · {x.scan_requested
+                        ? queuedText(x.name, going).replace(/^Scan/, "scan") : "no scan yet"}</span>
                     </span>
                     <span className="src-actions">
                       <Button variant="outline" aria-label={`Scan ${x.name} now`} disabled={x.scan_requested}
