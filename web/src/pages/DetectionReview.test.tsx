@@ -240,4 +240,30 @@ describe("Detection Review", () => {
     await screen.findByRole("status");
     expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
   });
+
+  // web W45 (K6): a PDF's original is its page, opened on request through the page route
+  it("opens a PDF's page, not its text, when a reviewer shows the original", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const scan = { ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] };
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": scan,
+      "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
+      "GET /v1/upload-scans/s1/files/f2/pages/1": { file_id: "f2", name: "form.pdf", page: 1, pages: 1, method: "pdf_native", width: 10, height: 10,
+      before: btoa("x"), after: btoa("x"), after_reason: null, unplaced: [], unavailable_reason: null,
+      detections: [], redactions: [] } });
+    renderPage();
+    await userEvent.setup().click(await screen.findByRole("button", { name: /Show Original/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/files/f2/pages/1"))).toBe(true));
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("original=true"))).toBe(false);
+    expect(screen.getByRole("button", { name: "Show as Text" })).toBeTruthy();
+  });
+
+  it("still shows a text file's original text", async () => {
+    const scan = { ...SCAN, files: [{ id: "f2", name: "form.txt", extension: ".txt", findings_count: 2 }] };
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": scan,
+      "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    renderPage();
+    await userEvent.setup().click(await screen.findByRole("button", { name: /Show Original/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("original=true"))).toBe(true));
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/pages/"))).toBe(false);
+  });
 });

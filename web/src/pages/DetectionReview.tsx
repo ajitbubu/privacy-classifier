@@ -202,7 +202,12 @@ export function DetectionReview() {
           left={{
             id: "dv-orig", title: "Original", sub: "The text as read from the file",
             action: can("reviewer") && (
-              <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(!original); }}>
+              // web W45: a PDF's or image's original is its page, opened through the page route
+              <Button variant="outline" onClick={() => {
+                setOriginalProblem(null);
+                if (!original && file && PAGE_EXTENSIONS.includes(file.extension)) setAsPage(true);
+                else setOriginal(!original);
+              }}>
                 {original ? <><EyeOff aria-hidden="true" />Hide Original</> : <><Eye aria-hidden="true" />Show Original</>}
               </Button>
             ),

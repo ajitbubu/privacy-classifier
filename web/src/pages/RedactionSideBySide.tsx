@@ -301,7 +301,9 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
               sub: original ? "As read from the file" : "The text as shapes until you show it",
               action: canSeeOriginal && (original
                 ? <Button variant="outline" onClick={hideOriginal}><EyeOff aria-hidden="true" />Hide Original</Button>
-                : <Button variant="outline" disabled={loadingOriginal} onClick={() => void showOriginal()}>
+                // web W45: a PDF's or image's original is its page, opened through the page route
+                : <Button variant="outline" disabled={loadingOriginal}
+                          onClick={() => (pageable ? setAsPage(true) : void showOriginal())}>
                     <Eye aria-hidden="true" />{loadingOriginal ? "Showing…" : "Show Original"}</Button>),
               note: original && (
                 <p role="status" className="banner banner-info">
