@@ -112,6 +112,11 @@ export const api = {
     request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
   deleteSavedSource: (name: string) =>
     request<void>("DELETE", `/v1/saved-sources/${encodeURIComponent(name)}`),
+  // web W23: Scan Now for a job file's source; a saved source's schedule switch
+  scanJobSource: (name: string) =>
+    request<{ requested: boolean }>("POST", `/v1/sources/${encodeURIComponent(name)}/scan`),
+  setSavedSchedule: (name: string, on: boolean) =>
+    request<{ on: boolean }>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}/schedule`, { on }),
   scanFolderSource: (name: string) =>
     request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`),
   // web W25

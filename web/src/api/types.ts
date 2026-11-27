@@ -373,6 +373,10 @@ export interface SourceView {
   folder_source: boolean; scan_requested: boolean;
   /** web W24: added in this app, of any kind (Scan Now and Edit apply). */
   saved_source: boolean;
+  /** web W23: defined in a job file (read-only); Scan Now only while its scheduler runs. */
+  job_file: boolean; scheduler_running: boolean;
+  /** web W23: a saved source's schedule switch; null for a job file's (the file's). */
+  schedule_on: boolean | null;
 }
 
 /** web W24: one field of a connector's form, as GET /v1/source-forms describes it. */

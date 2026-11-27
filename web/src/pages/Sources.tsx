@@ -12,6 +12,10 @@
  * gap T59, web W44: a folder on the scanning machine needs no job file: an administrator sets it
  * up in the same panel, picking the folder there (FolderPicker.tsx), and the worker reads it in
  * place, now and optionally on an interval.
+ *
+ * web W23: a source a job file defines is listed read-only, with the schedule its scheduler
+ * recorded; Scan Now asks that scheduler to run it, offered only while it is running. A source
+ * added here has an on/off switch for its schedule (off: Scan Now still runs it).
  */
 import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
@@ -23,8 +27,8 @@ import { AccessibleDialog } from "../components/AccessibleDialog";
 import { SourceDialog } from "./SourceForm";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TabsList,
-         TabsTrigger } from "../ds";
+import { Badge, Button, Input, Select, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+         TabsList, TabsTrigger } from "../ds";
 import { formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
@@ -281,10 +285,21 @@ export function Sources() {
     if (existing && form && connector) setEditing({ form, connector, existing });
   }
   const refreshAll = () => { void refresh(); loadSaved(); };
-  async function scanNow(s: { name: string }) {
+  async function scanNow(s: { name: string; job_file?: boolean }) {
     try {
-      await api.scanSavedSource(s.name);
+      await (s.job_file ? api.scanJobSource(s.name) : api.scanSavedSource(s.name));  // web W23
       announce(`Scan of ${s.name} requested.`);
+      refreshAll();
+    } catch (caught) {
+      const copy = errorCopy(codeOf(caught));
+      announce(`${copy.title} ${copy.fix}`);
+    }
+  }
+  // web W23: the on/off switch for a saved source's schedule
+  async function switchSchedule(s: SourceView, on: boolean) {
+    try {
+      await api.setSavedSchedule(s.name, on);
+      announce(on ? `${s.name} runs on its schedule again.` : `${s.name} won't run on its schedule. Scan Now still runs it.`);
       refreshAll();
     } catch (caught) {
       const copy = errorCopy(codeOf(caught));
@@ -461,12 +476,20 @@ export function Sources() {
                           <TableCell>
                             <span className="cell-stack">
                               <span>{s.latest_run ? formatDateTime(s.latest_run.started_ms) : "—"}</span>
-                              <span className="cell-sub">{scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
+                              <span className="cell-sub">{s.schedule_on === false ? "Schedule off" : scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
+                              {s.saved_source && s.schedule.interval_minutes !== null && (
+                                <label className="src-schedule-switch cell-sub">
+                                  <Switch checked={s.schedule_on !== false} disabled={!admin}
+                                          onCheckedChange={(on: boolean) => void switchSchedule(s, on)}
+                                          aria-label={`Run ${s.name} on its schedule`} />
+                                  On schedule
+                                </label>
+                              )}
                             </span>
                           </TableCell>
                           <TableCell className="cell-last">
                             <span className="src-actions">
-                              {(s.saved_source || s.folder_source) && (
+                              {(s.saved_source || s.folder_source || (s.job_file && s.scheduler_running)) && (
                                 <Button variant="outline" aria-label={`Scan ${s.name} now`}
                                         disabled={!admin || s.scan_requested} onClick={() => void scanNow(s)}>Scan Now</Button>
                               )}

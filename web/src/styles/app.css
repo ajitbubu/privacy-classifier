@@ -1100,3 +1100,6 @@ td .cell-sub { display: block; font-size: 12px; }
 .notices ul { flex: 1; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; }
 .notices-icon { width: 18px; height: 18px; margin-top: 2px; color: var(--muted-foreground); flex: none; }
 .notice--failed, .notice--auto_stopped { font-weight: 500; }
+
+/* web W23: a saved source's schedule switch, under its schedule */
+.src-schedule-switch { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; }

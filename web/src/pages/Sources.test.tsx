@@ -15,7 +15,8 @@ function source(id: string, extra: Partial<SourceView> = {}): SourceView {
            latest_run: { status: "completed", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: null },
            schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7 },
            next_run_ms: null, assets_scanned: 12, values: 31, top_category: "pi", risk: "high", packs: ["GDPR", "HIPAA"],
-           folder_source: false, scan_requested: false, saved_source: false, ...extra };
+           folder_source: false, scan_requested: false, saved_source: false, job_file: false,
+           scheduler_running: false, schedule_on: null, ...extra };
 }
 
 function renderPage(role: "viewer" | "reviewer" | "admin" | null = null) {
@@ -303,6 +304,56 @@ describe("Sources", () => {
     expect(within(table).queryByRole("button", { name: "View job file for src-f" })).toBeNull();
     expect(within(table).getByRole("button", { name: "View job file for src-j" })).toBeTruthy();
     expect(table.textContent).toContain("added in this app");
+  });
+
+  // web W23: a job file's source gets Scan Now while its scheduler runs (the scheduler runs it),
+  // none when no scheduler would pick the request up; it stays read-only (its job file).
+  it("asks the scheduler to scan a job file's source now, while it runs", async () => {
+    let asked = 0;
+    mockFetch({
+      "GET /v1/sources": { sources: [source("j", { job_file: true, scheduler_running: true }),
+                                     source("c", { job_file: true, scheduler_running: false })] },
+      "POST /v1/sources/src-j/scan": () => { asked += 1; return { requested: true }; },
+    });
+    renderPage("admin");
+    const table = await connections();
+    await userEvent.setup().click(within(table).getByRole("button", { name: "Scan src-j now" }));
+    expect(asked).toBe(1);
+    expect(within(table).queryByRole("button", { name: "Scan src-c now" })).toBeNull();
+    expect(within(table).getByRole("button", { name: "View job file for src-j" })).toBeTruthy();
+    expect(within(table).queryByRole("switch", { name: "Run src-j on its schedule" })).toBeNull();
+  });
+
+  // web W23: the on/off switch of a source added in this app; an admin's
+  it("switches a saved source's schedule off and on", async () => {
+    const switched: boolean[] = [];
+    mockFetch({
+      "GET /v1/sources": { sources: [source("s", { saved_source: true, schedule_on: true }),
+                                     source("o", { saved_source: true, schedule_on: false })] },
+      "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { kinds: [] },
+      "PUT /v1/saved-sources/src-s/schedule": (init: RequestInit) => {
+        switched.push(JSON.parse(String(init.body)).on);
+        return { on: false };
+      },
+    });
+    renderPage("admin");
+    const table = await connections();
+    const on = within(table).getByRole("switch", { name: "Run src-s on its schedule" });
+    expect(on.getAttribute("aria-checked")).toBe("true");
+    await userEvent.setup().click(on);
+    expect(switched).toEqual([false]);
+    expect(within(table).getByRole("switch", { name: "Run src-o on its schedule" })
+      .getAttribute("aria-checked")).toBe("false");
+    expect(table.textContent).toContain("Schedule off");
+  });
+
+  it("shows the schedule switch to other roles without letting them change it", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("s", { saved_source: true, schedule_on: true })] } });
+    renderPage("reviewer");
+    const table = await connections();
+    expect(within(table).getByRole("switch", { name: "Run src-s on its schedule" })
+      .hasAttribute("disabled")).toBe(true);
   });
 
   // web W49: MongoDB, Google Drive, Salesforce, S3 and Microsoft 365 Mail show their own logos;
