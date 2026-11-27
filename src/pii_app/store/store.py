@@ -509,6 +509,21 @@ folder_sources = sa.Table(
     sa.Column("credentials", sa.LargeBinary, nullable=True),
     sa.Column("credentials_set_by", sa.String(200), nullable=True),
     sa.Column("credentials_set_ms", sa.BigInteger, nullable=True),
+    # web W23 (migration 0031): its schedule switched off (Scan Now still runs it)
+    sa.Column("schedule_off_by", sa.String(200), nullable=True),
+    sa.Column("schedule_off_ms", sa.BigInteger, nullable=True),
+)
+
+# web W23 (migration 0031): a source a job file defines, recorded by the scheduler that runs it
+# (`privacy-scan serve`): the schedule's timing fields only (SCHEDULE_FIELDS), when the
+# scheduler last looked, and a Scan Now waiting for it. The job file stays the source of truth.
+job_sources = sa.Table(
+    "job_sources", metadata,
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
+    sa.Column("schedule", sa.JSON, nullable=False),
+    sa.Column("seen_ms", sa.BigInteger, nullable=False),
+    sa.Column("requested_by", sa.String(200), nullable=True),
+    sa.Column("requested_ms", sa.BigInteger, nullable=True),
 )
 
 # web W24: who created, changed, tested, ran or deleted a saved source, and the outcome's
@@ -1620,6 +1635,83 @@ class Store:
             self._source_event(conn, name, kind, "scan_requested", None, actor)
         return True
 
+    # web W23: the canvas's on/off switch for a saved source's schedule
+    def set_schedule_on(self, name: str, on: bool, actor: str) -> bool:
+        """Switch a saved source's schedule on or off. False when there is no such source.
+        Off, it is not run when due; Scan Now still runs it."""
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name).values(
+                schedule_off_by=None if on else actor, schedule_off_ms=None if on else self.clock()))
+            self._source_event(conn, name, kind, "schedule_on" if on else "schedule_off", None,
+                               actor)
+        return True
+
+    # --- web W23: sources a job file defines -------------------------------------------
+
+    def register_job_sources(self, schedules: dict[str, dict[str, Any]]) -> None:
+        """The scheduler records the sources of the jobs it runs (source id -> the schedule's
+        timing fields), as it starts. A Scan Now already waiting is kept."""
+        now = self.clock()
+        with self.engine.begin() as conn:
+            known: set[str] = set(conn.execute(sa.select(job_sources.c.source_id).where(
+                job_sources.c.source_id.in_(list(schedules)))).scalars())
+            for source_id, schedule in schedules.items():
+                if source_id in known:
+                    conn.execute(job_sources.update().where(job_sources.c.source_id == source_id)
+                                 .values(schedule=schedule, seen_ms=now))
+                else:
+                    conn.execute(job_sources.insert().values(source_id=source_id,
+                                                             schedule=schedule, seen_ms=now))
+
+    def job_sources_seen(self, source_ids: list[str]) -> dict[str, int]:
+        """The scheduler looks again: renews when it was seen, and returns the Scan Now
+        requests waiting for its sources (source id -> when asked)."""
+        with self.engine.begin() as conn:
+            conn.execute(job_sources.update().where(job_sources.c.source_id.in_(source_ids))
+                         .values(seen_ms=self.clock()))
+            return {row.source_id: int(row.requested_ms) for row in conn.execute(
+                sa.select(job_sources.c.source_id, job_sources.c.requested_ms)
+                .where(job_sources.c.source_id.in_(source_ids))
+                .where(job_sources.c.requested_ms.is_not(None))).all()}
+
+    def take_job_request(self, source_id: str) -> tuple[bool, str | None]:
+        """The scheduler starts a requested run: the request is cleared, once. Returns
+        whether there was one, and who asked."""
+        with self.engine.begin() as conn:
+            row = conn.execute(sa.select(job_sources.c.requested_by, job_sources.c.requested_ms)
+                               .where(job_sources.c.source_id == source_id)).first()
+            if row is None or row.requested_ms is None:
+                return False, None
+            won = conn.execute(job_sources.update()
+                               .where(job_sources.c.source_id == source_id)
+                               .where(job_sources.c.requested_ms == row.requested_ms)
+                               .values(requested_by=None, requested_ms=None)).rowcount
+        return bool(won), row.requested_by if won else None
+
+    def job_file_sources(self) -> dict[str, dict[str, Any]]:
+        """Every source a job file defines, by source name."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(sources.c.name, sources.c.kind, job_sources)
+                                .join(job_sources, job_sources.c.source_id == sources.c.id)).all()
+        return {row.name: dict(row._mapping) for row in rows}
+
+    def request_job_scan(self, name: str, actor: str) -> bool:
+        """Scan Now for a source a job file defines. False when there is none by that name."""
+        with self.engine.begin() as conn:
+            row = conn.execute(sa.select(sources.c.id, sources.c.kind)
+                               .join(job_sources, job_sources.c.source_id == sources.c.id)
+                               .where(sources.c.name == name)).first()
+            if row is None:
+                return False
+            conn.execute(job_sources.update().where(job_sources.c.source_id == row.id)
+                         .values(requested_by=actor, requested_ms=self.clock()))
+            self._source_event(conn, name, row.kind, "scan_requested", None, actor)
+        return True
+
     def delete_folder_source(self, name: str, actor: str = "system") -> bool:
         """The definition and its credentials only: its runs and findings stay under
         `sources`."""
@@ -1666,8 +1758,8 @@ class Store:
                 .group_by(sources.c.name)).all()) if rows else {}
 
         def due_ms(row: dict[str, Any]) -> int | None:
-            if row["interval_minutes"] is None:
-                return None
+            if row["interval_minutes"] is None or row["schedule_off_ms"] is not None:
+                return None  # web W23: no schedule, or switched off
             last = max(started.get(row["name"]) or 0, row["last_attempt_ms"] or 0)
             return int(last or row["created_ms"]) + int(row["interval_minutes"]) * 60_000
 

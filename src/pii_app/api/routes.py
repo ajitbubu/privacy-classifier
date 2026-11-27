@@ -89,7 +89,7 @@ from .findings import export_csv, finding_detail, list_findings
 from .overview import overview as build_overview
 from .redaction_overview import redaction_overview
 from .reports import ReportError, build_report
-from .sources import list_sources
+from .sources import list_sources, scheduler_running
 
 scan_gate = threading.Lock()
 
@@ -744,7 +744,8 @@ class SavedSourceTest(BaseModel):
 
 
 _SOURCE_STATUS = {"source_name_taken": 409, "saved_source_not_found": 404,
-                  "source_key_not_configured": 503}
+                  "source_key_not_configured": 503,
+                  "source_not_found": 404, "scheduler_not_running": 409}  # web W23
 
 
 def _source_error(code: str) -> HTTPException:
@@ -1071,6 +1072,36 @@ def scan_saved_source(name: str, actor: str = Depends(authenticate),
                       up: Uploads = Depends(uploads)) -> Any:
     if not up.store.request_folder_scan(name, actor):
         raise _source_error("saved_source_not_found")
+    return {"requested": True}
+
+
+class ScheduleSwitch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    on: bool
+
+
+# web W23: the canvas's on/off switch for a saved source's schedule (an admin's, as its other
+# settings are); off, it is not run when due, but Scan Now still runs it
+@app.put("/v1/saved-sources/{name}/schedule", response_model=None)
+def switch_saved_schedule(name: str, body: ScheduleSwitch, actor: str = Depends(authenticate),
+                          up: Uploads = Depends(uploads)) -> Any:
+    if not up.store.set_schedule_on(name, body.on, actor):
+        raise _source_error("saved_source_not_found")
+    return {"on": body.on}
+
+
+# web W23: Scan Now for a source a job file defines; its scheduler runs it at its next look.
+# An admin's, as a saved source's Scan Now is.
+@app.post("/v1/sources/{name}/scan", status_code=202, response_model=None)
+def scan_job_source(name: str, actor: str = Depends(authenticate),
+                    up: Uploads = Depends(uploads)) -> Any:
+    job = up.store.job_file_sources().get(name)
+    saved = up.store.saved_source(name)
+    if job is None or (saved is not None and saved["kind"] == job["kind"]):
+        raise _source_error("source_not_found")  # a saved source has its own Scan Now
+    if not scheduler_running(job, up.store.clock()):
+        raise _source_error("scheduler_not_running")  # nothing would pick the request up
+    up.store.request_job_scan(name, actor)
     return {"requested": True}
 
 

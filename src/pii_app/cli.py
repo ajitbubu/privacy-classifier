@@ -536,9 +536,9 @@ def _job_runner(store: Any) -> Callable[..., Any]:
     pipeline = _pipeline()
     keyring = load_keyring(os.getenv("PII_HMAC_KEYRING"))
     config = jobs.RunnerConfig.from_env()
-    return lambda job, only=None: jobs.run_job(
+    return lambda job, only=None, started_by=None: jobs.run_job(
         job, store=store, pipeline=pipeline, keyring=keyring, settings=settings, config=config,
-        only=only)
+        only=only, started_by=started_by)
 
 
 def _print_outcome(job: Any, outcome: Any) -> None:

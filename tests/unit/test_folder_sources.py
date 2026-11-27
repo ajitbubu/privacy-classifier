@@ -153,6 +153,27 @@ def test_claims_run_now_first_then_due_sources(store, share):
     assert store.request_folder_scan("nope", "sam") is False
 
 
+# web W23: the canvas's on/off switch. Off, a saved source is not run when due; Scan Now
+# still runs it; on again, its schedule goes on. Each change is a source event with who.
+def test_a_schedule_switched_off_is_not_run_when_due(store, share):
+    clock = store.clock
+    store.add_folder_source("weekly", str(share), 60, "alex", scan_now=False)
+    assert store.set_schedule_on("weekly", False, "sam") is True
+    assert store.set_schedule_on("nope", False, "sam") is False
+    row = store.saved_source("weekly")
+    assert (row["schedule_off_by"], row["schedule_off_ms"]) == ("sam", clock.now)
+    clock.now += 61 * MINUTE
+    assert store.claim_folder_scan() is None  # due, but off
+    store.request_folder_scan("weekly", "sam")
+    assert store.claim_folder_scan()["name"] == "weekly"  # Scan Now still runs it
+    assert store.set_schedule_on("weekly", True, "sam") is True
+    assert store.saved_source("weekly")["schedule_off_ms"] is None
+    clock.now += 61 * MINUTE
+    assert store.claim_folder_scan()["name"] == "weekly"
+    assert [(e["action"], e["actor"]) for e in store.source_events("weekly")][:3] == [
+        ("schedule_on", "sam"), ("scan_requested", "sam"), ("schedule_off", "sam")]
+
+
 # gap T59: two workers reading the same request: only the one whose update lands runs it.
 def test_a_claim_lost_to_another_worker_is_not_run(store, share, url, monkeypatch):  # noqa: F811
     other = Store(url, clock=store.clock)

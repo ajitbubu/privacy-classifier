@@ -155,7 +155,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - jobs/jobs.py: job file schema and runner (lease, heartbeat, skip unchanged assets,
   one fenced transaction per asset)
 - jobs/scheduler.py: runs many jobs in one process so the model loads once; for jobs
-  with `watch: true`, also runs "changes" runs between full runs
+  with `watch: true`, also runs "changes" runs between full runs; records its jobs' sources
+  and schedules (job_sources, migration 0031) for the Sources page, and runs one at once on a
+  Scan Now from the web UI (web W23)
 - jobs/watch.py: which files changed, from OS file events (optional `watch` extra)
 - connectors/: source connectors; locators are masked before storage
   - fs.py: local dir or SMB/NFS mount; no symlinks

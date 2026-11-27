@@ -495,6 +495,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/saved-sources"), ("POST", "/v1/saved-sources"), ("PUT", "/v1/saved-sources/n"),
     ("POST", "/v1/saved-sources/n/test"), ("POST", "/v1/saved-sources/n/scan"),
     ("DELETE", "/v1/saved-sources/n"), ("GET", "/v1/saved-sources/n/events"),
+    ("PUT", "/v1/saved-sources/n/schedule"), ("POST", "/v1/sources/n/scan"),  # web W23
 ]
 # Signing in is the one route that takes no key header or cookie: the key is its body.
 PUBLIC_ROUTES = [("POST", "/v1/session")]

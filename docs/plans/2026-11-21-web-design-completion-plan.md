@@ -278,7 +278,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   attachments with a sandbox CSP. Masked examples are each type's example shape (K1). Making a
   report is a reviewer's write. Left: scheduled reports (no mail sender for reports) and the
   canvas's Period filter (a report is as of when it is made).
-- [~] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
+- [x] **W22** Sources list from stored sources and runs; Run Now through a run-request queue.
   Partly done 2026-11-21: the Sources page (canvas 02 Sources) and GET /v1/sources (api/sources.py),
   read-only: each scheduled source with
   its latest run, assets read, open values (K15), risk (K16) and packs; the schedule is read from
@@ -290,9 +290,20 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   T59 (2026-11-22): a folder on the scanning machine chosen in the UI, run by the upload worker.
   2026-11-23: Run Now exists for every source saved in the UI (W24: POST
   /v1/saved-sources/{name}/scan, the upload worker runs it); sources in job files still wait for
-  W23 (the scheduler's registry), so this stays partly done.
-- [ ] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
+  W23 (the scheduler's registry), so this stays partly done. Done 2026-11-27 with W23: Scan Now
+  for a job file's source (its scheduler runs it) and the on/off switch.
+- [x] **W23** Source registry: jobs stored in the database, the scheduler reloads them; file-based
   jobs listed read-only.
+  Built 2026-11-27. Scope (user, 2026-11-27): sources saved in the UI are already stored in the database and run
+  by the worker when due (T59, W24). What is left: (1) `serve` records its job files' sources
+  (migration 0031 `job_sources`: the schedule's timing fields only, store.SCHEDULE_FIELDS, and
+  when the scheduler last looked), so Sources lists them read-only, "from a job file", with their
+  schedule before any run; (2) Scan Now for them (POST /v1/sources/{name}/scan, admin, as a saved
+  source's): the scheduler runs a requested job at its next look (within a minute), with the
+  requester as the run's owner; offered only while a scheduler has looked in the last few
+  minutes (a job run from cron has none); (3) the canvas's on/off switch for a source saved in
+  the UI (PUT /v1/saved-sources/{name}/schedule, admin, recorded as a source event): off, it is
+  not run on its schedule, but Scan Now still runs it. A job file's schedule stays the file's.
 - [x] **W24** Add Source wizard (K5): credentials key, encrypted credentials, Test Connection, audit,
   allowed folder roots, PostgreSQL-only URLs built server-side, host-key pinning. Security review
   before release.

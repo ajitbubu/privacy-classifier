@@ -41,11 +41,11 @@ def env(tmp_path):
     keyring = load_keyring(str(ring))
     calls = []
 
-    def run_one(job):
+    def run_one(job, started_by=None):
         calls.append(job.name)
         return run_job(job, store=store, pipeline=Pipeline(), keyring=keyring,
                        settings=Settings(provider="none", ocr=False),
-                       config=RunnerConfig(60, 120, 300))
+                       config=RunnerConfig(60, 120, 300), started_by=started_by)
 
     yield {"root": root, "store": store, "now": now, "calls": calls, "run_one": run_one,
            "url": url, "ring": ring, "tmp": tmp_path}
@@ -174,3 +174,55 @@ def test_stop_signal_cannot_deadlock_on_the_event_lock():
         caller.start()
         assert done.wait(2)  # the handler returned while the lock was held
     assert stop.wait(2)
+
+
+# web W23: the scheduler records the sources its job files define, for the web UI to list
+# read-only with their schedule before any run, and runs one when Scan Now asks for it.
+def test_the_scheduler_records_its_sources_and_schedules(env):
+    job = Job.model_validate({"version": 1, "name": "share", "interval_minutes": 15,
+                              "schedule_hint": "every quarter hour", "full_rescan_every": 3,
+                              "source": {"kind": "fs", "root": str(env["root"])}})
+    scheduler = Scheduler([job], env["store"], env["run_one"])
+    listed = env["store"].job_file_sources()
+    assert list(listed) == ["share"]
+    row = listed["share"]
+    assert (row["kind"], row["source_id"]) == ("fs", scheduler.source_ids["share"])
+    # The timing fields only: never the folder.
+    assert row["schedule"] == {"interval_minutes": 15, "schedule_hint": "every quarter hour",
+                               "watch": False, "full_rescan_every": 3}
+    assert str(env["root"]) not in json.dumps(row)
+    assert row["seen_ms"] == env["now"][0]
+    env["now"][0] += MINUTE
+    scheduler.run_pending()
+    assert env["store"].job_file_sources()["share"]["seen_ms"] == env["now"][0]
+    # A restart records them again, and a Scan Now already waiting survives it.
+    assert env["store"].request_job_scan("share", "admin@example.com")
+    Scheduler([job], env["store"], env["run_one"])
+    assert env["store"].job_file_sources()["share"]["requested_by"] == "admin@example.com"
+
+
+def test_scan_now_runs_a_job_at_once_for_whoever_asked(env):
+    store = env["store"]
+    scheduler = Scheduler([make_job(env["root"])], store, env["run_one"])
+    assert scheduler.run_pending() == 1
+    env["now"][0] += MINUTE
+    assert scheduler.run_pending() == 0  # not due for 14 more minutes
+    assert store.request_job_scan("share", "admin@example.com")
+    assert not store.request_job_scan("missing", "admin@example.com")
+    assert scheduler.run_pending() == 1  # asked for: due now
+    latest = store.latest_run(scheduler.source_ids["share"])
+    assert latest.started_by == "admin@example.com"  # theirs to pause or stop
+    assert store.job_file_sources()["share"]["requested_ms"] is None  # once
+    assert scheduler.run_pending() == 0
+    events = store.source_events("share")
+    assert [(e["action"], e["actor"]) for e in events] == [("scan_requested", "admin@example.com")]
+
+
+def test_a_request_is_taken_once(env):
+    store = env["store"]
+    scheduler = Scheduler([make_job(env["root"])], store, env["run_one"])
+    source_id = scheduler.source_ids["share"]
+    assert store.take_job_request(source_id) == (False, None)
+    store.request_job_scan("share", "admin@example.com")
+    assert store.take_job_request(source_id) == (True, "admin@example.com")
+    assert store.take_job_request(source_id) == (False, None)
