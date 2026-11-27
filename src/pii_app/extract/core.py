@@ -843,6 +843,7 @@ STREAM_MAX_BYTES = 2 * 1024 ** 3
 STREAMED = {".txt", ".md", ".log", ".jsonl", ".csv", ".xlsx", ".pdf"}
 STREAM_MAX_PAGES = 5_000
 UPLOAD_MAX_BYTES = 20 * 1024 ** 3  # all files of one upload scan together
+UPLOAD_MAX_FILES = 5_000  # PRD U5 (web W20): files of one upload scan, stored and still sending
 
 
 def max_file_bytes(extension: str) -> int:

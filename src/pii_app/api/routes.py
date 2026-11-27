@@ -45,6 +45,7 @@ from ..extract.core import (
     STREAM_MAX_BYTES,
     STREAMED,
     UPLOAD_MAX_BYTES,
+    UPLOAD_MAX_FILES,
     max_file_bytes,
     validate_filename,
 )
@@ -65,7 +66,7 @@ from ..schema import Anchor, ScanError, ScanResult, Segment
 from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
-from ..store.store import ApprovalStale, Store, StoreError, UploadedFile
+from ..store.store import ApprovalStale, Store, StoreError, UploadedFile, UploadSession
 from ..transform.document import file_document
 from ..transform.pages import page_view
 from ..transform.preview import MAX_FIRST, PreviewInputError, PreviewLimits, build_preview
@@ -185,6 +186,9 @@ REVIEWER_WRITES = frozenset({
     ("POST", _UPLOAD),
     ("PATCH", _UPLOAD + "/{scan_id}"),  # PRD U9: naming the upload
     ("PUT", _UPLOAD + "/{scan_id}/files"),
+    ("POST", _UPLOAD + "/{scan_id}/uploads"),  # web W20 (PRD U6): a file sent in pieces
+    ("PATCH", _UPLOAD + "/{scan_id}/uploads/{upload_id}"),
+    ("DELETE", _UPLOAD + "/{scan_id}/uploads/{upload_id}"),
     ("DELETE", _UPLOAD + "/{scan_id}/files/{scan_file_id}"),
     # Cancelling a draft. The handler asks for admin once the scan has started.
     ("DELETE", _UPLOAD + "/{scan_id}/files"),
@@ -347,6 +351,7 @@ def get_limits(request: Request) -> Any:
         "large_file_extensions": sorted(STREAMED & ALLOWED),
         "max_large_file_bytes": STREAM_MAX_BYTES,
         "max_upload_bytes": UPLOAD_MAX_BYTES,
+        "max_upload_files": UPLOAD_MAX_FILES,  # web W20 (PRD U5): stored and still sending
         "max_redact_bytes": MAX_REDACT_BYTES,
         # ...except these, redacted at any accepted size (streamed).
         "large_redactable_extensions": sorted(LARGE_WRITERS),
@@ -1288,44 +1293,206 @@ async def _receive_upload(request: Request, up: Uploads, scan_id: str, name: str
         if exc.errno == errno.ENOSPC:
             raise HTTPException(507, "storage_full") from None
         raise HTTPException(500, "upload_failed") from None
-    return await run_in_threadpool(_register_upload, up, scan_id, name, extension, writer.result,
-                                   reservation)
+    return await run_in_threadpool(_register_upload, up, scan_id, _display_name(up, name, extension),
+                                   extension, writer.result, reservation)
 
 
 UPLOAD_WRITE_BYTES = 1024 * 1024  # bytes handed to the threadpool per write
 UPLOAD_TOUCH_S = 30.0  # web W7: renew an upload's reservation this often (its TTL is 120 s)
 
 
-def _admit_upload(up: Uploads, scan_id: str, content_length: int) -> str:
+# With the files stored and those still uploading: the upload's size (PRD U5) and, web W20,
+# its number of files.
+_UPLOAD_FULL = frozenset({"upload_size_limit", "upload_file_count_limit"})
+
+
+def _admit_upload(up: Uploads, scan_id: str, content_length: int,
+                  session: UploadSession | None = None) -> str:
     """Hold room for the file (web W7); returns the reservation."""
     if _scan(up, scan_id)["state"] != "draft":
         raise HTTPException(409, "scan_not_draft")
     if shutil.disk_usage(up.storage.root).free < content_length + FREE_DISK_MARGIN:
         raise HTTPException(507, "storage_full")
     try:
-        return up.store.reserve_upload(scan_id, content_length)
+        return up.store.reserve_upload(scan_id, content_length, session)
     except StoreError as exc:
-        if exc.code == "upload_size_limit":  # with the files stored and those still uploading
+        if exc.code in _UPLOAD_FULL:
             raise HTTPException(413, exc.code) from None
         raise _http_error(exc.code) from None
 
 
-def _register_upload(up: Uploads, scan_id: str, name: str, extension: str,
-                     stored: Any, reservation: str) -> dict[str, Any]:
+def _display_name(up: Uploads, name: str, extension: str) -> str:
     # Mask the stem only: "a@example.com.txt" is itself an email address, and
     # masking it whole would drop the extension the download needs.
-    display_name = mask_locator(name[:-len(extension)], up.keyring.fingerprint) + extension
+    return mask_locator(name[:-len(extension)], up.keyring.fingerprint) + extension
+
+
+def _register_upload(up: Uploads, scan_id: str, display_name: str, extension: str,
+                     stored: Any, reservation: str) -> dict[str, Any]:
     try:
         file_id = up.store.add_scan_file(scan_id, UploadedFile(
             display_name=display_name, extension=extension, size_bytes=stored.size_bytes,
             content_sha256=stored.sha256, storage_key=stored.storage_key), reservation)
     except StoreError as exc:
         up.storage.delete(stored.storage_key)  # nothing points at it
-        if exc.code == "upload_size_limit":  # a concurrent upload took the room
+        if exc.code in _UPLOAD_FULL:  # a concurrent upload took the room
             raise HTTPException(413, exc.code) from None
         raise _http_error(exc.code) from None
     file = next(f for f in up.store.list_scan_files(scan_id) if f["id"] == file_id)
     return _file_view(file)
+
+
+# --- web W20 (PRD U6): a large file sent in pieces ------------------------------------
+# The browser opens an upload with the file's name and size, then sends it in pieces, each
+# with Upload-Offset, the position it starts at. After a dropped connection it asks how far the
+# server got (GET) and resends from there. The last piece finishes the file, added to the scan
+# as a PUT's file is (201 with the file); before that a piece answers with the new offset.
+UPLOAD_PIECE_BYTES = 8 * 1024 * 1024  # what the browser sends per request: whole storage blocks
+
+
+class NewUpload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=1, max_length=1000)
+    size: int = Field(gt=0)
+
+
+def _upload_view(upload_id: str, offset: int, size: int) -> dict[str, Any]:
+    return {"id": upload_id, "offset": offset, "size": size, "piece_bytes": UPLOAD_PIECE_BYTES}
+
+
+def _end_upload(up: Uploads, session: dict[str, Any]) -> None:
+    """The upload will not be finished: its object and its reservation go."""
+    up.storage.discard_upload(session["storage_key"])
+    up.store.release_upload(session["id"])
+
+
+@app.post(_UPLOAD + "/{scan_id}/uploads", status_code=201, dependencies=[Depends(authenticate)],
+          response_model=None)
+def begin_upload(scan_id: str, body: NewUpload, up: Uploads = Depends(uploads)) -> Any:
+    try:
+        extension = validate_filename(body.name)
+    except ScanError as exc:
+        raise HTTPException(422, exc.code) from None
+    if body.size > max_file_bytes(extension):
+        raise HTTPException(413, "file_size_limit")
+    if _scan(up, scan_id)["state"] != "draft":
+        raise HTTPException(409, "scan_not_draft")
+    storage_key = up.storage.begin_upload(scan_id)
+    try:
+        upload_id = _admit_upload(up, scan_id, body.size, UploadSession(
+            storage_key, _display_name(up, body.name, extension), extension))
+    except BaseException:
+        up.storage.discard_upload(storage_key)
+        raise
+    return _upload_view(upload_id, 0, body.size)
+
+
+@app.get(_UPLOAD + "/{scan_id}/uploads/{upload_id}", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_upload(scan_id: str, upload_id: str, up: Uploads = Depends(uploads)) -> Any:
+    session = up.store.upload_session(upload_id, scan_id)
+    if session is None:
+        raise HTTPException(404, "upload_not_found")
+    try:
+        offset = up.storage.upload_offset(session["storage_key"], session["size_bytes"])
+    except StorageError:
+        raise HTTPException(404, "upload_not_found") from None
+    return _upload_view(upload_id, offset, session["size_bytes"])
+
+
+def _resume_upload(up: Uploads, scan_id: str, upload_id: str) -> dict[str, Any]:
+    try:
+        return up.store.resume_upload(upload_id, scan_id)
+    except StoreError as exc:
+        if exc.code == "scan_not_draft":  # the scan started or its files went: nothing to add to
+            session = up.store.upload_session(upload_id, scan_id)
+            if session is not None:
+                _end_upload(up, session)
+        if exc.code in _UPLOAD_FULL:  # it went quiet, and other files took its room
+            raise HTTPException(413, exc.code) from None
+        raise HTTPException(404 if exc.code == "upload_not_found" else 409, exc.code) from None
+
+
+@app.patch(_UPLOAD + "/{scan_id}/uploads/{upload_id}", dependencies=[Depends(authenticate)],
+           response_model=None)
+async def append_upload(scan_id: str, upload_id: str, request: Request,
+                        upload_offset: int = Header(..., ge=0),
+                        content_length: int = Header(..., ge=0),
+                        up: Uploads = Depends(uploads)) -> Any:
+    session = await run_in_threadpool(_resume_upload, up, scan_id, upload_id)
+    size = session["size_bytes"]
+    try:
+        appender = up.storage.upload_appender(session["storage_key"], size)
+        await run_in_threadpool(appender.__enter__)
+    except StorageError as exc:
+        raise HTTPException(409 if exc.code == "upload_busy" else 404,
+                            exc.code if exc.code == "upload_busy" else "upload_not_found") from None
+    stored = None
+    try:
+        if appender.offset != upload_offset:  # the browser asks where to resume (GET)
+            raise HTTPException(409, "upload_offset_mismatch")
+        if upload_offset + content_length > size:
+            raise HTTPException(400, "body_exceeds_declared_length")
+        stored = await _receive_piece(request, up, appender, content_length, upload_id)
+    except OSError as exc:
+        if isinstance(exc, FileNotFoundError):  # cancelled while this piece arrived
+            raise HTTPException(404, "upload_not_found") from None
+        if exc.errno == errno.ENOSPC:
+            raise HTTPException(507, "storage_full") from None
+        raise HTTPException(500, "upload_failed") from None
+    except StorageError:
+        await run_in_threadpool(_end_upload, up, session)  # it cannot be finished
+        raise HTTPException(500, "upload_failed") from None
+    finally:
+        await run_in_threadpool(appender.__exit__, None, None, None)
+    if stored is None:
+        return _upload_view(upload_id, appender.offset, size)
+    try:
+        view = await run_in_threadpool(_register_upload, up, scan_id, session["display_name"],
+                                       session["extension"], stored, upload_id)
+    except BaseException:
+        await run_in_threadpool(up.store.release_upload, upload_id)
+        raise
+    return JSONResponse(view, status_code=201)
+
+
+async def _receive_piece(request: Request, up: Uploads, appender: Any, content_length: int,
+                         upload_id: str) -> Any:
+    """Add one piece; returns the stored file when it was the last. A piece cut off keeps
+    what arrived in whole blocks (the appender drops the rest), so the browser resends less."""
+    received = 0
+    pending = bytearray()
+    touched = time.monotonic()
+    try:
+        async for chunk in request.stream():
+            received += len(chunk)
+            if received > content_length:
+                raise HTTPException(400, "body_exceeds_declared_length")
+            pending += chunk
+            if len(pending) >= UPLOAD_WRITE_BYTES:
+                await run_in_threadpool(appender.write, bytes(pending))
+                pending.clear()
+                if time.monotonic() - touched > UPLOAD_TOUCH_S:  # still sending: keep its room
+                    await run_in_threadpool(up.store.touch_upload, upload_id)
+                    touched = time.monotonic()
+    except ClientDisconnect:
+        received = -1
+    if pending:
+        await run_in_threadpool(appender.write, bytes(pending))
+    if received != content_length:
+        raise HTTPException(400, "incomplete_upload")
+    if appender.offset < appender.size:
+        return None
+    return await run_in_threadpool(appender.finish)
+
+
+@app.delete(_UPLOAD + "/{scan_id}/uploads/{upload_id}", dependencies=[Depends(authenticate)],
+            response_model=None)
+def cancel_upload(scan_id: str, upload_id: str, up: Uploads = Depends(uploads)) -> Any:
+    session = up.store.upload_session(upload_id, scan_id)
+    if session is None:
+        raise HTTPException(404, "upload_not_found")
+    _end_upload(up, session)
 
 
 @app.delete("/v1/upload-scans/{scan_id}/files/{scan_file_id}",
