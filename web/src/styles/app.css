@@ -967,6 +967,11 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .src-cat-icon--storage { background: color-mix(in oklch, var(--cat-pfi) 16%, transparent); color: var(--cat-pfi-ink); }
 .src-cat-icon--content { background: color-mix(in oklch, var(--cat-sens) 12%, transparent); color: var(--cat-sens-ink); }
 .src-cat-icon--files { background: var(--muted); color: var(--muted-foreground); }
+/* web W49: a connector's own logo sits on a plain tile, in its own colours */
+.src-cat-icon:has(> .src-logo), .ad-drawer-icon:has(> .src-logo) { background: #fff;
+  box-shadow: inset 0 0 0 1px var(--border); }
+.src-cat-icon .src-logo { width: 24px; height: 24px; object-fit: contain; border-radius: 4px; }
+.ad-drawer-icon .src-logo { width: 30px; height: 30px; object-fit: contain; border-radius: 5px; }
 .src-cat-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 6px;
   background: var(--muted); color: var(--muted-foreground); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .src-cat-name { margin: 0; font-size: 15px; font-weight: 700; line-height: 1.3; }
