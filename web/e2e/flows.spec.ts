@@ -15,6 +15,11 @@ async function noRawValues(page: Page) {
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
 }
 
+/** web W53: packs, switches, custom types and confidence are under Configure's Advanced. */
+async function openAdvanced(page: Page) {
+  await page.locator("summary", { hasText: "Advanced" }).click();
+}
+
 async function uploadAndConfigure(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
   await page.goto("/scans/new");
   await page.locator("label", { hasText: "Browse Files" }).locator("input").setInputFiles(files);
@@ -29,7 +34,9 @@ async function uploadAndConfigure(page: Page, files: { name: string; mimeType: s
 test("1. upload → configure → start detection", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV),
                                   file("scan.pdf", "not really a pdf")]);
-  await expect(page.getByRole("radio", { name: /^GDPR/ })).toBeChecked();
+  // web W53 (redesign R5): every built-in data type, with the packs folded under Advanced
+  await expect(page.getByRole("status").filter({ hasText: "Every built-in data type" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /^GDPR/ })).toBeHidden();
   await shot(page, "2-configure");
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Upload");
@@ -260,6 +267,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
 
 test("5. save the choices as a policy, start another scan from it, delete it", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
+  await openAdvanced(page);
   // web W8: the category groups start closed
   await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   const phone = page.getByRole("switch", { name: "Phone number" });
@@ -276,6 +284,7 @@ test("5. save the choices as a policy, start another scan from it, delete it", a
 
   // A new scan starts from the pack; the saved policy brings the choices back.
   await uploadAndConfigure(page, [file("other.txt", SAMPLE_TXT)]);
+  await openAdvanced(page);
   await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   await expect(page.getByRole("switch", { name: "Phone number" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Use policy Support desk" }).click();

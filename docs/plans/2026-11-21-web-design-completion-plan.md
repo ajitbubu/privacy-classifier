@@ -722,8 +722,17 @@ Restyle only: the flow, routes and steps stay (redesign R4). Detection and redac
   menu) replace the Rail, retired with its test. Differences from the redesign plan, order only:
   the PageHeader, Section and EmptyState primitives come with their first use in W53, and the
   Lookup entry joins the sidebar with its screen (W56). Pages keep their layouts until W53-W59.
-- [ ] **W53** Most-seen screens (P2), with Advanced folding (redesign R3) and Configure starting
-  with every built-in data type (R5).
+- [x] **W53** Most-seen screens (P2), with Advanced folding (redesign R3) and Configure starting
+  with every built-in data type (R5). Built 2026-11-28: Configure's main path is the summary row
+  ("Every built-in data type", count, confidence, Save as Policy) and saved policies; the packs
+  (with the notice that a pack does not establish a regulation applies), the 79 switches, custom
+  types and confidence are under Advanced, open when the scan starts off the default (a pack, a
+  changed selection, Strict, Scan Again from a pack); the start sends pack EVERYTHING. PageHeader
+  (crumbs, title, badge, one line of facts, actions; no explanatory sentence) on Overview, Scans,
+  Upload, Configure, Scan in Progress and Scan Results; panels are bordered surfaces, not shadowed
+  cards; Overview's weekly trend and redaction-by-pack panel under More. The Section and
+  EmptyState primitives were not needed (panels come from CSS; Overview has no separate empty
+  screen to redraw).
 - [ ] **W54** Detection and redaction screens (P3) and the document viewer (E1).
 - [ ] **W55** Verification receipt per redacted copy (E2), with migration 0032.
 - [ ] **W56** Person lookup screen over /v1/lookup (E3; sources only, R6).
