@@ -125,7 +125,7 @@ describe("Configure Detection", () => {
   it("shows the pack, its types and the honest pack notice", async () => {
     render(<Harness />);
     await openGroups();
-    expect(screen.getByText("Choose what sensitive data to look for in your 3 files.")).toBeTruthy();
+    expect(screen.getByText("3 files ready")).toBeTruthy();  // web W53: facts, not a sentence
     expect((screen.getByRole("radio", { name: /GDPR/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("false");

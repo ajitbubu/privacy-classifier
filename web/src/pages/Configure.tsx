@@ -39,6 +39,7 @@ import { errorCopy } from "../copy/errors";
 import { Button, Input, Select, Switch } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { useUploadsIfAny } from "../upload-queue/UploadQueue";
+import { PageHeader } from "../components/PageHeader";
 import { CATEGORY_SHORT, clearSetup, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
          scanConfig, setupFromConfig, setupFromPolicy, type Setup, EVERYTHING } from "../setup";
 
@@ -398,25 +399,21 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   );
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <nav aria-label="Breadcrumb" className="breadcrumb">
-            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
-            {again ? <><Link to={`/scans/${scanId}/results`}>{again.name}</Link><span aria-hidden="true"> / </span>Scan Again</>
-                   : "New Scan"}
-          </nav>
-          <h1 className="page-title">{again ? "Scan Again" : "Configure Detection"}</h1>
-          <p className="page-lede">{again
-            ? <>Choose what to look for this time in the same {files} {files === 1 ? "file" : "files"}; nothing is
-                uploaded again. The new findings replace these results, and a decision carries over where the same
-                finding is found again. The redaction style stays as it is.</>
-            : <>Choose what sensitive data to look for in your {files}{" "}{files === 1 ? "file" : "files"}.</>}</p>
-          {again && !again.allowed && (
-            <p className="muted" style={{ margin: 0 }}>Only the person who started this scan, or an administrator, can scan it again.</p>
-          )}
-        </div>
-        {startButton}
-      </header>
+      <PageHeader title={again ? "Scan Again" : "Configure Detection"}
+        crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
+          {again ? <><Link to={`/scans/${scanId}/results`}>{again.name}</Link><span aria-hidden="true"> / </span>Scan Again</>
+                 : "New Scan"}
+        </nav>}
+        meta={again
+          ? <>The same {files} {files === 1 ? "file" : "files"}; nothing is uploaded again. The new findings replace these
+              results, and a decision carries over where the same finding is found again. The redaction style stays as it is.</>
+          : <>{files} {files === 1 ? "file" : "files"} ready</>}
+        actions={startButton}>
+        {again && !again.allowed && (
+          <p className="muted" style={{ margin: 0 }}>Only the person who started this scan, or an administrator, can scan it again.</p>
+        )}
+      </PageHeader>
 
       {!again && <Steps current={2} scanId={scanId} />}
 

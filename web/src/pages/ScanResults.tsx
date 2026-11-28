@@ -39,6 +39,7 @@ import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT } from "../setup";
 import { COVERAGE, OUTCOME, ScanStateBadge, StatusBadge } from "../status/badges";
 import { STYLE_NAMES } from "../styleSamples";
+import { PageHeader } from "../components/PageHeader";
 import { RedactedLog } from "./RedactedLog";
 
 const IDLE = new Set(["draft", "paused", "stopped", "completed", "failed"]);
@@ -194,18 +195,11 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <nav aria-label="Breadcrumb" className="breadcrumb">
-            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>{scan.name}
-          </nav>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-            <h1 className="page-title">Scan Results</h1>
-            <ScanStateBadge state={exceptions ? "completed_with_exceptions" : scan.state} />
-          </div>
-          <p className="page-lede">What we found in your files, what we masked, and what still needs you.</p>
-        </div>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+      <PageHeader title="Scan Results" badge={<ScanStateBadge state={exceptions ? "completed_with_exceptions" : scan.state} />}
+        crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>{scan.name}
+        </nav>}
+        actions={<div className="header-actions">
           {anyDownload && (
             <Button variant="default" size="xl" as="a" href={api.archiveUrl(scan.id)} download>
               <Download aria-hidden="true" />Download Redacted Files
@@ -231,8 +225,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               <Download aria-hidden="true" />PDF Report
             </Button>
           )}
-        </div>
-      </header>
+        </div>} />
 
       {problem && <p role="alert" className="inline-error">{problem}</p>}
 

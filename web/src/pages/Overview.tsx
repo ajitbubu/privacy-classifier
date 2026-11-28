@@ -26,6 +26,7 @@ import { Badge, Button, Table, TableBody, TableCell, TableHead, TableHeader, Tab
 import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
 import { ScanStateBadge } from "../status/badges";
+import { PageHeader } from "../components/PageHeader";
 
 const format = (n: number) => n.toLocaleString("en-US");
 const PERIODS = ["4", "8", "12"];
@@ -91,13 +92,9 @@ export function Overview() {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          {actor && <span className="breadcrumb">{greeting(new Date().getHours())}, {actor}</span>}
-          <h1 className="page-title">Overview</h1>
-          <p className="page-lede">Where sensitive data lives across your uploads and sources, and how much of it is redacted.</p>
-        </div>
-        <div className="header-actions">
+      <PageHeader title="Overview"
+        crumbs={actor && <span className="breadcrumb">{greeting(new Date().getHours())}, {actor}</span>}
+        actions={<div className="header-actions">
           <div role="radiogroup" aria-label="Period for the weekly chart" className="seg period-seg">
             {PERIODS.map((n) => (
               <label key={n}>
@@ -112,8 +109,7 @@ export function Overview() {
           ) : (
             <Button variant="default" disabled><Plus aria-hidden="true" />New Scan</Button>
           )}
-        </div>
-      </header>
+        </div>} />
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
       {data?.truncated && (
@@ -170,17 +166,6 @@ export function Overview() {
       )}
 
       <div className="score-grid">
-        {/* Full width: 12 weekly columns need the room for their labels. */}
-        <section aria-labelledby="trend-title" className="card section-pad score-span">
-          <div className="section-bar">
-            <div>
-              <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
-              <p className="page-lede">Items in uploaded files, last {weeks} weeks. Found when a scan finished; redacted when its redaction finished.</p>
-            </div>
-            <WeeklyLegend />
-          </div>
-          {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
-        </section>
         <section aria-labelledby="cat-title" className="card section-pad ov-cats">
           <div>
             <h2 id="cat-title" className="section-title">Sensitive Data by Category</h2>
@@ -277,38 +262,53 @@ export function Overview() {
         </section>
       </div>
 
-      <section aria-labelledby="reg-title" className="card section-pad">
-        <div className="section-bar">
-          <div>
-            <h2 id="reg-title" className="section-title">Redaction by Regulation Pack</h2>
-            <p className="page-lede">How much of the upload data each pack's data types cover is redacted. A pack names data types; it doesn't establish that the regulation applies. One upload or source can count under several packs, so these don't add up.</p>
+      {/* web W53 (redesign R3): trends no regulation requires, folded under More. */}
+      <details className="card advanced ov-more">
+        <summary className="advanced-summary"><span className="advanced-title">More</span>
+          <span className="muted">Found and redacted by week, redaction by regulation pack</span></summary>
+        <section aria-labelledby="trend-title" className="adv-section">
+          <div className="section-bar">
+            <div>
+              <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
+              <p className="page-lede">Items in uploaded files, last {weeks} weeks. Found when a scan finished; redacted when its redaction finished.</p>
+            </div>
+            <WeeklyLegend />
           </div>
-          <Button variant="link" as={Link} to="/policies">Manage Policies</Button>
-        </div>
-        <div className="ov-regs ov-regs--rows">
-          {data?.regulations.map((g) => {
-            const share = g.found > 0 ? Math.min(100, (g.redacted / g.found) * 100) : 0;
-            const holders = g.upload_scans + g.sources;
-            return (
-              <Link key={g.id} className="row-link ov-reg" to="/policies" aria-label={`${g.label}: ${redactedShare(g.found, g.redacted)} of upload items redacted. Open Policies.`}>
-                <span className="ov-reg-head">
-                  <span className="cell-strong">{g.label}</span>
-                  <Badge variant="secondary">{plural(g.upload_scans, "upload")} · {plural(g.sources, "source")}</Badge>
-                </span>
-                <span className="ov-reg-bar">
-                  <span role="img" aria-label={`${g.label}: ${redactedShare(g.found, g.redacted)} of upload items redacted`}
-                        className="ov-bar"><span style={{ width: `${share}%` }} /></span>
-                  <span className="num ov-reg-pct">{redactedShare(g.found, g.redacted)}</span>
-                </span>
-                <span className="num cell-sub">
-                  {holders === 0 ? "Nothing of this pack found yet"
-                    : <>{plural(g.found, "item")} in uploads · <strong className="ov-strong">{format(g.found - g.redacted)}</strong> need action</>}
-                </span>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+          {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
+        </section>
+        <section aria-labelledby="reg-title" className="adv-section">
+          <div className="section-bar">
+            <div>
+              <h2 id="reg-title" className="section-title">Redaction by Regulation Pack</h2>
+              <p className="page-lede">How much of the upload data each pack's data types cover is redacted. A pack names data types; it doesn't establish that the regulation applies. One upload or source can count under several packs, so these don't add up.</p>
+            </div>
+            <Button variant="link" as={Link} to="/policies">Manage Policies</Button>
+          </div>
+          <div className="ov-regs ov-regs--rows">
+            {data?.regulations.map((g) => {
+              const share = g.found > 0 ? Math.min(100, (g.redacted / g.found) * 100) : 0;
+              const holders = g.upload_scans + g.sources;
+              return (
+                <Link key={g.id} className="row-link ov-reg" to="/policies" aria-label={`${g.label}: ${redactedShare(g.found, g.redacted)} of upload items redacted. Open Policies.`}>
+                  <span className="ov-reg-head">
+                    <span className="cell-strong">{g.label}</span>
+                    <Badge variant="secondary">{plural(g.upload_scans, "upload")} · {plural(g.sources, "source")}</Badge>
+                  </span>
+                  <span className="ov-reg-bar">
+                    <span role="img" aria-label={`${g.label}: ${redactedShare(g.found, g.redacted)} of upload items redacted`}
+                          className="ov-bar"><span style={{ width: `${share}%` }} /></span>
+                    <span className="num ov-reg-pct">{redactedShare(g.found, g.redacted)}</span>
+                  </span>
+                  <span className="num cell-sub">
+                    {holders === 0 ? "Nothing of this pack found yet"
+                      : <>{plural(g.found, "item")} in uploads · <strong className="ov-strong">{format(g.found - g.redacted)}</strong> need action</>}
+                  </span>
+                </Link>
+              );
+            })}
+          </div>
+        </section>
+      </details>
     </>
   );
 }

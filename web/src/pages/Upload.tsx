@@ -22,6 +22,7 @@ import { formatBytes } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { CAPABILITY, StatusBadge } from "../status/badges";
 import { type Item, maxBytesFor, useUploads } from "../upload-queue/UploadQueue";
+import { PageHeader } from "../components/PageHeader";
 
 export { capabilityOf, maxBytesFor } from "../upload-queue/UploadQueue";
 
@@ -156,9 +157,7 @@ export function Upload() {
   if (!canRun) {
     return (
       <>
-        <header className="page-header">
-          <div className="page-header-text"><h1 className="page-title">Upload Files</h1></div>
-        </header>
+        <PageHeader title="Upload Files" />
         <RoleBanner need="reviewer" what="Uploading files and starting a scan" />
       </>
     );
@@ -166,20 +165,14 @@ export function Upload() {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <nav aria-label="Breadcrumb" className="breadcrumb">
-            <a href="/scans" onClick={(e) => { e.preventDefault(); navigate("/scans"); }}>Scans</a>
-            <span aria-hidden="true"> / </span>New Scan
-          </nav>
-          <h1 className="page-title">Upload Files</h1>
-          <p className="page-lede">Add the files you want to check for personal, health and
-            financial data. Nothing is scanned until you start the scan.</p>
-        </div>
-        <Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
+      <PageHeader title="Upload Files"
+        crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
+          <a href="/scans" onClick={(e) => { e.preventDefault(); navigate("/scans"); }}>Scans</a>
+          <span aria-hidden="true"> / </span>New Scan
+        </nav>}
+        actions={<Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
           Continue to Configure<ArrowRight aria-hidden="true" />
-        </Button>
-      </header>
+        </Button>} />
 
       <Steps current={1} />
 

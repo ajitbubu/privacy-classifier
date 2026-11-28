@@ -30,6 +30,7 @@ import { aboutLeft, activeMs, leftMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { ScanStateBadge, SCAN_STATES } from "../status/badges";
+import { PageHeader } from "../components/PageHeader";
 
 type Tab = "active" | "completed" | "stopped" | "failed";
 type DisplayState = keyof typeof SCAN_STATES;
@@ -396,19 +397,13 @@ export function RunningScans() {
   const loading = !data || !runs.data;
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <h1 className="page-title">Running Scans</h1>
-          <p className="page-lede">See every scan, how far it has got, and pause, resume or stop it.</p>
-        </div>
-        <div className="header-actions">
+      <PageHeader title="Running Scans" actions={<div className="header-actions">
           {canAct ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
             <Button variant="default" disabled><Plus aria-hidden="true" />New Scan</Button>
           )}
-        </div>
-      </header>
+        </div>} />
 
       <RoleBanner need="reviewer" what="Starting, pausing or stopping a scan" />
 
