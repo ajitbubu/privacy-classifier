@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, CustomTypeEdit, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, PatternTry, Policy, Notice, Preview, QueuedSource, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+  Catalog, CustomType, CustomTypeEdit, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, PatternTry, Policy, Notice, Preview, QueuedSource, Receipt, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -202,6 +202,11 @@ export const api = {
     request<Scan>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/retry`),
   fileDownloadUrl: (id: string, fileId: string) =>
     `${API_BASE}/v1/upload-scans/${id}/redactions/files/${fileId}`,
+  // web W55: a reviewer's; each fetch is recorded by the API (receipt_viewed)
+  receipt: (id: string, fileId: string) => request<Receipt>(
+    "GET", `/v1/upload-scans/${encodeURIComponent(id)}/redactions/files/${encodeURIComponent(fileId)}/receipt`),
+  receiptPdfUrl: (id: string, fileId: string) =>
+    `${API_BASE}/v1/upload-scans/${encodeURIComponent(id)}/redactions/files/${encodeURIComponent(fileId)}/receipt.pdf`,
   reportUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/report`,
   reportPdfUrl: (id: string) => `${API_BASE}/v1/upload-scans/${id}/report.pdf`,  // web W17 (PRD R8)
   // web W17 (PRD P10): scans that ended since a time

@@ -438,6 +438,20 @@ body { background: var(--background); font-size: var(--app-font-size); }  /* web
 .reasons strong { min-width: 40px; font-size: 18px; }
 .dl { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 600; }
 .dl svg { width: 16px; height: 16px; }
+.dl-cell { display: inline-flex; flex-wrap: wrap; gap: 4px 16px; }
+button.dl { padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--link); cursor: pointer; }
+button.dl:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* web W55: the receipt panel */
+.receipt { display: flex; flex-direction: column; gap: 18px; }
+.receipt section { display: flex; flex-direction: column; gap: 8px; }
+.receipt-statement { margin: 0; padding: 10px 12px; border-left: 3px solid var(--border); background: var(--muted); font-weight: 500; }
+.receipt-statement--not_redacted, .receipt-statement--failed { border-left-color: var(--review-ink); }
+.receipt-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.receipt-table th { text-align: left; font-size: 12px; font-weight: 500; color: var(--muted-foreground); padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--border); }
+.receipt-table td { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); }
+.receipt-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.receipt-note { margin: 0; font-size: 12px; }
 
 /* Redaction Preview (RedactionPreview.dc.html with 3B, 3C, 3D). */
 .style-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
@@ -543,6 +557,29 @@ a.dsg-btn:hover { text-decoration: none; }
 .sbs-cover { display: flex; flex-direction: column; }
 .sbs-cover > .dv-locked { position: sticky; top: 76px; flex: none; }
 .dv-panes > .sbs { flex: 1 1 640px; min-width: 0; }
+/* web W54 (redesign E1): Detection Review's one column at a readable measure, the position strip
+   beside it, and the inspector on the right. */
+.sbs--single { grid-template-columns: minmax(0, 1fr); }
+.sbs--single .sbs-line, .sbs--single .sbs-title { max-width: 96ch; }
+.dv-frame { position: relative; padding-right: 14px; }
+.dv-strip { position: absolute; top: 0; right: 0; bottom: 0; width: 10px; border-radius: var(--radius);
+  background: var(--muted); }
+.dv-mark { position: absolute; left: 0; right: 0; height: 4px; margin-top: -2px; padding: 0; border: 0;
+  border-radius: 1px; background: var(--dv-line); cursor: pointer; }
+.dv-mark--on { left: -3px; right: -3px; height: 6px; margin-top: -3px; outline: 2px solid var(--ring); }
+.dr-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
+.dr-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dr-inspector { position: sticky; top: 16px; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; }
+.dr-inspector p { margin: 0; }
+.dr-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 14px; margin: 0; font-size: 13px; }
+.dr-facts dt { color: var(--muted-foreground); }
+.dr-facts dd { margin: 0; overflow-wrap: anywhere; }
+.dr-inspector kbd { font-family: var(--font-mono); font-size: 12px; padding: 0 5px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--muted); }
+@media (max-width: 1000px) {
+  .dr-layout { grid-template-columns: minmax(0, 1fr); }
+  .dr-inspector { position: static; }
+}
 @media (max-width: 760px) {  /* a phone: each column whole, one after the other */
   .sbs { display: block; max-height: none; overflow: visible; }
   .sbs-col { display: block; }
@@ -1155,4 +1192,5 @@ td .cell-sub { display: block; font-size: 12px; }
 .advanced[open] > .advanced-summary { border-bottom: 1px solid var(--border); }
 .adv-section { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
 .adv-section + .adv-section { border-top: 1px solid var(--border); }
+.adv-section--table { padding: 18px 0 8px; }
 @media (prefers-reduced-motion: reduce) { .advanced-summary::before { transition: none; } }

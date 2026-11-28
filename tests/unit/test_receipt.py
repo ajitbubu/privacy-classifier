@@ -1,4 +1,4 @@
-"""web W55 (redesign E2, O1, E-O6, E-O7): a redacted copy's verification receipt. Counts, data
+"""web W55 (redesign E2, redesign O1, E-O6, E-O7): a redacted copy's verification receipt. Counts, data
 types, places and codes, never a value; the same after the scan's files are deleted; one wording
 per real status; a reviewer's, and each opening recorded. Invented values only."""
 

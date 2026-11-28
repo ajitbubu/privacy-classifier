@@ -1,22 +1,117 @@
 /**
- * The page view (web W40; K6; mockup 07 Redaction Preview): one page of an image or PDF as it
- * looks. Before: what was found, each detected value already painted out by the server, with
- * its shape and type drawn over the spot. After: the page as the copy will hold it: a black box
- * over each redacted value, whatever the style (PRD X9), and a kept value painted out and
- * marked as left as is.
+ * The document viewer (web W54, redesign E1; replaces SideBySide and PageView, retired here).
  *
- * The page shows text the scan didn't flag, so it is the original: shown only to a reviewer who
- * asks, and each fetch is recorded by the API. A page is fetched once when shown, never polled;
- * its pictures are kept in memory as blob: URLs and let go when the page changes.
+ * DocumentViewer: a file's text, line for line (web W38), in one column (Detection Review: the
+ * text as shapes, each detection its shape with a category underline, K1) or two (the redaction
+ * job: the original next to what the copy will contain, web W34). Each column is its own region;
+ * on two, a line of one is level with the same line of the other. A position strip at the right
+ * edge marks where the detections are. Nothing here changes what text is shown: the pages pass
+ * what the API sent (shapes, or the original a reviewer asked for, recorded by the API, K6).
+ *
+ * DocumentPages (web W40, W45; K6): one page of an image or PDF as it looks. Before: what was
+ * found, each detected value painted out by the server, with its shape and type drawn over the
+ * spot. After: the page as the copy will hold it: a black box over each redacted value, whatever
+ * the style (PRD X9). The page is the original, so it is shown only to a reviewer who asks, and
+ * each fetch is recorded by the API; it is fetched once when shown, never polled, and only after
+ * Show Original or Show the Page (the pages never load by default). Its pictures are kept in
+ * memory as blob: URLs and let go when the page changes.
  */
 import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { FilePage, PageDetection, PageRect, Style } from "../api/types";
 import { CATEGORY_SHORT } from "../categories";
 import { errorCopy } from "../copy/errors";
 import { Button } from "../ds";
+
+export type DocRow = {
+  key: string; kind: "title" | "line"; left: ReactNode; right: ReactNode;
+  /** The right cell spans this many rows (from this one); the rows it covers set `covered`. */
+  rightRows?: number; covered?: boolean;
+};
+
+type Column = { id: string; title: string; sub: ReactNode; action?: ReactNode; note?: ReactNode };
+
+const at = (row: string) => ({ "--r": row }) as CSSProperties;
+const FIRST = 3;  // row 1: the heads; row 2: the notes
+
+/** A mark on the position strip: where in the file a detection is (0 to 1), and its category. */
+export type StripMark = { key: string; at: number; category: string; on?: boolean };
+
+export function DocumentViewer({ level = "h2", left, right, rows, cover, selection, marks, onMark }: {
+  level?: "h2" | "h3"; left: Column; right?: Column; rows: DocRow[];
+  /** web W54: the position strip at the right edge (Detection Review). */
+  marks?: StripMark[]; onMark?: (key: string) => void;
+  /** Shown in place of the left column's lines (the original, hidden). */
+  cover?: ReactNode;
+  /** When it changes, the selected detection is scrolled into view. */
+  selection?: string | null;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+  // A detection chosen in the table (or anywhere out of sight) is brought to the middle;
+  // one already in sight, as when it is clicked in the text, stays where it is.
+  useEffect(() => {
+    const scroller = box.current;
+    const hit = selection ? scroller?.querySelector(".dv-hit--on") : null;
+    if (!scroller || !hit) return;
+    const outer = scroller.getBoundingClientRect();
+    const inner = hit.getBoundingClientRect();
+    const head = scroller.querySelector(".sbs-head")?.getBoundingClientRect().height ?? 0;
+    const hidden = inner.top < Math.max(outer.top + head, 0) || inner.bottom > Math.min(outer.bottom, window.innerHeight);
+    if (hidden) hit.scrollIntoView?.({ block: "center" });
+  }, [selection]);
+  const Heading = level;
+  // Both notes' cells are drawn when either has one, so the line between the columns is whole.
+  const notes = Boolean(left.note || right?.note);
+  const head = (column: Column) => (
+    <>
+      <div className="sbs-head" style={at("1")}>
+        <div>
+          <Heading id={column.id} className="section-title">{column.title}</Heading>
+          <span className="muted dv-sub">{column.sub}</span>
+        </div>
+        {column.action}
+      </div>
+      {notes && <div className="sbs-note" style={at("2")}>{column.note}</div>}
+    </>
+  );
+  const viewer = (
+    <div ref={box} className={`card sbs${right ? "" : " sbs--single"}`}>
+      <section aria-labelledby={left.id} className="sbs-col">
+        {head(left)}
+        {cover ? <div className="sbs-cover" style={at(`${FIRST} / span ${Math.max(rows.length, 1)}`)}>{cover}</div>
+          : rows.map((row, index) => (
+            <div key={row.key} className={`sbs-cell sbs-${row.kind}`} style={at(String(FIRST + index))}>{row.left}</div>
+          ))}
+      </section>
+      {right && (
+        <section aria-labelledby={right.id} className="sbs-col sbs-col--right">
+          {head(right)}
+          {rows.map((row, index) => row.covered ? null : (
+            <div key={row.key} className={`sbs-cell sbs-${row.kind}`}
+                 style={at(row.rightRows ? `${FIRST + index} / span ${row.rightRows}` : String(FIRST + index))}>{row.right}</div>
+          ))}
+        </section>
+      )}
+    </div>
+  );
+  if (!marks) return viewer;
+  // web W54: where the detections are in the whole file, beside the scrolling text (like a
+  // scrollbar's marks); a mark picks its detection. The text's own buttons stay the way in for a
+  // keyboard or a screen reader, so the strip is left out of both.
+  return (
+    <div className="dv-frame">
+      {viewer}
+      <div className="dv-strip" aria-hidden="true">
+        {marks.map((m) => (
+          <button key={m.key} type="button" tabIndex={-1} className={`dv-mark dv-cat-${m.category}${m.on ? " dv-mark--on" : ""}`}
+                  style={{ top: `${(m.at * 100).toFixed(2)}%` }} onClick={() => onMark?.(m.key)} />
+        ))}
+      </div>
+    </div>
+  );
+}
 
 export const PAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf"];
 
@@ -53,7 +148,7 @@ const READ: Record<string, string> = {
 };
 const ZOOMS = [1, 1.5, 2, 3];
 
-export function PageView({ scanId, fileId, style, version, selection, onPick, onLoad, showAfter = true,
+export function DocumentPages({ scanId, fileId, style, version, selection, onPick, onLoad, showAfter = true,
                           firstPage = 1 }: {
   scanId: string; fileId: string; style?: Style; version?: number;
   selection: string | null; onPick: (occurrenceId: string) => void;

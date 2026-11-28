@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../ds";
 import type { FilePage } from "../api/types";
 import { mockFetch } from "../test/mockApi";
-import { lineBoxes, PageView } from "./PageView";
+import { lineBoxes, DocumentPages } from "./DocumentViewer";
 
 const PIXEL = btoa("jpeg-bytes");
 const span = { start: 0, end: 5, detectors: ["rules"], validation: "checksum", needs_review: false,
@@ -30,7 +30,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 // web W40
-describe("PageView", () => {
+describe("DocumentPages", () => {
   it("joins a line's word boxes into one box", () => {
     expect(lineBoxes([[0.21, 0.2, 0.28, 0.24], [0.1, 0.2, 0.13, 0.24], [0.1, 0.5, 0.2, 0.54]]))
       .toEqual([[0.1, 0.2, 0.28, 0.24], [0.1, 0.5, 0.2, 0.54]]);
@@ -39,7 +39,7 @@ describe("PageView", () => {
   it("draws what was found and what the copy holds, fetching the page once", async () => {
     const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f1/pages/1": PAGE });
     const onPick = vi.fn();
-    const { rerender } = render(<PageView scanId="s1" fileId="f1" style="label" selection={null} onPick={onPick} />);
+    const { rerender } = render(<DocumentPages scanId="s1" fileId="f1" style="label" selection={null} onPick={onPick} />);
     expect(await screen.findByRole("img", { name: "Page 1, with what was found marked" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Page 1 as the redacted copy will hold it" })).toBeTruthy();
     // Before: shapes and types, never values; three word boxes on one line are one box
@@ -60,7 +60,7 @@ describe("PageView", () => {
     await userEvent.click(email);
     expect(onPick).toHaveBeenCalledWith("o1");
     // A new render with the same file, page and style is not another view (each view is recorded)
-    rerender(<PageView scanId="s1" fileId="f1" style="label" selection="o1" onPick={onPick} />);
+    rerender(<DocumentPages scanId="s1" fileId="f1" style="label" selection="o1" onPick={onPick} />);
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/pages/"))).toHaveLength(1);
     expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/upload-scans/s1/files/f1/pages/1?style=label");
   });
@@ -70,7 +70,7 @@ describe("PageView", () => {
       "GET /v1/upload-scans/s1/files/f1/pages/1": PAGE,
       "GET /v1/upload-scans/s1/files/f1/pages/2": { ...PAGE, page: 2, detections: [], redactions: [] },
     });
-    render(<PageView scanId="s1" fileId="f1" selection={null} onPick={() => {}} showAfter={false} />);
+    render(<DocumentPages scanId="s1" fileId="f1" selection={null} onPick={() => {}} showAfter={false} />);
     await screen.findByText("Page 1 of 2");
     expect(screen.queryByRole("heading", { name: /After/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
@@ -82,7 +82,7 @@ describe("PageView", () => {
 
   it("zooms both sides together", async () => {
     mockFetch({ "GET /v1/upload-scans/s1/files/f1/pages/1": PAGE });
-    const { container } = render(<PageView scanId="s1" fileId="f1" selection={null} onPick={() => {}} />);
+    const { container } = render(<DocumentPages scanId="s1" fileId="f1" selection={null} onPick={() => {}} />);
     await screen.findByText("Page 1 of 2");
     expect(screen.getAllByText("100%")).toHaveLength(2);
     expect(screen.getByRole("button", { name: "Zoom out" })).toHaveProperty("disabled", true);
@@ -94,7 +94,7 @@ describe("PageView", () => {
   it("says why a page can't be shown", async () => {
     mockFetch({ "GET /v1/upload-scans/s1/files/f1/pages/1": {
       ...PAGE, before: null, after: null, detections: [], redactions: [], unavailable_reason: "source_map_mismatch" } });
-    render(<PageView scanId="s1" fileId="f1" selection={null} onPick={() => {}} />);
+    render(<DocumentPages scanId="s1" fileId="f1" selection={null} onPick={() => {}} />);
     expect(await screen.findByText(/The page reads differently now than when it was scanned/)).toBeTruthy();
     expect(screen.queryByRole("img")).toBeNull();
   });

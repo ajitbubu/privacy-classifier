@@ -182,6 +182,25 @@ export interface Redactions {
            downloadable: boolean }[];
 }
 
+/** web W55 (redesign E2): a redacted copy's verification receipt. Counts, data types, places and
+ *  codes only, never a value. counts is null for a copy written before migration 0032. */
+export interface ReceiptVersions {
+  policy_version?: string | null; model_reference?: string | null;
+  normalization_version?: string | number | null; extraction_version?: string | number | null;
+}
+export interface Receipt {
+  scan_name: string; files_deleted: boolean;
+  file: { id: string; name: string; ordinal: number };
+  run: { id: string; state: string; approved_by: string; approved_ms: number; started_ms: number | null;
+         finished_ms: number | null };
+  status: "verified" | "not_redacted" | "failed" | "queued" | "running";
+  statement: string; reason_code: string | null; reason: string | null;
+  counts_kind: "written" | "approved" | null;
+  counts: { entity: string; name: string; count: number }[] | null;
+  leftovers: { code: string; label: string; entity: string | null; name: string | null; place: string | null; count: number }[];
+  versions: { detection: ReceiptVersions | null; verification: ReceiptVersions | null };
+}
+
 export interface OutcomeCounts { detected: number; redacted: number; not_redacted: number; awaiting: number }
 /** web W12 (PRD R2): occurrences, and the same counts in unique values (missing in counts saved
  *  before W12). A value whose occurrences ended differently counts once in each outcome. */

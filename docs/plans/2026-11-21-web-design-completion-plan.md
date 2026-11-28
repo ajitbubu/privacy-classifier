@@ -733,8 +733,22 @@ Restyle only: the flow, routes and steps stay (redesign R4). Detection and redac
   cards; Overview's weekly trend and redaction-by-pack panel under More. The Section and
   EmptyState primitives were not needed (panels come from CSS; Overview has no separate empty
   screen to redraw).
-- [ ] **W54** Detection and redaction screens (P3) and the document viewer (E1).
-- [ ] **W55** Verification receipt per redacted copy (E2), with migration 0032.
+- [x] **W54** Detection and redaction screens (P3) and the document viewer (E1). Built 2026-11-28:
+  components/DocumentViewer.tsx replaces SideBySide and PageView (DocumentViewer: one or two
+  columns, line for line, with the position strip; DocumentPages: the page view). Detection Review
+  is one column (eng D3): the text as shapes, each detection its shape with a category underline,
+  the strip at the right edge marking where they are, j and k stepping in order (not while typing,
+  not over a dialog), and an inspector (data type, where, found by, why, score "uncalibrated",
+  status); no detections says so without calling the file safe. Show Original stays a button
+  (never a key) and recorded; an image's or PDF's pages appear only after it. PageHeader on the
+  screen. The redaction side-by-side keeps two columns (e2e 9 unchanged).
+- [x] **W55** Verification receipt per redacted copy (E2), with migration 0032. Built 2026-11-28:
+  counts frozen when the copy is written (redaction_files.counts), the verification's versions on
+  the run (redaction_runs.versions); GET .../redactions/files/{file}/receipt and receipt.pdf
+  (reviewers, receipt_viewed recorded, ?run_id=, kept after Delete Scan Files Now as "File N");
+  `privacy-scan migrate --to REV --yes` rolls the schema back. Scan Results offers a Receipt per
+  finished file to reviewers: the statement, approval, versions, counts written or approved,
+  leftovers, and JSON (the answer already fetched) and PDF downloads; never a value.
 - [ ] **W56** Person lookup screen over /v1/lookup (E3; sources only, R6).
 - [x] **W57** Command palette and shortcuts, navigation only (E4; its own PR, P1b). Built
   2026-11-28: Cmd/Ctrl K or the top bar's Search opens "Go to" (the accessible dialog: focus in,

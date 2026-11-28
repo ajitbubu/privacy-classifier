@@ -22,7 +22,7 @@
  * web W14 (PRD R6, R7): a Keep says whether a reviewer dismissed that finding or its data type
  * is report only; a copy refused after its re-scan lists what remained, by data type and place.
  */
-import { Download, Info, ShieldCheck, Trash2 } from "lucide-react";
+import { Download, FileCheck, Info, ShieldCheck, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -40,9 +40,12 @@ import { CATEGORY_SHORT } from "../setup";
 import { COVERAGE, OUTCOME, ScanStateBadge, StatusBadge } from "../status/badges";
 import { STYLE_NAMES } from "../styleSamples";
 import { PageHeader } from "../components/PageHeader";
+import { ReceiptPanel } from "../components/ReceiptPanel";
 import { RedactedLog } from "./RedactedLog";
 
 const IDLE = new Set(["draft", "paused", "stopped", "completed", "failed"]);
+
+const RECEIPT_OUTCOMES = new Set(["verified", "not_redacted", "failed"]);
 
 export function ScanResults() {
   const { id = "" } = useParams();
@@ -128,6 +131,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   // web W17 (PRD S8; web K18): scanning again is the owner's or an admin's, as Pause and Stop are
   const mine = useMayControl()(scan.created_by);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [receiptFor, setReceiptFor] = useState<{ id: string; name: string } | null>(null);  // web W55
   const [problem, setProblem] = useState<string | null>(null);
   const { totals, coverage, run } = results;
   const files = results.files;
@@ -459,10 +463,17 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                   )}
                 </TableCell>
                 <TableCell style={{ paddingRight: 20 }}>
-                  {f.downloadable && (
-                    <a className="dl" href={api.fileDownloadUrl(scan.id, f.file_id)} download
-                       aria-label={`Download redacted ${f.name}`}><Download aria-hidden="true" />Download</a>
-                  )}
+                  <span className="dl-cell">
+                    {f.downloadable && (
+                      <a className="dl" href={api.fileDownloadUrl(scan.id, f.file_id)} download
+                         aria-label={`Download redacted ${f.name}`}><Download aria-hidden="true" />Download</a>
+                    )}
+                    {/* web W55: a finished redaction's receipt, kept after the files are deleted */}
+                    {can("reviewer") && RECEIPT_OUTCOMES.has(f.outcome) && (
+                      <button type="button" className="dl" onClick={() => setReceiptFor({ id: f.file_id, name: f.name })}
+                              aria-label={`Receipt for ${f.name}`}><FileCheck aria-hidden="true" />Receipt</button>
+                    )}
+                  </span>
                 </TableCell>
               </TableRow>
             ))}
@@ -587,6 +598,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
         </div>
       )}
 
+      {receiptFor && <ReceiptPanel scanId={scan.id} fileId={receiptFor.id} fileName={receiptFor.name}
+                                   onClose={() => setReceiptFor(null)} />}
       <AccessibleDialog open={confirmDelete} onClose={() => setConfirmDelete(false)}
         title="Delete scan files now?"
         description={`Delete the ${scan.files_total} uploaded ${scan.files_total === 1 ? "file" : "files"} and their redacted copies now? Counts and the report stay. This can't be undone.`}

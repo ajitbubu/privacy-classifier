@@ -121,7 +121,9 @@ test("2a. pause → pausing → paused → resume", async ({ page }) => {
   await startMany(page, 40);  // enough that the scan can't finish before Pause is confirmed
   await shot(page, "5-paused");
   await page.getByRole("button", { name: "Resume" }).click();
-  await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 60_000 });
+  // the scan's own control: a notice that the scan ended can carry a View Results link too
+  await expect(page.getByRole("group", { name: "Scan controls" }).getByRole("link", { name: "View Results" }))
+    .toBeVisible({ timeout: 60_000 });
 });
 
 // PRD S4, S9
@@ -198,6 +200,21 @@ test("3. preview → approve → run → download", async ({ page }) => {
   expect(body).toContain("[EMAIL ADDRESS]");
   expect(body).toContain("+91 98765 43210");  // kept by the reviewer's rule
 
+  // web W55 (redesign E2): the copy's verification receipt, counts frozen when written, no value
+  await page.getByRole("button", { name: "Receipt for notes.txt" }).click();
+  const receipt = page.getByRole("dialog", { name: "Verification Receipt" });
+  await expect(receipt).toContainText("The re-scan of the copy found no approved value left and no new detection.");
+  await expect(receipt.getByRole("heading", { name: "Written, by Data Type" })).toBeVisible();
+  await expect(receipt.getByRole("row", { name: /Email address/ })).toBeVisible();
+  await expect(receipt).toContainText("by Priya N.");
+  await noRawValues(page);
+  const receiptPdf = await receipt.getByRole("link", { name: /Download PDF/ }).getAttribute("href");
+  const pdf = await page.request.get(receiptPdf!, { headers: { "X-PII-CSRF": "1" } });
+  expect(pdf.headers()["content-type"]).toContain("application/pdf");
+  await shot(page, "11b-receipt");
+  await page.keyboard.press("Escape");
+  await expect(receipt).toHaveCount(0);
+
   // web W13 (PRD R5): What Was Redacted is the Redacted Log, a row per value: what the copy
   // holds, the value's shape, file and place, style and approver; never the value.
   await page.getByRole("tab", { name: /^What Was Redacted/ }).click();  // web W12: its own tab
@@ -244,6 +261,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
     await select.getByRole("button").first().click();
     await select.getByRole("option", { name: option }).click();
   };
+  await openAdvanced(page);  // web W54 (redesign R3): Asterisks and the options are under Advanced
   await page.getByRole("radio", { name: /^Asterisks/ }).check({ force: true });
   await choose("Asterisk character", /^#/);
   await choose("Asterisk length", "Fixed (8 characters)");  // web K17, W9
@@ -311,6 +329,7 @@ test("6. a data type's own label text is written to the copy", async ({ page }) 
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
+  await openAdvanced(page);  // web W54: label text is under Advanced
   await page.getByText("Change per type").click();
   await page.getByRole("textbox", { name: "Label text for Email address" }).fill("WORK EMAIL");
   await shot(page, "15-label-text");
@@ -333,6 +352,7 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
+  await openAdvanced(page);  // web W54: label options are under Advanced
   const numbering = page.getByRole("group", { name: "Label numbering" });
   await numbering.getByRole("button").first().click();
   await numbering.getByRole("option", { name: "Number each value" }).click();
@@ -362,32 +382,41 @@ async function level(a: Locator, b: Locator) {
   expect(Math.abs(one!.y - two!.y)).toBeLessThan(2);
 }
 
-// web W33 (K6, K20): the detection viewer, shapes first, the original on a reviewer's request
-test("8. review detections side by side", async ({ page }) => {
+// web W33, W54 (K6, K20; redesign E1): the detection viewer, one column, shapes first, the
+// original on a reviewer's request (recorded); j and k step through the detections
+test("8. review detections in the document viewer", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
-  const labels = page.locator("section", { has: page.getByRole("heading", { name: "Detections", exact: true }) });
-  await expect(labels).toContainText("[EMAIL ADDRESS]");
-  await expect(page.getByText("The original is hidden")).toBeVisible();
+  const viewer = page.getByRole("region", { name: "Detections", exact: true });
+  const email = viewer.getByRole("button", { name: /^Email address, \d+ of \d+$/ });
+  await expect(email).toBeVisible();
+  await expect(page.getByRole("region", { name: "Original", exact: true })).toHaveCount(0);  // one column
+  await expect(page.locator(".dv-strip .dv-mark").first()).toBeAttached();
   await noRawValues(page);
   await shot(page, "16-detections");
 
+  const inspector = page.getByRole("complementary", { name: "Selected Detection" });
+  const total = await viewer.locator("button.dv-hit").count();
+  for (let i = 0; i < total; i++) await page.keyboard.press("j");
+  await expect(viewer.locator("button.dv-hit").last()).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("k");
+  await expect(viewer.locator("button.dv-hit").nth(Math.max(total - 2, 0))).toHaveAttribute("aria-pressed", "true");
+  await expect(inspector).toContainText(/uncalibrated|found by a rule/);
+  await noRawValues(page);  // no key shows the original
+
   await page.getByRole("button", { name: /Show Original/ }).click();
-  const original = page.locator("section", { has: page.getByRole("heading", { name: "Original", exact: true }) });
-  await expect(original).toContainText("alex.morgan@example.com");
-  await expect(original).toContainText("recorded on the scan's activity");
-  await level(original.getByRole("button", { name: /alex\.morgan@example\.com/ }),
-              labels.getByRole("button", { name: /^Email address/ }));
+  await expect(viewer).toContainText("alex.morgan@example.com");
+  await expect(viewer).toContainText("recorded on the scan's activity");
   await shot(page, "17-detections-original");
 });
 
-// web W38: a long file is shown whole, line for line: wrapped lines never run over the next
-// one (a grid with a max-height kept rows one line tall), and a detection picked in the table
-// is brought into view, level on both sides.
-test("8b. a long file side by side, whole and line for line", async ({ page }) => {
+// web W38, W54: a long file is shown whole: wrapped lines never run over the next one (a grid
+// with a max-height kept rows one line tall), and a detection picked in the table is brought
+// into view.
+test("8b. a long file in the viewer, whole", async ({ page }) => {
   const filler = "the quarterly figures were reviewed and nothing in this line is personal, it only wraps";
   const text = Array.from({ length: 150 }, (_, n) =>
     n === 120 ? `Line ${n}: contact jordan.lee@example.org about ${filler} ${filler}`
@@ -398,22 +427,21 @@ test("8b. a long file side by side, whole and line for line", async ({ page }) =
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await page.getByRole("button", { name: /Show Original/ }).click();
-  const original = page.getByRole("region", { name: "Original", exact: true });
-  const labels = page.getByRole("region", { name: "Detections", exact: true });
-  await expect(original).toContainText("Line 149: short line");
-  expect(await page.evaluate(() => [...document.querySelectorAll(".sbs-col")].flatMap((column) => {
-    const cells = [...column.querySelectorAll<HTMLElement>(".sbs-line")];
+  const viewer = page.getByRole("region", { name: "Detections", exact: true });
+  await expect(viewer).toContainText("Line 149: short line");
+  expect(await page.evaluate(() => {
+    const cells = [...document.querySelectorAll<HTMLElement>(".sbs-col .sbs-line")];
     return cells.flatMap((cell, i) => {
       const next = cells[i + 1];
       return [...(cell.scrollHeight > cell.clientHeight + 1 ? [`clipped ${i}`] : []),
               ...(next && next.getBoundingClientRect().top < cell.getBoundingClientRect().bottom - 1 ? [`overlap ${i}`] : [])];
     });
-  }))).toEqual([]);
+  })).toEqual([]);
+  expect(await viewer.locator(".sbs-line").count()).toBe(151);  // 150 lines and the empty one after the last newline
   await page.getByRole("table").getByRole("button", { name: "Phone number" }).click();
-  const phone = original.getByRole("button", { name: /98111/ });
+  const phone = viewer.getByRole("button", { name: /^Phone number/ });
   await expect(phone).toBeInViewport({ ratio: 1 });
-  await level(phone, labels.getByRole("button", { name: /^Phone number/ }));
-  await level(original.getByRole("button", { name: /jordan\.lee/ }), labels.getByRole("button", { name: /^Email address/ }));
+  await expect(phone).toContainText("98111");
   await shot(page, "17b-detections-long");
   await page.setViewportSize({ width: 375, height: 800 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);

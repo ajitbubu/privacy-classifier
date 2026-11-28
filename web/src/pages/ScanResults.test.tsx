@@ -118,6 +118,30 @@ describe("Scan Results", () => {
     expect(screen.getByText("1 = 1 occurrences not redacted.")).toBeTruthy();
   });
 
+  // web W55: a finished file's receipt, for reviewers, even after the files are deleted
+  it("offers each finished file's receipt to a reviewer, not a viewer", async () => {
+    const r = results({ files_state: "deleted" });
+    r.files = [{ ...r.files[0], outcome: "verified" }, { ...r.files[1], outcome: "awaiting" }];
+    mockFetch({ "GET /v1/upload-scans/s1/redactions/files/a/receipt": {
+      scan_name: "Q3 records", files_deleted: true, file: { id: "a", name: "File 1", ordinal: 1 },
+      run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0, started_ms: t0, finished_ms: t0 },
+      status: "verified", statement: "The re-scan of the copy found no approved value left and no new detection.",
+      reason_code: null, reason: null, counts_kind: "written", counts: [], leftovers: [],
+      versions: { detection: null, verification: null } } });
+    show(r, { ...SCAN, files_state: "deleted" }, vi.fn(), { role: "reviewer" });
+    expect(screen.queryByRole("button", { name: "Receipt for b.txt" })).toBeNull();  // not finished
+    await userEvent.setup().click(screen.getByRole("button", { name: "Receipt for a.txt" }));
+    const dialog = await screen.findByRole("dialog", { name: "Verification Receipt" });
+    expect(await within(dialog).findByText("Deleted; this receipt was kept")).toBeTruthy();
+  });
+
+  it("offers a viewer no receipt", () => {
+    const r = results();
+    r.files = r.files.map((f) => ({ ...f, outcome: "verified" as const }));
+    show(r, SCAN, vi.fn(), { role: "viewer" });
+    expect(screen.queryByRole("button", { name: /^Receipt for/ })).toBeNull();
+  });
+
   // web W12 (PRD R2, R4, R10): unique values beside occurrences, % masked, each file's type, the
   // tab in the address, and partial counts labelled.
   it("gives unique values, the share masked, file types and a partial label", async () => {

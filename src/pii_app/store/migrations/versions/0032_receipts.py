@@ -1,4 +1,4 @@
-"""web W55 (redesign E2, O1, E-O6, E-O7): a redacted copy's receipt outlives its files.
+"""web W55 (redesign E2, redesign O1, E-O6, E-O7): a redacted copy's receipt outlives its files.
 redaction_files.counts freezes the per-type counts when the file is recorded (written for a
 verified copy, approved otherwise), since Delete Scan Files Now removes the approval items they
 come from; redaction_runs.versions records the versions that ran the verifying re-scan.
