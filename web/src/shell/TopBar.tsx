@@ -1,9 +1,9 @@
 /**
  * The top bar (web W52): where you are (the section), the theme switch (web W58) and who is
  * signed in, with Sign Out for a browser session. Below 768 px it also holds the button that
- * opens the sidebar. The command palette's trigger joins it with web W57.
+ * opens the sidebar. web W57: the search button opens the command palette (also Cmd/Ctrl K).
  */
-import { Menu, Monitor, Moon, Sun } from "lucide-react";
+import { Menu, Monitor, Moon, Search, Sun } from "lucide-react";
 import { useLocation } from "react-router-dom";
 
 import { useSession } from "../session/SessionGate";
@@ -16,7 +16,9 @@ const CHOICES: { value: ThemeChoice; label: string; icon: typeof Sun }[] = [
   { value: "system", label: "System", icon: Monitor },
 ];
 
-export function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => void }) {
+export function TopBar({ menuOpen, onMenu, onSearch }: {
+  menuOpen: boolean; onMenu: () => void; onSearch: () => void;
+}) {
   const { session, signOut } = useSession();
   const { pathname } = useLocation();
   const [theme, setTheme] = useTheme();
@@ -28,6 +30,9 @@ export function TopBar({ menuOpen, onMenu }: { menuOpen: boolean; onMenu: () => 
       </button>
       <span className="topbar-where">{sectionOf(pathname)?.label ?? ""}</span>
       <div className="topbar-end">
+        <button type="button" className="topbar-search" onClick={onSearch} aria-keyshortcuts="Control+K Meta+K">
+          <Search aria-hidden="true" /><span>Search</span><kbd aria-hidden="true">⌘K</kbd>
+        </button>
         <div className="theme-switch" role="group" aria-label="Theme">
           {CHOICES.map(({ value, label, icon: Icon }) => (
             <button key={value} type="button" aria-pressed={theme === value} title={label}

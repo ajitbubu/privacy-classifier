@@ -727,7 +727,13 @@ Restyle only: the flow, routes and steps stay (redesign R4). Detection and redac
 - [ ] **W54** Detection and redaction screens (P3) and the document viewer (E1).
 - [ ] **W55** Verification receipt per redacted copy (E2), with migration 0032.
 - [ ] **W56** Person lookup screen over /v1/lookup (E3; sources only, R6).
-- [ ] **W57** Command palette and shortcuts, navigation only (E4; its own PR, P1b).
+- [x] **W57** Command palette and shortcuts, navigation only (E4; its own PR, P1b). Built
+  2026-11-28: Cmd/Ctrl K or the top bar's Search opens "Go to" (the accessible dialog: focus in,
+  Tab trapped, Escape closes, focus returns); pages from the sidebar's own list, scans
+  (/v1/upload-scans, newest 200, says so when cut) and sources (to their findings), loaded on
+  open, filtered by name; arrows and Enter; pages still listed when a list fails, with a note.
+  "g" then o/s/c/f/p/x/r jumps to a section, "?" lists the shortcuts; both ignored while typing
+  in a field or composing, and the palette does not open over another dialog.
 - [x] **W58** Dark theme (E5), delivered with W52's tokens (2026-11-28).
 - [ ] **W59** Section screens (P4).
 

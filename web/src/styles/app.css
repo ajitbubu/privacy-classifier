@@ -83,6 +83,28 @@ body { background: var(--background); font-size: var(--app-font-size); }  /* web
 .topbar-signout, .topbar-menu { background: none; border: 1px solid var(--border); border-radius: var(--app-radius);
   color: inherit; font: inherit; padding: 0 10px; min-height: 30px; cursor: pointer; }
 .topbar-signout:hover, .topbar-menu:hover { background: var(--muted); }
+/* web W57: the command palette, its trigger and the shortcut list. */
+.topbar-search { display: inline-flex; align-items: center; gap: 8px; min-width: 220px; min-height: 30px; padding: 0 8px 0 10px;
+  border: 1px solid var(--border); border-radius: var(--app-radius); background: var(--card);
+  color: var(--muted-foreground); font: inherit; cursor: pointer; }
+.topbar-search svg { width: 14px; height: 14px; }
+.topbar-search kbd, .shortcut-list kbd { margin-left: auto; font-family: var(--font-mono); font-size: 11px; padding: 1px 5px;
+  border: 1px solid var(--border); border-radius: 3px; color: var(--muted-foreground); background: var(--muted); }
+.shortcut-list kbd { margin-left: 0; }
+.palette-input { width: 100%; box-sizing: border-box; height: 40px; padding: 0 12px; border: 1px solid var(--input);
+  border-radius: var(--app-radius); background: var(--card); color: var(--foreground); font: inherit; font-size: 14px; }
+.palette-list { list-style: none; margin: 10px 0 0; padding: 0; max-height: 320px; overflow-y: auto; }
+.palette-item { display: flex; align-items: center; gap: 12px; min-height: 36px; padding: 0 10px;
+  border-radius: var(--app-radius); cursor: pointer; }
+.palette-item[aria-selected="true"] { background: var(--accent); color: var(--accent-foreground); }
+.palette-label { font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.palette-kind { margin-left: auto; flex: none; font-size: 12px; color: var(--text-faint); }
+.palette-note, .palette-hint { margin: 8px 0 0; font-size: 12px; color: var(--text-faint); }
+.palette-close { min-height: 36px; padding: 0 14px; border: 1px solid var(--border); border-radius: var(--app-radius);
+  background: var(--card); color: var(--foreground); font: inherit; cursor: pointer; }
+.shortcut-list { margin: 0; display: grid; gap: 10px; }
+.shortcut-row { display: grid; grid-template-columns: 160px 1fr; gap: 12px; align-items: center; }
+.shortcut-row dt, .shortcut-row dd { margin: 0; }
 @media (max-width: 767px) {
   .app-shell { grid-template-columns: minmax(0, 1fr); }
   .sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; width: min(280px, 85vw);
@@ -93,6 +115,8 @@ body { background: var(--background); font-size: var(--app-font-size); }  /* web
   .topbar-menu svg { width: 18px; height: 18px; }
   .theme-switch button { width: 44px; height: 44px; }
   .topbar-signout { min-height: 44px; }
+  .topbar-search { min-width: 44px; min-height: 44px; }
+  .topbar-search span, .topbar-search kbd { display: none; }
   .app-main { padding: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }

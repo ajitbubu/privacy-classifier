@@ -22,9 +22,9 @@ function systemPrefersDark(dark: boolean) {
   }));
 }
 
-const show = (path = "/scans/abc", menuOpen = false, onMenu = () => {}) => render(
+const show = (path = "/scans/abc", menuOpen = false, onMenu = () => {}, onSearch = () => {}) => render(
   <AsRole role={null}><MemoryRouter initialEntries={[path]}>
-    <TopBar menuOpen={menuOpen} onMenu={onMenu} />
+    <TopBar menuOpen={menuOpen} onMenu={onMenu} onSearch={onSearch} />
   </MemoryRouter></AsRole>);
 
 beforeEach(() => {
@@ -74,6 +74,16 @@ describe("TopBar", () => {
     show();
     expect(screen.getByText("asha")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Sign Out" })).toBeTruthy();
+  });
+
+  // web W57
+  it("opens the command palette from its search button", async () => {
+    const onSearch = vi.fn();
+    show("/", false, () => {}, onSearch);
+    const search = screen.getByRole("button", { name: /^Search/ });
+    expect(search.getAttribute("aria-keyshortcuts")).toBe("Control+K Meta+K");
+    await userEvent.setup().click(search);
+    expect(onSearch).toHaveBeenCalledOnce();
   });
 
   it("opens the sidebar from the menu button on a phone", async () => {
