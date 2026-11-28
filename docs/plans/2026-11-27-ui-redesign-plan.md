@@ -82,6 +82,7 @@ unverified=0
 | O1 (user, outside voice) | Receipt counts after file deletion (finish_delete removes approval_items and occurrences, store.py:3514) | Freeze per-type counts written on redaction_files when the copy is written (migration 0032, JSON, counts only); copies written before it say "counts not recorded" | | approved | D15 answer 2026-11-27: "Store counts at write time". Scope: E2 data source and one migration in P3 |
 | O2 (user, outside voice) | Dark theme over app.css's 49 hard-coded colors | Convert all 49 app.css colors to tokens in P1; E5 effort S to M | | approved | D16 answer 2026-11-27: "Convert all colors in P1" |
 | O3 (user, outside voice) | Gate on the visual direction | P0 before P1: mockups of Overview, Configure, Detection Review in light and dark, a few variants; the user picks one; P1 builds it | | approved | D17 answer 2026-11-27: "Mockup gate before P1" |
+| P0 (user) | The look P1 builds | C "Control Room" (P0 look gate, 2026-11-28): cool slate surfaces, electric-blue accent, compact density, content in bordered panels, quiet category dots and underlines, grey completed states. Values below | | approved | design-shotgun answer 2026-11-28: "C Control Room", confirmed "Yes, approve C". Scope: P1's tokens.css and layout density |
 
 Dropped after spec review (never approved, were only in the delight list): compact 28 px
 density, first-run empty states, animated progress rows, a notices bell. Notices keep their
@@ -169,7 +170,7 @@ its code.
 
 | Phase (ID) | Screens (route or place) |
 |---|---|
-| P0 Look gate (O3) | mockups of Overview, Configure and Detection Review in light and dark, a few variants (/design-shotgun or HTML variants); the user picks one; the chosen values go into tokens.css |
+| P0 Look gate (O3) | done 2026-11-28: three directions (A Graphite Ledger, B Ink & Paper, C Control Room) as HTML mockups of Overview, Configure and Detection Review in light and dark; the user chose C. Reference: docs/designs/ui-redesign-p0/ (approved-C-control-room.png, mock.html). C's values for tokens.css: light bg #f4f6f9, sidebar #e9edf2, panel #ffffff, line #d9dfe7, text #0b1220, muted #4f5b6d, accent #2563eb; dark bg #0a0e14, sidebar #0d121a, panel #0f151f, line #1e2733, text #dfe6f0, muted #8c99ab, accent #3b82f6; 12.5 px body, 18 px page titles, 30 px table rows, 4 px corners, 232 px sidebar; category dots PI #3b82f6, PHI #14b8a6, PFI #f59e0b, Sensitive #8b5cf6, Online IDs #94a3b8, Credentials #ef4444 (all subject to the AA test) |
 | P1 Foundation (W52, W57, W58) | tokens and fonts; all 49 hard-coded app.css colors converted to tokens (O2); shell: Sidebar, TopBar, Notices; primitives: PageHeader, Section, table and badge styles, EmptyState; palette (E4); theme switch (E5) |
 | P2 Most seen (W53) | Overview (/), Scans (/scans), Upload Files (/scans/new), Configure Detection (/scans/:id/configure), Scan in Progress (/scans/:id), Scan Results (/scans/:id/results) |
 | P3 Detection and redaction (W54, W55) | Detection Review (/scans/:id/detections, E1), Redaction Job style (/scans/:id/redaction-job), Redaction Preview (/scans/:id/preview), the side-by-side inside them (E1), receipt (E2), Redaction section (/redaction) |
