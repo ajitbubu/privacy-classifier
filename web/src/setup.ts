@@ -23,8 +23,12 @@ export function packTypes(catalog: Catalog, pack: string): string[] {
   return catalog.packs.find((p) => p.id === pack)?.data_type_ids ?? [];
 }
 
+/** web W53 (redesign R5): a scan looks for every built-in data type unless told otherwise;
+ *  detection needs no regulation, and a pack never establishes that one applies. */
+export const EVERYTHING = "EVERYTHING";
+
 export function defaultSetup(catalog: Catalog): Setup {
-  const pack = catalog.packs.some((p) => p.id === "GDPR") ? "GDPR" : catalog.packs[0].id;
+  const pack = catalog.packs.some((p) => p.id === EVERYTHING) ? EVERYTHING : catalog.packs[0].id;
   return { pack, selected: packTypes(catalog, pack), mode: "balanced", style: "label", overrides: {},
            options: DEFAULT_STYLE_OPTIONS };
 }

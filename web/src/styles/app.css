@@ -1141,3 +1141,17 @@ td .cell-sub { display: block; font-size: 12px; }
 
 /* web W23: a saved source's schedule switch, under its schedule */
 .src-schedule-switch { display: inline-flex; align-items: center; gap: 8px; margin-top: 4px; }
+
+/* web W53 (redesign R3): Configure's Advanced, folded unless the scan starts off the default. */
+.advanced { padding: 0; }
+.advanced-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; padding: 14px 18px;
+  cursor: pointer; list-style: none; }
+.advanced-summary::-webkit-details-marker { display: none; }
+.advanced-summary::before { content: "›"; display: inline-block; width: 1em; color: var(--muted-foreground);
+  transition: transform 120ms ease-out; }
+.advanced[open] > .advanced-summary::before { transform: rotate(90deg); }
+.advanced-title { font-weight: 600; }
+.advanced[open] > .advanced-summary { border-bottom: 1px solid var(--border); }
+.adv-section { display: flex; flex-direction: column; gap: 12px; padding: 18px; }
+.adv-section + .adv-section { border-top: 1px solid var(--border); }
+@media (prefers-reduced-motion: reduce) { .advanced-summary::before { transition: none; } }
