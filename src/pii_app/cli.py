@@ -88,7 +88,11 @@ def ops_main(argv: list[str]) -> None:
 
     parser = argparse.ArgumentParser(prog="privacy-scan")
     sub = parser.add_subparsers(dest="command", required=True)
-    sub.add_parser("migrate", help="create or upgrade the store schema")
+    mig = sub.add_parser("migrate", help="create or upgrade the store schema")
+    # redesign E-O1: roll back to an older revision after reverting a release (drops what the
+    # newer migrations added, so it asks for --yes)
+    mig.add_argument("--to", default=None, help="the revision to move to (default: the latest)")
+    mig.add_argument("--yes", action="store_true", help="confirm a move to an older revision")
     run = sub.add_parser("run", help="run one scan job")
     run.add_argument("--job", required=True)
     serve = sub.add_parser("serve", help="run jobs continuously on their interval_minutes")
@@ -266,8 +270,11 @@ def ops_main(argv: list[str]) -> None:
             sys.exit(1 if summary["tables_refused"] or summary["drop_failures"] else 0)
 
         if args.command == "migrate":
-            migrate(store_url)
-            print(json.dumps({"migrated": True}))
+            if args.to is not None and not args.yes:
+                parser.exit(2, "Store error: migrate_to_needs_yes (a move to another revision can drop "
+                               "columns; add --yes)\n")
+            reached = migrate(store_url, args.to or "head")
+            print(json.dumps({"migrated": True, "revision": reached}))
             return
 
         if args.command == "serve":

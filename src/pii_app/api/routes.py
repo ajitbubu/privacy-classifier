@@ -70,6 +70,7 @@ from ..store.store import ApprovalStale, Store, StoreError, UploadedFile, Upload
 from ..transform.document import file_document
 from ..transform.pages import page_view
 from ..transform.preview import MAX_FIRST, PreviewInputError, PreviewLimits, build_preview
+from ..transform.receipt import build_receipt, receipt_pdf
 from ..transform.redact import (
     KEYED_STYLES,
     LABEL_TEXT,
@@ -1747,6 +1748,38 @@ def get_redactions(scan_id: str, up: Uploads = Depends(uploads)) -> Any:
                    "downloadable": f["status"] == "verified" and bool(f["output_key"])}
                   for f in latest["files"]],
     }
+
+
+# web W55 (redesign E2): a redacted copy's receipt, a reviewer's (as the Redacted Log), each
+# opening or download on the scan's timeline. The latest run that is not superseded, or ?run_id=.
+def _receipt(up: Uploads, scan_id: str, scan_file_id: str, run_id: str | None) -> dict[str, Any]:
+    _scan(up, scan_id)
+    row = up.store.redaction_receipt(scan_id, scan_file_id, run_id)
+    if row is None:
+        raise HTTPException(404, "receipt_not_found")
+    return build_receipt(row)
+
+
+_RunId = Query(default=None, max_length=36)
+
+
+@app.get("/v1/upload-scans/{scan_id}/redactions/files/{scan_file_id}/receipt", response_model=None)
+def get_receipt(scan_id: str, scan_file_id: str, request: Request, run_id: str | None = _RunId,
+                actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    _reviewer(request, actor)
+    receipt = _receipt(up, scan_id, scan_file_id, run_id)
+    up.store.record_event(scan_id, "receipt_viewed", actor)
+    return receipt
+
+
+@app.get("/v1/upload-scans/{scan_id}/redactions/files/{scan_file_id}/receipt.pdf", response_model=None)
+def get_receipt_pdf(scan_id: str, scan_file_id: str, request: Request, run_id: str | None = _RunId,
+                    actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    _reviewer(request, actor)
+    receipt = _receipt(up, scan_id, scan_file_id, run_id)
+    up.store.record_event(scan_id, "receipt_viewed", actor)
+    return Response(receipt_pdf(receipt, int(time.time() * 1000)), media_type="application/pdf",
+                    headers=_attachment(f"receipt-{receipt['file']['name']}.pdf"))
 
 
 def _attachment(name: str) -> dict[str, Any]:

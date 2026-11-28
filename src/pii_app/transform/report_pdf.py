@@ -35,6 +35,13 @@ REASONS = {  # the not-redacted reason codes a reader meets most, in words (web 
     "file_not_fully_scanned": "Part of the file wasn't scanned",
     "residual_detection": "A value was still detected after masking",
     "approved_value_left": "A value approved for redaction was still in the copy",
+    # web W55: the failures a receipt can show (redaction_service)
+    "verification_failed": "The copy could not be verified", "redaction_failed": "The copy could not be written",
+    "redaction_memory_limit": "The file needed more memory than redaction is allowed",
+    "source_map_mismatch": "The file read differently from when it was scanned",
+    "vault_unavailable": "The token vault could not be reached",
+    "vault_token_conflict": "The token vault changed while the copy was written",
+    "vault_value_erased": "A value was erased from the token vault meanwhile",
 }
 COVERAGE = {"scanned": "Scanned", "partial": "Partly scanned", "not_scanned": "Not scanned",
             "failed": "Couldn't be read", None: "Not scanned"}
