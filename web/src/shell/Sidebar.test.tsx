@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 
+import { AsRole } from "../test/asRole";
 import { SECTIONS } from "./sections";
 import { Sidebar } from "./Sidebar";
 
@@ -40,8 +41,19 @@ describe("Sidebar", () => {
   it("links every section, in the shared order", () => {
     show();
     const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(links).toEqual(["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports"]);
+    expect(links).toEqual(["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports", "/lookup"]);
     expect(links).toEqual(SECTIONS.map((s) => s.to));  // one list, shared with the palette (web W57)
+  });
+
+  // web W56: Lookup is an admin's, as the API
+  it("shows Lookup to an admin only", () => {
+    const { unmount } = render(<AsRole role="reviewer"><MemoryRouter>
+      <Sidebar activeCount={0} open={false} onNavigate={() => {}} /></MemoryRouter></AsRole>);
+    expect(screen.queryByRole("link", { name: "Lookup" })).toBeNull();
+    unmount();
+    render(<AsRole role="admin"><MemoryRouter>
+      <Sidebar activeCount={0} open={false} onNavigate={() => {}} /></MemoryRouter></AsRole>);
+    expect(screen.getByRole("link", { name: "Lookup" }).getAttribute("href")).toBe("/lookup");
   });
 
   it("is the main navigation landmark, with the product name", () => {

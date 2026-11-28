@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../ds";
+import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
 import { CommandPalette, ShortcutHelp, useShortcuts } from "./CommandPalette";
 
@@ -123,6 +124,24 @@ describe("CommandPalette", () => {
     const help = await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     expect(help.textContent).toContain("Redaction");
     expect(help.textContent).toContain("Go to a page, scan or source");
+  });
+
+  // web W56: Lookup is listed, jumped to (g l) and named in the help for admins only
+  it("offers Lookup to an admin only", async () => {
+    mockFetch({ "GET /v1/upload-scans": SCANS, "GET /v1/sources": SOURCES });
+    const { unmount } = render(<AsRole role="reviewer"><MemoryRouter initialEntries={["/somewhere"]}><Harness /></MemoryRouter></AsRole>);
+    const user = userEvent.setup();
+    await user.keyboard("gl");
+    expect(where()).toBe("/somewhere");
+    await user.keyboard("{Control>}k{/Control}");
+    await waitFor(() => expect(screen.getByText("Q3 invoices")).toBeTruthy());
+    expect(screen.queryByText("Lookup")).toBeNull();
+    unmount();
+    render(<AsRole role="admin"><MemoryRouter initialEntries={["/somewhere"]}><Harness /></MemoryRouter></AsRole>);
+    await user.keyboard("gl");
+    expect(where()).toBe("/lookup");
+    await user.keyboard("?");
+    expect((await screen.findByRole("dialog", { name: "Keyboard shortcuts" })).textContent).toContain("Lookup");
   });
 
   it("does not open over another dialog", async () => {

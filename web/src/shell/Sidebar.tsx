@@ -6,12 +6,14 @@
 import { ShieldCheck } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
-import { isCurrent, SECTIONS } from "./sections";
+import { useCan } from "../session/SessionGate";
+import { isCurrent, sectionsFor } from "./sections";
 
 export function Sidebar({ activeCount, open, onNavigate }: {
   activeCount: number; open: boolean; onNavigate: () => void;
 }) {
   const { pathname } = useLocation();
+  const can = useCan();
   return (
     <nav id="app-sidebar" className="sidebar" aria-label="Main" data-open={open || undefined}>
       <div className="sidebar-brand">
@@ -22,7 +24,7 @@ export function Sidebar({ activeCount, open, onNavigate }: {
         </span>
       </div>
       <ul className="sidebar-list">
-        {SECTIONS.map(({ key, label, icon: Icon, to }) => {
+        {sectionsFor(can("admin")).map(({ key, label, icon: Icon, to }) => {
           const current = isCurrent(to, pathname);
           return (
             <li key={key}>

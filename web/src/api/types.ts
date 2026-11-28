@@ -201,6 +201,15 @@ export interface Receipt {
   versions: { detection: ReceiptVersions | null; verification: ReceiptVersions | null };
 }
 
+/** web W56 (redesign E3): where a value was found in scheduled sources (POST /v1/lookup).
+ *  Never the value: each match is a finding's masked place and status. */
+export interface LookupMatch {
+  source: string; locator: string; coverage: string; structural_path: string | null; finding_id: string;
+  status: "current" | "unverified" | "not_detected" | "asset_not_listed"; suppressed: boolean;
+}
+export interface LookupResult { entity: string; matches: LookupMatch[]; awaiting_rescan: string[] }
+export interface LookupRecord { actor: string; entity: string; matches: number; looked_up_ms: number }
+
 export interface OutcomeCounts { detected: number; redacted: number; not_redacted: number; awaiting: number }
 /** web W12 (PRD R2): occurrences, and the same counts in unique values (missing in counts saved
  *  before W12). A value whose occurrences ended differently counts once in each outcome. */

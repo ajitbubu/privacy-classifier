@@ -69,6 +69,10 @@ const TABLE: Record<string, ErrorCopy> = {
                      fix: "This page now shows its current state." },
   named_actor_required: { title: "Approvals need a named person.",
                           fix: "Sign in with your own API key (PII_API_KEYS_FILE)." },
+  // web W56: the lookup's own refusals
+  unknown_data_type: { title: "That data type can't be looked up.", fix: "Choose another data type." },
+  hmac_key_unavailable: { title: "Lookups aren't available: the fingerprint key isn't loaded.",
+                          fix: "Ask an administrator to set PII_HMAC_KEYRING and restart the API." },
   role_required: { title: "Your role does not allow this.",
                    fix: "Ask an administrator to do it, or to change your role." },
   keep_reason_required: { title: "Keeping a finding needs a reason.",

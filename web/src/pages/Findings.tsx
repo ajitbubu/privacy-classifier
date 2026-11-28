@@ -18,6 +18,7 @@ import type {
 import { CATEGORY_SHORT } from "../categories";
 import { useAnnounce } from "../components/Announcer";
 import { ScoreTile } from "../components/ScoreTile";
+import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { reasonCopy } from "../copy/reasons";
 import { confidence, foundBy } from "../detections";
@@ -259,18 +260,13 @@ export function Findings() {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <h1 className="page-title">Findings</h1>
-          <p className="page-lede">Every sensitive item found in your uploads and sources. Values are always shown masked.</p>
-        </div>
-        <div className="header-actions">
+      <PageHeader title="Findings" meta="Uploads and sources · values are always shown masked"
+        actions={<div className="header-actions">
           <Button variant="outline" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>
             <Download aria-hidden="true" />Export CSV
           </Button>
           <Button variant="default" as={Link} to="/reports"><Plus aria-hidden="true" />Create Report</Button>
-        </div>
-      </header>
+        </div>} />
 
       <RoleBanner need="reviewer" what="Marking a finding not sensitive" />
 

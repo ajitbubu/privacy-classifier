@@ -12,20 +12,24 @@ import { useNavigate } from "react-router-dom";
 
 import { api } from "../api/client";
 import { AccessibleDialog } from "../components/AccessibleDialog";
-import { SECTIONS } from "./sections";
+import { useCan } from "../session/SessionGate";
+import { SECTIONS, sectionsFor } from "./sections";
 
 interface Entry { id: string; label: string; kind: "Page" | "Scan" | "Source"; detail?: string; to: string }
 
 /** "g" then one of these letters; Redaction is "x", as "r" is Reports. */
 export const JUMPS: Record<string, string> = {
   o: "/", s: "/sources", c: "/scans", f: "/findings", p: "/policies", x: "/redaction", r: "/reports",
+  l: "/lookup",  // web W56: admins only
 };
-const JUMP_LABELS = Object.entries(JUMPS).map(([key, to]) => [key, SECTIONS.find((s) => s.to === to)!.label]);
+const jumpsFor = (isAdmin: boolean) => Object.entries(JUMPS)
+  .map(([key, to]) => ({ key, to, section: SECTIONS.find((s) => s.to === to)! }))
+  .filter(({ section }) => !section.admin || isAdmin);
 
 const MAX_SHOWN = 50;
 
-const PAGES: Entry[] = [
-  ...SECTIONS.map((s) => ({ id: `page:${s.key}`, label: s.label, kind: "Page" as const, to: s.to })),
+const pagesFor = (isAdmin: boolean): Entry[] => [
+  ...sectionsFor(isAdmin).map((s) => ({ id: `page:${s.key}`, label: s.label, kind: "Page" as const, to: s.to })),
   { id: "page:new", label: "New Scan", kind: "Page", detail: "Upload files", to: "/scans/new" },
 ];
 
@@ -40,6 +44,7 @@ const otherDialogOpen = () => document.querySelector("[role='dialog'], [role='al
 /** Cmd/Ctrl K, "g" then a letter, and "?" (web W57). */
 export function useShortcuts(openPalette: () => void, openHelp: () => void) {
   const navigate = useNavigate();
+  const isAdmin = useCan()("admin");
   useEffect(() => {
     let awaitingJump = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -54,7 +59,7 @@ export function useShortcuts(openPalette: () => void, openHelp: () => void) {
       if (awaitingJump) {
         awaitingJump = false;
         clearTimeout(timer);
-        const to = JUMPS[event.key.toLowerCase()];
+        const to = jumpsFor(isAdmin).find((j) => j.key === event.key.toLowerCase())?.to;
         if (to) {
           event.preventDefault();
           navigate(to);
@@ -71,11 +76,12 @@ export function useShortcuts(openPalette: () => void, openHelp: () => void) {
     };
     window.addEventListener("keydown", onKey);
     return () => { window.removeEventListener("keydown", onKey); clearTimeout(timer); };
-  }, [navigate, openPalette, openHelp]);
+  }, [navigate, openPalette, openHelp, isAdmin]);
 }
 
 export function CommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
   const navigate = useNavigate();
+  const isAdmin = useCan()("admin");
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const [loaded, setLoaded] = useState<{ entries: Entry[]; truncated: boolean; failed: boolean } | null>(null);
@@ -109,10 +115,10 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 
   const shown = useMemo(() => {
     const wanted = query.trim().toLowerCase();
-    return [...PAGES, ...(loaded?.entries ?? [])]
+    return [...pagesFor(isAdmin), ...(loaded?.entries ?? [])]
       .filter((e) => !wanted || e.label.toLowerCase().includes(wanted))
       .slice(0, MAX_SHOWN);
-  }, [query, loaded]);
+  }, [query, loaded, isAdmin]);
   const current = shown[Math.min(active, shown.length - 1)];
 
   useEffect(() => {
@@ -157,13 +163,14 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
 }
 
 export function ShortcutHelp({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const isAdmin = useCan()("admin");
   return (
     <AccessibleDialog open={open} onClose={onClose} title="Keyboard shortcuts"
                       footer={<button type="button" className="palette-close" data-autofocus onClick={onClose}>Close</button>}>
       <dl className="shortcut-list">
         <div className="shortcut-row"><dt><kbd>Ctrl</kbd> or <kbd>⌘</kbd> + <kbd>K</kbd></dt><dd>Go to a page, scan or source</dd></div>
-        {JUMP_LABELS.map(([key, label]) => (
-          <div key={key} className="shortcut-row"><dt><kbd>g</kbd> then <kbd>{key}</kbd></dt><dd>{label}</dd></div>
+        {jumpsFor(isAdmin).map(({ key, section }) => (
+          <div key={key} className="shortcut-row"><dt><kbd>g</kbd> then <kbd>{key}</kbd></dt><dd>{section.label}</dd></div>
         ))}
         <div className="shortcut-row"><dt><kbd>?</kbd></dt><dd>This list</dd></div>
       </dl>

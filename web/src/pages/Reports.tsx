@@ -15,6 +15,7 @@ import type { NewReport, ReportKind, ReportMeta } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { redactedShare } from "../components/CountTile";
+import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Checkbox, SearchField, Select, Table, TableBody, TableCell, TableHead, TableHeader,
          TableRow } from "../ds";
@@ -148,15 +149,10 @@ export function Reports() {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <h1 className="page-title">Reports</h1>
-          <p className="page-lede">Records for auditors and regulators: what you hold, where it lives, and what was redacted. Every value in them is masked; none is a compliance certification.</p>
-        </div>
-        <Button variant="default" disabled={!canMake} onClick={() => setDialog("summary")}>
+      <PageHeader title="Reports" meta="Every value in them is masked; none is a compliance certification"
+        actions={<Button variant="default" disabled={!canMake} onClick={() => setDialog("summary")}>
           <Plus aria-hidden="true" />Create Report
-        </Button>
-      </header>
+        </Button>} />
 
       <RoleBanner need="reviewer" what="Making a report" />
 

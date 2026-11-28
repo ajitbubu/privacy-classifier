@@ -14,6 +14,7 @@ import { api, ApiError } from "../api/client";
 import type { Catalog, OverviewCategory, Policy, Style } from "../api/types";
 import { CATEGORY_LABELS, CATEGORY_SHORT } from "../categories";
 import { useAnnounce } from "../components/Announcer";
+import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatDate } from "../format";
@@ -139,12 +140,7 @@ export function Policies() {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <h1 className="page-title">Policies</h1>
-          <p className="page-lede">Each policy sets what to look for, how sure a match must be, and how to mask it. Packs come with the product; your own are saved from Configure Detection.</p>
-        </div>
-      </header>
+      <PageHeader title="Policies" meta="What to look for, how sure a match must be, how to mask it · your own are saved from Configure Detection" />
 
       <RoleBanner need="admin" what="Saving or duplicating a policy" />
       {failed && !rows.length && <p role="alert" className="inline-error">{errorCopy(failed.code).title}</p>}

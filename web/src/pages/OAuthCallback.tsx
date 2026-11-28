@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import { errorCopy } from "../copy/errors";
+import { PageHeader } from "../components/PageHeader";
 
 type Outcome = { ok: true; username: string | null } | { ok: false; code: string } | null;
 
@@ -32,6 +33,7 @@ export function OAuthCallback() {
 
   return (
     <section className="page oauth-callback" aria-live="polite">
+      <PageHeader title="Source Sign-In" />
       {outcome === null && <p>Finishing the sign-in…</p>}
       {outcome?.ok && (
         <p className="src-note sf-ok"><CheckCircle2 aria-hidden="true" />

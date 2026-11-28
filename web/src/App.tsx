@@ -6,6 +6,7 @@ import { Configure } from "./pages/Configure";
 import { OAuthCallback } from "./pages/OAuthCallback";
 import { DetectionReview } from "./pages/DetectionReview";
 import { Findings } from "./pages/Findings";
+import { Lookup } from "./pages/Lookup";
 import { Overview } from "./pages/Overview";
 import { Policies } from "./pages/Policies";
 import { Placeholder } from "./pages/Placeholder";
@@ -30,6 +31,7 @@ export const ROUTES = {
   redaction: "/redaction",  // web W28
   policies: "/policies",  // web W27
   sources: "/sources",  // web W22
+  lookup: "/lookup",  // web W56 (redesign E3): admins
   runningScans: "/scans",
   upload: "/scans/new",
   configure: "/scans/:id/configure",
@@ -62,6 +64,7 @@ export function App() {
           <Route path={ROUTES.redaction} element={<Redaction />} />
           <Route path={ROUTES.policies} element={<Policies />} />
           <Route path={ROUTES.sources} element={<Sources />} />
+          <Route path={ROUTES.lookup} element={<Lookup />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />
