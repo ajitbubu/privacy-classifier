@@ -702,6 +702,35 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   logged; a pattern too slow on the sample is refused (custom_type_pattern_too_slow), as a
   scan would fail the file. Named key, admin only. Built 2026-11-27.
 
+### Phase 5 — the UI redesign (docs/plans/2026-11-27-ui-redesign-plan.md, CEO and eng reviewed)
+
+The look is C "Control Room", chosen at the P0 look gate (2026-11-28; docs/designs/ui-redesign-p0/).
+Restyle only: the flow, routes and steps stay (redesign R4). Detection and redaction stay apart (K19).
+
+- [x] **W52** Foundation (P1): app tokens for light and dark in web/src/styles/tokens.css, mapped
+  onto the design system's own CSS variables so its reused parts follow; every hard-coded color
+  in app.css moved to tokens; JetBrains Mono for shapes; a theme switch (light, dark, system)
+  setting the design system's `data-theme` attribute, kept in localStorage as a convenience;
+  a new Sidebar and TopBar replacing the Rail. Tests: AA contrast for every text pair in both
+  themes; every mapped design-system variable still exists in the vendored bundle; no raw color
+  in app.css; the switch survives a storage that throws.
+  Built 2026-11-28: tokens.css holds every raw color (C's values; buttons keep #2563eb in dark, as
+  white on #3b82f6 fails AA, and links get their own lighter token); app.css's ~97 raw colors moved
+  to tokens; the DS's `--radius` is 4 px; JetBrains Mono through @fontsource; the two DS parts that
+  fix their own colors and are used here (Checkbox, info Badge) re-pointed at tokens; Sidebar
+  (nav "Main", shared shell/sections.ts list) and TopBar (section, theme switch, Sign Out, phone
+  menu) replace the Rail, retired with its test. Differences from the redesign plan, order only:
+  the PageHeader, Section and EmptyState primitives come with their first use in W53, and the
+  Lookup entry joins the sidebar with its screen (W56). Pages keep their layouts until W53-W59.
+- [ ] **W53** Most-seen screens (P2), with Advanced folding (redesign R3) and Configure starting
+  with every built-in data type (R5).
+- [ ] **W54** Detection and redaction screens (P3) and the document viewer (E1).
+- [ ] **W55** Verification receipt per redacted copy (E2), with migration 0032.
+- [ ] **W56** Person lookup screen over /v1/lookup (E3; sources only, R6).
+- [ ] **W57** Command palette and shortcuts, navigation only (E4; its own PR, P1b).
+- [x] **W58** Dark theme (E5), delivered with W52's tokens (2026-11-28).
+- [ ] **W59** Section screens (P4).
+
 ## PRD coverage
 
 | PRD | Status today | Task | | PRD | Status today | Task |

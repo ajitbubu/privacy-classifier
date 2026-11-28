@@ -1,0 +1,145 @@
+/* web W52 (UI redesign P1): the app's tokens, from the look chosen at the P0 look gate (C
+   "Control Room", docs/designs/ui-redesign-p0/). Raw color values live here and nowhere else in
+   the app's CSS (tokens.test.ts fails on a raw color in app.css).
+
+   The first block of each theme sets the design system's own variables (web/src/ds/tokens.css),
+   so its reused parts (buttons, tables, inputs, dialogs) follow the new look; every name mapped
+   must still exist in the vendored copy (tokens.test.ts). The rest are the app's own.
+
+   The theme is the design system's `data-theme` attribute on <html> (theme.ts sets it, light or
+   dark, from the person's choice or the system's). Every text pair here passes WCAG AA in both
+   themes (tokens.test.ts). */
+
+:root {
+  /* --- the design system's variables ----------------------------------------------- */
+  --background: #f4f6f9;
+  --foreground: #0b1220;
+  --card: #ffffff;
+  --card-foreground: #0b1220;
+  --popover: #ffffff;
+  --popover-foreground: #0b1220;
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f7;
+  --secondary-foreground: #0b1220;
+  --muted: #eef2f7;
+  --muted-foreground: #4f5b6d;
+  --accent: #e5ecf8;
+  --accent-foreground: #0b1220;
+  --highlight: #e5ecf8;
+  --destructive: #dc2626;
+  --success: #15803d;
+  --success-foreground: #ffffff;
+  --warning: #d97706;
+  --warning-foreground: #0b1220;
+  --border: #d9dfe7;
+  --input: #c3ccd8;
+  --ring: #2563eb;
+  --sidebar: #e9edf2;
+  --sidebar-foreground: #0b1220;
+  --sidebar-primary: #2563eb;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #dbe3ee;
+  --sidebar-accent-foreground: #0b1220;
+  --sidebar-border: #d9dfe7;
+  --sidebar-ring: #2563eb;
+  --sidebar-active: #2563eb;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius: 4px;                  /* C: 4 px corners; the DS derives its other radii from it */
+
+  /* --- the app's own ------------------------------------------------------------------ */
+  --text-faint: #5f6b7e;          /* secondary lines, still AA */
+  --link: #1d4ed8;                /* text links and accent text */
+  --on-accent: #ffffff;           /* text on a solid colored fill */
+  --success-subtle: #e7f5ec;
+  --success-ink: #14532d;
+  --warning-ink: #92400e;
+  --review-bg: #fdf0e7;           /* "needs review": dashed outlines and notes */
+  --review-ink: #9a3412;
+  --line-strong: #64748b;
+  --solid-neutral: #2a3547;       /* the "not redacted" fill */
+  --stage: #2a3547;               /* the backdrop behind a page view */
+  --redaction-box: #0d1120;       /* a black box drawn over a value */
+  --code-bg: #0d1120;
+  --code-fg: #e6eaf2;
+  --code-comment: #9aa4b8;
+  --logo-bg: #ffffff;             /* connector logos are drawn for white */
+  --chip-overlay: rgb(255 255 255 / 0.9);
+  --edge-dark: rgb(0 0 0 / 0.18);
+  --shadow-sticky: 0 2px 6px rgb(15 23 42 / 0.06);
+  --shadow-sheet: 0 6px 18px rgb(0 0 0 / 0.35);
+
+  /* Category colors: fill, tint, ink (ink on tint passes AA). */
+  --cat-pi: #086de8;     --cat-pi-tint: #e7f0fd;     --cat-pi-ink: #0753b0;
+  --cat-phi: #2ab3a0;    --cat-phi-tint: #e1f5f2;    --cat-phi-ink: #0b6458;
+  --cat-pfi: #f59e3b;    --cat-pfi-tint: #fef0df;    --cat-pfi-ink: #8a4a00;
+  --cat-sens: #741af2;   --cat-sens-tint: #f1e8fe;   --cat-sens-ink: #5b12c2;
+  --cat-oid: #94a3b8;    --cat-oid-tint: #f1f3f6;    --cat-oid-ink: #3f4b5e;
+  --cat-cred: #092339;   --cat-cred-tint: #e3e7ec;   --cat-cred-ink: #092339;
+  --cat-custom: #9d174d; --cat-custom-tint: #fce7f1; --cat-custom-ink: #9d174d;
+
+  /* Type, shape, density (C: compact). */
+  --app-font-size: 12.5px;
+  --app-title-size: 18px;
+  --app-row-height: 30px;
+  --app-radius: 4px;
+  --app-sidebar-width: 232px;
+}
+
+:root[data-theme="dark"] {
+  --background: #0a0e14;
+  --foreground: #dfe6f0;
+  --card: #0f151f;
+  --card-foreground: #dfe6f0;
+  --popover: #0f151f;
+  --popover-foreground: #dfe6f0;
+  --primary: #2563eb;             /* white text on #3b82f6 fails AA; buttons keep #2563eb */
+  --primary-foreground: #ffffff;
+  --secondary: #151d29;
+  --secondary-foreground: #dfe6f0;
+  --muted: #111824;
+  --muted-foreground: #8c99ab;
+  --accent: #16233a;
+  --accent-foreground: #dfe6f0;
+  --highlight: #16233a;
+  --destructive: #f87171;
+  --success: #22c55e;
+  --success-foreground: #0a0e14;
+  --warning: #f59e0b;
+  --warning-foreground: #0a0e14;
+  --border: #1e2733;
+  --input: #2a3545;
+  --ring: #3b82f6;
+  --sidebar: #0d121a;
+  --sidebar-foreground: #dfe6f0;
+  --sidebar-primary: #3b82f6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #16233a;
+  --sidebar-accent-foreground: #dfe6f0;
+  --sidebar-border: #1e2733;
+  --sidebar-ring: #3b82f6;
+  --sidebar-active: #3b82f6;
+
+  --text-faint: #7d8a9c;
+  --link: #60a5fa;
+  --success-subtle: #0f2a1b;
+  --success-ink: #86efac;
+  --warning-ink: #fcd34d;
+  --review-bg: #2a1a0e;
+  --review-ink: #fdba74;
+  --line-strong: #8c99ab;
+  --stage: #05080d;
+  --redaction-box: #000000;
+  --code-bg: #05080d;
+  --chip-overlay: rgb(15 21 31 / 0.92);
+  --edge-dark: rgb(255 255 255 / 0.18);
+  --shadow-sticky: 0 2px 6px rgb(0 0 0 / 0.4);
+
+  --cat-pi: #3b82f6;     --cat-pi-tint: #0f2547;     --cat-pi-ink: #93c5fd;
+  --cat-phi: #2dd4bf;    --cat-phi-tint: #0b2b28;    --cat-phi-ink: #5eead4;
+  --cat-pfi: #f59e0b;    --cat-pfi-tint: #2e1f08;    --cat-pfi-ink: #fcd34d;
+  --cat-sens: #a78bfa;   --cat-sens-tint: #21183b;   --cat-sens-ink: #c4b5fd;
+  --cat-oid: #94a3b8;    --cat-oid-tint: #18202b;    --cat-oid-ink: #cbd5e1;
+  --cat-cred: #e2e8f0;   --cat-cred-tint: #1b2533;   --cat-cred-ink: #e2e8f0;
+  --cat-custom: #f472b6; --cat-custom-tint: #2f1222; --cat-custom-ink: #f9a8d4;
+}
