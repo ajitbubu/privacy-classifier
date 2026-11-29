@@ -4,7 +4,7 @@
  * hand-synced lists).
  */
 import {
-  Database, EyeOff, FileChartColumn, FileSearch, LayoutDashboard, ScanSearch, ShieldCheck, UserSearch,
+  ClipboardList, Database, EyeOff, FileChartColumn, FileSearch, LayoutDashboard, ScanSearch, ShieldCheck, UserSearch,
   type LucideIcon,
 } from "lucide-react";
 
@@ -12,6 +12,8 @@ export interface Section { key: string; label: string; icon: LucideIcon; to: str
 
 export const SECTIONS: Section[] = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
+  // web W63: the Data Inventory, second so a privacy officer finds it first
+  { key: "inventory", label: "Inventory", icon: ClipboardList, to: "/inventory" },
   { key: "sources", label: "Sources", icon: Database, to: "/sources" },
   { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans" },
   { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },

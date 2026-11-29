@@ -546,6 +546,23 @@ source_events = sa.Table(
     sa.Index("ix_source_events_name", "name", "created_ms"),
 )
 
+# web W61 (migration 0033): who answers for a scheduled source, set by an admin. Keyed by the
+# source's name so it can be set before the first run creates the sources row; free text (a
+# name, team or role), shown and exported, never logged. Each change is also a source event.
+source_owners = sa.Table(
+    "source_owners", metadata,
+    sa.Column("name", sa.String(200), primary_key=True),
+    sa.Column("owner", sa.String(200), nullable=False),
+    sa.Column("set_by", sa.String(200), nullable=False),
+    sa.Column("set_ms", sa.BigInteger, nullable=False),
+)
+OWNER_MAX = 200
+
+# web W62: coverage values that mean every value that could hold a finding was read (a table
+# whose binary columns were skipped counts: its findings come from text columns, all read).
+# jobs/diff.complete_read and the inventory's SQL both use this one tuple.
+COMPLETE_COVERAGES = ("full", "partial:binary_columns_skipped")
+
 # web W7 (migration 0024): a file still streaming into a draft scan. Renewed as its bytes
 # arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
 # web W20 (migration 0030): a file sent in pieces is one too, with its object's key and its
@@ -1477,6 +1494,126 @@ class Store:
                           findings.c.entity)).all()
         return [dict(r._mapping) for r in rows]
 
+    # --- web W62: the Data Inventory's reads ----------------------------------------
+    @staticmethod
+    def _listed_now() -> Any:
+        """Assets the source's latest listing still names (as source_findings): seen in or
+        after its latest completed or partial run, or every asset before any such run."""
+        listed, seen = runs.alias("inv_listed"), runs.alias("inv_seen")
+        latest_listing = (sa.select(sa.func.max(listed.c.started_ms))
+                          .where(listed.c.source_id == assets.c.source_id)
+                          .where(listed.c.status.in_(("completed", "partial"))).scalar_subquery())
+        seen_ms = (sa.select(seen.c.started_ms).where(seen.c.id == assets.c.last_seen_run_id)
+                   .scalar_subquery())
+        return sa.or_(latest_listing.is_(None), seen_ms >= latest_listing)
+
+    def inventory_finding_counts(self, source_id: str | None = None,
+                                 by_asset: bool = False) -> list[dict[str, Any]]:
+        """Findings that still stand, counted per source (or per asset of one source) and per
+        data type, internal label, whether the latest read found it (current) and whether a
+        reviewer marked it not sensitive. A finding stands when its asset is in the latest
+        listing and it is current or its asset's latest read was incomplete (unverified, as
+        jobs/diff.finding_status); a complete read that no longer finds it drops it."""
+        current = (findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+        suppressed = sa.exists().where(suppressions.c.finding_id == findings.c.id)
+        current_flag = sa.case((current, 1), else_=0).label("current")
+        suppressed_flag = sa.case((suppressed, 1), else_=0).label("suppressed")
+        keys: list[Any] = [assets.c.source_id]
+        if by_asset:
+            keys.append(assets.c.id.label("asset_id"))
+        query = (sa.select(*keys, findings.c.entity, findings.c.internal_label, current_flag,
+                           suppressed_flag, sa.func.count().label("count"))
+                 .join(assets, findings.c.asset_id == assets.c.id)
+                 .join(sources, sources.c.id == assets.c.source_id)
+                 .where(sources.c.kind != "upload")
+                 .where(self._listed_now())
+                 .where(sa.or_(current, assets.c.coverage.notin_(COMPLETE_COVERAGES)))
+                 .group_by(*keys, findings.c.entity, findings.c.internal_label, current_flag,
+                           suppressed_flag))
+        if source_id is not None:
+            query = query.where(assets.c.source_id == source_id)
+        with self._read() as conn:
+            rows = [dict(r._mapping) for r in conn.execute(query).all()]
+        return [{**row, "current": bool(row["current"]), "suppressed": bool(row["suppressed"]),
+                 "count": int(row["count"])} for row in rows]
+
+    def inventory_coverage(self) -> list[dict[str, Any]]:
+        """Per scheduled source and coverage class (complete, sampled, metadata_only, failed,
+        partial): how many listed assets, and their newest and oldest read (the finish of the
+        run that last read them)."""
+        read = runs.alias("inv_read")
+        klass = sa.case(
+            (assets.c.coverage.in_(COMPLETE_COVERAGES), "complete"),
+            (assets.c.coverage.like("sampled:%"), "sampled"),
+            (assets.c.coverage == "metadata_only", "metadata_only"),
+            (assets.c.coverage.like("failed:%"), "failed"),
+            else_="partial").label("coverage_class")
+        read_ms = sa.func.coalesce(read.c.finished_ms, read.c.started_ms)
+        query = (sa.select(assets.c.source_id, klass, sa.func.count().label("count"),
+                           sa.func.max(read_ms).label("newest_ms"),
+                           sa.func.min(read_ms).label("oldest_ms"))
+                 .join(sources, sources.c.id == assets.c.source_id)
+                 .outerjoin(read, read.c.id == assets.c.last_scanned_run_id)
+                 .where(sources.c.kind != "upload")
+                 .where(self._listed_now())
+                 .group_by(assets.c.source_id, klass))
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(query).all()]
+
+    def inventory_assets(self, source_id: str) -> list[dict[str, Any]]:
+        """One source's listed assets: id, masked locator, coverage, metadata and when its latest
+        read finished. Identity and counts only; never a value."""
+        read = runs.alias("inv_read")
+        query = (sa.select(assets.c.id, assets.c.locator, assets.c.coverage,
+                           assets.c.asset_metadata,
+                           sa.func.coalesce(read.c.finished_ms, read.c.started_ms).label("read_ms"))
+                 .outerjoin(read, read.c.id == assets.c.last_scanned_run_id)
+                 .where(assets.c.source_id == source_id)
+                 .where(self._listed_now())
+                 .order_by(assets.c.locator))
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(query).all()]
+
+    def deleted_sources(self) -> dict[str, int]:
+        """web W62: source name -> when its definition was last deleted (a "deleted" source
+        event). Job-file sources leave no such event."""
+        query = (sa.select(source_events.c.name, sa.func.max(source_events.c.created_ms))
+                 .where(source_events.c.action == "deleted").group_by(source_events.c.name))
+        with self._read() as conn:
+            return {str(row[0]): int(row[1]) for row in conn.execute(query).all()}
+
+    def latest_finished_runs(self) -> dict[str, str]:
+        """web W62: each scheduled source's newest finished run id (any outcome), the key of the
+        inventory's per-source caches: a new finished run replaces them."""
+        newest = (sa.select(runs.c.source_id, sa.func.max(runs.c.started_ms).label("started"))
+                  .where(runs.c.finished_ms.is_not(None)).group_by(runs.c.source_id).subquery())
+        query = (sa.select(runs.c.source_id, runs.c.id)
+                 .join(newest, sa.and_(newest.c.source_id == runs.c.source_id,
+                                       newest.c.started == runs.c.started_ms))
+                 .where(runs.c.finished_ms.is_not(None)))
+        with self._read() as conn:
+            return {str(r.source_id): str(r.id) for r in conn.execute(query).all()}
+
+    def inventory_name_candidates(self, source_id: str | None = None) -> list[dict[str, Any]]:
+        """Data types that metadata-only assets' column names suggest (name_based_candidates):
+        (source_id, asset_id, entity), never a detection."""
+        query = (sa.select(assets.c.source_id, assets.c.id, assets.c.asset_metadata)
+                 .join(sources, sources.c.id == assets.c.source_id)
+                 .where(sources.c.kind != "upload")
+                 .where(assets.c.coverage == "metadata_only")
+                 .where(self._listed_now()))
+        if source_id is not None:
+            query = query.where(assets.c.source_id == source_id)
+        with self._read() as conn:
+            rows = conn.execute(query).all()
+        out = []
+        for r in rows:
+            entities = {c.get("entity") for c in (r.asset_metadata or {}).get("name_based_candidates", [])
+                        if isinstance(c, dict)}
+            out += [{"source_id": r.source_id, "asset_id": r.id, "entity": e}
+                    for e in sorted(e for e in entities if isinstance(e, str))]
+        return out
+
     # web W25: the Findings page's rows for one upload scan
     def upload_occurrences(self, scan_id: str, approval_id: str | None) -> list[dict[str, Any]]:
         """A scan's current occurrences with their file, shape, score and the decision the
@@ -1749,6 +1886,42 @@ class Store:
             conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
             self._source_event(conn, name, kind, "deleted", None, actor)
         return True
+
+    def set_source_owner(self, name: str, owner: str, actor: str) -> dict[str, Any]:
+        """web W61: set the owner of a scheduled source (one that has run, or a saved or folder
+        source that has not yet). Upload sources and unknown names are refused
+        (source_not_found); blank or over OWNER_MAX characters is owner_invalid."""
+        owner = owner.strip()
+        if not owner or len(owner) > OWNER_MAX:
+            raise StoreError("owner_invalid")
+        values = {"name": name, "owner": owner, "set_by": actor, "set_ms": self.clock()}
+        for attempt in (1, 2):  # two first settings at once: the second insert loses, then updates
+            try:
+                with self.engine.begin() as conn:
+                    kind = conn.execute(sa.select(sources.c.kind)
+                                        .where(sources.c.name == name)).scalar()
+                    if kind is None:
+                        kind = conn.execute(sa.select(folder_sources.c.kind)
+                                            .where(folder_sources.c.name == name)).scalar()
+                    if kind is None or kind == "upload":
+                        raise StoreError("source_not_found")
+                    changed = conn.execute(source_owners.update()
+                                           .where(source_owners.c.name == name)
+                                           .values(**values)).rowcount
+                    if not changed:
+                        conn.execute(source_owners.insert().values(**values))
+                    self._source_event(conn, name, kind, "owner_set", None, actor)
+                return values
+            except sa.exc.IntegrityError:
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
+
+    def source_owners(self) -> dict[str, dict[str, Any]]:
+        """web W61: source name -> {owner, set_by, set_ms}."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(source_owners)).all()
+        return {r.name: {"owner": r.owner, "set_by": r.set_by, "set_ms": r.set_ms} for r in rows}
 
     def record_source_event(self, name: str, kind: str, action: str, outcome: str | None,
                             actor: str) -> None:

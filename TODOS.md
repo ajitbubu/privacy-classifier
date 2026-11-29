@@ -332,3 +332,33 @@
   (up to PII_RETENTION_DAYS, 7 by default) is not searched, so a person's value there is not
   found. Needs: a keyed fingerprint match over upload findings, under the K8 and K15 rules, and
   tests; then the screen drops its "uploads are not searched" line.
+
+## From /plan-eng-review of the Data Inventory, 2026-11-29 (docs/designs/data-inventory.md)
+
+- [ ] **Persona home screens (P3).** Deferred in the eng review (D9): with only the DPO persona, a
+  setting would choose between one home screen and the current one.
+  - **What:** a persona per person (DPO, security, legal, analyst) that chooses the home screen and
+    default views. It grants nothing: roles stay viewer < reviewer < admin (memo premise 5).
+  - **Why:** "persona basis" was the user's first ask (office hours, 2026-11-29).
+  - **Pros:** a recorded place to restart once a second persona exists. **Cons:** a per-actor
+    settings table and migration (with downgrade), a picker, and a home screen per persona.
+  - **Context:** build after the 5 DPO demos (docs/memos/data-inventory-dpo.md, KILL/CONTINUE
+    2026-12-13) if they validate the inventory; start in web/src/shell (TopBar, Sidebar) and store.py.
+  - **Depends on / blocked by:** the Data Inventory shipping; the memo's KILL/CONTINUE result.
+
+## From /plan-design-review of the Data Inventory, 2026-11-29 (docs/designs/data-inventory.md)
+
+- [ ] **Write a DESIGN.md (P3).** Approved in the design review (D22): the repository has no
+  DESIGN.md, so every design review and new page re-derives the look from code and old plans.
+  - **What:** one DESIGN.md holding the app's design rules: type (Inter 13/14 px body, 20/24 px
+    titles, JetBrains Mono for shapes and IDs), density (36 px rows, right-aligned numbers),
+    colour (graphite neutrals, one accent, category dots; completed and "none found" grey, never
+    green), badges from status/badges.tsx only, surfaces not cards, motion, breakpoints.
+  - **Why:** the rules live in three places today: docs/plans/2026-11-27-ui-redesign-plan.md §1,
+    web/src/styles/tokens.css and the header comment of web/src/status/badges.tsx.
+  - **Pros:** reviews and builders calibrate against one file. **Cons:** one more document to keep
+    in step with tokens.css.
+  - **Context:** start with /design-consultation, seeded from the three sources above; keep tokens
+    in tokens.css as the values and cite them by name.
+  - **Depends on / blocked by:** after the 5 DPO demos (2026-12-13); nothing blocks it.
+

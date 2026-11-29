@@ -772,6 +772,43 @@ Restyle only: the flow, routes and steps stay (redesign R4). Detection and redac
   the Redacted Log stays a tab of Scan Results and the sign-in form keeps its card, both in the new
   tokens. e2e flow 10 visits Lookup too; flow 10b checks the lookup keeps no value.
 
+### Phase 6 — the Data Inventory (docs/designs/data-inventory.md; office hours, eng, design and eng re-review)
+
+The DPO's live replacement for the inventory spreadsheet (memo docs/memos/data-inventory-dpo.md;
+demo test by 2026-12-13). Decisions are cited by the design doc's IDs: eng D9-D44, design DD3-DD22.
+
+- [x] **W60** One spreadsheet guard and one data-type name for every export (D16, D17, D25, D28):
+  a public guard (prefixes = + - @ tab CR) used by the job report, the Reports page, the Redacted
+  Log and Findings exports, CSV with a leading ', XLSX with every cell typed text; one public
+  type_name in policy/catalog.py replacing the copies in api/findings.py and api/reports.py. The
+  Findings export gains the tab and CR prefixes; every other column, order and value unchanged.
+  Built 2026-11-29: transform/spreadsheet.py csv_cell (the four exports' copies removed) and
+  policy/catalog.py type_name; XLSX text cells come with the first XLSX export (W62).
+- [x] **W61** An owner per scheduled source (D14, D19, D29), migration 0033 with a downgrade: keyed
+  by source name so it can be set before the first run, admin only, audited (who, when), at most
+  200 characters, refused for the shared key and unknown names.
+  Built 2026-11-29: table source_owners, Store.set_source_owner (an owner_set source event per
+  change) and source_owners(); PUT /v1/sources/{name}/owner (admin, named key; 422 owner_invalid,
+  404 source_not_found, upload sources included).
+- [x] **W62** The inventory server, api/inventory.py and its routes (D12-D44): systems with their
+  objects (latest listing only; mail rolled up per mailbox), object type and shape derived on the
+  server, groups, the data-type filter (any of), counting and risk from the findings still
+  standing, "Column names only" and "Sampled" states, the two per-source caches, and the CSV and
+  XLSX export with its About sheet.
+  Built 2026-11-29: api/inventory.py (systems, objects, derivation table, mailbox roll-up and
+  admin labels, the any-of filter, groups, Standing: risk, Needs action and types), store reads
+  (inventory_finding_counts with COMPLETE_COVERAGES, shared with jobs/diff; inventory_coverage,
+  inventory_assets, inventory_name_candidates, latest_finished_runs, deleted_sources),
+  api/inventory_export.py (CSV per level with "#" caveats, XLSX Systems/Objects/About with text
+  cells), GET /v1/inventory, /v1/inventory/sources/{name} and /v1/inventory/export.
+- [x] **W63** The Inventory section (DD3-DD21): /inventory and /inventory/sources/<name>, the
+  three counts, filters and groups in the URL, the states, the inline owner edit for admins,
+  narrow-screen layouts, keyboard and screen-reader behaviour, Inventory second in the sidebar.
+  Built 2026-11-29: pages/Inventory.tsx, pages/InventorySystem.tsx and pages/inventoryParts.tsx
+  (query in the address, chips +N, risk and coverage cells, inline owner edit, export menu);
+  TIER and INVENTORY in status/badges.tsx; the chosen data types carry into a system's link;
+  e2e flow 11 scans a folder in place, opens its system, goes Back and exports.
+
 ## PRD coverage
 
 | PRD | Status today | Task | | PRD | Status today | Task |

@@ -487,3 +487,51 @@ export interface RedactionOverview {
           files_done: number; files_written: number; files_not_redacted: number;
           reasons: { reason: string; files: number }[]; downloadable: boolean; files_state: string }[];
 }
+
+// --- web W63: the Data Inventory (GET /v1/inventory, /v1/inventory/sources/{name}) ------------
+/** Risk of a row: the highest tier of the findings still standing, else column names only or
+ *  none found. Never "low" for nothing found. */
+export type InventoryRisk = "RESTRICTED" | "CONFIDENTIAL" | "column_names_only" | "none_found";
+export type InventoryCoverageClass = "failed" | "partial" | "metadata_only" | "sampled" | "complete";
+export interface InventoryType {
+  entity: string; name: string; category: string;
+  unverified: boolean;  // seen only in an earlier read; the latest read was incomplete
+  from_column_names: boolean;  // suggested by a column name; never a detection
+}
+export interface InventoryCoverage {
+  worst: InventoryCoverageClass; counts: Record<InventoryCoverageClass, number>;
+  sample: { read: string; total: string } | null; not_fully_read: boolean;
+}
+export interface InventoryOwner { owner: string; set_by: string; set_ms: number }
+export interface InventorySystem {
+  name: string; source_id: string | null; kind: string;
+  state: "scanned" | "not_scanned_yet" | "no_longer_scanned"; deleted_ms: number | null;
+  run_state: "scanning" | "paused" | "stopped" | "failed" | null;
+  run: { status: string | null; finished_ms: number | null; error_code: string | null } | null;
+  risk: InventoryRisk | null; types: InventoryType[]; needs_action: number; regulations: string[];
+  owner: InventoryOwner | null; coverage: InventoryCoverage | null; objects: number;
+  newest_ms: number | null; oldest_ms: number | null;
+}
+export interface InventoryGroups {
+  by: string; overlap: boolean; items: { id: string; count: number; systems?: string[] }[];
+}
+export interface InventoryPage {
+  counts: { systems: number; high_risk: number; not_fully_read: number };
+  systems: InventorySystem[]; groups: InventoryGroups | null;
+  range: { newest_ms: number | null; oldest_ms: number | null };
+  types_present: { entity: string; name: string }[];
+}
+export interface InventoryObject {
+  key: string; name: string; object_type: string; shape: string; risk: InventoryRisk;
+  types: InventoryType[]; needs_action: number; regulations: string[]; coverage: InventoryCoverage;
+  newest_ms: number | null; oldest_ms: number | null; messages: number | null;
+}
+export interface InventorySystemPage {
+  system: InventorySystem; objects: InventoryObject[]; total: number; offset: number; page: number;
+  groups: InventoryGroups | null;
+}
+export interface InventoryQuery {
+  type?: string[]; kind?: string; shape?: string; object_type?: string; regulation?: string;
+  q?: string; high_risk?: boolean; not_fully_read?: boolean; group?: string; value?: string;
+  offset?: number;
+}

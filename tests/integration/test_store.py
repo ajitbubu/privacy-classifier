@@ -98,6 +98,52 @@ def test_schema_version_mismatch_refuses_to_open(store, url):
     assert error.value.code == "store_schema_version_mismatch"
 
 
+# web W61: an owner per scheduled source, keyed by name, audited; migration 0033 rolls back
+def test_source_owner_set_before_and_after_the_first_run(store):
+    store.ensure_source("share", "fs")
+    store.add_folder_source("finance", "/tmp/finance", None, "admin", scan_now=False)
+    first = store.set_source_owner("share", "  HR Ops team  ", "asha")
+    assert first["owner"] == "HR Ops team" and first["set_by"] == "asha"
+    store.set_source_owner("finance", "Finance", "asha")  # saved, not yet run
+    store.set_source_owner("share", "People team", "ravi")  # a change keeps one row
+    owners = store.source_owners()
+    assert set(owners) == {"share", "finance"}
+    assert owners["share"]["owner"] == "People team" and owners["share"]["set_by"] == "ravi"
+    events = [e["action"] for e in store.source_events("share")]
+    assert events.count("owner_set") == 2
+    assert all("People team" not in str(e) for e in store.source_events())  # text stays on the row
+
+
+@pytest.mark.parametrize("name, owner, code", [
+    ("nobody", "Team", "source_not_found"),
+    ("upload", "Team", "source_not_found"),
+    ("share", "   ", "owner_invalid"),
+    ("share", "x" * 201, "owner_invalid"),
+])
+def test_source_owner_refusals(store, name, owner, code):
+    store.ensure_source("share", "fs")
+    scan_id = store.create_draft_scan("Q3", "alex", retention_days=7)
+    target = f"upload:{scan_id}" if name == "upload" else name
+    with pytest.raises(StoreError) as error:
+        store.set_source_owner(target, owner, "asha")
+    assert error.value.code == code
+    assert store.source_owners() == {}
+
+
+def test_source_owners_roll_back_and_forward(url):
+    if not url.startswith("sqlite"):
+        return
+    assert store_mod.migrate(url) == store_mod._head_revision()
+    assert store_mod.migrate(url, "0032") == "0032"
+    engine = sa.create_engine(url)
+    with engine.connect() as conn:
+        assert "source_owners" not in sa.inspect(conn).get_table_names()
+    assert store_mod.migrate(url) == store_mod._head_revision()
+    with engine.connect() as conn:
+        assert "source_owners" in sa.inspect(conn).get_table_names()
+    engine.dispose()
+
+
 def test_migration_matches_table_definitions(store):
     from alembic.autogenerate import compare_metadata
     from alembic.runtime.migration import MigrationContext

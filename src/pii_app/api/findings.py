@@ -15,10 +15,19 @@ import io
 from collections import Counter
 from typing import Any, Literal
 
-from ..policy.catalog import CUSTOM_CATEGORY, CUSTOM_EXAMPLE, DATA_TYPES, PACK_LABELS, pack_entities
-from ..policy.policy import FRAMEWORKS, classify
+from ..policy.catalog import (
+    CUSTOM_CATEGORY,
+    CUSTOM_EXAMPLE,
+    DATA_TYPES,
+    PACK_LABELS,
+    pack_entities,
+    pack_labels_for,
+    type_name,
+)
+from ..policy.policy import FRAMEWORKS
 from ..store.store import Store
 from ..transform.results import outcome_of
+from ..transform.spreadsheet import csv_cell
 
 Scope = Literal["uploads", "sources"]
 MAX_SCANS = 500        # newest upload scans read; "truncated" says when older ones were left out
@@ -31,16 +40,6 @@ TOP_TYPES = 6  # web W39: how many data types the Findings page lists by need
 
 def _category(entity: str) -> str:
     return DATA_TYPES[entity][0] if entity in DATA_TYPES else CUSTOM_CATEGORY[0]
-
-
-def _type_name(entity: str) -> str:
-    return DATA_TYPES[entity][1] if entity in DATA_TYPES else entity.removeprefix("CUSTOM_").replace("_", " ").title()
-
-
-def _packs(entity: str) -> list[str]:
-    """Labels of the built packs whose data types include this one (web K12: only those)."""
-    frameworks = {m.framework for m in classify(entity)[1]}
-    return [PACK_LABELS[fw] for fw in PACK_LABELS if fw in frameworks and fw in FRAMEWORKS]
 
 
 def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
@@ -56,7 +55,7 @@ def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
                                         occ["kept"])
             rows.append({
                 "id": occ["id"], "kind": "upload", "entity": occ["entity"],
-                "type_name": _type_name(occ["entity"]), "category": _category(occ["entity"]),
+                "type_name": type_name(occ["entity"]), "category": _category(occ["entity"]),
                 "shape": occ["shape"], "shape_is_example": occ["shape"] is None,
                 "score": occ["score"], "validation": occ["validation"],
                 "detectors": list(occ["detectors"]), "status": status, "reason": reason,
@@ -64,7 +63,7 @@ def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
                 "source_id": scan["id"], "source_name": scan["name"], "source_kind": "upload",
                 "location": occ["file_name"], "locus": occ["locus"], "file_id": occ["scan_file_id"],
                 "found_ms": occ["file_finished_ms"] or scan["finished_ms"] or scan["created_ms"],
-                "packs": _packs(occ["entity"]),
+                "packs": pack_labels_for(occ["entity"]),
             })
             if len(rows) >= MAX_ROWS:
                 return rows, True
@@ -78,7 +77,7 @@ def _source_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
         example = DATA_TYPES[entity][3] if entity in DATA_TYPES else CUSTOM_EXAMPLE
         suppressed = item["suppressed_by"] is not None
         rows.append({
-            "id": item["id"], "kind": "source", "entity": entity, "type_name": _type_name(entity),
+            "id": item["id"], "kind": "source", "entity": entity, "type_name": type_name(entity),
             "category": _category(entity), "shape": example, "shape_is_example": True,
             "score": item["score"], "validation": item["validation"],
             "detectors": list(item["detectors"]),
@@ -87,7 +86,7 @@ def _source_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
             "style": None, "source_id": item["source_id"], "source_name": item["source_name"],
             "source_kind": item["source_kind"], "location": item["locator"],
             "locus": item["structural_path"], "file_id": None, "found_ms": item["first_seen_ms"],
-            "packs": _packs(entity),
+            "packs": pack_labels_for(entity),
             "suppression": ({"actor": item["suppressed_by"], "reason": item["suppressed_reason"],
                              "created_ms": item["suppressed_ms"]} if suppressed else None),
         })
@@ -178,13 +177,9 @@ def export_csv(store: Store, scope: Scope, status: str, category: str | None, pa
     writer = csv.writer(out)
     writer.writerow(CSV_COLUMNS)
 
-    def cell(value: Any) -> Any:
-        text = "" if value is None else str(value)
-        return "'" + text if text[:1] in ("=", "+", "-", "@") else text
-
     for r in rows:
         if _matches(r, status, category, pack_set, source, query):
-            writer.writerow([cell(v) for v in (
+            writer.writerow([csv_cell(v) for v in (
                 scope, r["status"], r["reason"], r["entity"], r["category"], r["shape"],
                 r["shape_is_example"], r["score"], r["source_name"], r["location"], r["locus"],
                 r["found_ms"], "; ".join(r["packs"]))])

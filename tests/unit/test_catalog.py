@@ -6,6 +6,12 @@ KEY = "k" * 32
 MASK_CHARS = set("*X•")
 
 
+# web W60: one plain name for every export and screen
+def test_type_name_is_the_catalog_name_or_a_custom_type_in_title_case():
+    assert catalog.type_name("EMAIL") == catalog.DATA_TYPES["EMAIL"][1]
+    assert catalog.type_name("CUSTOM_EMPLOYEE_CODE") == "Employee Code"
+
+
 def test_catalog_covers_every_policy_entity_and_nothing_else():
     assert set(catalog.DATA_TYPES) == set(ENTITY_TRAITS)
 

@@ -201,6 +201,14 @@ const TABLE: Record<string, ErrorCopy> = {
   source_unavailable: { title: "The file couldn't be read just now.", fix: "Try again; if it keeps failing, scan it again." },
   files_deleted: { title: "This scan's files have been deleted.", fix: "Only the findings are kept." },
   file_too_large_to_view: { title: "This file is too large to show here.", fix: "Its findings are in the tables below." },
+  // web W63: the Data Inventory
+  owner_invalid: { title: "An owner needs 1 to 200 characters.", fix: "Type a name, team or role." },
+  inventory_unknown_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  inventory_unknown_kind: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  inventory_unknown_shape: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  inventory_unknown_object_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  inventory_unknown_regulation: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  inventory_unknown_group: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
 };
 
 /** A connection test's failure: its own copy when there is one, else the code to look up

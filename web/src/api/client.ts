@@ -7,7 +7,7 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
-  Catalog, CustomType, CustomTypeEdit, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, Limits, NewCustomType, NewReport, NewSavedSource, Overview, PatternTry, Policy, Notice, LookupRecord, LookupResult, Preview, QueuedSource, Receipt, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+  Catalog, CustomType, CustomTypeEdit, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, InventoryOwner, InventoryPage, InventoryQuery, InventorySystemPage, Limits, NewCustomType, NewReport, NewSavedSource, Overview, PatternTry, Policy, Notice, LookupRecord, LookupResult, Preview, QueuedSource, Receipt, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -54,6 +54,18 @@ export function findingParams(query: FindingQuery | RedactedLogQuery): string {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {
     if (value !== undefined && value !== "" && value !== null) params.set(key, String(value));
+  }
+  return params.toString();
+}
+
+/** web W63: an inventory query string; types repeat ("type=EMAIL&type=PHONE"), unset filters
+ *  are left out. */
+export function inventoryParams(query: InventoryQuery): string {
+  const params = new URLSearchParams();
+  for (const type of query.type ?? []) params.append("type", type);
+  for (const [key, value] of Object.entries(query)) {
+    if (key === "type" || value === undefined || value === "" || value === false) continue;
+    params.set(key, String(value));
   }
   return params.toString();
 }
@@ -129,6 +141,13 @@ export const api = {
   undoNotSensitive: (id: string) =>
     request<null>("DELETE", `/v1/findings/${encodeURIComponent(id)}/suppression`),
   catalog: () => request<Catalog>("GET", "/v1/catalog"),
+  // web W63: the Data Inventory
+  inventory: (query: InventoryQuery) =>
+    request<InventoryPage>("GET", `/v1/inventory?${inventoryParams(query)}`),
+  inventorySystem: (name: string, query: InventoryQuery) =>
+    request<InventorySystemPage>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}?${inventoryParams(query)}`),
+  setSourceOwner: (name: string, owner: string) =>
+    request<InventoryOwner & { source: string }>("PUT", `/v1/sources/${encodeURIComponent(name)}/owner`, { owner }),
   limits: () => request<Limits>("GET", "/v1/limits"),
   // truncated: the API lists the newest 200 scans only.
   listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),
@@ -348,4 +367,26 @@ export async function uploadFile(scanId: string, file: File,
                             (loaded) => onProgress?.(file.size ? loaded / file.size : 1), signal);
   if (answer.status >= 200 && answer.status < 300) return answer.payload as ScanFile;
   throw failure(answer.status, answer.payload);
+}
+
+/** web W63: the inventory export as a file, fetched so the page can say it is preparing and show
+ *  a failure (a plain link gives neither on a large estate). */
+export async function downloadInventory(query: InventoryQuery, format: "csv" | "xlsx",
+                                        level: "systems" | "objects", system?: string): Promise<{ blob: Blob; name: string }> {
+  const params = inventoryParams({ ...query, group: undefined, value: undefined, offset: undefined });
+  const extra = new URLSearchParams({ format, level, ...(system ? { system } : {}) }).toString();
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/v1/inventory/export?${params ? `${params}&` : ""}${extra}`,
+                           { headers: baseHeaders() });
+  } catch {
+    throw new ApiError(0, "api_unreachable");
+  }
+  if (!response.ok) {
+    if (response.status === 401) unauthorized?.();
+    const payload = await response.json().catch(() => null);
+    throw new ApiError(response.status, typeof payload?.detail === "string" ? payload.detail : `http_${response.status}`);
+  }
+  const stem = system ? `data-inventory-${system}` : "data-inventory";
+  return { blob: await response.blob(), name: format === "xlsx" ? `${stem}.xlsx` : `${stem}-${system ? "objects" : level}.csv` };
 }

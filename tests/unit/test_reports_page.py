@@ -83,6 +83,17 @@ def test_no_value_and_names_are_escaped(env, tmp_path):  # noqa: F811
     assert "<b>alex</b>" not in text and "&lt;b&gt;alex&lt;/b&gt;" in text
 
 
+# web W60: the Reports page CSV uses the shared guard; a scan name chosen by a user can't run
+def test_csv_neutralises_formula_names(env):  # noqa: F811
+    store, storage = env
+    scan_id = scanned(store, storage, [EMAIL_TEXT])
+    store.rename_scan(scan_id, "=cmd|1")
+    for kind in ("summary", "inventory", "risk"):
+        content = build_report(store, kind, "csv", NOW, "alex", pack="GDPR")[1]
+        assert "'=cmd|1" in content, kind
+        assert "\n=cmd|1" not in content and ",=cmd|1" not in content, kind
+
+
 def test_routes_make_list_and_download(monkeypatch, tmp_path):
     from test_upload_api import AUTH, KEY
 

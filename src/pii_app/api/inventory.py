@@ -1,0 +1,453 @@
+"""The Data Inventory (web W62): where personal data lives in the scheduled sources, one row per
+system and, opened, one row per object (table, collection, file, record file, or a mailbox's
+messages rolled up into one row). Built on what scans already record; no value ever.
+
+Rules (docs/designs/data-inventory.md, cited there as D12-D44 and DD3-DD22):
+- Objects count only while the source's latest listing names them (store._listed_now).
+- A finding stands when current, or unverified because its object's latest read was incomplete.
+  "Needs action" counts current findings nobody marked not sensitive (the Findings tab's set);
+  types seen only in unverified findings show marked "not seen in the latest read".
+- Risk is the highest tier of the standing findings nobody marked not sensitive; with none, a
+  metadata-only object whose column names suggest data types is "column_names_only", otherwise
+  "none_found". Never "low" for nothing found: zero findings never means no personal data.
+- "Not fully read" means failed, partly read or column names only; sampled reads are their own
+  state ("sampled"), not counted.
+- Object type and shape are derived here in one table (DERIVATION below) and nowhere else.
+- Two per-source caches, keyed on the source's newest finished run id and built inside the
+  request that needs them: the derived object rows of an opened system, and a small summary
+  (shapes, object types) for grouping systems. Counts and risk are always read live, so a
+  "not sensitive" mark shows at once.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections import Counter, defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from typing import Any
+
+from ..audit.keys import KeyRing
+from ..jobs.jobs import tier_for
+from ..policy.catalog import pack_labels_for, type_name
+from ..policy.policy import RESTRICTED
+from ..store.store import COMPLETE_COVERAGES, Store
+from .overview import category_of
+
+PAGE = 200
+GROUPS = ("kind", "shape", "object_type", "regulation")
+OBJECT_GROUPS = ("shape", "object_type", "regulation")
+RISK_RANK = {"RESTRICTED": 0, "CONFIDENTIAL": 1, "column_names_only": 2, "none_found": 3}
+COVERAGE_ORDER = ("failed", "partial", "metadata_only", "sampled", "complete")  # worst first
+NOT_FULLY_READ = ("failed", "partial", "metadata_only")
+RUN_STATES = {"running": "scanning", "resumed": "scanning", "paused": "paused",
+              "stopped": "stopped", "failed": "failed", "abandoned": "failed"}
+
+# Shape of a file by its (lower-case) extension. tests/unit/test_inventory.py fails when an
+# extension extraction reads (extract/core.ALLOWED) has no shape here.
+SHAPES = {
+    **dict.fromkeys((".csv", ".xlsx", ".xls", ".parquet", ".avro"), "structured"),
+    **dict.fromkeys((".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".msg", ".html", ".htm"),
+                    "semi_structured"),
+    **dict.fromkeys((".pdf", ".docx", ".pptx", ".rtf", ".txt", ".md", ".log", ".png", ".jpg",
+                     ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp"), "unstructured"),
+    ".zip": "mixed",
+}
+
+
+def coverage_class(coverage: str) -> str:
+    if coverage in COMPLETE_COVERAGES:
+        return "complete"
+    if coverage.startswith("sampled:"):
+        return "sampled"
+    if coverage == "metadata_only":
+        return "metadata_only"
+    return "failed" if coverage.startswith("failed:") else "partial"
+
+
+def derive(locator: str, metadata: dict[str, Any], source_kind: str) -> tuple[str, str]:
+    """(object type, shape), in this order: the asset's own kind (table, collection), a
+    copybook (mainframe records), a mail source, then the masked locator's extension."""
+    kind = metadata.get("kind")
+    if kind == "table":
+        return "table", "structured"
+    if kind == "collection":
+        return "collection", "semi_structured"
+    if "copybook" in metadata:
+        return "record_file", "structured"
+    if source_kind == "m365mail":
+        return "message", "semi_structured"
+    name = locator.rsplit("/", 1)[-1].lower()
+    extension = name[name.rfind("."):] if "." in name else ""
+    if extension in (".eml", ".msg"):
+        return "message", "semi_structured"
+    return "file", SHAPES.get(extension, "unknown")
+
+
+def mailbox_of(locator: str) -> str:
+    """A mail asset's mailbox: the masked locator's part before the first "/" (the mail
+    connector writes mailbox/message-id; test_m365mail_connector pins that format)."""
+    return locator.split("/", 1)[0]
+
+
+# --- what still stands, per row ------------------------------------------------------
+
+@dataclass
+class Standing:
+    labels: set[str] = field(default_factory=set)
+    counts: Counter[str] = field(default_factory=Counter)  # entity -> standing findings
+    current: set[str] = field(default_factory=set)
+    unverified: set[str] = field(default_factory=set)
+    candidates: set[str] = field(default_factory=set)  # from column names; never a finding
+    needs_action: int = 0
+
+    def add(self, row: dict[str, Any]) -> None:
+        if row["suppressed"]:
+            return
+        self.labels.add(row["internal_label"])
+        self.counts[row["entity"]] += row["count"]
+        (self.current if row["current"] else self.unverified).add(row["entity"])
+        if row["current"]:
+            self.needs_action += row["count"]
+
+    def merge(self, other: Standing) -> None:
+        self.labels |= other.labels
+        self.counts.update(other.counts)
+        self.current |= other.current
+        self.unverified |= other.unverified
+        self.candidates |= other.candidates
+        self.needs_action += other.needs_action
+
+    @property
+    def risk(self) -> str:
+        if self.labels:
+            return tier_for(self.labels)
+        return "column_names_only" if self.candidates else "none_found"
+
+    @property
+    def found(self) -> set[str]:
+        return self.current | self.unverified
+
+    def types(self) -> list[dict[str, Any]]:
+        """Data types, risk tier first then most findings: current, then seen only in earlier
+        reads (unverified), then suggested by column names."""
+        def item(entity: str, **flags: bool) -> dict[str, Any]:
+            return {"entity": entity, "name": type_name(entity), "category": category_of(entity),
+                    "unverified": False, "from_column_names": False, **flags}
+
+        def order(entity: str) -> tuple[int, int, str]:
+            return (0 if entity in _RESTRICTED else 1, -self.counts[entity], type_name(entity))
+
+        return ([item(e) for e in sorted(self.current, key=order)]
+                + [item(e, unverified=True) for e in sorted(self.unverified - self.current, key=order)]
+                + [item(e, from_column_names=True)
+                   for e in sorted(self.candidates - self.found, key=type_name)])
+
+    def regulations(self) -> list[str]:
+        """Candidate regulations of the data types found (built packs only); column-name
+        suggestions add none: they are not detections."""
+        labels: set[str] = set()
+        for entity in self.found:
+            labels.update(pack_labels_for(entity))
+        return sorted(labels)
+
+    def holds_any(self, entities: Iterable[str]) -> bool:
+        return bool((self.found | self.candidates) & set(entities))
+
+
+_RESTRICTED = set(RESTRICTED)
+
+
+def _coverage_view(classes: Counter[str], raw: Iterable[str]) -> dict[str, Any]:
+    worst = next((c for c in COVERAGE_ORDER if classes.get(c)), "complete")
+    sampled = next((c for c in raw if c.startswith("sampled:")), None)
+    read, _, total = (sampled or "sampled:/").removeprefix("sampled:").partition("/")
+    return {"worst": worst, "counts": {c: classes.get(c, 0) for c in COVERAGE_ORDER},
+            "sample": {"read": read, "total": total} if sampled else None,
+            "not_fully_read": any(classes.get(c) for c in NOT_FULLY_READ)}
+
+
+# --- per-source caches ----------------------------------------------------------------
+
+@dataclass
+class ObjectBase:
+    key: str  # asset id, or "mailbox:<masked mailbox>"
+    name: str  # masked locator, or the masked mailbox
+    object_type: str
+    shape: str
+    asset_ids: list[str]
+    coverage: list[str]
+    read_ms: list[int]
+
+
+_lock = threading.Lock()
+_objects: dict[str, tuple[str | None, list[ObjectBase]]] = {}
+_summaries: dict[str, tuple[str | None, dict[str, Counter[str]]]] = {}
+
+
+def _derive_objects(store: Store, source_id: str, source_kind: str) -> list[ObjectBase]:
+    rows = store.inventory_assets(source_id)
+    if source_kind != "m365mail":
+        out = []
+        for r in rows:
+            object_type, shape = derive(r["locator"], r["asset_metadata"] or {}, source_kind)
+            out.append(ObjectBase(r["id"], r["locator"], object_type, shape, [r["id"]],
+                                  [r["coverage"]], [r["read_ms"]] if r["read_ms"] else []))
+        return out
+    mailboxes: dict[str, ObjectBase] = {}
+    for r in rows:
+        box = mailbox_of(r["locator"])
+        entry = mailboxes.setdefault(box, ObjectBase(f"mailbox:{box}", box, "mailbox",
+                                                     "semi_structured", [], [], []))
+        entry.asset_ids.append(r["id"])
+        entry.coverage.append(r["coverage"])
+        if r["read_ms"]:
+            entry.read_ms.append(r["read_ms"])
+    return list(mailboxes.values())
+
+
+def objects_of(store: Store, source_id: str, source_kind: str, run_id: str | None) -> list[ObjectBase]:
+    """A source's derived object rows, cached until its newest finished run changes."""
+    with _lock:
+        cached = _objects.get(source_id)
+        if cached is not None and cached[0] == run_id:
+            return cached[1]
+    built = _derive_objects(store, source_id, source_kind)
+    with _lock:
+        _objects[source_id] = (run_id, built)
+    return built
+
+
+def summary_of(store: Store, source_id: str, source_kind: str,
+               run_id: str | None) -> dict[str, Counter[str]]:
+    """A source's shapes and object types with their object counts, cached the same way.
+    Built in one pass without keeping the object rows."""
+    with _lock:
+        cached = _summaries.get(source_id)
+        if cached is not None and cached[0] == run_id:
+            return cached[1]
+    shapes: Counter[str] = Counter()
+    types: Counter[str] = Counter()
+    if source_kind == "m365mail":
+        boxes = {mailbox_of(r["locator"]) for r in store.inventory_assets(source_id)}
+        shapes["semi_structured"], types["mailbox"] = len(boxes), len(boxes)
+    else:
+        for r in store.inventory_assets(source_id):
+            object_type, shape = derive(r["locator"], r["asset_metadata"] or {}, source_kind)
+            shapes[shape] += 1
+            types[object_type] += 1
+    built = {"shape": +shapes, "object_type": +types}
+    with _lock:
+        _summaries[source_id] = (run_id, built)
+    return built
+
+
+def clear_caches() -> None:
+    with _lock:
+        _objects.clear()
+        _summaries.clear()
+
+
+# --- systems --------------------------------------------------------------------------
+
+@dataclass
+class Filters:
+    types: list[str] = field(default_factory=list)  # any of
+    kind: str | None = None
+    shape: str | None = None
+    object_type: str | None = None
+    regulation: str | None = None
+    q: str = ""
+    high_risk: bool = False
+    not_fully_read: bool = False
+
+
+def _owner_view(owner: dict[str, Any] | None) -> dict[str, Any] | None:
+    return None if owner is None else {"owner": owner["owner"], "set_by": owner["set_by"],
+                                       "set_ms": owner["set_ms"]}
+
+
+def _system_rows(store: Store) -> list[dict[str, Any]]:
+    """Every scheduled source and every saved source not yet run, with what stands."""
+    standing: dict[str, Standing] = defaultdict(Standing)
+    for row in store.inventory_finding_counts():
+        standing[row["source_id"]].add(row)
+    for row in store.inventory_name_candidates():
+        standing[row["source_id"]].candidates.add(row["entity"])
+    classes: dict[str, Counter[str]] = defaultdict(Counter)
+    times: dict[str, list[int]] = defaultdict(list)
+    for row in store.inventory_coverage():
+        classes[row["source_id"]][row["coverage_class"]] += row["count"]
+        times[row["source_id"]] += [t for t in (row["newest_ms"], row["oldest_ms"]) if t]
+    owners = store.source_owners()
+    saved = {s["name"]: s for s in store.saved_sources()}
+    deleted = store.deleted_sources()
+    runs = store.latest_finished_runs()
+    out = []
+    for source in store.scheduled_sources():
+        sid, name = source["id"], source["name"]
+        state = ("no_longer_scanned" if name in deleted and name not in saved else "scanned")
+        latest = source["latest_run"] or {}
+        held = standing[sid]
+        out.append({
+            "name": name, "source_id": sid, "kind": source["kind"], "state": state,
+            "deleted_ms": deleted.get(name) if state == "no_longer_scanned" else None,
+            "run_state": RUN_STATES.get(latest.get("status", "")),
+            "run": {k: latest.get(k) for k in ("status", "finished_ms", "error_code")} if latest else None,
+            "risk": held.risk, "types": held.types(), "needs_action": held.needs_action,
+            "regulations": held.regulations(), "owner": _owner_view(owners.get(name)),
+            "coverage": _coverage_view(classes[sid], []),
+            "objects": sum(classes[sid].values()),
+            "newest_ms": max(times[sid], default=None), "oldest_ms": min(times[sid], default=None),
+            "_standing": held, "_run_id": runs.get(sid),
+        })
+    known = {row["name"] for row in out}
+    for name, item in saved.items():
+        if name not in known:
+            out.append({"name": name, "source_id": None, "kind": item["kind"],
+                        "state": "not_scanned_yet", "deleted_ms": None, "run_state": None,
+                        "run": None, "risk": None, "types": [], "needs_action": 0,
+                        "regulations": [], "owner": _owner_view(owners.get(name)),
+                        "coverage": None, "objects": 0, "newest_ms": None, "oldest_ms": None,
+                        "_standing": Standing(), "_run_id": None})
+    return out
+
+
+def _sort_key(row: dict[str, Any]) -> tuple[int, int, int, str]:
+    state = {"scanned": 0, "not_scanned_yet": 1, "no_longer_scanned": 2}[row["state"]]
+    if state:
+        return (state, 0, 0, row["name"].lower())
+    return (0, RISK_RANK.get(row["risk"], 9), -row["needs_action"], row["name"].lower())
+
+
+def _groups_of(row: dict[str, Any], group: str, summary: dict[str, Counter[str]] | None) -> list[str]:
+    if group == "kind":
+        return [row["kind"]]
+    if group == "regulation":
+        return list(row["regulations"])
+    return sorted((summary or {}).get(group, {}))
+
+
+def _public(row: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if not k.startswith("_")}
+
+
+def inventory(store: Store, filters: Filters, group: str | None = None) -> dict[str, Any]:
+    """The systems list: rows (risk first, then not yet scanned, then no longer scanned), the
+    three counts under every filter but the two count toggles, groups (a system can count
+    under several shapes, object types or regulations), and the freshness range."""
+    rows = _system_rows(store)
+    needs_summary = group in ("shape", "object_type") or filters.shape or filters.object_type
+    summaries = {r["name"]: summary_of(store, r["source_id"], r["kind"], r["_run_id"])
+                 for r in rows if needs_summary and r["source_id"]}
+    present = sorted({e for r in rows for e in r["_standing"].found | r["_standing"].candidates},
+                     key=type_name)
+
+    def keep(row: dict[str, Any]) -> bool:
+        held: Standing = row["_standing"]
+        summary = summaries.get(row["name"], {})
+        return ((not filters.types or held.holds_any(filters.types))
+                and (filters.kind is None or row["kind"] == filters.kind)
+                and (filters.shape is None or filters.shape in summary.get("shape", {}))
+                and (filters.object_type is None
+                     or filters.object_type in summary.get("object_type", {}))
+                and (filters.regulation is None or filters.regulation in row["regulations"])
+                and (not filters.q or filters.q.lower() in row["name"].lower()))
+
+    matching = [r for r in rows if keep(r)]
+    counts = {"systems": len(matching),
+              "high_risk": sum(r["risk"] == "RESTRICTED" for r in matching),
+              "not_fully_read": sum(bool(r["coverage"] and r["coverage"]["not_fully_read"])
+                                    for r in matching)}
+    shown = [r for r in matching
+             if (not filters.high_risk or r["risk"] == "RESTRICTED")
+             and (not filters.not_fully_read or (r["coverage"] or {}).get("not_fully_read"))]
+    shown.sort(key=_sort_key)
+    groups = None
+    if group:
+        members: dict[str, list[str]] = defaultdict(list)
+        for r in shown:
+            for g in _groups_of(r, group, summaries.get(r["name"])):
+                members[g].append(r["name"])
+        groups = {"by": group, "overlap": group != "kind",
+                  "items": [{"id": g, "count": len(names), "systems": names}
+                            for g, names in sorted(members.items())]}
+    scanned = [r["newest_ms"] for r in rows if r["state"] == "scanned" and r["newest_ms"]]
+    return {"counts": counts, "systems": [_public(r) for r in shown], "groups": groups,
+            "range": {"newest_ms": max(scanned, default=None), "oldest_ms": min(scanned, default=None)},
+            "types_present": [{"entity": e, "name": type_name(e)} for e in present],
+            "filters": {"types": filters.types}}
+
+
+# --- one system's objects ---------------------------------------------------------------
+
+def _mailbox_labels(saved: dict[str, Any] | None, keyring: KeyRing | None) -> dict[str, str]:
+    """For admins: masked mailbox tag -> the configured address of a saved mail source, by
+    recomputing the connector's keyed tag (connectors/base.mask_locator). Read time only;
+    nothing unmasked is stored."""
+    if saved is None or keyring is None:
+        return {}
+    labels = {}
+    for address in (saved.get("settings") or {}).get("mailboxes", []) or []:
+        if isinstance(address, str):
+            labels[f"[EMAIL#{keyring.fingerprint('EMAIL', address).digest[:8]}]"] = address
+    return labels
+
+
+def system_objects(store: Store, name: str, filters: Filters, group: str | None = None,
+                   in_group: str | None = None, offset: int = 0, *, limit: int | None = PAGE,
+                   is_admin: bool = False, keyring: KeyRing | None = None) -> dict[str, Any] | None:
+    """One system's header and a page of its objects (every object when limit is None, for the
+    export), worst first; None for an unknown name."""
+    system = next((r for r in _system_rows(store) if r["name"] == name), None)
+    if system is None:
+        return None
+    header = _public(system)
+    if system["source_id"] is None:  # a saved source not yet run
+        return {"system": header, "objects": [], "total": 0, "offset": 0, "page": PAGE,
+                "groups": None}
+    bases = objects_of(store, system["source_id"], system["kind"], system["_run_id"])
+    standing: dict[str, Standing] = defaultdict(Standing)
+    for row in store.inventory_finding_counts(system["source_id"], by_asset=True):
+        standing[row["asset_id"]].add(row)
+    for row in store.inventory_name_candidates(system["source_id"]):
+        standing[row["asset_id"]].candidates.add(row["entity"])
+    labels = (_mailbox_labels(store.saved_source(name), keyring)
+              if is_admin and system["kind"] == "m365mail" else {})
+    rows: list[dict[str, Any]] = []
+    for base in bases:
+        held = Standing()
+        for asset_id in base.asset_ids:
+            held.merge(standing.get(asset_id, Standing()))
+        classes = Counter(coverage_class(c) for c in base.coverage)
+        rows.append({
+            "key": base.key, "name": labels.get(base.name, base.name),
+            "object_type": base.object_type, "shape": base.shape,
+            "risk": held.risk, "types": held.types(), "needs_action": held.needs_action,
+            "regulations": held.regulations(), "coverage": _coverage_view(classes, base.coverage),
+            "newest_ms": max(base.read_ms, default=None), "oldest_ms": min(base.read_ms, default=None),
+            "messages": len(base.asset_ids) if base.object_type == "mailbox" else None,
+            "_standing": held,
+        })
+
+    def keep(row: dict[str, Any]) -> bool:
+        return ((not filters.types or row["_standing"].holds_any(filters.types))
+                and (filters.shape is None or row["shape"] == filters.shape)
+                and (filters.object_type is None or row["object_type"] == filters.object_type)
+                and (filters.regulation is None or filters.regulation in row["regulations"])
+                and (not filters.q or filters.q.lower() in row["name"].lower()))
+
+    matching = [r for r in rows if keep(r)]
+    matching.sort(key=lambda r: (RISK_RANK[r["risk"]], -r["needs_action"], r["name"].lower()))
+    groups = None
+    if group:
+        def group_ids(row: dict[str, Any]) -> list[str]:
+            return list(row["regulations"]) if group == "regulation" else [row[group]]
+        tally: Counter[str] = Counter(g for r in matching for g in group_ids(r))
+        groups = {"by": group, "overlap": group == "regulation",
+                  "items": [{"id": g, "count": n} for g, n in sorted(tally.items())]}
+        if in_group is not None:
+            matching = [r for r in matching if in_group in group_ids(r)]
+    page = matching[offset:] if limit is None else matching[offset:offset + limit]
+    return {"system": header, "objects": [_public(r) for r in page], "total": len(matching),
+            "offset": offset, "page": PAGE, "groups": groups}

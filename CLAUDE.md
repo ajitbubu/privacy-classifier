@@ -233,6 +233,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - jobs/report.py: inventory report (CSV or static HTML), always with coverage, finding
   status and suppressions; findings JSONL (keyed value hash, score, action) and a summary (gap T48)
   (also the upload scan's Download Report CSV, /v1/upload-scans/{id}/report)
+- api/inventory.py, api/inventory_export.py: the Data Inventory (web W60-W63): systems and their
+  objects (latest listing only, mail rolled up per mailbox), object type and shape derived in one
+  table, risk and "Needs action" from the findings still standing (unverified kept on incomplete
+  reads, suppressed left out; never "low" for none found), "Column names only" and "Sampled"
+  states, per-source caches keyed on the newest finished run; CSV/XLSX export with its caveats;
+  an owner per source (store source_owners, migration 0033, admin only)
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 
