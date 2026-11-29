@@ -390,3 +390,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_TEST_MSSQL_URL
 - Legal review of the policy: versions and sign-offs are recorded (gap T70), but no sign-off
   exists yet: every mapping is a candidate without legal review (DPDP first, TODOS.md)
+
+## Design System
+Read DESIGN.md before visual or UI work: it defines the fonts, colors, spacing, and
+aesthetic direction. Ask the user before departing from it. When reviewing or QA-ing
+UI, flag code that doesn't match DESIGN.md.

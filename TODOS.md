@@ -348,8 +348,9 @@
 
 ## From /plan-design-review of the Data Inventory, 2026-11-29 (docs/designs/data-inventory.md)
 
-- [ ] **Write a DESIGN.md (P3).** Approved in the design review (D22): the repository has no
-  DESIGN.md, so every design review and new page re-derives the look from code and old plans.
+- [x] **Write a DESIGN.md (P3).** Done 2026-11-29 by /design-consultation: DESIGN.md at the repo
+  root (open DESIGN.md format), with a CLAUDE.md pointer. Was: approved in the design review (D22): the repository had no
+  DESIGN.md, so every design review and new page re-derived the look from code and old plans.
   - **What:** one DESIGN.md holding the app's design rules: type (Inter 13/14 px body, 20/24 px
     titles, JetBrains Mono for shapes and IDs), density (36 px rows, right-aligned numbers),
     colour (graphite neutrals, one accent, category dots; completed and "none found" grey, never

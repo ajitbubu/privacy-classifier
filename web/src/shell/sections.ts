@@ -8,17 +8,24 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-export interface Section { key: string; label: string; icon: LucideIcon; to: string; admin?: true }
+/** web W64 (DESIGN.md): detection and redaction are kept apart, each under its own heading.
+ *  Every label stands on its own, as the palette and the top bar show it without the heading. */
+export type SectionGroup = "detection" | "redaction";
+export const GROUP_LABELS: Record<SectionGroup, string> = { detection: "Detection", redaction: "Redaction" };
+
+export interface Section {
+  key: string; label: string; icon: LucideIcon; to: string; admin?: true; group?: SectionGroup;
+}
 
 export const SECTIONS: Section[] = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
-  // web W63: the Data Inventory, second so a privacy officer finds it first
-  { key: "inventory", label: "Inventory", icon: ClipboardList, to: "/inventory" },
-  { key: "sources", label: "Sources", icon: Database, to: "/sources" },
-  { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans" },
-  { key: "findings", label: "Findings", icon: FileSearch, to: "/findings" },
+  // web W63: the Data Inventory, first under Detection so a privacy officer finds it first
+  { key: "inventory", label: "Inventory", icon: ClipboardList, to: "/inventory", group: "detection" },
+  { key: "findings", label: "Findings", icon: FileSearch, to: "/findings", group: "detection" },
+  { key: "sources", label: "Sources", icon: Database, to: "/sources", group: "detection" },
+  { key: "scans", label: "Scans", icon: ScanSearch, to: "/scans", group: "detection" },
+  { key: "redaction", label: "Redaction", icon: EyeOff, to: "/redaction", group: "redaction" },
   { key: "policies", label: "Policies", icon: ShieldCheck, to: "/policies" },
-  { key: "redaction", label: "Redaction", icon: EyeOff, to: "/redaction" },
   { key: "reports", label: "Reports", icon: FileChartColumn, to: "/reports" },
   // web W56 (redesign E3): admins only, as the API (POST /v1/lookup)
   { key: "lookup", label: "Lookup", icon: UserSearch, to: "/lookup", admin: true },
@@ -31,3 +38,14 @@ export const isCurrent = (to: string, path: string) => (to === "/" ? path === "/
 
 /** The section a path belongs to, for the top bar's wayfinding. */
 export const sectionOf = (path: string) => SECTIONS.find((s) => isCurrent(s.to, path));
+
+/** The sections in runs: each grouped run under its heading, ungrouped ones on their own. */
+export function sectionRuns(sections: Section[]): { group?: SectionGroup; items: Section[] }[] {
+  const runs: { group?: SectionGroup; items: Section[] }[] = [];
+  for (const s of sections) {
+    const last = runs[runs.length - 1];
+    if (last && s.group && last.group === s.group) last.items.push(s);
+    else runs.push({ group: s.group, items: [s] });
+  }
+  return runs;
+}

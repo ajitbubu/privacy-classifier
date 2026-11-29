@@ -16,7 +16,9 @@ export type Variant =
   | "default" | "secondary" | "outline" | "ghost" | "info" | "success" | "warning"
   | "destructive" | "accent";
 
-export interface BadgeSpec { variant: Variant; icon: LucideIcon; label: string }
+/** `verified`: a redacted copy whose re-scan found none of the values; the one blue badge
+ *  (web W64, DESIGN.md: blue only for actions, focus and verified copies). */
+export interface BadgeSpec { variant: Variant; icon: LucideIcon; label: string; verified?: true }
 
 /** Scan states (canvas StateBadge) plus the derived ones from 1C and 2B. */
 export const SCAN_STATES = {
@@ -51,7 +53,7 @@ export const OUTCOME = {
   awaiting: { variant: "outline", icon: Hourglass, label: "Awaiting approval" },
   queued: { variant: "secondary", icon: Clock, label: "Queued" },
   running: { variant: "info", icon: CirclePlay, label: "Redacting" },
-  verified: { variant: "success", icon: ShieldCheck, label: "Redacted" },
+  verified: { variant: "success", icon: ShieldCheck, label: "Redacted", verified: true },
   not_redacted: { variant: "secondary", icon: CircleMinus, label: "Not redacted" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
 } satisfies Record<string, BadgeSpec>;
@@ -93,7 +95,8 @@ export const DOWNLOAD = {
 export function StatusBadge({ spec, className = "" }: { spec: BadgeSpec; className?: string }) {
   const Icon = spec.icon;
   return (
-    <span className={`ssb ${className}`.trim()} style={{ display: "inline-flex" }}>
+    <span className={`ssb ${spec.verified ? "badge-verified " : ""}${className}`.trim()}
+          style={{ display: "inline-flex" }}>
       <Badge variant={spec.variant}>
         <Icon aria-hidden="true" />
         {spec.label}

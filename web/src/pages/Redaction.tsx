@@ -152,7 +152,7 @@ export function Redaction() {
                           {j.state === "failed" ? <Badge variant="destructive">Failed</Badge>
                             : !done ? <Badge variant="info">{`Writing · ${j.files_done} of ${j.files_total}`}</Badge>
                             : j.files_not_redacted ? <Badge variant="warning">{j.files_not_redacted} {j.files_not_redacted === 1 ? "file" : "files"} not redacted</Badge>
-                            : <Badge variant="success">Every copy checked</Badge>}
+                            : <span className="badge-verified"><Badge variant="success">Every copy checked</Badge></span>}
                           {first && <span className="cell-sub">{first.text}. {first.fix}</span>}
                         </span>
                       </TableCell>

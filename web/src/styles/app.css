@@ -1,9 +1,10 @@
 /* App tokens beside the design system's tokens.css (eng DT2, design 5A), and
    the app shell. Category colours are the canvas's; each has a text-safe
    shade (4.5:1 on white) for labels. Ordered by lightness as in the canvas. */
-@import "@fontsource-variable/inter";
-@import "@fontsource/source-sans-3/400.css";
-@import "@fontsource/source-sans-3/700.css";
+/* web W64 (DESIGN.md): Archivo (with its width axis) for headings and figures, Atkinson
+   Hyperlegible Next for everything else; both OFL, served from the app's own origin (CSP). */
+@import "@fontsource-variable/archivo/wdth.css";
+@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
 @import "@fontsource/jetbrains-mono/400.css";
 @import "@fontsource/jetbrains-mono/600.css";
 @import "./tokens.css";  /* web W52: every raw color lives there */
@@ -28,7 +29,18 @@ body { background: var(--background); font-size: var(--app-font-size); }  /* web
 .dsg-btn--link { min-height: 44px; }
 .dsg-btn[class*="dsg-btn--icon"] { width: 44px; }
 .dsg-select-trigger { height: 44px; }
-.dsg-badge--warning { color: var(--warning-ink); }
+/* web W64 (DESIGN.md): risk badges in their own hue on its tint; completed and zero states grey
+   (done), never green; a redacted, re-scanned copy is the only blue badge (.badge-verified). */
+:root .dsg-badge--destructive { background: var(--risk-high-tint); color: var(--risk-high); }
+:root .dsg-badge--warning { background: var(--risk-medium-tint); color: var(--risk-medium); }
+:root .dsg-badge--secondary, :root .dsg-badge--success { background: var(--done-tint); color: var(--done-ink); }
+:root .badge-verified .dsg-badge { background: var(--verified-tint); color: var(--verified-ink); }
+/* Headings and figures in Archivo, semi-expanded; every figure with tabular digits. */
+h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd, .fd-cat-count, .score-value,
+.big-pct, :root .dsg-statcard-number {
+  font-family: var(--font-heading); font-stretch: 112%; font-weight: 650; }
+.figures dd, .fd-cat-count, .score-value, .big-pct, :root .dsg-statcard-number {
+  font-variant-numeric: tabular-nums; }
 .dsg-btn.h44 { --dsg-btn-h: 44px; }
 .dsg-btn.h44.dsg-btn--icon { width: 44px; }
 /* web W53 (C "Control Room"): a panel is a bordered surface, no shadow. */
@@ -368,7 +380,7 @@ body { background: var(--background); font-size: var(--app-font-size); }  /* web
 .progress-layout { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
 .progress-main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 .progress-side { flex: 1 1 300px; display: flex; flex-direction: column; gap: 20px; }
-.big-pct { font-size: 36px; font-weight: 700; line-height: 1; }
+.big-pct { font-size: 36px; line-height: 1; }
 .bar--big { height: 12px; flex: none; }
 .figures { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 16px;
   border-top: 1px solid var(--border); padding-top: 16px; }
@@ -730,7 +742,7 @@ a.ov-reg { text-decoration: none; color: inherit; }
 .score-tile { box-sizing: border-box; height: 100%; padding: 18px 20px; display: grid;
   grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 4px 12px; }
 .score-label { grid-column: 1 / -1; font-size: 13px; font-weight: 500; color: var(--muted-foreground); }
-.score-value { font-size: 32px; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; }
+.score-value { font-size: 32px; line-height: 1.1; }  /* web W64: Archivo 650, above */
 .score-hint { grid-column: 1 / -1; }
 .sparkline { align-self: center; overflow: visible; }
 .sparkline--primary polyline { stroke: var(--primary); }
@@ -1256,21 +1268,43 @@ td .cell-sub { display: block; font-size: 12px; }
 /* two classes: `td .cell-sub { display: block }` would otherwise win */
 .inv-table .inv-fold { display: none; }
 .inv-table .inv-kind { display: flex; }
-/* 768-1199 px: coverage and last scanned fold into the first column (design DD17) */
-@media (max-width: 1199px) {
-  .inv-col-wide { display: none; }
+/* web W64: the table's layout follows its own width (container queries), not the window's, so
+   the sidebar's 232 px no longer cuts off the Owner column at 800 px (2026-11-29 layout check).
+   Under 900 px of table: coverage and last scanned fold into the first column (design DD17);
+   under 680 px: each row is a two-line item and nothing scrolls sideways. */
+.inv-table { container-type: inline-size; }
+@container (max-width: 899px) {
+  .inv-table .inv-col-wide { display: none; }  /* two classes: beats the stacked `td` rule below */
   .inv-table .inv-fold { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 }
-/* below 768 px: each row is a two-line item; filters behind a toggle; nothing scrolls sideways */
-@media (max-width: 767px) {
-  .inv-counts { grid-template-columns: minmax(0, 1fr); }
-  .inv-filters-toggle { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }
+@container (max-width: 679px) {
   .inv-table table, .inv-table thead, .inv-table tbody, .inv-table tr, .inv-table td { display: block; width: 100%; }
   .inv-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .inv-table tr { padding: 10px 0; border-bottom: 1px solid var(--border); }
   .inv-table td { padding: 2px 0; border: 0; text-align: left; }
   .inv-table td.num { display: inline-block; width: auto; margin-right: 12px; }
-  .inv-owner--list .inv-owner-edit { display: none; }  /* the edit is on the system page on phones */
   .inv-object { max-width: 100%; }
+}
+/* below 768 px of window: filters behind a toggle; the owner edit is on the system page */
+@media (max-width: 767px) {
+  .inv-counts { grid-template-columns: minmax(0, 1fr); }
+  .inv-filters-toggle { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }
+  .inv-owner--list .inv-owner-edit { display: none; }
   .inv-group-btn, .inv-more, .inv-typechip { min-height: 44px; }
 }
+
+/* web W64 (DESIGN.md): coverage as texture, drawn in ink (never the accent), gradients only. */
+.cov { display: inline-block; flex: none; box-sizing: border-box; width: 12px; height: 12px;
+  border: 1px solid var(--coverage-ink); border-radius: 2px; vertical-align: -1px; }
+.cov--complete { background: var(--coverage-ink); }
+.cov--sampled { background: radial-gradient(var(--coverage-ink) 0.8px, transparent 1.1px) 0 0 / 3px 3px; }
+.cov--partial { background: repeating-linear-gradient(45deg, var(--uncharted) 0 1.2px, transparent 1.2px 3.5px); }
+.cov--failed { border-color: var(--risk-high);
+  background: repeating-linear-gradient(45deg, var(--risk-high) 0 1px, transparent 1px 3.5px),
+              repeating-linear-gradient(-45deg, var(--risk-high) 0 1px, transparent 1px 3.5px); }
+.cov--metadata_only { background: transparent; }
+.cov-label { display: inline-flex; align-items: center; gap: 6px; }
+.cov-badge { display: inline-flex; align-items: center; gap: 6px; }
+/* web W64: the sidebar's group headings (label style, muted) */
+.sidebar-group { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
+.sidebar-group-label { padding: 0 10px 2px; font-size: 11px; font-weight: 600; color: var(--muted-foreground); }
