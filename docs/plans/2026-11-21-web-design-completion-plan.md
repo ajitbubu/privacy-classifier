@@ -749,7 +749,14 @@ Restyle only: the flow, routes and steps stay (redesign R4). Detection and redac
   `privacy-scan migrate --to REV --yes` rolls the schema back. Scan Results offers a Receipt per
   finished file to reviewers: the statement, approval, versions, counts written or approved,
   leftovers, and JSON (the answer already fetched) and PDF downloads; never a value.
-- [ ] **W56** Person lookup screen over /v1/lookup (E3; sources only, R6).
+- [x] **W56** Person lookup screen over /v1/lookup (E3; sources only, R6). Built 2026-11-28: /lookup,
+  admins only (the sidebar's Lookup entry, the palette and "g l" for admins only). A data type from
+  the catalog and the value, sent in the request body only and cleared after every outcome
+  (matches, none, an error), autocomplete off, never in the address or storage, never shown back;
+  "Uploads are not searched"; matches found now (current, not a false positive) counted first, the
+  others listed with their status; no match says it is not absence; sources awaiting a rescan
+  named; 422 unknown_data_type, 503 hmac_key_unavailable and 403 named_actor_required explained;
+  past lookups (who, data type, matches) below.
 - [x] **W57** Command palette and shortcuts, navigation only (E4; its own PR, P1b). Built
   2026-11-28: Cmd/Ctrl K or the top bar's Search opens "Go to" (the accessible dialog: focus in,
   Tab trapped, Escape closes, focus returns); pages from the sidebar's own list, scans
@@ -758,7 +765,10 @@ Restyle only: the flow, routes and steps stay (redesign R4). Detection and redac
   "g" then o/s/c/f/p/x/r jumps to a section, "?" lists the shortcuts; both ignored while typing
   in a field or composing, and the palette does not open over another dialog.
 - [x] **W58** Dark theme (E5), delivered with W52's tokens (2026-11-28).
-- [ ] **W59** Section screens (P4).
+- [x] **W59** Section screens (P4). Built 2026-11-28: PageHeader (title, one line of facts,
+  actions; no explanatory sentence) on Sources, Findings, Policies, Reports and the OAuth callback;
+  the Redacted Log stays a tab of Scan Results and the sign-in form keeps its card, both in the new
+  tokens. e2e flow 10 visits Lookup too; flow 10b checks the lookup keeps no value.
 
 ## PRD coverage
 

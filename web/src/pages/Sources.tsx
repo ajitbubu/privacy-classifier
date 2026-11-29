@@ -26,6 +26,7 @@ import type { SavedSource, SourceForm, SourceForms, SourceView } from "../api/ty
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { SourceDialog } from "./SourceForm";
 import { useAnnounce } from "../components/Announcer";
+import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, Select, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
          TabsList, TabsTrigger } from "../ds";
@@ -324,12 +325,7 @@ export function Sources() {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <h1 className="page-title">Sources</h1>
-          <p className="page-lede">Connect the places your files and records live, so you can scan them for sensitive data. The scanner only reads them.</p>
-        </div>
-      </header>
+      <PageHeader title="Sources" meta="Where your files and records live · the scanner only reads them" />
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
 

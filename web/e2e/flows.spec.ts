@@ -499,7 +499,7 @@ test("9. redaction job: original next to redacted, with the detection's detail",
 
 // Canvas "AI Data Discovery" (web W21, W22, W25-W28): every rail section opens its page, against
 // the real API, and none shows a value.
-test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Policies, Redaction, Reports", async ({ page }) => {
+test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Policies, Redaction, Reports, Lookup", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
@@ -511,7 +511,8 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   const rail = page.getByRole("navigation", { name: "Main" });  // web W52: the Sidebar
   for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Scans", "21-scans"],
                                        ["Findings", "Findings", "22-findings"], ["Policies", "Policies", "23-policies"],
-                                       ["Redaction", "Redaction", "24-redaction"], ["Reports", "Reports", "25-reports"]]) {
+                                       ["Redaction", "Redaction", "24-redaction"], ["Reports", "Reports", "25-reports"],
+                                       ["Lookup", "Person Lookup", "26-lookup"]]) {  // web W56: an admin's
     await rail.getByRole("link", { name: new RegExp(`^${link}`) }).click();
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
     await noRawValues(page);
@@ -552,9 +553,37 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   await expect(page.getByRole("table", { name: "Generated reports" })).toContainText("Risk by Source");
   // On a phone no section scrolls sideways (the Scans tabs once did, at 461px in 375).
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const path of ["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports"]) {
+  for (const path of ["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports", "/lookup"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
   }
+});
+
+// web W56 (redesign E3, R6): the person lookup over scheduled sources; the value goes in the
+// request body only and is gone from the page afterwards; each lookup is listed (never the value)
+test("10b. person lookup: no value kept, the lookup recorded", async ({ page }) => {
+  const value = "lookup.person@example.org";
+  await page.goto("/lookup");
+  await expect(page.getByRole("heading", { name: "Person Lookup", level: 1 })).toBeVisible();
+  await expect(page.getByText(/Uploads are not searched/)).toBeVisible();
+  const type = page.getByRole("group", { name: "Data type" });
+  await type.getByRole("button").first().click();
+  await type.getByRole("option", { name: "Email address" }).click();
+  const field = page.getByRole("textbox", { name: "Value" });
+  await expect(field).toHaveAttribute("autocomplete", "off");
+  await field.fill(value);
+  const sent = page.waitForRequest((r) => r.url().endsWith("/v1/lookup") && r.method() === "POST");
+  await page.getByRole("main").getByRole("button", { name: "Search", exact: true }).click();
+  const request = await sent;
+  expect(request.url()).not.toContain("example");
+  expect(request.postDataJSON()).toEqual({ entity: "EMAIL", value });
+  const where = page.getByRole("region", { name: "Where It Was Found" });
+  await expect(where).toContainText("Email address:");
+  await expect(field).toHaveValue("");
+  expect(await page.content()).not.toContain(value);
+  expect(page.url()).not.toContain("example");
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage, ...sessionStorage }))).not.toContain(value);
+  await expect(page.getByRole("region", { name: "Past Lookups" }).getByRole("row").nth(1)).toContainText("Email address");
+  await shot(page, "26b-lookup");
 });

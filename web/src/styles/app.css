@@ -1194,3 +1194,10 @@ td .cell-sub { display: block; font-size: 12px; }
 .adv-section + .adv-section { border-top: 1px solid var(--border); }
 .adv-section--table { padding: 18px 0 8px; }
 @media (prefers-reduced-motion: reduce) { .advanced-summary::before { transition: none; } }
+
+/* web W56: Person Lookup */
+.lookup-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 12px; }
+.lookup-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; min-width: 220px; }
+.lookup-field--value { flex: 1 1 280px; }
+.lookup-note { margin: 12px 0 0; font-size: 13px; }
+.lookup-summary { margin: 8px 0; font-weight: 500; }

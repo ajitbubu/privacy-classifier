@@ -4,11 +4,11 @@
  * hand-synced lists).
  */
 import {
-  Database, EyeOff, FileChartColumn, FileSearch, LayoutDashboard, ScanSearch, ShieldCheck,
+  Database, EyeOff, FileChartColumn, FileSearch, LayoutDashboard, ScanSearch, ShieldCheck, UserSearch,
   type LucideIcon,
 } from "lucide-react";
 
-export interface Section { key: string; label: string; icon: LucideIcon; to: string }
+export interface Section { key: string; label: string; icon: LucideIcon; to: string; admin?: true }
 
 export const SECTIONS: Section[] = [
   { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
@@ -18,7 +18,12 @@ export const SECTIONS: Section[] = [
   { key: "policies", label: "Policies", icon: ShieldCheck, to: "/policies" },
   { key: "redaction", label: "Redaction", icon: EyeOff, to: "/redaction" },
   { key: "reports", label: "Reports", icon: FileChartColumn, to: "/reports" },
+  // web W56 (redesign E3): admins only, as the API (POST /v1/lookup)
+  { key: "lookup", label: "Lookup", icon: UserSearch, to: "/lookup", admin: true },
 ];
+
+/** The sections a person may open: Lookup only for admins (or a key with no role, as the API). */
+export const sectionsFor = (isAdmin: boolean) => SECTIONS.filter((s) => !s.admin || isAdmin);
 
 export const isCurrent = (to: string, path: string) => (to === "/" ? path === "/" : path.startsWith(to));
 
