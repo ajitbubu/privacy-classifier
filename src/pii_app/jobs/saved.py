@@ -301,6 +301,8 @@ class SalesforceForm(_Rows):
     include: Patterns | None = Field(None, json_schema_extra=_meta(
         "Objects", hint="default: the common personal-data objects and custom objects"))
     exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+    files: bool = Field(False, json_schema_extra=_meta(  # gap T54b
+        "Files too", hint="Also scan the Salesforce Files the app's user can read"))
 
     _login = field_validator("login_url")(_https_url)
 
@@ -939,7 +941,7 @@ def _source(kind: str, form: dict[str, Any],
                  **common}, secret_fields)
     if kind == "salesforce":
         source = {"kind": "salesforce", "login_url": form["login_url"],
-                  "client_id": form["client_id"], **common}
+                  "client_id": form["client_id"], "files": form.get("files", False), **common}
         if form["include"] is None:
             source.pop("include")
         secret_fields = {"client_secret_secret": credentials["client_secret"]}

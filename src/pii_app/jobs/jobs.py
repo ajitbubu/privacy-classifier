@@ -296,6 +296,10 @@ class SalesforceSource(_Strict):
     exclude: list[str] = Field(default_factory=list)
     mode: Literal["sampled", "full", "metadata_only"] = "sampled"
     sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    # gap T54b: Salesforce Files (ContentVersion) as documents, matched by file name
+    files: bool = False
+    file_include: list[str] = Field(default_factory=lambda: ["**"])
+    file_exclude: list[str] = Field(default_factory=list)
     api_version: str = Field(default="64.0", pattern=r"^[1-9][0-9]\.0$")
 
     @model_validator(mode="after")
@@ -625,7 +629,8 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             client_secret_secret=source.client_secret_secret,
             refresh_token_secret=source.refresh_token_secret, include=source.include,
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
-            api_version=source.api_version, mask=mask)
+            files=source.files, file_include=source.file_include,
+            file_exclude=source.file_exclude, api_version=source.api_version, mask=mask)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 
@@ -998,11 +1003,17 @@ def _held_entities(store: Store, previous: Any) -> set[str]:
     return set(kept) if kept is not None else store.asset_entities(previous.id)
 
 
+def reads_rows(connector: Any, ref: AssetRef) -> bool:
+    """Whether an asset is read as rows (connectors/sql.py) rather than bytes. Per asset: a
+    connector with scan() can list files too, marked kind "file" (Salesforce Files, gap T54b)."""
+    return hasattr(connector, "scan") and ref.metadata.get("kind") != "file"
+
+
 def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
                     pipeline: Pipeline) -> tuple[Any, str | None, dict[str, Any]]:
     """(documents, coverage or None, extra metadata) of one listed asset, as a run reads it.
     Shared with the review export (gap T28d2)."""
-    if hasattr(connector, "scan"):  # rows, not bytes (connectors/sql.py)
+    if reads_rows(connector, ref):  # rows, not bytes (connectors/sql.py)
         return cast(tuple[Any, str | None, dict[str, Any]], connector.scan(ref))
     if "copybook" in ref.metadata:  # mainframe records, read a record at a time (mainframe.py)
         return connector.layouts[ref.metadata["copybook"]].stream(connector.open(ref)), None, {}
@@ -1026,7 +1037,7 @@ def _created(previous: Any, connector: Any, ref: AssetRef, rules: Any) -> dict[s
     the doc_created clock existed is read once more for it, when a rule uses that clock."""
     if previous is not None and "created_ms" in previous.asset_metadata:
         return {"created_ms": previous.asset_metadata["created_ms"]}
-    if not any(rule.clock == "doc_created" for rule in rules or []) or hasattr(connector, "scan") \
+    if not any(rule.clock == "doc_created" for rule in rules or []) or reads_rows(connector, ref) \
             or "copybook" in ref.metadata or not _records_created(ref.filename):
         return {}
     try:
@@ -1048,7 +1059,8 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
     # gap eng D7: a child's age changes without the file changing; always re-read.
     holds_child_age = previous is not None and store.asset_has_entity(previous.id, "CHILD_AGE")
 
-    resample = getattr(connector, "resample", False)  # databases change in place (gap O1)
+    # databases change in place (gap O1); a file they list is skipped when unchanged (gap T54b)
+    resample = getattr(connector, "resample", False) and reads_rows(connector, ref)
     if unchanged and not full_rescan and not holds_child_age and not resample:
         metadata = _with_retention({**ref.metadata, **_created(previous, connector, ref, rules)},
                                    rules, _held_entities(store, previous), now_ms,

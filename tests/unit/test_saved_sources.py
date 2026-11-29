@@ -15,7 +15,7 @@ from test_folder_sources import KEYS, _client, as_, share  # noqa: F401  (fixtur
 from pii_app.audit.keys import KeyConfigError, KeyRing, SourceKey, load_source_key
 from pii_app.connectors.base import AssetRef, SourceError, read_secret, secrets_in_memory
 from pii_app.jobs import saved
-from pii_app.jobs.jobs import RunnerConfig
+from pii_app.jobs.jobs import Job, RunnerConfig
 from pii_app.pipeline import Pipeline
 from pii_app.settings import Settings
 from pii_app.store import store as store_mod
@@ -161,6 +161,18 @@ def test_a_onedrive_source_names_one_user():
     assert secrets == {"client_secret_secret": "s3cret"}
     with pytest.raises(saved.SavedSourceError):
         saved.parse("onedrive", {"tenant_id": "t", "client_id": "c", "user": "a/../b"}, None)
+
+
+# gap T54b: a Salesforce source can scan Files too; off unless chosen.
+def test_a_salesforce_source_can_scan_files_too():
+    fields = {"login_url": "https://acme.my.salesforce.com", "client_id": "k"}
+    form, credentials = saved.parse("salesforce", fields, {"client_secret": "s3cret"})
+    assert saved._source("salesforce", form, credentials)[0]["files"] is False
+    form, credentials = saved.parse("salesforce", {**fields, "files": True}, {"client_secret": "s3cret"})
+    source, _ = saved._source("salesforce", form, credentials)
+    assert source["files"] is True
+    assert Job.model_validate({"version": 1, "name": "org", "source": {
+        **source, "client_secret_secret": "/run/secrets/x"}}).source.files is True
 
 
 # --- credentials -------------------------------------------------------------------------
