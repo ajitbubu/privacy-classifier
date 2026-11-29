@@ -36,10 +36,10 @@ body { background: var(--background); font-size: var(--app-font-size); }  /* web
 :root .dsg-badge--secondary, :root .dsg-badge--success { background: var(--done-tint); color: var(--done-ink); }
 :root .badge-verified .dsg-badge { background: var(--verified-tint); color: var(--verified-ink); }
 /* Headings and figures in Archivo, semi-expanded; every figure with tabular digits. */
-h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd, .fd-cat-count, .score-value,
+h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd:not(.note), .fd-cat-count, .score-value,
 .big-pct, :root .dsg-statcard-number {
   font-family: var(--font-heading); font-stretch: 112%; font-weight: 650; }
-.figures dd, .fd-cat-count, .score-value, .big-pct, :root .dsg-statcard-number {
+.figures dd:not(.note), .fd-cat-count, .score-value, .big-pct, :root .dsg-statcard-number {
   font-variant-numeric: tabular-nums; }
 .dsg-btn.h44 { --dsg-btn-h: 44px; }
 .dsg-btn.h44.dsg-btn--icon { width: 44px; }
@@ -387,6 +387,7 @@ h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd, .fd-cat-count,
 .figures div { display: flex; flex-direction: column; gap: 2px; }
 .figures dt { font-size: 13px; color: var(--muted-foreground); }
 .figures dd { margin: 0; font-size: 24px; font-weight: 700; }
+.figures dd.note { font-size: 12px; font-weight: 400; }  /* web W65: a figure's note, in body type */
 .figures span { font-size: 12px; }
 .meta { margin: 0; display: flex; flex-wrap: wrap; gap: 8px 32px; font-size: 13px; }
 .meta div { display: flex; gap: 6px; }
@@ -1308,3 +1309,25 @@ td .cell-sub { display: block; font-size: 12px; }
 /* web W64: the sidebar's group headings (label style, muted) */
 .sidebar-group { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
 .sidebar-group-label { padding: 0 10px 2px; font-size: 11px; font-weight: 600; color: var(--muted-foreground); }
+
+/* web W65: the Detection page (DESIGN.md: a map of where data lives) */
+.det-figures { margin: 16px 0; }
+.det-figure-textured { display: flex; align-items: center; gap: 8px; }
+.det-figure-textured .cov { width: 16px; height: 16px; }
+.det-figure-high { color: var(--risk-high); }
+.det-section { padding: 16px 20px; margin-top: 16px; }
+.det-section > .cell-sub { margin: 4px 0 12px; }
+.det-bar { display: flex; gap: 2px; height: 18px; margin: 12px 0; }
+.det-bar-seg { flex-basis: 0; min-width: 6px; border: 1px solid var(--coverage-ink); border-radius: 2px; }
+.det-bar-seg.cov--failed { border-color: var(--risk-high); }
+.det-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 0; padding: 0; list-style: none; }
+.det-legend li { display: inline-flex; align-items: center; gap: 8px; }
+.det-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; }
+.det-grid > .det-section { margin-top: 16px; }
+@media (max-width: 1100px) { .det-grid { grid-template-columns: minmax(0, 1fr); } }
+.det-types { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.det-types li { display: grid; grid-template-columns: minmax(0, auto) minmax(40px, 1fr); gap: 4px 10px; align-items: center; }
+.det-types li > .cell-sub { grid-column: 1 / -1; }
+.det-types .cchip { text-decoration: none; }
+.det-type-bar { height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; }
+.det-type-bar > span { display: block; height: 100%; background: var(--coverage-ink); }

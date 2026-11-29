@@ -343,7 +343,7 @@ def _estate(matching: list[dict[str, Any]]) -> dict[str, Any]:
     systems only (not yet scanned and no longer scanned add nothing). Coverage is the sum of each
     system's object counts by class; a data type counts the systems where it is found (current
     or unverified, not marked not sensitive) and, apart, those where only a column name suggests
-    it, as the Inventory's type filter matches both. Systems, never values (eng D9)."""
+    it, as the Inventory's type filter matches both. Systems, never values."""
     scanned = [r for r in matching if r["state"] == "scanned"]
     coverage: Counter[str] = Counter()
     found: Counter[str] = Counter()

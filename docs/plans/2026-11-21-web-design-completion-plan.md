@@ -826,10 +826,15 @@ and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the
   no longer show twice when stacked). e2e screenshots on main and on the branch at 1440, 1024 and
   800 px compared (eng D10): same results (flow 9 fails at 800 px on both: its panes stack under
   900 px by design).
-- [ ] **W65** The Detection page (/detection): figures, the estate coverage bar, worst-risk
+- [x] **W65** The Detection page (/detection): figures, the estate coverage bar, worst-risk
   systems, data types by systems holding them; scheduled sources only (web K15); GET
   /v1/inventory gains `estate` from scanned rows; a scanned source with no listed objects is
   never read as complete.
+  Built 2026-11-29: api/inventory.py `_estate` (scanned systems only, coverage summed from each
+  system's counts, types by systems holding them and apart by column names) and NONE_LISTED
+  ("Nothing listed" in the list, system page and export); pages/Detection.tsx (figures, coverage
+  bar with textures and words, worst-risk systems with a link to every one, data types linking to
+  the Inventory's filter, Scans for uploads); first in the Detection group; palette jump `g d`.
 - [ ] **W66** The Redaction page rebuilt as the redaction dashboard: Awaiting approval (items),
   Verified copies (files, the accent), Not redacted (files, with reasons); a steps strip for one
   scan chosen by a fixed rule; the jobs list below; receipts linked per file.

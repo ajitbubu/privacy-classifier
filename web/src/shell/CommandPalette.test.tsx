@@ -7,7 +7,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../ds";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
-import { CommandPalette, ShortcutHelp, useShortcuts } from "./CommandPalette";
+import { CommandPalette, JUMPS, ShortcutHelp, useShortcuts } from "./CommandPalette";
+import { SECTIONS } from "./sections";
 
 function Where() {
   const { pathname, search } = useLocation();
@@ -150,5 +151,14 @@ describe("CommandPalette", () => {
     await screen.findByRole("dialog", { name: "Keyboard shortcuts" });
     await user.keyboard("{Control>}k{/Control}");
     expect(screen.queryByRole("dialog", { name: "Go to" })).toBeNull();
+  });
+});
+
+// web W65 (outside voice): a jump to a page no section has would throw in the shortcut list
+describe("JUMPS", () => {
+  it("every jump opens a section", () => {
+    const targets = new Set(SECTIONS.map((section) => section.to));
+    expect(Object.values(JUMPS).filter((to) => !targets.has(to))).toEqual([]);
+    expect(JUMPS.d).toBe("/detection");
   });
 });

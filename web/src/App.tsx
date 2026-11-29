@@ -6,6 +6,7 @@ import { Configure } from "./pages/Configure";
 import { OAuthCallback } from "./pages/OAuthCallback";
 import { DetectionReview } from "./pages/DetectionReview";
 import { Findings } from "./pages/Findings";
+import { Detection } from "./pages/Detection";
 import { Inventory } from "./pages/Inventory";
 import { InventorySystem } from "./pages/InventorySystem";
 import { Lookup } from "./pages/Lookup";
@@ -28,6 +29,7 @@ import { UploadsProvider } from "./upload-queue/UploadQueue";
 /** Routes for the 7 designed screens, in the order a scan moves through them. */
 export const ROUTES = {
   overview: "/",  // web W26
+  detection: "/detection",  // web W65: the Detection page
   inventory: "/inventory",  // web W63
   inventorySystem: "/inventory/sources/:name",  // web W63: one system's objects
   findings: "/findings",  // web W25
@@ -63,6 +65,7 @@ export function App() {
       <AppShell>
         <Routes>
           <Route path={ROUTES.overview} element={<Overview />} />
+          <Route path={ROUTES.detection} element={<Detection />} />
           <Route path={ROUTES.inventory} element={<Inventory />} />
           <Route path={ROUTES.inventorySystem} element={<InventorySystem />} />
           <Route path={ROUTES.findings} element={<Findings />} />

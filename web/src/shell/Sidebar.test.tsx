@@ -42,7 +42,7 @@ describe("Sidebar", () => {
     show();
     const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
     // web W64: Overview, the Detection group, the Redaction group, then the rest
-    expect(links).toEqual(["/", "/inventory", "/findings", "/sources", "/scans", "/redaction", "/policies", "/reports", "/lookup"]);
+    expect(links).toEqual(["/", "/detection", "/inventory", "/findings", "/sources", "/scans", "/redaction", "/policies", "/reports", "/lookup"]);
     expect(links).toEqual(SECTIONS.map((s) => s.to));  // one list, shared with the palette (web W57)
   });
 
@@ -53,7 +53,7 @@ describe("Sidebar", () => {
     const redaction = screen.getByRole("list", { name: "Redaction" });
     const hrefs = (list: HTMLElement) =>
       [...list.querySelectorAll("a")].map((a) => a.getAttribute("href"));
-    expect(hrefs(detection)).toEqual(["/inventory", "/findings", "/sources", "/scans"]);
+    expect(hrefs(detection)).toEqual(["/detection", "/inventory", "/findings", "/sources", "/scans"]);
     expect(hrefs(redaction)).toEqual(["/redaction"]);
   });
 

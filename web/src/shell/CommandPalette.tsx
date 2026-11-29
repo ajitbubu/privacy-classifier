@@ -19,7 +19,7 @@ interface Entry { id: string; label: string; kind: "Page" | "Scan" | "Source"; d
 
 /** "g" then one of these letters; Redaction is "x", as "r" is Reports. */
 export const JUMPS: Record<string, string> = {
-  o: "/", s: "/sources", c: "/scans", f: "/findings", p: "/policies", x: "/redaction", r: "/reports",
+  o: "/", d: "/detection", s: "/sources", c: "/scans", f: "/findings", p: "/policies", x: "/redaction", r: "/reports",
   l: "/lookup",  // web W56: admins only
 };
 const jumpsFor = (isAdmin: boolean) => Object.entries(JUMPS)
