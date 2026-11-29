@@ -660,6 +660,22 @@ DIGIT_ENTITIES = frozenset({"PAYMENT_CARD", "BANK_ACCOUNT", "ROUTING_NUMBER",
                             "CARD_SECURITY_CODE", "CARD_EXPIRY", "PHONE"})
 
 
+# gap T68 (user decision 2026-11-29): a criminal record's span starts at the record, never at
+# the article before it ("a 2011 conviction for assault" -> "2011 conviction for assault"), the
+# boundary the gold and the training data use (gap T36). Moved by offset; nothing else changes.
+ARTICLE_TRIMMED = frozenset({"CRIMINAL_RECORD"})
+_LEADING_ARTICLE = re.compile(r"(?:a|an|the)\s+(?=\S)", re.IGNORECASE)
+
+
+def _trim_articles(results: list[Detection], text: str) -> list[Detection]:
+    trimmed = []
+    for item in results:
+        article = (_LEADING_ARTICLE.match(text, item.start, item.end)
+                   if item.entity in ARTICLE_TRIMMED else None)
+        trimmed.append(item.model_copy(update={"start": article.end()}) if article else item)
+    return trimmed
+
+
 def _needs_digits(results: list[Detection], text: str) -> list[Detection]:
     return [item.model_copy(update={"validation": NO_DIGITS})
             if item.entity in DIGIT_ENTITIES
@@ -668,7 +684,9 @@ def _needs_digits(results: list[Detection], text: str) -> list[Detection]:
 
 
 class GLiNER2Detector:
-    name = "gliner2/2.2.0"  # 2.2.0: number-type spans without a digit need review (web W35)
+    # 2.2.0: number-type spans without a digit need review (web W35); 2.3.0: a criminal record's
+    # leading article is not part of it (gap T68)
+    name = "gliner2/2.3.0"
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
@@ -791,6 +809,7 @@ class GLiNER2Detector:
                         )
                     )
 
+        results = _trim_articles(results, segment.text)  # gap T68
         # gap T30: several labels of one entity often score the same span. One finding is
         # kept: an accepted one before one for review, then the higher score.
         best: dict[tuple[int, int, str], Detection] = {}
