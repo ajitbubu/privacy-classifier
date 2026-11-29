@@ -14,6 +14,7 @@ import { api } from "../api/client";
 import { CATEGORY_LABELS } from "../categories";
 import { errorCopy } from "../copy/errors";
 import { reasonCopy } from "../copy/reasons";
+import { PageHeader } from "../components/PageHeader";
 import { ScoreTile } from "../components/ScoreTile";
 import { Badge, Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatDate, formatDateTime } from "../format";
@@ -33,15 +34,10 @@ export function Redaction() {
   const styleOf = new Map((scans.data?.scans ?? []).map((x) => [x.id, x.config?.style]));
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <h1 className="page-title">Redaction</h1>
-          <p className="page-lede">How found data was masked, what's waiting for a decision, and the check of every redacted copy. Originals are never changed.</p>
-        </div>
-        {totals && totals.awaiting > 0 && (
+      <PageHeader title="Redaction" meta="Originals are never changed."
+        actions={totals && totals.awaiting > 0 && (
           <Button variant="default" as={Link} to="/findings?status=awaiting">Review {format(totals.awaiting)} Items</Button>
-        )}
-      </header>
+        )} />
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
 

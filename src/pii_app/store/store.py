@@ -287,7 +287,8 @@ SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requeste
                "file_retried",  # web W16 (PRD P9): who scanned a failed file again
                # web W13 (PRD R5): who saw or downloaded the per-value Redacted Log
                "redacted_log_viewed", "redacted_log_exported",
-               "auto_stopped")  # web W17 (PRD S6): stopped after the pause limit
+               "auto_stopped",  # web W17 (PRD S6): stopped after the pause limit
+               "receipt_viewed")  # web W55: who opened or downloaded a redacted copy's receipt
 scan_events = sa.Table(
     "scan_events", metadata,
     # Insertion order: two events in the same millisecond keep the order they happened in.
@@ -455,6 +456,8 @@ redaction_runs = sa.Table(
     sa.Column("started_ms", sa.BigInteger, nullable=True),
     sa.Column("finished_ms", sa.BigInteger, nullable=True),
     sa.Column("error_code", sa.String(100), nullable=True),
+    # web W55 (migration 0032): the versions that ran the verifying re-scan, set at each claim
+    sa.Column("versions", sa.JSON, nullable=True),
     sa.Index("ix_redaction_runs_scan_created", "scan_id", "created_ms"),
 )
 
@@ -470,6 +473,9 @@ redaction_files = sa.Table(
     # web W14 (PRD R7, migration 0028): what the re-scan of the copy still found: a list of
     # {code, entity, locus, count}, never a value. None when nothing was left (or not re-scanned).
     sa.Column("residuals", sa.JSON, nullable=True),
+    # web W55 (migration 0032): {entity: count} frozen when the file is recorded: written for a
+    # verified copy, approved otherwise. Kept when the scan's files (and approval items) go.
+    sa.Column("counts", sa.JSON, nullable=True),
 )
 
 # web W21 (migration 0020): generated reports, kept whole. Counts, masked names and fixed
@@ -667,16 +673,36 @@ def create_store_engine(url: str, busy_timeout_ms: int = 10_000) -> sa.Engine:
     return engine
 
 
-def migrate(url: str) -> None:
-    """Bring the schema to the latest revision (run before API/runner start)."""
+def migrate(url: str, revision: str = "head") -> str:
+    """Bring the schema to a revision, the latest by default (run before API/runner start).
+    Redesign E-O1: an older revision rolls the schema back (`privacy-scan migrate --to`), so a
+    release can be reverted without the app refusing to start. Returns the revision reached;
+    an unknown revision is migration_revision_unknown."""
     from alembic import command
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    from alembic.util import CommandError
 
     engine = create_store_engine(url)
     try:
         with engine.begin() as connection:
             config = _alembic_config(url)
             config.attributes["connection"] = connection
-            command.upgrade(config, "head")
+            script = ScriptDirectory.from_config(config)
+            target = script.get_current_head() if revision == "head" else revision
+            try:
+                if target is None or script.get_revision(target) is None:
+                    raise StoreError("migration_revision_unknown")
+            except CommandError:
+                raise StoreError("migration_revision_unknown") from None
+            current = MigrationContext.configure(connection).get_current_revision()
+            older = current is not None and target != current and target in {
+                r.revision for r in script.walk_revisions(base="base", head=current)}
+            if older:
+                command.downgrade(config, target)
+            else:
+                command.upgrade(config, target)
+        return target
     finally:
         engine.dispose()
 
@@ -3219,9 +3245,11 @@ class Store:
                 dict(run_id=run_id, scan_file_id=f, status="queued") for f in file_ids])
         return approval_id, run_id, superseded
 
-    def claim_redaction_run(self, stale_after_ms: int) -> tuple[dict[str, Any], int] | None:
+    def claim_redaction_run(self, stale_after_ms: int, versions: dict[str, Any] | None = None
+                            ) -> tuple[dict[str, Any], int] | None:
         """Take the oldest queued run, or one whose worker stopped beating.
-        Returns (run, generation); unfinished files are redone."""
+        Returns (run, generation); unfinished files are redone. web W55: `versions` are the
+        claiming worker's, which run the re-scans from here on."""
         now = self.clock()
         with self.engine.begin() as conn:
             candidates = conn.execute(
@@ -3239,7 +3267,8 @@ class Store:
                            if run.lease_generation is None
                            else redaction_runs.c.lease_generation == run.lease_generation)
                     .values(state="running", lease_generation=generation, heartbeat_ms=now,
-                            started_ms=sa.func.coalesce(redaction_runs.c.started_ms, now))
+                            started_ms=sa.func.coalesce(redaction_runs.c.started_ms, now),
+                            **({"versions": versions} if versions is not None else {}))
                 ).rowcount
                 if taken != 1:
                     continue
@@ -3304,7 +3333,8 @@ class Store:
     def record_redaction_file(self, run_id: str, generation: int, scan_file_id: str,
                               status: str, reason_code: str | None,
                               output_key: str | None,
-                              residuals: list[dict[str, Any]] | None = None) -> None:
+                              residuals: list[dict[str, Any]] | None = None,
+                              counts: dict[str, int] | None = None) -> None:
         if status not in ("verified", "not_redacted", "failed"):
             raise StoreError("invalid_status")
         now = self.clock()
@@ -3314,7 +3344,7 @@ class Store:
                          .where(redaction_files.c.run_id == run_id)
                          .where(redaction_files.c.scan_file_id == scan_file_id)
                          .values(status=status, reason_code=reason_code, output_key=output_key,
-                                 finished_ms=now, residuals=residuals or None))
+                                 finished_ms=now, residuals=residuals or None, counts=counts))
 
     def finish_redaction_run(self, run_id: str, generation: int, state: str,
                              error_code: str | None = None) -> None:
@@ -3445,6 +3475,37 @@ class Store:
                 .order_by(scan_files.c.ordinal)).all()
         return {**dict(run._mapping), "files": [dict(f._mapping) for f in files]}
 
+
+    def redaction_receipt(self, scan_id: str, scan_file_id: str,
+                          run_id: str | None = None) -> dict[str, Any] | None:
+        """web W55: what a receipt is built from, for one file of a redaction run (the latest
+        that is not superseded, or `run_id`). Only rows that Delete Scan Files Now keeps:
+        the run, its approval, the file's row with its frozen counts and residuals, the
+        scan's name and the detection run's versions. None when there is no such file."""
+        with self._read() as conn:
+            query = (sa.select(redaction_runs, approvals.c.approved_by,
+                               approvals.c.created_ms.label("approved_ms"))
+                     .join(approvals, approvals.c.id == redaction_runs.c.approval_id)
+                     .where(redaction_runs.c.scan_id == scan_id))
+            # the latest is never a superseded run; one asked for by id may be
+            query = (query.where(redaction_runs.c.id == run_id) if run_id is not None
+                     else query.where(redaction_runs.c.state != "superseded"))
+            run = conn.execute(query.order_by(redaction_runs.c.created_ms.desc())).first()
+            if run is None:
+                return None
+            file = conn.execute(
+                sa.select(redaction_files, scan_files.c.display_name, scan_files.c.ordinal)
+                .join(scan_files, scan_files.c.id == redaction_files.c.scan_file_id)
+                .where(redaction_files.c.run_id == run.id)
+                .where(redaction_files.c.scan_file_id == scan_file_id)).first()
+            if file is None:
+                return None
+            scan = conn.execute(sa.select(scans.c.name, scans.c.files_state, scans.c.current_run_id)
+                                .where(scans.c.id == scan_id)).one()
+            detection = conn.execute(sa.select(runs.c.versions).where(runs.c.id == scan.current_run_id)
+                                     ).scalar() if scan.current_run_id else None
+        return {"run": dict(run._mapping), "file": dict(file._mapping), "scan_name": scan.name,
+                "files_deleted": scan.files_state == "deleted", "detection_versions": detection}
 
     # --- deleting files: on request (ui eng D23) and at expiry (ui eng D6) ----------------
     #

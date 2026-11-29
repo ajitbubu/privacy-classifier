@@ -5,6 +5,7 @@ Runs on SQLite always, and on Postgres when PII_TEST_POSTGRES_URL points at a
 disposable test database (its tables are dropped).
 """
 
+import json
 import os
 import threading
 
@@ -104,6 +105,48 @@ def test_migration_matches_table_definitions(store):
     with store.engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn), store_mod.metadata)
     assert diff == []
+
+
+# redesign E-O1 (web W55): a release with a migration can be reverted. The store rolls back to
+# an older revision and forward again; the app refuses a schema ahead of its code otherwise.
+def test_the_schema_rolls_back_and_forward(url):
+    if not url.startswith("sqlite"):
+        return
+    assert store_mod.migrate(url) == store_mod._head_revision()
+    assert store_mod.migrate(url, "0031") == "0031"
+    engine = sa.create_engine(url)
+    with engine.connect() as conn:
+        assert "counts" not in {c["name"] for c in sa.inspect(conn).get_columns("redaction_files")}
+        assert conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar() == "0031"
+    assert store_mod.migrate(url) == store_mod._head_revision()
+    with engine.connect() as conn:
+        assert "counts" in {c["name"] for c in sa.inspect(conn).get_columns("redaction_files")}
+        assert "versions" in {c["name"] for c in sa.inspect(conn).get_columns("redaction_runs")}
+    engine.dispose()
+    with pytest.raises(StoreError) as error:
+        store_mod.migrate(url, "9999")
+    assert error.value.code == "migration_revision_unknown"
+
+
+def test_cli_migrate_to_an_older_revision_asks_for_yes(url, monkeypatch, capsys):
+    if not url.startswith("sqlite"):
+        return
+    import sys
+
+    from pii_app.cli import main
+
+    monkeypatch.setenv("PII_STORE_URL", url)
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "migrate", "--to", "0031"])
+    with pytest.raises(SystemExit) as refused:
+        main()
+    assert refused.value.code == 2
+    assert "migrate_to_needs_yes" in capsys.readouterr().err
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "migrate", "--to", "0031", "--yes"])
+    main()
+    assert json.loads(capsys.readouterr().out) == {"migrated": True, "revision": "0031"}
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "migrate"])
+    main()
+    assert json.loads(capsys.readouterr().out)["revision"] == store_mod._head_revision()
 
 
 # Regression: finish_delete deletes approval_items by occurrence_id, but no index

@@ -22,6 +22,7 @@ import { api, ApiError } from "../api/client";
 import type { Preview, PreviewFilePlaces, PreviewRow, Scan, Style } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
+import { PageHeader } from "../components/PageHeader";
 import { Steps } from "../components/Steps";
 import { type Focus, RedactionSideBySide } from "./RedactionSideBySide";
 import { errorCopy } from "../copy/errors";
@@ -110,20 +111,16 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
   const data = preview.data;
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <nav aria-label="Breadcrumb" className="breadcrumb">
-            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
-            <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Redaction Job
-          </nav>
-          <h1 className="page-title">Redaction Preview</h1>
-          <p className="page-lede">Check exactly how your files will look before we write the redacted copies.
-            Values are masked here; nothing is written until you approve.</p>
-        </div>
-        <Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/results`}>
+      <PageHeader
+        crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
+          <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Redaction Job
+        </nav>}
+        title="Redaction Preview"
+        meta="Values are masked here; nothing is written until you approve."
+        actions={<Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/results`}>
           <ArrowLeft aria-hidden="true" />Back to Results
-        </Button>
-      </header>
+        </Button>} />
 
       <Steps current={2} scanId={scan.id} flow="redaction" />
       <RoleBanner need="reviewer" what="Changing a decision or approving a redaction" />

@@ -40,15 +40,18 @@ const routes = () => mockFetch({
   "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
 });
 
-// web W33 (K20)
+const viewer = async () => (await screen.findByRole("heading", { name: "Detections" })).closest("section")!;
+
+// web W33 (K20), W54 (redesign E1): one column, the text as shapes
 describe("Detection Review", () => {
-  it("opens the first file with detections, as shapes with labels, the original hidden", async () => {
+  it("opens the first file with detections, as shapes in one column, the original never in the page", async () => {
     const fetchMock = routes();
     renderPage();
-    const labels = (await screen.findByRole("heading", { name: "Detections" })).closest("section")!;
-    expect(labels.textContent).toContain("XXXX XXXX: [PERSON] 94%");
-    expect(labels.textContent).toContain("[PAYMENT CARD NUMBER] 58%");
-    expect(screen.getByText("The original is hidden")).toBeTruthy();
+    const text = await viewer();
+    expect(text.textContent).toContain("XXXX XXXX: XXXX XXXXX");
+    expect(within(text).getByRole("button", { name: "Person, 1 of 2" }).className).toContain("dv-cat-pi");
+    expect(within(text).getByRole("button", { name: "Payment card number, needs review, 2 of 2" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Original" })).toBeNull();  // one column (the redesign eng review chose it)
     expect(document.body.textContent).not.toContain("Asha");
     expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/document")))
       .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
@@ -59,27 +62,25 @@ describe("Detection Review", () => {
   });
 
   // web K6: the original, for a reviewer who asks; fetched once, not polled
-  it("shows the original next to the labels when a reviewer asks", async () => {
+  it("shows the original in place of the shapes when a reviewer asks, and records it", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({
       "GET /v1/upload-scans/s1": SCAN,
       "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
     });
     renderPage();
-    await screen.findByText("The original is hidden");
+    await viewer();
     fetchMock.mockImplementation(async (url: string) => new Response(JSON.stringify(
       String(url).includes("/document") ? doc(String(url).includes("original=true")) : SCAN), { status: 200 }));
     await user.click(screen.getByRole("button", { name: /Show Original/ }));
-    const original = (await screen.findByRole("heading", { name: "Original" })).closest("section")!;
-    await waitFor(() => expect(original.textContent).toContain("Full name: Asha Verma"));
-    expect(original.textContent).toContain("recorded on the scan's activity");
-    const labels = screen.getByRole("heading", { name: "Detections" }).closest("section")!;
-    expect(labels.textContent).toContain("Full name: [PERSON] 94%");
+    const text = await viewer();
+    await waitFor(() => expect(text.textContent).toContain("Full name: Asha Verma"));
+    expect(text.textContent).toContain("recorded on the scan's activity");
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("original=true"))).toHaveLength(1);
   });
 
-  // web W38: the whole text, every line, each line level with the same line on the other side
-  it("shows every line of a long file, the two sides row for row", async () => {
+  // web W38, W54: the whole text, every line
+  it("shows every line of a long file, whole", async () => {
     const user = userEvent.setup();
     const many = Array.from({ length: 300 }, (_, n) => `Line ${n}: Asha Verma`).join("\n");
     const last = many.length - "Asha Verma".length;
@@ -89,29 +90,79 @@ describe("Detection Review", () => {
     const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": SCAN,
                                   "GET /v1/upload-scans/s1/files/f2/document": () => longDoc(false) });
     renderPage();
-    await screen.findByText("The original is hidden");
+    expect((await viewer()).querySelectorAll(".sbs-line")).toHaveLength(300);
     fetchMock.mockImplementation(async (url: string) => new Response(JSON.stringify(
       String(url).includes("/document") ? longDoc(String(url).includes("original=true")) : SCAN), { status: 200 }));
     await user.click(screen.getByRole("button", { name: /Show Original/ }));
-    const original = (await screen.findByRole("heading", { name: "Original" })).closest("section")!;
-    await waitFor(() => expect(original.textContent).toContain("Line 299: Asha Verma"));
-    const labels = screen.getByRole("heading", { name: "Detections" }).closest("section")!;
-    const rowsOf = (side: Element) => [...side.querySelectorAll<HTMLElement>(".sbs-line")]
-      .map((cell) => cell.style.getPropertyValue("--r"));
-    expect(rowsOf(original)).toHaveLength(300);
-    expect(rowsOf(labels)).toEqual(rowsOf(original));
-    const lastRow = [...labels.querySelectorAll(".sbs-line")].at(-1)!;
-    expect(lastRow.textContent).toBe("Line 299: [PERSON] 94%");
+    const text = await viewer();
+    await waitFor(() => expect(text.textContent).toContain("Line 299: Asha Verma"));
+    const lines = text.querySelectorAll(".sbs-line");
+    expect(lines).toHaveLength(300);
+    expect(lines[299].textContent).toBe("Line 299: Asha Verma");
   });
 
-  it("highlights a detection on both sides and in the table when one is selected", async () => {
+  it("highlights a detection in the text and the table, and shows it in the inspector", async () => {
     const user = userEvent.setup();
     routes();
     renderPage();
-    const pick = await screen.findByRole("button", { name: "Person, 94% confidence" });
+    const pick = await screen.findByRole("button", { name: "Person, 1 of 2" });
+    const inspector = screen.getByRole("complementary", { name: "Selected Detection" });
+    expect(inspector.textContent).toContain("press j and k");
     await user.click(pick);
     expect(pick.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByRole("button", { name: "Person" }).getAttribute("aria-pressed")).toBe("true");
+    for (const fact of ["Person", "Page 1 · form fields", "Label nearby", "94%, uncalibrated", "DETECTED"]) {
+      expect(inspector.textContent).toContain(fact);
+    }
+  });
+
+  // web W54: j and k step through the detections in order; never while typing
+  it("steps through the detections with j and k", async () => {
+    const user = userEvent.setup();
+    routes();
+    renderPage();
+    const first = await screen.findByRole("button", { name: "Person, 1 of 2" });
+    const second = screen.getByRole("button", { name: "Payment card number, needs review, 2 of 2" });
+    const inspector = screen.getByRole("complementary", { name: "Selected Detection" });
+    await user.keyboard("j");
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    await user.keyboard("j");
+    expect(second.getAttribute("aria-pressed")).toBe("true");
+    expect(inspector.textContent).toContain("58%, uncalibrated");
+    expect(inspector.textContent).toContain("NEEDS REVIEW");
+    await user.keyboard("j");  // stays on the last
+    expect(second.getAttribute("aria-pressed")).toBe("true");
+    await user.keyboard("k");
+    expect(first.getAttribute("aria-pressed")).toBe("true");
+    // the position strip marks each detection, in its category
+    const marks = document.querySelectorAll(".dv-strip .dv-mark");
+    expect([...marks].map((m) => m.className)).toEqual(["dv-mark dv-cat-pi dv-mark--on", "dv-mark dv-cat-pfi"]);
+    // Show Original has no key (redesign E1): typing letters never asks for it
+    await user.keyboard("os");
+    expect(document.body.textContent).not.toContain("Asha");
+  });
+
+  it("ignores j and k while typing in a field", async () => {
+    const user = userEvent.setup();
+    routes();
+    render(<AsRole role="reviewer"><MemoryRouter initialEntries={["/scans/s1/detections"]}>
+      <input aria-label="A field" />
+      <Routes><Route path="/scans/:id/detections" element={<DetectionReview />} /></Routes>
+    </MemoryRouter></AsRole>);
+    const first = await screen.findByRole("button", { name: "Person, 1 of 2" });
+    await user.click(screen.getByRole("textbox", { name: "A field" }));
+    await user.keyboard("j");
+    expect(first.getAttribute("aria-pressed")).toBe("false");
+  });
+
+  it("says so, without calling the file safe, when it has no detections", async () => {
+    mockFetch({ "GET /v1/upload-scans/s1": SCAN, "GET /v1/upload-scans/s1/files/f2/document": () => ({
+      ...doc(false), sections: [{ locus: "text", where: "Text", text: SHAPED, spans: [] }] }) });
+    renderPage();
+    const inspector = await screen.findByRole("complementary", { name: "Selected Detection" });
+    expect(inspector.textContent).toContain("No detections were found in this file. That doesn't mean it holds no personal data.");
+    await userEvent.setup().keyboard("j");  // nothing to step to
+    expect(screen.queryByRole("table")).toBeNull();
   });
 
   it("lights up the outer detection when one inside it is selected", async () => {
@@ -122,7 +173,7 @@ describe("Detection Review", () => {
     renderPage();
     const table = await screen.findByRole("table");
     await user.click(within(table).getByRole("button", { name: "First name" }));
-    expect(screen.getByRole("button", { name: "Person, 94% confidence" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /^Person, \d of 3$/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
   // Review of PR #9: after Hide Original, the original text is gone at once, never left on
@@ -192,7 +243,8 @@ describe("Detection Review", () => {
   it("offers no Show Original to a viewer", async () => {
     routes();
     renderPage("viewer");
-    await screen.findByText("The original is hidden");
+    await viewer();
+    expect(screen.getByText(/Showing the original text needs/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Show Original/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "Start Redaction Job" })).toBeNull();
   });
@@ -205,7 +257,7 @@ describe("Detection Review", () => {
   });
 
   // web W40 (K6): a reviewer can show an image as its page; the table follows the page
-  it("shows an image as its page for a reviewer who asks, and only then", async () => {
+  it("shows an image as its page only after a reviewer asks for the original", async () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
     const scan = { ...SCAN, files: [{ id: "f3", name: "scan.png", extension: ".png", findings_count: 1 }] };
     const page = { file_id: "f3", name: "scan.png", page: 1, pages: 1, method: "image_ocr", width: 10, height: 10,
@@ -222,7 +274,7 @@ describe("Detection Review", () => {
     await screen.findByRole("status");
     const pageCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/pages/"));
     expect(pageCalls()).toHaveLength(0);  // never without asking
-    await userEvent.click(screen.getByRole("button", { name: "Show the Page" }));
+    await userEvent.click(screen.getByRole("button", { name: /Show Original/ }));
     expect(await screen.findByRole("button", { name: "Person 94%, to redact" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /After/ })).toBeNull();  // detection only (K19)
     expect(within(screen.getByRole("table")).getByText("Page 1 · read from the picture")).toBeTruthy();
@@ -238,7 +290,7 @@ describe("Detection Review", () => {
     });
     renderPage("viewer");
     await screen.findByRole("status");
-    expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show Original/ })).toBeNull();
   });
 
   // web W45 (K6): a PDF's original is its page, opened on request through the page route

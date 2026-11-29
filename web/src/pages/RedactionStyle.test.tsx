@@ -167,6 +167,39 @@ describe("Redaction Style (redaction job, step 1)", () => {
     }
   });
 
+  // web W54 (redesign R3): Label and Black Out on the main path; the rest under Advanced, closed
+  // unless the scan already uses something there
+  it("keeps Label and Black Out on the main path and the other styles under Advanced", async () => {
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND,
+                "GET /v1/upload-scans/s1": DONE, "GET /v1/limits": LIMITS });
+    renderPage();
+    const main = await screen.findByRole("radiogroup", { name: "Default Style" });
+    expect(within(main).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["blackout", "label"]);
+    const more = screen.getByRole("radiogroup", { name: "More Styles" });
+    expect(within(more).getAllByRole("radio").map((r) => (r as HTMLInputElement).value))
+      .toEqual(["asterisks", "partial", "generalize"]);
+    const advanced = more.closest("details")!;
+    expect(advanced.open).toBe(false);
+    expect(within(advanced).getByRole("heading", { name: "Label Options" })).toBeTruthy();
+    expect(within(advanced).getByRole("heading", { name: "Style by Data Type" })).toBeTruthy();
+  });
+
+  it("opens Advanced when the scan's style lives there, with it selected", async () => {
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/limits": LIMITS,
+                "GET /v1/upload-scans/s1": { ...DONE, config: { ...DONE.config, style: "partial" } } });
+    renderPage();
+    const more = await screen.findByRole("radiogroup", { name: "More Styles" });
+    expect(more.closest("details")!.open).toBe(true);
+    expect((within(more).getByRole("radio", { name: /Partial Mask/ }) as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("opens Advanced when a data type has its own style or label text", async () => {
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/limits": LIMITS,
+                "GET /v1/upload-scans/s1": { ...DONE, config: { ...DONE.config, style_options: { label_text: { PHONE: "TEL" } } } } });
+    renderPage();
+    expect((await screen.findByRole("radiogroup", { name: "More Styles" })).closest("details")!.open).toBe(true);
+  });
+
   // web W32: nothing to redact before detection has finished
   it("waits for detection to finish", async () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": { ...DONE, state: "running" } });

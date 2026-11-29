@@ -9,7 +9,7 @@
  * original is fetched once per file when asked (and recorded by the API), and kept in memory
  * while decisions change, so a decision does not record another view.
  *
- * web W40: an image or PDF can be shown as its pages instead (components/PageView.tsx), the
+ * web W40: an image or PDF can be shown as its pages instead (components/DocumentViewer.tsx), the
  * page as it looks before and after, for a reviewer who asks.
  *
  * web W15: `focus` (Preview's "Show in context", reviewers and admins only, K6) moves the view
@@ -20,8 +20,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { DocumentSpan, FileDocument, FilePage, Scan, Style } from "../api/types";
-import { PAGE_EXTENSIONS, PageView } from "../components/PageView";
-import { SideBySide, type SideRow } from "../components/SideBySide";
+import { DocumentPages, DocumentViewer, type DocRow, PAGE_EXTENSIONS } from "../components/DocumentViewer";
 import { errorCopy } from "../copy/errors";
 import { Button, Input, TabsList, TabsTrigger } from "../ds";
 import { confidence, foundBy, lines, pieces, why } from "../detections";
@@ -162,7 +161,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
     });
   };
 
-  const rows: SideRow[] = (data?.sections ?? []).flatMap((section) => {
+  const rows: DocRow[] = (data?.sections ?? []).flatMap((section) => {
     const text = original?.[section.locus] ?? section.text;
     const title = <span className="dv-section-title">{section.where}</span>;
     const left = lines(pieces(text, section.spans));
@@ -177,7 +176,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
     const right = lines(pieces(text, items));
     const removed = section.output === "removed";
     return [{ key: `${section.locus}#title`, kind: "title" as const, left: title, right: title },
-      ...left.map((line, n): SideRow => ({
+      ...left.map((line, n): DocRow => ({
         key: `${section.locus}#${n}`, kind: "line", left: originalLine(section.locus, line),
         right: removed ? (n === 0 && <p className="rv-removed">Left out of the copy: form fields are not
           carried into a redacted PDF, so none of these values is in it.</p>)
@@ -279,7 +278,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       {problem && <p role="alert" className="inline-error">{problem}</p>}
       {showPage && (
         <div className="dv-panes">
-          <PageView key={`${fileId}:${firstPage}:${focus?.seq ?? 0}`} firstPage={firstPage} scanId={scan.id} fileId={fileId} style={style} version={version}
+          <DocumentPages key={`${fileId}:${firstPage}:${focus?.seq ?? 0}`} firstPage={firstPage} scanId={scan.id} fileId={fileId} style={style} version={version}
                     selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage} />
           {detail()}
         </div>
@@ -295,7 +294,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
 
       {!showPage && data && !data.unavailable_reason && (
         <div className="dv-panes">
-          <SideBySide level="h3" selection={selected} rows={rows}
+          <DocumentViewer level="h3" selection={selected} rows={rows}
             left={{
               id: "rv-orig", title: "Original",
               sub: original ? "As read from the file" : "The text as shapes until you show it",

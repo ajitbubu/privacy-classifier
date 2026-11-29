@@ -22,14 +22,17 @@ import io
 import logging
 import multiprocessing
 import zipfile
+from collections import Counter
 from collections.abc import Callable, Iterator
 from typing import Any
 
 from ..audit.keys import KeyRing
+from ..audit.normalize import NORMALIZATION_VERSION
 from ..detectors.dictionary import custom_detector
-from ..extract.core import MAX_BYTES, extract_stream
+from ..extract.core import EXTRACTION_VERSION, MAX_BYTES, extract_stream
 from ..extract.isolation import run_isolated, set_memory_limit
 from ..pipeline import Pipeline
+from ..policy.policy import POLICY_VERSION
 from ..schema import Document, ScanError
 from ..settings import Settings, load_settings
 from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
@@ -190,6 +193,13 @@ def _note_residuals(file: dict[str, Any], masked: Masked) -> None:
         file["residuals"] = residuals
 
 
+def approved_counts(file: dict[str, Any]) -> dict[str, int]:
+    """web W55 (redesign O1, E-O6): values approved for redaction in a file, per data type,
+    frozen on its row when it is recorded: what a verified copy wrote, what the others were
+    asked to. Counts only, never a value; the receipt reads them after the files are gone."""
+    return dict(Counter(item["entity"] for item in file["items"] if item["decision"] == "redact"))
+
+
 class RedactionService:
     def __init__(self, store: Store, storage: EncryptedStorage, pipeline: Pipeline,
                  stale_after_ms: int = STALE_AFTER_MS, settings: Settings | None = None,
@@ -279,7 +289,10 @@ class RedactionService:
 
     def run_once(self) -> bool:
         """Process one claimable run. Returns False when there was none."""
-        claimed = self.store.claim_redaction_run(self.stale_after_ms)
+        # web W55: the versions that run this run's re-scans, for its receipts
+        claimed = self.store.claim_redaction_run(self.stale_after_ms, {
+            "policy_version": POLICY_VERSION, "model_reference": self.pipeline.model_reference,
+            "normalization_version": NORMALIZATION_VERSION, "extraction_version": EXTRACTION_VERSION})
         if claimed is None:
             return False
         run, generation = claimed
@@ -299,7 +312,7 @@ class RedactionService:
                 try:
                     self.store.record_redaction_file(run["id"], generation, file["id"],
                                                      status, reason, key,
-                                                     file.get("residuals"))
+                                                     file.get("residuals"), approved_counts(file))
                 except LeaseLost:
                     if key:
                         self.storage.delete(key)
