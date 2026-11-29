@@ -118,6 +118,7 @@ export function RiskCell({ risk }: { risk: InventoryRisk | null }) {
 export function CoverageCell({ coverage }: { coverage: InventoryCoverage | null }) {
   if (!coverage) return <span className="cell-sub">—</span>;
   const { worst, counts, sample } = coverage;
+  if (worst === "none_listed") return <StatusBadge spec={INVENTORY.none_listed} />;  // web W65
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
   const textured = (spec: BadgeSpec) => (
     <span className="cov-badge"><CoverageTexture kind={worst} /><StatusBadge spec={spec} /></span>);

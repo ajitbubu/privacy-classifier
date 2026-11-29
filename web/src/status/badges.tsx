@@ -80,6 +80,8 @@ export const INVENTORY = {
   not_scanned_yet: { variant: "outline", icon: Clock, label: "Not scanned yet" },
   no_longer_scanned: { variant: "outline", icon: Archive, label: "No longer scanned" },
   sampled: { variant: "secondary", icon: Rows3, label: "Sampled" },
+  // web W65: scanned, but nothing listed (the run failed before listing, or is still running)
+  none_listed: { variant: "outline", icon: CircleDashed, label: "Nothing listed" },
   scanning: { variant: "info", icon: RefreshCw, label: "Scanning now" },
   paused: { variant: "warning", icon: CirclePause, label: "Paused" },
   stopped: { variant: "secondary", icon: Square, label: "Stopped" },

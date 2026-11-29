@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import "../ds";
 import type { RedactionOverview } from "../api/types";
 import { mockFetch } from "../test/mockApi";
-import { Redaction } from "./Redaction";
+import { attention, Redaction, STEPS } from "./Redaction";
 
 function data(extra: Partial<RedactionOverview> = {}): RedactionOverview {
   return {
@@ -36,7 +36,11 @@ describe("Redaction", () => {
     mockFetch({ "GET /v1/redaction": data() });
     renderPage();
     const totals = await screen.findByRole("region", { name: "Redaction totals" });
-    await within(totals).findByText("30");
+    await within(totals).findByText("12");
+    // web W66: three figures with their units; written copies are the verified ones
+    expect(within(totals).getByText("Verified Copies").parentElement?.textContent).toContain("4");
+    expect(within(totals).getByText("Not Redacted").parentElement?.textContent).toContain("files, each with a reason");
+    expect(within(totals).queryByText("Redacted Copies Made")).toBeNull();
     expect(screen.getByRole("link", { name: "Review 12 Items" }).getAttribute("href")).toBe("/findings?status=awaiting");
     expect(screen.getByRole("link", { name: "Review PHI · Health waiting for approval" }).getAttribute("href"))
       .toBe("/findings?status=awaiting&category=phi");
@@ -78,5 +82,37 @@ describe("Redaction", () => {
     expect(await screen.findByText("Nothing is waiting.")).toBeTruthy();
     expect(screen.getByText("No redaction job yet. Start one from a finished scan's results.")).toBeTruthy();
     expect(screen.queryByRole("link", { name: /^Review \d/ })).toBeNull();
+  });
+
+  // web W66: the steps strip shows one scan, by a fixed rule
+  it("shows the scan waiting longest for approval at Preview and approve", async () => {
+    const older = { category: "pi" as const, count: 3, packs: [], oldest_ms: 1, scans: 1, scan_id: "s9" };
+    mockFetch({ "GET /v1/redaction": data({ waiting: [...data().waiting, older] }) });
+    renderPage();
+    const steps = (await screen.findByRole("heading", { name: "Waiting longest for approval" })).closest("section")!;
+    expect(within(steps).getByRole("link", { name: "Open the Redaction Job" }).getAttribute("href")).toBe("/scans/s9/redaction");
+    const current = steps.querySelector('[aria-current="step"]');
+    expect(current?.textContent).toContain("Preview and approve");
+    expect(steps.querySelectorAll(".rd-step--done")).toHaveLength(2);
+  });
+});
+
+describe("attention (web W66)", () => {
+  const job = (scan_id: string, state: string, finished_ms: number | null) => ({
+    ...data().jobs[0], scan_id, scan_name: scan_id, run_id: scan_id, state, finished_ms, approved_ms: 1 });
+
+  it("without waiting scans, takes the newest job still writing", () => {
+    const at = attention(data({ waiting: [], jobs: [job("old", "completed", 5), job("now", "running", null)] }));
+    expect(at).toMatchObject({ scanId: "now", step: 3, failed: false, to: "/scans/now/results" });
+  });
+
+  it("else the newest finished job: every step done, or failed at writing", () => {
+    expect(attention(data({ waiting: [], jobs: [job("a", "completed", 5), job("b", "completed", 9)] })))
+      .toMatchObject({ scanId: "b", step: STEPS.length, failed: false });
+    expect(attention(data({ waiting: [], jobs: [job("a", "failed", 9)] }))).toMatchObject({ step: 3, failed: true });
+  });
+
+  it("with nothing waiting and no job, shows no strip", () => {
+    expect(attention(data({ waiting: [], jobs: [] }))).toBeNull();
   });
 });

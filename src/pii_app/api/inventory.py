@@ -39,6 +39,7 @@ GROUPS = ("kind", "shape", "object_type", "regulation")
 OBJECT_GROUPS = ("shape", "object_type", "regulation")
 RISK_RANK = {"RESTRICTED": 0, "CONFIDENTIAL": 1, "column_names_only": 2, "none_found": 3}
 COVERAGE_ORDER = ("failed", "partial", "metadata_only", "sampled", "complete")  # worst first
+NONE_LISTED = "none_listed"  # web W65: scanned, but no object in its latest listing
 NOT_FULLY_READ = ("failed", "partial", "metadata_only")
 RUN_STATES = {"running": "scanning", "resumed": "scanning", "paused": "paused",
               "stopped": "stopped", "failed": "failed", "abandoned": "failed"}
@@ -159,7 +160,12 @@ _RESTRICTED = set(RESTRICTED)
 
 
 def _coverage_view(classes: Counter[str], raw: Iterable[str]) -> dict[str, Any]:
-    worst = next((c for c in COVERAGE_ORDER if classes.get(c)), "complete")
+    if not sum(classes.values()):
+        # web W65: a source scanned but with nothing listed (its run failed before listing, or
+        # is still running) was never read: never "complete", always not fully read.
+        return {"worst": NONE_LISTED, "counts": {c: 0 for c in COVERAGE_ORDER}, "sample": None,
+                "not_fully_read": True}
+    worst = next(c for c in COVERAGE_ORDER if classes.get(c))
     sampled = next((c for c in raw if c.startswith("sampled:")), None)
     read, _, total = (sampled or "sampled:/").removeprefix("sampled:").partition("/")
     return {"worst": worst, "counts": {c: classes.get(c, 0) for c in COVERAGE_ORDER},
@@ -332,6 +338,35 @@ def _public(row: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in row.items() if not k.startswith("_")}
 
 
+def _estate(matching: list[dict[str, Any]]) -> dict[str, Any]:
+    """web W65: the Detection page's totals, from the same rows as the systems list, scanned
+    systems only (not yet scanned and no longer scanned add nothing). Coverage is the sum of each
+    system's object counts by class; a data type counts the systems where it is found (current
+    or unverified, not marked not sensitive) and, apart, those where only a column name suggests
+    it, as the Inventory's type filter matches both. Systems, never values."""
+    scanned = [r for r in matching if r["state"] == "scanned"]
+    coverage: Counter[str] = Counter()
+    found: Counter[str] = Counter()
+    by_name: Counter[str] = Counter()
+    for r in scanned:
+        coverage.update(r["coverage"]["counts"])
+        held: Standing = r["_standing"]
+        found.update(held.found)
+        by_name.update(held.candidates - held.found)
+    types = sorted(set(found) | set(by_name),
+                   key=lambda e: (-found[e], 0 if e in _RESTRICTED else 1, -by_name[e], type_name(e)))
+    return {
+        "systems_scanned": len(scanned),
+        "high_risk": sum(r["risk"] == "RESTRICTED" for r in scanned),
+        "not_fully_read": sum(bool(r["coverage"]["not_fully_read"]) for r in scanned),
+        "objects": sum(r["objects"] for r in scanned),
+        "coverage": {c: coverage.get(c, 0) for c in COVERAGE_ORDER},
+        "none_listed": sum(r["coverage"]["worst"] == NONE_LISTED for r in scanned),
+        "types": [{"entity": e, "name": type_name(e), "category": category_of(e),
+                   "systems": found[e], "column_name_systems": by_name[e]} for e in types],
+    }
+
+
 def inventory(store: Store, filters: Filters, group: str | None = None) -> dict[str, Any]:
     """The systems list: rows (risk first, then not yet scanned, then no longer scanned), the
     three counts under every filter but the two count toggles, groups (a system can count
@@ -373,7 +408,8 @@ def inventory(store: Store, filters: Filters, group: str | None = None) -> dict[
                   "items": [{"id": g, "count": len(names), "systems": names}
                             for g, names in sorted(members.items())]}
     scanned = [r["newest_ms"] for r in rows if r["state"] == "scanned" and r["newest_ms"]]
-    return {"counts": counts, "systems": [_public(r) for r in shown], "groups": groups,
+    return {"counts": counts, "estate": _estate(matching), "systems": [_public(r) for r in shown],
+            "groups": groups,
             "range": {"newest_ms": max(scanned, default=None), "oldest_ms": min(scanned, default=None)},
             "types_present": [{"entity": e, "name": type_name(e)} for e in present],
             "filters": {"types": filters.types}}

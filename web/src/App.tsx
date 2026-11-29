@@ -2,10 +2,12 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AnnouncerProvider } from "./components/Announcer";
+import { PersonaHome } from "./shell/PersonaHome";
 import { Configure } from "./pages/Configure";
 import { OAuthCallback } from "./pages/OAuthCallback";
 import { DetectionReview } from "./pages/DetectionReview";
 import { Findings } from "./pages/Findings";
+import { Detection } from "./pages/Detection";
 import { Inventory } from "./pages/Inventory";
 import { InventorySystem } from "./pages/InventorySystem";
 import { Lookup } from "./pages/Lookup";
@@ -27,7 +29,8 @@ import { UploadsProvider } from "./upload-queue/UploadQueue";
 
 /** Routes for the 7 designed screens, in the order a scan moves through them. */
 export const ROUTES = {
-  overview: "/",  // web W26
+  overview: "/overview",  // web W26; "/" opens the persona's home (web W67)
+  detection: "/detection",  // web W65: the Detection page
   inventory: "/inventory",  // web W63
   inventorySystem: "/inventory/sources/:name",  // web W63: one system's objects
   findings: "/findings",  // web W25
@@ -62,7 +65,9 @@ export function App() {
       <UploadsProvider>
       <AppShell>
         <Routes>
+          <Route path="/" element={<PersonaHome />} />
           <Route path={ROUTES.overview} element={<Overview />} />
+          <Route path={ROUTES.detection} element={<Detection />} />
           <Route path={ROUTES.inventory} element={<Inventory />} />
           <Route path={ROUTES.inventorySystem} element={<InventorySystem />} />
           <Route path={ROUTES.findings} element={<Findings />} />

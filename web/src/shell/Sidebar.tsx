@@ -7,6 +7,7 @@ import { ShieldCheck } from "lucide-react";
 import { Link, useLocation } from "react-router-dom";
 
 import { useCan } from "../session/SessionGate";
+import { PersonaSwitch } from "./PersonaSwitch";
 import { GROUP_LABELS, isCurrent, type Section, sectionRuns, sectionsFor } from "./sections";
 
 export function Sidebar({ activeCount, open, onNavigate }: {
@@ -38,6 +39,7 @@ export function Sidebar({ activeCount, open, onNavigate }: {
           );
         })}
       </ul>
+      <PersonaSwitch className="persona-switch--side" />{/* web W67: a phone's top bar has no room */}
     </nav>
   );
 }

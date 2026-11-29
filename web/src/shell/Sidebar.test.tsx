@@ -32,8 +32,9 @@ describe("Sidebar", () => {
     expect(screen.getByRole("link", { name: "Scans" })).toBeTruthy();
   });
 
-  it("links Overview at the root and marks it current only there", () => {
-    show("/");
+  // web W67: the Overview has its own address; "/" opens the persona's home
+  it("links Overview at /overview and marks it current only there", () => {
+    show("/overview");
     expect(screen.getByRole("link", { name: "Overview" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("link", { name: "Sources" }).getAttribute("aria-current")).toBeNull();
   });
@@ -42,7 +43,7 @@ describe("Sidebar", () => {
     show();
     const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
     // web W64: Overview, the Detection group, the Redaction group, then the rest
-    expect(links).toEqual(["/", "/inventory", "/findings", "/sources", "/scans", "/redaction", "/policies", "/reports", "/lookup"]);
+    expect(links).toEqual(["/overview", "/detection", "/inventory", "/findings", "/sources", "/scans", "/redaction", "/policies", "/reports", "/lookup"]);
     expect(links).toEqual(SECTIONS.map((s) => s.to));  // one list, shared with the palette (web W57)
   });
 
@@ -53,7 +54,7 @@ describe("Sidebar", () => {
     const redaction = screen.getByRole("list", { name: "Redaction" });
     const hrefs = (list: HTMLElement) =>
       [...list.querySelectorAll("a")].map((a) => a.getAttribute("href"));
-    expect(hrefs(detection)).toEqual(["/inventory", "/findings", "/sources", "/scans"]);
+    expect(hrefs(detection)).toEqual(["/detection", "/inventory", "/findings", "/sources", "/scans"]);
     expect(hrefs(redaction)).toEqual(["/redaction"]);
   });
 

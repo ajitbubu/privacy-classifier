@@ -826,16 +826,28 @@ and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the
   no longer show twice when stacked). e2e screenshots on main and on the branch at 1440, 1024 and
   800 px compared (eng D10): same results (flow 9 fails at 800 px on both: its panes stack under
   900 px by design).
-- [ ] **W65** The Detection page (/detection): figures, the estate coverage bar, worst-risk
+- [x] **W65** The Detection page (/detection): figures, the estate coverage bar, worst-risk
   systems, data types by systems holding them; scheduled sources only (web K15); GET
   /v1/inventory gains `estate` from scanned rows; a scanned source with no listed objects is
   never read as complete.
-- [ ] **W66** The Redaction page rebuilt as the redaction dashboard: Awaiting approval (items),
+  Built 2026-11-29: api/inventory.py `_estate` (scanned systems only, coverage summed from each
+  system's counts, types by systems holding them and apart by column names) and NONE_LISTED
+  ("Nothing listed" in the list, system page and export); pages/Detection.tsx (figures, coverage
+  bar with textures and words, worst-risk systems with a link to every one, data types linking to
+  the Inventory's filter, Scans for uploads); first in the Detection group; palette jump `g d`.
+- [x] **W66** The Redaction page rebuilt as the redaction dashboard: Awaiting approval (items),
   Verified copies (files, the accent), Not redacted (files, with reasons); a steps strip for one
   scan chosen by a fixed rule; the jobs list below; receipts linked per file.
-- [ ] **W67** Persona homes: "Viewing as" (privacy officer, security, legal, analyst) kept per
+  Built 2026-11-29: pages/Redaction.tsx: three figures with units (Verified Copies the one blue
+  figure), `attention` (waiting longest, else the newest job writing, else the newest finished)
+  and the five-step strip with aria-current; styles, waiting and jobs as before. No server change.
+- [x] **W67** Persona homes: "Viewing as" (privacy officer, security, legal, analyst) kept per
   browser; "/" opens the persona's home, or the Overview (now /overview) with none. A persona
   sets the home page only: no filter, section or permission changes.
+  Built 2026-11-29: shell/persona.ts (four personas, localStorage with try/catch, a shared store),
+  shell/PersonaHome.tsx ("/" replaced by the home, or /overview), shell/PersonaSwitch.tsx in the
+  top bar and, on a phone, the sidebar's drawer; ROUTES.overview and the palette's `g o` moved
+  to /overview; e2e flow 12 chooses Security and Legal, reloads, and checks Lookup stays.
 
 ## PRD coverage
 

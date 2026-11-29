@@ -499,7 +499,8 @@ export interface InventoryType {
   from_column_names: boolean;  // suggested by a column name; never a detection
 }
 export interface InventoryCoverage {
-  worst: InventoryCoverageClass; counts: Record<InventoryCoverageClass, number>;
+  /** web W65: "none_listed" = scanned, but nothing in its latest listing: never read in full */
+  worst: InventoryCoverageClass | "none_listed"; counts: Record<InventoryCoverageClass, number>;
   sample: { read: string; total: string } | null; not_fully_read: boolean;
 }
 export interface InventoryOwner { owner: string; set_by: string; set_ms: number }
@@ -515,8 +516,16 @@ export interface InventorySystem {
 export interface InventoryGroups {
   by: string; overlap: boolean; items: { id: string; count: number; systems?: string[] }[];
 }
+/** web W65: the Detection page's totals, scanned systems only; counts, never a value. */
+export interface InventoryEstate {
+  systems_scanned: number; high_risk: number; not_fully_read: number; objects: number;
+  coverage: Record<InventoryCoverageClass, number>; none_listed: number;
+  types: { entity: string; name: string; category: string; systems: number;
+           column_name_systems: number }[];
+}
 export interface InventoryPage {
   counts: { systems: number; high_risk: number; not_fully_read: number };
+  estate: InventoryEstate;
   systems: InventorySystem[]; groups: InventoryGroups | null;
   range: { newest_ms: number | null; oldest_ms: number | null };
   types_present: { entity: string; name: string }[];

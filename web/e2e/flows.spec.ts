@@ -503,7 +503,7 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
-  await page.goto("/");
+  await page.goto("/overview");  // web W67: "/" opens the persona's home
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Found in Uploads");
   await noRawValues(page);
@@ -653,4 +653,35 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
   }
+});
+
+// web W65-W67: persona homes. "/" opens the Overview with no persona, the chosen persona's home
+// after a choice (kept across a reload, this browser only), and the dashboards show no value.
+test("12. persona homes: Viewing as opens the Detection and Redaction dashboards", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/overview$/);
+  const viewingAs = page.getByRole("group", { name: "Viewing as" });
+
+  await viewingAs.getByRole("button").click();
+  await page.getByRole("option", { name: "Security" }).click();
+  await expect(page).toHaveURL(/\/detection$/);
+  await expect(page.getByRole("heading", { name: "Detection", level: 1 })).toBeVisible();
+  await noRawValues(page);
+  await shot(page, "29-detection");
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/detection$/);  // kept across a reload
+
+  await viewingAs.getByRole("button").click();
+  await page.getByRole("option", { name: "Legal" }).click();
+  await expect(page).toHaveURL(/\/redaction$/);
+  await expect(page.getByRole("region", { name: "Redaction totals" })).toContainText("Verified Copies");
+  await noRawValues(page);
+  await shot(page, "30-redaction-dashboard");
+
+  // a persona changes no section: Lookup is still in the sidebar for this admin key
+  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Lookup" })).toBeVisible();
+  await viewingAs.getByRole("button").click();
+  await page.getByRole("option", { name: "Everyone (Overview)" }).click();
+  await page.goto("/");
+  await expect(page).toHaveURL(/\/overview$/);
 });
