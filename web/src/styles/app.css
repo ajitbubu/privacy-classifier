@@ -515,6 +515,7 @@ a.dsg-btn:hover { text-decoration: none; }
 /* Weekly Bar Chart (Overview.dc.html "Findings Over Time"). */
 /* The weekly chart as the canvas draws it: an HTML grid, a 40px axis then one column per week. */
 .wchart { display: grid; gap: 0 10px; height: 240px; }
+.wchart-axis > span:only-child { margin-top: auto; }
 .wchart-axis { display: flex; flex-direction: column; justify-content: space-between; height: 200px; font-size: 11px;
   text-align: right; color: var(--muted-foreground); transform: translateY(-7px); }
 .wchart-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -682,7 +683,9 @@ dd.note { margin: 0; font-weight: 400; }  /* the note under a figure, in its own
 a.row-link:hover { background: var(--muted); }
 a.row-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ov-attention-list { list-style: none; margin: 0; padding: 0; display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+  grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }  /* web W72: the canvas's four columns */
+@media (max-width: 1200px) { .ov-attention-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 640px) { .ov-attention-list { grid-template-columns: minmax(0, 1fr); } }
 .ov-attention-list > li { display: flex; }
 .ov-attention-item { flex: 1; align-items: flex-start; flex-wrap: wrap; padding: 14px; }
 .ov-icon { display: flex; width: 36px; height: 36px; flex: none; align-items: center; justify-content: center;
@@ -726,18 +729,20 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .ov-bar--paused > span, .ov-bar--pausing > span { background: var(--warning); }
 .ov-bar--queued > span { background: var(--gray-400); }
 .ov-pct { width: 40px; text-align: right; font-weight: 600; }
-.ov-regs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 12px; }
+/* web W72: the canvas's rows (wide beside narrow) and Policies in Use as tiles */
+.ov-row { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
+.ov-wide { flex: 2 1 620px; min-width: 0; }
+.ov-narrow { flex: 1 1 520px; min-width: 0; }
+@media (max-width: 700px) { .ov-wide, .ov-narrow { flex-basis: 100%; } }
+.ov-regs { list-style: none; margin: 0; padding: 0; display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 12px; }
 .section-bar--center { align-items: center; }
 .ov-attention { gap: 8px; }
 .ov-cats { gap: 12px; }
 .ov-active { gap: 10px; }
 .ov-table-card td.cell-first { white-space: normal; min-width: 160px; }
-a.ov-reg { text-decoration: none; color: inherit; }
-.ov-reg { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 12px;
-  box-shadow: inset 0 0 0 1px var(--border); }
-.ov-reg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
-.ov-reg-bar { display: flex; align-items: center; gap: 10px; }
-.ov-reg-pct { font-weight: 700; width: 52px; text-align: right; }
+.ov-reg { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px;
+  padding: 8px 14px; box-sizing: border-box; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--border); }
 .ov-strong { color: var(--foreground); }
 
 /* web W39: Scorecard layout (Overview, Scans, Findings). */
@@ -769,17 +774,6 @@ a.ov-reg { text-decoration: none; color: inherit; }
   gap: 12px; font-size: 14px; }
 .type-bars .num { text-align: right; }
 .type-fill { display: block; height: 100%; border-radius: 999px; }
-/* Regulation packs as rows: name and holders, the bar, then what needs action. */
-.ov-regs--rows { display: flex; flex-direction: column; gap: 0; }
-.ov-regs--rows .ov-reg { display: grid; grid-template-columns: minmax(180px, 280px) minmax(0, 1fr) minmax(160px, 300px);
-  align-items: center; gap: 16px; padding: 12px 8px; border-radius: 8px; box-shadow: none;
-  border-top: 1px solid var(--border); }
-.ov-regs--rows .ov-reg:first-child { border-top: 0; }
-.ov-regs--rows .ov-reg:hover { background: var(--muted); }
-.ov-regs--rows .ov-reg-head { flex-direction: column; align-items: flex-start; gap: 4px; }
-@media (max-width: 760px) {
-  .ov-regs--rows .ov-reg { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-}
 
 /* web W40: the page view, before and after (mockup 07 Redaction Preview). Each box is placed in
    fractions of the page, so it follows the picture at any zoom; its text is sized from the box's

@@ -79,12 +79,15 @@ describe("Overview", () => {
     expect(screen.getByRole("link", { name: "View All 1" }).getAttribute("href")).toBe("/scans");
   });
 
-  // web K12: the regulation tiles are the packs the API sends, nothing more.
-  it("shows each built pack's share of upload items redacted", async () => {
+  // web K12, W72: Policies in Use is the packs the API sends whose data types were found
+  it("shows the packs in use as tiles, each with its share of upload items redacted", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
-    expect(await screen.findByRole("img", { name: "DPDP Act 2023: 75% of upload items redacted" })).toBeTruthy();
-    expect(screen.getByText("Nothing of this pack found yet")).toBeTruthy();
+    const packs = await screen.findByRole("region", { name: "Policies in Use" });
+    expect(within(packs).getByText("DPDP Act 2023")).toBeTruthy();
+    expect(within(packs).getByText("75% of upload items redacted")).toBeTruthy();
+    expect(within(packs).getByText("1 upload · 2 sources")).toBeTruthy();
+    expect(within(packs).queryByText("HIPAA")).toBeNull();  // nothing of it found
     expect(screen.queryByText("PCI DSS")).toBeNull();
   });
 
@@ -93,38 +96,26 @@ describe("Overview", () => {
     renderPage();
     await screen.findByRole("region", { name: "Key numbers" });
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/overview?weeks=8");
-    // web W39: the period is a switch of 4, 8 and 12 weeks
-    const period = screen.getByRole("radiogroup", { name: "Period for the weekly chart" });
-    expect((within(period).getByRole("radio", { name: "8 weeks" }) as HTMLInputElement).checked).toBe(true);
-    await userEvent.setup().click(within(period).getByRole("radio", { name: "12 weeks" }));
+    // web W39, W72: the period is the design system's select: 4, 8 or 12 weeks
+    const period = screen.getByRole("group", { name: "Period for the weekly chart" });
+    expect(within(period).getByRole("button").textContent).toContain("Last 8 weeks");
+    await userEvent.setup().click(within(period).getByRole("button"));
+    await userEvent.setup().click(await screen.findByRole("option", { name: "Last 12 weeks" }));
     await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u)))
       .toContain("/api/v1/overview?weeks=12"));
   });
 
-  // web W39: a trend only where there is a weekly series (found and redacted), said in words
-  // The caption names what each line plots and its weeks; colours follow the weekly chart.
-  it("draws trends for found and redacted only", async () => {
+  // web W72 (the canvas's 00a Overview): stat cards with icons; the weekly chart and the packs on
+  // the page, nothing folded away
+  it("lays out the canvas's cards, nothing folded", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
     const kpis = await screen.findByRole("region", { name: "Key numbers" });
-    await within(kpis).findByText("Line: found by week, last 8 weeks");
-    expect(within(kpis).getByText("Line: items redacted by week, last 8 weeks")).toBeTruthy();
-    expect([...kpis.querySelectorAll("svg.sparkline")].map((s) => s.getAttribute("class")))
-      .toEqual(["sparkline sparkline--tint", "sparkline sparkline--primary"]);
-  });
-
-  // web W53 (redesign R3): the weekly chart and the pack panel are folded under More; the key
-  // numbers, attention, categories, hotspots and active scans stay on the page.
-  it("folds the weekly trend and the regulation packs under More", async () => {
-    mockFetch({ "GET /v1/overview": overviewData() });
-    renderPage();
-    await screen.findByRole("region", { name: "Key numbers" });
-    const more = screen.getByText("More").closest("details") as HTMLDetailsElement;
-    expect(more.open).toBe(false);
-    expect(within(more).getByRole("heading", { name: "Found and Redacted, by Week" })).toBeTruthy();
-    expect(within(more).getByRole("heading", { name: "Redaction by Regulation Pack" })).toBeTruthy();
-    for (const kept of ["Risk Hotspots", "Active Scans", "Sensitive Data by Category"]) {
-      expect(screen.getByRole("heading", { name: kept }).closest("details")).toBeNull();
+    expect(kpis.querySelectorAll(".dsg-statcard .dsg-statcard-icon svg")).toHaveLength(4);
+    expect(document.querySelector("details")).toBeNull();
+    for (const name of ["Found and Redacted, by Week", "Sensitive Data by Category", "Risk Hotspots",
+                        "Active Scans", "Policies in Use"]) {
+      expect(screen.getByRole("heading", { name })).toBeTruthy();
     }
   });
 

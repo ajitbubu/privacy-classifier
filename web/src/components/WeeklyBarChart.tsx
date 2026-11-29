@@ -41,7 +41,8 @@ export function WeeklyBarChart({ weeks, max, unit = "items" }: {
     <div className="wchart" role="img" aria-label={weeklySummary(weeks, unit)}
          style={{ gridTemplateColumns: `40px repeat(${Math.max(1, weeks.length)}, minmax(0, 1fr))` }}>
       <span className="wchart-axis" aria-hidden="true">
-        <span>{format(max)}</span><span>{format(max / 2)}</span><span>0</span>
+        {/* web W72: with nothing found there is one tick, not three zeros */}
+        {max > 0 && <><span>{format(max)}</span><span>{format(max / 2)}</span></>}<span>0</span>
       </span>
       {weeks.map((week) => (
         <span key={week.label} className="wchart-col" aria-hidden="true">
