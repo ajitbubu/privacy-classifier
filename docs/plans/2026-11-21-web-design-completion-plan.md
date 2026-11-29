@@ -809,6 +809,26 @@ demo test by 2026-12-13). Decisions are cited by the design doc's IDs: eng D9-D4
   TIER and INVENTORY in status/badges.tsx; the chosen data types carry into a system's link;
   e2e flow 11 scans a folder in place, opens its system, goes Back and exports.
 
+## Phase 7: the design system, two dashboards and persona homes (2026-11-29)
+
+Look: DESIGN.md. Plan and eng review: docs/plans/2026-11-29-design-system-build-plan.md (D1-D10
+and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the user's request.
+
+- [ ] **W64** Restyle to DESIGN.md, no behaviour change: tokens (risk, done, uncharted, coverage
+  ink, dark tints), Archivo and Atkinson Hyperlegible Next for Inter and Source Sans 3, a
+  CoverageTexture (CSS gradients, always labelled), container-query breakpoints (the 800 px
+  Inventory Owner column), the sidebar grouped (Detection, Redaction) with only existing pages.
+- [ ] **W65** The Detection page (/detection): figures, the estate coverage bar, worst-risk
+  systems, data types by systems holding them; scheduled sources only (web K15); GET
+  /v1/inventory gains `estate` from scanned rows; a scanned source with no listed objects is
+  never read as complete.
+- [ ] **W66** The Redaction page rebuilt as the redaction dashboard: Awaiting approval (items),
+  Verified copies (files, the accent), Not redacted (files, with reasons); a steps strip for one
+  scan chosen by a fixed rule; the jobs list below; receipts linked per file.
+- [ ] **W67** Persona homes: "Viewing as" (privacy officer, security, legal, analyst) kept per
+  browser; "/" opens the persona's home, or the Overview (now /overview) with none. A persona
+  sets the home page only: no filter, section or permission changes.
+
 ## PRD coverage
 
 | PRD | Status today | Task | | PRD | Status today | Task |

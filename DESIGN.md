@@ -108,7 +108,7 @@ components:
     rounded: "{rounded.sm}"
   badge-done:
     backgroundColor: "{colors.done-tint}"
-    textColor: "{colors.done}"
+    textColor: "{colors.text-muted}"
     rounded: "{rounded.sm}"
   badge-verified:
     backgroundColor: "{colors.primary-tint}"
@@ -150,7 +150,8 @@ components:
 - **primary** is for primary actions, the focus ring, links (via **link**) and the "Verified copy" mark. Nothing else is blue: not coverage, not charts, not decoration.
 - **risk-high** and **risk-medium** colour only the risk badges and a High-risk figure. A row with no finding has no risk badge: it says "None found" in **text-muted**.
 - **coverage-ink** fills and stipples coverage textures; **uncharted** draws the diagonal hatch; **risk-high** draws the cross-hatch of a failed read.
-- **done** and **done-tint** mark completed work and zero results. Success green is reserved for nothing in detection; a redacted, re-scanned copy is "Verified" in the accent, not green.
+- Dark-theme tints (risk, done, primary) are the dark hue mixed 16% into **surface-dark**; each badge pair is held to AA by web/src/styles/tokens.test.ts like the light ones.
+- **done** and **done-tint** mark completed work and zero results. **done** is a fill, strip and icon colour only; badge text on **done-tint** is **text-muted** (#7A8594 on the tint is about 3.3:1, below AA). Success green is reserved for nothing in detection; a redacted, re-scanned copy is "Verified" in the accent, not green.
 - Category dots (personal, health, financial, sensitive, online identifiers, credentials, custom) keep their existing hues in web/src/styles/tokens.css (`--cat-*`), shown as small dots and underlines, never as filled blocks.
 - Every text pair meets WCAG AA (4.5:1 body, 3:1 large); the existing contrast test in web/src/styles/tokens.test.ts covers the tokens.
 
@@ -193,15 +194,18 @@ Corners are 4 px on panels, buttons and inputs, 2 px on badges and texture swatc
 The two jobs are separate workspaces with separate dashboards and different visual grammar.
 
 - **Detection** is a map of where data lives: figures, the coverage bar, worst-risk-first tables with coverage strips, data types with category dots. Its home is the Detection dashboard; the Inventory, Findings, Sources and Scans sit under it.
-- **Redaction** is a proof sheet: ink and grey only, the detected and redacted versions in two strict columns, the job's steps (Detection done, Style chosen, Preview and approve, Write copies, Verify by re-scan) across the top. Blue appears in redaction only on a copy whose re-scan verified it ("Verified copy" with a small triangle mark). Its home is the Redaction dashboard; Jobs and Receipts sit under it.
+- **Redaction** is a proof sheet: ink and grey only, the detected and redacted versions in two strict columns, the job's steps (Detection done, Style chosen, Preview and approve, Write copies, Verify by re-scan) across the top. Blue appears in redaction only on a copy whose re-scan verified it ("Verified copy" with a small triangle mark). Its home is the Redaction dashboard (the Redaction page), which lists the jobs; receipts stay per file in Scan Results and are linked from it.
 
 ### Persona homes
 
-| Persona | Opens on | Default view |
+A persona picks the page "/" opens and nothing else: no filter is applied, no section hidden,
+no permission changed.
+
+| Persona | Opens on | What that page leads with |
 |---|---|---|
 | Privacy officer | Inventory | every system, owner, coverage, candidate regulations |
-| Security | Detection dashboard | worst risk first; failed and partly read sources |
-| Legal | Redaction dashboard | receipts and verified copies |
+| Security | Detection dashboard | worst risk first, coverage of every system |
+| Legal | Redaction dashboard | verified copies, receipts linked per file |
 | Analyst | Findings | Needs action |
 
 ## Do's and Don'ts
@@ -230,3 +234,6 @@ The two jobs are separate workspaces with separate dashboards and different visu
 |------|----------|-----------|
 | 2026-11-29 | Initial design system created | /design-consultation on the approved Control Room look (2026-11-28) and the memorable thing "honest about what it knows"; combined with an independent in-session designer's "Survey Sheet" direction (coverage textures, map versus proof sheet, Atkinson Hyperlegible Next); preview approved as an HTML page because the image service was rate-limited |
 | 2026-11-29 | Coverage drawn in ink, never the accent | The preview showed blue coverage breaking "blue means action, focus, verified only" |
+| 2026-11-29 | Done badge text is text-muted, not done | Eng review D7: #7A8594 on #EEF1F4 fails WCAG AA (tokens.test.ts); text-muted gives about 6.1:1 |
+| 2026-11-29 | No separate Jobs or Receipts pages | Eng review D2: jobs stay on the Redaction page, receipts per file in Scan Results |
+| 2026-11-29 | A persona sets the home page only | Eng review outside voice: a default filter on Security's home would hide fully read high-risk systems |
