@@ -1349,3 +1349,13 @@ td .cell-sub { display: block; font-size: 12px; }
 .rd-step--failed { color: var(--risk-high); border-color: var(--risk-high); }
 .rd-step--failed .rd-step-mark { border-color: var(--risk-high); }
 @media (max-width: 1100px) { .rd-steps { grid-template-columns: minmax(0, 1fr); } }
+
+/* web W67: "Viewing as" in the top bar */
+.persona-switch { display: inline-flex; align-items: center; gap: 8px; }
+.persona-switch-label { font-size: 12px; font-weight: 600; color: var(--muted-foreground); white-space: nowrap; }
+.persona-switch .dsg-select-trigger { min-width: 150px; }
+.persona-switch--side { display: none; }
+@media (max-width: 767px) {
+  .persona-switch--top { display: none; }
+  .persona-switch--side { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 16px; padding: 0 10px; }
+}

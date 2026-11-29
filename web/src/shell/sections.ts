@@ -18,7 +18,8 @@ export interface Section {
 }
 
 export const SECTIONS: Section[] = [
-  { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/" },
+  // web W67: "/" opens the persona's home; the Overview has its own address
+  { key: "overview", label: "Overview", icon: LayoutDashboard, to: "/overview" },
   // web W65: the Detection page heads its group (the map); then the Data Inventory (web W63)
   { key: "detection", label: "Detection", icon: Radar, to: "/detection", group: "detection" },
   { key: "inventory", label: "Inventory", icon: ClipboardList, to: "/inventory", group: "detection" },

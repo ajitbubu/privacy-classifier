@@ -841,9 +841,13 @@ and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the
   Built 2026-11-29: pages/Redaction.tsx: three figures with units (Verified Copies the one blue
   figure), `attention` (waiting longest, else the newest job writing, else the newest finished)
   and the five-step strip with aria-current; styles, waiting and jobs as before. No server change.
-- [ ] **W67** Persona homes: "Viewing as" (privacy officer, security, legal, analyst) kept per
+- [x] **W67** Persona homes: "Viewing as" (privacy officer, security, legal, analyst) kept per
   browser; "/" opens the persona's home, or the Overview (now /overview) with none. A persona
   sets the home page only: no filter, section or permission changes.
+  Built 2026-11-29: shell/persona.ts (four personas, localStorage with try/catch, a shared store),
+  shell/PersonaHome.tsx ("/" replaced by the home, or /overview), shell/PersonaSwitch.tsx in the
+  top bar and, on a phone, the sidebar's drawer; ROUTES.overview and the palette's `g o` moved
+  to /overview; e2e flow 12 chooses Security and Legal, reloads, and checks Lookup stays.
 
 ## PRD coverage
 
