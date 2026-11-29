@@ -44,7 +44,7 @@ export function Redaction() {
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
 
-      {/* web W66 (eng D8): three figures, each a different number with its unit. A kept copy has
+      {/* web W66: three figures, each a different number with its unit. A kept copy has
           passed its re-scan, so "verified copies" is the files written; one that failed is not
           kept and counts as not redacted, with its reason. */}
       <section aria-label="Redaction totals" className="kpis" aria-busy={!data}>

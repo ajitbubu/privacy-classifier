@@ -37,7 +37,7 @@ describe("Redaction", () => {
     renderPage();
     const totals = await screen.findByRole("region", { name: "Redaction totals" });
     await within(totals).findByText("12");
-    // web W66 (eng D8): three figures with their units; written copies are the verified ones
+    // web W66: three figures with their units; written copies are the verified ones
     expect(within(totals).getByText("Verified Copies").parentElement?.textContent).toContain("4");
     expect(within(totals).getByText("Not Redacted").parentElement?.textContent).toContain("files, each with a reason");
     expect(within(totals).queryByText("Redacted Copies Made")).toBeNull();
