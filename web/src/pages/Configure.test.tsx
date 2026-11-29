@@ -26,6 +26,9 @@ const CUSTOM: CustomType = {
   pattern: "EMP-\\d{6}", label_regex: "employee", validator: "luhn", window: 40,
   created_by: "asha", created_ms: 1, updated_by: null, updated_ms: null,
 };
+/** Pack behavior (choose, modify, reset, Undo) is tested from GDPR; the default is Everything (web W53). */
+const GDPR_START: Setup = { ...defaultSetup(CATALOG), pack: "GDPR", selected: ["PERSON", "PHONE", "EMAIL"] };
+
 const CATALOG_WITH_CUSTOM = {
   ...CATALOG, categories: [...CATALOG.categories, { id: "custom", name: "Custom" }],
   data_types: [...CATALOG.data_types, {
@@ -38,7 +41,8 @@ function CustomHarness({ onAdd = undefined as ((body: NewCustomType) => Promise<
                          onUpdate = undefined as ((custom: CustomType, edit: CustomTypeEdit) => Promise<string | null>) | undefined,
                          onTry = undefined as ((body: Omit<CustomTypeEdit, "description"> & { text: string }) => Promise<PatternTry | string>) | undefined,
                          customTypes = [CUSTOM], onSetup = (_setup: Setup) => {} }) {
-  const [setup, setSetup] = useState<Setup>(defaultSetup(CATALOG_WITH_CUSTOM));
+  const [setup, setSetup] = useState<Setup>({ ...defaultSetup(CATALOG_WITH_CUSTOM), pack: "GDPR",
+                                             selected: ["PERSON", "PHONE", "EMAIL"] });
   onSetup(setup);
   return (
     <MemoryRouter>
@@ -55,8 +59,8 @@ function Harness({ onContinue = vi.fn(), policies = [] as Policy[],
                    onSavePolicy = undefined as ((name: string) => Promise<string | null>) | undefined,
                    onDeletePolicy = undefined as ((policy: Policy) => Promise<string | null>) | undefined,
                    onUpdatePolicy = undefined as ((policy: Policy, name: string) => Promise<string | null>) | undefined,
-                   onSetup = (_setup: Setup) => {}, uploading = 0 }) {
-  const [setup, setSetup] = useState<Setup>(defaultSetup(CATALOG));
+                   onSetup = (_setup: Setup) => {}, uploading = 0, initial = GDPR_START }) {
+  const [setup, setSetup] = useState<Setup>(initial);
   const [undo, setUndo] = useState<Setup | null>(null);
   onSetup(setup);
   return (
@@ -76,11 +80,52 @@ async function openGroups() {
   for (const button of screen.queryAllByRole("button", { name: /^Show .* data types$/ })) await user.click(button);
 }
 
+// web W53 (redesign R3, R5): the main path is every built-in data type; what no regulation
+// requires is under Advanced, open whenever the scan starts from something other than the default.
+describe("Configure Detection main path (web W53)", () => {
+  const advanced = () => screen.getByText("Advanced").closest("details") as HTMLDetailsElement;
+
+  it("starts with every built-in data type, Balanced, with Advanced folded", () => {
+    let latest: Setup | null = null;
+    render(<Harness initial={defaultSetup(CATALOG)} onSetup={(setup) => { latest = setup; }} />);
+    expect(latest!.pack).toBe("EVERYTHING");
+    expect(latest!.selected).toHaveLength(4);
+    const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Every built-in data type");
+    expect(status.textContent).toContain("4 of 4 data types on · Balanced");
+    expect(advanced().open).toBe(false);
+    // The packs, switches and confidence are folded away, not removed; the honest notice stays
+    // next to the packs it qualifies.
+    expect(within(advanced()).getByRole("radiogroup", { name: "Regulation Packs" })).toBeTruthy();
+    expect(within(advanced()).getByRole("radiogroup", { name: /How Sure Should We Be/ })).toBeTruthy();
+    expect(within(advanced()).getByText(CATALOG.notice)).toBeTruthy();
+  });
+
+  it("opens Advanced when the scan starts from a pack, a changed selection or Strict", () => {
+    const { unmount } = render(<Harness initial={GDPR_START} />);
+    expect(advanced().open).toBe(true);
+    unmount();
+    const strict = render(<Harness initial={{ ...defaultSetup(CATALOG), mode: "strict" }} />);
+    expect(advanced().open).toBe(true);
+    strict.unmount();
+    render(<Harness initial={{ ...defaultSetup(CATALOG), selected: ["EMAIL"] }} />);
+    expect(advanced().open).toBe(true);
+    expect(screen.getByRole("status").textContent).toContain("Everything · Modified");
+  });
+
+  it("keeps saved policies on the main path, outside Advanced", () => {
+    render(<Harness initial={defaultSetup(CATALOG)} policies={[POLICY]} />);
+    const button = screen.getByRole("button", { name: "Use policy HR records" });
+    expect(button.closest("details")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Start From a Saved Policy", level: 2 })).toBeTruthy();
+  });
+});
+
 describe("Configure Detection", () => {
   it("shows the pack, its types and the honest pack notice", async () => {
     render(<Harness />);
     await openGroups();
-    expect(screen.getByText("Choose what sensitive data to look for in your 3 files.")).toBeTruthy();
+    expect(screen.getByText("3 files ready")).toBeTruthy();  // web W53: facts, not a sentence
     expect((screen.getByRole("radio", { name: /GDPR/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("false");
@@ -138,7 +183,7 @@ describe("Configure Detection", () => {
     const user = userEvent.setup();
     render(<Harness />);
     expect(screen.getByText(/European Union and EEA\. The 3 data types policy maps to GDPR/)).toBeTruthy();
-    const pi = screen.getByRole("heading", { name: /Personal Information/, level: 3 }).closest("section")!;
+    const pi = screen.getByRole("heading", { name: /Personal Information/, level: 4 }).closest("section")!;
     expect(within(pi).getByText("3 of 3 on")).toBeTruthy();
     expect(within(pi).getByText("Details that identify a person.")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Phone number" })).toBeNull();  // closed
@@ -148,9 +193,9 @@ describe("Configure Detection", () => {
     expect(within(pi).getByRole("button", { name: "Hide Personal Information data types" })
       .getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("switch", { name: "Phone number" })).toBeTruthy();
-    const pfi = screen.getByRole("heading", { name: /Financial Information/, level: 3 }).closest("section")!;
+    const pfi = screen.getByRole("heading", { name: /Financial Information/, level: 4 }).closest("section")!;
     expect(within(pfi).getByText("0 of 1 on")).toBeTruthy();
-    const custom = screen.getByRole("heading", { name: /Custom/, level: 3 }).closest("section")!;
+    const custom = screen.getByRole("heading", { name: /Custom/, level: 4 }).closest("section")!;
     expect(within(custom).getByText("None yet")).toBeTruthy();
     expect(within(custom).getByText(/You haven't added any custom data types yet/)).toBeTruthy();
   });
@@ -164,7 +209,7 @@ describe("Configure Detection", () => {
     expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("1 data type matches.");
     expect(screen.getByRole("switch", { name: "Bank account number" })).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Phone number" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: /Personal Information/, level: 3 })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Personal Information/, level: 4 })).toBeNull();
     await user.clear(search);
     await user.type(search, "phone NUMBER");  // the label matches too, in any case
     expect(screen.getByRole("switch", { name: "Phone number" })).toBeTruthy();
@@ -215,7 +260,7 @@ describe("Configure Detection", () => {
     expect((screen.getByRole("radio", { name: /Strict/ }) as HTMLInputElement).checked).toBe(true);
 
     await user.click(screen.getByRole("button", { name: "Undo" }));
-    expect(latest).toEqual(defaultSetup(CATALOG));
+    expect(latest).toEqual(GDPR_START);
   });
 
   it("saves the current choices as a named policy", async () => {
@@ -366,7 +411,7 @@ describe("Configure Detection", () => {
     await openGroups();
     const toggle = screen.getByRole("switch", { name: "Employee code" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");  // in no pack
-    expect(screen.getByRole("heading", { name: /Custom/, level: 3 })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /Custom/, level: 4 })).toBeTruthy();
     await user.click(toggle);
     expect(latest!.selected).toContain("CUSTOM_EMPLOYEE_CODE");
     expect(screen.getByRole("status").textContent).toContain("Custom 1");
@@ -462,7 +507,7 @@ describe("Configure Detection page", () => {
       fetchMock.mock.calls.find(([u]) => String(u).endsWith(path))![1]!.body as string);
     // Review of PR #9: a policy's per-type styles go with the configuration, never as decisions.
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/decisions/"))).toBe(false);
-    expect(body("/start")).toMatchObject({ pack: "GDPR", mode: "strict", style: "blackout", data_types: null,
+    expect(body("/start")).toMatchObject({ pack: "EVERYTHING", mode: "strict", style: "blackout", data_types: null,
                                            type_styles: { PHONE: "partial" } });
     await waitFor(() => expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull());
   });

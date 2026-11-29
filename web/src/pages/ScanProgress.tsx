@@ -29,6 +29,7 @@ import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT, packTypes } from "../setup";
 import { ScanStateBadge } from "../status/badges";
 import { optionsSummary, STYLE_NAMES } from "../styleSamples";
+import { PageHeader } from "../components/PageHeader";
 import { StopDialog } from "./RunningScans";
 
 const FINISHED = new Set(["done", "failed", "not_scanned"]);
@@ -202,18 +203,11 @@ export function ScanProgress() {
 
   return (
     <>
-      <header className="page-header">
-        <div className="page-header-text">
-          <nav aria-label="Breadcrumb" className="breadcrumb">
-            <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>{scan.name}
-          </nav>
-          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-            <h1 className="page-title">{scan.name}</h1>
-            <ScanStateBadge state={scan.state} />
-          </div>
-          <p className="page-lede">{lede(scan, finished.length)}</p>
-        </div>
-        <div role="group" aria-label="Scan controls" style={{ display: "flex", flexWrap: "wrap", gap: 12 }}>
+      <PageHeader title={scan.name} badge={<ScanStateBadge state={scan.state} />} meta={lede(scan, finished.length)}
+        crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>{scan.name}
+        </nav>}
+        actions={<div role="group" aria-label="Scan controls" className="header-actions">
           {scan.state === "running" && (
             <Button variant="outline" size="xl" disabled={!canControl} onClick={() => setPausing(true)}>
               <CirclePause aria-hidden="true" />Pause
@@ -249,8 +243,7 @@ export function ScanProgress() {
               {scan.state === "completed" ? "View Results" : "View Partial Results"}
             </Button>
           )}
-        </div>
-      </header>
+        </div>} />
 
       <RoleBanner need="reviewer" what="Pausing, stopping or continuing a scan" />
       {canRun && !canControl && ACTIVE.has(scan.state) && (

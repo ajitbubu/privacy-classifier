@@ -113,6 +113,21 @@ describe("Overview", () => {
       .toEqual(["sparkline sparkline--tint", "sparkline sparkline--primary"]);
   });
 
+  // web W53 (redesign R3): the weekly chart and the pack panel are folded under More; the key
+  // numbers, attention, categories, hotspots and active scans stay on the page.
+  it("folds the weekly trend and the regulation packs under More", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    await screen.findByRole("region", { name: "Key numbers" });
+    const more = screen.getByText("More").closest("details") as HTMLDetailsElement;
+    expect(more.open).toBe(false);
+    expect(within(more).getByRole("heading", { name: "Found and Redacted, by Week" })).toBeTruthy();
+    expect(within(more).getByRole("heading", { name: "Redaction by Regulation Pack" })).toBeTruthy();
+    for (const kept of ["Risk Hotspots", "Active Scans", "Sensitive Data by Category"]) {
+      expect(screen.getByRole("heading", { name: kept }).closest("details")).toBeNull();
+    }
+  });
+
   it("words every kind of attention item", () => {
     expect(attentionCopy({ kind: "secrets", tone: "warning", items: 2, values: 1 }).fix)
       .toBe("2 items in uploads not redacted, 1 value in connected sources. Review them and rotate them.");
