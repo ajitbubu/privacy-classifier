@@ -96,7 +96,9 @@ class Org:
             def do_POST(self):  # the token endpoint
                 body = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
                 grant = body.get("grant_type")
-                signed_in = grant == ["refresh_token"] and body.get("refresh_token") == ["rt-ok"]
+                # the original token, or the one a rotation issued (as Salesforce accepts it)
+                signed_in = grant == ["refresh_token"] and body.get("refresh_token") in (
+                    ["rt-ok"], [outer.rotate_to])
                 if self.path != "/services/oauth2/token" or outer.bad_secret \
                         or body.get("client_secret") != ["s3cret"] \
                         or not (grant == ["client_credentials"] or signed_in):
