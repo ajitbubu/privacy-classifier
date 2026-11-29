@@ -112,8 +112,10 @@ def test_text_under_a_finding_is_removed_not_covered():
 
     reader = PdfReader(io.BytesIO(redacted.data))
     assert len(reader.pages) == 1
-    # gap T69: the text layer holds the kept text only, invisible over the page image
-    assert reader.pages[0].extract_text() == "Employee record for Alex Morgan\nEmail:\nPhone:\nNotes: none"
+    # gap T69, T71: the kept text only: the untouched lines as they were, the rest of a line
+    # that held a value as invisible text (after them in the page's content)
+    assert sorted(reader.pages[0].extract_text().split("\n")) == sorted(
+        ["Employee record for Alex Morgan", "Email:", "Phone:", "Notes: none"])
     for raw in (EMAIL.encode(), b"98765", b"Alex Morgan"):  # nothing in the bytes as written text
         assert raw not in redacted.data
     box = reader.pages[0].mediabox
@@ -389,7 +391,9 @@ def test_the_kept_text_is_searchable_and_copies_without_the_values():
     assert EMAIL not in first and "98765" not in first and "example.com" not in first
     assert page_text(out, 1) == "Second page, nothing personal"
     # what the product's own extraction reads, as a re-scan would
-    assert extract(out, "a.pdf").segments[0].text == "Employee record for Alex Morgan\nEmail:\nPhone:\nNotes: none"
+    read = extract(out, "a.pdf").segments[0].text
+    assert sorted(read.split("\n")) == sorted(["Employee record for Alex Morgan", "Email:", "Phone:",
+                                                "Notes: none"])
 
 
 def test_each_kept_word_sits_where_it_was_on_the_page():
@@ -425,8 +429,8 @@ def test_a_word_under_a_box_is_never_written(monkeypatch):
     data = build([text_stream(LINES)])
     real = module._native_runs
 
-    def leaking(text, spans, at, textpage, conv):
-        runs = real(text, spans, at, textpage, conv)
+    def leaking(text, spans, at, textpage, conv, **kw):
+        runs = real(text, spans, at, textpage, conv, **kw)
         return runs + [("leak", (250, 165, 470, 182))]  # inside the email's box
 
     monkeypatch.setattr(module, "_native_runs", leaking)
@@ -435,7 +439,7 @@ def test_a_word_under_a_box_is_never_written(monkeypatch):
     assert error.value.code == "verification_failed"
 
 
-def test_a_page_without_findings_read_differently_gets_no_layer_not_a_refusal(monkeypatch):
+def test_a_page_without_findings_read_differently_is_kept_not_refused(monkeypatch):
     data = build([text_stream(LINES), text_stream(["Second page, nothing personal"])])
     real = module._char_map
     calls = []
@@ -448,7 +452,8 @@ def test_a_page_without_findings_read_differently_gets_no_layer_not_a_refusal(mo
 
     monkeypatch.setattr(module, "_char_map", second_page_differs)
     out = WRITERS[".pdf"](data, spans_for(data)).data
-    assert "Notes: none" in page_text(out) and page_text(out, 1) == ""
+    # gap T71: a page with nothing to redact stays as it is, its own text included
+    assert "Notes: none" in page_text(out) and page_text(out, 1) == "Second page, nothing personal"
 
 
 @needs_tesseract
@@ -468,7 +473,7 @@ def _leaking_child(conn, data, extension, spans, memory_mb, expected=None):
     from pii_app.transform.redaction_service import _redact_child
 
     real = redact_pdf._native_runs
-    redact_pdf._native_runs = lambda *a: real(*a) + [(EMAIL, (100, 40, 400, 60))]
+    redact_pdf._native_runs = lambda *a, **kw: real(*a, **kw) + [(EMAIL, (100, 40, 400, 60))]
     _redact_child(conn, data, extension, spans, memory_mb, expected)
 
 
@@ -492,3 +497,56 @@ def test_a_value_leaked_into_the_layer_is_refused_by_the_rescan(env, monkeypatch
     service.run_once()
     [output] = service.outputs(scan_id)["files"]
     assert (output["status"], output["reason_code"]) == ("not_redacted", "approved_value_left")
+
+
+
+# --- gap T71: pages stay vector ---------------------------------------------------------------
+
+def fonts(data: bytes, index: int = 0) -> set[str]:
+    page = PdfReader(io.BytesIO(data)).pages[index]
+    found = page["/Resources"].get_object().get("/Font") or {}
+    return {str(found[name].get_object().get("/Subtype")) for name in found}
+
+
+def test_lines_without_a_value_stay_vector_text_in_their_own_font():
+    data = build([text_stream(LINES), text_stream(["Second page, nothing personal"])])
+    out = WRITERS[".pdf"](data, spans_for(data)).data
+    assert "/Type1" in fonts(out)  # Helvetica: the untouched lines are the original text
+    assert "/Type3" in fonts(out)  # the invisible words of the lines that held a value
+    assert fonts(out, 1) == {"/Type1"}  # a page with nothing to redact: as it was
+    assert EMAIL.encode() not in out and b"98765" not in out
+    # the line that held the email is a patch: the value's box is black, "Employee" still text
+    after = rendered(out)
+    assert dark(after, (240, 162, 480, 184))
+    image_only = WRITERS[".pdf"](data, spans_for(data))
+    assert len(out) < 4 * len(data) + 60000  # vector, not a page-sized image per page
+    assert image_only.removals == PDF_REMOVALS
+
+
+@pytest.mark.parametrize("variant", ["rotated", "form_xobject", "actual_text"])
+def test_pages_it_cannot_keep_vector_become_images(variant, monkeypatch):
+    form = stream_object(b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] >>", b"")
+    kwargs = {"rotated": {}, "actual_text": {},
+              "form_xobject": {"extra": [form], "resources": b"/XObject << /Fx 100 0 R >>"}}[variant]
+    stream = text_stream(LINES)
+    if variant == "rotated":  # PDFium says the page is turned: patches would not line up
+        monkeypatch.setattr(pdfium.PdfPage, "get_rotation", lambda self: 90)
+    if variant == "actual_text":  # a kept line in marked content with /ActualText
+        lines = " ".join(f"({line}) Tj T*" for line in LINES[:-1])
+        stream = (f"BT /F1 14 Tf 72 720 Td 18 TL {lines} /Span << /ActualText (Notes: none) >> BDC "
+                  f"(Notes: none) Tj EMC ET").encode()
+    data = build([stream], **kwargs)
+    out = WRITERS[".pdf"](data, spans_for(data)).data
+    assert "/Type1" not in fonts(out)  # no original text: the whole page is an image
+    assert EMAIL.encode() not in out and b"98765" not in out
+    assert "Notes: none" in page_text(out)  # still searchable (gap T69)
+
+
+def test_a_page_thumbnail_and_metadata_are_not_carried_over():
+    thumb = stream_object(b"<< /Width 1 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8 >>",
+                          b"alex.morgan@example.com")  # a stand-in that would show the value
+    data = build([text_stream(LINES)], extra=[thumb], page_dict=b"/Thumb 100 0 R /PieceInfo << >>")
+    out = WRITERS[".pdf"](data, spans_for(data)).data
+    page = PdfReader(io.BytesIO(out)).pages[0]
+    assert "/Thumb" not in page and "/PieceInfo" not in page
+    assert EMAIL.encode() not in out

@@ -144,10 +144,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - transform/redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
   the saved pixels (Tesseract only); the text read again must match the keyed hash the
   scan recorded (scan_files.segment_digests), or the file is refused
-- transform/redact_pdf.py: PDF writer: every page becomes an image with black boxes; placed
-  from PDFium character boxes that must match the scan's text (scanning unchanged); over it an
-  invisible text layer of the text that was not redacted, so the copy is searchable (gap T69:
-  Type 3 fonts with empty glyphs and a ToUnicode map; each page's text checked on the saved bytes)
+- transform/redact_pdf.py: PDF writer: boxes placed from PDFium character boxes that must match
+  the scan's text (scanning unchanged). Pages stay vector (gap T71): the text objects holding a
+  redacted character are removed and their area becomes an image patch with the box; whole-page
+  images only for rotated pages, Form XObjects or /ActualText. The kept words of a patched line,
+  and image pages' text, are an invisible layer (gap T69: Type 3 fonts, empty glyphs, ToUnicode).
+  Pages keep an allowlist of keys; each page's text is checked on the saved bytes
 - transform/vault.py: the tokenize vault (PII_VAULT_KEY_FILE, PII_VAULT_URL,
   PII_VAULT_RETENTION_DAYS, all or none): encrypted values behind `[TYPE tok_...]`;
   POST /v1/detokenize needs the `detokenize` key permission (no role implies it), audited
@@ -371,8 +373,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Evidence beyond the synthetic corpora: the released model (GLiNER2 with the fine-tuned adapter
   lora-5, gaps T67 and T68, PII_MODEL_ADAPTER_PATH) passes all four gates by hand (CI has no model),
   but the corpora are small and written by the same hand as the training data
-- PDF redaction in place: a redacted PDF is searchable (gap T69) but its pages are images, so
-  it is larger and not vector; some layouts are refused (see TODOS.md)
+- PDF redaction: pages stay vector (gap T71) except a redacted line, drawn as an image patch, and
+  pages that fall back to a whole-page image; some layouts are refused (see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph
   for SharePoint Online, OneDrive and mail, a JDBC-shaped fake for DB2 for i, a fake Salesforce
   org, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,

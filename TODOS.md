@@ -48,16 +48,19 @@
   - **Images (PNG, JPEG, TIFF):** redact_image.py covers the words of each approved finding with
     solid black boxes, placed from Tesseract's word boxes, which must match the scan's text word
     for word or the file is refused. Metadata is dropped.
-  - **PDF:** redact_pdf.py turns every page into an image with black boxes; the original text
-    layer is not kept, so text under a box is removed, not covered. Since 2026-11-29 (gap T69) an
-    invisible text layer holds the text that was not redacted, so the copy is searchable. A page read as text is placed from
+  - **PDF:** since 2026-11-29 (gap T71) pages stay vector: the text objects holding a redacted
+    character are removed from the page (so text under a box is removed, not covered) and their
+    area becomes an image patch with the box; the rest keeps its fonts. Rotated pages, pages with
+    Form XObjects and text with /ActualText become whole-page images. Kept words of a patched line
+    and image pages' text are an invisible, searchable layer (gap T69). A page read as text is placed from
     PDFium's character boxes, whose characters must be the scan's characters in order (else
     refused); a page read with OCR is handled as an image. Pictures on text pages, annotations,
     form fields, document information, bookmarks, links and attachments are not carried over.
   - **Both:** checked on the saved bytes (each box black; with OCR on, the covered text can no
     longer be read there). Every style is drawn as a black box and the file's result says so.
-  - **Limits:** the redacted PDF is larger (pages are images); a page without findings that
-    PDFium reads in another order gets no text layer; a PDF whose text PDFium orders
+  - **Limits:** a redacted line is an image (it is not selectable as the original was; its
+    words are searchable); in the copy's text the kept words of a patched line come after the
+    page's other text; a PDF whose text PDFium orders
     differently from the scan (some multi-column layouts) is refused; a picture inside grouped
     content refuses the file; text drawn as shapes is not found; OCR pages need Tesseract; PDFs
     over 10 MB are not redacted; PDF and image attachments inside an email are still dropped;

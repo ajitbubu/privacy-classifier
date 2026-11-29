@@ -149,7 +149,7 @@ def _pdf_page(data: bytes, page: int, locus: str, spans: list[Placed],
                     bitmap.close()
                 after: Image.Image | None
                 try:  # the writer's own page: pictures left out, black boxes drawn
-                    after, _, _ = _native_frame(pdf_page, native,
+                    after, _, _, _ = _native_frame(pdf_page, native,
                                                 [_span(locus, s, e) for s, e in redactions])
                     why = None
                 except RedactionError as exc:
