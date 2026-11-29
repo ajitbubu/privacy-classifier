@@ -24,7 +24,7 @@ from collections import Counter
 from dataclasses import replace
 from typing import Any
 
-from ..store.store import ClaimedEvent, Store
+from ..store.store import COMPLETE_COVERAGES, ClaimedEvent, Store
 
 MAX_ALERT_ASSETS = 200
 
@@ -32,7 +32,7 @@ MAX_ALERT_ASSETS = 200
 def complete_read(coverage: str) -> bool:
     """Every value that could hold a finding was read. A table whose binary
     columns were skipped counts: findings come from its text columns, all read."""
-    return coverage in ("full", "partial:binary_columns_skipped")
+    return coverage in COMPLETE_COVERAGES  # web W62: one tuple, also used in SQL (store.py)
 
 
 def finding_status(finding: Any, asset: Any, unlisted: set[str]) -> str:

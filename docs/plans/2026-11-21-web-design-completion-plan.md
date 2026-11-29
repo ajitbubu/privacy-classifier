@@ -790,11 +790,17 @@ demo test by 2026-12-13). Decisions are cited by the design doc's IDs: eng D9-D4
   Built 2026-11-29: table source_owners, Store.set_source_owner (an owner_set source event per
   change) and source_owners(); PUT /v1/sources/{name}/owner (admin, named key; 422 owner_invalid,
   404 source_not_found, upload sources included).
-- [ ] **W62** The inventory server, api/inventory.py and its routes (D12-D44): systems with their
+- [x] **W62** The inventory server, api/inventory.py and its routes (D12-D44): systems with their
   objects (latest listing only; mail rolled up per mailbox), object type and shape derived on the
   server, groups, the data-type filter (any of), counting and risk from the findings still
   standing, "Column names only" and "Sampled" states, the two per-source caches, and the CSV and
   XLSX export with its About sheet.
+  Built 2026-11-29: api/inventory.py (systems, objects, derivation table, mailbox roll-up and
+  admin labels, the any-of filter, groups, Standing: risk, Needs action and types), store reads
+  (inventory_finding_counts with COMPLETE_COVERAGES, shared with jobs/diff; inventory_coverage,
+  inventory_assets, inventory_name_candidates, latest_finished_runs, deleted_sources),
+  api/inventory_export.py (CSV per level with "#" caveats, XLSX Systems/Objects/About with text
+  cells), GET /v1/inventory, /v1/inventory/sources/{name} and /v1/inventory/export.
 - [ ] **W63** The Inventory section (DD3-DD21): /inventory and /inventory/sources/<name>, the
   three counts, filters and groups in the URL, the states, the inline owner edit for admins,
   narrow-screen layouts, keyboard and screen-reader behaviour, Inventory second in the sidebar.

@@ -54,7 +54,7 @@ from ..jobs.folders import FolderError, browse, check_folder
 from ..jobs.oauth import SignInError, SignIns, sign_in_base
 from ..jobs.report import write_scan_report
 from ..pipeline import Pipeline
-from ..policy.catalog import DATA_TYPES, build_catalog, is_data_type
+from ..policy.catalog import DATA_TYPES, PACK_LABELS, build_catalog, is_data_type
 from ..providers import (
     build_adjudicator,
     build_extra_detectors,
@@ -86,7 +86,9 @@ from ..transform.redaction_service import MAX_REDACT_BYTES, RedactionService
 from ..transform.report_pdf import scan_report_pdf
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
+from . import inventory_export
 from .findings import export_csv, finding_detail, list_findings
+from .inventory import GROUPS, OBJECT_GROUPS, SHAPES, Filters, inventory, system_objects
 from .overview import overview as build_overview
 from .redaction_overview import redaction_overview
 from .reports import ReportError, build_report
@@ -2072,6 +2074,98 @@ def set_source_owner(name: str, body: SourceOwner, actor: str = Depends(named_ac
         raise HTTPException(404 if exc.code == "source_not_found" else 422, exc.code) from None
     return {"source": row["name"], "owner": row["owner"], "set_by": row["set_by"],
             "set_ms": row["set_ms"]}
+
+
+# --- the Data Inventory (web W62) ------------------------------------------------------
+# Any signed-in role reads it, as the Findings page; counts, data types and masked locators
+# only. Unknown filter values are refused (422), never read as "nothing matches".
+
+_INVENTORY_SHAPES = {*SHAPES.values(), "unknown"}
+_INVENTORY_TYPES = {"table", "collection", "message", "record_file", "file", "mailbox"}
+
+
+def _inventory_filters(type_: list[str], kind: str | None, shape: str | None,
+                       object_type: str | None, regulation: str | None, q: str,
+                       high_risk: bool, not_fully_read: bool, group: str | None,
+                       groups: tuple[str, ...]) -> Filters:
+    if any(not is_data_type(t) for t in type_):
+        raise HTTPException(422, "inventory_unknown_type")
+    if kind is not None and kind not in saved_sources.FORMS:
+        raise HTTPException(422, "inventory_unknown_kind")
+    if shape is not None and shape not in _INVENTORY_SHAPES:
+        raise HTTPException(422, "inventory_unknown_shape")
+    if object_type is not None and object_type not in _INVENTORY_TYPES:
+        raise HTTPException(422, "inventory_unknown_object_type")
+    if regulation is not None and regulation not in set(PACK_LABELS.values()):
+        raise HTTPException(422, "inventory_unknown_regulation")
+    if group is not None and group not in groups:
+        raise HTTPException(422, "inventory_unknown_group")
+    return Filters(types=list(dict.fromkeys(type_)), kind=kind, shape=shape,
+                   object_type=object_type, regulation=regulation, q=q.strip(),
+                   high_risk=high_risk, not_fully_read=not_fully_read)
+
+
+@app.get("/v1/inventory", dependencies=[Depends(authenticate)], response_model=None)
+def get_inventory(type_: list[str] = Query(default=[], alias="type", max_length=50),
+                  kind: str | None = None, shape: str | None = None,
+                  object_type: str | None = None, regulation: str | None = None,
+                  q: str = Query(default="", max_length=200), high_risk: bool = False,
+                  not_fully_read: bool = False, group: str | None = None,
+                  store: Store = Depends(job_store)) -> Any:
+    filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
+                                 not_fully_read, group, GROUPS)
+    return inventory(store, filters, group)
+
+
+@app.get("/v1/inventory/sources/{name}", response_model=None)
+def get_inventory_system(name: str, request: Request,
+                         type_: list[str] = Query(default=[], alias="type", max_length=50),
+                         shape: str | None = None, object_type: str | None = None,
+                         regulation: str | None = None, q: str = Query(default="", max_length=200),
+                         group: str | None = None, value: str | None = Query(default=None, max_length=200),
+                         offset: int = Query(default=0, ge=0),
+                         actor: str = Depends(authenticate),
+                         store: Store = Depends(job_store)) -> Any:
+    """One system's objects, worst first, in pages. Admins (and keys without a role) see a
+    saved mail source's configured mailbox addresses instead of their masked tags."""
+    filters = _inventory_filters(type_, None, shape, object_type, regulation, q, False, False,
+                                 group, OBJECT_GROUPS)
+    view = system_objects(store, name, filters, group, value if group else None, offset,
+                          is_admin=actor_role(request, actor) in ("admin", None),
+                          keyring=getattr(request.app.state, "keyring", None))
+    if view is None:
+        raise HTTPException(404, "source_not_found")
+    return view
+
+
+@app.get("/v1/inventory/export", response_model=None)
+def get_inventory_export(request: Request, format: Literal["csv", "xlsx"] = "csv",
+                         level: Literal["systems", "objects"] = "systems",
+                         system: str | None = Query(default=None, max_length=200),
+                         type_: list[str] = Query(default=[], alias="type", max_length=50),
+                         kind: str | None = None, shape: str | None = None,
+                         object_type: str | None = None, regulation: str | None = None,
+                         q: str = Query(default="", max_length=200), high_risk: bool = False,
+                         not_fully_read: bool = False, actor: str = Depends(authenticate),
+                         store: Store = Depends(job_store)) -> Response:
+    """The inventory as CSV (one level) or XLSX (Systems, Objects, About), with the page's
+    filters; from a system page, `system` limits it to that system's objects. Admins' files
+    carry configured mailbox addresses, as their page does."""
+    filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
+                                 not_fully_read, None, GROUPS)
+    if system is not None and system_objects(store, system, Filters(), limit=0) is None:
+        raise HTTPException(404, "source_not_found")
+    admin = actor_role(request, actor) in ("admin", None)
+    keyring = getattr(request.app.state, "keyring", None)
+    stem = "data-inventory" if system is None else f"data-inventory-{system}"
+    if format == "xlsx":
+        body = inventory_export.export_xlsx(store, filters, system, is_admin=admin, keyring=keyring)
+        return Response(body, headers=_attachment(f"{stem}.xlsx"), media_type=(
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+    chunks = inventory_export.export_csv(store, filters, "objects" if system else level, system,
+                                         is_admin=admin, keyring=keyring)
+    return StreamingResponse(chunks, media_type="text/csv; charset=utf-8",
+                             headers=_attachment(f"{stem}-{'objects' if system else level}.csv"))
 
 
 @app.get("/v1/sources/{source}/suppressions", dependencies=[Depends(authenticate)], response_model=None)

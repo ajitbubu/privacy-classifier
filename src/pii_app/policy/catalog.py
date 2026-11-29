@@ -11,7 +11,7 @@ Masked examples are invented and already masked; they never come from a scan.
 from typing import Any
 
 from ..detectors.dictionary import CUSTOM_ENTITY
-from .policy import ENTITY_TRAITS, FRAMEWORKS, POLICY_VERSION, RULES
+from .policy import ENTITY_TRAITS, FRAMEWORKS, POLICY_VERSION, RULES, classify
 
 # Display groups in the order the UI shows them.
 CATEGORIES: list[tuple[str, str]] = [
@@ -198,6 +198,14 @@ def label_for(entity: str) -> str:
     if entity in DATA_TYPES:
         return DATA_TYPES[entity][1].upper()
     return entity.removeprefix("CUSTOM_").replace("_", " ")
+
+
+def pack_labels_for(entity: str) -> list[str]:
+    """Labels of the built packs whose data types include this one (web K12: only those),
+    shared by the Findings page and the Data Inventory (web W62). Candidates, never a finding
+    that a regulation applies."""
+    frameworks = {m.framework for m in classify(entity)[1]}
+    return [PACK_LABELS[fw] for fw in PACK_LABELS if fw in frameworks and fw in FRAMEWORKS]
 
 
 def type_name(entity: str) -> str:
