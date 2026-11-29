@@ -104,8 +104,12 @@ class RegulatoryMapping(BaseModel):
     status: str = "candidate_requires_context"
     reason: str
     citation_url: str
-    # False when the URL could not be confirmed to load the official text.
+    # False when the URL could not be confirmed to load the official text, and no legal review
+    # of the framework covers this policy version (gap T70).
     citation_verified: bool = True
+    # gap T70: a recorded sign-off covers this framework in this policy version (policy/reviews.py)
+    legally_reviewed: bool = False
+    reviewed_on: str | None = None
 
 
 class Finding(Detection):
@@ -138,7 +142,8 @@ class StoredFinding(Finding):
 
 
 class ScanResult(BaseModel):
-    schema_version: str = "1.1"  # 1.1: findings carry resolved_by (gap T51a); additive
+    schema_version: str = "1.2"  # 1.1: findings carry resolved_by (gap T51a); 1.2: mappings carry
+    # legally_reviewed and reviewed_on (gap T70); both additive
     scan_id: str
     status: Literal["needs_review"] = "needs_review"
     policy_version: str

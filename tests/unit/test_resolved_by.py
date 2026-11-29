@@ -38,4 +38,5 @@ def test_resolved_by_from_the_validation_code(validation, expected):
 def test_the_result_schema_version_names_the_added_field():
     from pii_app.schema import ScanResult
 
-    assert ScanResult.model_fields["schema_version"].default == "1.1"
+    # 1.1 added resolved_by; 1.2 (gap T70) added legally_reviewed and reviewed_on to mappings
+    assert ScanResult.model_fields["schema_version"].default == "1.2"

@@ -299,16 +299,21 @@ def classify(entity: str) -> tuple[str, list[RegulatoryMapping]]:
         traits = {"personal"} if entity.startswith("CUSTOM_") else set()
     mappings: list[RegulatoryMapping] = []
 
+    from .reviews import review_for
+
     for trait, framework, category, reason in RULES:
         if trait in traits:
             url, verified = FRAMEWORKS[framework]
+            review = review_for(framework)  # gap T70: a sign-off for this policy version
             mappings.append(
                 RegulatoryMapping(
                     framework=framework,
                     category=category,
                     reason=reason,
                     citation_url=url,
-                    citation_verified=verified,
+                    citation_verified=verified or review is not None,
+                    legally_reviewed=review is not None,
+                    reviewed_on=review.reviewed_on if review else None,
                 )
             )
 
