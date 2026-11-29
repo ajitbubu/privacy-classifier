@@ -133,3 +133,25 @@ def test_a_number_type_span_without_a_digit_needs_a_person():
         ("PHONE", "+91 98765 43210", 0.9, "model_candidate"),
         ("PHONE", "call the branch", 0.8, NO_DIGITS),
     ]
+
+
+# gap T68: a criminal record starts at the record, not at the article before it, whatever the
+# fine-tuned model returns; other entities keep their span
+@pytest.mark.parametrize("returned, kept", [
+    ("a 2011 conviction for assault", "2011 conviction for assault"),
+    ("An 2011 conviction for assault", "2011 conviction for assault"),
+    ("the 2011 conviction for assault", "2011 conviction for assault"),
+    ("2011 conviction for assault", "2011 conviction for assault"),  # already without one
+])
+def test_a_criminal_records_leading_article_is_trimmed(returned, kept):
+    text = f"Records show {returned} in the file."
+    [(entity, value, score, _)] = detect(text, ("criminal_record", returned, 0.9))
+    assert (entity, value, score) == ("CRIMINAL_RECORD", kept, 0.9)
+
+
+def test_only_criminal_records_are_trimmed():
+    text = "She has a migraine; notes mention an antacid."
+    found = detect(text, ("medical_condition", "a migraine", 0.9))
+    assert [value for _, value, _, _ in found] == ["a migraine"]
+    # a span that is only an article and a space is left alone (nothing would remain)
+    assert detect("x a y", ("criminal_record", "a", 0.9))[0][1] == "a"

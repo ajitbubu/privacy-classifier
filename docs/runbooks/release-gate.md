@@ -71,6 +71,17 @@ fail, now close to them. The app runs it with
 `PII_MODEL_ADAPTER_PATH=~/.privacy-scan-local/adapters/gliner2-lora-4`; a deployment needs the
 same adapter (its hash is in the record's model reference: `adapter@b6c005647094`).
 
+## The third release (2026-11-29, gap T68): every limit passes
+
+Adapter `gliner2-lora-5` (the generator adds an organisation's premises and trading hours as
+negatives), with the adapter `gliner2/2.3.0` dropping a criminal record's leading article: recall
+1.00, precision 1.00, benign flag rate 0.00 (no false positive in 30 documents), family gap 0.00.
+All four limits have now passed, so all four block from here on: any later release must keep
+every one of them. The app runs it with
+`PII_MODEL_ADAPTER_PATH=~/.privacy-scan-local/adapters/gliner2-lora-5` (`adapter@69e72b18bc3f`).
+These corpora are small and written by the same hand as the training data: passing them is not
+evidence of the same on real documents.
+
 ## Limits
 
 - The record says which model was measured; `--check` cannot see which model a deployment

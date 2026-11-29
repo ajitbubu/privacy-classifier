@@ -39,7 +39,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
 - detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
   joins a street and the city/region/postcode after it into one ADDRESS, asks for a plain
-  `date` label, and keeps one finding per span and entity
+  `date` label, drops a criminal record's leading article (gap T68), and keeps one finding per span
+  and entity
 - detectors/model_labels.py: GLiNER2 label configuration (PII_GLINER2_LABELS_PATH): entity and score
   cut-offs per label; a score in the review band is reported for review, not dropped
 - resolution/resolve.py: settles GLiNER2 findings in the review band, locally: context keywords,
@@ -363,10 +364,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 6. Report changed files, test results, and remaining limitations.
 
 ## Production gaps
-- The model passing the benign limits: the release gate (gap T66) runs with the model by hand
-  (CI has no model) and blocks regressions; the released model, GLiNER2 with the fine-tuned
-  adapter lora-4 (gap T67, PII_MODEL_ADAPTER_PATH), flags 4 of 30 benign documents (limit 3)
-  and its family gap is 0.08 (limit 0.05): known gaps
+- Evidence beyond the synthetic corpora: the released model (GLiNER2 with the fine-tuned adapter
+  lora-5, gaps T67 and T68, PII_MODEL_ADAPTER_PATH) passes all four gates by hand (CI has no model),
+  but the corpora are small and written by the same hand as the training data
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph

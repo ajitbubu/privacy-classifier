@@ -172,3 +172,11 @@ def test_the_trade_cities_are_in_no_evaluation_document():
                                                               "data/gold/rules/corpus")
              for path in (ROOT / folder).rglob("*") if path.is_file()]
     assert texts and not [city for city in datagen.TRADE_CITIES if any(city in text for text in texts)]
+
+
+# gap T68: an organisation's premises and trading hours are not personal data
+def test_branch_listings_are_negatives_in_several_layouts():
+    branches = [d for d in datagen.generate(1500, 0.5, 5) if d["meta"]["family"] == "branches"]
+    assert branches and all(d["spans"] == [] and d["meta"]["hard_negative"] for d in branches)
+    assert all(any(street in d["text"] for street in datagen.STREETS) for d in branches)
+    assert {d["text"].split()[0] for d in branches} >= {"Branch", "Find"}  # more than one layout
