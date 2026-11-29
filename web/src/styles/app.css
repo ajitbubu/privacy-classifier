@@ -17,6 +17,9 @@
 }
 
 body { background: var(--muted); font-size: var(--app-font-size); }  /* web W68: the canvas App Shell */
+/* The design system colours links with --primary; --link is the same blue in light and a lighter
+   one in dark, where #086de8 on the page is below AA. */
+a { color: var(--link); }
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -120,7 +123,14 @@ body { background: var(--muted); font-size: var(--app-font-size); }  /* web W68:
   .topbar-menu svg { width: 18px; height: 18px; }
   .topbar-search { min-width: 44px; }
   .topbar-search span, .topbar-search kbd { display: none; }
-  .topbar-end { margin-left: 0; justify-content: flex-start; }
+  .page-header { padding: 16px; }
+  .flow-steps li { min-width: 132px; }
+  /* two rows: menu, search and theme; then Viewing as across the width, then the rest */
+  .topbar-end { display: contents; }
+  .topbar .theme-switch { order: 1; margin-left: auto; }
+  .topbar .persona-switch { order: 2; flex: 1 1 100%; }
+  .topbar .persona-switch .dsg-select-trigger, .topbar .persona-switch [role="group"] { flex: 1; min-width: 0; max-width: none; }
+  .topbar > *:not(.topbar-menu):not(.topbar-search):not(.theme-switch):not(.persona-switch) { order: 3; }
 }
 @media (prefers-reduced-motion: reduce) { .rail.dsg-sidebar { transition: none; } }
 
@@ -1216,7 +1226,8 @@ td .cell-sub { display: block; font-size: 12px; }
   border: 1px solid var(--border); border-radius: 999px; background: var(--accent); color: inherit;
   font: inherit; font-size: 13px; cursor: pointer; }
 .inv-typechip svg { width: 14px; height: 14px; }
-.inv-table { margin-top: 8px; }
+.inv-table { background: var(--card); border-radius: var(--radius-card); padding: 8px 0;
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }  /* web W68: a list is a card */
 .inv-table table { width: 100%; }
 .inv-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
 .inv-kind { display: inline-flex; align-items: center; gap: 6px; }
@@ -1298,7 +1309,10 @@ td .cell-sub { display: block; font-size: 12px; }
 .cov-label { display: inline-flex; align-items: center; gap: 6px; }
 .cov-badge { display: inline-flex; align-items: center; gap: 6px; }
 /* web W65: the Detection page (DESIGN.md: a map of where data lives) */
-.det-figures { margin: 16px 0; }
+/* web W68: each figure a card, as the canvas's KPI row */
+.det-figures { margin: 0; border-top: 0; padding-top: 0; }
+.det-figures > div { background: var(--card); border-radius: var(--radius-card); padding: 20px;
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }
 .det-figure-textured { display: flex; align-items: center; gap: 8px; }
 .det-figure-textured .cov { width: 16px; height: 16px; }
 .det-figure-high { color: var(--risk-high); }
