@@ -260,7 +260,7 @@ export function Findings() {
 
   return (
     <>
-      <PageHeader title="Findings" meta="Uploads and sources · values are always shown masked"
+      <PageHeader title="Findings & Review" meta="Uploads and sources · values are always shown masked"
         actions={<div className="header-actions">
           <Button variant="outline" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>
             <Download aria-hidden="true" />Export CSV

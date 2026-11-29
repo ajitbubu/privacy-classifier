@@ -849,6 +849,39 @@ and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the
   top bar and, on a phone, the sidebar's drawer; ROUTES.overview and the palette's `g o` moved
   to /overview; e2e flow 12 chooses Security and Legal, reloads, and checks Lookup stays.
 
+## Phase 8: the Original Design canvas, five personas (2026-11-29)
+
+Look: DESIGN.md, rewritten to the AI Data Discovery canvas's Original Design page (the Data
+Safeguard design system as drawn), except connectors. From its Sentinel Revamp page: the five
+personas, their flows and the section names. Only real data: a canvas card that needs data the
+app does not keep is left out. Supersedes W64's look (Archivo, Atkinson, Control Room density)
+and W67's four personas.
+
+- [x] **W68** The look back to the canvas: the design system's tokens (hex, AA; primary #086DE8
+  and two dark shades off by AA), Inter self-hosted, 14 px body, cards (20.8 px corners, shadow
+  and hairline ring), the page header and steps as cards, 44 px controls, the design system's
+  navy rail (icon over name, ID-PRIVACY®, "AI Data Discovery"), the top bar as a card.
+  Built 2026-11-29: tokens.css, app.css (base, shell, page header, cards), shell/Sidebar.tsx (the
+  design system's Sidebar, routed clicks, a drawer below 768 px), shell/TopBar.tsx (UserPill);
+  Archivo, Atkinson and JetBrains Mono removed.
+- [x] **W69** Five personas (CPO / CISO, DPO / Privacy Analyst, Data Steward, Data / Platform
+  Engineer, Compliance Auditor): the rail's order with the home first and marked, "/" opens the
+  home, one top-bar action (hidden on its own page). Nothing hidden, nothing granted. A stored
+  persona from W67 reads as none.
+  Built 2026-11-29: shell/persona.ts (PERSONAS: order, action, flow), sections.ts `sectionsFor`
+  takes an order; the W64 group headings removed.
+- [x] **W70** The canvas's section names: Data Catalog, Findings & Review, Discovery Scans,
+  Protection Studio, Audit & Compliance; page titles and breadcrumbs follow. Sources keeps its
+  name and page.
+- [x] **W71** "Your flow": the persona's steps above every page, the current one marked, earlier
+  ones ticked, the next one a click away; "Not part of your flow" off it. A step on one scan's
+  page links only when the address names a scan.
+  Built 2026-11-29: shell/FlowStepper.tsx (`stepIndex`), in AppShell.
+- [ ] **W72** Each canvas screen matched with real data: Overview (stat cards with icons, Needs
+  Your Attention, by category, risk hotspots, active scans, policies in use), Choose Data,
+  Configure Detection, Redaction Style, Scan in Progress and its states, Running Scans, Scan
+  Results and its log, Redaction Preview; cards without data left out and listed.
+
 ## PRD coverage
 
 | PRD | Status today | Task | | PRD | Status today | Task |

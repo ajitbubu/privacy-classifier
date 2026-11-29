@@ -155,7 +155,7 @@ export function Inventory() {
 
   return (
     <>
-      <PageHeader title="Data Inventory" meta={meta || undefined} actions={
+      <PageHeader title="Data Catalog" meta={meta || undefined} actions={
         <div className="header-actions">
           <Button variant="ghost" onClick={() => void onRefresh()} disabled={refreshing} aria-busy={refreshing}>
             <RefreshCw aria-hidden="true" />{refreshing ? "Refreshing…" : "Refresh"}

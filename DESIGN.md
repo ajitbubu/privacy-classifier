@@ -1,239 +1,216 @@
 ---
 # gstack: design-md-format=spec
 name: ID-PRIVACY AI Data Discovery
-description: "A quiet survey instrument for personal data: slate and ink, one blue accent, and coverage drawn as texture so nothing unread passes for clean."
+description: "The Data Safeguard design system as the AI Data Discovery canvas draws it: a navy icon rail, white rounded cards on a grey page, Inter, one blue for actions, and coverage beside every count."
+source: "AI Data Discovery canvas (claude.ai artifact 1kckusjZYSFaDbV8yTHiT7), page Original Design, for layout, components and look; its Sentinel Revamp page for the five personas, their flows and the section names. Connectors (Sources, Add Source) stay as built."
 colors:
-  ground: "#F4F6F9"
+  page: "#F8F8FA"
   surface: "#FFFFFF"
-  text: "#0B1220"
-  text-muted: "#4F5B6D"
-  rule: "#D9DFE7"
-  primary: "#2563EB"
+  text: "#10182A"
+  text-muted: "#092339"
+  text-faint: "#646F85"
+  rule: "#E1E4EB"
+  primary: "#086DE8"
   on-primary: "#FFFFFF"
-  primary-tint: "#E5ECF8"
-  link: "#1D4ED8"
-  risk-high: "#B42318"
-  risk-high-tint: "#FDECEA"
-  risk-medium: "#B54708"
-  risk-medium-tint: "#FEF0E1"
-  coverage-ink: "#4F5B6D"
-  uncharted: "#AEB7C2"
-  done: "#7A8594"
-  done-tint: "#EEF1F4"
-  ground-dark: "#0E141B"
-  surface-dark: "#151D27"
-  text-dark: "#DCE3EA"
-  text-muted-dark: "#8C98A6"
-  rule-dark: "#2A3542"
-  primary-dark: "#5B8CFF"
-  risk-high-dark: "#F0605A"
-  risk-medium-dark: "#F0A04B"
-  uncharted-dark: "#4A5666"
+  accent: "#DEEDFF"
+  accent-ink: "#0048A6"
+  highlight: "#F0F7FF"
+  destructive: "#E7000B"
+  success: "#148019"
+  warning: "#C33F00"
+  warning-ink: "#A43100"
+  rail: "#0D1120"
+  rail-text: "#F8F8FA"
+  rail-active: "#65A7FA"
+  ring: "#65A7FA"
+  page-dark: "#08090B"
+  surface-dark: "#10182A"
+  text-dark: "#F8F8FA"
+  text-muted-dark: "#8D99B0"
+  rule-dark: "#24272A"
+  destructive-dark: "#FC5950"
+  success-dark: "#1EC279"
+  warning-dark: "#F98F3A"
 typography:
-  display:
-    fontFamily: Archivo
-    fontWeight: 650
+  title:
+    fontFamily: Inter
+    fontWeight: 700
     fontSize: 1.5rem
-    lineHeight: 2rem
-    fontStretch: 112%
-    letterSpacing: 0em
+    lineHeight: 1.2
   heading:
-    fontFamily: Archivo
-    fontWeight: 650
-    fontSize: 1rem
-    lineHeight: 1.5rem
-    fontStretch: 112%
+    fontFamily: Inter
+    fontWeight: 600
+    fontSize: 1.125rem
   figure:
-    fontFamily: Archivo
-    fontWeight: 650
+    fontFamily: Inter
+    fontWeight: 700
     fontSize: 1.5rem
-    fontStretch: 112%
     fontFeature: tnum
   body:
-    fontFamily: Atkinson Hyperlegible Next
+    fontFamily: Inter
     fontWeight: 400
     fontSize: 0.875rem
-    lineHeight: 1.25rem
-  table:
-    fontFamily: Atkinson Hyperlegible Next
-    fontSize: 0.8125rem
-    fontFeature: tnum
+    lineHeight: 1.5
   label:
-    fontFamily: Atkinson Hyperlegible Next
+    fontFamily: Inter
     fontWeight: 600
     fontSize: 0.75rem
-    letterSpacing: 0em
   mono:
-    fontFamily: JetBrains Mono
-    fontSize: 0.78125rem
-    letterSpacing: 0.01em
+    fontFamily: ui-monospace, SFMono-Regular, Menlo, Consolas
+    fontSize: 0.8125rem
 rounded:
-  sm: 2px
-  md: 4px
+  control: 8px
+  panel: 11.2px
+  card: 20.8px
+  badge: 14.4px
   full: 9999px
 spacing:
   xs: 4px
   sm: 8px
   md: 12px
   lg: 16px
-  xl: 24px
-  2xl: 32px
-  3xl: 48px
+  xl: 20px
+  2xl: 24px
 components:
   button-primary:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.on-primary}"
-    rounded: "{rounded.md}"
-    height: 36px
-  button-secondary:
+    rounded: "{rounded.badge}"
+    height: 44px
+  button-outline:
     backgroundColor: "{colors.surface}"
     textColor: "{colors.text}"
     borderColor: "{colors.rule}"
-    rounded: "{rounded.md}"
-    height: 36px
-  panel:
+    rounded: "{rounded.badge}"
+    height: 44px
+  card:
     backgroundColor: "{colors.surface}"
-    borderColor: "{colors.rule}"
-    rounded: "{rounded.md}"
-  table-row:
-    height: 36px
-    borderColor: "{colors.rule}"
-  badge-risk-high:
-    backgroundColor: "{colors.risk-high-tint}"
-    textColor: "{colors.risk-high}"
-    rounded: "{rounded.sm}"
-  badge-risk-medium:
-    backgroundColor: "{colors.risk-medium-tint}"
-    textColor: "{colors.risk-medium}"
-    rounded: "{rounded.sm}"
-  badge-done:
-    backgroundColor: "{colors.done-tint}"
-    textColor: "{colors.text-muted}"
-    rounded: "{rounded.sm}"
-  badge-verified:
-    backgroundColor: "{colors.primary-tint}"
-    textColor: "{colors.link}"
-    rounded: "{rounded.sm}"
-  nav-link-active:
-    backgroundColor: "{colors.primary-tint}"
-    textColor: "{colors.text}"
-    rounded: "{rounded.md}"
+    rounded: "{rounded.card}"
+    shadow: "shadow-sm + 1px hairline ring"
+  page-header:
+    backgroundColor: "{colors.surface}"
+    rounded: "{rounded.panel}"
+  rail:
+    backgroundColor: "{colors.rail}"
+    textColor: "{colors.rail-text}"
+    width: 108px
+    rounded: "{rounded.panel}"
+  rail-item-active:
+    textColor: "{colors.rail-active}"
 ---
 
 # ID-PRIVACY AI Data Discovery
 
 ## Overview
 
-**Creative North Star:** a survey instrument for personal data. What the scanner read is drawn solid; what it sampled, partly read or could not read is visibly unfinished. Calm, precise, and never claiming more than it read.
+**Source of truth:** the AI Data Discovery design canvas, page **Original Design** (artboards
+00a Overview, 01 Choose Data, 02 Configure Detection, 03 Redaction Style, 04 Scan in Progress
+and its states, 05 Running Scans, 06 Scan Results, 07 Redaction Preview, New Components, File
+Viewer). It is the Data Safeguard design system (vendored in web/src/ds) used as drawn. From the
+canvas's **Sentinel Revamp** page the app takes only the five personas (their sidebar order,
+home, top-bar action and "Your flow" steps) and the section names. Connectors (00b Sources, 00c
+and 00d Add Source) are not restyled: they stay as built.
 
-**Product context:** a local-first tool that finds personal data in documents and connected systems and writes verified redacted copies. Users are privacy officers (first), security, legal and analysts. It never shows a raw value: only data types, counts, masked shapes and masked paths. Zero findings never means safe; regulation mappings are candidates.
+**Product context:** a local-first tool that finds personal data in documents and connected
+systems and writes verified redacted copies. It never shows a raw value: only data types,
+counts, masked shapes and masked paths. Zero findings never means safe; regulation mappings are
+candidates.
 
-**The one thing to remember:** honest about what it knows.
-
-**Mode per surface:** the whole app is Operate (people finish tasks: review, decide, export). The sign-in page is Operate too. There is no Persuade surface in this app.
-
-**Reference sites:** none (research declined; design knowledge and the approved Control Room look, 2026-11-28).
-
-**Key characteristics:**
-- Coverage is texture, and it sits next to every count.
-- One accent, used only for actions, focus and verified copies.
-- Detection reads as a map of where data lives; redaction reads as a proof sheet.
-- Dense tables with tabular figures; panels bordered, never shadowed or nested.
-- Grey for completed and zero; green and success colours never mean "no personal data".
+**The one thing to remember:** honest about what it knows. The canvas's numbers are sample data;
+the app shows only what it records. A canvas card that needs data the app does not keep (a
+0-100 risk score, % protected by technique, regions, business domains, owners per asset,
+12-week trends) is left out until the data exists, never filled with made-up numbers.
 
 ## Colors
 
-**Strategy:** Restrained. Cool slate neutrals and ink, one blue accent, two risk hues. Colour is rare so that when it appears it means something.
+The design system's own tokens (web/src/ds/tokens.css), set in web/src/styles/tokens.css as hex
+so web/src/styles/tokens.test.ts holds every text pair to WCAG AA in both themes. Three differ
+from the design system by a shade, because its value fails AA for text:
 
-**Light or dark:** light by default. The use scene is privacy and security staff at office desks in daylight, reading tables for long sessions. The dark theme stays for people who prefer it (the theme switch: light, dark, system); its surfaces step up in lightness from ground to surface to raised, so hierarchy survives without shadows.
+- **primary** #086DE8, not brand-blue-500 #1A77F2 (white on it is 4.23:1). It is the canvas's PI
+  category blue.
+- dark **text-muted** #8D99B0, not gray-400 (3.50:1 on a dark card).
+- dark **destructive** #FC5950, not red-500 (3.71:1 on a dark card).
 
-- **primary** is for primary actions, the focus ring, links (via **link**) and the "Verified copy" mark. Nothing else is blue: not coverage, not charts, not decoration.
-- **risk-high** and **risk-medium** colour only the risk badges and a High-risk figure. A row with no finding has no risk badge: it says "None found" in **text-muted**.
-- **coverage-ink** fills and stipples coverage textures; **uncharted** draws the diagonal hatch; **risk-high** draws the cross-hatch of a failed read.
-- Dark-theme tints (risk, done, primary) are the dark hue mixed 16% into **surface-dark**; each badge pair is held to AA by web/src/styles/tokens.test.ts like the light ones.
-- **done** and **done-tint** mark completed work and zero results. **done** is a fill, strip and icon colour only; badge text on **done-tint** is **text-muted** (#7A8594 on the tint is about 3.3:1, below AA). Success green is reserved for nothing in detection; a redacted, re-scanned copy is "Verified" in the accent, not green.
-- Category dots (personal, health, financial, sensitive, online identifiers, credentials, custom) keep their existing hues in web/src/styles/tokens.css (`--cat-*`), shown as small dots and underlines, never as filled blocks.
-- Every text pair meets WCAG AA (4.5:1 body, 3:1 large); the existing contrast test in web/src/styles/tokens.test.ts covers the tokens.
+Use: **primary** for the main action, links and focus; badges as the design system draws them
+(the colour on a 10% tint): destructive for High risk and Failed, warning (text in
+**warning-ink**, the canvas's override) for Medium, Paused and Pausing, success for Low and
+Completed, secondary for Queued and Stopped, info and accent for Running and counts. A system
+with no finding has no risk badge: it says "None found". Category colours (PI, PHI, PFI,
+Sensitive, Online IDs, Credentials, and custom types) are the canvas's, as fill, tint and ink.
 
 ## Typography
 
-- **Archivo** (variable, width axis set to about 112, weight 650) for page titles, section headings and headline figures. A wide, sturdy grotesque reads like the title of a map or a survey sheet; sentence case, normal tracking. Never in tables or body text.
-- **Atkinson Hyperlegible Next** for body, tables, labels and controls. Its letterforms keep 0 and O, 1, l and I apart, which matters in a product full of IDs, codes and counts read for hours. Tabular figures in tables and counts.
-- **JetBrains Mono** only for masked shapes (XXXX@XXXX.XXX), masked paths and identifiers. A masked value should look like a placeholder, never like data.
-- Loading: all three are OFL-1.1 and self-hosted through npm: `@fontsource-variable/archivo`, `@fontsource-variable/atkinson-hyperlegible-next` (or `@fontsource/atkinson-hyperlegible-next` 400/600/700), `@fontsource/jetbrains-mono` (already installed). The content security policy allows fonts from the app's own origin only, so no font is ever loaded from a third party. Inter and Source Sans 3 retire when the restyle lands.
-- Scale: 24/32 page titles, 16/24 section headings, 24 headline figures, 14/20 body, 13 table, 12 labels and secondary lines, 12.5 mono. Levels differ by size and weight together, never by weight alone.
+Inter (variable, self-hosted from `@fontsource-variable/inter`; the content security policy
+allows fonts from the app's own origin only) for everything. Page titles 24/700, card headings
+18/600, body 14, labels and secondary lines 12, figures 24/700 with tabular digits. Masked shapes
+and paths in the system monospace.
 
 ## Layout
 
-- App frame: a 232 px sidebar (grouped: Overview; Detection: Dashboard, Inventory, Findings, Sources, Scans; Redaction: Dashboard, Jobs, Receipts; Reports; Lookup for admins), a 52 px top bar with breadcrumb, search, theme switch, the "Viewing as" persona switch and the signed-in person.
-- Content: max width 1440 px, 20-24 px page padding, 16 px between panels.
-- Density: table rows 36 px (44 px where a row carries a sub-line), numbers right-aligned with tabular figures, long text truncated with the full text on hover and focus.
-- Breakpoints follow the content area, not only the window: below 1200 px wide content, secondary columns fold into the first column's sub-line; below about 640 px of table width, rows stack into two-line items; below 768 px window width the sidebar becomes the top bar's menu, filters move behind a Filters button and nothing scrolls sideways at 375 px.
-- Dashboards: one row of up to four figures, then one full-width summary (a coverage bar on Detection, the job steps on Redaction), then a main table with at most one side panel. No mosaic of tiles.
-
-## Elevation & Depth
-
-Depth comes from borders and surface steps, not shadows. Panels are a 1 px **rule** border on **surface** over **ground**. Popovers and menus use the same border plus one offset shadow (0 4px 12px at 12% ink) so they read as above the page; no zero-offset glows, no frosted glass.
-
-## Shapes
-
-Corners are 4 px on panels, buttons and inputs, 2 px on badges and texture swatches, and fully round only on category chips and the persona avatar. Inside a 4 px panel with 12 px padding, inner elements use 2 px or square corners. Never a card inside a card.
+- **App shell:** the grey page (**page**) with 16 px padding; the design system's 108 px navy
+  rail (logo and ID-PRIVACY®, icon over name for each section, "AI Data Discovery" at the foot)
+  on the left; on the right the top bar and the page's cards, 16 px apart.
+- **Top bar** (not on the Original Design page; the Sentinel page's top bar in this look): a
+  card holding Search (Cmd/Ctrl K), "Viewing as", the persona's action, the theme switch and the
+  signed-in person.
+- **Page header:** a card (20 px by 24 px padding): breadcrumb or greeting, the 24 px title with
+  an optional badge, one line of facts, and the page's main actions on the right.
+- **Cards:** white, 20.8 px corners, shadow-sm and a hairline ring, 20 px padding, an 18 px
+  heading with a muted line under it.
+- **Controls:** 44 px high (buttons, selects, tabs, rail items).
+- **Below 768 px** the rail is a drawer behind the top bar's menu button, the top bar wraps and
+  scrolls with the page, and nothing scrolls sideways at 375 px.
 
 ## Components
 
-- **Coverage texture** (the system's one decoration): solid = read in full; stipple = sampled; diagonal hatch = partly read; cross-hatch (risk-high) = failed; outline only = column names only. Drawn as SVG or CSS pattern tiles at 4 px pitch. Used on the 6 px strip at the left of a table row, on the stacked coverage bar, inside coverage badges and on figures that count unread objects. Every texture appears with its text label; never texture alone.
-- **Risk badge**: High (risk-high) or Medium (risk-medium) with label text and an icon. Nothing found is the text "None found", never a badge and never "Low". Column names only is an outline badge.
-- **Figure**: label above, Archivo number below, tabular. A figure about unread objects carries the partly-read texture on its right edge.
-- **Buttons**: primary (accent, white text) for the one main action per screen; secondary (bordered); ghost for Refresh and similar. Hover darkens 6%; focus-visible is a 2 px accent ring with 2 px offset; disabled is 50% opacity with no pointer events.
-- **Tables**: header 34 px in label style, body rows 36 px, hover tints the row with **ground**, the first column holds the name and a muted sub-line. Paging shows "Showing 1-200 of N".
-- **Persona switch** ("Viewing as"): a select in the top bar. It changes which screen opens first and the default filters; it never changes what a person may do (roles stay viewer, reviewer, admin).
-- **Empty, loading and error states** are part of every component: skeleton rows while loading; empty states say what is missing without implying "no personal data"; errors give the fix and a Retry.
+The design system's real components (Button, Badge, StatCard, Table, Select, Switch, Tabs,
+Dialog, Drawer, EmptyState, Sidebar, UserPill), never look-alikes, plus the canvas's New
+Components: Upload Drop Area, File Row with Stage, Scan Progress Card, Scan Control Button
+Group, Scan State Badge, Style Picker Card with Live Example, and the Count Tile (detected vs
+redacted). Coverage stands next to every count of findings; a coverage texture (web W64) is
+always labelled.
 
-### Detection versus redaction
+### Personas (from the Sentinel page)
 
-The two jobs are separate workspaces with separate dashboards and different visual grammar.
+A persona orders the rail (its home first, marked "Home"), picks the page "/" opens, offers one
+action in the top bar and shows "Your flow" above every page. It hides no section, applies no
+filter and grants nothing: what a person may do still comes from their role.
 
-- **Detection** is a map of where data lives: figures, the coverage bar, worst-risk-first tables with coverage strips, data types with category dots. Its home is the Detection dashboard; the Inventory, Findings, Sources and Scans sit under it.
-- **Redaction** is a proof sheet: ink and grey only, the detected and redacted versions in two strict columns, the job's steps (Detection done, Style chosen, Preview and approve, Write copies, Verify by re-scan) across the top. Blue appears in redaction only on a copy whose re-scan verified it ("Verified copy" with a small triangle mark). Its home is the Redaction dashboard (the Redaction page), which lists the jobs; receipts stay per file in Scan Results and are linked from it.
+| Persona | Home | Top-bar action | Flow |
+|---|---|---|---|
+| Chief Privacy Officer / CISO | Overview | Open Reports | Review posture, Drill into top risks, Approve redaction, Export a report |
+| DPO / Privacy Analyst | Findings & Review | Review Findings | Triage findings, Check evidence side by side, Approve redaction, Confirm compliance |
+| Data Steward / Owner | Data Catalog | New Scan | Pick a system, Choose data to scan, Configure detection, Choose a redaction style, Review redaction |
+| Data / Platform Engineer | Sources | Open Sources | Add a source, Choose data, Configure scan, Monitor scan, Check running scans |
+| Compliance Auditor | Audit & Compliance | Open Reports | Pick a regulation, Inspect redacted copies, Review findings, Export evidence |
 
-### Persona homes
+A flow step whose page belongs to one scan links only when the address names a scan.
 
-A persona picks the page "/" opens and nothing else: no filter is applied, no section hidden,
-no permission changed.
+### Section names
 
-| Persona | Opens on | What that page leads with |
-|---|---|---|
-| Privacy officer | Inventory | every system, owner, coverage, candidate regulations |
-| Security | Detection dashboard | worst risk first, coverage of every system |
-| Legal | Redaction dashboard | verified copies, receipts linked per file |
-| Analyst | Findings | Needs action |
+Overview, Detection, Data Catalog (the Inventory), Findings & Review, Sources, Discovery Scans,
+Protection Studio (the Redaction page), Policies, Audit & Compliance (Reports), Lookup (admins).
 
 ## Do's and Don'ts
 
+- Do use the design system's components and tokens; no raw colour in app.css.
+- Do keep every control 44 px high and every text pair AA.
 - Do put coverage next to every count of findings, on screen and in exports.
-- Do keep the accent for actions, focus and verified copies only.
-- Do label every texture, badge and colour with text.
-- Do keep detection and redaction on separate screens with separate dashboards.
-- Do use tabular figures for every number in a table or figure.
+- Do leave out a canvas card the app has no data for; never show sample numbers.
 - Don't show a risk badge, a green tick or the word "clean" for zero findings.
-- Don't use Inter, Roboto or a system font as the display voice; Archivo carries headings.
-- Don't build dashboards from a mosaic of same-sized tiles or nest a panel inside a panel.
-- Don't colour coverage blue or put blue on a redaction screen before verification.
-- Don't add gradients, glows, illustrations or decorative icons in coloured circles.
+- Don't change connectors, their forms or saved sources in a restyle.
 
 ## Motion
 
-- **Approach:** minimal-functional.
-- **Easing:** enter ease-out, exit ease-out, move ease-in-out.
-- **Duration:** micro 80 ms (hover), short 150 ms (menus, toggles), medium 180 ms (panels opening); nothing longer.
-- **Reduced motion:** with prefers-reduced-motion, no transitions at all.
-- **The one authored moment:** when a redacted copy's re-scan finishes, its row's status changes to "Verified copy" with a single 180 ms fade of the triangle mark. Nothing else animates on its own.
+The design system's: 100 ms hover, 200 ms base, 150 ms drawer for the rail on a phone; nothing
+with prefers-reduced-motion.
 
 ## Decisions Log
 | Date | Decision | Rationale |
 |------|----------|-----------|
-| 2026-11-29 | Initial design system created | /design-consultation on the approved Control Room look (2026-11-28) and the memorable thing "honest about what it knows"; combined with an independent in-session designer's "Survey Sheet" direction (coverage textures, map versus proof sheet, Atkinson Hyperlegible Next); preview approved as an HTML page because the image service was rate-limited |
-| 2026-11-29 | Coverage drawn in ink, never the accent | The preview showed blue coverage breaking "blue means action, focus, verified only" |
-| 2026-11-29 | Done badge text is text-muted, not done | Eng review D7: #7A8594 on #EEF1F4 fails WCAG AA (tokens.test.ts); text-muted gives about 6.1:1 |
-| 2026-11-29 | No separate Jobs or Receipts pages | Eng review D2: jobs stay on the Redaction page, receipts per file in Scan Results |
-| 2026-11-29 | A persona sets the home page only | Eng review outside voice: a default filter on Security's home would hide fully read high-risk systems |
+| 2026-11-29 | Initial design system created (Archivo, Atkinson, Control Room) | /design-consultation; superseded the same day |
+| 2026-11-29 | The app follows the canvas's Original Design page, except connectors | The user's request; the canvas is the Data Safeguard design system as drawn (web W68) |
+| 2026-11-29 | Five personas, their flows and the section names from the Sentinel page | The user's choices (web W69-W71); replace the four persona homes of web W67 |
+| 2026-11-29 | Only real data; canvas cards without data left out | The user's choice; sample numbers would claim what the app does not know |
+| 2026-11-29 | primary #086DE8 and two dark shades off the design system | WCAG AA (tokens.test.ts) |

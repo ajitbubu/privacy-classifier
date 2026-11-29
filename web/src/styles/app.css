@@ -1,12 +1,9 @@
 /* App tokens beside the design system's tokens.css (eng DT2, design 5A), and
    the app shell. Category colours are the canvas's; each has a text-safe
    shade (4.5:1 on white) for labels. Ordered by lightness as in the canvas. */
-/* web W64 (DESIGN.md): Archivo (with its width axis) for headings and figures, Atkinson
-   Hyperlegible Next for everything else; both OFL, served from the app's own origin (CSP). */
-@import "@fontsource-variable/archivo/wdth.css";
-@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
-@import "@fontsource/jetbrains-mono/400.css";
-@import "@fontsource/jetbrains-mono/600.css";
+/* web W68 (Original Design): Inter, the design system's typeface, served from the app's own
+   origin (CSP; the vendored bundle.css drops its Google Fonts import). */
+@import "@fontsource-variable/inter/opsz.css";
 @import "./tokens.css";  /* web W52: every raw color lives there */
 
 :root {
@@ -19,7 +16,7 @@
   --res-not-border: 1px dashed var(--gray-700);
 }
 
-body { background: var(--background); font-size: var(--app-font-size); }  /* web W52 */
+body { background: var(--muted); font-size: var(--app-font-size); }  /* web W68: the canvas App Shell */
 :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
   overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
@@ -29,23 +26,18 @@ body { background: var(--background); font-size: var(--app-font-size); }  /* web
 .dsg-btn--link { min-height: 44px; }
 .dsg-btn[class*="dsg-btn--icon"] { width: 44px; }
 .dsg-select-trigger { height: 44px; }
-/* web W64 (DESIGN.md): risk badges in their own hue on its tint; completed and zero states grey
-   (done), never green; a redacted, re-scanned copy is the only blue badge (.badge-verified). */
-:root .dsg-badge--destructive { background: var(--risk-high-tint); color: var(--risk-high); }
-:root .dsg-badge--warning { background: var(--risk-medium-tint); color: var(--risk-medium); }
-:root .dsg-badge--secondary, :root .dsg-badge--success { background: var(--done-tint); color: var(--done-ink); }
+/* The canvas's one badge override: warning text dark enough to read on its tint. A redacted,
+   re-scanned copy wears the accent badge (.badge-verified). */
+:root .dsg-badge--warning { color: var(--warning-ink); }
 :root .badge-verified .dsg-badge { background: var(--verified-tint); color: var(--verified-ink); }
-/* Headings and figures in Archivo, semi-expanded; every figure with tabular digits. */
-h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd:not(.note), .fd-cat-count, .score-value,
-.big-pct, :root .dsg-statcard-number {
-  font-family: var(--font-heading); font-stretch: 112%; font-weight: 650; }
+/* Every figure with tabular digits. */
 .figures dd:not(.note), .fd-cat-count, .score-value, .big-pct, :root .dsg-statcard-number {
   font-variant-numeric: tabular-nums; }
 .dsg-btn.h44 { --dsg-btn-h: 44px; }
 .dsg-btn.h44.dsg-btn--icon { width: 44px; }
-/* web W53 (C "Control Room"): a panel is a bordered surface, no shadow. */
-.card { box-sizing: border-box; background: var(--card); border-radius: var(--app-radius);
-  border: 1px solid var(--border); box-shadow: none; }
+/* web W68: a card as the canvas draws it: white, rounded, a hairline ring and a soft shadow. */
+.card { box-sizing: border-box; background: var(--card); border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }
 
 
 /* Canvas: every select trigger is 44px (the DS lg size is 40). */
@@ -55,50 +47,50 @@ h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd:not(.note), .fd
   font-weight: 600; white-space: nowrap; background: var(--card); color: var(--foreground);
   box-shadow: inset 0 0 0 1px var(--border); }
 .regs { display: flex; flex-wrap: wrap; gap: 4px; max-width: 200px; }
-/* web W52: the app shell: a sidebar, a top bar, then the page (C "Control Room"). Below 768px the
-   sidebar folds behind the top bar's menu button. */
-.app-shell { min-height: 100vh; display: grid; grid-template-columns: var(--app-sidebar-width) minmax(0, 1fr);
-  font-family: var(--font-sans); color: var(--foreground); background: var(--background); }
-.app-body { display: flex; flex-direction: column; min-width: 0; }
-.app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 20px 24px 32px; gap: 0; }
-.sidebar { position: sticky; top: 0; height: 100vh; overflow-y: auto; box-sizing: border-box;
-  background: var(--sidebar); color: var(--sidebar-foreground); border-right: 1px solid var(--sidebar-border);
-  padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; }
-.sidebar-brand { display: flex; align-items: center; gap: 10px; padding: 6px 8px 14px; }
-.sidebar-brand svg { width: 22px; height: 22px; color: var(--sidebar-active); flex: none; }
-.sidebar-brand-text { display: flex; flex-direction: column; line-height: 1.2; }
-.sidebar-brand-name { font-weight: 650; font-size: 13px; letter-spacing: .01em; }
-.sidebar-brand-product { font-size: 11px; color: var(--muted-foreground); }
-.sidebar-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.sidebar-link { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 10px;
-  border-radius: var(--app-radius); color: var(--muted-foreground); text-decoration: none; font-weight: 500; }
-.sidebar-link svg { width: 16px; height: 16px; flex: none; }
-.sidebar-link:hover { background: var(--sidebar-accent); color: var(--sidebar-foreground); }
-.sidebar-link[aria-current="page"] { color: var(--sidebar-foreground);
-  background: color-mix(in oklch, var(--sidebar-active) 14%, transparent); }
-.sidebar-link:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
-.sidebar-count { margin-left: auto; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px;
-  display: inline-grid; place-items: center; font-size: 11px; font-weight: 600;
-  background: var(--primary); color: var(--primary-foreground); }
-.topbar { position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 12px; min-height: 48px;
-  padding: 0 24px; background: var(--background); border-bottom: 1px solid var(--border); }
+/* web W68: the app shell as the canvas draws it (App Shell): the design system's navy rail and
+   the content side by side on the grey page, 16 px apart and from the edges; the top bar and
+   every page part are cards. Below 768px the rail folds behind the top bar's menu button. */
+.app-shell { box-sizing: border-box; min-height: 100vh; padding: 16px; display: flex; align-items: flex-start;
+  gap: 16px; font-family: var(--font-sans); color: var(--foreground); background: var(--muted); }
+.app-body { flex: 1 1 0; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 0 32px; gap: 0; }
+/* The rail is the design system's Sidebar (108px, navy). Only what the canvas overrides, plus
+   what the component leaves out: a visible focus ring, a scroller when the sections outgrow the
+   window, and the drawer below 768px. `.rail` raises specificity over the component's own CSS,
+   which loads later. */
+.rail.dsg-sidebar { position: sticky; top: 16px; min-height: calc(100vh - 32px); max-height: calc(100vh - 32px); overflow-y: auto;
+  scrollbar-width: none; }
+.rail .dsg-sidebar-logo { height: auto; margin-bottom: 16px; }
+.rail .dsg-sidebar-item { box-sizing: border-box; min-height: 44px; justify-content: center; }
+.rail .dsg-sidebar-item[aria-current="page"] { color: var(--sidebar-active); }
+.rail .dsg-sidebar-item:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
+.rail .dsg-sidebar-footer { padding-top: 16px; }
+.rail-logo { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--sidebar-active); }
+.rail-logo svg { width: 36px; height: 36px; }
+.rail-brand { font-size: 10px; font-weight: 600; letter-spacing: .02em; color: var(--sidebar-foreground); }
+.rail-product { font-size: 11px; line-height: 1.35; }
+.rail-label { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; line-height: 1.25; }
+/* web W69: the persona's home, as the Sentinel sidebar marks it */
+.rail-home { font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: var(--radius-pill);
+  background: var(--sidebar-primary); color: var(--sidebar-primary-foreground); }
+.topbar { position: sticky; top: 16px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+  min-height: 64px; box-sizing: border-box; padding: 10px 16px; background: var(--card);
+  border-radius: var(--radius-xl); box-shadow: var(--shadow-sm), var(--ring-hairline); }
 .topbar-menu { display: none; }
-.topbar-where { font-weight: 600; }
-.topbar-end { margin-left: auto; display: flex; align-items: center; gap: 12px; }
-.theme-switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--app-radius); overflow: hidden; }
-.theme-switch button { display: inline-grid; place-items: center; width: 34px; height: 30px; border: 0;
+.topbar-end { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+.theme-switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.theme-switch button { display: inline-grid; place-items: center; width: 44px; height: 42px; border: 0;
   background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .theme-switch button + button { border-left: 1px solid var(--border); }
 .theme-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
-.theme-switch svg { width: 15px; height: 15px; }
-.topbar-user { display: flex; align-items: center; gap: 10px; font-size: 12px; }
-.topbar-user-name { font-weight: 600; overflow-wrap: anywhere; }
-.topbar-signout, .topbar-menu { background: none; border: 1px solid var(--border); border-radius: var(--app-radius);
-  color: inherit; font: inherit; padding: 0 10px; min-height: 30px; cursor: pointer; }
-.topbar-signout:hover, .topbar-menu:hover { background: var(--muted); }
+.theme-switch svg { width: 16px; height: 16px; }
+.topbar-user { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.topbar-menu { background: none; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  color: inherit; font: inherit; cursor: pointer; }
+.topbar-menu:hover { background: var(--muted); }
 /* web W57: the command palette, its trigger and the shortcut list. */
-.topbar-search { display: inline-flex; align-items: center; gap: 8px; min-width: 220px; min-height: 30px; padding: 0 8px 0 10px;
-  border: 1px solid var(--border); border-radius: var(--app-radius); background: var(--card);
+.topbar-search { display: inline-flex; align-items: center; gap: 8px; min-width: 240px; min-height: 44px; padding: 0 10px 0 12px;
+  border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card);
   color: var(--muted-foreground); font: inherit; cursor: pointer; }
 .topbar-search svg { width: 14px; height: 14px; }
 .topbar-search kbd, .shortcut-list kbd { margin-left: auto; font-family: var(--font-mono); font-size: 11px; padding: 1px 5px;
@@ -119,20 +111,18 @@ h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd:not(.note), .fd
 .shortcut-row { display: grid; grid-template-columns: 160px 1fr; gap: 12px; align-items: center; }
 .shortcut-row dt, .shortcut-row dd { margin: 0; }
 @media (max-width: 767px) {
-  .app-shell { grid-template-columns: minmax(0, 1fr); }
-  .sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; width: min(280px, 85vw);
+  .app-shell { padding: 8px; gap: 8px; }
+  .rail.dsg-sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; top: 0; max-height: none; border-radius: 0;
     transform: translateX(-100%); transition: transform 150ms ease-out; }
-  .sidebar[data-open] { transform: none; box-shadow: var(--shadow-sheet); }
-  .topbar { padding: 0 16px; }
+  .rail.dsg-sidebar[data-open] { transform: none; box-shadow: var(--shadow-sheet); }
+  .topbar { position: static; padding: 8px; }
   .topbar-menu { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; }
   .topbar-menu svg { width: 18px; height: 18px; }
-  .theme-switch button { width: 44px; height: 44px; }
-  .topbar-signout { min-height: 44px; }
-  .topbar-search { min-width: 44px; min-height: 44px; }
+  .topbar-search { min-width: 44px; }
   .topbar-search span, .topbar-search kbd { display: none; }
-  .app-main { padding: 16px; }
+  .topbar-end { margin-left: 0; justify-content: flex-start; }
 }
-@media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .rail.dsg-sidebar { transition: none; } }
 
 /* web W52: the design system's parts that fix their own colors (the P1 check of the vendored bundle:
    of its 13 hard-coded colors only these two parts are used here; the rest are its demo portal,
@@ -148,19 +138,20 @@ h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd:not(.note), .fd
 .signin-card { width: min(440px, 100%); padding: 28px; display: flex; flex-direction: column; gap: 14px; }
 .signin-wait { padding: 24px; }
 
-/* Page header (all screens). web W53: on the page itself, not a card (PageHeader). */
-.page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 16px;
-  padding: 4px 0 8px; }
-.page-header-text { display: flex; flex-direction: column; gap: 4px; flex: 1 1 420px; min-width: 0; }
+/* Page header (all screens). web W68: a card, as every canvas artboard opens (Page Header). */
+.page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 20px 24px; background: var(--card); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }
+.page-header-text { display: flex; flex-direction: column; gap: 6px; flex: 1 1 420px; min-width: 0; }
 .page-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.page-title { margin: 0; font-size: var(--app-title-size); line-height: 1.25; font-weight: 650; letter-spacing: -0.01em; }
-.page-meta { margin: 0; font-size: 12.5px; color: var(--muted-foreground); }
-.page-lede { margin: 0; font-size: 13px; color: var(--muted-foreground); }
+.page-title { margin: 0; font-size: var(--app-title-size); line-height: 1.2; font-weight: 700; }
+.page-meta { margin: 0; color: var(--muted-foreground); }
+.page-lede { margin: 0; color: var(--muted-foreground); }
 .breadcrumb { font-size: 12px; color: var(--muted-foreground); }
 
 /* Step indicator (web W6: canvas Main.dc.html stepper card). */
-.steps-card { background: var(--card); border-radius: var(--app-radius);
-  border: 1px solid var(--border); padding: 12px 18px; }
+.steps-card { background: var(--card); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); padding: 16px 24px; }
 /* One column per step, however many the flow has (web W32: three). */
 .steps { margin: 0; padding: 0; list-style: none; display: grid;
   grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
@@ -417,7 +408,7 @@ h1, h2, h3, .page-title, .section-title, .cat-title, .figures dd:not(.note), .fd
 .cfg dd { margin: 0; font-weight: 500; }
 
 /* Shell banner and offline state (design 2B). */
-.page { display: flex; flex-direction: column; gap: 14px; }
+.page { display: flex; flex-direction: column; gap: 16px; }
 .page--offline { opacity: .6; }
 .system-banner { align-items: center; margin-bottom: 20px; }
 .system-banner code { font-family: var(--font-mono); background: color-mix(in oklch, var(--warning) 12%, transparent);
@@ -1306,10 +1297,6 @@ td .cell-sub { display: block; font-size: 12px; }
 .cov--metadata_only { background: transparent; }
 .cov-label { display: inline-flex; align-items: center; gap: 6px; }
 .cov-badge { display: inline-flex; align-items: center; gap: 6px; }
-/* web W64: the sidebar's group headings (label style, muted) */
-.sidebar-group { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; }
-.sidebar-group-label { padding: 0 10px 2px; font-size: 11px; font-weight: 600; color: var(--muted-foreground); }
-
 /* web W65: the Detection page (DESIGN.md: a map of where data lives) */
 .det-figures { margin: 16px 0; }
 .det-figure-textured { display: flex; align-items: center; gap: 8px; }
@@ -1350,12 +1337,27 @@ td .cell-sub { display: block; font-size: 12px; }
 .rd-step--failed .rd-step-mark { border-color: var(--risk-high); }
 @media (max-width: 1100px) { .rd-steps { grid-template-columns: minmax(0, 1fr); } }
 
-/* web W67: "Viewing as" in the top bar */
-.persona-switch { display: inline-flex; align-items: center; gap: 8px; }
+/* web W67, W69: "Viewing as" in the top bar */
+.persona-switch { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
 .persona-switch-label { font-size: 12px; font-weight: 600; color: var(--muted-foreground); white-space: nowrap; }
-.persona-switch .dsg-select-trigger { min-width: 150px; }
-.persona-switch--side { display: none; }
-@media (max-width: 767px) {
-  .persona-switch--top { display: none; }
-  .persona-switch--side { display: flex; flex-direction: column; align-items: stretch; gap: 4px; margin-top: 16px; padding: 0 10px; }
-}
+.persona-switch .dsg-select-trigger { min-width: 220px; max-width: 260px; }
+
+/* web W71: "Your flow", the persona's steps (the canvas's Guided Flow Stepper, in the design
+   system's card and colors) */
+.flow { background: var(--card); border-radius: var(--radius-xl); box-shadow: var(--shadow-sm), var(--ring-hairline);
+  padding: 12px 16px; }
+.flow-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.flow-title { margin: 0; font-size: 14px; font-weight: 600; }
+.flow-where { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--muted-foreground); }
+.flow-steps { display: flex; gap: 8px; list-style: none; margin: 0; padding: 0 0 2px; overflow-x: auto; }
+.flow-steps li { flex: 1 1 0; min-width: 150px; display: flex; }
+.flow-step { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 6px 12px;
+  border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground);
+  font-size: 13px; font-weight: 500; line-height: 1.25; text-decoration: none; }
+a.flow-step:hover { background: var(--muted); text-decoration: none; }
+.flow-dot { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: var(--radius-pill);
+  font-size: 12px; font-weight: 700; background: var(--muted); color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); }
+.flow-dot svg { width: 14px; height: 14px; }
+.flow-step--done .flow-dot { background: var(--accent); color: var(--accent-foreground); box-shadow: none; }
+.flow-step--current { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); color: var(--foreground); font-weight: 600; }
+.flow-step--current .flow-dot { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }

@@ -176,7 +176,7 @@ describe("Running Scans", () => {
       mockFetch(routes());
       renderPage();
       await screen.findByRole("table", { name: "Active scans" });
-      expect(screen.getByRole("heading", { name: "Running Scans" })).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Discovery Scans" })).toBeTruthy();
       expect(screen.queryByRole("region", { name: "Scan totals" })).toBeNull();
       expect(screen.queryByRole("region", { name: "Scheduled Scans" })).toBeNull();
     });

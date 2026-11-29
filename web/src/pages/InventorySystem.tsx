@@ -78,7 +78,7 @@ export function InventorySystem() {
   const groups = view?.groups;
   const inGroup = query.group && query.value;
   const crumbs = (
-    <nav aria-label="Breadcrumb" className="breadcrumb"><Link to="/inventory">Inventory</Link> / <span>{name}</span></nav>
+    <nav aria-label="Breadcrumb" className="breadcrumb"><Link to="/inventory">Data Catalog</Link> / <span>{name}</span></nav>
   );
 
   if (notFound) {

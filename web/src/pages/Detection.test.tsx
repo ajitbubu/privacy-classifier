@@ -52,7 +52,7 @@ describe("Detection (web W65)", () => {
     }
     expect(screen.getByText("2 systems + 1 by column name")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Email address" }).getAttribute("href")).toBe("/inventory?type=EMAIL");
-    expect(screen.getByRole("link", { name: "Scans" }).getAttribute("href")).toBe("/scans");
+    expect(screen.getByRole("link", { name: "Discovery Scans" }).getAttribute("href")).toBe("/scans");
   });
 
   it("lists scanned systems worst first, at most a page, with a link to every one", async () => {

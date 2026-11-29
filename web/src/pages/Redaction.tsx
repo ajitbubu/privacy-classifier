@@ -37,7 +37,7 @@ export function Redaction() {
   const styleOf = new Map((scans.data?.scans ?? []).map((x) => [x.id, x.config?.style]));
   return (
     <>
-      <PageHeader title="Redaction" meta="Originals are never changed."
+      <PageHeader title="Protection Studio" meta="Originals are never changed."
         actions={totals && totals.awaiting > 0 && (
           <Button variant="default" as={Link} to="/findings?status=awaiting">Review {format(totals.awaiting)} Items</Button>
         )} />

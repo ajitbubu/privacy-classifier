@@ -1,9 +1,10 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AsRole } from "../test/asRole";
+import { setPersona } from "./persona";
 import { applyTheme, readChoice } from "./theme";
 import { TopBar } from "./TopBar";
 
@@ -36,9 +37,15 @@ afterEach(() => vi.unstubAllGlobals());
 
 // web W52, W58
 describe("TopBar", () => {
-  it("says which section you are in", () => {
-    show("/scans/abc");
-    expect(screen.getByRole("banner").textContent).toContain("Scans");
+  // web W69: the persona's action, except on its own page
+  it("offers the persona's action, and not on the page it opens", () => {
+    act(() => setPersona("dpo"));
+    const { unmount } = show("/scans");
+    expect(screen.getByRole("link", { name: "Review Findings" }).getAttribute("href")).toBe("/findings");
+    unmount();
+    show("/findings");
+    expect(screen.queryByRole("link", { name: "Review Findings" })).toBeNull();
+    act(() => setPersona(null));
   });
 
   it("switches the theme on the design system's attribute and keeps the choice", async () => {
@@ -72,7 +79,7 @@ describe("TopBar", () => {
 
   it("shows who is signed in, with Sign Out, for a browser session", () => {
     show();
-    expect(screen.getByText("asha")).toBeTruthy();
+    expect(screen.getByText("asha")).toBeTruthy();  // the design system's UserPill
     expect(screen.getByRole("button", { name: "Sign Out" })).toBeTruthy();
   });
 

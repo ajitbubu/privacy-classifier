@@ -179,7 +179,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
     <>
       <PageHeader
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
+          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> / </span>
           {scanId ? <Link to={`/scans/${scanId}/results`}>{scanName}</Link> : scanName}
           <span aria-hidden="true"> / </span>Redaction Job
         </nav>}

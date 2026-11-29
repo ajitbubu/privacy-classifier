@@ -1,4 +1,5 @@
-/** web W67: persona homes. "/" opens the persona's home; a persona changes nothing else. */
+/** web W67, W69: personas. "/" opens the persona's home; the sidebar takes its order; nothing is
+ *  hidden and no permission changes. */
 import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -7,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../ds";
 import { AsRole } from "../test/asRole";
 import { homeOf, PERSONAS, reloadPersona, setPersona } from "./persona";
+import { SECTIONS } from "./sections";
 import { PersonaHome } from "./PersonaHome";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
@@ -32,10 +34,19 @@ function memoryStorage(): Storage {
 beforeEach(() => vi.stubGlobal("localStorage", memoryStorage()));
 afterEach(() => { act(() => setPersona(null)); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-describe("persona homes (web W67)", () => {
-  it.each(PERSONAS.map((p) => [p.label, p.id, p.home] as const))("%s: / opens %s's home", (_, id, home) => {
+describe("personas (web W67, W69)", () => {
+  // the canvas's Sentinel homes, mapped to this app's sections
+  it.each([["cpo", "/overview"], ["dpo", "/findings"], ["steward", "/inventory"], ["engineer", "/sources"],
+           ["auditor", "/reports"]] as const)("%s: / opens %s", (id, home) => {
     act(() => setPersona(id));
     expect(openRoot()).toBe(home);
+  });
+
+  it("orders every section once for each persona, Lookup (admins only) never first", () => {
+    for (const p of PERSONAS) {
+      expect([...p.order].sort()).toEqual(SECTIONS.map((s) => s.key).sort());
+      expect(p.order[0]).not.toBe("lookup");
+    }
   });
 
   it("with no persona, / opens the Overview", () => {
@@ -44,22 +55,22 @@ describe("persona homes (web W67)", () => {
   });
 
   it("is kept in this browser and survives a reload; storage that throws means no persona", () => {
-    act(() => setPersona("legal"));
-    expect(window.localStorage.getItem("pii-persona")).toBe("legal");
+    act(() => setPersona("auditor"));
+    expect(window.localStorage.getItem("pii-persona")).toBe("auditor");
     act(() => reloadPersona());
-    expect(openRoot()).toBe("/redaction");
+    expect(openRoot()).toBe("/reports");
     vi.stubGlobal("localStorage", { getItem: () => { throw new Error("blocked"); } });
     act(() => reloadPersona());
     expect(openRoot()).toBe("/overview");
   });
 
-  it("ignores an unknown stored value", () => {
-    window.localStorage.setItem("pii-persona", "ceo");
+  it("ignores an unknown stored value, one from before web W69 too", () => {
+    window.localStorage.setItem("pii-persona", "legal");
     act(() => reloadPersona());
     expect(openRoot()).toBe("/overview");
   });
 
-  it("never changes the sidebar's sections, and Lookup stays an admin's under every persona", () => {
+  it("never adds or hides a section, and Lookup stays an admin's under every persona", () => {
     const links = (role: "admin" | "viewer") => {
       const { unmount } = render(<AsRole role={role}><MemoryRouter>
         <Sidebar activeCount={0} open={false} onNavigate={() => {}} /></MemoryRouter></AsRole>);
@@ -71,8 +82,8 @@ describe("persona homes (web W67)", () => {
     expect(viewer).not.toContain("/lookup");
     for (const p of PERSONAS) {
       act(() => setPersona(p.id));
-      expect(links("admin")).toEqual(admin);
-      expect(links("viewer")).toEqual(viewer);
+      expect(links("admin").sort()).toEqual([...admin].sort());
+      expect(links("viewer").sort()).toEqual([...viewer].sort());
     }
   });
 
@@ -82,8 +93,8 @@ describe("persona homes (web W67)", () => {
       <Routes><Route path="*" element={<Where />} /></Routes>
     </MemoryRouter></AsRole>);
     await userEvent.click(within(screen.getByRole("group", { name: "Viewing as" })).getByRole("button"));
-    await userEvent.click(await screen.findByRole("option", { name: "Security" }));
-    expect(screen.getByTestId("where").textContent).toBe("/detection");
-    expect(window.localStorage.getItem("pii-persona")).toBe("security");
+    await userEvent.click(await screen.findByRole("option", { name: "Data / Platform Engineer" }));
+    expect(screen.getByTestId("where").textContent).toBe("/sources");
+    expect(window.localStorage.getItem("pii-persona")).toBe("engineer");
   });
 });

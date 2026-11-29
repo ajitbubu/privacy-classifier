@@ -194,7 +194,7 @@ describe("InventorySystem", () => {
     ]) });
     renderAt("/inventory/sources/HR%20Postgres");
     const table = await screen.findByRole("table", { name: "Objects in HR Postgres" });
-    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toContain("Inventory");
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toContain("Data Catalog");  // web W70
     expect(screen.getByText("HR Ops team")).toBeTruthy();
     expect(screen.getByText(/Candidate regulations: GDPR/)).toBeTruthy();
     const more = within(table).getByRole("button", { name: /All 4 data types/ });

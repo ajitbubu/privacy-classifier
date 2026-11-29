@@ -401,7 +401,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
     <>
       <PageHeader title={again ? "Scan Again" : "Configure Detection"}
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
+          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> / </span>
           {again ? <><Link to={`/scans/${scanId}/results`}>{again.name}</Link><span aria-hidden="true"> / </span>Scan Again</>
                  : "New Scan"}
         </nav>}

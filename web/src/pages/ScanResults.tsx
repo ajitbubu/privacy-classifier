@@ -201,7 +201,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
     <>
       <PageHeader title="Scan Results" badge={<ScanStateBadge state={exceptions ? "completed_with_exceptions" : scan.state} />}
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>{scan.name}
+          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> / </span>{scan.name}
         </nav>}
         actions={<div className="header-actions">
           {anyDownload && (

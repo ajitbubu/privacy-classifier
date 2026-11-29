@@ -4,6 +4,7 @@ import { api } from "../api/client";
 import { useHealth } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { CommandPalette, ShortcutHelp, useShortcuts } from "./CommandPalette";
+import { FlowStepper } from "./FlowStepper";
 import { Notices } from "./Notices";
 import { Sidebar } from "./Sidebar";
 import { SystemBanner, systemProblem } from "./SystemBanner";
@@ -12,7 +13,7 @@ import { TopBar } from "./TopBar";
 const RUNNING = new Set(["queued", "running", "pausing", "stopping", "paused"]);
 const WAITING = new Set(["queued", "running", "pausing", "stopping"]);
 
-// web W52: sidebar, top bar, then the page.
+// web W52, W68: the rail, then the top bar and the page, each a card.
 export function AppShell({ children }: { children: ReactNode }) {
   const scans = usePoll(api.listScans, 10_000);
   const health = useHealth();
@@ -35,6 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <Notices />
           <div className={problem === "api_unreachable" ? "page page--offline" : "page"}
                aria-busy={problem === "api_unreachable" || undefined}>
+            <FlowStepper />{/* web W71: the persona's flow, above every page */}
             {children}
           </div>
         </main>

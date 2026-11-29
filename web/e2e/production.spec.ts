@@ -24,7 +24,7 @@ async function watchCsp(page: Page): Promise<string[]> {
 async function signIn(page: Page) {
   await page.getByLabel("Your API key").fill(KEY);
   await page.getByRole("button", { name: "Sign In" }).click();
-  await expect(page.getByRole("heading", { name: "Running Scans", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Discovery Scans", exact: true })).toBeVisible();
 }
 
 test("sign in, upload, scan, approve and download the redacted copy over https", async ({ page }) => {

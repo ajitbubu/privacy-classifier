@@ -397,7 +397,7 @@ export function RunningScans() {
   const loading = !data || !runs.data;
   return (
     <>
-      <PageHeader title="Running Scans" actions={<div className="header-actions">
+      <PageHeader title="Discovery Scans" actions={<div className="header-actions">
           {canAct ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (

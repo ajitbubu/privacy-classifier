@@ -149,7 +149,7 @@ export function Reports() {
 
   return (
     <>
-      <PageHeader title="Reports" meta="Every value in them is masked; none is a compliance certification"
+      <PageHeader title="Audit & Compliance" meta="Every value in them is masked; none is a compliance certification"
         actions={<Button variant="default" disabled={!canMake} onClick={() => setDialog("summary")}>
           <Plus aria-hidden="true" />Create Report
         </Button>} />

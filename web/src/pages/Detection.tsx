@@ -71,7 +71,7 @@ export function Detection() {
         </>
       )}
       <p className="cell-sub inv-footnote">
-        Upload scans are counted apart, in <Link to="/scans">Scans</Link>. Zero findings never means a
+        Upload scans are counted apart, in <Link to="/scans">Discovery Scans</Link>. Zero findings never means a
         system holds no personal data.
       </p>
     </>
