@@ -546,6 +546,18 @@ source_events = sa.Table(
     sa.Index("ix_source_events_name", "name", "created_ms"),
 )
 
+# web W61 (migration 0033): who answers for a scheduled source, set by an admin. Keyed by the
+# source's name so it can be set before the first run creates the sources row; free text (a
+# name, team or role), shown and exported, never logged. Each change is also a source event.
+source_owners = sa.Table(
+    "source_owners", metadata,
+    sa.Column("name", sa.String(200), primary_key=True),
+    sa.Column("owner", sa.String(200), nullable=False),
+    sa.Column("set_by", sa.String(200), nullable=False),
+    sa.Column("set_ms", sa.BigInteger, nullable=False),
+)
+OWNER_MAX = 200
+
 # web W7 (migration 0024): a file still streaming into a draft scan. Renewed as its bytes
 # arrive; one not renewed for UPLOAD_RESERVATION_TTL_MS is abandoned and counts for nothing.
 # web W20 (migration 0030): a file sent in pieces is one too, with its object's key and its
@@ -1749,6 +1761,42 @@ class Store:
             conn.execute(folder_sources.delete().where(folder_sources.c.name == name))
             self._source_event(conn, name, kind, "deleted", None, actor)
         return True
+
+    def set_source_owner(self, name: str, owner: str, actor: str) -> dict[str, Any]:
+        """web W61: set the owner of a scheduled source (one that has run, or a saved or folder
+        source that has not yet). Upload sources and unknown names are refused
+        (source_not_found); blank or over OWNER_MAX characters is owner_invalid."""
+        owner = owner.strip()
+        if not owner or len(owner) > OWNER_MAX:
+            raise StoreError("owner_invalid")
+        values = {"name": name, "owner": owner, "set_by": actor, "set_ms": self.clock()}
+        for attempt in (1, 2):  # two first settings at once: the second insert loses, then updates
+            try:
+                with self.engine.begin() as conn:
+                    kind = conn.execute(sa.select(sources.c.kind)
+                                        .where(sources.c.name == name)).scalar()
+                    if kind is None:
+                        kind = conn.execute(sa.select(folder_sources.c.kind)
+                                            .where(folder_sources.c.name == name)).scalar()
+                    if kind is None or kind == "upload":
+                        raise StoreError("source_not_found")
+                    changed = conn.execute(source_owners.update()
+                                           .where(source_owners.c.name == name)
+                                           .values(**values)).rowcount
+                    if not changed:
+                        conn.execute(source_owners.insert().values(**values))
+                    self._source_event(conn, name, kind, "owner_set", None, actor)
+                return values
+            except sa.exc.IntegrityError:
+                if attempt == 2:
+                    raise
+        raise AssertionError("unreachable")
+
+    def source_owners(self) -> dict[str, dict[str, Any]]:
+        """web W61: source name -> {owner, set_by, set_ms}."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(source_owners)).all()
+        return {r.name: {"owner": r.owner, "set_by": r.set_by, "set_ms": r.set_ms} for r in rows}
 
     def record_source_event(self, name: str, kind: str, action: str, outcome: str | None,
                             actor: str) -> None:

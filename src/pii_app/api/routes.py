@@ -66,7 +66,7 @@ from ..schema import Anchor, ScanError, ScanResult, Segment
 from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
-from ..store.store import ApprovalStale, Store, StoreError, UploadedFile, UploadSession
+from ..store.store import OWNER_MAX, ApprovalStale, Store, StoreError, UploadedFile, UploadSession
 from ..transform.document import file_document
 from ..transform.pages import page_view
 from ..transform.preview import MAX_FIRST, PreviewInputError, PreviewLimits, build_preview
@@ -2051,6 +2051,27 @@ def lift_suppression(finding_id: str, actor: str = Depends(named_actor),
         store.lift_suppression(finding_id, actor)
     except StoreError as exc:
         raise _http_error(exc.code) from None
+
+
+# --- source owners (web W61) ---------------------------------------------------------
+# Who answers for a scheduled source. Admin only (a write not in REVIEWER_WRITES) and a named
+# key (audited: who and when); from a browser, the proxy's X-PII-CSRF and the session's CSRF
+# value apply as to every write. Keyed by the source's name, so a saved source can have one
+# before its first run. The owner text is never logged.
+
+class SourceOwner(BaseModel):
+    owner: str = Field(min_length=1, max_length=OWNER_MAX)
+
+
+@app.put("/v1/sources/{name}/owner", response_model=None)
+def set_source_owner(name: str, body: SourceOwner, actor: str = Depends(named_actor),
+                     store: Store = Depends(job_store)) -> Any:
+    try:
+        row = store.set_source_owner(name, body.owner, actor)
+    except StoreError as exc:
+        raise HTTPException(404 if exc.code == "source_not_found" else 422, exc.code) from None
+    return {"source": row["name"], "owner": row["owner"], "set_by": row["set_by"],
+            "set_ms": row["set_ms"]}
 
 
 @app.get("/v1/sources/{source}/suppressions", dependencies=[Depends(authenticate)], response_model=None)

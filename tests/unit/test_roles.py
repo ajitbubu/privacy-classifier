@@ -142,6 +142,7 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         # web W43c: signing in to a source in the browser
         ("POST", "/v1/oauth/sign-ins"), ("POST", "/v1/oauth/sign-ins/{state}/finish"),
         ("GET", "/v1/oauth/sign-ins/{state}"),
+        ("PUT", "/v1/sources/{name}/owner"),  # web W61: a source's owner, an admin's
     }
 
 

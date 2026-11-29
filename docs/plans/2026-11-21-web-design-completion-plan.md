@@ -784,9 +784,12 @@ demo test by 2026-12-13). Decisions are cited by the design doc's IDs: eng D9-D4
   Findings export gains the tab and CR prefixes; every other column, order and value unchanged.
   Built 2026-11-29: transform/spreadsheet.py csv_cell (the four exports' copies removed) and
   policy/catalog.py type_name; XLSX text cells come with the first XLSX export (W62).
-- [ ] **W61** An owner per scheduled source (D14, D19, D29), migration 0033 with a downgrade: keyed
+- [x] **W61** An owner per scheduled source (D14, D19, D29), migration 0033 with a downgrade: keyed
   by source name so it can be set before the first run, admin only, audited (who, when), at most
   200 characters, refused for the shared key and unknown names.
+  Built 2026-11-29: table source_owners, Store.set_source_owner (an owner_set source event per
+  change) and source_owners(); PUT /v1/sources/{name}/owner (admin, named key; 422 owner_invalid,
+  404 source_not_found, upload sources included).
 - [ ] **W62** The inventory server, api/inventory.py and its routes (D12-D44): systems with their
   objects (latest listing only; mail rolled up per mailbox), object type and shape derived on the
   server, groups, the data-type filter (any of), counting and risk from the findings still
