@@ -18,6 +18,14 @@ retention by column).
   redirects never followed, throttling retried).
 - Needs outbound access to the org: an air-gapped site cannot use it.
 - Errors carry fixed codes, never tokens, URLs, record ids or values.
+
+Files (gap T54b), with `files: true`: the latest version of each Salesforce File
+(ContentVersion) the run-as user can read, one asset per file at Files/<document id>/<name>,
+read as a document (the file's bytes through extraction, as any file source) and skipped when
+unchanged: the change token is the version's id and checksum, so a new version is read again.
+file_include/file_exclude match the file name; types the extractors cannot read are skipped and
+counted; a file over the extraction limit is not downloaded. Not in metadata_only mode.
+A renamed file is a new asset (its old name is then no longer listed).
 """
 
 import fnmatch
@@ -26,11 +34,12 @@ import re
 import urllib.parse
 import urllib.request
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from typing import Any, cast
 
-from ..extract.core import MAX_CELLS
+from ..extract.core import MAX_BYTES, MAX_CELLS
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError, read_secret, replace_secret
+from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret, replace_secret
 from .http import Http, HttpStatus, check_endpoint
 from .sql import name_candidates, rows_result
 
@@ -41,6 +50,11 @@ DEFAULT_INCLUDE = ["Account", "Contact", "Lead", "Case", "Opportunity", "User", 
 API_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
 BINARY_TYPES = {"base64"}
 COMPOUND_TYPES = {"address", "location"}
+# gap T54b: a record id (15 or 18 characters), the only text from a listing that goes into a path
+RECORD_ID = re.compile(r"^[A-Za-z0-9]{15}(?:[A-Za-z0-9]{3})?$")
+FILES_SOQL = ("SELECT Id, ContentDocumentId, Title, FileExtension, ContentSize, Checksum, "
+              "ContentModifiedDate FROM ContentVersion WHERE IsLatest = true "
+              "ORDER BY ContentDocumentId")
 
 
 class SalesforceConnector:
@@ -51,6 +65,8 @@ class SalesforceConnector:
                  refresh_token_secret: str | None = None,
                  include: list[str] | None = None, exclude: list[str] | None = None,
                  mode: str = "sampled", sample_rows: int = 1000,
+                 files: bool = False, file_include: list[str] | None = None,
+                 file_exclude: list[str] | None = None,
                  api_version: str = API_VERSION,
                  mask: Callable[[str], str] = lambda name: name,
                  sleep: Callable[[float], None] | None = None):
@@ -62,11 +78,14 @@ class SalesforceConnector:
         self.include = include if include is not None else list(DEFAULT_INCLUDE)
         self.exclude = exclude or []
         self.mode, self.sample_rows = mode, sample_rows
+        # gap T54b: Files as documents, by file name; never in metadata_only mode
+        self.files = Selection(file_include, file_exclude) \
+            if files and mode != "metadata_only" else None
         self.base = f"/services/data/v{api_version}"
         self.mask = mask
         self.retention_rules: list[Any] = []  # set by the runner (gap O3)
         self.now_ms = 0
-        self.stats = {"objects": 0, "binary_columns_skipped": 0, "throttled_retries": 0}
+        self.stats = {"objects": 0, "files": 0, "binary_columns_skipped": 0, "throttled_retries": 0}
         self._http = Http(self.stats, sleep)
         self._token: str | None = None
         self._instance: str | None = None
@@ -100,24 +119,29 @@ class SalesforceConnector:
         self._token, self._instance = token, instance
         return token, instance
 
-    def _get(self, path: str) -> dict[str, Any]:
-        """GET a REST path on the instance as JSON; on 401 (a session ended early), once
-        more with a new token."""
+    def _send(self, path: str, accept: str) -> bytes:
+        """GET a REST path on the instance; on 401 (a session ended early), once more with a
+        new token."""
         if not path.startswith(self.base + "/"):
             raise HttpStatus(1)  # a paging link elsewhere: the token stays on the API
         for attempt in range(2):
             token, instance = self._authenticate()
             request = urllib.request.Request(instance + path, headers={
-                "Authorization": f"Bearer {token}", "Accept": "application/json"})
+                "Authorization": f"Bearer {token}", "Accept": accept})
             try:
-                return cast(dict[str, Any], json.loads(self._http.send(request)))
+                return self._http.send(request)
             except HttpStatus as exc:
                 if exc.status != 401 or attempt:
                     raise
                 self._token = None
-            except ValueError:
-                raise HttpStatus(1) from None  # not JSON (or cut at the size cap)
         raise HttpStatus(401)  # not reached: the second 401 is raised above
+
+    def _get(self, path: str) -> dict[str, Any]:
+        """GET a REST path as JSON."""
+        try:
+            return cast(dict[str, Any], json.loads(self._send(path, "application/json")))
+        except ValueError:
+            raise HttpStatus(1) from None  # not JSON (or cut at the size cap)
 
     def _query(self, soql: str, limit: int | None) -> list[dict[str, Any]]:
         """The records of one SOQL query, following its pages, up to limit (None: all)."""
@@ -151,6 +175,32 @@ class SalesforceConnector:
             self.stats["objects"] += 1
             yield AssetRef(locator=name, filename=f"{name}.sqltable",
                            digest=f"salesforce:{self.mode}", metadata={"kind": "table"})
+        if self.files is not None:
+            yield from self._list_files(self.files)
+
+    def _list_files(self, selection: Selection) -> Iterator[AssetRef]:
+        """gap T54b: the latest version of each File the run-as user can read."""
+        try:
+            versions = self._query(FILES_SOQL, None)
+        except HttpStatus as exc:
+            raise SourceError(_source_code(exc)) from None
+        for version in versions:
+            version_id, document_id = str(version.get("Id", "")), str(version.get("ContentDocumentId", ""))
+            if not RECORD_ID.match(version_id) or not RECORD_ID.match(document_id):
+                continue
+            name = _file_name(str(version.get("Title") or ""), str(version.get("FileExtension") or ""))
+            if not selection.wanted(name, self.stats):
+                continue
+            self.stats["files"] += 1
+            metadata: dict[str, Any] = {"kind": "file", "version_id": version_id,
+                                        "size_bytes": int(version.get("ContentSize") or 0)}
+            try:
+                metadata["modified_ms"] = int(datetime.fromisoformat(
+                    str(version.get("ContentModifiedDate") or "")).timestamp() * 1000)
+            except ValueError:
+                pass  # unknown: retention reports clock_unavailable, not 1970
+            yield AssetRef(locator=f"Files/{document_id}/{name}", filename=name,
+                           digest=f"{version_id}:{version.get('Checksum') or ''}", metadata=metadata)
 
     def refs_for(self, locators: list[str]) -> list[AssetRef]:  # no change watch for records
         raise SourceError("watch_not_supported")
@@ -179,7 +229,10 @@ class SalesforceConnector:
         return fields
 
     def probe(self, ref: AssetRef) -> None:
-        """Read one record (for `sources test`)."""
+        """Read one record, or the file (for `sources test`)."""
+        if ref.metadata.get("kind") == "file":
+            self.read(ref)
+            return
         name = self._object(ref)
         self._fields(name)
         try:
@@ -188,7 +241,25 @@ class SalesforceConnector:
             raise _read_error(exc) from None
 
     def read(self, ref: AssetRef) -> bytes:
-        raise AssetReadError("sql_tables_are_read_as_rows")
+        """gap T54b: a File's bytes (its latest version, as listed). Objects are read as rows."""
+        if ref.metadata.get("kind") != "file":
+            raise AssetReadError("sql_tables_are_read_as_rows")
+        if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
+            raise AssetReadError("file_size_limit")  # not downloaded
+        version_id = str(ref.metadata.get("version_id", ""))
+        if not RECORD_ID.match(version_id):
+            raise AssetReadError("read_failed")
+        try:
+            data = self._send(f"{self.base}/sobjects/ContentVersion/{version_id}/VersionData",
+                              "application/octet-stream")
+        except HttpStatus as exc:
+            if exc.status in (0, 401):
+                raise SourceError(_source_code(exc)) from None
+            raise AssetReadError({403: "permission_denied", 404: "asset_vanished", 429: "throttled",
+                                  503: "throttled"}.get(exc.status, "read_failed")) from None
+        if len(data) > MAX_BYTES:
+            raise AssetReadError("file_size_limit")  # larger than listed
+        return data
 
     def scan(self, ref: AssetRef) -> tuple[list[Document], str, dict[str, Any]]:
         """(documents, coverage, extra metadata) for one object, as SqlConnector.scan."""
@@ -250,6 +321,16 @@ class SalesforceConnector:
                     picked.setdefault(str(record.get("Id")), record)
             records = list(picked.values())
         return [tuple(record.get(column) for column in columns) for record in records]
+
+
+def _file_name(title: str, extension: str) -> str:
+    """A File's name for its locator and type detection: the title, with the extension the
+    file records added when the title lacks it; "/" (a path separator) never kept."""
+    name = (title.strip() or "file").replace("/", "_").replace("\\", "_")
+    extension = re.sub(r"[^A-Za-z0-9]", "", extension).lower()[:10]
+    if extension and not name.lower().endswith(f".{extension}"):
+        name = f"{name}.{extension}"
+    return name[:255]
 
 
 def _host(url: str) -> str:

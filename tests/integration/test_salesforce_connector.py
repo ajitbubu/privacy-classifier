@@ -1,5 +1,6 @@
 """Salesforce connector (gap T54) against a local fake of the token, describe and query
-endpoints, with a small SOQL engine over invented records. Synthetic data only."""
+endpoints, with a small SOQL engine over invented records, and Files (gap T54b): the latest
+ContentVersion of each file and its VersionData. Synthetic data only."""
 
 import json
 import re
@@ -12,7 +13,7 @@ import pytest
 
 from pii_app.audit.keys import load_keyring
 from pii_app.connectors import salesforce
-from pii_app.connectors.base import AssetReadError, SourceError
+from pii_app.connectors.base import AssetReadError, AssetRef, SourceError
 from pii_app.connectors.salesforce import SalesforceConnector
 from pii_app.jobs.jobs import Job, RunnerConfig, build_connector, run_job
 from pii_app.pipeline import Pipeline
@@ -30,6 +31,12 @@ def _contact(n, created, modified):
             "Phone": None, "Photo": "aGVsbG8=", "MailingAddress": {"city": "Pune"},
             "MailingCity": "Pune", "CreatedDate": f"2020-0{created}-01T00:00:00.000+0000",
             "LastModifiedDate": f"2026-0{modified}-01T00:00:00.000+0000"}
+
+
+def _file(version, document, title, extension, data, checksum=None):
+    return {"Id": f"{version}{'0' * 14}", "ContentDocumentId": f"{document}{'0' * 14}", "Title": title,
+            "FileExtension": extension, "ContentSize": len(data), "Checksum": checksum or f"md5-{version}",
+            "ContentModifiedDate": "2026-10-01T09:30:00.000+0000", "data": data}
 
 
 def _fields(*specs):
@@ -66,6 +73,13 @@ class Org:
         self.throttle_once = self.reject_next_get = False
         self.bad_secret = self.foreign_instance = self.foreign_next = False
         self.status_for: dict[str, int] = {}  # path prefix -> forced status
+        # gap T54b: the latest version of each File, and each version's bytes
+        self.files = [
+            _file("0681", "0691", "Claim form", "txt", b"Claimant: claim.person@example.com\n"),
+            _file("0682", "0692", "notes.md", "md", b"No personal data here.\n"),
+            _file("0683", "0693", "Holiday video", "mp4", b"\x00" * 10),
+        ]
+        self.downloads: list[str] = []
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -118,6 +132,16 @@ class Org:
                     return self._json(200, outer.query(parse_qs(parts.query)["q"][0]))
                 if parts.path.startswith(f"{BASE}/query/") and parts.path in outer.cursors:
                     return self._json(200, outer.cursors.pop(parts.path))
+                match = re.fullmatch(f"{BASE}/sobjects/ContentVersion/(\\w+)/VersionData", parts.path)
+                held = {f["Id"]: f for f in outer.files}
+                if match and match.group(1) in held:
+                    outer.downloads.append(match.group(1))
+                    data = held[match.group(1)]["data"]
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(len(data)))
+                    self.end_headers()
+                    return self.wfile.write(data)
                 return self._json(404, [{"errorCode": "NOT_FOUND"}])
 
             def log_message(self, *args):
@@ -131,6 +155,9 @@ class Org:
         """A small SOQL engine: SELECT fields | COUNT() FROM o [ORDER BY f dir] [LIMIT n];
         pages of two records, as nextRecordsUrl."""
         self.soql.append(soql)
+        if soql == salesforce.FILES_SOQL:  # gap T54b
+            rows = [{k: v for k, v in f.items() if k != "data"} for f in self.files]
+            return self._page(rows, len(rows))
         match = re.fullmatch(r"SELECT (.+?) FROM (\w+)(?: ORDER BY (\w+) (ASC|DESC))?"
                              r"(?: LIMIT (\d+))?", soql)
         assert match, soql
@@ -378,3 +405,102 @@ def test_a_rotated_salesforce_token_is_written_back(org):
     with secrets_in_memory({"rt": "rt-ok"}) as refs:
         assert [r.locator for r in connector(org, refresh_token_secret=refs["rt"]).list_assets()]
         assert read_secret(refs["rt"], "x") == "rt-ok-next"
+
+
+# --- Files (gap T54b) -----------------------------------------------------------------------
+
+def test_files_are_listed_after_the_objects_only_when_asked(org):
+    assert [r.locator for r in connector(org).list_assets()] == ["Account", "Contact", "Lead", "Note__c"]
+    assert salesforce.FILES_SOQL not in org.soql  # off by default: no File is queried
+    c = connector(org, include=["Lead"], files=True)
+    refs = list(c.list_assets())
+    assert [r.locator for r in refs] == ["Lead", "Files/0691" + "0" * 14 + "/Claim form.txt",
+                                         "Files/0692" + "0" * 14 + "/notes.md"]
+    claim = refs[1]
+    assert claim.filename == "Claim form.txt"  # the extension the file records, added
+    assert claim.digest == "0681" + "0" * 14 + ":md5-0681"
+    assert claim.metadata == {"kind": "file", "version_id": "0681" + "0" * 14,
+                              "size_bytes": 35, "modified_ms": 1790847000000}
+    assert c.stats["files"] == 2 and c.stats["skipped_unsupported"] == 1  # the video
+    named = connector(org, include=["Lead"], files=True, file_include=["*.md"])
+    assert [r.filename for r in named.list_assets()][1:] == ["notes.md"]
+    unnamed = connector(org, include=["Lead"], files=True, file_exclude=["Claim*"])
+    assert [r.filename for r in unnamed.list_assets()][1:] == ["notes.md"]
+    org.soql.clear()
+    assert [r.locator for r in connector(org, include=["Lead"], files=True,
+                                         mode="metadata_only").list_assets()] == ["Lead"]
+    assert salesforce.FILES_SOQL not in org.soql  # field names only: no File is read
+
+
+def test_a_file_is_read_as_bytes_within_the_limit(org, monkeypatch):
+    c = connector(org, include=["Lead"], files=True)
+    claim = list(c.list_assets())[1]
+    assert c.read(claim) == b"Claimant: claim.person@example.com\n"
+    c.probe(claim)  # sources test reads the file
+    assert org.downloads == [claim.metadata["version_id"]] * 2
+    monkeypatch.setattr(salesforce, "MAX_BYTES", 10)
+    with pytest.raises(AssetReadError, match="file_size_limit"):
+        c.read(claim)  # listed larger than the limit: never downloaded
+    assert len(org.downloads) == 2
+    understated = AssetRef(claim.locator, claim.filename, claim.digest, {**claim.metadata, "size_bytes": 1})
+    with pytest.raises(AssetReadError, match="file_size_limit"):
+        c.read(understated)  # larger than listed
+
+
+@pytest.mark.parametrize("status, code", [(404, "asset_vanished"), (403, "permission_denied"),
+                                          (500, "read_failed")])
+def test_file_failures_are_the_assets(org, status, code):
+    c = connector(org, include=["Lead"], files=True)
+    claim = list(c.list_assets())[1]
+    org.status_for[f"{BASE}/sobjects/ContentVersion/"] = status
+    with pytest.raises(AssetReadError) as error:
+        c.read(claim)
+    assert error.value.code == code
+    bad = AssetRef(claim.locator, claim.filename, claim.digest, {**claim.metadata, "version_id": "../x"})
+    with pytest.raises(AssetReadError, match="read_failed"):
+        c.read(bad)
+
+
+def test_files_that_cannot_be_listed_fail_the_source(org):
+    org.status_for[f"{BASE}/query"] = 403
+    with pytest.raises(SourceError, match="salesforce_forbidden"):
+        list(connector(org, include=["Nothing"], files=True).list_assets())
+
+
+# gap T54b: in a run, a File's findings come from its text; an unchanged File is not downloaded
+# again (records always are, gap O1), and a new version is.
+def test_a_run_reads_files_once_until_a_new_version(org, tmp_path):
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    store_url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(store_url)
+    store = Store(store_url)
+    job = Job.model_validate({"version": 1, "name": "crm", "source": {
+        "kind": "salesforce", **source(org), "include": ["Lead"], "files": True,
+        "file_exclude": ["notes.md"]}})
+    assert (job.source.files, job.source.file_include) == (True, ["**"])
+    run = lambda: run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),  # noqa: E731
+                          settings=Settings(provider="none", ocr=False),
+                          config=RunnerConfig(60, 120, 300))
+    try:
+        outcome = run()
+        assert outcome.status == "completed", outcome.summary
+        source_id = store.ensure_source("crm", "salesforce")
+        assets = {a.locator: a for a in store.assets_for_source(source_id)}
+        claim = assets["Files/0691" + "0" * 14 + "/Claim form.txt"]
+        assert claim.coverage == "full" and assets["Lead"].coverage == "full"
+        assert claim.asset_metadata["modified_ms"] == 1790847000000  # the retention mtime clock
+        by_asset = {f.asset_id for f in store.findings_for_source(source_id) if f.entity == "EMAIL"}
+        assert claim.id in by_asset and assets["Lead"].id in by_asset
+        assert len(org.downloads) == 1
+
+        outcome = run()
+        assert outcome.summary["assets"]["skipped_unchanged"] == 1  # the File; Lead read again
+        assert len(org.downloads) == 1
+
+        org.files[0] = _file("0684", "0691", "Claim form", "txt", b"Claimant: claim.person@example.com\n")
+        outcome = run()
+        assert outcome.summary["assets"].get("skipped_unchanged", 0) == 0
+        assert org.downloads[-1] == "0684" + "0" * 14
+    finally:
+        store.close()

@@ -4,7 +4,8 @@ A scheduled job can scan the records of a Salesforce org with `source: {kind: sa
 (gap T54). Each object (Contact, Lead, a custom object...) is read as a table: its fields
 are the columns, its records the rows. So it gets what a `kind: sql` table gets: sampled,
 full or metadata_only reads, the column classifier, schema drift alerts and retention rules
-by column.
+by column. With `files: true` it also scans Salesforce Files (gap T54b): the latest version of
+each file the integration user can read, as documents.
 
 Written from the code and its tests against a fake org: it has not yet been run against a
 real org (that test is T58).
@@ -64,6 +65,9 @@ source:
   exclude: ["*__History"]
   mode: sampled          # sampled | full | metadata_only
   sample_rows: 1000
+  files: false           # true: Salesforce Files too (gap T54b)
+  file_include: ["**"]   # file names; with files: true
+  file_exclude: []
   # api_version: "64.0"
 ```
 
@@ -86,6 +90,26 @@ objects and reads one record.
 - API use per object and run: a describe, a count and one or two queries, plus one call per
   2,000 records. These count against the org's daily API request limit.
 
+## Files (gap T54b)
+
+With `files: true` (in the web UI: **Files too**), each run also lists the latest version of
+every Salesforce File (ContentVersion) the integration user can read: one asset per file, at
+`Files/<document id>/<file name>` (names masked as any locator is).
+
+- A file is read as a document, as a file share's file is: its bytes go through extraction
+  (PDF, DOCX, XLSX, text, images with OCR...). Types the scanner cannot read are skipped and
+  counted (`skipped_unsupported`); `file_include` and `file_exclude` match the file name.
+- Unlike records, a file is **skipped when unchanged**: the change token is the version's id and
+  checksum, so only new or changed files are downloaded. A new version is read again.
+- A file larger than the extraction limit is not downloaded (`file_size_limit`).
+- The file's ContentModifiedDate is its retention clock (`clock: mtime`).
+- Not in `metadata_only` mode. Only the files shared with the integration user are listed (Files
+  are shared per record and library); to scan every file, give it "View All Data" together with
+  "Query All Files".
+- A renamed file is a new asset; the old name is reported as no longer listed.
+- API use: one query for the list (a page per 2,000 files), plus one download per new or
+  changed file.
+
 ## Errors
 
 | Code | Cause | Fix |
@@ -102,11 +126,14 @@ objects and reads one record.
 | `sql_table_unreadable`, `sql_read_failed` | One object could not be described or read | Run `sources test`; exclude the object if it cannot be read |
 | `sql_table_too_large` | A full read would hold too many cells in memory | Use `mode: sampled` for that object |
 | `throttled` | Salesforce stayed busy (503) after the retries | Run again later |
+| `file_size_limit` | A File is larger than the extraction limit | Nothing; it is not downloaded |
+| `read_failed` | One File could not be downloaded | Run again; check the user's access to it |
 
 Errors never carry the token, the secret, record ids or values.
 
 ## Limits
 
-- Salesforce Files (ContentVersion) are not scanned yet (T54b).
+- Files are listed in one query: the whole list is read before the first file.
+- Older versions of a File are not scanned, only the latest.
 - No change watch: `watch: true` does not apply.
 - A count on a very large object can be slow; the read is still bounded by `sample_rows`.

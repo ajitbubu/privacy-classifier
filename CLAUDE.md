@@ -195,7 +195,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - salesforce.py (gap T54): records through the REST API, Connected App client credentials;
     one asset per object read as a table (sql.rows_result); sampled = newest by
     LastModifiedDate + oldest by CreatedDate (SOQL has no random order); the token only to
-    the login host; needs internet (no air gap). Files (ContentVersion) not yet (T54b)
+    the login host; needs internet (no air gap). With `files: true`, Files (the latest
+    ContentVersion) as documents, skipped when unchanged (T54b; jobs.reads_rows decides per asset)
   - gdrive.py (gap T55): Google Drive files via the Drive API v3; a service account's JWT
     signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
     drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
