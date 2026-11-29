@@ -137,3 +137,14 @@ def test_the_gate_refuses_to_run_without_a_model(monkeypatch):
     monkeypatch.setattr("sys.argv", ["release_gate", "--accept"])
     with pytest.raises(SystemExit, match="--accept needs a reason"):
         release_gate.main()
+
+
+# gap T67: a candidate model (an adapter) is compared with the release without replacing it
+def test_a_dry_run_compares_and_records_nothing(monkeypatch, tmp_path, checkout, capsys):
+    record = tmp_path / "release.json"
+    run(monkeypatch, tmp_path, checkout, measured())
+    held = record.read_text()
+    assert run(monkeypatch, tmp_path, checkout, measured(flag_rate=0.33, false_positives=12), dry_run=True)
+    assert record.read_text() == held and "would PASS (dry run" in capsys.readouterr().out
+    assert not run(monkeypatch, tmp_path, checkout, measured(recall=0.9), dry_run=True)
+    assert record.read_text() == held and "would FAIL" in capsys.readouterr().out
