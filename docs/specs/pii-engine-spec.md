@@ -12,7 +12,7 @@
 > | R-ING-1: raw text as input | T51c | Built: `privacy-scan -` reads text from stdin (never an argument: it would land in shell history) |
 > | R-ING-2: `.md` files | T42 | Built: read as text |
 > | R-ING-5: maximum file size per job | T51d | Built: a folder job's `max_file_bytes`; a larger file is not read and is recorded as failed (file_size_limit) |
-> | R-DET-2: checksums | T41 | Built: Luhn, mod-97, SSN structure, ABA routing (with a label) |
+> | R-DET-2: checksums | T41, T67 | Built: Luhn, mod-97, SSN structure, ABA routing (SSN and routing with a label) |
 > | R-DET-4, R-DET-6: labels and thresholds from configuration | T23 | Built |
 > | R-DET-5: merge step | T24, T37 | Built: same entity; across entities only where a model finding adds nothing to a rule finding on the same span |
 > | R-DET-7, R-DET-9: local resolution | T25, T28d1, T46 | Built; the verifier is trained with `privacy-scan train-verifier`; column priors for scheduled SQL tables (T46) |
@@ -80,7 +80,7 @@ IDs are referenced by tasks and tests. Every requirement needs at least one test
 
 ### 2.2 Detection
 - **R-DET-1** The system shall run the rules detector, the ML detector and (for databases) the column classifier, each behind a common `Detector` interface.
-- **R-DET-2** The rules detector shall validate checksums where defined: Luhn (payment cards), mod-97 (IBAN), ABA routing checksum, US SSN structural rules (area ≠ 000/666/900–999, group ≠ 00, serial ≠ 0000).
+- **R-DET-2** The rules detector shall validate checksums where defined: Luhn (payment cards), mod-97 (IBAN), ABA routing checksum, US SSN structural rules (area ≠ 000/666/900–999, group ≠ 00, serial ≠ 0000). A US SSN is reported only with a label just before it (gap T67, user decision 2026-11-29: "SSN", "social security", or a field or column so named): the shape alone is also an order or reference number's.
 - **R-DET-3** The ML detector shall chunk text into overlapping windows that fit the model context, and map spans back to original offsets without duplication at chunk boundaries.
 - **R-DET-4** The ML detector shall take the label set (names + descriptions) from configuration, not code.
 - **R-DET-5** The merge step shall combine spans from all detectors: a checksum-validated rule hit beats a model hit on overlap; otherwise the longer span wins; ties go to higher score.

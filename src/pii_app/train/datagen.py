@@ -48,6 +48,8 @@ STATUSES = ["refugee", "work permit holder", "naturalised citizen"]
 OFFENCES = ["2016 caution for trespass", "2020 conviction for burglary",
             "2012 fine for vandalism"]
 ALIASES = ["Ghost", "Ace", "Tiny", "Blue"]
+# gap T67: places named with no person in sight (a depot, a port, where goods ship from)
+TRADE_CITIES = ["Rotterdam", "Gdansk", "Tampere", "Durban", "Valencia", "Osaka", "Halifax", "Antwerp"]
 
 # Directories that hold evaluation (gold) data: never written to, never trained on.
 GOLD_DIRECTORIES = (("data", "gold"), ("data", "benign"), ("tests", "fixtures"))  # gap T35b, T35c
@@ -212,10 +214,17 @@ def _ticket(v: Values) -> tuple[str, Doc]:
         .t(".\nNext contact agreed for ").s("date", v.day(2025, 2026)).t(".\n"))
 
 
+def _plain_address(v: Values) -> str:
+    """gap T67: an address of the same forms as a person's, unlabelled: an organisation's."""
+    return "".join(text for _, text in v.address())
+
+
 def _invoice(v: Values) -> tuple[str, Doc]:
     customer = v.person()
+    # gap T67: the supplier's own address is not personal data; the customer's is
     return "file", (
-        Doc().t(f"Invoice {v.digits(6)}\nBill to: ").s("person", customer).t("\n")
+        Doc().t(f"{v.r.choice(ORGANISATIONS)}, {_plain_address(v)}\n")
+        .t(f"Invoice {v.digits(6)}\nBill to: ").s("person", customer).t("\n")
         .address(v.address()).t("\nPaid with card ").s("card_number", v.card())
         .t(f".\nItems: {v.r.randint(1, 9)} x standard service plan.\n")
         .t("Refunds go to account ").s("account_number", v.account()).t(".\n"))
@@ -364,6 +373,25 @@ def _organisations(v: Values) -> tuple[str, Doc]:
         f"{v.r.choice(WEEKDAYS)}.\n")
 
 
+def _supplier(v: Values) -> tuple[str, Doc]:
+    """gap T67: an organisation's letterhead, registered office and invoice dates; no person."""
+    return "file", Doc().t(
+        f"{v.r.choice(ORGANISATIONS)} Ltd\nRegistered office: {_plain_address(v)}\n"
+        f"Company no. {v.digits(8)}\nInvoice {v.digits(6)} dated {v.day(2024, 2026)}, payment due "
+        f"{v.day(2024, 2026)}.\n{v.r.randint(2, 40)} pallets dispatched from "
+        f"{v.r.choice(TRADE_CITIES)} on {v.r.choice(WEEKDAYS)}.\n")
+
+
+def _operations(v: Values) -> tuple[str, Doc]:
+    """gap T67: places and a schedule, with no person in them."""
+    first, second, third = v.r.sample(TRADE_CITIES, 3)
+    return "file", Doc().t(
+        f"The {first} depot moves to the {second} site on {v.day(2025, 2026)}. "
+        f"The quarterly stock count closes on {v.day(2025, 2026)}; freight from {third} "
+        f"arrives every {v.r.choice(WEEKDAYS)}. Warehouse {v.r.choice('ABCD')}{v.r.randint(1, 9)} "
+        f"reopens in {v.r.choice(MONTHS)}.\n")
+
+
 def _policy(v: Values) -> tuple[str, Doc]:
     """Talks about passwords, keys, cards and tax without containing one."""
     return "file", Doc().t(
@@ -378,7 +406,8 @@ PERSON_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _email, _ticket, _invoice, _contract, _csv, _log, _chat,
     _identity, _payment, _access, _health, _case)
 NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
-    _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy)
+    _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy,
+    _supplier, _operations)  # gap T67
 
 
 def generate(count: int, hard_negative_ratio: float = 0.25,

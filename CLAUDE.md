@@ -364,8 +364,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ## Production gaps
 - The model passing the benign limits: the release gate (gap T66) runs with the model by hand
-  (CI has no model) and blocks regressions, but the stock model flags every benign document
-  (flag rate 1.00, limit 0.10) and the family gap is 0.11 (limit 0.05): known gaps (gap T31)
+  (CI has no model) and blocks regressions; the released model, GLiNER2 with the fine-tuned
+  adapter lora-4 (gap T67, PII_MODEL_ADAPTER_PATH), flags 4 of 30 benign documents (limit 3)
+  and its family gap is 0.08 (limit 0.05): known gaps
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph

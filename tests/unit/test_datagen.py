@@ -145,3 +145,30 @@ def test_the_command_writes_jsonl_and_prints_counts_only(tmp_path, monkeypatch, 
     assert json.loads(printed) == {"documents": 40, "hard_negatives": 10,
                                    "spans": sum(len(d["spans"]) for d in lines)}
     assert not any(name in printed for name in datagen.FIRST)  # no document text
+
+
+# gap T67: an organisation's address, invoice dates and places with no person are taught as
+# not personal; the same address forms are labelled when they are a person's
+def test_organisations_addresses_dates_and_places_are_negatives():
+    documents = list(datagen.generate(600, 0.4, 3))
+    by_family: dict[str, list[dict]] = {}
+    for document in documents:
+        by_family.setdefault(document["meta"]["family"], []).append(document)
+    for family in ("supplier", "operations"):
+        assert by_family[family] and all(d["spans"] == [] and d["meta"]["hard_negative"]
+                                         for d in by_family[family])
+    assert all("Registered office:" in d["text"] for d in by_family["supplier"])
+    for invoice in by_family["invoice"]:
+        first_line = invoice["text"].split("\n")[0]
+        assert any(street in first_line for street in datagen.STREETS)  # the supplier's
+        assert all(span["start"] > len(first_line) for span in invoice["spans"])
+        assert "address" in {span["label"] for span in invoice["spans"]}  # the customer's
+
+
+def test_the_trade_cities_are_in_no_evaluation_document():
+    from pii_app.eval.evaluate import ROOT
+
+    texts = [path.read_text(encoding="utf-8") for folder in ("data/gold/model/corpus", "data/benign/corpus",
+                                                              "data/gold/rules/corpus")
+             for path in (ROOT / folder).rglob("*") if path.is_file()]
+    assert texts and not [city for city in datagen.TRADE_CITIES if any(city in text for text in texts)]

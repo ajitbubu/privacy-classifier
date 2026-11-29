@@ -3,6 +3,7 @@
     PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... scripts/release-gate   # measure, compare, record
     scripts/release-gate --accept "why this trade-off is wanted"         # record despite a failure
     python -m pii_app.eval.release_gate --check                          # no model: is a run on file?
+    scripts/release-gate --dry-run                                       # measure and compare; record nothing
 
 User decisions 2026-11-28 (gap T66): both, phased, and a local script (CI has no model).
 
@@ -123,7 +124,7 @@ def check(root: Path = ROOT, record: Path = RECORD) -> tuple[bool, str]:
 
 
 def gate(pipeline: Pipeline, *, accept: str | None = None, today: date | None = None,
-         record: Path = RECORD, root: Path = ROOT) -> bool:
+         record: Path = RECORD, root: Path = ROOT, dry_run: bool = False) -> bool:
     """Measure, compare with the recorded release, print, and record when it passes (or is
     accepted). True when the release may go ahead."""
     import yaml
@@ -150,6 +151,9 @@ def gate(pipeline: Pipeline, *, accept: str | None = None, today: date | None = 
     for line in worse:
         print(f"  REGRESSION  {line}")
     passed = not worse and not blocked
+    if dry_run:  # gap T67: a candidate model is compared without becoming the release
+        print(f"release gate: {'would PASS' if passed else 'would FAIL'} (dry run: nothing recorded)")
+        return passed
     if not passed and not accept:
         print("release gate: FAIL (nothing recorded; --accept \"reason\" records a wanted trade-off)")
         return False
@@ -180,7 +184,7 @@ def main() -> None:
             raise SystemExit('--accept needs a reason: --accept "why this trade-off is wanted"')
     pipeline = model_pipeline("the release gate measures the model: set PII_NER_PROVIDER and "
                               "PII_MODEL_PATH (rules-only numbers are never recorded as a release)")
-    raise SystemExit(0 if gate(pipeline, accept=accept) else 1)
+    raise SystemExit(0 if gate(pipeline, accept=accept, dry_run="--dry-run" in sys.argv) else 1)
 
 
 if __name__ == "__main__":
