@@ -202,7 +202,7 @@ States to draw for each screen: empty, loading, normal, error, and for screen 4 
 - [ ] The Running Scans view shows every active scan in the workspace, and pause, resume and stop work from the row.
 - [ ] On the results page, detected = redacted + not redacted + awaiting review, for the total and for every data type.
 - [ ] The same file redacted three times, once per style, gives black boxes, asterisks, and labels such as \[FIRST NAME\] in the right places, with nothing else changed.
-- [ ] Copying text out of a redacted PDF returns no original value.
+- [x] Copying text out of a redacted PDF returns no original value. (gap T69, 2026-11-29: the copy's text layer holds only the text that was not redacted; tests/unit/test_redact_pdf.py)
 - [ ] No original sensitive value appears in the results page, the report, the database or the logs.
 
 ## Out of scope and open questions

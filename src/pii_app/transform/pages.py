@@ -44,7 +44,7 @@ from .document import file_detections
 from .preview import PREVIEW_POLL_SECONDS, PreviewLimits, pdf_texts
 from .redact import RedactionError, Span, merge_spans
 from .redact_image import IMAGE_FORMATS, Rect, black_out, placements
-from .redact_pdf import SCALE, _native_frame, _native_rects
+from .redact_pdf import SCALE, _char_map, _native_frame, _native_rects
 
 log = logging.getLogger(__name__)
 
@@ -135,9 +135,13 @@ def _pdf_page(data: bytes, page: int, locus: str, spans: list[Placed],
                     textpage = pdf_page.get_textpage()
                     try:
                         conv = bitmap.get_posconv(pdf_page)
-                        boxes = [_native_rects(native, [_span(locus, s, e)], textpage, conv, before.size)
+                        # mapped only when something is placed, as before (gap T69 shares the map)
+                        at = _char_map(native, textpage) if spans or redactions else {}
+                        boxes = [_native_rects(native, [_span(locus, s, e)], at, textpage, conv,
+                                               before.size)
                                  if e <= len(native) else [] for s, e, _kept in spans]
-                        red = [_native_rects(native, [_span(locus, s, e)], textpage, conv, before.size)
+                        red = [_native_rects(native, [_span(locus, s, e)], at, textpage, conv,
+                                             before.size)
                                for s, e in redactions]
                     finally:
                         textpage.close()
@@ -145,7 +149,8 @@ def _pdf_page(data: bytes, page: int, locus: str, spans: list[Placed],
                     bitmap.close()
                 after: Image.Image | None
                 try:  # the writer's own page: pictures left out, black boxes drawn
-                    after, _ = _native_frame(pdf_page, native, [_span(locus, s, e) for s, e in redactions])
+                    after, _, _ = _native_frame(pdf_page, native,
+                                                [_span(locus, s, e) for s, e in redactions])
                     why = None
                 except RedactionError as exc:
                     after, why = None, exc.code
