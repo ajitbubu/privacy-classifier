@@ -313,7 +313,13 @@
 
 ## From /plan-ceo-review of the UI redesign, 2026-11-27 (docs/plans/2026-11-27-ui-redesign-plan.md)
 
-- [ ] **Person lookup over uploads (P2).** Deferred by decision R6 (D12): the lookup screen
+- [x] **Person lookup over uploads (P2).** Done 2026-11-28: POST /v1/lookup also answers
+  `uploads` (each upload file whose current results hold the value: scan, masked file name,
+  places) and `uploads_awaiting_rescan`, apart from the source matches (web K15), for upload
+  scans still holding their files; deleting the files removes their occurrences, so a deleted
+  upload is never found. The lookup trail counts source findings plus upload files. The screen
+  lists them under "In Upload Scans", each linked to the file's Detection Review, and says what it
+  searches. Tests: tests/unit/test_lookup.py, Lookup.test.tsx, e2e flow 10b. Was: deferred by decision R6 (D12): the lookup screen
   (web W56, E3) searches scheduled sources only, as POST /v1/lookup does
   (src/pii_app/api/routes.py:2049), and says so on screen. An upload scan still holding files
   (up to PII_RETENTION_DAYS, 7 by default) is not searched, so a person's value there is not

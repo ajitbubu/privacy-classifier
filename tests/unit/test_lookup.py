@@ -7,10 +7,17 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 from test_store import asset, start
+from test_worker import make_scan
 
 import pii_app.api.routes as api
+from pii_app.audit.keys import KeyRing
+from pii_app.pipeline import Pipeline
 from pii_app.schema import Anchor, StoredFinding
+from pii_app.settings import Settings
 from pii_app.store import store as store_mod
+from pii_app.store.retention import delete_scan_files
+from pii_app.store.storage import EncryptedStorage
+from pii_app.worker import ScanWorker
 
 KEY = "k" * 40
 AUTH = {"X-API-Key": KEY}
@@ -67,7 +74,7 @@ def test_two_spellings_of_one_identifier_find_the_same_finding(client):
     assert spaced.json() == {"entity": "IN_AADHAAR", "matches": [{
         "source": "share", "locator": "hr/staff.csv", "coverage": "full",
         "structural_path": "csv/aadhaar", "finding_id": finding_id, "status": "current",
-        "suppressed": False}], "awaiting_rescan": []}
+        "suppressed": False}], "awaiting_rescan": [], "uploads": [], "uploads_awaiting_rescan": []}
     assert AADHAAR not in spaced.text and AADHAAR.replace(" ", "") not in spaced.text
 
 
@@ -82,7 +89,10 @@ def test_no_match_other_type_and_upload_findings(client):
     seed("alex@example.com", entity="EMAIL", source="upload:1", kind="upload")
     assert find(client, "1111 2222 3334").json()["matches"] == []
     assert find(client, AADHAAR, entity="PHONE").json()["matches"] == []  # same digits, other type
+    # an upload source's findings never count as a scheduled source's; with no upload scan
+    # file holding them, they are not an upload match either
     assert find(client, "alex@example.com", entity="EMAIL").json()["matches"] == []
+    assert find(client, "alex@example.com", entity="EMAIL").json()["uploads"] == []
 
 
 def test_a_suppressed_finding_says_so(client):
@@ -175,3 +185,71 @@ def test_the_extraction_version_is_part_of_the_scan_configuration(monkeypatch):
     before = jobs_mod.scan_config_hash(Pipeline(), settings)
     monkeypatch.setattr(jobs_mod, "EXTRACTION_VERSION", jobs_mod.EXTRACTION_VERSION + 1)
     assert jobs_mod.scan_config_hash(Pipeline(), settings) != before
+
+
+# --- upload scans still holding their files (TODOS.md, redesign R6; web W56) ----------------
+
+EMAIL = "alex.morgan@example.com"
+
+
+def uploaded(tmp_path, contents, keyring=None):
+    """An upload scan of `contents`, scanned by the worker with the API's key ring (or
+    `keyring`), as the upload product does."""
+    store = api.app.state.store
+    storage = EncryptedStorage(tmp_path / "data", bytes(range(32)))
+    scan_id = make_scan(store, storage, contents)
+    ScanWorker(store, storage, Pipeline(), keyring or api.app.state.keyring,
+               Settings(provider="none", ocr=False), poll_seconds=0.1).run_once()
+    return scan_id, storage
+
+
+def test_an_upload_still_holding_its_files_is_found_apart_from_sources(client, tmp_path):
+    seed(EMAIL, entity="EMAIL", source="crm")
+    scan_id, _ = uploaded(tmp_path, [f"Mail {EMAIL} or {EMAIL.upper()}.\n".encode(),
+                                     b"nothing here\n", f"cc {EMAIL}\n".encode()])
+    files = api.app.state.store.list_scan_files(scan_id)
+    response = find(client, EMAIL, entity="EMAIL")
+    body = response.json()
+    # the trail counts source findings plus upload files
+    assert client.get("/v1/lookups?limit=1", headers=AUTH).json()["lookups"][0]["matches"] == 3
+    assert [m["source"] for m in body["matches"]] == ["crm"]  # web K15: never added together
+    assert body["uploads"] == [
+        {"scan_id": scan_id, "scan": "Q3 records", "file_id": files[0]["id"], "file": "file-0.txt",
+         "places": 2},
+        {"scan_id": scan_id, "scan": "Q3 records", "file_id": files[2]["id"], "file": "file-2.txt",
+         "places": 1}]
+    assert body["uploads_awaiting_rescan"] == []
+    assert EMAIL not in response.text and EMAIL.upper() not in response.text
+    assert find(client, "someone.else@example.com", entity="EMAIL").json()["uploads"] == []
+
+
+def test_a_deleted_upload_is_not_found(client, tmp_path):
+    scan_id, storage = uploaded(tmp_path, [f"Mail {EMAIL}\n".encode()])
+    assert len(find(client, EMAIL, entity="EMAIL").json()["uploads"]) == 1
+    delete_scan_files(api.app.state.store, storage, scan_id, "user")
+    body = find(client, EMAIL, entity="EMAIL").json()
+    assert body["uploads"] == [] and body["uploads_awaiting_rescan"] == []
+
+
+def test_a_rescanned_upload_counts_its_current_results_once(client, tmp_path):
+    scan_id, storage = uploaded(tmp_path, [f"Mail {EMAIL}\n".encode()])
+    store = api.app.state.store
+    store.requeue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    ScanWorker(store, storage, Pipeline(), api.app.state.keyring,
+               Settings(provider="none", ocr=False), poll_seconds=0.1).run_once()
+    [match] = find(client, EMAIL, entity="EMAIL").json()["uploads"]
+    assert match["places"] == 1  # the earlier run's occurrence is not counted again
+
+
+def test_an_upload_fingerprinted_under_a_retired_key_is_found(client, tmp_path):
+    uploaded(tmp_path, [f"Mail {EMAIL}\n".encode()], keyring=KeyRing("k0", {"k0": bytes.fromhex("cd" * 32)}))
+    assert len(find(client, EMAIL, entity="EMAIL").json()["uploads"]) == 1
+
+
+def test_an_upload_under_older_normalization_rules_is_named_not_matched(client, tmp_path):
+    scan_id, _ = uploaded(tmp_path, [f"Mail {EMAIL}\n".encode()])
+    with api.app.state.store.engine.begin() as conn:  # as stored before the rules last changed
+        conn.execute(store_mod.findings.update().values(normalization_version="0"))
+    body = find(client, EMAIL, entity="EMAIL").json()
+    assert body["uploads"] == []
+    assert body["uploads_awaiting_rescan"] == [{"scan_id": scan_id, "scan": "Q3 records"}]

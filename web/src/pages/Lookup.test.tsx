@@ -22,6 +22,10 @@ function Where() {
   return <p data-testid="where">{pathname + search}</p>;
 }
 
+/** An answer with no upload matches unless given (redesign R6: uploads are answered apart). */
+const ANSWER = (over: object) => ({ entity: "EMAIL", matches: [], awaiting_rescan: [], uploads: [],
+  uploads_awaiting_rescan: [], ...over });
+
 function show(lookup: unknown, role: "admin" | "viewer" = "admin") {
   const fetchMock = mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/lookups": HISTORY, "POST /v1/lookup": lookup });
   // StrictMode, as the app runs in development: it mounts twice (an answer was once dropped)
@@ -48,13 +52,14 @@ function valueGone() {
   expect(JSON.stringify({ ...window.sessionStorage })).not.toContain(VALUE);
 }
 
-// web W56 (redesign E3, R6): admins; the value in the body only, cleared after every outcome
+// web W56 (redesign E3, R6): admins; the value in the body only, cleared after every outcome;
+// upload scans still holding their files answered apart from sources
 describe("Person Lookup", () => {
   it("says where the value was found, current first, then clears it everywhere", async () => {
-    const { fetchMock, user } = show({ entity: "EMAIL", awaiting_rescan: [], matches: [
+    const { fetchMock, user } = show(ANSWER({ matches: [
       MATCH({ finding_id: "old", status: "not_detected", source: "HR share" }),
       MATCH({ finding_id: "fd1" }), MATCH({ finding_id: "fd2", structural_path: "customers/*/email", source: "CRM" }),
-      MATCH({ finding_id: "fp", suppressed: true })] });
+      MATCH({ finding_id: "fp", suppressed: true })] }));
     await lookUp(user);
     const where = await screen.findByRole("region", { name: "Where It Was Found" });
     expect(where.textContent).toContain("Email address: found in 2 places in 2 sources.");
@@ -70,12 +75,40 @@ describe("Person Lookup", () => {
   });
 
   it("says no match is not absence, and names the sources awaiting a rescan", async () => {
-    const { user } = show({ entity: "EMAIL", matches: [], awaiting_rescan: ["Finance share"] });
+    const { user } = show(ANSWER({ awaiting_rescan: ["Finance share"] }));
     await lookUp(user);
     const where = await screen.findByRole("region", { name: "Where It Was Found" });
     expect(where.textContent).toContain("Email address: no match in scheduled sources.");
     expect(where.textContent).toContain("No match does not mean it isn't held");
     expect(within(where).getByRole("status").textContent).toContain("awaiting a rescan: Finance share");
+    expect(where.textContent).toContain("No match in upload scans still holding their files.");
+    valueGone();
+  });
+
+  // TODOS.md (redesign R6): upload scans still holding files, apart from sources (web K15)
+  it("lists upload files holding the value apart from sources, each linked to its review", async () => {
+    const { user } = show(ANSWER({ matches: [MATCH({})], uploads: [
+      { scan_id: "s1", scan: "Q3 records", file_id: "f1", file: "file-0.txt", places: 2 },
+      { scan_id: "s1", scan: "Q3 records", file_id: "f2", file: "file-2.txt", places: 1 }] }));
+    await lookUp(user);
+    const where = await screen.findByRole("region", { name: "Where It Was Found" });
+    expect(where.textContent).toContain("Email address: found in 1 place in 1 source.");
+    expect(where.textContent).toContain("Found in 2 files in 1 upload scan still holding their files.");
+    expect(where.textContent).not.toContain("No match does not mean");
+    const [, uploadTable] = within(where).getAllByRole("table");
+    expect(within(uploadTable).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual([
+      "Q3 recordsfile-0.txt2", "Q3 recordsfile-2.txt1"]);
+    expect(within(uploadTable).getByRole("link", { name: "file-0.txt" }).getAttribute("href"))
+      .toBe("/scans/s1/detections?file=f1");
+    valueGone();
+  });
+
+  it("names upload scans scanned under older rules, and keeps the not-absence note with no match", async () => {
+    const { user } = show(ANSWER({ uploads_awaiting_rescan: [{ scan_id: "s9", scan: "May intake" }] }));
+    await lookUp(user);
+    const where = await screen.findByRole("region", { name: "Where It Was Found" });
+    expect(within(where).getByRole("status").textContent).toContain("scanned under older rules: May intake");
+    expect(where.textContent).toContain("No match does not mean it isn't held");
     valueGone();
   });
 
@@ -91,18 +124,19 @@ describe("Person Lookup", () => {
     valueGone();
   });
 
-  it("says uploads are not searched, keeps autocomplete off and lists past lookups", async () => {
-    show({ entity: "EMAIL", matches: [], awaiting_rescan: [] });
+  it("says what is searched, keeps autocomplete off and lists past lookups", async () => {
+    show(ANSWER({}));
     const past = await screen.findByRole("region", { name: "Past Lookups" });
     await waitFor(() => expect(within(past).getAllByRole("row")).toHaveLength(2));
     expect(within(past).getAllByRole("row")[1].textContent).toContain("priyaEmail address2");
-    expect(screen.getByText(/Uploads are not searched/)).toBeTruthy();
+    expect(screen.getByText(/Searches scheduled sources and upload scans still holding their files/)).toBeTruthy();
+    expect(screen.queryByText(/Uploads are not searched/)).toBeNull();
     expect(screen.getByRole("textbox", { name: "Value" }).getAttribute("autocomplete")).toBe("off");
     expect(screen.getByRole("button", { name: /Search/ }).hasAttribute("disabled")).toBe(true);
   });
 
   it("tells a viewer the lookup is an admin's", async () => {
-    show({ entity: "EMAIL", matches: [], awaiting_rescan: [] }, "viewer");
+    show(ANSWER({}), "viewer");
     expect(await screen.findByText(/Looking up a person's data needs/)).toBeTruthy();
   });
 });

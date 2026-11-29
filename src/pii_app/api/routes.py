@@ -33,7 +33,7 @@ from ..audit.keys import (
     load_pseudonym_key,
     load_source_key,
 )
-from ..audit.lookup import lookup, sources_awaiting_rescan
+from ..audit.lookup import lookup, sources_awaiting_rescan, upload_matches, uploads_awaiting_rescan
 from ..connectors.base import mask_locator
 from ..detectors.dictionary import CUSTOM_ENTITY, DictionaryError, custom_detector
 from ..extract.core import (
@@ -2082,22 +2082,26 @@ class Lookup(BaseModel):
 @app.post("/v1/lookup", response_model=None)
 def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_actor),
                  store: Store = Depends(job_store)) -> Any:
-    """Where a value was found in scheduled sources. The value is fingerprinted
-    in memory and never stored, logged or returned. Needs a named key: this
-    route can tell whether a given person's identifier is in the estate, and
-    every lookup is recorded (who, which data type, how many matches)."""
+    """Where a value was found in scheduled sources and in upload scans still holding their
+    files (TODOS.md, redesign R6). The value is fingerprinted in memory and never stored,
+    logged or returned. Needs a named key: this route can tell whether a given person's
+    identifier is in the estate, and every lookup is recorded (who, which data type, how
+    many matches: source findings plus upload files)."""
     keyring = request.app.state.keyring
     if keyring is None:
         raise HTTPException(503, "hmac_key_unavailable")
     try:
         matches = lookup(store, keyring, body.entity, body.value)
+        uploads = upload_matches(store, keyring, body.entity, body.value)
     except ScanError:
         raise HTTPException(422, "unknown_data_type") from None
-    store.record_lookup(actor, body.entity, len(matches))  # before the answer leaves
-    # Sources whose findings of this type predate the current normalization rules
-    # and were not rescanned yet: no match there does not mean absent.
+    store.record_lookup(actor, body.entity, len(matches) + len(uploads))  # before the answer leaves
+    # Sources and upload scans whose findings of this type predate the current normalization
+    # rules and were not scanned again yet: no match there does not mean absent.
     return {"entity": body.entity, "matches": matches,
-            "awaiting_rescan": sources_awaiting_rescan(store, body.entity)}
+            "awaiting_rescan": sources_awaiting_rescan(store, body.entity),
+            "uploads": uploads,
+            "uploads_awaiting_rescan": uploads_awaiting_rescan(store, body.entity)}
 
 
 @app.get("/v1/lookups", dependencies=[Depends(named_actor)], response_model=None)

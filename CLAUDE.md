@@ -215,7 +215,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - jobs/diff.py: finding status across runs (current | unverified | not_detected |
   asset_not_listed) and alert composition at send time, without suppressed findings
 - audit/lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
-  matched by its fingerprint; the value is never stored, logged or returned; sources
+  in scheduled sources and, apart, in upload scans still holding their files, matched by its fingerprint; the value is never stored, logged or returned; sources
   not yet rescanned after a normalization change are named (awaiting_rescan)
 - jobs/discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request

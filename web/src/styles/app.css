@@ -1201,3 +1201,4 @@ td .cell-sub { display: block; font-size: 12px; }
 .lookup-field--value { flex: 1 1 280px; }
 .lookup-note { margin: 12px 0 0; font-size: 13px; }
 .lookup-summary { margin: 8px 0; font-weight: 500; }
+.lookup-subtitle { margin: 20px 0 0; font-size: 15px; }

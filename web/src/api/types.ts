@@ -207,7 +207,12 @@ export interface LookupMatch {
   source: string; locator: string; coverage: string; structural_path: string | null; finding_id: string;
   status: "current" | "unverified" | "not_detected" | "asset_not_listed"; suppressed: boolean;
 }
-export interface LookupResult { entity: string; matches: LookupMatch[]; awaiting_rescan: string[] }
+/** TODOS.md (redesign R6): an upload file whose current results hold the value; places are occurrences. */
+export interface LookupUpload { scan_id: string; scan: string; file_id: string; file: string; places: number }
+export interface LookupResult {
+  entity: string; matches: LookupMatch[]; awaiting_rescan: string[];
+  uploads: LookupUpload[]; uploads_awaiting_rescan: { scan_id: string; scan: string }[];
+}
 export interface LookupRecord { actor: string; entity: string; matches: number; looked_up_ms: number }
 
 export interface OutcomeCounts { detected: number; redacted: number; not_redacted: number; awaiting: number }
