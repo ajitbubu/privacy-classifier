@@ -20,7 +20,9 @@
             "citation_url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
             "citation_verified": true,
             "framework": "GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 4(1)). Identifiability and regulatory applicability require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -28,7 +30,9 @@
             "citation_url": "https://www.legislation.gov.uk/eur/2016/679/contents",
             "citation_verified": true,
             "framework": "UK_GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable living individual (Art. 4(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -36,7 +40,9 @@
             "citation_url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV",
             "citation_verified": true,
             "framework": "CCPA_CPRA",
+            "legally_reviewed": false,
             "reason": "May identify, relate to, or reasonably link to a consumer or household. Applicability and exceptions require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -44,7 +50,9 @@
             "citation_url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
             "citation_verified": false,
             "framework": "DPDP_INDIA",
+            "legally_reviewed": false,
             "reason": "May be personal data about an identifiable individual in digital form. The Act defines no separate sensitive category. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -52,7 +60,9 @@
             "citation_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
             "citation_verified": false,
             "framework": "LGPD_BRAZIL",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 5 I). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -60,7 +70,9 @@
             "citation_url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/",
             "citation_verified": true,
             "framework": "PIPEDA_CANADA",
+            "legally_reviewed": false,
             "reason": "May be information about an identifiable individual (s. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -68,7 +80,9 @@
             "citation_url": "https://www.legislation.gov.au/C2004A03712/latest/text",
             "citation_verified": true,
             "framework": "PRIVACY_ACT_AUSTRALIA",
+            "legally_reviewed": false,
             "reason": "May be information about an identified or reasonably identifiable individual (s. 6(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -76,7 +90,9 @@
             "citation_url": "https://sso.agc.gov.sg/Act/PDPA2012",
             "citation_verified": false,
             "framework": "PDPA_SINGAPORE",
+            "legally_reviewed": false,
             "reason": "May be data about an individual who can be identified from it or with other accessible information. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -84,7 +100,9 @@
             "citation_url": "https://www.japaneselawtranslation.go.jp/en/laws/view/4241/en",
             "citation_verified": true,
             "framework": "APPI_JAPAN",
+            "legally_reviewed": false,
             "reason": "May be information relating to a living individual that can identify the specific individual (Art. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -92,7 +110,9 @@
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
             "framework": "HIPAA",
+            "legally_reviewed": false,
             "reason": "Identifier type listed in 45 CFR 164.514(b)(2). HIPAA applies only to health information held by a covered entity or business associate; this finding alone does not establish PHI.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           }
         ],
@@ -120,7 +140,9 @@
             "citation_url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
             "citation_verified": true,
             "framework": "GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 4(1)). Identifiability and regulatory applicability require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -128,7 +150,9 @@
             "citation_url": "https://www.legislation.gov.uk/eur/2016/679/contents",
             "citation_verified": true,
             "framework": "UK_GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable living individual (Art. 4(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -136,7 +160,9 @@
             "citation_url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV",
             "citation_verified": true,
             "framework": "CCPA_CPRA",
+            "legally_reviewed": false,
             "reason": "May identify, relate to, or reasonably link to a consumer or household. Applicability and exceptions require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -144,7 +170,9 @@
             "citation_url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
             "citation_verified": false,
             "framework": "DPDP_INDIA",
+            "legally_reviewed": false,
             "reason": "May be personal data about an identifiable individual in digital form. The Act defines no separate sensitive category. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -152,7 +180,9 @@
             "citation_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
             "citation_verified": false,
             "framework": "LGPD_BRAZIL",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 5 I). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -160,7 +190,9 @@
             "citation_url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/",
             "citation_verified": true,
             "framework": "PIPEDA_CANADA",
+            "legally_reviewed": false,
             "reason": "May be information about an identifiable individual (s. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -168,7 +200,9 @@
             "citation_url": "https://www.legislation.gov.au/C2004A03712/latest/text",
             "citation_verified": true,
             "framework": "PRIVACY_ACT_AUSTRALIA",
+            "legally_reviewed": false,
             "reason": "May be information about an identified or reasonably identifiable individual (s. 6(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -176,7 +210,9 @@
             "citation_url": "https://sso.agc.gov.sg/Act/PDPA2012",
             "citation_verified": false,
             "framework": "PDPA_SINGAPORE",
+            "legally_reviewed": false,
             "reason": "May be data about an individual who can be identified from it or with other accessible information. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -184,7 +220,9 @@
             "citation_url": "https://www.japaneselawtranslation.go.jp/en/laws/view/4241/en",
             "citation_verified": true,
             "framework": "APPI_JAPAN",
+            "legally_reviewed": false,
             "reason": "May be information relating to a living individual that can identify the specific individual (Art. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -192,7 +230,9 @@
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
             "framework": "HIPAA",
+            "legally_reviewed": false,
             "reason": "Identifier type listed in 45 CFR 164.514(b)(2). HIPAA applies only to health information held by a covered entity or business associate; this finding alone does not establish PHI.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           }
         ],
@@ -209,7 +249,7 @@
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
     "policy_version": "starter-multi-jurisdiction/0.2.0",
-    "schema_version": "1.1",
+    "schema_version": "1.2",
     "segment_count": 2,
     "status": "needs_review",
     "warnings": [
@@ -241,7 +281,9 @@
             "citation_url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
             "citation_verified": true,
             "framework": "GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 4(1)). Identifiability and regulatory applicability require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -249,7 +291,9 @@
             "citation_url": "https://www.legislation.gov.uk/eur/2016/679/contents",
             "citation_verified": true,
             "framework": "UK_GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable living individual (Art. 4(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -257,7 +301,9 @@
             "citation_url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV",
             "citation_verified": true,
             "framework": "CCPA_CPRA",
+            "legally_reviewed": false,
             "reason": "May identify, relate to, or reasonably link to a consumer or household. Applicability and exceptions require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -265,7 +311,9 @@
             "citation_url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
             "citation_verified": false,
             "framework": "DPDP_INDIA",
+            "legally_reviewed": false,
             "reason": "May be personal data about an identifiable individual in digital form. The Act defines no separate sensitive category. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -273,7 +321,9 @@
             "citation_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
             "citation_verified": false,
             "framework": "LGPD_BRAZIL",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 5 I). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -281,7 +331,9 @@
             "citation_url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/",
             "citation_verified": true,
             "framework": "PIPEDA_CANADA",
+            "legally_reviewed": false,
             "reason": "May be information about an identifiable individual (s. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -289,7 +341,9 @@
             "citation_url": "https://www.legislation.gov.au/C2004A03712/latest/text",
             "citation_verified": true,
             "framework": "PRIVACY_ACT_AUSTRALIA",
+            "legally_reviewed": false,
             "reason": "May be information about an identified or reasonably identifiable individual (s. 6(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -297,7 +351,9 @@
             "citation_url": "https://sso.agc.gov.sg/Act/PDPA2012",
             "citation_verified": false,
             "framework": "PDPA_SINGAPORE",
+            "legally_reviewed": false,
             "reason": "May be data about an individual who can be identified from it or with other accessible information. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -305,7 +361,9 @@
             "citation_url": "https://www.japaneselawtranslation.go.jp/en/laws/view/4241/en",
             "citation_verified": true,
             "framework": "APPI_JAPAN",
+            "legally_reviewed": false,
             "reason": "May be information relating to a living individual that can identify the specific individual (Art. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -313,7 +371,9 @@
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
             "framework": "HIPAA",
+            "legally_reviewed": false,
             "reason": "Identifier type listed in 45 CFR 164.514(b)(2). HIPAA applies only to health information held by a covered entity or business associate; this finding alone does not establish PHI.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           }
         ],
@@ -341,7 +401,9 @@
             "citation_url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
             "citation_verified": true,
             "framework": "GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 4(1)). Identifiability and regulatory applicability require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -349,7 +411,9 @@
             "citation_url": "https://www.legislation.gov.uk/eur/2016/679/contents",
             "citation_verified": true,
             "framework": "UK_GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable living individual (Art. 4(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -357,7 +421,9 @@
             "citation_url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV",
             "citation_verified": true,
             "framework": "CCPA_CPRA",
+            "legally_reviewed": false,
             "reason": "May identify, relate to, or reasonably link to a consumer or household. Applicability and exceptions require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -365,7 +431,9 @@
             "citation_url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
             "citation_verified": false,
             "framework": "DPDP_INDIA",
+            "legally_reviewed": false,
             "reason": "May be personal data about an identifiable individual in digital form. The Act defines no separate sensitive category. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -373,7 +441,9 @@
             "citation_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
             "citation_verified": false,
             "framework": "LGPD_BRAZIL",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 5 I). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -381,7 +451,9 @@
             "citation_url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/",
             "citation_verified": true,
             "framework": "PIPEDA_CANADA",
+            "legally_reviewed": false,
             "reason": "May be information about an identifiable individual (s. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -389,7 +461,9 @@
             "citation_url": "https://www.legislation.gov.au/C2004A03712/latest/text",
             "citation_verified": true,
             "framework": "PRIVACY_ACT_AUSTRALIA",
+            "legally_reviewed": false,
             "reason": "May be information about an identified or reasonably identifiable individual (s. 6(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -397,7 +471,9 @@
             "citation_url": "https://sso.agc.gov.sg/Act/PDPA2012",
             "citation_verified": false,
             "framework": "PDPA_SINGAPORE",
+            "legally_reviewed": false,
             "reason": "May be data about an individual who can be identified from it or with other accessible information. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -405,7 +481,9 @@
             "citation_url": "https://www.japaneselawtranslation.go.jp/en/laws/view/4241/en",
             "citation_verified": true,
             "framework": "APPI_JAPAN",
+            "legally_reviewed": false,
             "reason": "May be information relating to a living individual that can identify the specific individual (Art. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -413,7 +491,9 @@
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
             "framework": "HIPAA",
+            "legally_reviewed": false,
             "reason": "Identifier type listed in 45 CFR 164.514(b)(2). HIPAA applies only to health information held by a covered entity or business associate; this finding alone does not establish PHI.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           }
         ],
@@ -441,7 +521,9 @@
             "citation_url": "https://eur-lex.europa.eu/eli/reg/2016/679/oj",
             "citation_verified": true,
             "framework": "GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 4(1)). Identifiability and regulatory applicability require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -449,7 +531,9 @@
             "citation_url": "https://www.legislation.gov.uk/eur/2016/679/contents",
             "citation_verified": true,
             "framework": "UK_GDPR",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable living individual (Art. 4(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -457,7 +541,9 @@
             "citation_url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV",
             "citation_verified": true,
             "framework": "CCPA_CPRA",
+            "legally_reviewed": false,
             "reason": "May identify, relate to, or reasonably link to a consumer or household. Applicability and exceptions require review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -465,7 +551,9 @@
             "citation_url": "https://www.meity.gov.in/static/uploads/2024/06/2bf1f0e9f04e6fb4f8fef35e82c42aa5.pdf",
             "citation_verified": false,
             "framework": "DPDP_INDIA",
+            "legally_reviewed": false,
             "reason": "May be personal data about an identifiable individual in digital form. The Act defines no separate sensitive category. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -473,7 +561,9 @@
             "citation_url": "https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm",
             "citation_verified": false,
             "framework": "LGPD_BRAZIL",
+            "legally_reviewed": false,
             "reason": "May relate to an identified or identifiable natural person (Art. 5 I). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -481,7 +571,9 @@
             "citation_url": "https://laws-lois.justice.gc.ca/eng/acts/P-8.6/",
             "citation_verified": true,
             "framework": "PIPEDA_CANADA",
+            "legally_reviewed": false,
             "reason": "May be information about an identifiable individual (s. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -489,7 +581,9 @@
             "citation_url": "https://www.legislation.gov.au/C2004A03712/latest/text",
             "citation_verified": true,
             "framework": "PRIVACY_ACT_AUSTRALIA",
+            "legally_reviewed": false,
             "reason": "May be information about an identified or reasonably identifiable individual (s. 6(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -497,7 +591,9 @@
             "citation_url": "https://sso.agc.gov.sg/Act/PDPA2012",
             "citation_verified": false,
             "framework": "PDPA_SINGAPORE",
+            "legally_reviewed": false,
             "reason": "May be data about an individual who can be identified from it or with other accessible information. Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -505,7 +601,9 @@
             "citation_url": "https://www.japaneselawtranslation.go.jp/en/laws/view/4241/en",
             "citation_verified": true,
             "framework": "APPI_JAPAN",
+            "legally_reviewed": false,
             "reason": "May be information relating to a living individual that can identify the specific individual (Art. 2(1)). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -513,7 +611,9 @@
             "citation_url": "https://leginfo.legislature.ca.gov/faces/codes_displaySection.xhtml?sectionNum=1798.140.&lawCode=CIV",
             "citation_verified": true,
             "framework": "CCPA_CPRA",
+            "legally_reviewed": false,
             "reason": "Candidate government identifier of a listed type. Verify identifier type, linkage, applicability, and exceptions.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           },
           {
@@ -521,7 +621,9 @@
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
             "framework": "HIPAA",
+            "legally_reviewed": false,
             "reason": "Identifier type listed in 45 CFR 164.514(b)(2). HIPAA applies only to health information held by a covered entity or business associate; this finding alone does not establish PHI.",
+            "reviewed_on": null,
             "status": "candidate_requires_context"
           }
         ],
@@ -538,7 +640,7 @@
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
     "policy_version": "starter-multi-jurisdiction/0.2.0",
-    "schema_version": "1.1",
+    "schema_version": "1.2",
     "segment_count": 1,
     "status": "needs_review",
     "warnings": [

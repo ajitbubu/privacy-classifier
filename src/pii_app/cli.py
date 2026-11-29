@@ -160,6 +160,7 @@ def ops_main(argv: list[str]) -> None:
     policy_check.add_argument("--policy", type=Path, required=True)
     policy_check.add_argument("--source-type", default="file")
     policy_check.add_argument("--jurisdiction")
+    policy_sub.add_parser("status")  # gap T70: the policy version and its legal review sign-offs
     # gap T26c: the tokenize vault, for an operator on the host. Audited like the API.
     detokenize = sub.add_parser("detokenize", help="the value behind one vault token (audited)")
     detokenize.add_argument("--token", required=True)
@@ -221,6 +222,11 @@ def ops_main(argv: list[str]) -> None:
                 verifier_training.load_config(args.config), _pipeline())))
             return
 
+        if args.command == "policy" and args.action == "status":  # gap T70
+            from .policy.reviews import status
+
+            print(json.dumps(status(), indent=1))
+            return
         if args.command == "policy":
             from .policy.catalog import DATA_TYPES
             from .policy.engine import PolicyError, check_run, load_policy

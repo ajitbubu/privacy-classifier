@@ -76,6 +76,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - pipeline.py: orchestration; scan_document() is the single detection loop
   for uploads and scheduled runs (span validation, dedup, classify, fingerprint)
 - policy/policy.py: entity -> traits -> candidate mappings and internal labels
+- policy/reviews.py: policy versions locked to their content's SHA-256, and legal review sign-offs
+  per version and framework (gap T70; none recorded yet); `privacy-scan policy status`
 - policy/catalog.py: UI data-type catalog and regulation packs derived from policy
 - policy/engine.py: the policy file (first-match rules: data type, category, risk tier,
   source type, jurisdiction -> action; default_action) for SQL copies and folder redaction;
@@ -378,4 +380,5 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   MongoDB, MySQL, MariaDB, Oracle and SQL Server run against real servers in Docker with
   PII_TEST_MONGODB_URL, PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL, PII_TEST_ORACLE_URL and
   PII_TEST_MSSQL_URL
-- Policy versioning with legal review
+- Legal review of the policy: versions and sign-offs are recorded (gap T70), but no sign-off
+  exists yet: every mapping is a candidate without legal review (DPDP first, TODOS.md)

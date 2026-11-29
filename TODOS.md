@@ -186,7 +186,9 @@
   DPDP_INDIA mappings in policy.py cite the Act on MeitY's site with s. 2(f) (child: under 18)
   and s. 9 (children's data) and say the Act has no separate sensitive category. These read
   right but no lawyer has checked them, so `citation_verified` stays false and every mapping
-  says Candidate. Needs: a reviewer's sign-off recorded with the policy version.
+  says Candidate. Needs: a reviewer's sign-off recorded with the policy version. Since
+  2026-11-29 (gap T70) there is a place for it: add a Review to policy/reviews.py REVIEWS for the
+  current POLICY_VERSION and DPDP_INDIA; `privacy-scan policy status` shows it.
 - [x] **`doc_created` retention clock (P3).** Done 2026-11-19: extract/properties.py reads a
   PDF's /CreationDate and the dcterms:created core property of DOCX and XLSX (defusedxml; a
   core part over 64 KB is not read); the date is kept with the asset (`created_ms`), so an
