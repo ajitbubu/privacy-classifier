@@ -112,8 +112,9 @@ def test_text_under_a_finding_is_removed_not_covered():
 
     reader = PdfReader(io.BytesIO(redacted.data))
     assert len(reader.pages) == 1
-    assert (reader.pages[0].extract_text() or "").strip() == ""  # no text layer at all
-    for raw in (EMAIL.encode(), b"98765", b"Alex Morgan"):
+    # gap T69: the text layer holds the kept text only, invisible over the page image
+    assert reader.pages[0].extract_text() == "Employee record for Alex Morgan\nEmail:\nPhone:\nNotes: none"
+    for raw in (EMAIL.encode(), b"98765", b"Alex Morgan"):  # nothing in the bytes as written text
         assert raw not in redacted.data
     box = reader.pages[0].mediabox
     assert (round(float(box.width)), round(float(box.height))) == (612, 792)  # same page size
@@ -349,3 +350,145 @@ def test_a_page_whose_text_differs_from_the_scans_is_not_redacted(env):  # noqa:
     [output] = service.outputs(scan_id)["files"]
     assert (output["status"], output["reason_code"], output["output_key"]) == (
         "not_redacted", "source_map_mismatch", None)
+
+
+
+# --- gap T69: the searchable text layer -------------------------------------------------------
+
+def page_text(data: bytes, index: int = 0) -> str:
+    document = pdfium.PdfDocument(data)
+    try:
+        textpage = document[index].get_textpage()
+        try:
+            return textpage.get_text_range()
+        finally:
+            textpage.close()
+    finally:
+        document.close()
+
+
+def char_box(data: bytes, char: str, index: int = 0) -> tuple[float, ...]:
+    """The PDFium box (points) of the first `char` on a page."""
+    document = pdfium.PdfDocument(data)
+    try:
+        textpage = document[index].get_textpage()
+        at = next(i for i in range(textpage.count_chars())
+                  if chr(pdfium.raw.FPDFText_GetUnicode(textpage, i)) == char)
+        box = textpage.get_charbox(at, loose=True)
+        textpage.close()
+        return box
+    finally:
+        document.close()
+
+
+def test_the_kept_text_is_searchable_and_copies_without_the_values():
+    data = build([text_stream(LINES), text_stream(["Second page, nothing personal"])])
+    out = WRITERS[".pdf"](data, spans_for(data)).data
+    first = page_text(out)
+    assert "Employee record for Alex Morgan" in first and "Notes: none" in first
+    assert EMAIL not in first and "98765" not in first and "example.com" not in first
+    assert page_text(out, 1) == "Second page, nothing personal"
+    # what the product's own extraction reads, as a re-scan would
+    assert extract(out, "a.pdf").segments[0].text == "Employee record for Alex Morgan\nEmail:\nPhone:\nNotes: none"
+
+
+def test_each_kept_word_sits_where_it_was_on_the_page():
+    data = build([text_stream(LINES)])
+    out = WRITERS[".pdf"](data, spans_for(data)).data
+    for char in ("E", "N"):  # "Employee" on the first line, "Notes" on the last
+        before, after = char_box(data, char), char_box(out, char)
+        # left edge, bottom and top: a word is stretched over its box, each character the
+        # same width, so a single character's right edge may differ
+        assert all(abs(before[i] - after[i]) <= 3 for i in (0, 1, 3)), (char, before, after)
+
+
+def test_any_script_and_more_than_255_characters_are_carried():
+    runs = [("नमस्ते", (10, 10, 120, 40)), ("Müller", (130, 10, 240, 40)), ("😀", (250, 10, 280, 40)),
+            ("".join(chr(0x4E00 + i) for i in range(300)), (10, 60, 1100, 90))]
+    layer = module._layer_pdf(runs, (1224, 1584))
+    text = page_text(layer)
+    assert text.replace("\r\n", "\n") == "नमस्ते Müller 😀\n" + "".join(chr(0x4E00 + i) for i in range(300))
+    assert rendered(layer).getextrema() == ((255, 255), (255, 255), (255, 255))  # draws nothing
+
+
+def test_a_layer_that_is_not_what_was_written_fails_the_check(monkeypatch):
+    data = build([text_stream(LINES)])
+    real = module._layer_pdf
+    monkeypatch.setattr(module, "_layer_pdf",
+                        lambda runs, size: real(runs + [("extra", (10, 10, 60, 30))], size))
+    with pytest.raises(RedactionError) as error:
+        WRITERS[".pdf"](data, spans_for(data))
+    assert error.value.code == "verification_failed"
+
+
+def test_a_word_under_a_box_is_never_written(monkeypatch):
+    data = build([text_stream(LINES)])
+    real = module._native_runs
+
+    def leaking(text, spans, at, textpage, conv):
+        runs = real(text, spans, at, textpage, conv)
+        return runs + [("leak", (250, 165, 470, 182))]  # inside the email's box
+
+    monkeypatch.setattr(module, "_native_runs", leaking)
+    with pytest.raises(RedactionError) as error:
+        WRITERS[".pdf"](data, spans_for(data))
+    assert error.value.code == "verification_failed"
+
+
+def test_a_page_without_findings_read_differently_gets_no_layer_not_a_refusal(monkeypatch):
+    data = build([text_stream(LINES), text_stream(["Second page, nothing personal"])])
+    real = module._char_map
+    calls = []
+
+    def second_page_differs(text, textpage):
+        calls.append(text)
+        if text.startswith("Second"):
+            raise RedactionError("source_map_mismatch")
+        return real(text, textpage)
+
+    monkeypatch.setattr(module, "_char_map", second_page_differs)
+    out = WRITERS[".pdf"](data, spans_for(data)).data
+    assert "Notes: none" in page_text(out) and page_text(out, 1) == ""
+
+
+@needs_tesseract
+def test_a_scanned_pages_layer_is_what_ocr_reads_on_the_redacted_image():
+    scanned = io.BytesIO()
+    text_image().save(scanned, format="PDF", resolution=144.0)
+    data = scanned.getvalue()
+    out = WRITERS[".pdf"](data, spans_for(data)).data
+    text = page_text(out)
+    assert "Notes" in text and EMAIL not in text and "98765" not in text
+
+
+def _leaking_child(conn, data, extension, spans, memory_mb, expected=None):
+    """A writer child whose text layer also holds the email, away from every box: a fault the
+    writer's own checks cannot see (module-level: the spawned process imports it)."""
+    from pii_app.transform import redact_pdf
+    from pii_app.transform.redaction_service import _redact_child
+
+    real = redact_pdf._native_runs
+    redact_pdf._native_runs = lambda *a: real(*a) + [(EMAIL, (100, 40, 400, 60))]
+    _redact_child(conn, data, extension, spans, memory_mb, expected)
+
+
+# The service's re-scan of the stored copy is a second net: an approved value that got into
+# the layer outside every box refuses the copy (approved_value_left), never "verified".
+def test_a_value_leaked_into_the_layer_is_refused_by_the_rescan(env, monkeypatch):  # noqa: F811
+    store, storage = env
+    scan_id = store.create_draft_scan("Q3 records", "alex", retention_days=7)
+    with storage.writer(scan_id) as writer:
+        writer.write(build([text_stream(LINES)]))
+    store.add_scan_file(scan_id, UploadedFile(
+        display_name="record.pdf", extension=".pdf", size_bytes=writer.result.size_bytes,
+        content_sha256=writer.result.sha256, storage_key=writer.result.storage_key))
+    store.queue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    keyring = KeyRing("k1", {"k1": b"k" * 32})
+    ScanWorker(store, storage, Pipeline(), keyring, Settings(provider="none", ocr=HAS_TESSERACT,
+               file_timeout_seconds=60), poll_seconds=0.1).run_once()
+    service = RedactionService(store, storage, Pipeline(), poll_seconds=0.05, keyring=keyring,
+                               child_target=_leaking_child)
+    service.approve(scan_id, "alex", "blackout", store.snapshot_hashes(scan_id, "blackout"), {})
+    service.run_once()
+    [output] = service.outputs(scan_id)["files"]
+    assert (output["status"], output["reason_code"]) == ("not_redacted", "approved_value_left")
