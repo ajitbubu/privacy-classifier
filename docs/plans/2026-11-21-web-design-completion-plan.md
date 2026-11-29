@@ -801,9 +801,13 @@ demo test by 2026-12-13). Decisions are cited by the design doc's IDs: eng D9-D4
   inventory_assets, inventory_name_candidates, latest_finished_runs, deleted_sources),
   api/inventory_export.py (CSV per level with "#" caveats, XLSX Systems/Objects/About with text
   cells), GET /v1/inventory, /v1/inventory/sources/{name} and /v1/inventory/export.
-- [ ] **W63** The Inventory section (DD3-DD21): /inventory and /inventory/sources/<name>, the
+- [x] **W63** The Inventory section (DD3-DD21): /inventory and /inventory/sources/<name>, the
   three counts, filters and groups in the URL, the states, the inline owner edit for admins,
   narrow-screen layouts, keyboard and screen-reader behaviour, Inventory second in the sidebar.
+  Built 2026-11-29: pages/Inventory.tsx, pages/InventorySystem.tsx and pages/inventoryParts.tsx
+  (query in the address, chips +N, risk and coverage cells, inline owner edit, export menu);
+  TIER and INVENTORY in status/badges.tsx; the chosen data types carry into a system's link;
+  e2e flow 11 scans a folder in place, opens its system, goes Back and exports.
 
 ## PRD coverage
 

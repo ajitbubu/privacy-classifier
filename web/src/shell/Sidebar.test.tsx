@@ -41,8 +41,17 @@ describe("Sidebar", () => {
   it("links every section, in the shared order", () => {
     show();
     const links = screen.getAllByRole("link").map((a) => a.getAttribute("href"));
-    expect(links).toEqual(["/", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports", "/lookup"]);
+    // web W63: Inventory second, under Overview; every other section in its old order
+    expect(links).toEqual(["/", "/inventory", "/sources", "/scans", "/findings", "/policies", "/redaction", "/reports", "/lookup"]);
     expect(links).toEqual(SECTIONS.map((s) => s.to));  // one list, shared with the palette (web W57)
+  });
+
+  // web W63: a viewer sees Inventory, and still not Lookup
+  it("shows Inventory to a viewer, without Lookup", () => {
+    render(<AsRole role="viewer"><MemoryRouter>
+      <Sidebar activeCount={0} open={false} onNavigate={() => {}} /></MemoryRouter></AsRole>);
+    expect(screen.getByRole("link", { name: "Inventory" }).getAttribute("href")).toBe("/inventory");
+    expect(screen.queryByRole("link", { name: "Lookup" })).toBeNull();
   });
 
   // web W56: Lookup is an admin's, as the API

@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import type { Coverage, ScanState } from "../api/types";
-import { CAPABILITY, COVERAGE, DOWNLOAD, OUTCOME, SCAN_STATES, StatusBadge } from "./badges";
+import { CAPABILITY, COVERAGE, DOWNLOAD, INVENTORY, OUTCOME, SCAN_STATES, StatusBadge, TIER } from "./badges";
 
 const DS_VARIANTS = ["accent", "default", "destructive", "ghost", "info", "link", "outline",
                      "secondary", "success", "warning"];
@@ -36,6 +36,15 @@ describe("state → badge map", () => {
   // safe). Found by /review on 2026-11-14 (PR #1).
   it("never shows a scan state in the success colour", () => {
     expect(Object.values(SCAN_STATES).map((s) => s.variant)).not.toContain("success");
+  });
+
+  // web W63 (design DD9): only a found tier is a risk; nothing found has no risk badge and no
+  // Inventory state is ever success-coloured
+  it("has risk badges for found tiers only, and no success colour in the Inventory", () => {
+    expect(Object.keys(TIER)).toEqual(["RESTRICTED", "CONFIDENTIAL"]);
+    expect(Object.values(TIER).map((t) => t.label)).not.toContain("Low");
+    expect(Object.values(INVENTORY).map((s) => s.variant)).not.toContain("success");
+    expect(INVENTORY.column_names_only.variant).toBe("outline");
   });
 
   it("renders the label as text with a decorative icon", () => {

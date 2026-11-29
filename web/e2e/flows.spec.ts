@@ -596,3 +596,61 @@ test("10b. person lookup: an upload found, no value kept, the lookup recorded", 
   await expect(page.getByRole("region", { name: "Past Lookups" }).getByRole("row").nth(1)).toContainText("Email address");
   await shot(page, "26b-lookup");
 });
+
+// web W63: the Data Inventory end to end: a folder scanned in place (invented files), its
+// system with risk and owner, its objects, Back to the same view, the export (no value in it),
+// and no sideways scroll on a phone.
+test("11. data inventory: a folder's system, its objects, back, export", async ({ page }) => {
+  const { mkdtempSync, realpathSync, writeFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  // the real path: folder sources refuse links, and macOS keeps temp folders behind /var -> /private/var
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pii-e2e-inventory-")));
+  writeFileSync(join(dir, "people.csv"), SAMPLE_CSV);
+  writeFileSync(join(dir, "notes.txt"), "Nothing personal here.");
+  const created = await page.request.post("/api/v1/folder-sources", {
+    headers: { "X-PII-CSRF": "1", Origin: "http://127.0.0.1:5174" },  // the proxy guard: a write needs our Origin
+    data: { name: "e2e-share", path: dir, scan_now: true } });
+  expect(created.status(), await created.text()).toBe(201);
+
+  await page.goto("/inventory");
+  await expect(page.getByRole("heading", { name: "Data Inventory", level: 1 })).toBeVisible();
+  const row = page.getByRole("table", { name: "Systems" }).getByRole("row", { name: /e2e-share/ });
+  await expect(async () => {  // the worker scans it when idle; Refresh, never a poll
+    await page.getByRole("button", { name: /Refresh/ }).click();
+    await expect(row.getByText("Medium")).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
+  await noRawValues(page);
+  await shot(page, "27-inventory");
+
+  await page.getByRole("button", { name: "Set owner of e2e-share" }).click();
+  await page.getByRole("textbox", { name: "Owner of e2e-share" }).fill("People team");
+  await page.keyboard.press("Enter");
+  await expect(row.getByText("People team")).toBeVisible();
+
+  await page.goto("/inventory?type=EMAIL");
+  await row.getByRole("link", { name: "e2e-share" }).click();
+  await expect(page.getByRole("heading", { name: "e2e-share", level: 1 })).toBeVisible();
+  const objects = page.getByRole("table", { name: "Objects in e2e-share" });
+  await expect(objects.getByRole("row")).toHaveCount(2);  // people.csv only: the filter carries over
+  await expect(objects).toContainText("people.csv");
+  await noRawValues(page);
+  await shot(page, "28-inventory-system");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/inventory\?type=EMAIL$/);
+  await expect(page.getByText(/Filtered by Email address/)).toBeVisible();
+
+  const exported = await page.request.get("/api/v1/inventory/export?format=csv&level=objects",
+                                          { headers: { "X-PII-CSRF": "1" } });
+  const text = await exported.text();
+  expect(text).toContain("not legal advice");
+  expect(text).toContain("people.csv");
+  for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
+
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of ["/inventory", "/inventory/sources/e2e-share"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);
+  }
+});

@@ -5,8 +5,9 @@
  * text, so colour is never the only signal.
  */
 import {
-  Ban, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CirclePause, CirclePlay, Clock,
-  Download, Hourglass, PencilLine, RefreshCw, ShieldCheck, Square, TriangleAlert, type LucideIcon,
+  Archive, Ban, CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CirclePause,
+  CirclePlay, Clock, Columns3, Download, Hourglass, PencilLine, RefreshCw, Rows3, ShieldCheck, Square,
+  TriangleAlert, type LucideIcon,
 } from "lucide-react";
 
 import { Badge } from "../ds";
@@ -61,6 +62,27 @@ export const CAPABILITY = {
   scan_only: { variant: "outline", icon: CircleMinus, label: "Scan only" },
   too_large: { variant: "destructive", icon: Ban, label: "Too large" },
   not_accepted: { variant: "destructive", icon: Ban, label: "Type not accepted" },
+} satisfies Record<string, BadgeSpec>;
+
+/** web W63: the Data Inventory's risk (the highest tier of the findings still standing). Nothing
+ *  found is never a risk: it has no entry here and shows as "None found" text, never "Low". */
+export const TIER = {
+  RESTRICTED: { variant: "destructive", icon: TriangleAlert, label: "High" },
+  CONFIDENTIAL: { variant: "warning", icon: CircleAlert, label: "Medium" },
+} satisfies Record<string, BadgeSpec>;
+
+/** web W63: the Data Inventory's other states. Outline for what says nothing about the data
+ *  (not read, not scanned yet, no longer scanned); grey for a sample, never success. */
+export const INVENTORY = {
+  column_names_only: { variant: "outline", icon: Columns3, label: "Column names only" },
+  not_scanned_yet: { variant: "outline", icon: Clock, label: "Not scanned yet" },
+  no_longer_scanned: { variant: "outline", icon: Archive, label: "No longer scanned" },
+  sampled: { variant: "secondary", icon: Rows3, label: "Sampled" },
+  scanning: { variant: "info", icon: RefreshCw, label: "Scanning now" },
+  paused: { variant: "warning", icon: CirclePause, label: "Paused" },
+  stopped: { variant: "secondary", icon: Square, label: "Stopped" },
+  failed: { variant: "destructive", icon: TriangleAlert, label: "Last run failed" },
+  old: { variant: "warning", icon: CalendarClock, label: "Old" },
 } satisfies Record<string, BadgeSpec>;
 
 export const DOWNLOAD = {

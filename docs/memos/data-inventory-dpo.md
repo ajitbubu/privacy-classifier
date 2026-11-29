@@ -26,6 +26,7 @@ By 2026-12-13, if fewer than 2 of the 5 privacy officers ask to run it on their 
 1. List 8 privacy officers or DPOs you can reach this week (warm intros first); book 5 calls for the second week.
 2. Build the Data Inventory wedge (spec below) on the existing store; no new connectors.
 3. Before each demo, scan a realistic test estate (a SQL database, a file share, a mailbox) so the inventory has rows worth looking at.
+   Give each DPO's demo account the admin role, so they can set owners (design review DD19).
 4. In each call, ask them to open the export next to their own spreadsheet: which columns are missing, which they never use.
 5. Write down every column or grouping two or more of them ask for; that is the next build.
 
