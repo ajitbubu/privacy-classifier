@@ -30,6 +30,9 @@ function system(name: string, extra: Partial<System> = {}): System {
 function page(systems: System[], extra: Partial<InventoryPage> = {}): InventoryPage {
   return { counts: { systems: systems.length, high_risk: systems.filter((s) => s.risk === "RESTRICTED").length,
                      not_fully_read: systems.filter((s) => s.coverage?.not_fully_read).length },
+           estate: { systems_scanned: systems.length, high_risk: 0, not_fully_read: 0, objects: 0,
+                     coverage: { failed: 0, partial: 0, metadata_only: 0, sampled: 0, complete: 0 },
+                     none_listed: 0, types: [] },
            systems, groups: null, range: { newest_ms: NOW - DAY, oldest_ms: NOW - 40 * DAY },
            types_present: [{ entity: "EMAIL", name: "Email address" }, { entity: "PHONE", name: "Phone number" }],
            ...extra };
@@ -235,5 +238,18 @@ describe("InventorySystem", () => {
     renderAt("/inventory/sources/HR%20Postgres");
     expect(await screen.findByText(/Mailbox · Semi-structured · 300 messages/)).toBeTruthy();
     expect(screen.getAllByText("2 failed, 5 partly read of 300").length).toBeGreaterThan(0);
+  });
+});
+
+// web W65: a scanned source with nothing listed is never shown as read in full
+describe("CoverageCell", () => {
+  it("says Nothing listed, without a texture, when a scanned source listed nothing", async () => {
+    const { CoverageCell } = await import("./inventoryParts");
+    const { container } = render(<CoverageCell coverage={{
+      worst: "none_listed", counts: { failed: 0, partial: 0, metadata_only: 0, sampled: 0, complete: 0 },
+      sample: null, not_fully_read: true }} />);
+    expect(screen.getByText("Nothing listed")).toBeTruthy();
+    expect(screen.queryByText("Scanned")).toBeNull();
+    expect(container.querySelector(".cov")).toBeNull();
   });
 });

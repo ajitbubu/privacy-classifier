@@ -281,3 +281,71 @@ def test_a_new_finished_run_replaces_the_caches(store):
     other = store.ensure_source("other", "fs")
     run(store, other, [(record("z.json"), [])])
     assert inv.summary_of(store, other, "fs", store.latest_finished_runs()[other])["shape"] == {"semi_structured": 1}
+
+
+# --- the Detection page's totals (web W65) -------------------------------------------------
+
+def _estate_store(store):
+    hr = store.ensure_source("hr", "sql")
+    run(store, hr, [(record("people", metadata={"kind": "table"}),
+                     [labelled("d1", "RESTRICTED", "US_SSN")])])
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("a.csv"), [labelled("d2")]), (record("b.pdf", "failed:read_error"), [])])
+    crm = store.ensure_source("crm", "sql")
+    names = {"name_based_candidates": [{"column": "c1", "entity": "EMAIL"}]}
+    run(store, crm, [(record("contacts", "metadata_only", names), [])])
+    store.add_folder_source("finance", "/tmp/finance", None, "admin", scan_now=False)
+    store.add_folder_source("old", "/tmp/old", None, "admin", scan_now=False)
+    run(store, store.ensure_source("old", "fs"), [(record("x.csv"), [labelled("d9", "RESTRICTED", "US_SSN")])])
+    store.delete_folder_source("old", "admin")
+
+
+def test_estate_counts_scanned_systems_only(store):
+    _estate_store(store)
+    view = inv.inventory(store, inv.Filters())
+    estate = view["estate"]
+    assert estate["systems_scanned"] == 3  # not finance (never run) nor old (deleted)
+    assert estate["high_risk"] == 1 and estate["not_fully_read"] == 2  # share's failed file, crm
+    assert estate["objects"] == 4
+    assert estate["coverage"] == {"failed": 1, "partial": 0, "metadata_only": 1, "sampled": 0,
+                                  "complete": 2}
+    scanned = [s for s in view["systems"] if s["state"] == "scanned"]
+    summed = {c: sum(s["coverage"]["counts"][c] for s in scanned) for c in inv.COVERAGE_ORDER}
+    assert estate["coverage"] == summed  # the same counting as each system's coverage cell
+    types = {t["entity"]: t for t in estate["types"]}
+    assert (types["EMAIL"]["systems"], types["EMAIL"]["column_name_systems"]) == (1, 1)
+    assert (types["US_SSN"]["systems"], types["US_SSN"]["column_name_systems"]) == (1, 0)
+    assert "d1" not in json.dumps(estate) and "d2" not in json.dumps(estate)  # counts only
+
+
+def test_estate_follows_the_filters_like_counts(store):
+    _estate_store(store)
+    view = inv.inventory(store, inv.Filters(types=["US_SSN"]))
+    assert view["estate"]["systems_scanned"] == 1 and view["estate"]["objects"] == 1
+    assert view["counts"]["systems"] == 2  # counts keep the deleted source, estate does not
+
+
+def test_estate_type_counts_leave_out_findings_marked_not_sensitive(store):
+    source = store.ensure_source("share", "fs")
+    run(store, source, [(record("a.csv"), [labelled("d1")])])
+    with store.engine.connect() as conn:
+        finding_id = conn.execute(sa.select(store_mod.findings.c.id)).scalar_one()
+    store.suppress_finding(finding_id, "test data", "asha")
+    inv.clear_caches()
+    assert inv.inventory(store, inv.Filters())["estate"]["types"] == []
+
+
+def test_a_scanned_source_with_nothing_listed_is_never_read_in_full(store):
+    source = store.ensure_source("db", "sql")
+    store.clock.now += 1_000
+    _, lease = start(store, source)
+    store.finish_run(lease, "failed", {})  # failed before listing anything
+    view = inv.inventory(store, inv.Filters())
+    row = view["systems"][0]
+    assert row["state"] == "scanned" and row["coverage"]["worst"] == "none_listed"
+    assert row["coverage"]["not_fully_read"]
+    assert view["counts"]["not_fully_read"] == 1
+    assert view["estate"]["none_listed"] == 1 and view["estate"]["not_fully_read"] == 1
+    assert view["estate"]["coverage"]["complete"] == 0
+    from pii_app.api.inventory_export import _coverage
+    assert _coverage(row["coverage"]) == "Nothing listed"  # the export says so too

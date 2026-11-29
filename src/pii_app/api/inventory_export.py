@@ -28,7 +28,8 @@ from .inventory import Filters, inventory, system_objects
 RISK_WORDS = {"RESTRICTED": "High", "CONFIDENTIAL": "Medium",
               "column_names_only": "Column names only", "none_found": "None found"}
 COVERAGE_WORDS = {"complete": "Read in full", "sampled": "Sampled", "metadata_only": "Column names only",
-                  "failed": "Failed", "partial": "Partly read"}
+                  "failed": "Failed", "partial": "Partly read",
+                  "none_listed": "Nothing listed"}  # web W65
 STATE_WORDS = {"scanned": "Scanned", "not_scanned_yet": "Not scanned yet",
                "no_longer_scanned": "No longer scanned"}
 NOTES = (
