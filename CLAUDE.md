@@ -289,6 +289,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Kubernetes: deploy/k8s-check.sh (throwaway kind cluster; own kubeconfig)
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
+- Cloud connectors against real test accounts (gap T58; skipped unless set; docs/runbooks/real-service-tests.md):
+  PII_TEST_<SERVICE>_* (SALESFORCE, SHAREPOINT, ONEDRIVE, M365MAIL, GDRIVE, S3) pytest tests/integration/test_real_services.py -rs
 - MongoDB tests against a real server: PII_TEST_MONGODB_URL=mongodb://root:pw@127.0.0.1:27018/?authSource=admin
   pytest tests/integration/test_mongodb_connector.py (a disposable mongo:7 in Docker)
 - MySQL and MariaDB tests (gap T57; disposable mysql:8.4 and mariadb:11 in Docker):
@@ -364,7 +366,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph
   for SharePoint Online, OneDrive and mail, a JDBC-shaped fake for DB2 for i, a fake Salesforce
-  org, a fake Drive API, a fake SharePoint Server with real NTLM; real-service tests are T58);
+  org, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,
+  tests/integration/test_real_services.py) but run only with PII_TEST_<SERVICE>_* set);
   MongoDB, MySQL, MariaDB, Oracle and SQL Server run against real servers in Docker with
   PII_TEST_MONGODB_URL, PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL, PII_TEST_ORACLE_URL and
   PII_TEST_MSSQL_URL
