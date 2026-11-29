@@ -1,5 +1,6 @@
 /* web W52 (UI redesign P1): the app's tokens, from the look chosen at the P0 look gate (C
-   "Control Room", docs/designs/ui-redesign-p0/). Raw color values live here and nowhere else in
+   "Control Room", docs/designs/ui-redesign-p0/), restyled to DESIGN.md (web W64: risk, done,
+   coverage and fonts). Raw color values live here and nowhere else in
    the app's CSS (tokens.test.ts fails on a raw color in app.css).
 
    The first block of each theme sets the design system's own variables (web/src/ds/tokens.css),
@@ -27,11 +28,11 @@
   --accent: #e5ecf8;
   --accent-foreground: #0b1220;
   --highlight: #e5ecf8;
-  --destructive: #dc2626;
+  --destructive: #b42318;         /* web W64: DESIGN.md risk-high */
   --success: #15803d;
   --success-foreground: #ffffff;
-  --warning: #d97706;
-  --warning-foreground: #0b1220;
+  --warning: #b54708;             /* web W64: DESIGN.md risk-medium */
+  --warning-foreground: #ffffff;
   --border: #d9dfe7;
   --input: #c3ccd8;
   --ring: #2563eb;
@@ -45,6 +46,9 @@
   --sidebar-ring: #2563eb;
   --sidebar-active: #2563eb;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* web W64: Fontsource registers the variable families under "... Variable" */
+  --font-sans: "Atkinson Hyperlegible Next Variable", "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --font-heading: "Archivo Variable", "Archivo", system-ui, sans-serif;
   --radius: 4px;                  /* C: 4 px corners; the DS derives its other radii from it */
 
   /* --- the app's own ------------------------------------------------------------------ */
@@ -53,7 +57,7 @@
   --on-accent: #ffffff;           /* text on a solid colored fill */
   --success-subtle: #e7f5ec;
   --success-ink: #14532d;
-  --warning-ink: #92400e;
+  --warning-ink: #b54708;         /* web W64: risk-medium text */
   --review-bg: #fdf0e7;           /* "needs review": dashed outlines and notes */
   --review-ink: #9a3412;
   --line-strong: #64748b;
@@ -69,6 +73,21 @@
   --shadow-sticky: 0 2px 6px rgb(15 23 42 / 0.06);
   --shadow-sheet: 0 6px 18px rgb(0 0 0 / 0.35);
 
+  /* web W64 (DESIGN.md): done is a fill, strip and icon colour; its badge text is done-ink.
+     Coverage textures: coverage-ink fills and stipples, uncharted hatches, risk-high
+     cross-hatches a failed read. Verified copies use the accent, never green. */
+  --done: #7a8594;
+  --done-tint: #eef1f4;
+  --done-ink: #4f5b6d;
+  --coverage-ink: #4f5b6d;
+  --uncharted: #aeb7c2;
+  --risk-high: #b42318;
+  --risk-high-tint: #fdecea;
+  --risk-medium: #b54708;
+  --risk-medium-tint: #fef0e1;
+  --verified-tint: #e5ecf8;
+  --verified-ink: #1d4ed8;
+
   /* Category colors: fill, tint, ink (ink on tint passes AA). */
   --cat-pi: #086de8;     --cat-pi-tint: #e7f0fd;     --cat-pi-ink: #0753b0;
   --cat-phi: #2ab3a0;    --cat-phi-tint: #e1f5f2;    --cat-phi-ink: #0b6458;
@@ -78,8 +97,8 @@
   --cat-cred: #092339;   --cat-cred-tint: #e3e7ec;   --cat-cred-ink: #092339;
   --cat-custom: #9d174d; --cat-custom-tint: #fce7f1; --cat-custom-ink: #9d174d;
 
-  /* Type, shape, density (C: compact). */
-  --app-font-size: 12.5px;
+  /* Type, shape, density (C: compact; web W64: DESIGN.md table type 13 px). */
+  --app-font-size: 13px;
   --app-title-size: 18px;
   --app-row-height: 30px;
   --app-radius: 4px;
@@ -87,12 +106,12 @@
 }
 
 :root[data-theme="dark"] {
-  --background: #0a0e14;
-  --foreground: #dfe6f0;
-  --card: #0f151f;
-  --card-foreground: #dfe6f0;
-  --popover: #0f151f;
-  --popover-foreground: #dfe6f0;
+  --background: #0e141b;           /* web W64: DESIGN.md ground-dark, surface-dark, text-dark */
+  --foreground: #dce3ea;
+  --card: #151d27;
+  --card-foreground: #dce3ea;
+  --popover: #151d27;
+  --popover-foreground: #dce3ea;
   --primary: #2563eb;             /* white text on #3b82f6 fails AA; buttons keep #2563eb */
   --primary-foreground: #ffffff;
   --secondary: #151d29;
@@ -102,13 +121,13 @@
   --accent: #16233a;
   --accent-foreground: #dfe6f0;
   --highlight: #16233a;
-  --destructive: #f87171;
+  --destructive: #f0605a;
   --success: #22c55e;
   --success-foreground: #0a0e14;
-  --warning: #f59e0b;
+  --warning: #f0a04b;
   --warning-foreground: #0a0e14;
-  --border: #1e2733;
-  --input: #2a3545;
+  --border: #2a3542;
+  --input: #3a4656;
   --ring: #3b82f6;
   --sidebar: #0d121a;
   --sidebar-foreground: #dfe6f0;
@@ -124,7 +143,7 @@
   --link: #60a5fa;
   --success-subtle: #0f2a1b;
   --success-ink: #86efac;
-  --warning-ink: #fcd34d;
+  --warning-ink: #f0a04b;
   --review-bg: #2a1a0e;
   --review-ink: #fdba74;
   --line-strong: #8c99ab;
@@ -134,6 +153,19 @@
   --chip-overlay: rgb(15 21 31 / 0.92);
   --edge-dark: rgb(255 255 255 / 0.18);
   --shadow-sticky: 0 2px 6px rgb(0 0 0 / 0.4);
+
+  /* web W64: dark tints are the hue mixed 16% into surface-dark (DESIGN.md) */
+  --done: #6b7685;
+  --done-tint: #252e3a;
+  --done-ink: #aab4c0;
+  --coverage-ink: #8c98a6;
+  --uncharted: #4a5666;
+  --risk-high: #f0605a;
+  --risk-high-tint: #2e1c21;
+  --risk-medium: #f0a04b;
+  --risk-medium-tint: #3a2f26;
+  --verified-tint: #1e2c48;
+  --verified-ink: #8fb0ff;
 
   --cat-pi: #3b82f6;     --cat-pi-tint: #0f2547;     --cat-pi-ink: #93c5fd;
   --cat-phi: #2dd4bf;    --cat-phi-tint: #0b2b28;    --cat-phi-ink: #5eead4;

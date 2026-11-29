@@ -54,6 +54,10 @@ const PAIRS: [string, string][] = [
   ...["pi", "phi", "pfi", "sens", "oid", "cred", "custom"].map(
     (c): [string, string] => [`--cat-${c}-ink`, `--cat-${c}-tint`]),
   ["--cat-sens-ink", "--background"], ["--cat-pi-ink", "--card"],
+  // web W64 (DESIGN.md): badge text on its tint; done-ink, never done, on done-tint
+  ["--done-ink", "--done-tint"], ["--risk-high", "--risk-high-tint"],
+  ["--risk-medium", "--risk-medium-tint"], ["--verified-ink", "--verified-tint"],
+  ["--risk-high", "--card"], ["--risk-medium", "--card"],
 ];
 
 describe("tokens (web W52)", () => {

@@ -19,7 +19,8 @@ import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { Button, Select } from "../ds";
 import { formatShortDateTime } from "../format";
-import { COVERAGE, INVENTORY, StatusBadge, TIER } from "../status/badges";
+import { type BadgeSpec, COVERAGE, INVENTORY, StatusBadge, TIER } from "../status/badges";
+import { CoverageTexture } from "../status/CoverageTexture";
 import { CONNECTORS } from "./Sources";
 
 export const SHAPE_LABEL: Record<string, string> = {
@@ -112,21 +113,24 @@ export function RiskCell({ risk }: { risk: InventoryRisk | null }) {
   return <span className="cell-sub">—</span>;
 }
 
-/** Coverage: the worst state, with counts when several objects stand behind it. */
+/** Coverage: the worst state, with counts when several objects stand behind it; the texture
+ *  (web W64) sits beside the badge that names it. */
 export function CoverageCell({ coverage }: { coverage: InventoryCoverage | null }) {
   if (!coverage) return <span className="cell-sub">—</span>;
   const { worst, counts, sample } = coverage;
   const total = Object.values(counts).reduce((a, b) => a + b, 0);
+  const textured = (spec: BadgeSpec) => (
+    <span className="cov-badge"><CoverageTexture kind={worst} /><StatusBadge spec={spec} /></span>);
   if (worst === "sampled") {
     const label = sample ? `Sampled · ${sample.read} of ${sample.total} rows` : "Sampled";
-    return <StatusBadge spec={{ ...INVENTORY.sampled, label }} />;
+    return textured({ ...INVENTORY.sampled, label });
   }
-  if (worst === "metadata_only") return <StatusBadge spec={INVENTORY.column_names_only} />;
-  if (worst === "complete") return <StatusBadge spec={COVERAGE.scanned} />;
+  if (worst === "metadata_only") return textured(INVENTORY.column_names_only);
+  if (worst === "complete") return textured(COVERAGE.scanned);
   const spec = worst === "failed" ? COVERAGE.failed : COVERAGE.partial;
   return (
     <span className="cell-stack">
-      <StatusBadge spec={spec} />
+      {textured(spec)}
       {total > 1 && <span className="cell-sub">{format(counts.failed)} failed, {format(counts.partial)} partly read of {format(total)}</span>}
     </span>
   );

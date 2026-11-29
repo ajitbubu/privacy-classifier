@@ -814,10 +814,18 @@ demo test by 2026-12-13). Decisions are cited by the design doc's IDs: eng D9-D4
 Look: DESIGN.md. Plan and eng review: docs/plans/2026-11-29-design-system-build-plan.md (D1-D10
 and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the user's request.
 
-- [ ] **W64** Restyle to DESIGN.md, no behaviour change: tokens (risk, done, uncharted, coverage
+- [x] **W64** Restyle to DESIGN.md, no behaviour change: tokens (risk, done, uncharted, coverage
   ink, dark tints), Archivo and Atkinson Hyperlegible Next for Inter and Source Sans 3, a
   CoverageTexture (CSS gradients, always labelled), container-query breakpoints (the 800 px
   Inventory Owner column), the sidebar grouped (Detection, Redaction) with only existing pages.
+  Built 2026-11-29: tokens.css (risk, done, coverage, verified, dark tints; --font-sans and
+  --font-heading over the vendored Inter), badge overrides in app.css (risk on tint, completed and
+  success grey, .badge-verified the one blue badge), Archivo on headings and figures with tabular
+  digits, status/CoverageTexture.tsx (in the Inventory's coverage cells), sections.ts `group` and
+  the Sidebar's headings, .inv-table container queries (900/680 px of table; the folded columns
+  no longer show twice when stacked). e2e screenshots on main and on the branch at 1440, 1024 and
+  800 px compared (eng D10): same results (flow 9 fails at 800 px on both: its panes stack under
+  900 px by design).
 - [ ] **W65** The Detection page (/detection): figures, the estate coverage bar, worst-risk
   systems, data types by systems holding them; scheduled sources only (web K15); GET
   /v1/inventory gains `estate` from scanned rows; a scanned source with no listed objects is
