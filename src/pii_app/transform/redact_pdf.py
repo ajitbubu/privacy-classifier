@@ -2,6 +2,15 @@
 approved finding. Nothing of the original text layer is kept, so the text under
 a box is removed, not covered.
 
+Pages stay vector where they can (gap T71, user go-ahead 2026-11-29): on a page read as
+text, only the text objects that hold a redacted character are taken out of the page's
+content; each one's area becomes an image patch cut from the redacted page image (box drawn)
+and its other words go into the invisible layer below. The rest of the page keeps its own
+fonts and text. The copy is rebuilt from the pages alone, each keeping an allowlist of keys,
+so content PDFium replaced is never written. Today's whole-page image is used instead, per
+page, when the page is rotated, a redacted character is inside a Form XObject, the page's
+resources hold any Form XObject, or a text object carries /ActualText, /Alt or /E.
+
 The copy is searchable (gap T69, user decisions 2026-11-29): on each page image sits an
 invisible text layer holding only the text that was not redacted, so search and copy work
 and give no redacted value. On a page read as text, each character outside the approved
@@ -58,8 +67,8 @@ Rect = tuple[Any, ...]  # a box: PIL or PDFium coordinates
 
 SCALE = 2  # the scale extraction renders a page at for OCR: the words must match
 PDF_REMOVALS = [
-    "the original text and fonts: every page becomes an image, with the text that was not "
-    "redacted kept as an invisible, searchable layer",
+    "text holding a redacted value: its line becomes an image with the box drawn, the rest of "
+    "that line kept as invisible, searchable text (some pages become images entirely)",
     "pictures on pages that have text",
     "comments, form fields and other annotations",
     "document information, bookmarks, links and attachments",
@@ -101,11 +110,13 @@ def _same_line(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
 
 
 def _native_runs(text: str, spans: "list[Span]", at: dict[int, list[int]], textpage: Any,
-                 conv: Any) -> list[Run]:
+                 conv: Any, only: set[int] | None = None) -> list[Run]:
     """gap T69: the words of the text that was not redacted, each with its pixel box: the
     characters outside every span, split at whitespace, at a redacted character, at a line
     change and where the next character does not follow on the right."""
     covered = {offset for span in spans for offset in range(span.start, span.end)}
+    if only is not None:  # gap T71: only these offsets (the rest is still vector text)
+        covered |= set(at) - only
     runs: list[Run] = []
     word, box, last = "", None, -1
     for offset in sorted(at):
@@ -173,7 +184,7 @@ def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], text
 
 
 def _native_frame(page: Any, text: str,
-                  spans: "list[Span]") -> tuple[Image.Image, list[Rect], list[Run]]:
+                  spans: "list[Span]") -> tuple[Image.Image, list[Rect], list[Run], Any]:
     import pypdfium2.raw as pdfium_c
 
     from .redact import RedactionError
@@ -211,7 +222,128 @@ def _native_frame(page: Any, text: str,
     draw = ImageDraw.Draw(frame)
     for box, _covered in rects:
         draw.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), fill=(0, 0, 0))
-    return frame, rects, runs
+    return frame, rects, runs, conv
+
+
+# --- gap T71: pages that stay vector -----------------------------------------------------
+
+ALT_TEXT_KEYS = {"ActualText", "Alt", "E"}  # marked-content text a viewer may show or copy
+# A vector page keeps only these keys: no annotations, thumbnail, metadata or piece info.
+PAGE_KEYS = {"/Type", "/Parent", "/MediaBox", "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox",
+             "/Resources", "/Contents", "/Rotate", "/UserUnit", "/Group"}
+PointRun = tuple[str, tuple[float, float, float, float]]  # a word, (left, bottom, right, top) in points
+
+
+def _addr(handle: Any) -> int:
+    import ctypes
+
+    return ctypes.cast(handle, ctypes.c_void_p).value or 0
+
+
+def _carries_alt_text(obj: Any) -> bool:
+    """A page object inside marked content with /ActualText, /Alt or /E."""
+    import ctypes
+
+    import pypdfium2.raw as pdfium_c
+
+    for m in range(max(pdfium_c.FPDFPageObj_CountMarks(obj.raw), 0)):
+        mark = pdfium_c.FPDFPageObj_GetMark(obj.raw, m)
+        for k in range(max(pdfium_c.FPDFPageObjMark_CountParams(mark), 0)):
+            size = ctypes.c_ulong(0)  # in bytes; the key is UTF-16LE
+            pdfium_c.FPDFPageObjMark_GetParamKey(mark, k, None, 0, ctypes.byref(size))
+            buffer = (ctypes.c_ushort * max(size.value // 2, 1))()
+            pdfium_c.FPDFPageObjMark_GetParamKey(mark, k, buffer, size.value, ctypes.byref(size))
+            key = bytes(buffer)[:size.value].decode("utf-16-le", "replace").rstrip("\x00")
+            if key in ALT_TEXT_KEYS:
+                return True
+    return False
+
+
+def _form_pages(data: bytes) -> set[int]:
+    """Pages whose resources hold a Form XObject (drawn or not)."""
+    from pypdf import PdfReader
+
+    found = set()
+    for index, page in enumerate(PdfReader(io.BytesIO(data)).pages):
+        resources = page.get("/Resources")
+        xobjects = resources.get_object().get("/XObject") if resources else None
+        if xobjects and any(xobjects.get_object()[name].get_object().get("/Subtype") == "/Form"
+                            for name in xobjects.get_object()):
+            found.add(index)
+    return found
+
+
+def _to_points(runs: list[Run], conv: Any) -> list[PointRun]:
+    out = []
+    for word, (left, top, right, bottom) in runs:
+        (x0, y0), (x1, y1) = conv.to_page(left, top), conv.to_page(right, bottom)
+        out.append((word, (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))))
+    return out
+
+
+def _page_text(page: Any) -> str:
+    textpage = page.get_textpage()
+    try:
+        return str(textpage.get_text_range())
+    finally:
+        textpage.close()
+
+
+def _vector_page(page: Any, text: str, spans: "list[Span]", frame: Image.Image, rects: list[Rect],
+                 conv: Any) -> tuple[list[PointRun], str] | None:
+    """Take the text objects holding a redacted character out of the page, put an image patch
+    of the redacted frame (box drawn) over each one's area, and return (the kept words of those
+    objects, in points; the page's remaining text). None, with the page untouched: use the
+    whole-page image."""
+    import pypdfium2 as pdfium
+    import pypdfium2.raw as pdfium_c
+
+    if page.get_rotation() % 360:
+        return None
+    top = {_addr(o.raw): o for o in page.get_objects(max_depth=0)}
+    if any(o.type == pdfium_c.FPDF_PAGEOBJ_TEXT and _carries_alt_text(o) for o in top.values()):
+        return None
+    textpage = page.get_textpage()
+    try:
+        at = _char_map(text, textpage)
+        owner = [_addr(pdfium_c.FPDFText_GetTextObject(textpage, i))
+                 for i in range(textpage.count_chars())]
+        covered = {offset for span in spans for offset in range(span.start, span.end)}
+        removed = {owner[i] for offset in covered for i in at.get(offset, [])}
+        if not removed or not removed <= set(top):
+            return None  # a redacted character inside a Form XObject, or not found
+        in_removed = {offset for offset, indexes in at.items()
+                      if indexes and all(owner[i] in removed for i in indexes)}
+        runs = _native_runs(text, spans, at, textpage, conv, only=in_removed)
+        remaining = "".join(chr(pdfium_c.FPDFText_GetUnicode(textpage, i))
+                            for i in range(textpage.count_chars()) if owner[i] not in removed)
+    finally:
+        textpage.close()
+
+    width, height = frame.size
+    patches: list[tuple[int, int, int, int]] = []
+    for handle in removed:
+        left, bottom, right, top_ = top[handle].get_bounds()
+        (x0, y0), (x1, y1) = conv.to_bitmap(left, top_), conv.to_bitmap(right, bottom)
+        patches.append((max(0, int(min(x0, x1)) - PAD), max(0, int(min(y0, y1)) - PAD),
+                        min(width, int(max(x0, x1)) + PAD + 1), min(height, int(max(y0, y1)) + PAD + 1)))
+    for box, _covered in rects:  # every box inside a patch, whatever the objects' bounds say
+        if not any(p[0] <= box[0] and p[1] <= box[1] and box[2] <= p[2] and box[3] <= p[3]
+                   for p in patches):
+            patches.append((box[0], box[1], box[2], box[3]))
+    if any(not _inside(run, [(p, "") for p in patches]) for run in runs):
+        return None  # a kept word outside the patches: its glyphs are gone; image page instead
+
+    for handle in removed:
+        page.remove_obj(top[handle])
+    for x0, y0, x1, y1 in patches:
+        image = pdfium.PdfImage.new(page.pdf)
+        image.set_bitmap(pdfium.PdfBitmap.from_pil(frame.crop((x0, y0, x1, y1))))
+        (lx, ty), (rx, by) = conv.to_page(x0, y0), conv.to_page(x1, y1)
+        image.set_matrix(pdfium.PdfMatrix(rx - lx, 0, 0, ty - by, lx, by))
+        page.insert_obj(image)
+    page.gen_content()
+    return _to_points(runs, conv), remaining
 
 
 # --- gap T69: the invisible text layer ---------------------------------------------------
@@ -245,25 +377,36 @@ def _tounicode(chars: list[str]) -> bytes:
     return "\n".join(lines).encode("ascii")
 
 
-def _layer_pdf(runs: list[Run], size: tuple[int, int]) -> bytes:
-    """A one-page PDF, the size of a page image rendered at SCALE, holding only `runs` as
-    invisible text (render mode 3, glyphs that draw nothing), each word stretched over its
-    box. Fonts: Type 3, up to GLYPHS_PER_FONT characters each, with a ToUnicode map."""
-    width, height = size[0] / SCALE, size[1] / SCALE
+def _image_points(runs: list[Run], size: tuple[int, int]) -> list[PointRun]:
+    """Pixel boxes of a page image rendered at SCALE, in that image page's points."""
+    height = size[1] / SCALE
+    return [(word, (left / SCALE, height - bottom / SCALE, right / SCALE, height - top / SCALE))
+            for word, (left, top, right, bottom) in runs]
+
+
+def _layer_pdf(runs: list[PointRun], size: tuple[float, float]) -> bytes:
+    """A one-page PDF of `size` points holding only `runs` as invisible text (render mode 3,
+    glyphs that draw nothing), each word stretched over its box (left, bottom, right, top, in
+    the points of the page it is merged onto). Fonts: Type 3, up to GLYPHS_PER_FONT characters
+    each, with a ToUnicode map."""
+    width, height = size
     # A word followed by another on the same line gets a space after it, so copied or
     # extracted text keeps its words apart ("Alex Morgan", not "AlexMorgan").
-    spaced = [i + 1 < len(runs) and _same_line(runs[i][1], runs[i + 1][1])
+    def flipped(box: tuple[float, ...]) -> tuple[float, ...]:  # as a pixel box, for _same_line
+        return (box[0], -box[3], box[2], -box[1])
+
+    spaced = [i + 1 < len(runs) and _same_line(flipped(runs[i][1]), flipped(runs[i + 1][1]))
               and runs[i + 1][1][0] >= runs[i][1][0] for i in range(len(runs))]
     chars = list(dict.fromkeys([c for word, _box in runs for c in word] + ([" "] if any(spaced) else [])))
     fonts = [chars[i:i + GLYPHS_PER_FONT] for i in range(0, len(chars), GLYPHS_PER_FONT)]
     code = {c: (i // GLYPHS_PER_FONT, i % GLYPHS_PER_FONT + 1) for i, c in enumerate(chars)}
 
     ops = ["BT", "3 Tr"]
-    for (word, (left, top, right, bottom)), space in zip(runs, spaced):
-        font_size = max((bottom - top) / SCALE, 1.0)
-        span = (right - left) / SCALE
+    for (word, (left, bottom, right, top)), space in zip(runs, spaced):
+        font_size = max(top - bottom, 1.0)
+        span = right - left
         scaling = max(100 * span / (len(word) * _GLYPH_WIDTH / 1000 * font_size), 1.0)
-        ops.append(f"{scaling:.2f} Tz 1 0 0 1 {left / SCALE:.2f} {height - bottom / SCALE:.2f} Tm")
+        ops.append(f"{scaling:.2f} Tz 1 0 0 1 {left:.2f} {bottom:.2f} Tm")
         current = None
         for char in word + (" " if space else ""):
             font, byte = code[char]
@@ -344,7 +487,12 @@ def redact_pdf(data: bytes, spans: "Iterable[Span]", expected: tuple[bytes, dict
     check_source(expected, {locus: segment.text for locus, segment in pages.items()},
                  (span.locus for span in ordered))
 
-    writer, boxes, sizes, layers = PdfWriter(), {}, {}, {}
+    boxes: dict[int, list[Rect]] = {}
+    sizes: dict[int, tuple[int, int]] = {}
+    layers: dict[int, str] = {}
+    # gap T71: per page, ("vector", its layer words in points) or ("image", its one-page PDF)
+    built: dict[int, tuple[str, Any]] = {}
+    form_pages = _form_pages(data)
     source = pdfium.PdfDocument(data)
     try:
         for index in range(len(source)):
@@ -372,7 +520,19 @@ def redact_pdf(data: bytes, spans: "Iterable[Span]", expected: tuple[bytes, dict
                     runs = [(word, box) for word, box in _words(frame, settings.ocr_lang)
                             if not _inside((word, box), rects)]
                 else:
-                    frame, rects, runs = _native_frame(page, segment.text, by_page.get(locus, []))
+                    frame, rects, runs, conv = _native_frame(page, segment.text,
+                                                             by_page.get(locus, []))
+                    if index not in form_pages:  # gap T71: keep the page vector if it can
+                        if locus not in by_page:  # nothing to redact: the page as it is
+                            built[index] = ("vector", [])
+                            layers[index] = _page_text(page)
+                        else:
+                            vector = _vector_page(page, segment.text, by_page[locus], frame,
+                                                  rects, conv)
+                            if vector is not None:
+                                kept, remaining = vector
+                                built[index] = ("vector", kept)
+                                layers[index] = remaining + "".join(w for w, _box in kept)
             finally:
                 page.close()
             if rects:
@@ -380,15 +540,15 @@ def redact_pdf(data: bytes, spans: "Iterable[Span]", expected: tuple[bytes, dict
             if any(_inside(run, rects) for run in runs):  # never text under a box
                 raise RedactionError("verification_failed")
             sizes[index] = frame.size
+            if index in built:
+                continue
             layers[index] = "".join(word for word, _box in runs)
-            # One page at a time, so a long document is never held as images in memory.
             single = io.BytesIO()
             frame.save(single, format="PDF", resolution=72.0 * SCALE)
-            image_page = PdfReader(single).pages[0]
-            if runs:  # gap T69: the text that was not redacted, invisible and searchable
-                image_page.merge_page(PdfReader(io.BytesIO(_layer_pdf(runs, frame.size))).pages[0])
-                image_page.pop("/Annots", None)  # the merge adds an empty list; none are carried
-            writer.add_page(image_page)
+            built[index] = ("image", (single.getvalue(), _image_points(runs, frame.size),
+                                      (frame.size[0] / SCALE, frame.size[1] / SCALE)))
+        edited = io.BytesIO()
+        source.save(edited)  # the vector pages as PDFium left them
     except RedactionError:
         raise
     except Exception:
@@ -396,8 +556,30 @@ def redact_pdf(data: bytes, spans: "Iterable[Span]", expected: tuple[bytes, dict
     finally:
         source.close()
 
-    buffer = io.BytesIO()
-    writer.write(buffer)
+    try:
+        writer = PdfWriter()  # pages only: no catalog entries, outlines, forms or attachments
+        vector_pages = PdfReader(edited).pages
+        for index in range(len(built)):
+            kind, held = built[index]
+            if kind == "vector":
+                out_page, words = vector_pages[index], held
+                box = out_page.mediabox
+                size = (float(box.right), float(box.top))
+            else:
+                image_bytes, words, size = held
+                out_page = PdfReader(io.BytesIO(image_bytes)).pages[0]
+            if words:  # gap T69: the text that was not redacted, invisible and searchable
+                out_page.merge_page(PdfReader(io.BytesIO(_layer_pdf(words, size))).pages[0])
+            # gap T71: no annotations, thumbnail or metadata. Before add_page, which copies
+            # everything a page refers to into the copy (an annotation's note included).
+            for key in list(out_page.keys()):
+                if key not in PAGE_KEYS:
+                    del out_page[key]
+            writer.add_page(out_page)
+        buffer = io.BytesIO()
+        writer.write(buffer)
+    except Exception:
+        raise RedactionError("pdf_unreadable") from None
     output = buffer.getvalue()
     _verify(output, boxes, sizes, settings.ocr_lang if use_ocr else None, layers)
     return Redacted(data=output, masked=len(ordered), removals=list(PDF_REMOVALS))
@@ -410,9 +592,13 @@ def _verify(output: bytes, boxes: dict[int, list[Rect]], sizes: dict[int, tuple[
     black, and (with OCR) no covered text readable where it was. Page images are stored as
     JPEG, so "black" allows for its ringing, away from a box's edges."""
     import pypdfium2 as pdfium
+    from pypdf import PdfReader
 
     from .redact import RedactionError
 
+    # gap T71: each page carries only the allowed keys (no annotations, thumbnail, metadata)
+    if any(set(page.keys()) - PAGE_KEYS for page in PdfReader(io.BytesIO(output)).pages):
+        raise RedactionError("verification_failed")
     copy = pdfium.PdfDocument(output)
     try:
         if len(copy) != len(sizes):
