@@ -835,9 +835,12 @@ and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the
   ("Nothing listed" in the list, system page and export); pages/Detection.tsx (figures, coverage
   bar with textures and words, worst-risk systems with a link to every one, data types linking to
   the Inventory's filter, Scans for uploads); first in the Detection group; palette jump `g d`.
-- [ ] **W66** The Redaction page rebuilt as the redaction dashboard: Awaiting approval (items),
+- [x] **W66** The Redaction page rebuilt as the redaction dashboard: Awaiting approval (items),
   Verified copies (files, the accent), Not redacted (files, with reasons); a steps strip for one
   scan chosen by a fixed rule; the jobs list below; receipts linked per file.
+  Built 2026-11-29: pages/Redaction.tsx: three figures with units (Verified Copies the one blue
+  figure), `attention` (waiting longest, else the newest job writing, else the newest finished)
+  and the five-step strip with aria-current; styles, waiting and jobs as before. No server change.
 - [ ] **W67** Persona homes: "Viewing as" (privacy officer, security, legal, analyst) kept per
   browser; "/" opens the persona's home, or the Overview (now /overview) with none. A persona
   sets the home page only: no filter, section or permission changes.

@@ -1331,3 +1331,21 @@ td .cell-sub { display: block; font-size: 12px; }
 .det-types .cchip { text-decoration: none; }
 .det-type-bar { height: 6px; border-radius: 3px; background: var(--muted); overflow: hidden; }
 .det-type-bar > span { display: block; height: 100%; background: var(--coverage-ink); }
+
+/* web W66: the redaction dashboard (DESIGN.md: a proof sheet, ink and grey; blue only on the
+   verified copies) */
+.rd-verified { display: contents; }
+.rd-verified .score-value { color: var(--verified-ink); }
+.rd-steps-card { margin-top: 16px; }
+.rd-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; margin: 12px 0 0; padding: 0; list-style: none; }
+.rd-step { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: var(--app-radius); color: var(--muted-foreground); font-weight: 600; }
+.rd-step-mark { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 999px;
+  border: 1px solid var(--done); font-size: 12px; }
+.rd-step--done { color: var(--foreground); }
+.rd-step--done .rd-step-mark { background: var(--done-tint); border-color: var(--done); }
+.rd-step--current { color: var(--foreground); border-color: var(--foreground); }
+.rd-step--current .rd-step-mark { background: var(--foreground); border-color: var(--foreground); color: var(--card); }
+.rd-step--failed { color: var(--risk-high); border-color: var(--risk-high); }
+.rd-step--failed .rd-step-mark { border-color: var(--risk-high); }
+@media (max-width: 1100px) { .rd-steps { grid-template-columns: minmax(0, 1fr); } }
