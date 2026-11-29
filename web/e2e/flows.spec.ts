@@ -415,7 +415,7 @@ test("8b. a long file side by side, whole and line for line", async ({ page }) =
 // whole document, a blank area below the card. The page ends with the layout.
 async function pageEndsWithLayout(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollHeight
-    - (document.querySelector<HTMLElement>(".shell")?.offsetHeight ?? 0))).toBeLessThanOrEqual(1);
+    - (document.querySelector<HTMLElement>(".app-shell")?.offsetHeight ?? 0))).toBeLessThanOrEqual(1);
 }
 
 test("8a. a long file's viewers do not stretch the page", async ({ page }) => {
@@ -462,7 +462,7 @@ test("9. redaction job: original next to redacted, with the detection's detail",
 
 // Canvas "AI Data Discovery" (web W21, W22, W25-W28): every rail section opens its page, against
 // the real API, and none shows a value.
-test("10. every section from the rail: Overview, Sources, Scans, Findings, Policies, Redaction, Reports", async ({ page }) => {
+test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Policies, Redaction, Reports", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
@@ -471,7 +471,7 @@ test("10. every section from the rail: Overview, Sources, Scans, Findings, Polic
   await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Found in Uploads");
   await noRawValues(page);
   await shot(page, "19-overview");
-  const rail = page.getByRole("complementary", { name: "AI Data Discovery" });
+  const rail = page.getByRole("navigation", { name: "Main" });  // web W52: the Sidebar
   for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Scans", "21-scans"],
                                        ["Findings", "Findings", "22-findings"], ["Policies", "Policies", "23-policies"],
                                        ["Redaction", "Redaction", "24-redaction"], ["Reports", "Reports", "25-reports"]]) {

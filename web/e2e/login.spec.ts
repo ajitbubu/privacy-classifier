@@ -9,10 +9,10 @@ import { file, SAMPLE_TXT } from "./fixtures";
 const KEY = "e2e-reviewer-key-0123456789abcdef0123456789";
 test.use({ baseURL: "http://127.0.0.1:5175" });
 
-// The signed-in person's name in the rail. The scans table names who started
+// The signed-in person's name in the top bar (web W52). The scans table names who started
 // each scan too, so a page-wide text search matches more than once.
 const signedInAs = (page: Page) =>
-  page.getByRole("complementary", { name: "AI Data Discovery" }).getByText("Priya N.");
+  page.getByRole("banner").getByText("Priya N.");
 
 test("sign in as yourself, work, and sign out", async ({ page }) => {
   await page.goto("/scans");

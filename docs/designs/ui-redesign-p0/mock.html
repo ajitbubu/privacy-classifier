@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>P0 look gate</title>
+<style>
+@font-face { font-family: "InterV"; src: url("../../../web/node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; }
+:root { --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace; }
+/* ---------- A: Graphite Ledger ---------- */
+[data-v="A"][data-theme="light"] { --bg:#ffffff; --side:#f6f7f9; --line:#e7e8ec; --line2:#eef0f3; --text:#0e1116; --mut:#5c6370; --faint:#8b919c; --acc:#4f46e5; --acc-ink:#fff; --chip:#f2f3f6; --hover:#f3f4f7; }
+[data-v="A"][data-theme="dark"]  { --bg:#0e1013; --side:#121418; --line:#23262d; --line2:#1b1e23; --text:#e8eaee; --mut:#9aa1ad; --faint:#6b717c; --acc:#8b85ff; --acc-ink:#0e1013; --chip:#1b1e24; --hover:#171a1f; }
+[data-v="A"] { --rad:6px; --fs:13px; --row:36px; --title:22px; --gap:28px; --sidew:232px; }
+/* ---------- B: Ink & Paper ---------- */
+[data-v="B"][data-theme="light"] { --bg:#fbfaf7; --side:#fbfaf7; --line:#e6e2d9; --line2:#efece5; --text:#16140f; --mut:#5f5b52; --faint:#8f8a7e; --acc:#0f6b66; --acc-ink:#fff; --chip:#f2efe8; --hover:#f4f1ea; }
+[data-v="B"][data-theme="dark"]  { --bg:#14130f; --side:#14130f; --line:#2b2924; --line2:#211f1b; --text:#eeebe3; --mut:#a8a296; --faint:#77726a; --acc:#4fb3a9; --acc-ink:#14130f; --chip:#22201c; --hover:#1c1a17; }
+[data-v="B"] { --rad:10px; --fs:14px; --row:44px; --title:28px; --gap:40px; --sidew:232px; }
+/* ---------- C: Control Room ---------- */
+[data-v="C"][data-theme="light"] { --bg:#f4f6f9; --side:#e9edf2; --line:#d9dfe7; --line2:#e5e9ef; --text:#0b1220; --mut:#4f5b6d; --faint:#7b8698; --acc:#2563eb; --acc-ink:#fff; --chip:#ffffff; --hover:#eef2f7; --panel:#ffffff; }
+[data-v="C"][data-theme="dark"]  { --bg:#0a0e14; --side:#0d121a; --line:#1e2733; --line2:#161d27; --text:#dfe6f0; --mut:#8c99ab; --faint:#5d6a7c; --acc:#3b82f6; --acc-ink:#fff; --chip:#121925; --hover:#111824; --panel:#0f151f; }
+[data-v="C"] { --rad:4px; --fs:12.5px; --row:30px; --title:18px; --gap:20px; --sidew:232px; }
+/* category colors: quiet, as underline/dot */
+:root { --pi:#3b82f6; --phi:#14b8a6; --pfi:#f59e0b; --sen:#8b5cf6; --oid:#94a3b8; --cred:#ef4444; }
+
+* { box-sizing: border-box; }
+html, body { margin:0; }
+body { font-family: "InterV", system-ui, sans-serif; font-size: var(--fs); color: var(--text); background: var(--bg); width:1440px; height:900px; overflow:hidden; font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
+.app { display:grid; grid-template-columns: var(--sidew) 1fr; height:900px; }
+.side { background: var(--side); border-right: 1px solid var(--line); display:flex; flex-direction:column; padding: 14px 10px; gap: 2px; }
+[data-v="B"] .side { border-right: 1px solid var(--line); padding: 22px 16px; }
+.brand { display:flex; align-items:center; gap:10px; font-weight:650; letter-spacing:-0.01em; padding: 6px 8px 16px; font-size: 14px; }
+.logo { width:22px; height:22px; border-radius:6px; background: var(--text); position:relative; }
+.logo::after { content:""; position:absolute; inset:6px; border:2px solid var(--bg); border-radius:2px; }
+.nav a { display:flex; align-items:center; gap:10px; height: 32px; padding: 0 10px; border-radius: var(--rad); color: var(--mut); text-decoration:none; font-weight: 500; }
+[data-v="B"] .nav a { height: 36px; }
+[data-v="C"] .nav a { height: 28px; }
+.nav a.on { color: var(--text); background: var(--hover); }
+[data-v="B"] .nav a.on { background: transparent; color: var(--text); box-shadow: inset 2px 0 0 var(--acc); border-radius: 0; }
+[data-v="C"] .nav a.on { background: color-mix(in oklab, var(--acc) 14%, transparent); color: var(--text); }
+.ic { width:16px; height:16px; border:1.5px solid currentColor; border-radius:4px; opacity:.8; flex:none; }
+.navsec { font-size: 11px; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; padding: 16px 10px 6px; }
+.side .foot { margin-top:auto; display:flex; align-items:center; gap:10px; padding:10px; color: var(--mut); border-top: 1px solid var(--line2); }
+.av { width:26px; height:26px; border-radius:50%; background: var(--chip); border:1px solid var(--line); display:grid; place-items:center; font-size:11px; font-weight:600; color: var(--text); }
+.main { display:flex; flex-direction:column; min-width:0; }
+.top { height: 52px; display:flex; align-items:center; gap: 16px; padding: 0 var(--gap); border-bottom: 1px solid var(--line); }
+[data-v="C"] .top { height: 44px; }
+.crumbs { color: var(--mut); display:flex; gap:8px; align-items:center; }
+.crumbs b { color: var(--text); font-weight: 550; }
+.search { margin-left:auto; display:flex; align-items:center; gap:10px; width: 300px; height: 32px; border:1px solid var(--line); border-radius: var(--rad); padding: 0 10px; color: var(--faint); background: var(--bg); }
+[data-v="C"] .search { background: var(--chip); height: 28px; }
+.kbd { margin-left:auto; font-family: var(--mono); font-size: 11px; border:1px solid var(--line); border-radius: 4px; padding: 1px 5px; color: var(--mut); }
+.theme { display:flex; border:1px solid var(--line); border-radius: var(--rad); overflow:hidden; }
+.theme span { padding: 5px 9px; color: var(--faint); font-size: 12px; }
+.theme span.on { color: var(--text); background: var(--hover); }
+.page { padding: calc(var(--gap) - 4px) var(--gap); overflow:hidden; flex:1; }
+.ph { display:flex; align-items:flex-end; gap: 16px; margin-bottom: var(--gap); }
+.ph h1 { font-size: var(--title); letter-spacing: -0.02em; margin: 0; font-weight: 650; }
+[data-v="B"] .ph h1 { font-weight: 600; letter-spacing: -0.025em; }
+.ph .meta { color: var(--mut); margin-top: 6px; }
+.ph .act { margin-left:auto; display:flex; gap: 8px; }
+.btn { height: 32px; padding: 0 14px; border-radius: var(--rad); border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-weight: 550; display:inline-flex; align-items:center; gap:8px; }
+.btn.p { background: var(--acc); color: var(--acc-ink); border-color: transparent; }
+[data-v="B"] .btn { height: 38px; padding: 0 18px; }
+[data-v="C"] .btn { height: 28px; padding: 0 10px; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius: var(--rad); overflow:hidden; }
+.seg span { padding: 6px 12px; color: var(--mut); border-right:1px solid var(--line); }
+.seg span:last-child { border-right:0; }
+.seg span.on { background: var(--hover); color: var(--text); font-weight: 550; }
+.num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--mono); }
+/* stats */
+.stats { display:grid; grid-template-columns: repeat(4,1fr); border-top:1px solid var(--line); border-bottom:1px solid var(--line); margin-bottom: var(--gap); }
+.stat { padding: 18px 20px 18px 0; }
+.stat + .stat { padding-left: 20px; border-left: 1px solid var(--line2); }
+.stat .k { color: var(--mut); font-size: 12px; }
+.stat .v { font-size: 26px; font-weight: 600; letter-spacing: -0.02em; margin-top: 6px; }
+[data-v="B"] .stat .v { font-size: 32px; font-weight: 550; }
+[data-v="C"] .stats { border:0; gap: 10px; }
+[data-v="C"] .stat { background: var(--panel); border:1px solid var(--line); border-radius: var(--rad); padding: 12px 14px; }
+[data-v="C"] .stat + .stat { border-left:1px solid var(--line); padding-left:14px; }
+[data-v="C"] .stat .v { font-size: 22px; }
+.stat .s { color: var(--faint); font-size: 12px; margin-top: 4px; }
+.bar { height: 4px; background: var(--line2); border-radius: 2px; margin-top: 10px; overflow:hidden; }
+.bar i { display:block; height:100%; background: var(--acc); }
+/* sections & tables */
+.cols { display:grid; grid-template-columns: 1.4fr 1fr; gap: var(--gap); }
+.sec h2 { font-size: 13px; font-weight: 600; margin: 0 0 10px; display:flex; align-items:center; gap:8px; }
+[data-v="B"] .sec h2 { font-size: 15px; }
+.sec h2 .more { margin-left:auto; color: var(--acc); font-weight: 500; font-size: 12px; }
+[data-v="C"] .sec { background: var(--panel); border:1px solid var(--line); border-radius: var(--rad); padding: 12px 14px; }
+table { width:100%; border-collapse: collapse; }
+th { text-align:left; font-weight: 500; color: var(--faint); font-size: 11.5px; height: 30px; border-bottom: 1px solid var(--line); }
+td { height: var(--row); border-bottom: 1px solid var(--line2); }
+td.r, th.r { text-align: right; }
+.dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:8px; vertical-align: middle; }
+.risk { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 4px; }
+.risk.h { color: #b42318; background: color-mix(in oklab, #ef4444 14%, transparent); }
+.risk.m { color: #b54708; background: color-mix(in oklab, #f59e0b 16%, transparent); }
+[data-theme="dark"] .risk.h { color:#fca5a5; } [data-theme="dark"] .risk.m { color:#fcd34d; }
+.chip { font-size: 11.5px; padding: 2px 8px; border-radius: 999px; background: var(--chip); color: var(--mut); border:1px solid var(--line); }
+.chip.run { color: var(--acc); border-color: color-mix(in oklab, var(--acc) 40%, var(--line)); }
+.prog { width: 120px; height: 4px; background: var(--line2); border-radius: 2px; overflow:hidden; display:inline-block; vertical-align: middle; }
+.prog i { display:block; height:100%; background: var(--acc); }
+.sub { color: var(--faint); font-size: 12px; }
+/* configure */
+.cfg { max-width: 760px; }
+.opt { border: 1px solid var(--line); border-radius: calc(var(--rad) + 2px); padding: 16px 18px; display:flex; gap: 14px; align-items:flex-start; }
+.opt.on { border-color: var(--acc); box-shadow: 0 0 0 3px color-mix(in oklab, var(--acc) 14%, transparent); }
+.radio { width:16px; height:16px; border-radius:50%; border:1.5px solid var(--faint); margin-top:2px; flex:none; position:relative; }
+.opt.on .radio { border-color: var(--acc); }
+.opt.on .radio::after { content:""; position:absolute; inset:3px; border-radius:50%; background: var(--acc); }
+.opt h3 { margin:0; font-size: 14px; font-weight: 600; }
+.opt p { margin: 4px 0 0; color: var(--mut); }
+.cats { display:flex; gap: 14px; margin-top: 10px; color: var(--mut); font-size: 12px; }
+.field { margin-top: var(--gap); }
+.field label { display:block; font-weight: 600; margin-bottom: 8px; }
+.select { height: 36px; border:1px solid var(--line); border-radius: var(--rad); display:flex; align-items:center; padding: 0 12px; color: var(--mut); width: 360px; }
+.adv { margin-top: var(--gap); border-top:1px solid var(--line); border-bottom:1px solid var(--line); padding: 14px 0; display:flex; align-items:center; gap: 10px; color: var(--mut); }
+.adv b { color: var(--text); font-weight: 550; }
+.note { margin-top: 14px; color: var(--faint); font-size: 12px; display:flex; gap:8px; }
+.files { margin-top: var(--gap); color: var(--mut); }
+/* detection review */
+.dr { display:grid; grid-template-columns: 1fr 14px 320px; gap: 18px; height: calc(900px - 52px - 96px); }
+.doc { border: 1px solid var(--line); border-radius: calc(var(--rad) + 2px); padding: 28px 40px; font-family: var(--mono); font-size: 13px; line-height: 2.05; overflow:hidden; color: var(--mut); background: var(--bg); }
+[data-v="B"] .doc { border:0; padding: 8px 64px 0 0; font-size: 14px; line-height: 2.2; }
+[data-v="C"] .doc { background: var(--panel); padding: 18px 24px; font-size: 12.5px; line-height: 1.9; }
+.doc .ln { color: var(--faint); display:inline-block; width: 34px; user-select:none; }
+.det { color: var(--text); font-weight: 600; padding: 1px 4px; border-radius: 3px; border-bottom: 2px solid var(--pi); background: color-mix(in oklab, var(--pi) 9%, transparent); }
+.det.pfi { border-color: var(--pfi); background: color-mix(in oklab, var(--pfi) 10%, transparent); }
+.det.sen { border-color: var(--sen); background: color-mix(in oklab, var(--sen) 10%, transparent); }
+.det.sel { outline: 2px solid var(--acc); outline-offset: 2px; }
+.strip { border-radius: 7px; background: var(--line2); position:relative; }
+.strip i { position:absolute; left:2px; right:2px; height: 4px; border-radius: 2px; background: var(--pi); }
+.strip i.p { background: var(--pfi); } .strip i.s { background: var(--sen); }
+.strip .vp { position:absolute; left:-2px; right:-2px; top: 4%; height: 22%; border: 1.5px solid var(--faint); border-radius: 8px; }
+.insp { border-left: 1px solid var(--line); padding-left: 20px; }
+[data-v="C"] .insp { border:1px solid var(--line); border-radius: var(--rad); background: var(--panel); padding: 14px; }
+.insp h3 { margin: 0 0 4px; font-size: 15px; font-weight: 600; display:flex; align-items:center; gap: 8px; }
+.kv { display:grid; grid-template-columns: 84px minmax(0,1fr); row-gap: 12px; margin-top: 18px; }
+.kv dt { color: var(--faint); } .kv dd { margin:0; }
+.shape { word-break: break-all; font-size: 12px; font-family: var(--mono); background: var(--chip); border:1px solid var(--line); border-radius: 4px; padding: 2px 6px; }
+.status { color: var(--mut); background: var(--chip); border:1px solid var(--line); border-radius: 4px; padding: 1px 7px; font-size: 12px; }
+.locked { margin-top: 24px; padding-top: 18px; border-top: 1px solid var(--line2); color: var(--mut); font-size: 12.5px; }
+.locked .btn { margin-top: 12px; }
+.keys { display:flex; gap: 14px; margin-top: 18px; color: var(--faint); font-size: 12px; }
+.tabs { display:flex; gap: 22px; border-bottom: 1px solid var(--line); margin: -6px 0 18px; }
+.tabs span { padding: 0 0 10px; color: var(--mut); }
+.tabs span.on { color: var(--text); box-shadow: inset 0 -2px 0 var(--acc); font-weight: 550; }
+</style></head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><span class="logo"></span>Privacy</div>
+    <nav class="nav" id="nav"></nav>
+    <div class="foot"><span class="av">PN</span><span>Priya N.<br><span class="sub">Reviewer</span></span></div>
+  </aside>
+  <div class="main">
+    <header class="top">
+      <div class="crumbs" id="crumbs"></div>
+      <div class="search"><span class="ic" style="border-radius:50%;width:13px;height:13px"></span>Search scans, sources, pages<span class="kbd">⌘K</span></div>
+      <div class="theme"><span id="tl">Light</span><span id="td">Dark</span><span>Auto</span></div>
+    </header>
+    <main class="page" id="page"></main>
+  </div>
+</div>
+<script>
+const q = new URLSearchParams(location.search);
+const v = q.get("v") || "A", theme = q.get("theme") || "light", screen = q.get("screen") || "overview";
+document.body.dataset.v = v; document.body.dataset.theme = theme;
+document.getElementById(theme === "dark" ? "td" : "tl").classList.add("on");
+const items = [["Overview","overview"],["Sources"],["Scans","scans"],["Findings"],["Policies"],["Redaction"],["Reports"]];
+const active = screen === "overview" ? "Overview" : "Scans";
+document.getElementById("nav").innerHTML = items.map(([n]) => `<a class="${n===active?"on":""}"><span class="ic"></span>${n}</a>`).join("")
+  + `<div class="navsec">Admin</div><a><span class="ic"></span>Lookup</a>`;
+const crumbs = { overview: "<b>Overview</b>", configure: "Scans <span>/</span> Q3 invoices <span>/</span> <b>Configure Detection</b>", review: "Scans <span>/</span> Q3 invoices <span>/</span> <b>Detection Review</b>" };
+document.getElementById("crumbs").innerHTML = crumbs[screen];
+const page = document.getElementById("page");
+if (screen === "overview") page.innerHTML = `
+  <div class="ph"><div><h1>Overview</h1><div class="meta">Last 8 weeks · 3 sources · 12 uploads</div></div>
+    <div class="act"><span class="seg"><span>4w</span><span class="on">8w</span><span>12w</span></span><button class="btn p">＋ New Scan</button></div></div>
+  <div class="stats">
+    <div class="stat"><div class="k">Sources connected</div><div class="v num">3</div><div class="s">Finance share · CRM · HR drive</div></div>
+    <div class="stat"><div class="k">Files and tables scanned</div><div class="v num">1,284</div><div class="s">+212 this week</div></div>
+    <div class="stat"><div class="k">Found in uploads</div><div class="v num">4,912</div><div class="s">values, across 9 data types</div></div>
+    <div class="stat"><div class="k">Redacted</div><div class="v num">3,870</div><div class="bar"><i style="width:79%"></i></div><div class="s">79% of what was found</div></div>
+  </div>
+  <div class="cols">
+    <section class="sec"><h2>Risk hotspots <span class="more">View all</span></h2>
+      <table><thead><tr><th>Upload or source</th><th class="r">Not redacted</th><th>Top category</th><th>Risk</th></tr></thead><tbody>
+      <tr><td>Finance share<div class="sub">Folder · scanned 2h ago</div></td><td class="r num">412</td><td><span class="dot" style="background:var(--pfi)"></span>Financial</td><td><span class="risk h">High</span></td></tr>
+      <tr><td>Q3 invoices<div class="sub">Upload · 38 files</div></td><td class="r num">186</td><td><span class="dot" style="background:var(--pi)"></span>Personal</td><td><span class="risk h">High</span></td></tr>
+      <tr><td>CRM contacts<div class="sub">Salesforce · 4 objects</div></td><td class="r num">97</td><td><span class="dot" style="background:var(--pi)"></span>Personal</td><td><span class="risk m">Medium</span></td></tr>
+      <tr><td>HR onboarding<div class="sub">Google Drive · 61 files</div></td><td class="r num">44</td><td><span class="dot" style="background:var(--sen)"></span>Sensitive</td><td><span class="risk m">Medium</span></td></tr>
+      </tbody></table></section>
+    <section class="sec"><h2>Active scans <span class="more">All scans</span></h2>
+      <table><tbody>
+      <tr><td>Q4 vendor contracts<div class="sub">Scanning · 14 of 52 files</div></td><td class="r"><span class="prog"><i style="width:27%"></i></span></td></tr>
+      <tr><td>Finance share<div class="sub">Scheduled · every 24 hours</div></td><td class="r"><span class="chip run">Running</span></td></tr>
+      <tr><td>Board minutes<div class="sub">Completed · 0 detections</div></td><td class="r"><span class="chip">Completed</span></td></tr>
+      </tbody></table></section>
+  </div>`;
+if (screen === "configure") page.innerHTML = `
+  <div class="ph"><div><h1>Configure Detection</h1><div class="meta">Q3 invoices · 38 files ready</div></div><div class="act"><button class="btn">Back</button><button class="btn p">▶ Start Detection</button></div></div>
+  <div class="cfg">
+    <div class="opt on"><span class="radio"></span><div><h3>Every built-in data type</h3><p>Looks for all 79 types. Choose what to redact later, in the redaction job.</p>
+      <div class="cats"><span><span class="dot" style="background:var(--pi)"></span>Personal 39</span><span><span class="dot" style="background:var(--phi)"></span>Health 8</span><span><span class="dot" style="background:var(--pfi)"></span>Financial 9</span><span><span class="dot" style="background:var(--sen)"></span>Sensitive 16</span><span><span class="dot" style="background:var(--oid)"></span>Online IDs 6</span><span><span class="dot" style="background:var(--cred)"></span>Credentials 1</span></div></div></div>
+    <div class="opt" style="margin-top:10px"><span class="radio"></span><div><h3>A saved policy</h3><p>Start from Finance team default or another saved policy.</p></div></div>
+    <div class="field"><label>How sure should we be?</label><span class="seg"><span class="on">Balanced</span><span>Strict</span></span><div class="note">Balanced flags everything the scanner finds. You'll review more.</div></div>
+    <div class="adv"><span>›</span><b>Advanced</b><span>Regulation packs, individual data types, custom types</span></div>
+    <div class="note">A regulation pack switches on data types; it does not establish that the regulation applies to your files.</div>
+    <div class="files">38 files · invoices-q3.pdf, vendor-list.xlsx, notes-q3.txt and 35 more</div>
+  </div>`;
+if (screen === "review") page.innerHTML = `
+  <div class="ph"><div><h1>notes-q3.txt</h1><div class="meta">6 detections · read-only · nothing is redacted here</div></div><div class="act"><button class="btn">Back to Results</button><button class="btn p">Start Redaction Job</button></div></div>
+  <div class="tabs"><span class="on">notes-q3.txt · 6</span><span>invoices-q3.pdf · 41</span><span>vendor-list.xlsx · 128</span><span class="sub">+35 files</span></div>
+  <div class="dr">
+    <div class="doc">
+      <div><span class="ln">1</span>XXXXXX XXXXX — XXXXXXXXX XXXXX XXXX</div>
+      <div><span class="ln">2</span>XXXX: <span class="det sel">XXXX.XXXXXX@XXXXXXX.XXX</span></div>
+      <div><span class="ln">3</span>XXXXX: <span class="det">+XX XXXXX XXXXX</span></div>
+      <div><span class="ln">4</span>XXXXXXX XX XXX XXXXXXX XXXX XXXXXXX XXXX</div>
+      <div><span class="ln">5</span>XXXX: <span class="det pfi">XXXX XXXX XXXX XXXX</span> XXX XXXXX</div>
+      <div><span class="ln">6</span>XXXXXXX XX XXXXXX XX XXX XXXXXXX</div>
+      <div><span class="ln">7</span>XXXXXXX: <span class="det">XXXXX XXXXXX</span>, XX XXXXX</div>
+      <div><span class="ln">8</span>XXXX XX XXXXXXX XXXXXXX XX XXXXXXXXXX.</div>
+      <div><span class="ln">9</span>XXXXXXXX: <span class="det sen">XXXXXXXX XXXXXXXXX</span></div>
+      <div><span class="ln">10</span>XXX XXXXXXX XXXX XXX XXXXXX XX XXXXX</div>
+      <div><span class="ln">11</span>XXXX: <span class="det">XXXXXXXXXX</span> · XXXXX XX</div>
+      <div><span class="ln">12</span>XXXXXXX XXXXX XXXX XXX XXXXXXX.</div>
+    </div>
+    <div class="strip"><span class="vp"></span><i style="top:8%"></i><i style="top:12%"></i><i class="p" style="top:19%"></i><i style="top:27%"></i><i class="s" style="top:34%"></i><i style="top:41%"></i></div>
+    <aside class="insp">
+      <h3><span class="dot" style="background:var(--pi)"></span>Email address</h3><div class="sub">Detection 1 of 6 · line 2</div>
+      <dl class="kv">
+        <dt>Shape</dt><dd><span class="shape">XXXX.XXXXXX@XXXXXXX.XXX</span></dd>
+        <dt>Found by</dt><dd>Rules</dd>
+        <dt>Why</dt><dd>Format candidate</dd>
+        <dt>Score</dt><dd class="num">0.91 <span class="sub">uncalibrated</span></dd>
+        <dt>Status</dt><dd><span class="status">Detected</span></dd>
+      </dl>
+      <div class="keys"><span><span class="kbd">J</span> next</span><span><span class="kbd">K</span> previous</span></div>
+      <div class="locked">The original text is hidden. Showing it is recorded with your name.<br><button class="btn">Show Original</button></div>
+    </aside>
+  </div>`;
+</script>
+</body></html>

@@ -310,3 +310,12 @@
   false positive gap T52b removed. tests/unit/test_followups.py now pins the narrowness: a
   labelled number of any card's shape (16 or 19 digits from 978/979, a 13-digit Visa) is still
   a card candidate.
+
+## From /plan-ceo-review of the UI redesign, 2026-11-27 (docs/plans/2026-11-27-ui-redesign-plan.md)
+
+- [ ] **Person lookup over uploads (P2).** Deferred by decision R6 (D12): the lookup screen
+  (web W56, E3) searches scheduled sources only, as POST /v1/lookup does
+  (src/pii_app/api/routes.py:2049), and says so on screen. An upload scan still holding files
+  (up to PII_RETENTION_DAYS, 7 by default) is not searched, so a person's value there is not
+  found. Needs: a keyed fingerprint match over upload findings, under the K8 and K15 rules, and
+  tests; then the screen drops its "uploads are not searched" line.
