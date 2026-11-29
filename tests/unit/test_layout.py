@@ -55,7 +55,8 @@ def test_the_evaluation_data_and_gates_have_their_own_folders():
     assert evaluate.GATES == ROOT / "config" / "eval_gates.yaml"
     assert set(yaml.safe_load(evaluate.GATES.read_text())) == {
         "recall_high_risk_min", "precision_all_min", "benign_doc_flag_rate_max",
-        "per_source_f1_max_gap"}
+        "per_source_f1_max_gap",
+        "release_regression_tolerance", "release_limits_enforced_from"}  # gap T66: the release gate
     assert not (ROOT / "tests" / "eval").exists()
 
 

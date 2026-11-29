@@ -6,3 +6,11 @@ precision_all_min: 0.85           # every entity, exact values; a keyword-only m
                                   # category the document has a labelled value of is not counted
 benign_doc_flag_rate_max: 0.10    # documents with no person that get any finding
 per_source_f1_max_gap: 0.05       # best against worst document family
+
+# The release gate (gap T66; scripts/release-gate). A release fails when a measure above is
+# worse than in the last recorded release (data/gold/model/results/release.json) by more than
+# this, or when the benign corpus has more false positives (a count, no tolerance).
+release_regression_tolerance: 0.01
+# Each limit above blocks a release once it has passed in a recorded release. From this date
+# (YYYY-MM-DD) every limit blocks, passed before or not. None: the ratchet alone.
+release_limits_enforced_from: null

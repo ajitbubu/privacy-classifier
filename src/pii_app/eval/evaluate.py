@@ -232,13 +232,20 @@ def check_gates(found: dict[str, Any], benign: dict[str, Any],
             for name, value, limit, kind in checks]
 
 
+def gate_inputs(pipeline: Pipeline) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The whole pipeline's results on the model corpus and the benign corpus, as the gates
+    score them."""
+    found = evaluate(pipeline, classes=CLASSES, parts=PARTS, mentions=MENTIONS, **MODEL)
+    benign = evaluate(pipeline, classes=CLASSES, parts=PARTS, mentions=MENTIONS, **BENIGN)
+    return found, benign
+
+
 def run_gates(pipeline: Pipeline) -> bool:
     """Print each gate for this pipeline; True when all pass."""
     import yaml
 
     gates = yaml.safe_load(GATES.read_text())
-    found = evaluate(pipeline, classes=CLASSES, parts=PARTS, mentions=MENTIONS, **MODEL)
-    benign = evaluate(pipeline, classes=CLASSES, parts=PARTS, mentions=MENTIONS, **BENIGN)
+    found, benign = gate_inputs(pipeline)
     results = check_gates(found, benign, gates)
     print(f"gates for {pipeline.model_reference or 'rules only'} "
           f"(model corpus {found['documents']} docs, benign corpus {benign['documents']} docs)")
@@ -250,23 +257,25 @@ def run_gates(pipeline: Pipeline) -> bool:
     return all(passed for *_, passed in results)
 
 
+def model_pipeline(refusal: str) -> Pipeline:
+    """The whole pipeline (rules and the configured model, with the verifier and adjudicator
+    when set: gap T28d); SystemExit(refusal) when no model is configured."""
+    from pii_app.providers import build_adjudicator, build_model_detector, build_verifier
+    from pii_app.settings import load_settings
+
+    settings = load_settings()
+    detector = build_model_detector(settings)
+    if detector is None:
+        raise SystemExit(refusal)
+    return Pipeline(model_detector=detector, model_revision=settings.model_revision,
+                    verifier=build_verifier(settings), adjudicator=build_adjudicator(settings))
+
+
 def main() -> None:
     if "--gates" in sys.argv:
         pipeline = Pipeline()
         if "--provider" in sys.argv:
-            from pii_app.providers import build_model_detector
-            from pii_app.settings import load_settings
-
-            settings = load_settings()
-            detector = build_model_detector(settings)
-            if detector is None:
-                raise SystemExit("PII_NER_PROVIDER=none: leave out --provider to gate the rules")
-            from pii_app.providers import build_adjudicator, build_verifier
-
-            # gap T28d: with PII_VERIFIER_PATH set, the gates include the verifier.
-            pipeline = Pipeline(model_detector=detector, model_revision=settings.model_revision,
-                                verifier=build_verifier(settings),
-                                adjudicator=build_adjudicator(settings))
+            pipeline = model_pipeline("PII_NER_PROVIDER=none: leave out --provider to gate the rules")
         raise SystemExit(0 if run_gates(pipeline) else 1)
     benign = "--benign" in sys.argv
     if "--provider" in sys.argv:

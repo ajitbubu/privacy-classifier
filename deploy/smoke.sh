@@ -8,6 +8,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 IMAGE="${1:-privacy-classifier:smoke}"
 
+# gap T66: no image of a detection change that has no release gate run on file (no model needed)
+PYTHONPATH="$PWD/src" "${PYTHON:-$( [ -x .venv/bin/python ] && echo .venv/bin/python || echo python3 )}" \
+  -m pii_app.eval.release_gate --check || { echo "FAIL: run scripts/release-gate with the model" >&2; exit 1; }
+
 docker build --build-arg EXTRAS="postgres" -t "$IMAGE" .
 
 uid="$(docker run --rm --entrypoint id "$IMAGE" -u)"
