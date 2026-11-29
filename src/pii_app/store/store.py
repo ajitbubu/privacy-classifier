@@ -1865,6 +1865,51 @@ class Store:
                 .order_by(sources.c.name)
             ).scalars())
 
+    def upload_matches(self, entity: str, normalization_version: str,
+                       digests: dict[str, str]) -> list[Any]:
+        """TODOS.md (redesign R6): upload files whose current results hold a value with one of
+        these digests, in upload scans still holding their files. Deleting the files removes
+        their occurrences, so a deleted upload is never matched. One row per file, with how
+        many places in it (occurrences); names are the masked display names."""
+        with self._read() as conn:
+            return list(conn.execute(
+                sa.select(scans.c.id.label("scan_id"), scans.c.name.label("scan"),
+                          scan_files.c.id.label("file_id"), scan_files.c.display_name.label("file"),
+                          sa.func.count(occurrences.c.id).label("places"))
+                .select_from(occurrences)
+                .join(scan_files, (occurrences.c.scan_file_id == scan_files.c.id)
+                      & (occurrences.c.run_id == scan_files.c.run_id))
+                .join(scans, scan_files.c.scan_id == scans.c.id)
+                .join(findings, occurrences.c.finding_id == findings.c.id)
+                .where(scans.c.files_state == "present")
+                .where(findings.c.entity == entity)
+                .where(findings.c.normalization_version == normalization_version)
+                .where(sa.or_(*[
+                    (findings.c.key_id == key_id) & (findings.c.value_digest == digest)
+                    for key_id, digest in digests.items()]))
+                .group_by(scans.c.id, scans.c.name, scans.c.created_ms, scan_files.c.id,
+                          scan_files.c.display_name, scan_files.c.ordinal)
+                .order_by(scans.c.created_ms.desc(), scans.c.id, scan_files.c.ordinal)
+            ).all())
+
+    def uploads_awaiting_rescan(self, entity: str, normalization_version: str) -> list[Any]:
+        """Upload scans still holding files whose current findings of this entity were
+        fingerprinted under other normalization rules: they cannot be compared until scanned
+        again (uploads are not rescanned on their own)."""
+        with self._read() as conn:
+            return list(conn.execute(
+                sa.select(scans.c.id.label("scan_id"), scans.c.name.label("scan")).distinct()
+                .select_from(occurrences)
+                .join(scan_files, (occurrences.c.scan_file_id == scan_files.c.id)
+                      & (occurrences.c.run_id == scan_files.c.run_id))
+                .join(scans, scan_files.c.scan_id == scans.c.id)
+                .join(findings, occurrences.c.finding_id == findings.c.id)
+                .where(scans.c.files_state == "present")
+                .where(findings.c.entity == entity)
+                .where(findings.c.normalization_version != normalization_version)
+                .order_by(scans.c.name, scans.c.id)
+            ).all())
+
     # --- custom data types ---------------------------------------------------------
 
     MAX_CUSTOM_TYPES = 100

@@ -3,7 +3,8 @@
 The caller gives a data type and a value ("IN_AADHAAR", "1234 5678 9012").
 The value is normalized and fingerprinted exactly as at detection time, under
 the active key and every retired key, and matched against stored findings of
-scheduled sources. Two spellings of one identifier therefore match the same
+scheduled sources, and of upload scans still holding their files (TODOS.md, redesign R6:
+answered apart, since uploads count places in a file and sources count values; web K15). Two spellings of one identifier therefore match the same
 findings, and so does a finding still stored under a retired key.
 
 The value is used in memory only: never stored, logged or returned. A match
@@ -36,6 +37,23 @@ def lookup(store: Store, keyring: KeyRing, entity: str, value: str) -> list[dict
          "suppressed": row.suppressed_by is not None}
         for row in rows
     ]
+
+
+def upload_matches(store: Store, keyring: KeyRing, entity: str, value: str) -> list[dict[str, Any]]:
+    """Upload files whose current results hold the value: the scan, the file's masked name
+    and how many places in it. Never the value, and never a deleted upload."""
+    fingerprint = keyring.fingerprint(entity, value)
+    digests = {fingerprint.key_id: fingerprint.digest, **fingerprint.retired}
+    return [{"scan_id": row.scan_id, "scan": row.scan, "file_id": row.file_id,
+             "file": row.file, "places": row.places}
+            for row in store.upload_matches(entity, fingerprint.normalization_version, digests)]
+
+
+def uploads_awaiting_rescan(store: Store, entity: str) -> list[dict[str, str]]:
+    from .normalize import NORMALIZATION_VERSION
+
+    return [{"scan_id": row.scan_id, "scan": row.scan}
+            for row in store.uploads_awaiting_rescan(entity, NORMALIZATION_VERSION)]
 
 
 def sources_awaiting_rescan(store: Store, entity: str) -> list[str]:

@@ -560,13 +560,19 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   }
 });
 
-// web W56 (redesign E3, R6): the person lookup over scheduled sources; the value goes in the
-// request body only and is gone from the page afterwards; each lookup is listed (never the value)
-test("10b. person lookup: no value kept, the lookup recorded", async ({ page }) => {
+// web W56 (redesign E3, R6): the person lookup over scheduled sources and upload scans still
+// holding their files (TODOS.md); the value goes in the request body only and is gone from the
+// page afterwards; each lookup is listed (never the value)
+test("10b. person lookup: an upload found, no value kept, the lookup recorded", async ({ page }) => {
   const value = "lookup.person@example.org";
+  await uploadAndConfigure(page, [file("person.txt", `Write to ${value} about the claim.\n`)]);
+  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await page.getByRole("link", { name: "View Results" }).click();
+  await expect(page).toHaveURL(/\/scans\/[^/]+\/results/);
+  const scanId = page.url().split("/scans/")[1].split("/")[0];
   await page.goto("/lookup");
   await expect(page.getByRole("heading", { name: "Person Lookup", level: 1 })).toBeVisible();
-  await expect(page.getByText(/Uploads are not searched/)).toBeVisible();
+  await expect(page.getByText(/Searches scheduled sources and upload scans still holding their files/)).toBeVisible();
   const type = page.getByRole("group", { name: "Data type" });
   await type.getByRole("button").first().click();
   await type.getByRole("option", { name: "Email address" }).click();
@@ -580,6 +586,9 @@ test("10b. person lookup: no value kept, the lookup recorded", async ({ page }) 
   expect(request.postDataJSON()).toEqual({ entity: "EMAIL", value });
   const where = page.getByRole("region", { name: "Where It Was Found" });
   await expect(where).toContainText("Email address:");
+  await expect(where).toContainText("Found in 1 file in 1 upload scan still holding their files.");
+  await expect(where.getByRole("link", { name: "person.txt" })).toHaveAttribute(
+    "href", new RegExp(`^/scans/${scanId}/detections\\?file=`));
   await expect(field).toHaveValue("");
   expect(await page.content()).not.toContain(value);
   expect(page.url()).not.toContain("example");

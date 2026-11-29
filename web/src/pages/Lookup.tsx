@@ -1,16 +1,19 @@
 /**
  * Person lookup (web W56, redesign E3, R6): where a person's identifier was found in scheduled
- * sources, to answer a request about their data (GDPR Art. 15 and 17, DPDP, CCPA). Admins only,
- * as the API (POST /v1/lookup, named sign-in; every lookup recorded: who, data type, how many).
+ * sources and in upload scans still holding their files, to answer a request about their data
+ * (GDPR Art. 15 and 17, DPDP, CCPA). Admins only, as the API (POST /v1/lookup, named sign-in;
+ * every lookup recorded: who, data type, how many).
  *
  * The value is typed, sent in the request body only and cleared from the field after every
  * outcome (matches, none, or an error); autocomplete off, never in the address or the browser's
- * storage, never shown back. Uploads are not searched (R6), and the screen says so. No match is
- * not absence: the value may be in something not read, or not detected, and sources awaiting a
- * rescan cannot be compared (they are named).
+ * storage, never shown back. Sources and uploads are answered apart (web K15: a source counts
+ * values, an upload counts places in a file). No match is not absence: the value may be in
+ * something not read, or not detected, and sources or upload scans awaiting a rescan cannot be
+ * compared (they are named). A deleted upload is never searched.
  */
 import { Search } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type { LookupMatch, LookupResult } from "../api/types";
@@ -75,6 +78,9 @@ export function Lookup() {
   const found = (result?.matches ?? []).filter(held);
   const others = (result?.matches ?? []).filter((m) => !held(m));
   const sources = new Set(found.map((m) => m.source));
+  const uploads = result?.uploads ?? [];
+  const uploadScans = new Set(uploads.map((u) => u.scan_id));
+  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
   return (
     <>
@@ -99,8 +105,8 @@ export function Lookup() {
             <Search aria-hidden="true" />{pending ? "Searching…" : "Search"}
           </Button>
         </form>
-        <p className="muted lookup-note">Uploads are not searched: only scheduled sources. The value is sent
-          once and cleared; it is never stored, logged or shown back.</p>
+        <p className="muted lookup-note">Searches scheduled sources and upload scans still holding their files.
+          The value is sent once and cleared; it is never stored, logged or shown back.</p>
       </section>
 
       {problem && <p role="alert" className="inline-error">{problem}</p>}
@@ -113,7 +119,7 @@ export function Lookup() {
               ? `${typeName(result.entity)}: found in ${found.length} ${found.length === 1 ? "place" : "places"} in ${sources.size} ${sources.size === 1 ? "source" : "sources"}.`
               : `${typeName(result.entity)}: no match in scheduled sources.`}
           </p>
-          {found.length === 0 && (
+          {found.length === 0 && uploads.length === 0 && (
             <p className="muted">No match does not mean it isn't held: it may be in something that wasn't read,
               or wasn't detected.</p>
           )}
@@ -137,6 +143,36 @@ export function Lookup() {
             <p role="status" className="banner banner-info">
               Not compared yet, awaiting a rescan: {result.awaiting_rescan.join(", ")}. A match there can't be
               ruled out until they run again.
+            </p>
+          )}
+
+          <h3 className="section-title lookup-subtitle">In Upload Scans</h3>
+          <p className="lookup-summary">
+            {uploads.length > 0
+              ? `Found in ${plural(uploads.length, "file", "files")} in ${plural(uploadScans.size, "upload scan", "upload scans")} still holding their files.`
+              : "No match in upload scans still holding their files."}
+          </p>
+          {uploads.length > 0 && (
+            <div className="dv-table">
+              <table>
+                <thead><tr><th scope="col">Scan</th><th scope="col">File</th>
+                  <th scope="col" className="num">Places</th></tr></thead>
+                <tbody>
+                  {uploads.map((u) => (
+                    <tr key={u.file_id}>
+                      <td>{u.scan}</td>
+                      <td><Link to={`/scans/${u.scan_id}/detections?file=${encodeURIComponent(u.file_id)}`}>{u.file}</Link></td>
+                      <td className="num">{u.places}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          {result.uploads_awaiting_rescan.length > 0 && (
+            <p role="status" className="banner banner-info">
+              Not compared yet, scanned under older rules: {result.uploads_awaiting_rescan.map((s) => s.scan).join(", ")}.
+              Scan them again to compare.
             </p>
           )}
         </section>
