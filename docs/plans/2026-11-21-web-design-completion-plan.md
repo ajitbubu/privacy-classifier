@@ -772,6 +772,30 @@ Restyle only: the flow, routes and steps stay (redesign R4). Detection and redac
   the Redacted Log stays a tab of Scan Results and the sign-in form keeps its card, both in the new
   tokens. e2e flow 10 visits Lookup too; flow 10b checks the lookup keeps no value.
 
+### Phase 6 — the Data Inventory (docs/designs/data-inventory.md; office hours, eng, design and eng re-review)
+
+The DPO's live replacement for the inventory spreadsheet (memo docs/memos/data-inventory-dpo.md;
+demo test by 2026-12-13). Decisions are cited by the design doc's IDs: eng D9-D44, design DD3-DD22.
+
+- [x] **W60** One spreadsheet guard and one data-type name for every export (D16, D17, D25, D28):
+  a public guard (prefixes = + - @ tab CR) used by the job report, the Reports page, the Redacted
+  Log and Findings exports, CSV with a leading ', XLSX with every cell typed text; one public
+  type_name in policy/catalog.py replacing the copies in api/findings.py and api/reports.py. The
+  Findings export gains the tab and CR prefixes; every other column, order and value unchanged.
+  Built 2026-11-29: transform/spreadsheet.py csv_cell (the four exports' copies removed) and
+  policy/catalog.py type_name; XLSX text cells come with the first XLSX export (W62).
+- [ ] **W61** An owner per scheduled source (D14, D19, D29), migration 0033 with a downgrade: keyed
+  by source name so it can be set before the first run, admin only, audited (who, when), at most
+  200 characters, refused for the shared key and unknown names.
+- [ ] **W62** The inventory server, api/inventory.py and its routes (D12-D44): systems with their
+  objects (latest listing only; mail rolled up per mailbox), object type and shape derived on the
+  server, groups, the data-type filter (any of), counting and risk from the findings still
+  standing, "Column names only" and "Sampled" states, the two per-source caches, and the CSV and
+  XLSX export with its About sheet.
+- [ ] **W63** The Inventory section (DD3-DD21): /inventory and /inventory/sources/<name>, the
+  three counts, filters and groups in the URL, the states, the inline owner edit for admins,
+  narrow-screen layouts, keyboard and screen-reader behaviour, Inventory second in the sidebar.
+
 ## PRD coverage
 
 | PRD | Status today | Task | | PRD | Status today | Task |

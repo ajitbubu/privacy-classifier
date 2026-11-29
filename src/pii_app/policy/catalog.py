@@ -200,6 +200,14 @@ def label_for(entity: str) -> str:
     return entity.removeprefix("CUSTOM_").replace("_", " ")
 
 
+def type_name(entity: str) -> str:
+    """Plain name shown and exported for a data type (web W60): the catalog's name, or a custom
+    type's id without the prefix in title case (CUSTOM_EMPLOYEE_CODE -> Employee Code)."""
+    if entity in DATA_TYPES:
+        return DATA_TYPES[entity][1]
+    return entity.removeprefix("CUSTOM_").replace("_", " ").title()
+
+
 CUSTOM_CATEGORY = ("custom", "Custom")
 CUSTOM_EXAMPLE = "XXXXXXXX"  # web K1: a custom type has no example; a shape of its own
 

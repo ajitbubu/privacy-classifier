@@ -3,6 +3,8 @@ apart (web K15); each upload item has the outcome Scan Results gives it; a sourc
 open until a reviewer marks it Not Sensitive; rows carry shapes, never values (web K1); the
 CSV export cannot run as a spreadsheet formula. Invented values."""
 
+import csv
+import io
 import json
 
 from test_decisions import PHONE_AND_EMAIL
@@ -148,3 +150,8 @@ def test_export_neutralises_formulas(env, monkeypatch):  # noqa: F811
     [header, line] = export_csv(store, "uploads", "all", None, None, None, "").splitlines()
     assert header.startswith("scope,status,reason,data_type")
     assert "'=cmd|1" in line and "'+evil.txt" in line and "'@x" in line
+    # web W60: the shared guard also catches a leading tab or carriage return
+    row.update(source_name="\tcmd", location="\revil.txt")
+    [record] = list(csv.reader(io.StringIO(
+        export_csv(store, "uploads", "all", None, None, None, "")), strict=True))[1:]
+    assert "'\tcmd" in record and "'\revil.txt" in record

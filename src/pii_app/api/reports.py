@@ -16,11 +16,12 @@ import csv
 import io
 from typing import Any, Literal
 
-from ..jobs.report import _STYLE, _cell, _e, _table, _when
-from ..policy.catalog import CUSTOM_EXAMPLE, DATA_TYPES, PACK_LABELS, pack_entities
+from ..jobs.report import _STYLE, _e, _table, _when
+from ..policy.catalog import CUSTOM_EXAMPLE, DATA_TYPES, PACK_LABELS, pack_entities, type_name
 from ..policy.policy import FRAMEWORKS
 from ..store.store import Store, StoreError
 from ..transform.results import results
+from ..transform.spreadsheet import csv_cell
 from .overview import category_of, overview
 
 Kind = Literal["summary", "inventory", "record", "risk"]
@@ -39,10 +40,6 @@ class ReportError(Exception):
     def __init__(self, code: str):
         self.code = code
         super().__init__(code)
-
-
-def _type_name(entity: str) -> str:
-    return DATA_TYPES[entity][1] if entity in DATA_TYPES else entity.removeprefix("CUSTOM_").replace("_", " ").title()
 
 
 def _example(entity: str) -> str:
@@ -91,7 +88,7 @@ def _inventory(store: Store) -> tuple[str, list[str], list[list[Any]], set[str]]
     for scan, view in _upload_scans(store):
         for t in view["by_type"]:
             seen.add(t["entity"])
-            rows.append(["upload", scan["name"], "upload", _type_name(t["entity"]),
+            rows.append(["upload", scan["name"], "upload", type_name(t["entity"]),
                          category_of(t["entity"]), "items", t["detected"], t["redacted"]])
     for source in store.scheduled_sources():
         by_entity: dict[str, int] = {}
@@ -101,7 +98,7 @@ def _inventory(store: Store) -> tuple[str, list[str], list[list[Any]], set[str]]
             rows.append(["source", source["name"], source["kind"], "", "", "values", 0, ""])
         for entity, count in sorted(by_entity.items()):
             seen.add(entity)
-            rows.append(["source", source["name"], source["kind"], _type_name(entity),
+            rows.append(["source", source["name"], source["kind"], type_name(entity),
                          category_of(entity), "values", count, ""])
     return TITLES["inventory"], columns, rows, seen
 
@@ -118,7 +115,7 @@ def _record(store: Store, scan_id: str) -> tuple[str, list[str], list[list[Any]]
         return [item["detected"], item["redacted"], item["not_redacted"], item["awaiting"]]
 
     rows: list[list[Any]] = [["total", scan["name"], "", *counts(view["totals"]), "", ""]]
-    rows += [["data_type", _type_name(t["entity"]), "", *counts(t), "", ""] for t in view["by_type"]]
+    rows += [["data_type", type_name(t["entity"]), "", *counts(t), "", ""] for t in view["by_type"]]
     rows += [["file", f["name"], f["coverage"] or "not_scanned", *counts(f), f["outcome"],
               f["outcome_reason"] or ""] for f in view["files"]]
     run = view["run"]
@@ -157,15 +154,15 @@ def build_report(store: Store, kind: Kind, fmt: Format, now_ms: int, actor: str,
         title, columns, rows, seen, meta = _record(store, scan_id)
     else:
         title, columns, rows, seen = _risk(store, now_ms)
-    example_rows = [[_type_name(e), _example(e)] for e in sorted(seen)] if examples else []
+    example_rows = [[type_name(e), _example(e)] for e in sorted(seen)] if examples else []
     meta = [("Made by", actor), ("Made", _when(now_ms)), *meta]
     if fmt == "csv":
         out = io.StringIO()
         writer = csv.writer(out)
         writer.writerow(columns)
-        writer.writerows([_cell(v) for v in row] for row in rows)
+        writer.writerows([csv_cell(v) for v in row] for row in rows)
         for name, shape in example_rows:
-            writer.writerow([_cell(v) for v in ["example", name, shape]])
+            writer.writerow([csv_cell(v) for v in ["example", name, shape]])
         return title, out.getvalue(), len(rows)
     parts = [f"<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>{_e(title)}</title>",
              f"<style>{_STYLE}</style></head><body><h1>{_e(title)}</h1>",

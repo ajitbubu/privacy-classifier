@@ -28,6 +28,7 @@ from ..store.store import Store
 from .preview import section_output
 from .redact import RedactionError, mask, style_options
 from .redact_image import IMAGE_FORMATS
+from .spreadsheet import csv_cell
 
 FROM_SHAPE = ("blackout", "asterisks", "label")
 CSV_COLUMNS = ["data_type", "masked_output", "shape", "file", "location", "style", "drawn",
@@ -84,19 +85,12 @@ def redacted_log(store: Store, scan_id: str, *, entity: str | None = None,
                     "approved_ms": run["approved_ms"]}}
 
 
-def _cell(value: Any) -> str:
-    """A leading = + - @ (a shape can start with +) is prefixed with ' so a spreadsheet does
-    not run it as a formula."""
-    text = "" if value is None else str(value)
-    return "'" + text if text.startswith(("=", "+", "-", "@", "\t", "\r")) else text
-
-
 def log_csv(store: Store, scan_id: str, **filters: Any) -> str:
     """Every row that matches the filters, as CSV."""
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(CSV_COLUMNS)
     for r in redacted_log(store, scan_id, **filters)["rows"]:
-        writer.writerow([_cell(r[k]) for k in ("entity", "masked_output", "shape", "file", "locus",
+        writer.writerow([csv_cell(r[k]) for k in ("entity", "masked_output", "shape", "file", "locus",
                                                "style", "drawn", "redacted_ms", "approved_by")])
     return out.getvalue()

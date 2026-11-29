@@ -18,6 +18,7 @@ from typing import Any, TextIO
 
 from ..schema import resolved_by
 from ..store.store import CHANGES_STATUSES, Store
+from ..transform.spreadsheet import csv_cell
 from .diff import finding_status
 from .jobs import TIER_ORDER
 
@@ -34,15 +35,6 @@ def _over(asset: Any) -> str:
 
     return "+".join(exceeded((asset.asset_metadata or {}).get("retention", [])))
 
-_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
-
-
-def _cell(value: object) -> str:
-    """Neutralize spreadsheet formula injection from attacker-chosen names."""
-    text = "" if value is None else str(value)
-    return "'" + text if text.startswith(_FORMULA_PREFIXES) else text
-
-
 def write_csv(store: Store, source_id: str, out: TextIO) -> int:
     """Write the report for one source. Returns the number of data rows."""
     writer = csv.writer(out)
@@ -56,14 +48,14 @@ def write_csv(store: Store, source_id: str, out: TextIO) -> int:
     for asset in store.assets_for_source(source_id):
         items = by_asset.get(asset.id, [])
         if not items:
-            writer.writerow([_cell(v) for v in (
+            writer.writerow([csv_cell(v) for v in (
                 asset.locator, asset.coverage, asset.tier, "", "", "", "", "", "",
                 "", "asset_not_listed" if asset.id in unlisted else "", "", _over(asset),
             )])
             rows += 1
             continue
         for item in items:
-            writer.writerow([_cell(v) for v in (
+            writer.writerow([csv_cell(v) for v in (
                 asset.locator, asset.coverage, asset.tier, item.entity,
                 item.structural_path, item.internal_label, "+".join(item.detectors),
                 item.first_seen_run_id, item.last_seen_run_id,
@@ -169,7 +161,7 @@ def write_scan_report(results: dict[str, Any], out: TextIO) -> int:
             reasons[0]["code"] if reasons else item["error_code"], *counts(item),
             item["outcome"], item["outcome_reason"],
         ])
-    writer.writerows([_cell(value) for value in row] for row in rows)
+    writer.writerows([csv_cell(value) for value in row] for row in rows)
     return len(rows)
 
 
