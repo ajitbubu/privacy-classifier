@@ -641,23 +641,23 @@ this plan); no diagram in web/src describes layout. None stale.
 Synthesized from this review's findings. Each task derives from a specific finding above. Run with
 Claude Code or Codex; checkbox as you ship. Effort ratios: features ~30x, tests ~50x.
 
-- [ ] **T1 (P1, human: ~2d / CC: ~1h)** — design — P0 look gate: mockups of Overview, Configure, Detection Review, light and dark, variants; user picks
+- [x] **T1 (P1, human: ~2d / CC: ~1h)** — design — P0 look gate: mockups of Overview, Configure, Detection Review, light and dark, variants; user picks (done: look C chosen, PR #68)
   - Surfaced by: Outside voice 5 (O3, D17)
   - Files: to be determined (design artifacts)
   - Verify: the user's pick recorded in the W52 plan entry
-- [ ] **T2 (P1, human: ~2w / CC: ~6h)** — web — P1 foundation: tokens light/dark, all 49 app.css colors, mono font, shell, primitives, palette, theme switch
+- [x] **T2 (P1, human: ~2w / CC: ~6h)** — web — P1 foundation: tokens light/dark, all 49 app.css colors, mono font, shell, primitives, palette, theme switch (done: P1 foundation, PR #68)
   - Surfaced by: Sections 1, 11; O2; E4; E5
   - Files: web/src/styles/tokens.css, web/src/styles/app.css, web/src/shell/*, web/src/components/*, web/package.json
   - Verify: cd web && npm test && npm run build && npm run check:bundle; AA and DS-variable tests; 375 px e2e
-- [ ] **T3 (P1, human: ~1.5w / CC: ~4h)** — web — P2 most-seen screens with R3 folding and the R5 default
+- [x] **T3 (P1, human: ~1.5w / CC: ~4h)** — web — P2 most-seen screens with R3 folding and the R5 default (done: P2, PR #70)
   - Surfaced by: R3, R5; outside voice 3
   - Files: web/src/pages/{Overview,RunningScans,Upload,Configure,ScanProgress,ScanResults}.tsx, web/src/setup.ts, web/e2e/flows.spec.ts
   - Verify: npm test; npx playwright test (flows 1-2b)
-- [ ] **T4 (P1, human: ~2w / CC: ~6h)** — web + api — P3 viewer, redaction screens, receipt API with migration 0032
+- [x] **T4 (P1, human: ~2w / CC: ~6h)** — web + api — P3 viewer, redaction screens, receipt API with migration 0032 (done: P3 viewer, receipts, migration 0032, PR #71)
   - Surfaced by: E1, E2, O1; outside voice 1, 4
   - Files: web/src/components/DocumentViewer.tsx, web/src/pages/{DetectionReview,RedactionStyle,RedactionPreview,RedactionSideBySide,Redaction}.tsx, src/pii_app/api/routes.py, src/pii_app/transform/receipt.py, src/pii_app/store/store.py, src/pii_app/store/migrations/versions/0032_*.py
   - Verify: pytest; ruff; mypy; npm test; playwright flows 3, 8, 9
-- [ ] **T5 (P1, human: ~1.5w / CC: ~4h)** — web — P4 section screens and the lookup screen
+- [x] **T5 (P1, human: ~1.5w / CC: ~4h)** — web — P4 section screens and the lookup screen (done: P4 sections and lookup, PR #72)
   - Surfaced by: E3, R6
   - Files: web/src/pages/{Sources,Findings,Policies,Reports,RedactedLog}.tsx, web/src/pages/Lookup.tsx, web/src/App.tsx
   - Verify: npm test; playwright flow 10; lookup storage/URL test
@@ -898,31 +898,31 @@ P3 the receipt API (Python) and the viewer (web) can be built in parallel and me
 
 ## Implementation Tasks (eng)
 
-- [ ] **ET1 (P1, human: ~4h / CC: ~20min)** — cli — `privacy-scan migrate --to <revision>` with a confirmation flag
+- [x] **ET1 (P1, human: ~4h / CC: ~20min)** — cli — `privacy-scan migrate --to <revision>` with a confirmation flag (done: PR #71 (8cbd076))
   - Surfaced by: Outside voice 1 (E-O1, eng D2)
   - Files: src/pii_app/cli.py, src/pii_app/store/store.py, tests/integration/test_store.py
   - Verify: pytest: 0032 upgrade, downgrade to 0031, upgrade again; refusal without the flag
-- [ ] **ET2 (P1, human: ~1d / CC: ~30min)** — api — migration 0032: redaction_files.counts (per type, labelled written/approved) and redaction_runs.versions; record_redaction_file freezes counts for every status
+- [x] **ET2 (P1, human: ~1d / CC: ~30min)** — api — migration 0032: redaction_files.counts (per type, labelled written/approved) and redaction_runs.versions; record_redaction_file freezes counts for every status (done: PR #71)
   - Surfaced by: O1, E-O6, E-O7
   - Files: src/pii_app/store/migrations/versions/0032_*.py, src/pii_app/store/store.py, src/pii_app/transform/redaction_service.py
   - Verify: pytest: counts unchanged after Delete Scan Files Now for verified, not_redacted, failed; versions recorded at run start
-- [ ] **ET3 (P1, human: ~1d / CC: ~30min)** — api — receipt route (JSON, PDF), receipt_viewed in SCAN_EVENTS, reason-code wording
+- [x] **ET3 (P1, human: ~1d / CC: ~30min)** — api — receipt route (JSON, PDF), receipt_viewed in SCAN_EVENTS, reason-code wording (done: PR #71)
   - Surfaced by: E2, finding 11
   - Files: src/pii_app/api/routes.py, src/pii_app/transform/receipt.py, src/pii_app/transform/report_pdf.py, src/pii_app/store/store.py, web/src/api/types.ts, web/src/pages/ScanProgress.tsx, tests/unit/test_upload_api.py
   - Verify: pytest per status, 403, 404, no value in JSON/PDF; route list test
-- [ ] **ET4 (P1, human: ~1.5d / CC: ~1h)** — web — DocumentViewer carrying all three original paths and the After page; retire SideBySide and PageView; e2e 8/8b replaced
+- [x] **ET4 (P1, human: ~1.5d / CC: ~1h)** — web — DocumentViewer carrying all three original paths and the After page; retire SideBySide and PageView; e2e 8/8b replaced (done: PR #71)
   - Surfaced by: findings 2, 3 (E-O3)
   - Files: web/src/components/DocumentViewer.tsx, web/src/pages/DetectionReview.tsx, web/src/pages/RedactionSideBySide.tsx, web/e2e/flows.spec.ts
   - Verify: vitest: no /pages request before Show Original, original_viewed recorded, After page; playwright 8, 8b (new assertions), 9 unchanged
-- [ ] **ET5 (P1, human: ~2h / CC: ~10min)** — web — theme switch on the DS data-theme attribute; raw color guard test; e2e 10 Sidebar locator
+- [x] **ET5 (P1, human: ~2h / CC: ~10min)** — web — theme switch on the DS data-theme attribute; raw color guard test; e2e 10 Sidebar locator (done: PR #68 (cd846ab))
   - Surfaced by: findings 5, 8, 9 (E-O9)
   - Files: web/src/shell/TopBar.tsx, web/src/styles/app.css, web/src/styles/tokens.test.ts, web/e2e/flows.spec.ts
   - Verify: vitest guard fails on an injected raw color; playwright flow 10
-- [ ] **ET6 (P2, human: ~2h / CC: ~10min)** — web — lookup: named_actor_required copy, current-first counting, new lookup e2e flow
+- [x] **ET6 (P2, human: ~2h / CC: ~10min)** — web — lookup: named_actor_required copy, current-first counting, new lookup e2e flow (done: PR #72)
   - Surfaced by: finding 10 (E-O10)
   - Files: web/src/pages/Lookup.tsx, web/src/copy/errors.ts, web/e2e/flows.spec.ts
   - Verify: vitest per status group; playwright new lookup flow
-- [ ] **ET7 (P2, human: ~1d / CC: ~1h)** — web — command palette as its own PR (P1b)
+- [x] **ET7 (P2, human: ~1d / CC: ~1h)** — web — command palette as its own PR (P1b) (done: PR #69)
   - Surfaced by: finding 12 (E-O12)
   - Files: web/src/components/CommandPalette.tsx, web/src/shell/Sidebar.tsx
   - Verify: vitest palette suite; one shared sections list

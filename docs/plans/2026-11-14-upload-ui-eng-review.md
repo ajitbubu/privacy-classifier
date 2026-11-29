@@ -991,55 +991,55 @@ Conflict flags: A and B both touch src/pii_app/ — keep storage in its own modu
 ## Implementation Tasks
 Synthesized from this review's findings. Each task derives from a specific finding above. Ratios assumed: features ~30x, tests ~50x, architecture ~5x.
 
-- [ ] **T1 (P1, human: ~1d / CC: ~30min)** — api — Define W1 API contract and `/v1/catalog`, `/v1/limits`
+- [x] **T1 (P1, human: ~1d / CC: ~30min)** — api — Define W1 API contract and `/v1/catalog`, `/v1/limits` (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 1 #5 (D8); P3 limits finding
   - Files: src/pii_app/api.py, src/pii_app/catalog.py (new), tests/test_api_ui.py
   - Verify: pytest tests/test_api_ui.py -k "catalog or limits"
-- [ ] **T2 (P1, human: ~2d / CC: ~1h)** — store — Migration for scans, scan_files, occurrences, redactions, approvals
+- [x] **T2 (P1, human: ~2d / CC: ~1h)** — store — Migration for scans, scan_files, occurrences, redactions, approvals (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 2 #1 (D10), Outside #1 (D14), Outside #8 (D17)
   - Files: src/pii_app/store.py, src/pii_app/migrations/versions/
   - Verify: pytest tests/test_store.py
-- [ ] **T3 (P1, human: ~1wk / CC: ~half day)** — scanning — ScanService + worker with per-file child limits, claims/fencing, crash recovery, pause/stop between batches
+- [x] **T3 (P1, human: ~1wk / CC: ~half day)** — scanning — ScanService + worker with per-file child limits, claims/fencing, crash recovery, pause/stop between batches (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 1 #4 (D7), Outside #7 (D16)
   - Files: src/pii_app/scans.py (new), src/pii_app/worker.py (new), src/pii_app/api.py
   - Verify: pytest tests/test_scan_service.py
-- [ ] **T4 (P1, human: ~3d / CC: ~1h)** — storage — Encrypted per-scan storage (established streaming AEAD), retention sweep, no plaintext temp files, admission check
+- [x] **T4 (P1, human: ~3d / CC: ~1h)** — storage — Encrypted per-scan storage (established streaming AEAD), retention sweep, no plaintext temp files, admission check (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 1 #3 (D6), Outside #5, #6
   - Files: src/pii_app/storage.py (new), src/pii_app/api.py, pyproject.toml (cryptography)
   - Verify: pytest tests/test_storage.py
-- [ ] **T5 (P1, human: ~2d / CC: ~45min)** — redaction — TXT/CSV writers, 4 styles, positional verification + re-scan
+- [x] **T5 (P1, human: ~2d / CC: ~45min)** — redaction — TXT/CSV writers, 4 styles, positional verification + re-scan (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: SC1 (D1), Outside #3 (D15)
   - Files: src/pii_app/redact.py (new), tests/test_redact.py
   - Verify: pytest tests/test_redact.py
-- [ ] **T6 (P1, human: ~2d / CC: ~45min)** — previews/approval — compute-on-request masked previews grouped by file; approval snapshot enforcement
+- [x] **T6 (P1, human: ~2d / CC: ~45min)** — previews/approval — compute-on-request masked previews grouped by file; approval snapshot enforcement (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 1 #1 (D4), Section 4 #1 (D13), Outside #8 (D17)
   - Files: src/pii_app/api.py, src/pii_app/scans.py
   - Verify: pytest tests/test_api_ui.py -k "preview or approval or raw_value"
-- [ ] **T7 (P1, human: ~0.5d / CC: ~15min)** — proxy — local proxy injecting X-API-Key, 127.0.0.1 bind, Host/Origin checks, CSRF header
+- [x] **T7 (P1, human: ~0.5d / CC: ~15min)** — proxy — local proxy injecting X-API-Key, 127.0.0.1 bind, Host/Origin checks, CSRF header (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 1 #2 (D5), Outside #9
   - Files: web/vite.config.ts, scripts/start-local (new)
   - Verify: Playwright bundle-has-no-key check; pytest CSRF test
-- [ ] **T8 (P1, human: ~1wk / CC: ~half day)** — web — Vite app, design-system port, AppShell + rail, 7 new components, 7 screens wired
+- [x] **T8 (P1, human: ~1wk / CC: ~half day)** — web — Vite app, design-system port, AppShell + rail, 7 new components, 7 screens wired (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: original plan; Section 2 #4 (error-code → fix table); Section 1 #6/#7 (confidence levels, label text)
   - Files: web/
   - Verify: npm test (Vitest)
-- [ ] **T9 (P1, human: ~2d / CC: ~1h)** — e2e — Playwright: upload→start; pause/resume/stop; preview→approve→download
+- [x] **T9 (P1, human: ~2d / CC: ~1h)** — e2e — Playwright: upload→start; pause/resume/stop; preview→approve→download (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 3 (D12)
   - Files: web/e2e/
   - Verify: npx playwright test
-- [ ] **T10 (P2, W2, human: ~1wk / CC: ~half day)** — redaction — JSON/XML/LOG/EML/XLSX/DOCX writers with source maps and strip rules
+- [x] **T10 (P2, W2, human: ~1wk / CC: ~half day)** — redaction — JSON/XML/LOG/EML/XLSX/DOCX writers with source maps and strip rules (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: SC1 (D1), Outside #2, #3 (D15)
   - Files: src/pii_app/redact.py, tests/test_redact.py
   - Verify: pytest tests/test_redact.py
-- [ ] **T11 (P2, W3, human: ~3wk / CC: ~2d)** — extraction — Streaming extraction with bounded batches and segment index; raise limits
+- [x] **T11 (P2, W3, human: ~3wk / CC: ~2d)** — extraction — Streaming extraction with bounded batches and segment index; raise limits (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: SC2 (D2), Outside #4
   - Files: src/pii_app/extract.py, src/pii_app/pipeline.py, src/pii_app/settings.py
   - Verify: pytest tests/test_streaming_extract.py
-- [ ] **T12 (P2, W3, human: ~2d / CC: ~45min)** — tests — Golden equivalence contract + chunk-edge tests
+- [x] **T12 (P2, W3, human: ~2d / CC: ~45min)** — tests — Golden equivalence contract + chunk-edge tests (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 2 #3 (D11)
   - Files: tests/test_streaming_extract.py, tests/golden/
   - Verify: pytest tests/test_streaming_extract.py
-- [ ] **T13 (P3, human: ~10min / CC: ~2min)** — docs — TODOS.md: real login (D5), PDF/image redaction P1 (D19), Broad tier P3 (D20); move T-LARGE to scheduled W3
+- [x] **T13 (P3, human: ~10min / CC: ~2min)** — docs — TODOS.md: real login (D5), PDF/image redaction P1 (D19), Broad tier P3 (D20); move T-LARGE to scheduled W3 (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: TODO decisions
   - Files: TODOS.md
   - Verify: manual read
@@ -1158,43 +1158,43 @@ Pass 1 Information Architecture: 5/10 → 9/10 (sequence and per-screen truth de
 ## Design Implementation Tasks
 Synthesized from this review's findings. Ratios assumed: features ~30x, design/spec ~10x.
 
-- [ ] **DT1 (P1, human: ~1d / CC: ~1h)** — canvas — Update the canvas to the approved decisions (1A labels, 1B badges, 1C coverage row, 2A zero state, 2B banner, 2D retention/delete, 3A copy, 3B removals panel, 3C Decisions table, 3D stale dialog + run, 4A flattened sections, 7A–7C)
+- [x] **DT1 (P1, human: ~1d / CC: ~1h)** — canvas — Update the canvas to the approved decisions (1A labels, 1B badges, 1C coverage row, 2A zero state, 2B banner, 2D retention/delete, 3A copy, 3B removals panel, 3C Decisions table, 3D stale dialog + run, 4A flattened sections, 7A–7C) (superseded, not done as written: the 2026-11-27 UI redesign replaced this canvas with look C, docs/designs/ui-redesign-p0/; ticked 2026-11-28)
   - Surfaced by: Design passes 1–7
   - Files: canvas https://claude.ai/artifact/MWm3LUbMM6vQjXi44enSc2
   - Verify: every approved decision visible on its screen
-- [ ] **DT2 (P1, human: ~2h / CC: ~15min)** — web/tokens — Add `--cat-*`/`--res-*` CSS variables and the single state→Badge+icon map
+- [x] **DT2 (P1, human: ~2h / CC: ~15min)** — web/tokens — Add `--cat-*`/`--res-*` CSS variables and the single state→Badge+icon map (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 5A
   - Files: web/src/styles/tokens.css, web/src/components/StatusBadge.tsx
   - Verify: Vitest table test over every state
-- [ ] **DT3 (P1, human: ~1d / CC: ~45min)** — web+api — Decisions table with per-type Redact/Keep/Change Style and per-finding Keep with reason; persisted on occurrences, captured in the snapshot
+- [x] **DT3 (P1, human: ~1d / CC: ~45min)** — web+api — Decisions table with per-type Redact/Keep/Change Style and per-finding Keep with reason; persisted on occurrences, captured in the snapshot (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 3C
   - Files: web/src/pages/Preview/, src/pii_app/api.py, src/pii_app/scans.py
   - Verify: pytest decision endpoints; Playwright flow 3 extended with a Keep
-- [ ] **DT4 (P1, human: ~4h / CC: ~20min)** — web — Results coverage row, "Completed with exceptions", per-file Coverage + Outcome badges, zero-findings state
+- [x] **DT4 (P1, human: ~4h / CC: ~20min)** — web — Results coverage row, "Completed with exceptions", per-file Coverage + Outcome badges, zero-findings state (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 1C, 2A
   - Files: web/src/pages/Results/
   - Verify: Vitest render tests incl. zero findings never uses success colour
-- [ ] **DT5 (P1, human: ~4h / CC: ~20min)** — web — Upload capability badges and limits from /v1/limits; "N of M files can be redacted"
+- [x] **DT5 (P1, human: ~4h / CC: ~20min)** — web — Upload capability badges and limits from /v1/limits; "N of M files can be redacted" (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 1B
   - Files: web/src/pages/Upload/
   - Verify: Vitest; Playwright flow 1 asserts badges
-- [ ] **DT6 (P1, human: ~4h / CC: ~20min)** — web — AppShell status banner, Queued "Waiting for a worker", live region, dialog focus trap wrapper
+- [x] **DT6 (P1, human: ~4h / CC: ~20min)** — web — AppShell status banner, Queued "Waiting for a worker", live region, dialog focus trap wrapper (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 2B, 6A
   - Files: web/src/components/AppShell/, web/src/components/a11y/
   - Verify: Playwright: API stopped → banner; keyboard-only dialog test
-- [ ] **DT7 (P1, human: ~4h / CC: ~20min)** — web+api — Stale-approval dialog naming the change, decision carry-over, "Redacting… N of M" run state, per-file downloads, removals panel
+- [x] **DT7 (P1, human: ~4h / CC: ~20min)** — web+api — Stale-approval dialog naming the change, decision carry-over, "Redacting… N of M" run state, per-file downloads, removals panel (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 3B, 3D
   - Files: web/src/pages/Preview/, web/src/pages/Results/, src/pii_app/api.py
   - Verify: pytest stale snapshot; Playwright flow 3
-- [ ] **DT8 (P1, human: ~3h / CC: ~15min)** — web+api — Retention deadline, expired state and "Delete Scan Files Now" with confirm
+- [x] **DT8 (P1, human: ~3h / CC: ~15min)** — web+api — Retention deadline, expired state and "Delete Scan Files Now" with confirm (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 2D
   - Files: web/src/pages/Results/, src/pii_app/api.py
   - Verify: pytest delete route; Vitest expired state
-- [ ] **DT9 (P2, human: ~3h / CC: ~15min)** — web — Configure: flattened sections, Strict/Balanced copy, packs/policies as radio choices with Modified + Reset; Scan in Progress counters only rise and honest pause/stop copy; Style examples from catalog
+- [x] **DT9 (P2, human: ~3h / CC: ~15min)** — web — Configure: flattened sections, Strict/Balanced copy, packs/policies as radio choices with Modified + Reset; Scan in Progress counters only rise and honest pause/stop copy; Style examples from catalog (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: 3A, 4A, 7A, 7B, 7C
   - Files: web/src/pages/Configure/, web/src/pages/ScanProgress/, web/src/pages/RedactionStyle/
   - Verify: Vitest; Playwright flow 2
-- [ ] **DT10 (P3, human: ~10min / CC: ~2min)** — docs — TODOS.md: upstream tokens, badge map and components to the design system
+- [x] **DT10 (P3, human: ~10min / CC: ~2min)** — docs — TODOS.md: upstream tokens, badge map and components to the design system (done: the TODOS.md entry exists; the hand-off itself stays open there; ticked 2026-11-28)
   - Surfaced by: Design TODO decision
   - Files: TODOS.md
   - Verify: manual read
@@ -1599,27 +1599,27 @@ Approval readiness (run 2): PASS — checked R11 (D22), R12 (D23), O6 (D24), O7 
 ## Implementation Tasks (run 2, post-design)
 Synthesized from run-2 findings; extends T1–T13 and DT1–DT10. Ratios: features ~30x, tests ~50x.
 
-- [ ] **ET1 (P1, human: ~1d / CC: ~45min)** — store — Migration for workers, redaction_runs, redaction_files, type_decisions (rule + reason), approval_items, scans.expires_at/deleting, scan_files coverage status incl. Partly Scanned
+- [x] **ET1 (P1, human: ~1d / CC: ~45min)** — store — Migration for workers, redaction_runs, redaction_files, type_decisions (rule + reason), approval_items, scans.expires_at/deleting, scan_files coverage status incl. Partly Scanned (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: D21, D22, D25, D27, Section 4 #1 (run 2)
   - Files: src/pii_app/store.py, src/pii_app/migrations/versions/
   - Verify: pytest tests/test_store.py
-- [ ] **ET2 (P1, human: ~1d / CC: ~45min)** — scanning — Occurrence identity (scan_file + canonical coordinates + entity), detector/overlap-chunk merge, rule resolution with precedence, carry-over by key
+- [x] **ET2 (P1, human: ~1d / CC: ~45min)** — scanning — Occurrence identity (scan_file + canonical coordinates + entity), detector/overlap-chunk merge, rule resolution with precedence, carry-over by key (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 1 #1–#2, outside #1, #7 (run 2)
   - Files: src/pii_app/scans.py, src/pii_app/extract.py (chunk start in anchors only)
   - Verify: pytest tests/test_scan_service.py -k "identity or rule or carry"
-- [ ] **ET3 (P1, human: ~1d / CC: ~45min)** — redaction — RedactionService runs as worker jobs; per-file status; overlap resolution Redact-wins; latest-run downloads with supersede+delete; streaming ZIP with fixed membership
+- [x] **ET3 (P1, human: ~1d / CC: ~45min)** — redaction — RedactionService runs as worker jobs; per-file status; overlap resolution Redact-wins; latest-run downloads with supersede+delete; streaming ZIP with fixed membership (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: D21, D24, D26, Section 4 #2 (run 2)
   - Files: src/pii_app/redaction_service.py (new), src/pii_app/redact.py, src/pii_app/api.py
   - Verify: pytest tests/test_redact.py tests/test_api_ui.py -k "download or overlap"
-- [ ] **ET4 (P1, human: ~4h / CC: ~20min)** — api — Stale check by per-dimension hashes; /v1/health with worker_last_seen; /v1/limits capability from writer registry; delete/expiry protocol idle-only
+- [x] **ET4 (P1, human: ~4h / CC: ~20min)** — api — Stale check by per-dimension hashes; /v1/health with worker_last_seen; /v1/limits capability from writer registry; delete/expiry protocol idle-only (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: Section 1 #3–#5, #9, D23, outside #5 (run 2)
   - Files: src/pii_app/api.py, src/pii_app/worker.py
   - Verify: pytest tests/test_api_ui.py -k "stale or health or limits or delete"
-- [ ] **ET5 (P1, human: ~4h / CC: ~20min)** — extraction — Structured skip reason codes for Partly Scanned
+- [x] **ET5 (P1, human: ~4h / CC: ~20min)** — extraction — Structured skip reason codes for Partly Scanned (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: D25
   - Files: src/pii_app/extract.py, src/pii_app/schema.py
   - Verify: pytest tests/test_scan_document.py -k partial
-- [ ] **ET6 (P2, human: ~3h / CC: ~15min)** — web — Type-Keep reason field; "Partly redacted" marker; "From approval at … by …" label; Partly Scanned in coverage row and zero state; badge-map drift test
+- [x] **ET6 (P2, human: ~3h / CC: ~15min)** — web — Type-Keep reason field; "Partly redacted" marker; "From approval at … by …" label; Partly Scanned in coverage row and zero state; badge-map drift test (built 2026-11-14/15 in PRs #1-#3 (the upload product); the PRD's build status is the record; ticked 2026-11-28)
   - Surfaced by: D24, D25, D26, D27, Section 2 #2 (run 2)
   - Files: web/src/pages/Preview/, web/src/pages/Results/, web/src/components/StatusBadge.tsx
   - Verify: npm test; Playwright flow 3 extended
