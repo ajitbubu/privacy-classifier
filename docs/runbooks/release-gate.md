@@ -49,6 +49,8 @@ Record such a run with the reason:
 scripts/release-gate --accept "why this trade-off is wanted"
 ```
 
+To compare a candidate (an adapter) without making it the release: `scripts/release-gate --dry-run`.
+
 The record keeps the reason, the regressions and any blocking limit, for review with the change.
 
 ## The first release (2026-11-28)
@@ -58,6 +60,16 @@ Stock GLiNER2 (`gliner2/2.2.0+labels@870c496fa77a@unpinned`): high-risk recall 0
 no personal data get a finding, 147 false positives) and the family gap (0.11) fail their limits
 (0.10, 0.05): known gaps, not blocking, and they may not get worse. A fine-tuned model
 (docs/plans: T28, PII_MODEL_ADAPTER_PATH) is the way to bring them under their limits.
+
+## The second release (2026-11-29, gap T67)
+
+The fine-tuned adapter `gliner2-lora-4` (trained on the generator with organisations' addresses,
+invoice dates and places as negatives) with the US SSN rule needing a label: recall 1.00,
+precision 0.97, benign flag rate 0.13 (4 of 30, 11 false positives: addresses, places and
+postcodes), family gap 0.08. No regression against the first release; both benign limits still
+fail, now close to them. The app runs it with
+`PII_MODEL_ADAPTER_PATH=~/.privacy-scan-local/adapters/gliner2-lora-4`; a deployment needs the
+same adapter (its hash is in the record's model reference: `adapter@b6c005647094`).
 
 ## Limits
 

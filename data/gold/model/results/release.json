@@ -1,38 +1,38 @@
 {
  "accepted": null,
- "benign_documents_flagged": 30,
- "benign_false_positives": 147,
+ "benign_documents_flagged": 4,
+ "benign_false_positives": 11,
  "documents": {
   "benign": 30,
   "model": 55
  },
- "fingerprint": "50e382916c48f16f2a129900fb558d61f6037efa2156f775deafebf157ca607c",
+ "fingerprint": "852f1b97696dae168ca4496bbf68eb8ec607cd63ff55b9b7a6f35608334e3463",
  "gates": {
   "benign_doc_flag_rate_max": {
    "limit": 0.1,
    "passed": false,
-   "value": 1.0
+   "value": 0.1333
   },
   "per_source_f1_max_gap": {
    "limit": 0.05,
    "passed": false,
-   "value": 0.1111
+   "value": 0.0769
   },
   "precision_all_min": {
    "limit": 0.85,
    "passed": true,
-   "value": 0.9676
+   "value": 0.9706
   },
   "recall_high_risk_min": {
    "limit": 0.95,
    "passed": true,
-   "value": 0.9917
+   "value": 1.0
   }
  },
  "limits_passed": [
   "precision_all_min",
   "recall_high_risk_min"
  ],
- "model_reference": "gliner2/2.2.0+labels@870c496fa77a@unpinned",
- "recorded": "2026-11-28"
+ "model_reference": "gliner2/2.2.0+labels@870c496fa77a+adapter@b6c005647094@unpinned",
+ "recorded": "2026-11-29"
 }

@@ -100,6 +100,9 @@ LABELED_IDS = [
 
 _EXPIRY_LABEL = r"\b(?:exp(?:iry|iration|ires)?|valid\s+(?:thru|through|until))\b"
 _GEO_LABEL = r"\b(?:gps|geo\w*|location|coordinates?|lat(?:itude)?|lon(?:gitude)?)\b"
+# gap T67: what may stand just before a US SSN (a field or column name reads "ssn: ...")
+_SSN_LABEL = (r"(?<![A-Za-z])(?:ssn|ss#|ss\s*no\.?|social[\s_-]*security(?:[\s_-]*(?:number|no\.?|#))?"
+              r"|soc\.?\s*sec\.?)(?![A-Za-z])")
 _PHONE_LABEL = r"\b(?:phone|mobile|mob|cell|tel(?:ephone)?|contact|ph|whatsapp)\b"
 # Not preceded by another digit group: "+91 98765 43210" is already an
 # international number, and "1234 98765 43210" is not an Indian mobile.
@@ -258,6 +261,10 @@ class RuleDetector:
                 add(match, "PHONE", "india_landline_format_candidate")
 
         for match in re.finditer(r"(?<!\d)[0-9]{3}-[0-9]{2}-[0-9]{4}(?!\d)", text):
+            # gap T67 (user decision 2026-11-29): only with a label just before it, as the
+            # country ID rules; the shape alone is also an order or reference number's
+            if not label_before(text, match.start(), _SSN_LABEL, window=40):
+                continue
             area, group, serial = match.group().split("-")
             plausible = (
                 area not in {"000", "666"}

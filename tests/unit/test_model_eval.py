@@ -327,13 +327,15 @@ def test_gold_values_stop_at_the_value_not_its_label_or_article():
 
 # gap T28b
 def test_the_gates_command_fails_when_a_gate_fails(monkeypatch, capsys):
-    # The rules alone flag the benign order numbers: the flag-rate gate fails.
+    # The rules alone miss what only the model finds (names, addresses): the recall gate fails.
+    # gap T67: the US SSN rule needs a label now, so no benign document is flagged by the rules.
     monkeypatch.setattr("sys.argv", ["evaluate.py", "--gates"])
     with pytest.raises(SystemExit) as stopped:
         evaluate.main()
     printed = capsys.readouterr().out
     assert stopped.value.code == 1
-    assert "FAIL  benign_doc_flag_rate_max" in printed and "limit 0.10" in printed
+    assert "FAIL  recall_high_risk_min" in printed and "PASS  benign_doc_flag_rate_max" in printed
+    assert "limit 0.10" in printed
     assert "recall_high_risk_min" in printed and "per_source_f1_max_gap" in printed
 
     # The limits come from the file.
