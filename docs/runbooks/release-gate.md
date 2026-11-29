@@ -1,0 +1,68 @@
+# The release gate (gap T66)
+
+Before a change to detection ships, run the release gate with the model loaded. CI has no
+model, so it runs on a machine that has one; what it records is checked everywhere else.
+
+```bash
+PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=$PWD/models/gliner2-pii scripts/release-gate
+git add data/gold/model/results/release.json   # commit the record with the change
+```
+
+It measures the whole pipeline (rules and the model, as a scan runs; the verifier too when
+`PII_VERIFIER_PATH` is set) on the model corpus (data/gold/model) and the benign corpus
+(data/benign), as `evaluate --provider --gates` does. A run takes a few minutes on a laptop's CPU.
+
+## What fails a release
+
+1. **A regression** against the last recorded release (`data/gold/model/results/release.json`):
+   - high-risk recall or precision lower by more than `release_regression_tolerance` (0.01);
+   - the benign flag rate or the family F1 gap higher by more than that;
+   - any more false positives on the benign corpus (a count: no tolerance).
+2. **A fixed limit that has passed before** (config/eval_gates.yaml). Each limit becomes
+   blocking once it has passed in a recorded release, and never stops being blocking. Set
+   `release_limits_enforced_from: YYYY-MM-DD` to make every limit blocking from that date,
+   passed before or not.
+
+A limit that has never passed is printed as `fail, known gap` and does not block.
+
+When the run passes, it writes the record: the model reference, each measure, the limits passed
+so far and a fingerprint of what the measures depend on. Commit it with the change.
+
+## The check (no model)
+
+```bash
+python -m pii_app.eval.release_gate --check
+```
+
+It fails when the detection code (`detectors/`, `resolution/`, `policy/policy.py`, `pipeline.py`,
+`audit/normalize.py`), the scoring (`eval/evaluate.py`), `config/eval_gates.yaml` or either
+corpus changed since the record. It runs in CI (merge) and at the start of `deploy/smoke.sh`
+(image build): a detection change without a gate run does not ship. Extraction is not in the
+fingerprint: the corpora are plain text.
+
+## A trade-off you want
+
+Some changes lower one measure on purpose (dropping a noisy label costs a little recall).
+Record such a run with the reason:
+
+```bash
+scripts/release-gate --accept "why this trade-off is wanted"
+```
+
+The record keeps the reason, the regressions and any blocking limit, for review with the change.
+
+## The first release (2026-11-28)
+
+Stock GLiNER2 (`gliner2/2.2.0+labels@870c496fa77a@unpinned`): high-risk recall 0.99 and precision
+0.97 pass, so both are blocking from now on. The benign flag rate (1.00: all 30 documents with
+no personal data get a finding, 147 false positives) and the family gap (0.11) fail their limits
+(0.10, 0.05): known gaps, not blocking, and they may not get worse. A fine-tuned model
+(docs/plans: T28, PII_MODEL_ADAPTER_PATH) is the way to bring them under their limits.
+
+## Limits
+
+- The record says which model was measured; `--check` cannot see which model a deployment
+  loads. Deploying another model (or adapter, or verifier) needs its own gate run.
+- `unpinned`: without `PII_MODEL_MANIFEST` the model's revision is not pinned; pin it
+  (`privacy-scan model manifest --revision R`) so the record names exactly what was measured.
+- The corpora are small (55 and 30 documents): one document moves a rate by 0.02 to 0.03.

@@ -338,7 +338,10 @@ def test_the_gates_command_fails_when_a_gate_fails(monkeypatch, capsys):
 
     # The limits come from the file.
     import yaml
-    assert yaml.safe_load(evaluate.GATES.read_text()) == GATE_LIMITS
+    held = yaml.safe_load(evaluate.GATES.read_text())
+    assert {name: held[name] for name in GATE_LIMITS} == GATE_LIMITS
+    # gap T66: the release gate's settings sit beside the limits
+    assert (held["release_regression_tolerance"], held["release_limits_enforced_from"]) == (0.01, None)
     monkeypatch.setattr(evaluate, "run_gates", lambda pipeline: True)
     with pytest.raises(SystemExit) as stopped:
         evaluate.main()

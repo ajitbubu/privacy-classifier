@@ -309,6 +309,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Gates (config/eval_gates.yaml; exits 1 when one fails): python -m pii_app.eval.evaluate --gates
   (rules) | --provider --gates (rules + model, same env)
   (--write records data/gold/model/results/<provider>.json)
+- Release gate with the model (gap T66; docs/runbooks/release-gate.md): PII_NER_PROVIDER=gliner2
+  PII_MODEL_PATH=... scripts/release-gate (fails on a regression or a limit passed before; records
+  data/gold/model/results/release.json, commit it); python -m pii_app.eval.release_gate --check
+  (no model; CI and deploy/smoke.sh) fails when detection, scoring, gates or corpora changed since
 - Score calibration per data type (same env as the model; measured, never applied):
   python -m pii_app.eval.calibrate [--write]  (docs/eval/calibration.json)
 - Span-level scores (gold JSONL, engine spec §6.3): privacy-scan eval [--gold FILE] [--format markdown]
@@ -359,9 +363,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 6. Report changed files, test results, and remaining limitations.
 
 ## Production gaps
-- A release gate with the model loaded (the rules-only baselines in data/gold and data/benign run in CI on
-  every push; GLiNER2 results are recorded by hand in data/gold/model/results/, CI has no
-  model, and on the benign corpus the stock model flags every document: docs/plans, gap T31)
+- The model passing the benign limits: the release gate (gap T66) runs with the model by hand
+  (CI has no model) and blocks regressions, but the stock model flags every benign document
+  (flag rate 1.00, limit 0.10) and the family gap is 0.11 (limit 0.05): known gaps (gap T31)
 - Redaction that keeps a PDF searchable (today a redacted PDF's pages are images;
   some layouts are refused: see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph
