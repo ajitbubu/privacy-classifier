@@ -392,6 +392,25 @@ def _operations(v: Values) -> tuple[str, Doc]:
         f"reopens in {v.r.choice(MONTHS)}.\n")
 
 
+def _hours(v: Values) -> str:
+    first, last = sorted(v.r.sample(range(6), 2))  # Monday..Saturday, in week order
+    return f"{WEEKDAYS[first]} to {WEEKDAYS[last]}, {v.r.randint(7, 10)}:00-{v.r.randint(16, 20)}:00"
+
+
+def _branches(v: Values) -> tuple[str, Doc]:
+    """gap T68: an organisation's premises with its trading hours; no person (a branch finder,
+    a "find us" footer, a directory entry)."""
+    first, second = v.r.sample(ORGANISATIONS, 2)
+    layouts = [
+        f"Branch finder\n{first}\n{_plain_address(v)}\nHours: {_hours(v)}\n\n{second}\n"
+        f"{_plain_address(v)}\nHours: {_hours(v)}; closed on {v.r.choice(WEEKDAYS)}s\n",
+        f"Find us at {_plain_address(v)}. {first} is staffed {_hours(v)}; parking at the rear.\n",
+        f"{first} | {_plain_address(v)} | trading hours {_hours(v)}\n"
+        f"{second} | {_plain_address(v)} | trading hours {_hours(v)}\n",
+    ]
+    return "file", Doc().t(v.r.choice(layouts))
+
+
 def _policy(v: Values) -> tuple[str, Doc]:
     """Talks about passwords, keys, cards and tax without containing one."""
     return "file", Doc().t(
@@ -407,7 +426,8 @@ PERSON_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _identity, _payment, _access, _health, _case)
 NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy,
-    _supplier, _operations)  # gap T67
+    _supplier, _operations,  # gap T67
+    _branches)  # gap T68
 
 
 def generate(count: int, hard_negative_ratio: float = 0.25,
