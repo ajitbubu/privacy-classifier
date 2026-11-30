@@ -379,7 +379,7 @@ export function Sources() {
                   <TableHeader>
                     <TableRow>
                       <TableHead className="cell-first">Source</TableHead>
-                      <TableHead>Connector Type</TableHead>
+                      <TableHead className="src-type-col">Connector Type</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead className="num">Files or Records</TableHead>
                       <TableHead className="num">Sensitive Found</TableHead>
@@ -396,7 +396,7 @@ export function Sources() {
                           <TableCell className="cell-first">
                             <span className="cell-stack"><span className="cell-strong">{s.name}</span><span className="cell-sub">{KIND_NAMES[s.kind] ?? s.kind}</span></span>
                           </TableCell>
-                          <TableCell>{connector?.category ?? "—"}</TableCell>
+                          <TableCell className="src-type-col">{connector?.category ?? "—"}</TableCell>
                           <TableCell>
                             <span className="cell-stack src-status">
                               {statusBadge(s)}
@@ -406,7 +406,7 @@ export function Sources() {
                           </TableCell>
                           <TableCell className="num">{format(s.assets_scanned)}</TableCell>
                           <TableCell className="num cell-strong">{format(s.values)}</TableCell>
-                          <TableCell>
+                          <TableCell className="src-scan-cell">
                             <span className="cell-stack">
                               <span>{s.latest_run ? formatDateTime(s.latest_run.started_ms) : "—"}</span>
                               <span className="cell-sub">{s.schedule_on === false ? "Schedule off" : scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
@@ -420,7 +420,7 @@ export function Sources() {
                               )}
                             </span>
                           </TableCell>
-                          <TableCell className="cell-last">
+                          <TableCell className="cell-last src-actions-cell">
                             <span className="src-actions">
                               {(s.saved_source || s.folder_source || (s.job_file && s.scheduler_running)) && (
                                 <Button variant="outline" aria-label={`Scan ${s.name} now`}
