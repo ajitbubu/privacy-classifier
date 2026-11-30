@@ -83,6 +83,16 @@ describe("Redaction Style (redaction job, step 1)", () => {
     expect(within(list).getByText("########, ########, ########")).toBeTruthy();
   });
 
+  // gap T75: the first letter of names, shown in the example as the copy will write it
+  it("shows names keeping their first letter when that option is on", async () => {
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": { ...DONE, config: {
+      ...DONE.config, style: "partial", style_options: { partial_names: true } } } });
+    renderPage();
+    const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
+    expect(example(list, "Partial Mask")).toMatch(/^·\*{4} ·\*{5}/);
+    expect(screen.getByText(/this is\s+not anonymous/)).toBeTruthy();
+  });
+
   // PRD X2, X3, X4; web W32
   it("saves the style and its options, then goes to review", async () => {
     const user = userEvent.setup();
@@ -101,7 +111,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
       style: "blackout",
       style_options: { asterisk_char: "*", asterisk_fixed: false, label_brackets: "square",
                        label_case: "upper", partial_keep: 4, partial_side: "end",
-                       label_text: { PHONE: "TEL" }, label_numbered: false },
+                       label_text: { PHONE: "TEL" }, label_numbered: false, partial_names: false },
       type_styles: {} });
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/start"))).toBe(false);
     // Review of PR #9: a style never becomes a decision to redact.

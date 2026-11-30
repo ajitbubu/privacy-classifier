@@ -268,6 +268,14 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
                         onValueChange={(v: string) => setOption("partial_side", v as StyleOptions["partial_side"])}
                         options={[{ value: "end", label: "The end" }, { value: "start", label: "The start" }]} /></label>
               <p className="muted">Kept only when at least as many characters are masked.</p>
+              {/* gap T75: the canvas's "Keep the first letter of names" */}
+              <label>Names
+                <Select className="h44" size="lg" aria-label="Names" value={options.partial_names ? "first" : "same"}
+                        onValueChange={(v: string) => setOption("partial_names", v === "first")}
+                        options={[{ value: "same", label: "Like other values" },
+                                  { value: "first", label: "Keep the first letter of names" }]} /></label>
+              <p className="muted">Helps reviewers tell people apart. Names stay partly masked; this is
+                not anonymous.</p>
             </fieldset>
             )}
           </div>

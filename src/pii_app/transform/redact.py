@@ -47,6 +47,7 @@ import io
 import ipaddress
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
@@ -150,6 +151,7 @@ BRACKETS = {"square": ("[", "]"), "angle": ("<", ">"), "curly": ("{{", "}}")}
 LABEL_CASES = ("upper", "title")
 PARTIAL_SIDES = ("end", "start")
 PARTIAL_KEEP_RANGE: range = range(1, 7)
+NAME_TYPES = frozenset({"PERSON", "FIRST_NAME", "MIDDLE_NAME", "LAST_NAME"})  # gap T75
 # A label's own text (X4): letters, digits, spaces, "_" and "-", so it can hold
 # no markup and nothing that reads as a bracket.
 LABEL_TEXT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _-]{0,39}$")
@@ -167,6 +169,9 @@ class StyleOptions(NamedTuple):
     label_text: tuple[tuple[str, str], ...] = ()
     # Numbered labels (X6): "[PERSON 1]". The number comes with each span.
     label_numbered: bool = False
+    # gap T75: a partial mask of a name keeps each word's first letter ("J*** S****"), so a
+    # reviewer can tell people apart; partially masked, not anonymous.
+    partial_names: bool = False
 
 
 DEFAULT_OPTIONS = StyleOptions()
@@ -188,6 +193,7 @@ def style_options(raw: dict[str, Any] | None) -> StyleOptions:
     if (options.asterisk_char not in ASTERISK_CHARS
             or not isinstance(options.asterisk_fixed, bool)
             or not isinstance(options.label_numbered, bool)
+            or not isinstance(options.partial_names, bool)
             or options.label_brackets not in BRACKETS
             or options.label_case not in LABEL_CASES
             or isinstance(options.partial_keep, bool)
@@ -307,6 +313,8 @@ def mask(value: str, entity: str, style: str,
     if style == "generalize":
         coarser = generalized(value, entity)
         return _label(entity, options) if coarser is None else coarser
+    if style == "partial" and options.partial_names and entity in NAME_TYPES:
+        return _initials(value)
     if style == "partial":
         # Kept only when at least as many characters are masked as stay visible
         # (the default keeps 4 of 8 or more); shorter values are masked completely.
@@ -322,6 +330,32 @@ def mask(value: str, entity: str, style: str,
                 out.append(ch)  # separators keep the value's shape
         return "".join(out)
     raise RedactionError("unknown_style")
+
+
+def _initials(value: str) -> str:
+    """gap T75: each word's first letter or digit kept, the rest masked; separators kept. A
+    combining mark (a Devanagari vowel sign, an accent) belongs to its word. The initials stay
+    only while at least as many characters are masked as shown and no more than a partial mask
+    may show (MASK_SHAPES["partial"]); otherwise every character is masked."""
+    def in_word(ch: str) -> bool:
+        return ch.isalnum() or unicodedata.category(ch).startswith("M")
+    out: list[str] = []
+    shown = hidden = 0
+    start = True
+    for ch in value:
+        if not in_word(ch):
+            out.append(ch)
+            start = True
+        elif start and ch.isalnum():
+            out.append(ch)
+            shown += 1
+            start = False
+        else:
+            out.append("*")
+            hidden += ch.isalnum()
+    if 0 < shown <= max(PARTIAL_KEEP_RANGE) and hidden >= shown:
+        return "".join(out)
+    return "".join("*" if in_word(ch) else ch for ch in value)
 
 
 def _check(spans: list[Span]) -> list[Span]:

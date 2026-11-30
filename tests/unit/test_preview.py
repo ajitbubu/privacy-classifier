@@ -446,7 +446,7 @@ def test_style_options_reach_the_preview_and_the_redacted_copy(client):
     assert started.json()["config"]["style_options"] == {
         "asterisk_char": "#", "asterisk_fixed": True, "label_brackets": "square",
         "label_case": "upper", "partial_keep": 4, "partial_side": "end", "label_text": {},
-        "label_numbered": False}
+        "label_numbered": False, "partial_names": False}  # gap T75: stored with its default
     run_worker()
 
     seen, body = redacted_text(client, scan_id, "asterisks")

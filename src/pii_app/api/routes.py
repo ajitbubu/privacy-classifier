@@ -531,6 +531,8 @@ class StyleOptionsBody(BaseModel):
     partial_side: Literal["end", "start"] = "end"
     # "[PERSON 1]", "[PERSON 2]": the same value has the same number in the whole scan (X6).
     label_numbered: bool = False
+    # gap T75: a partial mask keeps each word's first letter of a name
+    partial_names: bool = False
     # Data type -> the text of its label (PRD X4), e.g. {"IN_AADHAAR": "AADHAAR"}.
     label_text: dict[str, str] = Field(default_factory=dict)
 

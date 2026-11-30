@@ -54,6 +54,8 @@ export interface StyleOptions {
   label_text: Record<string, string>;
   /** "[PERSON 1]": the same value has the same number in the whole scan (PRD X6). */
   label_numbered: boolean;
+  /** gap T75: a partial mask of a name keeps each word's first letter. */
+  partial_names?: boolean;
 }
 export interface ScanConfig {
   pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced"; style?: Style;
@@ -346,7 +348,8 @@ export interface Overview {
   uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
   sources: { connected: number; failing: number; assets_scanned: number; values: number };
   categories: { id: OverviewCategory; found: number; redacted: number; source_values: number }[];
-  regulations: { id: string; label: string; found: number; redacted: number; upload_scans: number;
+  /** region: web W83, where the pack's law is from (catalog.PACK_REGIONS). */
+  regulations: { id: string; label: string; region?: string | null; found: number; redacted: number; upload_scans: number;
                  sources: number }[];
   hotspots: { kind: "upload" | "source"; id: string; name: string; source_kind: string;
               unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;

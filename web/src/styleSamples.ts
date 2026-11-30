@@ -14,7 +14,7 @@ import type { DataType, Limits, Style, StyleOptions } from "./api/types";
 /** The backend's defaults (redact.DEFAULT_OPTIONS). */
 export const DEFAULT_STYLE_OPTIONS: StyleOptions = {
   asterisk_char: "*", asterisk_fixed: false, label_brackets: "square", label_case: "upper",
-  partial_keep: 4, partial_side: "end", label_text: {}, label_numbered: false,
+  partial_keep: 4, partial_side: "end", label_text: {}, label_numbered: false, partial_names: false,
 };
 /** What a label's own text may hold (backend: redact.LABEL_TEXT), as it is typed. */
 export const cleanLabelText = (text: string) =>
@@ -95,6 +95,26 @@ const GENERALIZED_EXAMPLE: Record<string, string> = {
 /** The backend's partial rule, applied to a masked example: "·" = kept. Characters
  *  are kept only when at least as many are masked as stay visible. web K1: an example is a
  *  shape, so a kept position is always shown as "·", never as a character. */
+/** Person-name types (backend: redact.NAME_TYPES, gap T75). */
+export const NAME_TYPES = new Set(["PERSON", "FIRST_NAME", "MIDDLE_NAME", "LAST_NAME"]);
+const PARTIAL_MAX = 6;  // redact.PARTIAL_KEEP_RANGE's top: what a partial mask may show
+
+/** gap T75 (backend: redact._initials): each word's first character kept, when at least as
+ *  many are masked and no more than PARTIAL_MAX show; on a shape, a kept one is "·". */
+function initialsShape(example: string): string {
+  const inWord = (ch: string) => ch === "*" || ch === "X" || /[\p{L}\p{N}\p{M}]/u.test(ch);
+  const isChar = (ch: string) => ch === "*" || ch === "X" || /[\p{L}\p{N}]/u.test(ch);
+  let shown = 0, hidden = 0, start = true;
+  const out = [...example].map((ch) => {
+    if (!inWord(ch)) { start = true; return ch; }
+    if (start && isChar(ch)) { start = false; shown += 1; return "·"; }
+    if (isChar(ch)) hidden += 1;
+    return "*";
+  });
+  if (shown > 0 && shown <= PARTIAL_MAX && hidden >= shown) return out.join("");
+  return [...example].map((ch) => (inWord(ch) ? "*" : ch)).join("");
+}
+
 function partialShape(example: string, options: StyleOptions): string {
   const isChar = (ch: string) => ch === "*" || ch === "X" || /[\p{L}\p{N}]/u.test(ch);
   const total = [...example].filter(isChar).length;
@@ -124,6 +144,7 @@ export function sample(style: Style, type: Pick<DataType, "masked_example" | "la
   if (style === "generalize") {
     return (type.id && GENERALIZED_EXAMPLE[type.id]) || labelOf(type, options, "");
   }
+  if (options.partial_names && type.id && NAME_TYPES.has(type.id)) return initialsShape(example);
   return partialShape(example, options);
 }
 
@@ -150,6 +171,7 @@ export function optionsSummary(options: StyleOptions | undefined): string[] {
     out.push(`partial mask keeps ${options.partial_keep} at the ${options.partial_side}`);
   }
   if (options.label_numbered) out.push("labels numbered per value");
+  if (options.partial_names) out.push("partial mask keeps the first letter of names");
   const own = Object.keys(options.label_text ?? {}).length;
   if (own > 0) out.push(`own label text for ${own} data ${own === 1 ? "type" : "types"}`);
   return out;

@@ -839,7 +839,7 @@ def test_csv_stream_header_cell_holding_a_value_matches_the_in_memory_writer():
 
 # --- style options (PRD X3, X5, X7) --------------------------------------------------
 
-from pii_app.transform.redact import DEFAULT_OPTIONS, StyleOptions, style_options  # noqa: E402
+from pii_app.transform.redact import DEFAULT_OPTIONS, MASK_SHAPES, StyleOptions, style_options  # noqa: E402
 
 
 def test_mask_style_options():
@@ -871,7 +871,7 @@ def test_mask_style_options():
 @pytest.mark.parametrize("raw", [
     {"asterisk_char": "?"}, {"asterisk_fixed": "yes"}, {"label_brackets": "round"},
     {"label_case": "lower"}, {"partial_keep": 0}, {"partial_keep": 7}, {"partial_keep": True},
-    {"partial_side": "middle"}, {"number_each": True},
+    {"partial_side": "middle"}, {"number_each": True}, {"partial_names": "yes"},
 ])
 def test_unknown_style_options_are_refused(raw):
     with pytest.raises(RedactionError) as error:
@@ -883,7 +883,29 @@ def test_stored_style_options_round_trip_and_default():
     assert style_options(None) == style_options({}) == DEFAULT_OPTIONS
     raw = {"asterisk_char": "#", "asterisk_fixed": True, "label_brackets": "curly",
            "label_case": "title", "partial_keep": 3, "partial_side": "start"}
-    assert style_options(raw)._asdict() == {**raw, "label_text": (), "label_numbered": False}
+    assert style_options(raw)._asdict() == {**raw, "label_text": (), "label_numbered": False,
+                                            "partial_names": False}
+
+
+def test_partial_mask_can_keep_the_first_letter_of_names():
+    """gap T75: names keep each word's first letter; other types and the default are unchanged."""
+    names = style_options({"partial_names": True})
+    assert mask("John Smith", "PERSON", "partial", names) == "J*** S****"
+    assert mask("Asha", "FIRST_NAME", "partial", names) == "A***"
+    assert mask("Mary-Ann van der Berg", "LAST_NAME", "partial", names) == "M***-A** v** d** B***"
+    assert mask("José Núñez", "PERSON", "partial", names) == "J*** N****"
+    # a combining mark belongs to its word: one initial per word, not per syllable
+    assert mask("राम शर्मा", "PERSON", "partial", names) == "र** श****"
+    # more shown than masked, or more than a partial mask may show: every character masked
+    assert mask("J. Li", "PERSON", "partial", names) == "*. **"
+    assert mask("A B C D E F G H", "PERSON", "partial", names) == "* * * * * * * *"
+    assert mask("Ann Bea Cid Dee Eve Fay Gus", "PERSON", "partial", names) == "*** *** *** *** *** *** ***"
+    # not a name type, or the option off: the partial mask as before
+    assert mask(PHONE, "PHONE", "partial", names) == mask(PHONE, "PHONE", "partial")
+    assert mask("John Smith", "PERSON", "partial") == "**** *mith"
+    assert mask("John Smith", "PERSON", "asterisks", names) == "*" * 10
+    for value in ("John Smith", "राम शर्मा", "J. Li", "A B C D E F G H"):
+        assert MASK_SHAPES["partial"](mask(value, "PERSON", "partial", names))
 
 
 def test_numbered_labels():
@@ -943,6 +965,7 @@ OPTION_SETS = [
                  label_case="title", partial_keep=2, partial_side="start"),
     StyleOptions(asterisk_char="#", label_brackets="angle", partial_keep=6,
                  label_text=(("EMAIL", "Work email"), ("PHONE", "TEL"))),
+    StyleOptions(partial_names=True, partial_keep=2),  # gap T75
 ]
 FORMATS = [("a.txt", TXT), ("a.csv", CSV), ("a.log", LOG), ("a.json", JSON_DOC),
            ("a.xml", XML_DOC), ("a.eml", EML_DOC), ("a.xlsx", XLSX_DOC), ("a.docx", DOCX_DOC)]
