@@ -891,6 +891,50 @@ and W67's four personas.
   confidence level. A stopped scan's unread files no longer count as scanned (percent, Files
   Done). Every persona and page fits a 390 px phone with no sideways scroll.
 
+## Phase 9: the Sentinel Revamp look, every screen handed off (2026-11-29)
+
+Look: DESIGN.md, rewritten to the canvas's Sentinel Revamp page (the user's choice at handoff:
+"Sentinel, its look too"). Connectors stay out (S4 Data Sources, Add Source, Choose Data's source
+mode). Only real data; gaps listed. Handoff spec: the Sentinel Handoff artifact. Supersedes
+Phase 8's look; keeps its personas, flows, section names and every built feature.
+
+- [x] **W73** The Sentinel shell and tokens: top bar full width and sticky (mark, Search, Viewing
+  as, the persona's action, theme, person), the white 232 px sidebar (role label, Home, active
+  scan count, New Scan, the masked-evidence footer), 8 px cards with a hairline and soft shadow,
+  the page header off its card, category chips with marker shapes, KPI cards without icons, Next
+  Best Action on the persona's home from GET /v1/overview's attention list (nothing when none of
+  the persona's kinds waits). Built 2026-11-29: styles/tokens.css, app.css, shell/TopBar.tsx,
+  Sidebar.tsx, AppShell.tsx, NextBestAction.tsx.
+- [x] **W74** Findings & Review as S2: Review Queue, Breakdown (categories, top data types) and
+  Redaction Log (GET /v1/redaction jobs) views; Review Next Finding; uploads and sources apart;
+  every built filter kept.
+- [x] **W75** Overview as S1: High-Risk Systems from the Data Catalog, the redaction style mix,
+  the riskiest systems; upload items and source values apart.
+- [x] **W76** Data Catalog as S3: the chosen system's detail beside the list (its figures and its
+  objects with personal data); filters, export and owners kept.
+- [x] **W77** Audit & Compliance as S5: an audit log of reports made and redactions approved,
+  newest first. No control matrix or readiness claim without legal review.
+- [x] **W78** Scan in Progress as F4: Found So Far, the finished files' counts by category,
+  mid-scan (GET /v1/upload-scans/{id}/results, polled when a file finishes).
+- [x] **W79** Discovery Scans as F5: number cards (Running, Paused, Queued, Failed in the
+  period), each naming its scans; Queued says what it waits for.
+- [x] **W80** Upload as F1 Choose What to Scan, with its Summary (source and file count, scope,
+  exact size).
+  Already matched in Phase 8 and restyled by W73: F2 Configure Detection, F3 Protection Studio
+  (Redaction Style), F6 Redaction Preview.
+  Left out, no data or against product rules: risk scores and a Critical level; S1's
+  per-source by-family bars, domain by region heatmap, environment and region filters, board
+  report; S2's false-positive rate, average confidence, escalation, SLA, assign policy, record
+  counts and finding numbers; S3's lineage, owners per object (one owner per source), business
+  domain, environment, region and record counts; S5's control matrix, evidence packs and
+  signing, attestation and readiness; the user's job title (the role in words instead); F1's archive, OCR and "only what changed" switches and time estimate;
+  F2's detector switches, confidence slider (Strict / Balanced kept), pre-scan detection preview,
+  PCI DSS, GLBA and Custom packs, a "PII" family; F3's technique tabs beyond the real styles
+  (suppression, k-anonymity, format-preserving, remove value), scope and write-to choices,
+  re-identification risk, utility score, three-person approval and persona acting; F4's rows,
+  scan mode, short job id and live findings feed; F5's mode column, schedule times, pause
+  reasons. Stopped stays neutral (not the canvas's red); the scan and redaction flows stay apart.
+
 ## PRD coverage
 
 | PRD | Status today | Task | | PRD | Status today | Task |
