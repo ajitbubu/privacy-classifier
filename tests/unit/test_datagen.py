@@ -180,3 +180,46 @@ def test_branch_listings_are_negatives_in_several_layouts():
     assert branches and all(d["spans"] == [] and d["meta"]["hard_negative"] for d in branches)
     assert all(any(street in d["text"] for street in datagen.STREETS) for d in branches)
     assert {d["text"].split()[0] for d in branches} >= {"Branch", "Find"}  # more than one layout
+
+
+# gap T77: the identifiers lora-5 mistyped are taught by the model's own label for their kind;
+# a UPI handle, a vehicle number and a reference are left unlabelled; a tax ID is not SSN-shaped
+def test_identifiers_are_labelled_by_their_kind():
+    import random
+    import re
+
+    from pii_app.train.datagen import Values, _fleet, _identity, _india_kyc, _us_tax
+
+    v = Values(random.Random(7))
+    for _ in range(20):
+        _, kyc = _india_kyc(v)
+        labels = [(s["label"], kyc.text[s["start"]:s["end"]]) for s in kyc.spans]
+        assert [label for label, _ in labels].count("national_id_number") == 4
+        assert not any("@" in value or re.fullmatch(r"[A-Z]{2}\d{2}[A-Z]{2}\d{4}", value)
+                       for _, value in labels)
+        _, tax = _us_tax(v)
+        assert [s["label"] for s in tax.spans] == ["person", "national_id_number", "tax_id"]
+        _, fleet = _fleet(v)
+        assert fleet.spans == []
+        _, ident = _identity(v)
+        [taxpayer] = [ident.text[s["start"]:s["end"]] for s in ident.spans if s["label"] == "tax_id"]
+        assert not re.fullmatch(r"\d{3}-\d{2}-\d{4}T?", taxpayer)
+
+
+# gap T77: no unlabelled bare reference number shaped like an account (10-14 digits) beside the
+# identifiers, and a chat names an account, labelled
+def test_no_account_shaped_reference_is_left_unlabelled_and_chats_name_an_account():
+    import random
+    import re
+
+    from pii_app.train.datagen import Values, _chat, _india_kyc, _us_tax
+
+    v = Values(random.Random(11))
+    for _ in range(20):
+        for family in (_india_kyc, _us_tax):
+            _, doc = family(v)
+            covered = {i for s in doc.spans for i in range(s["start"], s["end"])}
+            for match in re.finditer(r"(?<![\d-])\d{10,14}(?![\d-])", doc.text):
+                assert match.start() in covered
+        _, chat = _chat(v)
+        assert "account_number" in [s["label"] for s in chat.spans]

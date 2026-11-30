@@ -82,6 +82,19 @@ every one of them. The app runs it with
 These corpora are small and written by the same hand as the training data: passing them is not
 evidence of the same on real documents.
 
+## The fourth release (2026-11-30, gap T77)
+
+Adapter `gliner2-lora-6` (identifiers taught by their kind: Indian IDs, an SSN, an EIN or ITIN),
+with the adapter `gliner2/2.5.0`: a special category the model reads from a name it is at least
+as sure of is dropped (lora-6 also read the surname "Iyer" as an ethnicity, which cost precision
+0.994 and a family gap 0.02), and a card's expiry and security code are not also a date and a
+secret. Recall 1.00, precision 1.00, benign flag rate 0.00, family gap 0.00: no regression. The
+calibration's share of the model's own findings that are right rose from 0.79 to 0.94; the model
+alone misses three account numbers in chats that lora-5 found (the rules find them). The app runs
+it with `PII_MODEL_ADAPTER_PATH=~/.privacy-scan-local/adapters/gliner2-lora-6`
+(`adapter@6ad8aab0ae12`). A retrain without account-shaped references (lora-7) did worse on both
+counts and was not adopted.
+
 ## Limits
 
 - The record says which model was measured; `--check` cannot see which model a deployment

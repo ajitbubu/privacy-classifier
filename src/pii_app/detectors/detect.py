@@ -692,10 +692,34 @@ def _needs_digits(results: list[Detection], text: str) -> list[Detection]:
             for item in results]
 
 
+# A narrower entity -> the broader ones the model also reports on the same span (see detect).
+BROADER = {"DATE_OF_BIRTH": ("PRIVATE_DATE",),
+           "CARD_EXPIRY": ("PRIVATE_DATE",), "CARD_SECURITY_CODE": ("SECRET",)}  # gap T77
+
+
+# gap T77: a name is not evidence of a special category. The fine-tuned model (lora-6) also read
+# a surname it found as a last name ("Iyer") as an ethnicity; a special-category finding inside
+# a name the model is at least as sure of is dropped, the name kept (a generic identifier is never
+# labelled as GDPR Article 9 data). Where the model is surer of the special category, both stay.
+NAME_ENTITIES = frozenset({"PERSON", "FIRST_NAME", "MIDDLE_NAME", "LAST_NAME"})
+READ_FROM_NAMES = frozenset({"RACIAL_ETHNIC_ORIGIN", "RELIGIOUS_BELIEF", "POLITICAL_OPINION",
+                             "SEX_LIFE_OR_ORIENTATION", "TRADE_UNION_MEMBERSHIP"})
+
+
+def _names_are_not_categories(results: list[Detection]) -> list[Detection]:
+    names = [d for d in results if d.entity in NAME_ENTITIES]
+    return [d for d in results
+            if not (d.entity in READ_FROM_NAMES
+                    and any(n.start <= d.start and d.end <= n.end
+                            and (n.score or 0.0) >= (d.score or 0.0) for n in names))]
+
+
 class GLiNER2Detector:
     # 2.2.0: number-type spans without a digit need review (web W35); 2.3.0: a criminal record's
-    # leading article is not part of it (gap T68); 2.4.0: nor a tax ID's label (gap T76)
-    name = "gliner2/2.4.0"
+    # leading article is not part of it (gap T68); 2.4.0: nor a tax ID's label (gap T76);
+    # 2.5.0: a name is not read as a special category, a card expiry as a date or a security
+    # code as a secret (gap T77)
+    name = "gliner2/2.5.0"
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
@@ -828,12 +852,16 @@ class GLiNER2Detector:
             if key not in best or rank > (best[key].validation != REVIEW, best[key].score):
                 best[key] = item
         results = list(best.values())
-        # The plain date label also fires on a date of birth. Where the date-of-birth
-        # finding on the same span scores at least as high, it alone is kept; where the
-        # model is less sure of it, both are (the narrower one is never dropped).
-        births = {(item.start, item.end): item.score or 0.0 for item in results
-                  if item.entity == "DATE_OF_BIRTH"}
+        # The plain date label also fires on a date of birth (and, gap T77, on a card's expiry;
+        # the secret label on its security code). Where the narrower finding on the same span
+        # scores at least as high, it alone is kept; where the model is less sure of it, both
+        # are (the narrower one is never dropped).
+        narrow: dict[tuple[int, int, str], float] = {}
+        for item in results:
+            for broad in BROADER.get(item.entity, ()):
+                key = (item.start, item.end, broad)
+                narrow[key] = max(narrow.get(key, -1.0), item.score or 0.0)
         results = [item for item in results
-                   if not (item.entity == "PRIVATE_DATE"
-                           and births.get((item.start, item.end), -1.0) >= (item.score or 0.0))]
+                   if narrow.get((item.start, item.end, item.entity), -1.0) < (item.score or 0.0)]
+        results = _names_are_not_categories(results)  # gap T77
         return _needs_digits(_compose_addresses(results, segment.text), segment.text)

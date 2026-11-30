@@ -7,7 +7,7 @@
  "family_f1": {
   "access": 1.0,
   "case": 1.0,
-  "chat": 1.0,
+  "chat": 0.9691,
   "health": 1.0,
   "identity": 1.0,
   "intake": 1.0,
@@ -17,15 +17,15 @@
  "flag_rate": 0.0,
  "metrics": {
   "ACCOUNT": {
-   "fn": 0,
+   "fn": 3,
    "fp": 0,
    "fp_review": 0,
-   "overlap_found": 35,
+   "overlap_found": 32,
    "overlap_precision": 1.0,
-   "overlap_recall": 1.0,
+   "overlap_recall": 0.9143,
    "precision": 1.0,
-   "recall": 1.0,
-   "tp": 35
+   "recall": 0.9143,
+   "tp": 32
   },
   "ADDRESS": {
    "fn": 0,
@@ -148,17 +148,6 @@
    "recall": 1.0,
    "tp": 5
   },
-  "GOVERNMENT_ID": {
-   "fn": 0,
-   "fp": 0,
-   "fp_review": 0,
-   "overlap_found": 5,
-   "overlap_precision": 1.0,
-   "overlap_recall": 1.0,
-   "precision": 1.0,
-   "recall": 1.0,
-   "tp": 5
-  },
   "IP_ADDRESS": {
    "fn": 0,
    "fp": 0,
@@ -215,6 +204,17 @@
    "tp": 5
   },
   "MEDICATION": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
+  },
+  "NATIONAL_ID": {
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
@@ -391,8 +391,8 @@
    "tp": 5
   }
  },
- "model_reference": "gliner2/2.4.0+labels@870c496fa77a+adapter@69e72b18bc3f@unpinned",
+ "model_reference": "gliner2/2.5.0+labels@870c496fa77a+adapter@6ad8aab0ae12@unpinned",
  "provider": "gliner2",
- "recorded": "2026-11-29",
- "seconds": 6.411
+ "recorded": "2026-11-30",
+ "seconds": 6.528
 }

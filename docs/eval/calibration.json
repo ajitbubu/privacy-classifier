@@ -3,33 +3,33 @@
   "ACCOUNT": {
    "bands": [
     {
-     "findings": 2,
+     "findings": 1,
      "from": 0.5,
      "precision": 0.0,
      "to": 0.6
     },
     {
-     "findings": 2,
+     "findings": 1,
      "from": 0.6,
      "precision": 0.0,
      "to": 0.7
     },
     {
-     "findings": 1,
+     "findings": 4,
      "from": 0.7,
-     "precision": 0.0,
+     "precision": 0.25,
      "to": 0.8
     },
     {
-     "findings": 6,
+     "findings": 3,
      "from": 0.8,
      "precision": 0.0,
      "to": 0.9
     },
     {
-     "findings": 101,
+     "findings": 31,
      "from": 0.9,
-     "precision": 0.3465,
+     "precision": 1.0,
      "to": 1.0
     }
    ],
@@ -60,9 +60,9 @@
      "threshold": 0.5
     }
    ],
-   "findings": 112,
-   "right": 35,
-   "suggested_threshold": null
+   "findings": 40,
+   "right": 32,
+   "suggested_threshold": 0.8
   },
   "ADDRESS": {
    "bands": [
@@ -314,31 +314,6 @@
    "right": 5,
    "suggested_threshold": 0.25
   },
-  "GOVERNMENT_ID": {
-   "bands": [
-    {
-     "findings": 5,
-     "from": 0.9,
-     "precision": 1.0,
-     "to": 1.0
-    }
-   ],
-   "configured": [
-    {
-     "label": "government_id",
-     "review_threshold": 0.25,
-     "threshold": 0.4
-    },
-    {
-     "label": "national_id_number",
-     "review_threshold": 0.25,
-     "threshold": 0.4
-    }
-   ],
-   "findings": 5,
-   "right": 5,
-   "suggested_threshold": 0.25
-  },
   "IP_ADDRESS": {
    "bands": [
     {
@@ -383,32 +358,14 @@
    "bands": [
     {
      "findings": 1,
-     "from": 0.3,
-     "precision": 1.0,
-     "to": 0.4
-    },
-    {
-     "findings": 1,
-     "from": 0.4,
-     "precision": 1.0,
-     "to": 0.5
-    },
-    {
-     "findings": 2,
-     "from": 0.6,
-     "precision": 1.0,
-     "to": 0.7
-    },
-    {
-     "findings": 1,
      "from": 0.8,
      "precision": 1.0,
      "to": 0.9
     },
     {
-     "findings": 15,
+     "findings": 9,
      "from": 0.9,
-     "precision": 0.3333,
+     "precision": 1.0,
      "to": 1.0
     }
    ],
@@ -424,9 +381,9 @@
      "threshold": 0.55
     }
    ],
-   "findings": 20,
+   "findings": 10,
    "right": 10,
-   "suggested_threshold": null
+   "suggested_threshold": 0.25
   },
   "LOCATION": {
    "bands": [
@@ -496,6 +453,55 @@
    ],
    "findings": 5,
    "right": 5,
+   "suggested_threshold": 0.25
+  },
+  "NATIONAL_ID": {
+   "bands": [
+    {
+     "findings": 1,
+     "from": 0.2,
+     "precision": 0.0,
+     "to": 0.3
+    },
+    {
+     "findings": 1,
+     "from": 0.6,
+     "precision": 0.0,
+     "to": 0.7
+    },
+    {
+     "findings": 2,
+     "from": 0.7,
+     "precision": 1.0,
+     "to": 0.8
+    },
+    {
+     "findings": 1,
+     "from": 0.8,
+     "precision": 1.0,
+     "to": 0.9
+    },
+    {
+     "findings": 83,
+     "from": 0.9,
+     "precision": 0.9759,
+     "to": 1.0
+    }
+   ],
+   "configured": [
+    {
+     "label": "government_id",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    },
+    {
+     "label": "national_id_number",
+     "review_threshold": 0.25,
+     "threshold": 0.4
+    }
+   ],
+   "findings": 88,
+   "right": 84,
    "suggested_threshold": 0.25
   },
   "NATIONAL_ORIGIN": {
@@ -796,9 +802,9 @@
   "USERNAME": {
    "bands": [
     {
-     "findings": 15,
+     "findings": 5,
      "from": 0.9,
-     "precision": 0.3333,
+     "precision": 1.0,
      "to": 1.0
     }
    ],
@@ -809,9 +815,9 @@
      "threshold": 0.55
     }
    ],
-   "findings": 15,
+   "findings": 5,
    "right": 5,
-   "suggested_threshold": null
+   "suggested_threshold": 0.25
   },
   "VETERAN_STATUS": {
    "bands": [
@@ -835,8 +841,8 @@
   }
  },
  "documents": 115,
- "measured": "2026-11-29",
+ "measured": "2026-11-30",
  "min_findings": 5,
- "model_reference": "gliner2/2.4.0+labels@870c496fa77a+adapter@69e72b18bc3f@unpinned",
+ "model_reference": "gliner2/2.5.0+labels@870c496fa77a+adapter@6ad8aab0ae12@unpinned",
  "target_precision": 0.9
 }

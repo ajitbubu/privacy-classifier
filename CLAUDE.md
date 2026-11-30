@@ -380,7 +380,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ## Production gaps
 - Evidence beyond the synthetic corpora: the released model (GLiNER2 with the fine-tuned adapter
-  lora-5, gaps T67 and T68, PII_MODEL_ADAPTER_PATH) passes all four gates by hand (CI has no model),
+  lora-6, gaps T67, T68 and T77, PII_MODEL_ADAPTER_PATH) passes all four gates by hand (CI has no model),
   but the corpora are small and written by the same hand as the training data
 - PDF redaction: pages stay vector (gap T71) except a redacted line, drawn as an image patch, and
   pages that fall back to a whole-page image; some layouts are refused (see TODOS.md)
