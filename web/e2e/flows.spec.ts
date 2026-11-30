@@ -35,7 +35,7 @@ test("1. upload → configure → start detection", async ({ page }) => {
   await expect(page.getByRole("radio", { name: /^GDPR/ })).not.toBeChecked();
   await shot(page, "2-configure");
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Choose What to Scan");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Upload");
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
   await shot(page, "4-progress-done");
   await noRawValues(page);
