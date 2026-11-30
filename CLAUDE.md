@@ -263,10 +263,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   tests/fixtures/: extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
-- Dockerfile, deploy/: one image (CLI, API, worker, the built UI); compose (SQLite), Kubernetes
-  manifests (Postgres, egress allowlist) and a Helm chart (deploy/helm) for the scheduled
-  scanner; compose.upload.yaml for the upload product (UI + API over https, worker);
-  deploy/smoke.sh (both)
+- Dockerfile, deploy/: one image (CLI, API, worker, the built UI); deploy/compose.yaml is one
+  Compose project, privacy-classifier (gap T79): the app (migrate, api over https, worker) by
+  default, the scheduled scanner (profile scanner) and test databases (profiles test-db,
+  test-oracle), each part its own store; deploy/local-up.sh runs the app on this machine at
+  https://localhost:8443; Kubernetes manifests (Postgres, egress allowlist) and a Helm chart
+  (deploy/helm) for the scheduled scanner; deploy/smoke.sh
 - docs/specs/: the PRD (upload, scan control, redaction styles; each requirement has a
   build status), pii-engine-spec.md (the v1 engine plan, adopted through gap T21-T28) and
   README.md, the citation rules; docs/plans/: the requirements-gap plan
@@ -291,7 +293,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
 - Redacted copy of a folder: privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml]
   (runbooks in docs/runbooks/)
-- Production UI + API (https): docker compose -f deploy/compose.upload.yaml up -d, or
+- Production UI + API (https): docker compose -f deploy/compose.yaml up -d (deploy/local-up.sh on
+  this machine), or
   uvicorn pii_app.server:create_app --factory (README "The web UI on a server")
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,

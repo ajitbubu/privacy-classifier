@@ -232,8 +232,8 @@ role are shown switched off, with a line saying which role they need.
 
 `pii_app.server` serves the built UI and the API on one origin, over https only
 (docs/plans/2026-11-17-tls-ui-serving-plan.md). Use the image and
-[deploy/compose.upload.yaml](deploy/compose.upload.yaml) (deploy/README.md, "The upload
-product"); without the image:
+[deploy/compose.yaml](deploy/compose.yaml) (deploy/README.md, "Compose"; on this machine
+`deploy/local-up.sh` serves it at https://localhost:8443); without the image:
 
 ```bash
 (cd web && npm ci && npm run build)

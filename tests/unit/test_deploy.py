@@ -92,12 +92,15 @@ def test_the_image_holds_the_built_ui_and_no_node():
 
 
 def test_compose_runs_the_upload_product_over_https_locked_down():
-    """serve S5: the API serves the UI over TLS on the only published port; migrate and
-    the worker have no network; every required setting is required."""
-    compose = yaml.safe_load((DEPLOY / "compose.upload.yaml").read_text())
+    """serve S5: the API serves the UI over TLS on the only published port; migrate has no
+    network, the worker only the sources network and no port; every required setting is
+    required. gap T79: one project, every service in it."""
+    compose = yaml.safe_load((DEPLOY / "compose.yaml").read_text())
+    assert compose["name"] == "privacy-classifier"
     services = compose["services"]
-    assert set(services) == {"migrate", "api", "worker"}
-    for name, service in services.items():
+    app = {name: s for name, s in services.items() if "profiles" not in s}
+    assert set(app) == {"migrate", "api", "worker"}
+    for name, service in app.items():
         assert service["user"] == "10001:10001" and service["read_only"] is True, name
         assert service["cap_drop"] == ["ALL"], name
         assert service["security_opt"] == ["no-new-privileges:true"], name
@@ -105,9 +108,12 @@ def test_compose_runs_the_upload_product_over_https_locked_down():
         for setting in ("PII_NER_PROVIDER", "PII_UI_HOSTS"):
             assert ":?" in environment[setting], (name, setting)
         assert "PII_UI_API_KEY" not in environment  # serve D3
-        assert {"storage_key", "hmac_keyring", "api_keys"} <= set(service["secrets"])
-    for name in ("migrate", "worker"):
-        assert services[name]["network_mode"] == "none" and "ports" not in services[name]
+        # gap T59: the folder picker sees only the read-only /scan mount, never the container
+        assert environment["PII_SCAN_ROOTS"] == "/scan"
+        assert any(v.endswith(":/scan:ro") for v in service["volumes"]), name
+        assert {"storage_key", "hmac_keyring", "api_keys", "source_key"} <= set(service["secrets"])
+    assert services["migrate"]["network_mode"] == "none" and "ports" not in services["migrate"]
+    assert services["worker"]["networks"] == ["sources"] and "ports" not in services["worker"]
     api_service = services["api"]
     assert api_service["entrypoint"] == ["uvicorn"]
     command = api_service["command"]
@@ -120,6 +126,33 @@ def test_compose_runs_the_upload_product_over_https_locked_down():
     assert "network_mode" not in api_service
     # serve S7: trusts forwarded headers only from the proxy the operator names.
     assert command[command.index("--forwarded-allow-ips") + 1] == "${PII_FORWARDED_ALLOW_IPS:-127.0.0.1}"
+
+
+# gap T79: the scanner and the test databases are profiles of the same project; each part
+# keeps its own store; the test databases listen on loopback only
+def test_compose_keeps_the_scanner_and_test_databases_apart_in_profiles():
+    compose = yaml.safe_load((DEPLOY / "compose.yaml").read_text())
+    services = compose["services"]
+    assert services["scanner"]["profiles"] == services["scanner-migrate"]["profiles"] == ["scanner"]
+    assert any(v.startswith("scanner-store:") for v in services["scanner"]["volumes"])
+    assert not any(v.startswith("store:") for v in services["scanner"]["volumes"])
+    tests = {name: s for name, s in services.items() if name.startswith("test-")}
+    assert set(tests) == {"test-postgres", "test-mysql", "test-mariadb", "test-mongodb",
+                          "test-mssql", "test-oracle"}
+    for name, service in tests.items():
+        assert service["profiles"] in (["test-db"], ["test-oracle"]), name
+        assert all(port.startswith("127.0.0.1:") for port in service["ports"]), name
+    assert not (DEPLOY / "compose.upload.yaml").exists()  # folded into compose.yaml
+
+
+# gap T79: the released model is the base model and a LoRA adapter, which loads through peft:
+# the model extra the image installs carries it (it was only in the train extra)
+def test_the_model_extra_can_load_the_adapter():
+    import tomllib
+
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["optional-dependencies"]
+    assert any(item.startswith("peft") for item in extras["gliner2"])
+    assert '"gliner2 postgres"' in (ROOT / "Dockerfile").read_text()  # the default image has it
 
 
 @pytest.mark.parametrize("name", ["nginx.conf", "Caddyfile"])
@@ -144,16 +177,16 @@ def test_the_proxy_examples_keep_tls_and_the_host_on_both_sides(name):
 def test_compose_runs_the_scanner_locked_down_with_no_route_out():
     compose = yaml.safe_load((DEPLOY / "compose.yaml").read_text())
     assert compose["networks"]["sinks"] == {"internal": True}
-    for name in ("migrate", "scan"):
+    for name in ("scanner-migrate", "scanner"):
         service = compose["services"][name]
         assert service["user"] == "10001:10001" and service["read_only"] is True
         assert service["cap_drop"] == ["ALL"]
         assert service["security_opt"] == ["no-new-privileges:true"]
         assert service["networks"] == ["sinks"]
         assert "ports" not in service
-    environment = compose["services"]["scan"]["environment"]
+    environment = compose["services"]["scanner"]["environment"]
     assert ":?" in environment["PII_NER_PROVIDER"]  # rules-only is never a silent default
-    source = next(v for v in compose["services"]["scan"]["volumes"] if ":/source" in v)
+    source = next(v for v in compose["services"]["scanner"]["volumes"] if ":/source" in v)
     assert source.endswith(":ro")
 
 

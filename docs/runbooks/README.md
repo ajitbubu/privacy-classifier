@@ -3,7 +3,7 @@
 Each runbook starts from what you see (an exit code, a status, an error) and ends with how
 to confirm the fix.
 
-The upload product (the web UI and the API over https, deploy/compose.upload.yaml):
+The upload product (the web UI and the API over https, deploy/compose.yaml):
 [upload-server.md](upload-server.md), for a server that does not start, an error page in
 the browser, or sign-in that fails.
 

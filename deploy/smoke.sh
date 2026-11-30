@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the image and check it the way the plan asks (T16): it runs as a non-root user,
 # and a scan works with the network disabled and a read-only root filesystem. Then the
-# upload product (serve S5): compose.upload.yaml from this image, signed in over https.
+# upload product (serve S5): compose.yaml (gap T79: one project) from this image, signed in over https.
 # Invented data only. Needs docker compose, openssl and curl.
 # Usage: deploy/smoke.sh [image tag]
 set -euo pipefail
@@ -50,7 +50,7 @@ PY
 
 work="$(mktemp -d)"
 project="pii-smoke-$$"
-compose() { docker compose -p "$project" -f deploy/compose.upload.yaml "$@"; }
+compose() { docker compose -p "$project" -f deploy/compose.yaml "$@"; }
 # Files the container's user (uid 10001) came to own go back to us before removal.
 as_root() { docker run --rm --user 0 --network none -v "$work:/w" --entrypoint "$1" "$IMAGE" "${@:2}"; }
 cleanup() {
@@ -108,12 +108,14 @@ import hashlib, json, sys
 print(json.dumps({hashlib.sha256(sys.argv[1].encode()).hexdigest(): "smoke"}))
 PY
 python3 -c 'import secrets; print(secrets.token_hex(32))' > "$up/storage.key"
+python3 -c 'import secrets; print(secrets.token_hex(32))' > "$up/source.key"
+: > "$up/webhook.url"   # the scanner profile's; not started here
 cp "$work/secrets/keyring.json" "$up/keyring.json"
 # As on a server: the secrets belong to the container's user, the storage key to it alone.
 chmod 0755 "$up"
-as_root chown 10001:10001 /w/upload/storage.key /w/upload/tls.key /w/upload/api-keys.json \
-  /w/upload/keyring.json
-as_root chmod 0600 /w/upload/storage.key /w/upload/tls.key
+as_root chown 10001:10001 /w/upload/storage.key /w/upload/source.key /w/upload/tls.key \
+  /w/upload/api-keys.json /w/upload/keyring.json
+as_root chmod 0600 /w/upload/storage.key /w/upload/source.key /w/upload/tls.key
 
 export PII_IMAGE="$IMAGE" PII_SECRETS_DIR="$up" PII_NER_PROVIDER=none PII_OCR=off \
   PII_UI_HOSTS="$host" PII_HTTPS_PORT="$port"
@@ -197,5 +199,5 @@ through caddy "$caddy_port"
 
 echo "OK: non-root (uid $uid), scan with no network and a read-only root filesystem;"
 echo "OK: DB2 for i: Java and the pinned JTOpen only with ibmi; the driver loads through JPype;"
-echo "OK: the UI and the API over https from compose.upload.yaml, signed in, worker running;"
+echo "OK: the UI and the API over https from compose.yaml, signed in, worker running;"
 echo "OK: signed in through deploy/proxy/nginx.conf and deploy/proxy/Caddyfile"
