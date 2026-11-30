@@ -9,7 +9,7 @@ import type { Scan, SourceRun } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { HEALTH_OK, mockFetch as mockApi } from "../test/mockApi";
 import { AsRole } from "../test/asRole";
-import { initials, RunningScans, runLink, runTimeLeft, scheduleText } from "./RunningScans";
+import { RunningScans, runLink, runTimeLeft, scheduleText } from "./RunningScans";
 import { CATALOG } from "../test/catalog";
 
 const now = Date.now();
@@ -96,8 +96,8 @@ describe("Running Scans", () => {
     renderPage();
     const stop = await screen.findByRole("button", { name: "Stop Scan a" });
     await user.click(stop);
-    const dialog = screen.getByRole("dialog", { name: "Stop this scan?" });
-    expect(within(dialog).getByText(/1 completed file keeps its results/)).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Stop This Scan?" });  // web W72: the canvas's dialog
+    expect(dialog.textContent).toContain("You keep results for the 1 file already scanned.");
     expect(document.activeElement?.textContent).toBe("Keep Scanning");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -253,8 +253,7 @@ describe("Running Scans", () => {
       expect(scheduleText({ interval_minutes: 45, hint: "Nightly at 1:00", watch: false })).toBe("Nightly at 1:00");
     });
 
-    it("makes initials and a time left from the run's pace", () => {
-      expect([initials("Priya Menon"), initials("alex"), initials("neha.kapoor@example.com")]).toEqual(["PM", "AL", "NK"]);
+    it("makes a time left from the run's pace", () => {
       expect(runTimeLeft(run("x", "running", { assets_total: null }), now)).toBe("Listing files…");
       expect(runTimeLeft(run("x", "running", { assets_done: 0 }), now)).toBe("Estimating…");
       // 4 of 10 files in 10 minutes: about 15 minutes for the other 6

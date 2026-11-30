@@ -43,6 +43,11 @@ function renderPage(body: Scan, extra: Record<string, unknown> = {}) {
   return fetchMock;
 }
 
+/** web W72: a stat card's number, found by its label. */
+function stat(label: string): string | null | undefined {
+  return screen.getByText(label).closest(".dsg-statcard")?.querySelector(".dsg-statcard-number")?.textContent;
+}
+
 describe("Scan in Progress", () => {
   // web W19 (PRD U7): an archive's files, one row each, with how each went and its findings
   it("shows the files inside an archive on request", async () => {
@@ -75,12 +80,13 @@ describe("Scan in Progress", () => {
   it("counts finished files only and shows the in-flight file separately", async () => {
     renderPage(scan("running", [file(0, "done", 5), file(1, "failed"), file(2, "detecting"), file(3, "queued")]));
     expect(await screen.findByText("50%")).toBeTruthy();
-    const figures = screen.getByText("Files Done").closest("dl")!;
-    expect(within(figures).getByText("Findings So Far").nextSibling?.textContent).toBe("5");
-    expect(within(figures).getByText("Files Failed").nextSibling?.textContent).toBe("1");
-    const now = screen.getByRole("heading", { name: "Now Scanning" }).closest("section")!;
+    // web W72: the canvas's counters, as stat cards
+    expect(stat("Files Done")).toBe("2");  // finished: done or failed
+    expect(stat("Findings So Far")).toBe("5");
+    expect(stat("Files Failed")).toBe("1");
+    const now = screen.getByRole("heading", { name: "Now scanning" }).closest("section")!;
     expect(within(now).getByText("file-2.txt")).toBeTruthy();
-    expect(within(now).getByText("Detecting").getAttribute("aria-current")).toBe("step");
+    expect(within(now).getByText("Detecting")).toBeTruthy();  // the file's stage badge
     const table = screen.getByRole("table", { name: "Files" });
     expect(within(table).getByText("In progress")).toBeTruthy();
     expect(within(table).getAllByRole("row")[1].textContent).toContain("file-2.txt");  // in flight first
@@ -97,7 +103,7 @@ describe("Scan in Progress", () => {
   it("keeps the duration and files per minute of a finished scan", async () => {
     renderPage(scan("completed", [file(0, "done"), file(1, "done")], { finished_ms: t0 + 120_000 }));
     expect((await screen.findByText("Elapsed")).nextSibling?.textContent).toBe("2 min");
-    expect(screen.getByText("Speed").nextSibling?.textContent).toBe("1.0");
+    expect(stat("Speed")).toBe("1.0");
   });
 
   // web K2 (PRD S2): Pausing finishes the file in hand, and says so.
@@ -131,9 +137,10 @@ describe("Scan in Progress", () => {
   it("names the in-flight file in the Stop dialog", async () => {
     renderPage(scan("running", [file(0, "done"), file(1, "detecting")]));
     await userEvent.setup().click(await screen.findByRole("button", { name: "Stop" }));
-    expect(screen.getByRole("dialog").textContent).toContain(  // web K3
-      "We'll finish file-1.txt, then stop. Files not yet scanned won't be scanned; you can scan " +
-      "them later with the same settings. 1 completed file keeps its results.");
+    const text = screen.getByRole("dialog").textContent;  // web K3, W72
+    expect(text).toContain("We'll finish file-1.txt, then stop.");
+    expect(text).toContain("You keep results for the 1 file already scanned.");
+    expect(text).toContain("won't be scanned. You can scan them later with the same settings.");
   });
 
   // PRD S7, V7: every control action on the timeline, with who asked and when.
@@ -146,18 +153,23 @@ describe("Scan in Progress", () => {
     ] }));
     const activity = (await screen.findByRole("heading", { name: "Activity" })).closest("section")!;
     const items = [...activity.querySelectorAll("li")].map((li) => li.textContent ?? "");
-    const labels = ["Scan created", "Scan started", "Pause requested", "Paused", "Resumed"];
+    // web W72: newest first, as the canvas's Control Timeline
+    const labels = ["Resumed", "Paused", "Pause requested", "Scan started", "Scan created"];
     expect(items).toHaveLength(labels.length);
     labels.forEach((label, i) => expect(items[i].startsWith(label)).toBe(true));
     expect(items[2]).toContain("arjun · ");
-    expect(items[3]).not.toContain(" · ");  // the scan itself paused: no actor
+    expect(items[1]).not.toContain(" · ");  // the scan itself paused: no actor
+    expect(activity.querySelector(".tl-dot--pause")).toBeTruthy();
   });
 
   // PRD S9, R10
   it("explains partial results after a stop", async () => {
     renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned"), file(2, "not_scanned")],
                     { finished_ms: t0 + 300_000 }));
-    expect(await screen.findByText("Stopped with partial results: 1 of 3 files scanned")).toBeTruthy();
+    expect(await screen.findByText(/^Stopped with partial results: 1 of 3 files scanned/)).toBeTruthy();
+    // web W72: files the stop left unread count neither in the percent nor as done
+    expect(screen.getByRole("progressbar", { name: "Scan progress" }).getAttribute("aria-valuenow")).toBe("33");
+    expect(stat("Files Done")).toBe("1");
     expect(screen.getByRole("link", { name: "View Partial Results" }).getAttribute("href")).toBe("/scans/s1/results");
   });
 
@@ -165,7 +177,7 @@ describe("Scan in Progress", () => {
     const fetchMock = renderPage(
       scan("stopped", [file(0, "done"), file(1, "not_scanned"), file(2, "not_scanned")]),
       { "POST /v1/upload-scans/s1/rescan": scan("queued", [file(0, "done"), file(1, "queued"), file(2, "queued")]) });
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Scan the Other 2 Files" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Scan Remaining 2 Files" }));
     const call = fetchMock.mock.calls.find(([url, init]) =>
       String(url).endsWith("/rescan") && (init as RequestInit).method === "POST")!;
     expect(JSON.parse((call[1] as RequestInit).body as string)).toEqual({ only: "not_scanned" });
@@ -173,8 +185,8 @@ describe("Scan in Progress", () => {
 
   it("offers no partial scan once the files are deleted or nothing was left out", async () => {
     renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned")], { files_state: "deleted" }));
-    await screen.findByText("Stopped with partial results: 1 of 2 files scanned");
-    expect(screen.queryByRole("button", { name: /Scan the Other/ })).toBeNull();
+    await screen.findByText(/^Stopped with partial results: 1 of 2 files scanned/);
+    expect(screen.queryByRole("button", { name: /Scan Remaining/ })).toBeNull();
   });
 
   // PRD V7
@@ -203,16 +215,16 @@ describe("Stop while paused", () => {
   it("says the remaining files won't be scanned", async () => {
     renderPage(scan("paused", [file(0, "done"), file(1, "queued"), file(2, "queued")]));
     await userEvent.setup().click(await screen.findByRole("button", { name: "Stop" }));
-    expect(screen.getByRole("dialog").textContent).toContain(
-      "The 2 files not yet scanned won't be scanned; you can scan them later with the same settings. " +
-      "1 completed file keeps its results.");
+    const text = screen.getByRole("dialog").textContent;
+    expect(text).toContain("The 2 files won't be scanned. You can scan them later with the same settings.");
+    expect(text).toContain("You keep results for the 1 file already scanned.");
   });
 
   // PRD P9
   it("explains why a file failed", async () => {
     const failed = { ...file(0, "failed"), error_code: "invalid_pdf_signature" };
     renderPage(scan("completed", [failed], { finished_ms: t0 + 1000 }));
-    expect(await screen.findByText("This isn't a valid PDF.")).toBeTruthy();
+    expect((await screen.findByText(/^This isn't a valid PDF\./)).className).toBe("sp-fail");  // web W72: with its fix
   });
 
   // web W16 (PRD P5, P6): a scanned page is read with OCR, and the file says how far it has got
@@ -220,11 +232,9 @@ describe("Stop while paused", () => {
     const scanning = { ...file(1, "reading_image"), name: "scans.pdf", extension: ".pdf",
                        progress_done: 2, progress_total: 40, progress_unit: "pages" as const };
     renderPage(scan("running", [file(0, "done", 3), scanning]));
-    const now = (await screen.findByRole("heading", { name: "Now Scanning" })).closest("section")!;
-    const steps = within(now).getByRole("list", { name: "Stages for this file" });
-    expect(within(steps).getAllByRole("listitem").map((li) => li.textContent))
-      .toEqual(["Extracting Text", "Reading Image (OCR)", "Detecting", "Done"]);
-    expect(within(steps).getByText("Reading Image (OCR)").getAttribute("aria-current")).toBe("step");
+    const now = (await screen.findByRole("heading", { name: "Now scanning" })).closest("section")!;
+    expect(within(now).getByText("Reading image (OCR)")).toBeTruthy();  // web W72: the stage badge
+    expect(within(now).getByText(/^PDF · .+ · Page 3 of 40$/)).toBeTruthy();
     expect(within(now).getByRole("progressbar", { name: "scans.pdf: how far through the file" })
       .getAttribute("aria-valuetext")).toBe("Page 3 of 40");
     const table = screen.getByRole("table");
@@ -253,7 +263,7 @@ describe("Stop while paused", () => {
 
   it("offers no Retry while the scan still runs", async () => {
     renderPage(scan("running", [file(0, "failed"), file(1, "extracting")]));
-    await screen.findByRole("heading", { name: "Now Scanning" });
+    await screen.findByRole("heading", { name: "Now scanning" });
     expect(screen.queryByRole("button", { name: /^Retry/ })).toBeNull();
   });
 
@@ -342,7 +352,7 @@ describe("Stop while paused", () => {
                 "GET /v1/catalog": CATALOG });
     render(<AsRole role="reviewer"><MemoryRouter initialEntries={["/scans/s1"]}><AnnouncerProvider><Routes>
       <Route path="/scans/:id" element={<ScanProgress />} /></Routes></AnnouncerProvider></MemoryRouter></AsRole>);
-    expect((await screen.findByRole("button", { name: "Scan the Other 1 File" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((await screen.findByRole("button", { name: "Scan Remaining 1 File" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Retry file-0.txt" })).toBeNull();
   });
 });

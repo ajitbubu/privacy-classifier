@@ -29,7 +29,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   eyebrow?: string;
   /** Drawer only: each step's label, and which is current, shown under the description. */
   steps?: { label: string; current: boolean }[];
-  /** Drawer only: a decorative tile before the title (web W42: the connector's icon). */
+  /** A decorative tile before the title (web W42: the connector's icon; web W72: a dialog's). */
   icon?: ReactNode;
 }) {
   const titleId = useId();
@@ -104,6 +104,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
       <DialogContent ref={panel} showCloseButton onClose={onClose} closeButtonLabel="Close" aria-labelledby={titleId}
                      aria-describedby={description ? descriptionId : undefined}>
         <DialogHeader>
+          {icon && <span className="ad-dialog-icon" aria-hidden="true">{icon}</span>}
           <DialogTitle id={titleId}>{title}</DialogTitle>
           {description && <DialogDescription id={descriptionId}>{description}</DialogDescription>}
         </DialogHeader>

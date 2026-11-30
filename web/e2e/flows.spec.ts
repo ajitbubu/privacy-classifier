@@ -138,10 +138,10 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await shot(page, "7-stopped");
 
   // The files the stop left unscanned can be scanned later; the rest keep their results.
-  await page.getByRole("button", { name: /^Scan the Other \d+ Files?$/ }).click();
+  await page.getByRole("button", { name: /^Scan Remaining \d+ Files?$/ }).click();
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 90_000 });
   await expect(page.getByText(/Stopped with partial results/)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Scan the Other/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Scan Remaining/ })).toHaveCount(0);
   await page.goto("/scans");
   await expect(page.getByRole("heading", { name: "Discovery Scans", exact: true })).toBeVisible();
   await shot(page, "8-running-scans");
