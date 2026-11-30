@@ -877,10 +877,19 @@ and W67's four personas.
   ones ticked, the next one a click away; "Not part of your flow" off it. A step on one scan's
   page links only when the address names a scan.
   Built 2026-11-29: shell/FlowStepper.tsx (`stepIndex`), in AppShell.
-- [ ] **W72** Each canvas screen matched with real data: Overview (stat cards with icons, Needs
+- [x] **W72** Each canvas screen matched with real data: Overview (stat cards with icons, Needs
   Your Attention, by category, risk hotspots, active scans, policies in use), Choose Data,
   Configure Detection, Redaction Style, Scan in Progress and its states, Running Scans, Scan
   Results and its log, Redaction Preview; cards without data left out and listed.
+  Built 2026-11-29, one commit per screen. Reverses web W53 and W54's folds (Configure's and
+  Redaction Style's Advanced, Overview's More): the canvas folds nothing. Left out, no data
+  yet: a 0-100 risk score, % protected by technique, regions and business domains, owners per
+  asset, files scanned this week, source runs in Active Scans, pack regions on the Overview,
+  findings per file while it runs, a page or sheet count before a scan, Configure's detection
+  preview on one file before the scan (no endpoint), the redacted log's search by file or place,
+  a reason per item awaiting review, the "keep the first letter of names" option, and the Broad
+  confidence level. A stopped scan's unread files no longer count as scanned (percent, Files
+  Done). Every persona and page fits a 390 px phone with no sideways scroll.
 
 ## PRD coverage
 

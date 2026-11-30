@@ -1532,3 +1532,4 @@ td.rs-type.cell-first { padding-left: 36px; }
 .pv-approve-label { font-size: 16px; }
 .pv-approve-text > :not(.pv-approve-label) { color: var(--muted-foreground); font-size: 13px; }
 .live-box { box-sizing: border-box; width: 100%; line-height: 1.6; }
+.flow-steps, .flow-step { position: relative; }  /* the sr-only "(done)" stays inside the scroller */

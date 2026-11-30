@@ -214,3 +214,5 @@ with prefers-reduced-motion.
 | 2026-11-29 | Five personas, their flows and the section names from the Sentinel page | The user's choices (web W69-W71); replace the four persona homes of web W67 |
 | 2026-11-29 | Only real data; canvas cards without data left out | The user's choice; sample numbers would claim what the app does not know |
 | 2026-11-29 | primary #086DE8 and two dark shades off the design system | WCAG AA (tokens.test.ts) |
+| 2026-11-29 | Nothing folded: Configure's and Redaction Style's Advanced, Overview's More removed | The canvas shows them open; reverses web W53 and W54 (web W72) |
+| 2026-11-29 | Completed scans and done files stay neutral (secondary), not success green | Zero findings never reads as safe; the canvas's green is kept for Low risk, uploads and redacted copies |
