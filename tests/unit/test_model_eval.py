@@ -348,3 +348,13 @@ def test_the_gates_command_fails_when_a_gate_fails(monkeypatch, capsys):
     with pytest.raises(SystemExit) as stopped:
         evaluate.main()
     assert stopped.value.code == 0
+
+
+# gap T76: a broad label and its subtype are one class when scoring (as accounts and dates),
+# never one label in what a scan reports
+def test_the_broad_licence_label_and_a_driving_licence_are_one_class():
+    assert evaluate.CLASSES["LICENSE_NUMBER"] == evaluate.CLASSES["DRIVERS_LICENSE"] == "LICENSE"
+    from pii_app.detectors.detect import GLINER_LABELS
+
+    # the model's broad licence label stays broad in a scan's findings (CLAUDE.md)
+    assert GLINER_LABELS["license_number"] == "LICENSE_NUMBER"

@@ -2,8 +2,8 @@
  "chars": 6870,
  "detection_mode": "rules_plus_model",
  "documents": 30,
- "documents_flagged": 30,
- "documents_flagged_accepted": 29,
+ "documents_flagged": 0,
+ "documents_flagged_accepted": 0,
  "family_f1": {
   "invoice": 0.0,
   "listing": 0.0,
@@ -12,176 +12,10 @@
   "release": 0.0,
   "settings": 0.0
  },
- "flag_rate": 1.0,
- "metrics": {
-  "ACCOUNT": {
-   "fn": 0,
-   "fp": 15,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "ADDRESS": {
-   "fn": 0,
-   "fp": 4,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "CARD_EXPIRY": {
-   "fn": 0,
-   "fp": 2,
-   "fp_review": 1,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "CARD_SECURITY_CODE": {
-   "fn": 0,
-   "fp": 15,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "DATE": {
-   "fn": 0,
-   "fp": 60,
-   "fp_review": 45,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "FIRST_NAME": {
-   "fn": 0,
-   "fp": 1,
-   "fp_review": 1,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "GOVERNMENT_ID": {
-   "fn": 0,
-   "fp": 1,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "LOCATION": {
-   "fn": 0,
-   "fp": 16,
-   "fp_review": 1,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "PAYMENT_CARD": {
-   "fn": 0,
-   "fp": 9,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "PERSON": {
-   "fn": 0,
-   "fp": 1,
-   "fp_review": 1,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "PHONE": {
-   "fn": 0,
-   "fp": 1,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "POSTAL_CODE": {
-   "fn": 0,
-   "fp": 4,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "SECRET": {
-   "fn": 0,
-   "fp": 7,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "TAX_ID": {
-   "fn": 0,
-   "fp": 1,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
-  "USERNAME": {
-   "fn": 0,
-   "fp": 4,
-   "fp_review": 2,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  }
- },
- "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
+ "flag_rate": 0.0,
+ "metrics": {},
+ "model_reference": "gliner2/2.4.0+labels@870c496fa77a+adapter@69e72b18bc3f@unpinned",
  "provider": "gliner2",
- "recorded": "2026-11-17",
- "seconds": 3.754
+ "recorded": "2026-11-29",
+ "seconds": 3.686
 }

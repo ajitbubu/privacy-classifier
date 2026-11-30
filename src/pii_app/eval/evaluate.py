@@ -51,6 +51,9 @@ MODEL_RESULTS = HERE / "gold" / "model" / "results"
 CLASSES = {
     "DATE_OF_BIRTH": "DATE", "PRIVATE_DATE": "DATE",
     "ACCOUNT_IDENTIFIER": "ACCOUNT", "BANK_ACCOUNT": "ACCOUNT",
+    # gap T76: the model's broad licence label on a driving licence is right at its own level
+    # (a broad label is never mapped to a subtype without evidence; the rules add that)
+    "LICENSE_NUMBER": "LICENSE", "DRIVERS_LICENSE": "LICENSE",
 }
 # gap T28b: the corpus labels a whole name and a whole address. A part of one, found
 # inside the labelled value, is neither a hit nor a false positive.
