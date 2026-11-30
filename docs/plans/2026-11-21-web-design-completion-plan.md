@@ -975,6 +975,11 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
   Approve and Run, "Your original files stay untouched."
 - [x] **W90** The backend items in the UI: PCI DSS and GLBA packs (gap T72), Broad (gap T73),
   Configure's Detection Preview (gap T74), Keep the first letter of names (gap T75). Built 2026-11-29, with Configure as the canvas: a Regulation pack dropdown, "or", a Saved policy dropdown (the policy list kept for updating and deleting), the saved-policy line, the empty-selection line, the subtitle.
+- [x] **W91** The connector catalog on the Sources page again (asked 2026-11-30: "pull all available connector in one
+  page rather than in a pannel ... add configuration should show in pannel"): Available Connectors, full width, with its
+  search and kinds, below the connected sources (it was cramped in W88's Add Source drawer); Add Source takes you to its
+  search; Set Up, Configure and View Job File open in the side panel as before (the server's form, unchanged). The
+  kinds-of-connector tiles are gone: the catalog's kinds do their job.
 
 ## PRD coverage
 

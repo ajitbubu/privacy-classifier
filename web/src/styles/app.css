@@ -1594,13 +1594,9 @@ td.rs-type.cell-first { padding-left: 36px; }
 .sm-source[aria-pressed="true"] { background: var(--highlight); box-shadow: inset 0 0 0 2px var(--primary); }
 .sm-source:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring), var(--focus-ring); }
 
-/* web W88: Sources as the canvas: the kinds of connector as tiles; the catalog in a drawer */
-.src-types { display: flex; flex-direction: column; gap: 12px; }
-.src-type-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
-.type-tile { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 72px; padding: 14px 16px;
-  border: 0; border-radius: var(--radius-lg); background: var(--card); box-shadow: inset 0 0 0 1px var(--border);
-  font: inherit; color: inherit; text-align: left; cursor: pointer; }
-.type-tile:hover { background: var(--highlight); }
-.type-tile:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ring), var(--focus-ring); }
-.src-drawer-tools { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
-.src-drawer-tools .dsg-tabslist { flex-wrap: wrap; height: auto; }
+/* web W91: the connector catalog on the Sources page, full width (it was cramped in a drawer) */
+.src-catalog-card { display: flex; flex-direction: column; gap: 4px; }
+.src-catalog-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  margin-bottom: 8px; }
+.src-catalog-tools .dsg-input { max-width: 320px; }
+.src-catalog-tools .dsg-tabslist { flex-wrap: wrap; height: auto; }

@@ -531,9 +531,8 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
     el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
   for (const connector of ["Folder or file share", "SQL database", "Amazon S3", "SFTP", "SharePoint Online"]) {
-    // web W42, W88: from the catalog's card, in the Add Source drawer (step 1)
-    await page.getByRole("button", { name: "Add Source" }).first().click();
-    await page.getByRole("dialog", { name: "Choose a Connector" }).getByRole("region", { name: "Available Connectors" })
+    // web W42, W91: from the catalog's card, on the page; its form opens in the side panel
+    await page.getByRole("region", { name: "Available Connectors" })
       .getByRole("button", { name: new RegExp(`^Set up ${connector}`) }).click();
     if (connector === "Folder or file share") {  // web W44: the same panel, the folder picker in it
       const panel = page.getByRole("dialog", { name: "Folder on this server configuration" });

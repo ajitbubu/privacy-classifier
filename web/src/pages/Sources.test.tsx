@@ -34,10 +34,9 @@ async function connections() {
   return screen.findByRole("table", { name: "Connected sources" });
 }
 
-/** web W88: the connector catalog is in the Add Source drawer (step 1). */
+/** web W91: the connector catalog is on the page, below the connected sources. */
 async function catalog() {
-  if (screen.queryByRole("dialog", { name: "Choose a Connector" })) return;
-  await userEvent.setup().click(await screen.findByRole("button", { name: /Add Source/ }));
+  await screen.findByRole("region", { name: "Available Connectors" });
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -395,7 +394,6 @@ describe("Sources", () => {
     await catalog();
     expect(await screen.findByRole("button", { name: "View job file for Folder or file share" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Set up Folder or file share" })).toBeNull();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
     const table = await connections();
     expect(within(table).getByRole("button", { name: "Scan src-f now" }).hasAttribute("disabled")).toBe(true);
   });
@@ -546,7 +544,8 @@ describe("Sources: connect with credentials (web W24)", () => {
     renderPage("admin");
     const user = userEvent.setup();
     // web W42: its catalog card offers Configure, as its row does
-    expect(await screen.findByRole("button", { name: "Configure crm-db" })).toBeTruthy();
+    const region = await screen.findByRole("region", { name: "Available Connectors" });
+    expect(await within(region).findByRole("button", { name: "Configure crm-db" })).toBeTruthy();
     const table = await connections();
     await user.click(await within(table).findByRole("button", { name: "Configure crm-db" }));
     const dialog = await screen.findByRole("dialog", { name: "crm-db configuration" });
@@ -747,9 +746,9 @@ describe("queuedText", () => {
     expect(queuedText("mongo", "mongo")).toBe("Scan queued");
   });
 
-  // web W88: the canvas's page: connected sources first, the kinds of connector as tiles, and the
-  // catalog in the Add Source drawer, opened on a kind
-  it("lays out the canvas's Sources page and opens the catalog on a kind", async () => {
+  // web W88: connected sources first, the canvas's columns; web W91 (asked 2026-11-30): every
+  // connector on the page itself, full width, by kind and searchable; no catalog drawer
+  it("lays out the Sources page with the catalog on it, by kind and searchable", async () => {
     const user = userEvent.setup();
     mockFetch({ "GET /v1/sources": { sources: [source("p", { name: "payroll", kind: "sql" })] } });
     renderPage();
@@ -757,15 +756,19 @@ describe("queuedText", () => {
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
       ["Source", "Connector Type", "Status", "Files or Records", "Sensitive Found", "Last Scan", "Actions"]);
     expect(within(table).getAllByRole("row")[1].textContent).toContain("Database");
-    const types = screen.getByRole("heading", { name: `Connect Another Source · ${CONNECTORS.length} Connectors` }).closest("section")!;
-    await user.click(within(types).getByRole("button", { name: /^Database/ }));
-    const drawer = screen.getByRole("dialog", { name: "Choose a Connector" });
-    const cards = [...drawer.querySelectorAll<HTMLElement>(".src-cat-card")];
+    const region = screen.getByRole("region", { name: "Available Connectors" });
+    expect(region.querySelectorAll(".src-cat-card").length).toBe(CONNECTORS.length);
+    expect(region.closest("[role=dialog]")).toBeNull();
+    // Add Source takes you to the catalog's search, on the page; nothing opens over it
+    await user.click(screen.getAllByRole("button", { name: /Add Source/ })[0]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(within(region).getByRole("searchbox", { name: "Search connectors" }));
+    await user.click(within(region).getByRole("tab", { name: /^Database/ }));
+    const cards = [...region.querySelectorAll<HTMLElement>(".src-cat-card")];
     expect(cards.every((c) => c.textContent?.includes("Database"))).toBe(true);
     expect(cards.length).toBe(CONNECTORS.filter((c) => c.category === "Database").length);
-    await user.type(within(drawer).getByRole("searchbox", { name: "Search connectors" }), "mongo");
-    expect((within(drawer).getByRole("searchbox", { name: "Search connectors" }) as HTMLInputElement).value).toBe("mongo");
-    expect([...drawer.querySelectorAll(".src-cat-card h3")].map((h) => h.textContent)).toEqual(["MongoDB"]);
+    await user.type(within(region).getByRole("searchbox", { name: "Search connectors" }), "mongo");
+    expect([...region.querySelectorAll(".src-cat-card h3")].map((h) => h.textContent)).toEqual(["MongoDB"]);
   });
 });
 
