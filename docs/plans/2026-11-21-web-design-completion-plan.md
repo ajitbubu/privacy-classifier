@@ -61,7 +61,8 @@ Defaults taken in this plan (each keeps an approved review decision; the user ma
   redaction-progress banner on Results (ui design 1C, 2D), and the Decisions table, Keep with a
   reason and the "something changed" dialog in Preview (ui eng D17, D27; ui design 3B).
 - **K12 — PCI DSS and GLBA packs wait for legal-reviewed rules** (PRD C1 stays Partial until then).
-  The Overview lists only packs that exist.
+  The Overview lists only packs that exist. *Departure, 2026-11-29:* the user chose to build them
+  now (gap T72), as candidates without legal review like every other pack (gap T70: no sign-off).
 - **K13 — Connectors that do not exist are shown as not available,** never as connected. SharePoint
   stays client credentials (no delegated sign-in); there is no scanning agent.
 - **K14 — One approver.** The Redaction Job design's second approver and Send Back are a later task.
@@ -383,7 +384,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   the style each category was masked with most. A passed check reads "Every copy checked", never
   "verified clean". Not drawn: the canvas's global masking rules and regulation overrides (styles
   are chosen per job and per type, K22) and the second approver (K14).
-- [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
+- [x] **W29** PCI DSS and GLBA packs (K12, departed from: built as gap T72, candidates without legal review). (C1)
 - [x] **W30** Scan again with a different configuration, without uploading again. (C10) Built
   2026-11-23: POST .../rescan takes `config` (a ScanConfig, checked and with custom-type definitions
   copied in as at start; not with `mode` or `only`); the scan's style, style options and per-type

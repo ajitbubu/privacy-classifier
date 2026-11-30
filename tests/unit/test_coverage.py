@@ -369,7 +369,8 @@ def test_unverified_citations_are_flagged():
     assert by_framework["DPDP_INDIA"] is False
     assert by_framework["UK_GDPR"] is True
     assert {f for f, (_, ok) in FRAMEWORKS.items() if not ok} == {
-        "HIPAA", "DPDP_INDIA", "LGPD_BRAZIL", "PDPA_SINGAPORE"
+        "HIPAA", "DPDP_INDIA", "LGPD_BRAZIL", "PDPA_SINGAPORE",
+        "PCI_DSS", "GLBA",  # gap T72: not yet checked to load the official text
     }
 
 
@@ -988,3 +989,22 @@ def test_new_gliner_zero_shot_labels():
                           ("gender_identity", "GENDER_IDENTITY"),
                           ("veteran_status", "VETERAN_STATUS"), ("alias", "ALIAS")]:
         assert GLINER_SENSITIVE_LABELS[label] == entity
+
+
+# gap T72: PCI DSS and GLBA, as candidates like every mapping, never legally reviewed yet
+def test_pci_dss_and_glba_map_card_and_financial_types_as_candidates():
+    from pii_app.policy.catalog import PACK_LABELS, pack_description, pack_entities
+
+    _, card = classify("PAYMENT_CARD")
+    by = {(m.framework, m.category): m for m in card}
+    assert ("PCI_DSS", "cardholder_data_candidate") in by
+    assert ("GLBA", "nonpublic_personal_information_candidate") in by
+    assert all(not m.legally_reviewed for m in card)
+    _, code = classify("CARD_SECURITY_CODE")
+    assert [(m.framework, m.category) for m in code if m.framework == "PCI_DSS"] == [
+        ("PCI_DSS", "sensitive_authentication_data_candidate")]
+    assert {m.framework for m in classify("PERSON")[1]}.isdisjoint({"PCI_DSS", "GLBA"})
+    assert pack_entities("PCI_DSS") == ["PAYMENT_CARD", "CARD_SECURITY_CODE"]
+    assert set(pack_entities("GLBA")) == {"BANK_ACCOUNT", "PAYMENT_CARD", "FINANCIAL_DETAILS"}
+    assert list(PACK_LABELS).index("PCI_DSS") == list(PACK_LABELS).index("HIPAA") + 1  # the canvas's order
+    assert pack_description("PCI_DSS", pack_entities("PCI_DSS")).startswith("Card data, an industry standard.")
