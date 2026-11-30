@@ -82,5 +82,6 @@ def test_a_tax_id_on_an_ssn_is_right_one_way_only():
                 "spans": [{"start": 0, "end": 11, "label": label}]}
 
     assert model_findings(TaxIdModel(), [doc("US_SSN")]) == [("TAX_ID", 0.9, True)]
+    assert model_findings(TaxIdModel(), [doc("IN_PAN")]) == [("TAX_ID", 0.9, True)]
     assert model_findings(TaxIdModel(), [doc("IN_AADHAAR")]) == [("TAX_ID", 0.9, False)]
     assert model_findings(TaxIdModel(), [doc("GOVERNMENT_ID")]) == [("TAX_ID", 0.9, False)]

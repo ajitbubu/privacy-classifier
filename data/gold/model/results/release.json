@@ -6,7 +6,7 @@
   "benign": 30,
   "model": 55
  },
- "fingerprint": "0ac0d5bb40c09a047bb3e9510c4b6313e256df1391f4c315d72ebdfbe2b03490",
+ "fingerprint": "180a3c3da47cdfd8dba2757c4d5a28b5f7ed091fae0137100789dee2f1e14dd2",
  "gates": {
   "benign_doc_flag_rate_max": {
    "limit": 0.1,
@@ -35,6 +35,6 @@
   "precision_all_min",
   "recall_high_risk_min"
  ],
- "model_reference": "gliner2/2.5.0+labels@870c496fa77a+adapter@6ad8aab0ae12@unpinned",
+ "model_reference": "gliner2/2.6.0+labels@870c496fa77a+adapter@6ad8aab0ae12@unpinned",
  "recorded": "2026-11-30"
 }

@@ -95,6 +95,12 @@ it with `PII_MODEL_ADAPTER_PATH=~/.privacy-scan-local/adapters/gliner2-lora-6`
 (`adapter@6ad8aab0ae12`). A retrain without account-shaped references (lora-7) did worse on both
 counts and was not adopted.
 
+## The fourth release, re-measured (2026-11-30, gap T81)
+
+The same adapter with `gliner2/2.6.0`: a date or date of birth whose span holds an "@" is
+dropped (retrained runs read a whole email address as a date). Unchanged: recall 1.00,
+precision 1.00, benign flag rate 0.00, family gap 0.00.
+
 ## Limits
 
 - The record says which model was measured; `--check` cannot see which model a deployment

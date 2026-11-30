@@ -38,9 +38,10 @@ RECORD = ROOT / "docs" / "eval" / "calibration.json"
 MIN_FINDINGS = 5
 STEPS = [round(step * 0.05, 2) for step in range(1, 20)]
 # gap T80 decision 3 (the user, 2026-11-30: option A): in the US an SSN is also the taxpayer's
-# number, so the model's tax ID on an SSN is right. One way only: a tax ID on another national
-# ID (Aadhaar, UAN) stays wrong, and a national ID on a tax ID stays wrong.
-ALSO_RIGHT = {("TAX_ID", "US_SSN")}  # (the model's entity, the gold label)
+# number, so the model's tax ID on an SSN is right; and India's PAN is its tax ID (lora-6's 20
+# "wrong" tax IDs in calibration were all PANs, none an SSN). One way only: a tax ID on another
+# national ID (Aadhaar, UAN) stays wrong, and a national ID on a tax ID stays wrong.
+ALSO_RIGHT = {("TAX_ID", "US_SSN"), ("TAX_ID", "IN_PAN")}  # (the model's entity, the gold label)
 
 
 def _cls(entity: str) -> str:
