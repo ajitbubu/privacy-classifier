@@ -667,12 +667,21 @@ ARTICLE_TRIMMED = frozenset({"CRIMINAL_RECORD"})
 _LEADING_ARTICLE = re.compile(r"(?:a|an|the)\s+(?=\S)", re.IGNORECASE)
 
 
+# gap T76: a tax ID's span starts at the number, never at its label ("TIN 96-2784143" ->
+# "96-2784143"), the value the rules and the gold give. Only when a digit follows the label.
+_LEADING_LABEL = {"TAX_ID": re.compile(
+    r"(?:tax\s+(?:id(?:entification)?|number)|ITIN|TIN|EIN)\s*(?:no\.?|number|#)?\s*[:#.\-]?\s*(?=\d)",
+    re.IGNORECASE)}
+
+
 def _trim_articles(results: list[Detection], text: str) -> list[Detection]:
     trimmed = []
     for item in results:
-        article = (_LEADING_ARTICLE.match(text, item.start, item.end)
-                   if item.entity in ARTICLE_TRIMMED else None)
-        trimmed.append(item.model_copy(update={"start": article.end()}) if article else item)
+        lead = (_LEADING_ARTICLE.match(text, item.start, item.end)
+                if item.entity in ARTICLE_TRIMMED else None)
+        if item.entity in _LEADING_LABEL:  # gap T76
+            lead = _LEADING_LABEL[item.entity].match(text, item.start, item.end)
+        trimmed.append(item.model_copy(update={"start": lead.end()}) if lead and lead.end() < item.end else item)
     return trimmed
 
 
@@ -685,8 +694,8 @@ def _needs_digits(results: list[Detection], text: str) -> list[Detection]:
 
 class GLiNER2Detector:
     # 2.2.0: number-type spans without a digit need review (web W35); 2.3.0: a criminal record's
-    # leading article is not part of it (gap T68)
-    name = "gliner2/2.3.0"
+    # leading article is not part of it (gap T68); 2.4.0: nor a tax ID's label (gap T76)
+    name = "gliner2/2.4.0"
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,

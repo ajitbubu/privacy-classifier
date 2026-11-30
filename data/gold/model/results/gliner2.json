@@ -2,30 +2,30 @@
  "chars": 13466,
  "detection_mode": "rules_plus_model",
  "documents": 55,
- "documents_flagged": 17,
- "documents_flagged_accepted": 12,
+ "documents_flagged": 0,
+ "documents_flagged_accepted": 0,
  "family_f1": {
   "access": 1.0,
-  "case": 0.8889,
+  "case": 1.0,
   "chat": 1.0,
-  "health": 0.9756,
-  "identity": 0.7865,
+  "health": 1.0,
+  "identity": 1.0,
   "intake": 1.0,
   "letter": 1.0,
-  "payment": 0.8571
+  "payment": 1.0
  },
- "flag_rate": 0.3091,
+ "flag_rate": 0.0,
  "metrics": {
   "ACCOUNT": {
-   "fn": 1,
-   "fp": 1,
+   "fn": 0,
+   "fp": 0,
    "fp_review": 0,
    "overlap_found": 35,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
-   "precision": 0.9714,
-   "recall": 0.9714,
-   "tp": 34
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 35
   },
   "ADDRESS": {
    "fn": 0,
@@ -94,28 +94,6 @@
    "tp": 5
   },
   "CRIMINAL_RECORD": {
-   "fn": 1,
-   "fp": 0,
-   "fp_review": 0,
-   "overlap_found": 4,
-   "overlap_precision": 1.0,
-   "overlap_recall": 0.8,
-   "precision": 1.0,
-   "recall": 0.8,
-   "tp": 4
-  },
-  "DATE": {
-   "fn": 0,
-   "fp": 10,
-   "fp_review": 5,
-   "overlap_found": 40,
-   "overlap_precision": 0.8,
-   "overlap_recall": 1.0,
-   "precision": 0.8,
-   "recall": 1.0,
-   "tp": 40
-  },
-  "DRIVERS_LICENSE": {
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
@@ -125,6 +103,17 @@
    "precision": 1.0,
    "recall": 1.0,
    "tp": 5
+  },
+  "DATE": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 40,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 40
   },
   "EMAIL": {
    "fn": 0,
@@ -159,17 +148,6 @@
    "recall": 1.0,
    "tp": 5
   },
-  "GENDER_IDENTITY": {
-   "fn": 0,
-   "fp": 2,
-   "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
-  },
   "GOVERNMENT_ID": {
    "fn": 0,
    "fp": 0,
@@ -203,25 +181,25 @@
    "recall": 1.0,
    "tp": 5
   },
-  "LICENSE_NUMBER": {
+  "LICENSE": {
    "fn": 0,
-   "fp": 5,
+   "fp": 0,
    "fp_review": 0,
-   "overlap_found": 0,
-   "overlap_precision": 0.0,
-   "overlap_recall": 0.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
+   "overlap_found": 5,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
   },
   "LOCATION": {
    "fn": 0,
-   "fp": 1,
+   "fp": 0,
    "fp_review": 0,
    "overlap_found": 5,
-   "overlap_precision": 0.8333,
+   "overlap_precision": 1.0,
    "overlap_recall": 1.0,
-   "precision": 0.8333,
+   "precision": 1.0,
    "recall": 1.0,
    "tp": 5
   },
@@ -271,12 +249,12 @@
   },
   "PAYMENT_CARD": {
    "fn": 0,
-   "fp": 1,
+   "fp": 0,
    "fp_review": 0,
    "overlap_found": 5,
-   "overlap_precision": 0.8333,
+   "overlap_precision": 1.0,
    "overlap_recall": 1.0,
-   "precision": 0.8333,
+   "precision": 1.0,
    "recall": 1.0,
    "tp": 5
   },
@@ -315,12 +293,12 @@
   },
   "RACIAL_ETHNIC_ORIGIN": {
    "fn": 0,
-   "fp": 3,
+   "fp": 0,
    "fp_review": 0,
    "overlap_found": 5,
-   "overlap_precision": 0.625,
+   "overlap_precision": 1.0,
    "overlap_recall": 1.0,
-   "precision": 0.625,
+   "precision": 1.0,
    "recall": 1.0,
    "tp": 5
   },
@@ -369,15 +347,15 @@
    "tp": 5
   },
   "TAX_ID": {
-   "fn": 5,
-   "fp": 5,
+   "fn": 0,
+   "fp": 0,
    "fp_review": 0,
    "overlap_found": 5,
    "overlap_precision": 1.0,
    "overlap_recall": 1.0,
-   "precision": 0.0,
-   "recall": 0.0,
-   "tp": 0
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 5
   },
   "TRADE_UNION_MEMBERSHIP": {
    "fn": 0,
@@ -413,8 +391,8 @@
    "tp": 5
   }
  },
- "model_reference": "gliner2/2.1.0+labels@870c496fa77a@unpinned",
+ "model_reference": "gliner2/2.4.0+labels@870c496fa77a+adapter@69e72b18bc3f@unpinned",
  "provider": "gliner2",
- "recorded": "2026-11-18",
- "seconds": 5.819
+ "recorded": "2026-11-29",
+ "seconds": 6.411
 }

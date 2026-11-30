@@ -149,6 +149,29 @@ def test_a_criminal_records_leading_article_is_trimmed(returned, kept):
     assert (entity, value, score) == ("CRIMINAL_RECORD", kept, 0.9)
 
 
+# gap T76: a tax ID starts at the number, not at its label, whatever the fine-tuned model
+# returns; synthetic numbers
+@pytest.mark.parametrize("returned, kept", [
+    ("TIN 96-2784143", "96-2784143"),
+    ("EIN: 10-2445759", "10-2445759"),
+    ("ITIN #912-70-1234", "912-70-1234"),
+    ("Tax ID No. 25-5602834", "25-5602834"),
+    ("tax identification number 48-9000169", "48-9000169"),
+    ("78-1456079", "78-1456079"),  # already without one
+])
+def test_a_tax_ids_leading_label_is_trimmed(returned, kept):
+    text = f"Payee record: {returned} on file."
+    [(entity, value, score, _)] = detect(text, ("tax_id", returned, 0.9))
+    assert (entity, value, score) == ("TAX_ID", kept, 0.9)
+
+
+def test_a_tax_id_label_without_a_number_after_it_is_left_alone():
+    # nothing numeric follows the label: no trim (the digit rule decides about the span)
+    assert detect("Tax ID pending", ("tax_id", "Tax ID pending", 0.9))[0][1] == "Tax ID pending"
+    # another entity that starts with the same letters keeps its span
+    assert detect("TIN 12 Main St", ("address", "TIN 12 Main St", 0.9))[0][1] == "TIN 12 Main St"
+
+
 def test_only_criminal_records_are_trimmed():
     text = "She has a migraine; notes mention an antacid."
     found = detect(text, ("medical_condition", "a migraine", 0.9))
