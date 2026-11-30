@@ -92,6 +92,8 @@ export function ScanProgress() {
   const [interval, setIntervalMs] = useState<number | null>(2000);
   const { data: scan, error, refresh } = usePoll(() => api.getScan(id), interval, [id]);
   const catalog = usePoll(api.catalog, null);
+  // web W78 (the canvas's F4 "Found so far"): the counts by category from the finished files
+  const results = usePoll(() => api.results(id), interval, [id]);
   const canRun = useCan()("reviewer");
   const mayControl = useMayControl();  // web W11 (K18): a reviewer controls only their own scans
   const [stopping, setStopping] = useState(false);
@@ -315,6 +317,10 @@ export function ScanProgress() {
             <StatCard label="Speed" value={perMinute ? perMinute.toFixed(1) : "—"} tone="green" icon={<Gauge aria-hidden="true" />}
                       hint={<span className="kpi-hint">files / min{scan.state === "paused" ? " · paused" : ""}</span>} />
           </section>
+
+          {results.data && results.data.totals.detected > 0 && catalog.data && (
+            <FoundSoFar byType={results.data.by_type} catalog={catalog.data} />
+          )}
 
           {/* web W72: the canvas's Time Block */}
           <section aria-label="Time" className="card sp-time">
@@ -603,6 +609,32 @@ export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Cata
         <dt>Redaction</dt><dd>{config.style ? `${STYLE_NAMES[config.style]} by default` : "—"}</dd>
         {styleOptions.length > 0 && (<><dt>Style options</dt><dd>{styleOptions.join("; ")}</dd></>)}
       </dl>
+    </section>
+  );
+}
+
+/** web W78: what the finished files hold so far, by category; a file's findings count once it
+ *  finishes, so these only rise. Counts, never a value. */
+function FoundSoFar({ byType, catalog }: { byType: { entity: string; detected: number }[]; catalog: Catalog }) {
+  const categoryOf = (entity: string) => catalog.data_types.find((t) => t.id === entity)?.category ?? "pi";
+  const totals = new Map<string, number>();
+  for (const t of byType) totals.set(categoryOf(t.entity), (totals.get(categoryOf(t.entity)) ?? 0) + t.detected);
+  const cats = catalog.categories.filter((c) => (totals.get(c.id) ?? 0) > 0);
+  return (
+    <section aria-labelledby="sofar-title" className="card section-pad">
+      <div className="section-head">
+        <h2 id="sofar-title" className="section-title">Found So Far</h2>
+        <p className="muted section-lede">In the files finished so far, by category. A file's findings count once it finishes.</p>
+      </div>
+      <ul className="sp-sofar">
+        {cats.map((c) => (
+          <li key={c.id} className="card">
+            <span className={`cchip cchip--${c.id}`}><span className="cchip-dot" aria-hidden="true" />{CATEGORY_SHORT[c.id] ?? c.name}</span>
+            <span className="sp-sofar-n num">{(totals.get(c.id) ?? 0).toLocaleString()}</span>
+            <span className="cell-sub">{c.name}</span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

@@ -355,4 +355,18 @@ describe("Stop while paused", () => {
     expect((await screen.findByRole("button", { name: "Scan Remaining 1 File" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.queryByRole("button", { name: "Retry file-0.txt" })).toBeNull();
   });
+
+  // web W78 (the canvas's F4 "Found so far"): the finished files' counts by category, mid-scan
+  it("shows what the finished files hold so far, by category", async () => {
+    const counts = (detected: number) => ({ detected, redacted: 0, not_redacted: 0, awaiting: detected });
+    renderPage(scan("running", [file(0, "done", 3), file(1, "detecting")]), {
+      "GET /v1/upload-scans/s1/results": { totals: counts(3), by_type: [{ entity: "EMAIL", ...counts(2) },
+        { entity: "BANK_ACCOUNT", ...counts(1) }], files: [], coverage: { scanned: 1, partial: 0, not_scanned: 0, failed: 0 },
+        not_redacted_reasons: [], run: null, files_state: "present", files_deleted_ms: null, expires_ms: 0, from_snapshot: false,
+        partial: { reason: "running", files_not_scanned: 1 } } });
+    const card = (await screen.findByRole("heading", { name: "Found So Far" })).closest("section")!;
+    const items = within(card).getAllByRole("listitem").map((li) => li.textContent);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^PI2/);
+  });
 });

@@ -1610,3 +1610,7 @@ td.rs-type.cell-first { padding-left: 36px; }
 .inv-panel-figs dd { margin: 0; font-size: 20px; font-weight: 700; }
 .inv-panel-sub { margin: 0; font-size: 13px; font-weight: 600; }
 @media (max-width: 1280px) { .inv-panel { position: static; } }
+/* web W78: Scan in Progress's "Found so far", a card per category */
+.sp-sofar { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+.sp-sofar li { padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; box-shadow: none; }
+.sp-sofar-n { font-size: 22px; font-weight: 700; }
