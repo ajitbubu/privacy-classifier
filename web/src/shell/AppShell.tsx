@@ -5,6 +5,7 @@ import { useHealth } from "../hooks/useHealth";
 import { usePoll } from "../hooks/usePoll";
 import { CommandPalette, ShortcutHelp, useShortcuts } from "./CommandPalette";
 import { FlowStepper } from "./FlowStepper";
+import { NextBestAction } from "./NextBestAction";
 import { Notices } from "./Notices";
 import { Sidebar } from "./Sidebar";
 import { SystemBanner, systemProblem } from "./SystemBanner";
@@ -38,6 +39,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className={problem === "api_unreachable" ? "page page--offline" : "page"}
                aria-busy={problem === "api_unreachable" || undefined}>
             <FlowStepper />{/* web W71: the persona's flow, above every page */}
+            <NextBestAction />{/* web W73: on the persona's home, from what is really waiting */}
             {children}
           </div>
         </main>

@@ -1563,3 +1563,11 @@ td.rs-type.cell-first { padding-left: 36px; }
 :root .dsg-statcard-value { flex-direction: column; align-items: flex-start; gap: 4px; }
 :root .dsg-statcard-number { font-size: 28px; line-height: 1.15; }
 .kpi-hint { font-size: 12.5px; color: var(--muted-foreground); }
+/* web W73: Next Best Action, the Sentinel component: the brand at 8% over the card, a 35% border */
+.nba { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px;
+  border-radius: var(--app-radius); border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
+  background: color-mix(in srgb, var(--primary) 8%, var(--card)); }
+.nba-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 360px; }
+.nba-label { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-foreground); }
+.nba-title { font-size: 16px; font-weight: 600; }
+.nba-detail { font-size: 13px; color: var(--fg-2); }
