@@ -88,6 +88,7 @@ def test_upload_items_awaiting_then_redacted(env):  # noqa: F811
     assert pi == {"id": "pi", "found": 3, "redacted": 3, "source_values": 0}
     gdpr = next(r for r in view["regulations"] if r["id"] == "GDPR")
     assert gdpr["found"] == gdpr["redacted"] == 3 and gdpr["upload_scans"] == 1
+    assert gdpr["region"] == "European Union and EEA"  # web W83: the canvas's region line
 
 
 def test_source_values_are_counted_apart_from_upload_items(env, tmp_path):  # noqa: F811

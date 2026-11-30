@@ -21,19 +21,21 @@ describe("Overview", () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
     const kpis = await screen.findByRole("region", { name: "Key numbers" });
-    await within(kpis).findByText("Found in Uploads");
+    await within(kpis).findByText("Sensitive Items Found");
     expect(kpis.textContent).toContain("12");
-    expect(kpis.textContent).toContain("31 values in sources, counted apart");  // web K15: never "more"
+    expect(kpis.textContent).toContain("items in uploads · 31 values in sources, counted apart");  // web K15: never "more"
     expect(kpis.textContent).toContain("75%");  // 9 of 12 upload items
     expect(kpis.textContent).toContain("1 needs attention");
-    expect(kpis.textContent).toContain("5 files");  // web W75: files uploaded beside the items
+    expect(kpis.textContent).toMatch(/Files Scanned5In uploads, all time/);  // web W83
     expect(screen.getByText("Total: 9 of 12 redacted. 3 still need action.")).toBeTruthy();
   });
 
   it("greets the signed-in person by name, not the canvas's sample name", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
-    expect(await screen.findByText(/, asha\. Posture/)).toBeTruthy();
+    // web W83: the greeting above the title, the canvas's line under it
+    expect(await screen.findByText(/^Good (morning|afternoon|evening), asha$/)).toBeTruthy();
+    expect(screen.getByText("Where sensitive data lives across your sources, and how much of it is protected.")).toBeTruthy();
     expect(screen.queryByText(/Priya/)).toBeNull();
     expect([greeting(9), greeting(14), greeting(20)]).toEqual(
       ["Good morning", "Good afternoon", "Good evening"]);
@@ -44,7 +46,7 @@ describe("Overview", () => {
     renderPage();
     const section = await screen.findByRole("region", { name: /Needs Your Attention/ });
     const review = within(section).getByRole("link", { name: /2 items awaiting review/ });
-    expect(review.getAttribute("href")).toBe("/scans/u1/results");
+    expect(review.getAttribute("href")).toBe("/scans/u1/preview");  // web W83: the canvas's Review
     expect(within(section).getByText("crm-db couldn't be scanned")).toBeTruthy();
     expect(within(section).getByRole("link", { name: /crm-db couldn't be scanned/ }).getAttribute("href"))
       .toBe("/sources");  // web W22
@@ -54,7 +56,8 @@ describe("Overview", () => {
     mockFetch({ "GET /v1/overview": overviewData({ attention: [] }) });
     renderPage();
     expect(await screen.findByText("No reviews, failures or secrets are waiting.")).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/\bsafe\b|compliant|protected/i);
+    // "how much of it is protected" is the canvas's line about the share redacted
+    expect(document.body.textContent?.replace("how much of it is protected", "")).not.toMatch(/\bsafe\b|compliant|protected/i);
   });
 
   // web K16
@@ -96,13 +99,14 @@ describe("Overview", () => {
     renderPage();
     await screen.findByRole("region", { name: "Key numbers" });
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/overview?weeks=8");
-    // web W39, W72: the period is the design system's select: 4, 8 or 12 weeks
-    const period = screen.getByRole("group", { name: "Period for the weekly chart" });
+    // web W83: the canvas's date range, as weeks of the chart
+    const period = screen.getByRole("group", { name: "Date range" });
     expect(within(period).getByRole("button").textContent).toContain("Last 8 weeks");
     await userEvent.setup().click(within(period).getByRole("button"));
-    await userEvent.setup().click(await screen.findByRole("option", { name: "Last 12 weeks" }));
+    await userEvent.setup().click(await screen.findByRole("option", { name: "Last 90 days" }));
     await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u)))
-      .toContain("/api/v1/overview?weeks=12"));
+      .toContain("/api/v1/overview?weeks=13"));
+    expect(screen.getByText("Items in uploads, last 90 days.")).toBeTruthy();
   });
 
   // web W72 (the canvas's 00a Overview): stat cards with icons; the weekly chart and the packs on
@@ -128,28 +132,15 @@ describe("Overview", () => {
                            scan_id: "x", scan_name: "Q" }).fix).toBe("In 3 scans. Q has the most.");
   });
 
-  // web W75 (the canvas's S1): the riskiest systems from the Data Inventory, the redaction styles used
-  it("lists the riskiest systems and the redaction style mix, from real data", async () => {
-    const coverage = { worst: "complete", counts: { failed: 0, partial: 0, metadata_only: 0, sampled: 0, complete: 4 },
-                       sample: null, not_fully_read: false };
-    mockFetch({
-      "GET /v1/overview": overviewData(),
-      "GET /v1/inventory": { counts: { systems: 1, high_risk: 1, not_fully_read: 0 }, estate: {}, groups: null,
-        range: { newest_ms: 1, oldest_ms: 1 }, types_present: [],
-        systems: [{ name: "crm-db", source_id: "s1", kind: "sql", state: "scanned", deleted_ms: null, run_state: null, run: null,
-                    risk: "RESTRICTED", types: [], needs_action: 7, regulations: [], owner: { owner: "Asha", set_by: "x", set_ms: 1 },
-                    coverage, objects: 4, newest_ms: 1, oldest_ms: 1 }] },
-      "GET /v1/redaction": { totals: { redacted: 9, awaiting: 0, files_written: 1, files_not_redacted: 0 }, waiting: [], jobs: [],
-        styles: [{ category: "pi", style: "label", items: 9, by_style: [{ style: "label", items: 6 }, { style: "blackout", items: 3 }] }] },
-    });
+  // web W83: Risk Hotspots' All Sources; each pack with its region; the Sentinel extras gone
+  it("links All Sources, names each pack's region, and has no Sentinel extras", async () => {
+    const data = overviewData();
+    mockFetch({ "GET /v1/overview": { ...data, regulations: data.regulations.map((g) => ({ ...g, region: "India" })) } });
     renderPage();
-    const systems = await screen.findByRole("table", { name: "Riskiest Systems" });
-    expect(await within(systems).findByText("crm-db")).toBeTruthy();
-    expect(systems.textContent).toContain("Asha");
-    const mix = screen.getByRole("region", { name: "Redaction Style Mix" });
-    await waitFor(() => expect(mix.textContent).toContain("9 upload items redacted, by style."));
-    expect(mix.textContent).toMatch(/Label6.*66\.7%/);
-    const kpis = screen.getByRole("region", { name: "Key numbers" });
-    await waitFor(() => expect(kpis.textContent).toContain("of 1 system in the Data Inventory"));
+    expect((await screen.findByRole("link", { name: "All Sources" })).getAttribute("href")).toBe("/sources");
+    const packs = screen.getByRole("region", { name: "Policies in Use" });
+    expect(within(packs).getByText(/^India · /)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Redaction Style Mix" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Riskiest Systems" })).toBeNull();
   });
 });
