@@ -1571,3 +1571,17 @@ td.rs-type.cell-first { padding-left: 36px; }
 .nba-label { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-foreground); }
 .nba-title { font-size: 16px; font-weight: 600; }
 .nba-detail { font-size: 13px; color: var(--fg-2); }
+
+/* web W74: Findings & Review as the Sentinel S2 draws it: the views as a segmented control, the
+   breakdown as cards per category */
+.fd-views.dsg-tabslist { width: auto; height: auto; align-self: flex-start; flex-wrap: wrap; gap: 4px; padding: 4px;
+  border-radius: var(--app-radius); background: var(--secondary); border: 1px solid var(--border); }
+.fd-views .dsg-tab { height: 44px; border-radius: 6px; border: 0; background: transparent; color: var(--fg-2); font-weight: 600; }
+.fd-views .dsg-tab[data-active] { background: var(--card); color: var(--accent-foreground); box-shadow: var(--shadow-card); }
+.fd-breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+.fd-bd-card { padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.fd-bd-name { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground); }
+.fd-bd-total { font-size: 28px; font-weight: 700; line-height: 1.15; }
+.fd-bd-bar { display: block; width: 100%; height: 8px; border-radius: 999px; background: var(--line-2); overflow: hidden; }
+.fd-bd-bar > span { display: block; height: 100%; }
+.fd-log { padding: 20px 0 8px; display: flex; flex-direction: column; gap: 12px; }

@@ -13,7 +13,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type {
-  FindingDetail, FindingQuery, FindingRow, FindingScope, FindingStatus, FindingTab, OverviewCategory,
+  FindingDetail, FindingQuery, FindingRow, FindingScope, FindingsPage, FindingStatus, FindingTab, OverviewCategory,
 } from "../api/types";
 import { CATEGORY_SHORT } from "../categories";
 import { useAnnounce } from "../components/Announcer";
@@ -223,6 +223,8 @@ export function Findings() {
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  // web W74 (the canvas's S2 Findings & Review): the review queue, the breakdown, the redaction log
+  const [view, setView] = useState<"queue" | "breakdown" | "log">("queue");
   const query: FindingQuery = { scope, status: tab, category, pack, source, q: q.trim() || undefined, offset };
   const { data, error, refresh } = usePoll(() => api.findings(query), 30_000, [JSON.stringify(query)]);
 
@@ -260,12 +262,18 @@ export function Findings() {
 
   return (
     <>
-      <PageHeader title="Findings & Review" meta="Uploads and sources · values are always shown masked"
+      <PageHeader title="Findings & Review"
+        crumbs={<span className="breadcrumb">Sentinel › Findings &amp; Review</span>}
+        meta="Confirm or reject each finding. Values are shown masked; a reviewer can open an original, and that view is recorded."
         actions={<div className="header-actions">
           <Button variant="outline" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>
             <Download aria-hidden="true" />Export CSV
           </Button>
-          <Button variant="default" as={Link} to="/reports"><Plus aria-hidden="true" />Create Report</Button>
+          <Button variant="outline" as={Link} to="/reports"><Plus aria-hidden="true" />Create Report</Button>
+          {/* web W74: the canvas's Review Next Finding: the newest finding that needs action */}
+          <Button variant="default" onClick={() => { setView("queue"); setTab("needs_action"); setSelected(null); }}>
+            Review Next Finding
+          </Button>
         </div>} />
 
       <RoleBanner need="reviewer" what="Marking a finding not sensitive" />
@@ -301,10 +309,19 @@ export function Findings() {
         )}
       </section>
 
-      {data && data.category_counts.length > 0 && (
+      <TabsList variant="pill" className="fd-views" aria-label="View">
+        <TabsTrigger active={view === "queue"} onSelect={() => setView("queue")}>Review Queue</TabsTrigger>
+        <TabsTrigger active={view === "breakdown"} onSelect={() => setView("breakdown")}>Breakdown</TabsTrigger>
+        <TabsTrigger active={view === "log"} onSelect={() => setView("log")}>Redaction Log</TabsTrigger>
+      </TabsList>
+
+      {view === "breakdown" && <Breakdown scope={scope} data={data} />}
+      {view === "log" && <RedactionLog scope={scope} />}
+
+      {view === "queue" && data && data.category_counts.length > 0 && (
         <div className="score-grid">
         <section aria-labelledby="cat-title"
-                 className={data.type_counts ? "card section-pad fd-cats-card" : "card section-pad fd-cats-card score-span"}>
+                 className="card section-pad fd-cats-card score-span">
           <div className="section-bar">
             <h2 id="cat-title" className="section-title">Needs action by category</h2>
             <p className="num fd-eq">
@@ -332,34 +349,10 @@ export function Findings() {
             })}
           </div>
         </section>
-        {/* web W39: the data types needing the most action, under the same filters. Only when the
-            server sends them: an older server's silence is not "nothing needs action". */}
-        {data.type_counts && (
-        <section aria-labelledby="types-title" className="card section-pad fd-cats-card">
-          <h2 id="types-title" className="section-title">Top Data Types</h2>
-          {data.type_counts.length === 0
-            ? <p className="page-lede">No data type in this view needs action.</p>
-            : (
-              <ul className="type-bars">
-                {data.type_counts.map((t) => (
-                  <li key={t.entity}>
-                    <span>{t.name}</span>
-                    <span className="ov-bar" aria-hidden="true">
-                      <span className="type-fill"
-                            style={{ width: `${(t.count / Math.max(...data.type_counts!.map((x) => x.count), 1)) * 100}%`,
-                                     background: `var(--cat-${t.category})` }} />
-                    </span>
-                    <span className="num">{format(t.count)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          <p className="num fd-eq">{scope === "uploads" ? "Items" : "Values"} that need action, most first.</p>
-        </section>
-        )}
         </div>
       )}
 
+      {view === "queue" && <>
       <div className="fd-bar">
         <TabsList variant="line" className="tabs44" aria-label="Finding status">
           {TABS[scope].map((t) => (
@@ -461,6 +454,112 @@ export function Findings() {
           </aside>
         )}
       </div>
+      </>}
     </>
+  );
+}
+
+/** web W74 (the canvas's Breakdown): each category's findings, how many are redacted (uploads) or
+ *  marked not sensitive (sources), and the data types needing the most action. Uploads and
+ *  sources stay apart; sources are never changed in place, so they have nothing "protected". */
+function Breakdown({ scope, data }: { scope: FindingScope; data: FindingsPage | null }) {
+  if (!data) return <p className="muted" aria-busy="true">Loading…</p>;
+  const cats = [...data.category_counts].sort((x, y) => CATEGORY_ORDER.indexOf(x.id) - CATEGORY_ORDER.indexOf(y.id));
+  return (
+    <>
+      <section aria-label="By category" className="fd-breakdown">
+        {cats.map((c) => {
+          const total = scope === "uploads"
+            ? (c.redacted ?? 0) + (c.not_redacted ?? 0) + (c.awaiting ?? 0)
+            : (c.open ?? 0) + (c.not_sensitive ?? 0);
+          const done = scope === "uploads" ? (c.redacted ?? 0) : (c.not_sensitive ?? 0);
+          const types = (data.type_counts ?? []).filter((t) => t.category === c.id).map((t) => t.name);
+          return (
+            <div key={c.id} className="card fd-bd-card">
+              <Chip category={c.id} />
+              <span className="fd-bd-name">{CATEGORY_LABELS[c.id] ?? c.id}</span>
+              <span className="fd-bd-total num">{format(total)}</span>
+              <span className="cell-sub">{scope === "uploads"
+                ? `${format(done)} redacted · ${format(total - done)} open`
+                : `${format(total - done)} open · ${format(done)} marked not sensitive`}</span>
+              <span className="fd-bd-bar" role="img" aria-label={`${CATEGORY_LABELS[c.id] ?? c.id}: ${format(done)} of ${format(total)} ${scope === "uploads" ? "redacted" : "marked not sensitive"}`}>
+                <span style={{ width: `${total ? (done / total) * 100 : 0}%`, background: `var(--cat-${c.id})` }} />
+              </span>
+              {types.length > 0 && <span className="cell-sub">Most to act on: {types.join(", ")}</span>}
+            </div>
+          );
+        })}
+      </section>
+      {/* web W39: the data types needing the most action, under the same filters. Only when the
+          server sends them: an older server's silence is not "nothing needs action". */}
+      {data.type_counts && (
+      <section aria-labelledby="types-title" className="card section-pad fd-cats-card">
+        <h2 id="types-title" className="section-title">Top Data Types</h2>
+        {data.type_counts.length === 0
+          ? <p className="page-lede">No data type in this view needs action.</p>
+          : (
+            <ul className="type-bars">
+              {data.type_counts.map((t) => (
+                <li key={t.entity}>
+                  <span>{t.name}</span>
+                  <span className="ov-bar" aria-hidden="true">
+                    <span className="type-fill"
+                          style={{ width: `${(t.count / Math.max(...data.type_counts!.map((x) => x.count), 1)) * 100}%`,
+                                   background: `var(--cat-${t.category})` }} />
+                  </span>
+                  <span className="num">{format(t.count)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        <p className="num fd-eq">{scope === "uploads" ? "Items" : "Values"} that need action, most first.</p>
+      </section>
+      )}
+    </>
+  );
+}
+
+/** web W74 (the canvas's Redaction log): every redaction job, newest first (GET /v1/redaction).
+ *  Each job's per-value log is in its scan's results, for a reviewer. Sources are never redacted
+ *  in place, so they have no log here. */
+function RedactionLog({ scope }: { scope: FindingScope }) {
+  const { data, error } = usePoll(api.redaction, scope === "uploads" ? 30_000 : null, [scope]);
+  if (scope === "sources") {
+    return <p className="card section-pad muted" style={{ margin: 0 }}>Connected sources are never changed in place, so
+      nothing is redacted from here. A source's redacted copy is made with the transform or redact commands.</p>;
+  }
+  if (error && !data) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
+  if (!data) return <p className="muted" aria-busy="true">Loading…</p>;
+  return (
+    <section aria-labelledby="log-title" className="card fd-log">
+      <div className="section-head section-pad-x">
+        <h2 id="log-title" className="section-title">Redaction Log</h2>
+        <p className="muted section-lede">Every redaction job, newest first. Values are never in the log; each job's
+          per-value log is in its scan's results.</p>
+      </div>
+      {data.jobs.length === 0 ? <p className="page-lede section-pad-x">No redaction job yet.</p> : (
+        <div className="table-scroll">
+          <Table aria-labelledby="log-title">
+            <TableHeader><TableRow>
+              <TableHead className="cell-first">Approved</TableHead><TableHead>Scan</TableHead>
+              <TableHead className="num">Items Redacted</TableHead><TableHead className="num">Files Written</TableHead>
+              <TableHead>By</TableHead><TableHead className="cell-last"><span className="sr-only">Open</span></TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {data.jobs.map((j) => (
+                <TableRow key={j.run_id}>
+                  <TableCell className="cell-first">{formatShortDateTime(j.approved_ms)}</TableCell>
+                  <TableCell className="cell-strong">{j.scan_name}</TableCell>
+                  <TableCell className="num">{format(j.items_redacted)}</TableCell>
+                  <TableCell className="num">{format(j.files_written)} of {format(j.files_total)}</TableCell>
+                  <TableCell>{j.approved_by}</TableCell>
+                  <TableCell className="cell-last"><Link to={`/scans/${j.scan_id}/results?tab=redacted`}>Open Log</Link></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </section>
   );
 }
