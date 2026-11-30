@@ -14,8 +14,8 @@
  },
  "flag_rate": 0.0,
  "metrics": {},
- "model_reference": "gliner2/2.4.0+labels@870c496fa77a+adapter@69e72b18bc3f@unpinned",
+ "model_reference": "gliner2/2.5.0+labels@870c496fa77a+adapter@6ad8aab0ae12@unpinned",
  "provider": "gliner2",
- "recorded": "2026-11-29",
- "seconds": 3.686
+ "recorded": "2026-11-30",
+ "seconds": 4.173
 }
