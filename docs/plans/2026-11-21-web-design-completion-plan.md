@@ -973,8 +973,8 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
   server's own form, schedule, Test Connection, Save and Scan).
 - [x] **W89** Redaction Preview as the canvas draws it: the sample pager, the override note,
   Approve and Run, "Your original files stay untouched."
-- [ ] **W90** The backend items in the UI: PCI DSS and GLBA packs (gap T72), Broad (gap T73),
-  Configure's Detection Preview (gap T74), Keep the first letter of names (gap T75).
+- [x] **W90** The backend items in the UI: PCI DSS and GLBA packs (gap T72), Broad (gap T73),
+  Configure's Detection Preview (gap T74), Keep the first letter of names (gap T75). Built 2026-11-29, with Configure as the canvas: a Regulation pack dropdown, "or", a Saved policy dropdown (the policy list kept for updating and deleting), the saved-policy line, the empty-selection line, the subtitle.
 
 ## PRD coverage
 

@@ -67,6 +67,7 @@ from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import OWNER_MAX, ApprovalStale, Store, StoreError, UploadedFile, UploadSession
+from ..transform.detection_preview import detection_preview
 from ..transform.document import file_document
 from ..transform.pages import page_view
 from ..transform.preview import MAX_FIRST, PreviewInputError, PreviewLimits, build_preview
@@ -204,6 +205,7 @@ REVIEWER_WRITES = frozenset({
     ("PUT", _UPLOAD + "/{scan_id}/decisions/findings/{occurrence_id}"),
     ("POST", _UPLOAD + "/{scan_id}/approve"),
     ("PUT", _UPLOAD + "/{scan_id}/redaction-style"),  # web W32
+    ("POST", _UPLOAD + "/{scan_id}/files/{scan_file_id}/detection-preview"),  # gap T74
     ("PUT", "/v1/findings/{finding_id}/suppression"),
     ("DELETE", "/v1/findings/{finding_id}/suppression"),
     ("POST", "/v1/reports"),  # web W21: a report reads; making one is a reviewer's
@@ -1881,6 +1883,31 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
     if original and document["sections"]:  # only when some original text was shown
         up.store.record_event(scan_id, "original_viewed", actor)
     return document
+
+
+# gap T74: before the scan, one file's first place detected at the Broad level with every type
+# on, as shapes, each candidate with the levels that keep it; Configure narrows it to the
+# person's choices. A draft only (a started scan has its results); a reviewer's (it runs the
+# model); one at a time, like /v1/scan. Nothing is stored; a detection failure is an error.
+@app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/detection-preview", response_model=None)
+def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
+                           actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
+    scan = _scan(up, scan_id)
+    if scan["state"] != "draft":
+        raise HTTPException(409, "scan_not_draft")
+    file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
+    if file is None:
+        raise HTTPException(404, "file_not_found")
+    if not scan_gate.acquire(blocking=False):
+        raise HTTPException(429, "scanner_busy")
+    settings = request.app.state.settings
+    try:
+        return detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
+                                 scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+    except ScanError as exc:  # never zero candidates for a detector that failed
+        raise HTTPException(422, exc.code) from None
+    finally:
+        scan_gate.release()
 
 
 # web W40 (K6): one page of an image or PDF as it looks, detected values painted out and

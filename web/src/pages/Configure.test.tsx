@@ -94,7 +94,8 @@ describe("Configure Detection main path (web W53, W72)", () => {
     expect(status.textContent).toContain("4 of 4 data types on");
     expect(document.querySelector("details")).toBeNull();
     expect(screen.getByRole("heading", { name: "Choose a Starting Point", level: 2 })).toBeTruthy();
-    expect(screen.getByRole("radiogroup", { name: "Regulation pack" })).toBeTruthy();
+    // web W90: the canvas's Regulation pack dropdown
+    expect(within(screen.getByRole("group", { name: "Regulation pack" })).getByRole("button").textContent).toContain("Everything (4 types)");
     expect(screen.getByRole("radiogroup", { name: "How sure should a match be?" })).toBeTruthy();
     expect(screen.getByText(CATALOG.notice)).toBeTruthy();
   });
@@ -115,8 +116,8 @@ describe("Configure Detection", () => {
   it("shows the pack, its types and the honest pack notice", async () => {
     render(<Harness />);
     await openGroups();
-    expect(screen.getByText("3 files ready")).toBeTruthy();  // web W53: facts, not a sentence
-    expect((screen.getByRole("radio", { name: /GDPR/ }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("Choose what sensitive data to look for in your 3 files.")).toBeTruthy();  // web W90
+    expect(within(screen.getByRole("group", { name: "Regulation pack" })).getByRole("button").textContent).toContain("GDPR (3 types)");
     expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("false");
     expect(screen.getAllByText("Example", { exact: false })[0].textContent).toContain("XXXXX XXXXXX");  // web K1: a shape
@@ -141,9 +142,13 @@ describe("Configure Detection", () => {
     await openGroups();
     expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
     await user.click(screen.getByRole("switch", { name: "Turn on all Financial Information data types" }));
-    await user.click(screen.getByRole("radio", { name: /GDPR/ }));  // throw the change away
-    expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("false");
+    // web W90: another pack from the dropdown replaces the change, with Undo
+    const packs = screen.getByRole("group", { name: "Regulation pack" });
+    await user.click(within(packs).getByRole("button"));
+    await user.click(await screen.findByRole("option", { name: "Everything (4 types)" }));
+    expect(screen.getByRole("status").textContent).toContain("Every built-in data type");
     await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(screen.getByRole("status").textContent).toContain("GDPR · Modified");
     expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("true");
   });
 
@@ -546,5 +551,21 @@ describe("Configure Detection page", () => {
     page({ ...base, state: "completed", files_state: "present" }, "reviewer");
     expect(await screen.findByText("Only the person who started this scan, or an administrator, can scan it again.")).toBeTruthy();
     expect((screen.getAllByRole("button", { name: /Scan Again/ })[0] as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  // web W90: the canvas's Saved policy dropdown, and its line once applied
+  it("starts from a saved policy picked in its dropdown, and says so", async () => {
+    const user = userEvent.setup();
+    render(<Harness policies={[POLICY]} />);
+    await user.click(within(screen.getByRole("group", { name: "Saved policy" })).getByRole("button"));
+    await user.click(await screen.findByRole("option", { name: /^HR records \(/ }));
+    expect(screen.getByText(/Your saved policy\. Its data types are switched on below; change any of them for this scan only\./)).toBeTruthy();
+  });
+
+  it("says when no data type is selected", async () => {
+    const user = userEvent.setup();
+    render(<Harness />);
+    for (const name of ["Turn on all Personal Information data types"]) await user.click(screen.getByRole("switch", { name }));
+    expect(screen.getByRole("status").textContent).toContain("No data types selected. Turn on at least one to continue.");
   });
 });

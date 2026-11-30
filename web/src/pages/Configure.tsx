@@ -26,7 +26,7 @@
  */
 import { ArrowLeft, ArrowRight, ChevronDown, FlaskConical, Info, Pencil, Play, Plus, RotateCcw, Save, Search, ShieldCheck, Trash2,
          Undo2 } from "lucide-react";
-import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type ChangeEvent, type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -34,6 +34,7 @@ import { api, ApiError } from "../api/client";
 import type { Catalog, CustomType, CustomTypeEdit, NewCustomType, PatternTry, Policy } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
+import { DetectionPreview } from "../components/DetectionPreview";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, Select, Switch } from "../ds";
@@ -215,6 +216,13 @@ export function Configure() {
                         onBack={() => navigate(again ? `/scans/${id}/results` : "/scans/new")}
                         again={again ? { name: scan.data.name, allowed: mayControl(scan.data.created_by) } : undefined}
                         starting={starting} startProblem={startProblem} uploading={uploading}
+                        preview={again ? undefined : (
+                          <DetectionPreview scanId={id} setup={current}
+                            files={(scan.data.files ?? []).filter((f) => f.size_bytes > 0)}
+                            onTurnOn={(entity) => setSetup((now) => now && !now.selected.includes(entity)
+                              ? { ...now, selected: [...now.selected, entity] } : now)}
+                            onMode={(mode) => setSetup((now) => now && { ...now, mode })} />
+                        )}
                         onContinue={() => {
                           if (again) { void start(catalog.data!, current); return; }
                           // web W86: the canvas's Continue: the choices are kept (saveSetup), the
@@ -227,7 +235,7 @@ export function Configure() {
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
                                 starting = false, startProblem = null, uploading = 0,
                                 policies = [], onSavePolicy, onUpdatePolicy, onDeletePolicy,
-                                customTypes = [], onAddCustomType, onUpdateCustomType, onTryPattern,
+                                customTypes = [], onAddCustomType, onUpdateCustomType, onTryPattern, preview,
                                 onDeleteCustomType, scanId, again }: {
   catalog: Catalog; setup: Setup; files: number; undo: Setup | null; scanId?: string;
   /** web W30: scanning a finished scan again; allowed: its owner or an admin (K18) */
@@ -236,6 +244,8 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   starting?: boolean; startProblem?: string | null;
   /** web W7: files still uploading; detection starts once they have. */
   uploading?: number;
+  /** gap T74: the Detection Preview, before the footer (new scans only) */
+  preview?: ReactNode;
   policies?: Policy[];
   /** Both return a problem to show, or null when done. */
   onSavePolicy?: (name: string) => Promise<string | null>;
@@ -381,16 +391,20 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
     for (const t of ids) { if (value) next.add(t); else next.delete(t); }
     set({ selected: catalog.data_types.map((t) => t.id).filter((t) => next.has(t)) });
   };
+  // web W90: the canvas's line once a saved policy is the starting point
+  const [fromPolicy, setFromPolicy] = useState<string | null>(null);
   const pickPack = (pack: string) => {
     if (pack === setup.pack && !modified) return;
     // Choosing a pack replaces the whole selection (7C); offer Undo if that
     // threw away changes.
     onChange({ ...setup, pack, selected: packTypes(catalog, pack) }, modified ? setup : undefined);
+    setFromPolicy(null);
   };
 
   // Like a pack, a policy replaces the whole selection; Undo brings it back.
   const applyPolicy = (policy: Policy) => {
     onChange(setupFromPolicy(catalog, policy), setup);
+    setFromPolicy(policy.name);
     announce(`Policy ${policy.name} applied`);
   };
 
@@ -419,7 +433,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         meta={again
           ? <>The same {files} {files === 1 ? "file" : "files"}; nothing is uploaded again. The new findings replace these
               results, and a decision carries over where the same finding is found again. The redaction style stays as it is.</>
-          : <>{files} {files === 1 ? "file" : "files"} ready</>}
+          : <>Choose what sensitive data to look for in your {files} {files === 1 ? "file" : "files"}.</>}
         actions={startButton}>
         {again && !again.allowed && (
           <p className="muted" style={{ margin: 0 }}>Only the person who started this scan, or an administrator, can scan it again.</p>
@@ -436,19 +450,23 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           <p className="muted section-lede">Pick a regulation pack or one of your saved policies. You can fine-tune
             every data type below.</p>
         </div>
-        <span className="field-label" id="pack-label">Regulation pack</span>
-        <div role="radiogroup" aria-labelledby="pack-label" className="pack-list">
-          {catalog.packs.map((p) => (
-            <label key={p.id} className="pack">
-              {/* click, not change: choosing the already-selected pack must still
-                  reset a modified selection, and change doesn't fire for it. */}
-              <input type="radio" name="pack" className="sr-only" value={p.id}
-                     checked={setup.pack === p.id} onChange={() => undefined}
-                     onClick={() => pickPack(p.id)} />
-              <span className="pack-name">{p.label}</span>
-              <span className="pack-count">{p.data_type_ids.length} types</span>
-            </label>
-          ))}
+        {/* web W90 (the canvas): a Regulation pack dropdown, "or", a Saved policy dropdown. Choosing
+            the pack already chosen does nothing here: Reset to Pack, below, throws a change away. */}
+        <div className="cf-start">
+          <label className="cf-start-field"><span className="field-label">Regulation pack</span>
+            <Select size="lg" aria-label="Regulation pack" value={setup.pack}
+                    options={catalog.packs.map((p) => ({ value: p.id, label: `${p.label} (${p.data_type_ids.length} types)` }))}
+                    onValueChange={(v: string) => pickPack(v)} /></label>
+          {policies.length > 0 && (
+            <>
+              <span className="cf-or-word">or</span>
+              <label className="cf-start-field"><span className="field-label">Saved policy</span>
+                <Select size="lg" aria-label="Saved policy" value={policies.find((p) => p.name === fromPolicy)?.id ?? "none"}
+                        options={[{ value: "none", label: "Choose a saved policy" },
+                                  ...policies.map((p) => ({ value: p.id, label: `${p.name} (${p.data_types.length} types)` }))]}
+                        onValueChange={(v: string) => { const p = policies.find((x) => x.id === v); if (p) applyPolicy(p); }} /></label>
+            </>
+          )}
         </div>
         {policies.length > 0 && (
           <>
@@ -483,7 +501,9 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         )}
         <div className="pack-desc">
           <ShieldCheck aria-hidden="true" />
-          <span>{pack?.description
+          <span>{fromPolicy
+            ? <><strong>{fromPolicy}</strong> · Your saved policy. Its data types are switched on below; change any of them for this scan only.</>
+            : pack?.description
             ? <><strong>{pack.label}</strong> · {pack.description} Its data types are switched on below; you can change any of them.</>
             : <><strong>{packLabel}</strong> · its data types are switched on below; you can change any of them.</>}
             {modified && " Choosing a pack replaces your current selection."}</span>
@@ -507,10 +527,10 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
       {/* web W72: the canvas's Detection Summary, sticky: what is looked for, and how sure */}
       <div className="card cf-summary status-row--sticky">
         <div role="status" aria-live="polite" className="cf-summary-text">
-          <strong>Looking for {chosen.size} {chosen.size === 1 ? "data type" : "data types"}
+          {chosen.size === 0 ? <strong>No data types selected. Turn on at least one to continue.</strong> : <strong>Looking for {chosen.size} {chosen.size === 1 ? "data type" : "data types"}
             {groups.some((g) => g.types.some((t) => chosen.has(t.id))) && ": "}
             {groups.map((g) => ({ g, n: g.types.filter((t) => chosen.has(t.id)).length })).filter(({ n }) => n > 0)
-              .map(({ g, n }) => `${g.short} ${n}`).join(", ")}</strong>
+              .map(({ g, n }) => `${g.short} ${n}`).join(", ")}</strong>}
           <span className="muted">{setup.pack === EVERYTHING && !modified ? "Every built-in data type" : `${packLabel}${modified ? " · Modified" : ""}`}
             {" "}· {summary}</span>
           <span className="chips">
@@ -773,6 +793,8 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
         </>}>
         {dialogProblem && <p role="alert" className="inline-error" style={{ margin: 0 }}>{dialogProblem}</p>}
       </AccessibleDialog>
+
+      {preview}
 
       <div className="card footer-bar">
         <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />{again ? "Back to Results" : "Back to Upload"}</Button>

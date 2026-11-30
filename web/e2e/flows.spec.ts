@@ -32,7 +32,12 @@ test("1. upload → configure → start detection", async ({ page }) => {
                                   file("scan.pdf", "not really a pdf")]);
   // web W53 (redesign R5), W72: every built-in data type to start; the packs on the page, none chosen
   await expect(page.getByRole("status").filter({ hasText: "Every built-in data type" })).toBeVisible();
-  await expect(page.getByRole("radio", { name: /^GDPR/ })).not.toBeChecked();
+  await expect(page.getByRole("group", { name: "Regulation pack" })).toContainText("Everything");  // web W90: a dropdown
+  // gap T74: the Detection Preview on one file, as shapes, before the scan
+  await page.getByRole("button", { name: "Preview This File" }).click();
+  await expect(page.getByText("Detected with these settings")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Detection Preview findings" })).toContainText("Email address");
+  await noRawValues(page);
   await shot(page, "2-configure");
   await startScan(page);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Upload");

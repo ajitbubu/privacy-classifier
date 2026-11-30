@@ -1544,3 +1544,34 @@ td.rs-type.cell-first { padding-left: 36px; }
 /* web W89: the canvas's sample pager */
 .pv-pager { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; }
 .pv-pager-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+
+/* gap T74: Configure's Detection Preview (the canvas's legend: category colour, dashed when below
+   the confidence level, grey dashed when the type is off) */
+.dp { display: flex; flex-direction: column; gap: 12px; }
+.dp-pick { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.dp-pick .dsg-select-trigger { min-width: 240px; max-width: 100%; }
+.dp-counts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; }
+.dp-counts > div { padding: 10px 12px; border-radius: var(--radius-lg); background: var(--muted); }
+.dp-counts dt { font-size: 12px; color: var(--muted-foreground); }
+.dp-counts dd { margin: 0; font-size: 22px; font-weight: 700; }
+.dp-where { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.dp-doc { max-height: 360px; overflow: auto; border-radius: var(--radius-lg); background: var(--muted); padding: 12px; }
+.dp-section { margin: 0 0 8px; font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.8;
+  white-space: pre-wrap; overflow-wrap: anywhere; }
+.dp-mark { color: inherit; border-radius: 4px; padding: 0 2px; }
+.dp-mark.cat-pi { --cc: var(--cat-pi); --cc-tint: var(--cat-pi-tint); }
+.dp-mark.cat-phi { --cc: var(--cat-phi); --cc-tint: var(--cat-phi-tint); }
+.dp-mark.cat-pfi { --cc: var(--cat-pfi); --cc-tint: var(--cat-pfi-tint); }
+.dp-mark.cat-sens { --cc: var(--cat-sens); --cc-tint: var(--cat-sens-tint); }
+.dp-mark.cat-oid { --cc: var(--cat-oid); --cc-tint: var(--cat-oid-tint); }
+.dp-mark.cat-cred { --cc: var(--cat-cred); --cc-tint: var(--cat-cred-tint); }
+.dp-mark--hit { background: var(--cc-tint, var(--accent)); box-shadow: inset 0 -2px 0 var(--cc, var(--primary)); }
+.dp-mark--low { background: transparent; outline: 1px dashed var(--warning); }
+.dp-mark--off { background: transparent; outline: 1px dashed var(--muted-foreground); }
+.dp-legend { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
+
+/* web W90: Configure's starting point as the canvas: pack dropdown, "or", saved policy dropdown */
+.cf-start { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.cf-start-field { display: flex; flex-direction: column; gap: 6px; flex: 1 1 260px; min-width: 0; }
+.cf-start-field .dsg-select-trigger { width: 100%; }
+.cf-or-word { align-self: center; padding-top: 18px; color: var(--muted-foreground); font-weight: 600; }

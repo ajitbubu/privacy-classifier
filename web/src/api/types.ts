@@ -547,3 +547,16 @@ export interface InventoryQuery {
   q?: string; high_risk?: boolean; not_fully_read?: boolean; group?: string; value?: string;
   offset?: number;
 }
+
+/** gap T74: Detection Preview before the scan: one file's first place as shapes, each
+ *  candidate with the levels that keep it (the browser narrows to the person's choices). */
+export interface DetectionCandidate {
+  segment_id: string; start: number; end: number; entity: string; type_name: string; category: string;
+  source: "rules" | "model"; score: number | null; validation: string; review: boolean;
+  kept: { strict: boolean; balanced: boolean; broad: boolean };
+}
+export interface DetectionPreview {
+  file_id: string; name: string; place: string | null; more_places: boolean; read_from_image: boolean;
+  sections: { segment_id: string; where: string; text: string }[];
+  candidates: DetectionCandidate[]; unavailable_reason: string | null;
+}
