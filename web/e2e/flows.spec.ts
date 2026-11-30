@@ -109,8 +109,8 @@ async function startMany(page: Page, count: number) {
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("then pause. Nothing is lost");
   await dialog.getByRole("button", { name: "Pause After This File" }).click();
-  // web K2: the file in hand finishes, then the scan pauses.
-  await expect(page.getByText(/Resume continues with the next file/)).toBeVisible();
+  // web K2, W84: the file in hand finishes, then the scan pauses (the canvas's paused line).
+  await expect(page.getByText("The scan is paused. Nothing is lost. Resume when you're ready.")).toBeVisible();
 }
 
 test("2a. pause → pausing → paused → resume", async ({ page }) => {
@@ -130,13 +130,13 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await expect(dialog).toContainText("won't be scanned");  // web K3
   await shot(page, "6-stop-dialog");
   await dialog.getByRole("button", { name: "Stop Scan" }).click();
-  await expect(page.getByText(/Stopped with partial results/)).toBeVisible();
+  await expect(page.getByText(/files scanned · \d+ findings? ready to review/)).toBeVisible();  // web W84
   await shot(page, "7-stopped");
 
   // The files the stop left unscanned can be scanned later; the rest keep their results.
   await page.getByRole("button", { name: /^Scan Remaining \d+ Files?$/ }).click();
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByText(/Stopped with partial results/)).toHaveCount(0);
+  await expect(page.getByText(/^This scan was stopped\./)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Scan Remaining/ })).toHaveCount(0);
   await page.goto("/scans");
   await expect(page.getByRole("heading", { name: "Running Scans", exact: true })).toBeVisible();
@@ -147,7 +147,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV)]);
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
-  await expect(page.getByText(/awaiting review\./)).toBeVisible();
+  await expect(page.getByText(/\+ \d+ awaiting review$/)).toBeVisible();
   await shot(page, "9-results-before");
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
@@ -499,12 +499,12 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   await page.getByRole("link", { name: "View Results" }).click();
   await page.goto("/overview");
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Found in Uploads");
+  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Sensitive Items Found");  // web W83
   await noRawValues(page);
   await shot(page, "19-overview");
   const rail = page.getByRole("navigation", { name: "Primary" });  // web W68: the design system's rail
-  // web W70: the canvas's section names
-  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Scans", "21-scans"],
+  // web W82: the canvas's section names (Scans opens Running Scans, as the canvas)
+  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Running Scans", "21-scans"],
                                        ["Findings", "Findings", "22-findings"], ["Policies", "Policies", "23-policies"],
                                        ["Redaction", "Redaction", "24-redaction"],
                                        ["Reports", "Reports", "25-reports"],
