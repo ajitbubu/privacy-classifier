@@ -38,9 +38,9 @@ a { color: var(--link); }
   font-variant-numeric: tabular-nums; }
 .dsg-btn.h44 { --dsg-btn-h: 44px; }
 .dsg-btn.h44.dsg-btn--icon { width: 44px; }
-/* web W73: a card as the Sentinel page draws it: white, 8 px corners, a hairline border, a soft shadow. */
-.card { box-sizing: border-box; background: var(--card); border-radius: var(--app-radius);
-  border: 1px solid var(--border); box-shadow: var(--shadow-card); }
+/* web W68: a card as the canvas draws it: white, rounded, a hairline ring and a soft shadow. */
+.card { box-sizing: border-box; background: var(--card); border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }
 
 
 /* Canvas: every select trigger is 44px (the DS lg size is 40). */
@@ -50,65 +50,49 @@ a { color: var(--link); }
   font-weight: 600; white-space: nowrap; background: var(--card); color: var(--foreground);
   box-shadow: inset 0 0 0 1px var(--border); }
 .regs { display: flex; flex-wrap: wrap; gap: 4px; max-width: 200px; }
-/* web W73: the app shell as the canvas's Sentinel page draws it: a 64 px top bar across the
-   window, then a 232 px light sidebar beside the page on the grey ground. Below 768px the sidebar
-   folds behind the top bar's menu button. */
-.app-shell { min-height: 100vh; display: flex; flex-direction: column; font-family: var(--font-sans);
-  color: var(--foreground); background: var(--muted); }
-.app-body { flex: 1; display: flex; min-width: 0; }
-.app-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; padding: 20px 24px 40px; }
-.topbar { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+/* web W68: the app shell as the canvas draws it (App Shell): the design system's navy rail and
+   the content side by side on the grey page, 16 px apart and from the edges; the top bar and
+   every page part are cards. Below 768px the rail folds behind the top bar's menu button. */
+.app-shell { box-sizing: border-box; min-height: 100vh; padding: 16px; display: flex; align-items: flex-start;
+  gap: 16px; font-family: var(--font-sans); color: var(--foreground); background: var(--muted); }
+.app-body { flex: 1 1 0; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.app-main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 0 0 32px; gap: 0; }
+/* The rail is the design system's Sidebar (108px, navy). Only what the canvas overrides, plus
+   what the component leaves out: a visible focus ring, a scroller when the sections outgrow the
+   window, and the drawer below 768px. `.rail` raises specificity over the component's own CSS,
+   which loads later. */
+.rail.dsg-sidebar { position: sticky; top: 16px; min-height: calc(100vh - 32px); max-height: calc(100vh - 32px); overflow-y: auto;
+  scrollbar-width: none; }
+.rail .dsg-sidebar-logo { height: auto; margin-bottom: 16px; }
+.rail .dsg-sidebar-item { box-sizing: border-box; min-height: 44px; justify-content: center; }
+.rail .dsg-sidebar-item[aria-current="page"] { color: var(--sidebar-active); }
+.rail .dsg-sidebar-item:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
+.rail .dsg-sidebar-footer { padding-top: 16px; }
+.rail-logo { display: flex; flex-direction: column; align-items: center; gap: 6px; color: var(--sidebar-active); }
+.rail-logo svg { width: 36px; height: 36px; }
+.rail-brand { font-size: 10px; font-weight: 600; letter-spacing: .02em; color: var(--sidebar-foreground); }
+.rail-product { font-size: 11px; line-height: 1.35; }
+.rail-label { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; line-height: 1.25; }
+/* web W69: the persona's home, as the Sentinel sidebar marks it */
+.rail-home { font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: var(--radius-pill);
+  background: var(--sidebar-primary); color: var(--sidebar-primary-foreground); }
+.topbar { position: sticky; top: 16px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
   min-height: 64px; box-sizing: border-box; padding: 10px 16px; background: var(--card);
-  border-bottom: 1px solid var(--border); }
-.topbar-brand { display: flex; align-items: center; gap: 10px; min-height: 44px; color: inherit; text-decoration: none; }
-.topbar-brand:hover { text-decoration: none; }
-.topbar-mark { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px;
-  background: var(--primary); color: var(--primary-foreground); flex: none; }
-.topbar-mark svg { width: 17px; height: 17px; }
-.topbar-brand-text { display: flex; flex-direction: column; line-height: 1.15; }
-.topbar-brand-name { font-size: 15px; font-weight: 700; }
-.topbar-brand-sub { font-size: 11.5px; color: var(--muted-foreground); }
-.topbar-gap { flex: 1 1 24px; }
-.topbar-menu { display: none; background: none; border: 1px solid var(--border); border-radius: var(--app-radius);
-  color: inherit; font: inherit; cursor: pointer; }
-.topbar-menu:hover { background: var(--muted); }
-.theme-switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--app-radius); overflow: hidden; }
+  border-radius: var(--radius-xl); box-shadow: var(--shadow-sm), var(--ring-hairline); }
+.topbar-menu { display: none; }
+.topbar-end { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+.theme-switch { display: inline-flex; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
 .theme-switch button { display: inline-grid; place-items: center; width: 44px; height: 42px; border: 0;
-  background: var(--card); color: var(--muted-foreground); cursor: pointer; }
+  background: transparent; color: var(--muted-foreground); cursor: pointer; }
 .theme-switch button + button { border-left: 1px solid var(--border); }
 .theme-switch button[aria-pressed="true"] { background: var(--accent); color: var(--accent-foreground); }
 .theme-switch svg { width: 16px; height: 16px; }
-.topbar-user { display: flex; align-items: center; gap: 10px; }
-.topbar-avatar { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; flex: none;
-  background: var(--accent); color: var(--accent-foreground); font-weight: 700; font-size: 12px; }
-.topbar-user-text { display: flex; flex-direction: column; line-height: 1.2; }
-.topbar-user-name { font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
-.topbar-user-role { font-size: 11.5px; color: var(--muted-foreground); }
-.sidebar { width: var(--app-sidebar-width); flex: none; box-sizing: border-box; align-self: stretch;
-  display: flex; flex-direction: column; gap: 2px; padding: 16px 12px; background: var(--sidebar);
-  border-right: 1px solid var(--sidebar-border); position: sticky; top: 64px; height: calc(100vh - 64px); overflow-y: auto; }
-.sidebar-role { padding: 4px 12px 8px; font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase;
-  color: var(--muted-foreground); }
-.sidebar-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
-.sidebar-link { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border-radius: var(--app-radius);
-  color: var(--sidebar-foreground); text-decoration: none; font-size: 14px; font-weight: 500; }
-.sidebar-link svg { width: 18px; height: 18px; flex: none; }
-.sidebar-link:hover { background: var(--sidebar-accent); color: var(--foreground); text-decoration: none; }
-.sidebar-link[aria-current="page"] { background: var(--accent); color: var(--accent-foreground); font-weight: 600; }
-.sidebar-link:focus-visible { outline: 2px solid var(--sidebar-ring); outline-offset: -2px; }
-.sidebar-home { margin-left: auto; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
-  background: var(--primary); color: var(--primary-foreground); }
-.sidebar-count { margin-left: auto; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
-  background: var(--secondary); border: 1px solid var(--border); color: var(--fg-2); }
-.sidebar-home + .sr-only + .sidebar-count { margin-left: 4px; }
-.sidebar-new { margin-top: 12px; display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px;
-  border-radius: var(--app-radius); background: var(--primary); color: var(--primary-foreground); font-weight: 600;
-  font-size: 13.5px; text-decoration: none; }
-.sidebar-new:hover { text-decoration: none; filter: brightness(1.06); }
-.sidebar-new svg { width: 16px; height: 16px; }
-.sidebar-foot { margin-top: auto; padding: 16px 12px 0; font-size: 11.5px; line-height: 1.5; color: var(--muted-foreground); }
+.topbar-user { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.topbar-menu { background: none; border: 1px solid var(--border); border-radius: var(--radius-lg);
+  color: inherit; font: inherit; cursor: pointer; }
+.topbar-menu:hover { background: var(--muted); }
 /* web W57: the command palette, its trigger and the shortcut list. */
-.topbar-search { display: inline-flex; align-items: center; gap: 8px; min-width: 200px; min-height: 44px; padding: 0 10px 0 12px;
+.topbar-search { display: inline-flex; align-items: center; gap: 8px; min-width: 240px; min-height: 44px; padding: 0 10px 0 12px;
   border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card);
   color: var(--muted-foreground); font: inherit; cursor: pointer; }
 .topbar-search svg { width: 14px; height: 14px; }
@@ -130,23 +114,25 @@ a { color: var(--link); }
 .shortcut-row { display: grid; grid-template-columns: 160px 1fr; gap: 12px; align-items: center; }
 .shortcut-row dt, .shortcut-row dd { margin: 0; }
 @media (max-width: 767px) {
-  .sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; top: 0; height: 100vh; width: min(280px, 85vw);
+  .app-shell { padding: 8px; gap: 8px; }
+  .rail.dsg-sidebar { position: fixed; z-index: 30; inset: 0 auto 0 0; top: 0; max-height: none; border-radius: 0;
     transform: translateX(-100%); transition: transform 150ms ease-out; }
-  .sidebar[data-open] { transform: none; box-shadow: var(--shadow-sheet); }
+  .rail.dsg-sidebar[data-open] { transform: none; box-shadow: var(--shadow-sheet); }
   .topbar { position: static; padding: 8px; }
   .topbar-menu { display: inline-grid; place-items: center; min-width: 44px; min-height: 44px; padding: 0; }
   .topbar-menu svg { width: 18px; height: 18px; }
-  .topbar-brand-sub, .topbar-gap { display: none; }
-  .topbar-search { min-width: 44px; margin-left: auto; }
+  .topbar-search { min-width: 44px; }
   .topbar-search span, .topbar-search kbd { display: none; }
-  .topbar .persona-switch { flex: 1 1 100%; order: 2; }
-  .topbar .persona-switch .dsg-select-trigger, .topbar .persona-switch [role="group"] { flex: 1; min-width: 0; max-width: none; }
-  .topbar > .dsg-btn, .topbar .topbar-user { order: 3; }
-  .app-main { padding: 16px 12px 32px; }
-  .page-header { padding: 0; }
+  .page-header { padding: 16px; }
   .flow-steps li { min-width: 132px; }
+  /* two rows: menu, search and theme; then Viewing as across the width, then the rest */
+  .topbar-end { display: contents; }
+  .topbar .theme-switch { order: 1; margin-left: auto; }
+  .topbar .persona-switch { order: 2; flex: 1 1 100%; }
+  .topbar .persona-switch .dsg-select-trigger, .topbar .persona-switch [role="group"] { flex: 1; min-width: 0; max-width: none; }
+  .topbar > *:not(.topbar-menu):not(.topbar-search):not(.theme-switch):not(.persona-switch) { order: 3; }
 }
-@media (prefers-reduced-motion: reduce) { .sidebar { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .rail.dsg-sidebar { transition: none; } }
 
 /* web W52: the design system's parts that fix their own colors (the P1 check of the vendored bundle:
    of its 13 hard-coded colors only these two parts are used here; the rest are its demo portal,
@@ -162,19 +148,20 @@ a { color: var(--link); }
 .signin-card { width: min(440px, 100%); padding: 28px; display: flex; flex-direction: column; gap: 14px; }
 .signin-wait { padding: 24px; }
 
-/* Page header (all screens). web W73: on the page, as the Sentinel screens open: a breadcrumb,
-   the 24 px title with an optional badge, one line of facts, the actions on the right. */
-.page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.page-header-text { display: flex; flex-direction: column; gap: 4px; flex: 1 1 420px; min-width: 0; }
+/* Page header (all screens). web W68: a card, as every canvas artboard opens (Page Header). */
+.page-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 20px 24px; background: var(--card); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }
+.page-header-text { display: flex; flex-direction: column; gap: 6px; flex: 1 1 420px; min-width: 0; }
 .page-title-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .page-title { margin: 0; font-size: var(--app-title-size); line-height: 1.2; font-weight: 700; }
-.page-meta { margin: 0; color: var(--fg-2); }
+.page-meta { margin: 0; color: var(--muted-foreground); }
 .page-lede { margin: 0; color: var(--muted-foreground); }
-.breadcrumb { font-size: 12.5px; color: var(--muted-foreground); }
+.breadcrumb { font-size: 12px; color: var(--muted-foreground); }
 
 /* Step indicator (web W6: canvas Main.dc.html stepper card). */
-.steps-card { background: var(--card); border-radius: var(--app-radius);
-  border: 1px solid var(--border); box-shadow: var(--shadow-card); padding: 16px 24px; }
+.steps-card { background: var(--card); border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm), var(--ring-hairline); padding: 16px 24px; }
 /* One column per step, however many the flow has (web W32: three). */
 .steps { margin: 0; padding: 0; list-style: none; display: grid;
   grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
@@ -345,7 +332,7 @@ a { color: var(--link); }
 /* Redaction Style (RedactionStyle.dc.html). */
 .style-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
 .scard { display: flex; flex-direction: column; gap: 10px; padding: 16px; border: 1px solid var(--border);
-  border-radius: var(--app-radius); background: var(--background); cursor: pointer; min-height: 44px; }
+  border-radius: var(--radius-xl); background: var(--background); cursor: pointer; min-height: 44px; }
 .scard:hover { background: var(--muted); }
 .scard:has(input:checked) { border: 2px solid var(--primary); padding: 15px; background: var(--highlight); }
 .scard:has(input:focus-visible) { box-shadow: var(--focus-ring); }
@@ -383,7 +370,7 @@ a { color: var(--link); }
 .compare-row--on dt { font-weight: 700; }
 
 /* Scan in Progress (ScanProgress.dc.html with 4A). */
-.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: var(--app-radius);
+.banner { display: flex; gap: 10px; align-items: flex-start; padding: 12px 16px; border-radius: var(--radius-xl);
   font-size: 14px; border: 1px solid; }
 .banner svg { width: 18px; height: 18px; flex-shrink: 0; margin-top: 2px; }
 .banner-warn { background: var(--ucm-warning-bg); border-color: var(--ucm-warning-border); color: var(--ucm-warning-ink); }
@@ -1208,8 +1195,8 @@ td .cell-sub { display: block; font-size: 12px; }
   border: 1px solid var(--border); border-radius: 999px; background: var(--accent); color: inherit;
   font: inherit; font-size: 13px; cursor: pointer; }
 .inv-typechip svg { width: 14px; height: 14px; }
-.inv-table { background: var(--card); border-radius: var(--app-radius); padding: 8px 0;
-  border: 1px solid var(--border); box-shadow: var(--shadow-card); }  /* web W68: a list is a card */
+.inv-table { background: var(--card); border-radius: var(--radius-card); padding: 8px 0;
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }  /* web W68: a list is a card */
 .inv-table table { width: 100%; }
 .inv-name { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 600; }
 .inv-kind { display: inline-flex; align-items: center; gap: 6px; }
@@ -1293,8 +1280,8 @@ td .cell-sub { display: block; font-size: 12px; }
 /* web W65: the Detection page (DESIGN.md: a map of where data lives) */
 /* web W68: each figure a card, as the canvas's KPI row */
 .det-figures { margin: 0; border-top: 0; padding-top: 0; }
-.det-figures > div { background: var(--card); border-radius: var(--app-radius); padding: 20px;
-  border: 1px solid var(--border); box-shadow: var(--shadow-card); }
+.det-figures > div { background: var(--card); border-radius: var(--radius-card); padding: 20px;
+  box-shadow: var(--shadow-sm), var(--ring-hairline); }
 .det-figure-textured { display: flex; align-items: center; gap: 8px; }
 .det-figure-textured .cov { width: 16px; height: 16px; }
 .det-figure-high { color: var(--risk-high); }
@@ -1340,7 +1327,7 @@ td .cell-sub { display: block; font-size: 12px; }
 
 /* web W71: "Your flow", the persona's steps (the canvas's Guided Flow Stepper, in the design
    system's card and colors) */
-.flow { background: var(--card); border-radius: var(--app-radius); border: 1px solid var(--border); box-shadow: var(--shadow-card);
+.flow { background: var(--card); border-radius: var(--radius-xl); box-shadow: var(--shadow-sm), var(--ring-hairline);
   padding: 12px 16px; }
 .flow-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
 .flow-title { margin: 0; font-size: 14px; font-weight: 600; }
@@ -1456,8 +1443,8 @@ td.rs-type.cell-first { padding-left: 36px; }
 .pack-desc { flex-wrap: wrap; align-items: center; padding: 12px 16px; border-radius: 12px; background: var(--highlight); }
 .cf-undo { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
 .cf-summary { position: sticky; top: 16px; z-index: 5; display: flex; flex-wrap: wrap; align-items: flex-start;
-  justify-content: space-between; gap: 16px 24px; padding: 16px 20px; border-radius: var(--app-radius);
-  border: 1px solid var(--border); box-shadow: var(--shadow-sticky); }
+  justify-content: space-between; gap: 16px 24px; padding: 16px 20px; border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg), var(--ring-hairline); }
 @media (max-width: 767px) { .cf-summary { position: static; } }
 .cf-summary-text { display: flex; flex-direction: column; gap: 6px; flex: 1 1 360px; min-width: 0; }
 .cf-summary-text strong { font-size: 16px; }
@@ -1486,12 +1473,6 @@ td.rs-type.cell-first { padding-left: 36px; }
 .drop-browse { color: var(--link); text-decoration: underline; text-underline-offset: 4px; }
 .up-limits { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; font-size: 13px; }
 .up-limits-note { flex-basis: 100%; }
-/* web W80: the Sentinel F1's Summary: label column, then the value */
-.up-sum { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-.up-sum dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; margin: 0; font-size: 13px; }
-.up-sum dt { color: var(--muted-foreground); }
-.up-sum dd { margin: 0; }
-.up-sum p { margin: 0; font-size: 12.5px; }
 .file-icon { border-radius: 10px; }
 .file-icon--pdf { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 10%, transparent); }
 .file-icon--sheet { color: var(--success); background: color-mix(in oklch, var(--success) 10%, transparent); }
@@ -1553,61 +1534,42 @@ td.rs-type.cell-first { padding-left: 36px; }
 .live-box { box-sizing: border-box; width: 100%; line-height: 1.6; }
 .flow-steps, .flow-step { position: relative; }  /* the sr-only "(done)" stays inside the scroller */
 
-/* web W73: category chips as the Sentinel families: each with its own marker shape, so colour is
-   never the only cue (PI square, Sensitive circle, PHI diamond, PFI triangle). */
-.cchip { height: 22px; padding: 0 8px; font-size: 11.5px; }
-.cchip--pi .cchip-dot, .cchip--cred .cchip-dot { border-radius: 1px; width: 7px; height: 7px; }
-.cchip--phi .cchip-dot { border-radius: 1px; width: 7px; height: 7px; transform: rotate(45deg) scale(.85); }
-.cchip--pfi .cchip-dot { border-radius: 0; width: 8px; height: 8px; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-/* web W73: the design system's StatCard as the Sentinel KPI card: no icon tile; a small uppercase
-   label, the 28 px figure, then its line of facts. */
-:root .dsg-card.dsg-statcard { flex-direction: column !important; align-items: stretch; gap: 6px; padding: 16px;
-  border-radius: var(--app-radius); border: 1px solid var(--border); box-shadow: var(--shadow-card); }
-:root .dsg-statcard-icon { display: none; }
-:root .dsg-statcard-label { font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground);
-  white-space: normal; }
-:root .dsg-statcard-value { flex-direction: column; align-items: flex-start; gap: 4px; }
-:root .dsg-statcard-number { font-size: 28px; line-height: 1.15; }
-.kpi-hint { font-size: 12.5px; color: var(--muted-foreground); }
-/* web W73: Next Best Action, the Sentinel component: the brand at 8% over the card, a 35% border */
-.nba { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 20px;
-  border-radius: var(--app-radius); border: 1px solid color-mix(in srgb, var(--primary) 35%, var(--border));
-  background: color-mix(in srgb, var(--primary) 8%, var(--card)); }
-.nba-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1 1 360px; }
-.nba-label { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-foreground); }
-.nba-title { font-size: 16px; font-weight: 600; }
-.nba-detail { font-size: 13px; color: var(--fg-2); }
-
-/* web W74: Findings & Review as the Sentinel S2 draws it: the views as a segmented control, the
+/* web W80: the Choose Data summary: label column, then the value */
+.up-sum { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.up-sum dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; margin: 0; font-size: 13px; }
+.up-sum dt { color: var(--muted-foreground); }
+.up-sum dd { margin: 0; }
+.up-sum p { margin: 0; font-size: 12.5px; }
+/* web W74: Findings & Review : the views as a segmented control, the
    breakdown as cards per category */
 .fd-views.dsg-tabslist { width: auto; height: auto; align-self: flex-start; flex-wrap: wrap; gap: 4px; padding: 4px;
   border-radius: var(--app-radius); background: var(--secondary); border: 1px solid var(--border); }
-.fd-views .dsg-tab { height: 44px; border-radius: 6px; border: 0; background: transparent; color: var(--fg-2); font-weight: 600; }
-.fd-views .dsg-tab[data-active] { background: var(--card); color: var(--accent-foreground); box-shadow: var(--shadow-card); }
+.fd-views .dsg-tab { height: 44px; border-radius: 6px; border: 0; background: transparent; color: var(--muted-foreground); font-weight: 600; }
+.fd-views .dsg-tab[data-active] { background: var(--card); color: var(--accent-foreground); box-shadow: var(--shadow-sm), var(--ring-hairline); }
 .fd-breakdown { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
 .fd-bd-card { padding: 16px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .fd-bd-name { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground); }
 .fd-bd-total { font-size: 28px; font-weight: 700; line-height: 1.15; }
-.fd-bd-bar { display: block; width: 100%; height: 8px; border-radius: 999px; background: var(--line-2); overflow: hidden; }
+.fd-bd-bar { display: block; width: 100%; height: 8px; border-radius: 999px; background: var(--muted); overflow: hidden; }
 .fd-bd-bar > span { display: block; height: 100%; }
 .fd-log { padding: 20px 0 8px; display: flex; flex-direction: column; gap: 12px; }
-/* web W75: the Overview's redaction style mix (the canvas's technique mix, as bars with numbers) */
+/* web W75: the Overview's redaction style mix (the redaction styles in use, as bars with numbers) */
 .ov-mix { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .ov-mix li { display: grid; grid-template-columns: 10px minmax(90px, 140px) minmax(0, 1fr) auto 52px; align-items: center; gap: 10px; font-size: 13px; }
 .ov-mix-sw { width: 10px; height: 10px; border-radius: 2px; }
-.ov-mix-bar { display: block; height: 8px; border-radius: 999px; background: var(--line-2); overflow: hidden; }
+.ov-mix-bar { display: block; height: 8px; border-radius: 999px; background: var(--muted); overflow: hidden; }
 .ov-mix-bar > span { display: block; height: 100%; }
 .ov-mix-sw--0 { background: var(--primary); } .ov-mix-sw--1 { background: var(--cat-phi); }
 .ov-mix-sw--2 { background: var(--cat-sens); } .ov-mix-sw--3 { background: var(--cat-pfi); }
 .ov-mix-sw--4 { background: var(--muted-foreground); }
 .ov-mix .cell-sub { text-align: right; }
 
-/* web W76: the Data Catalog as the Sentinel S3: the systems, and beside them the chosen one's detail */
+/* web W76: the Data Catalog : the systems, and beside them the chosen one's detail */
 .inv-split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 1280px) { .inv-split { grid-template-columns: minmax(0, 1fr); } }
 .inv-row--picked td { background: color-mix(in srgb, var(--primary) 7%, var(--card)); }
 .inv-pick { margin-top: 6px; min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--card); color: var(--fg-2); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+  background: var(--card); color: var(--muted-foreground); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .inv-pick[aria-pressed="true"] { border-color: var(--primary); color: var(--accent-foreground); box-shadow: inset 0 0 0 1px var(--primary); }
 .inv-panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 80px; }
 .inv-panel-figs { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }

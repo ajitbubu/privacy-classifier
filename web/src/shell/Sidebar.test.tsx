@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -27,9 +27,7 @@ function memoryStorage(): Storage {
 beforeEach(() => vi.stubGlobal("localStorage", memoryStorage()));
 afterEach(() => { act(() => setPersona(null)); vi.unstubAllGlobals(); });
 
-/** The sections' links (the list; New Scan sits under it). */
-const sectionLinks = () => [...document.querySelectorAll<HTMLAnchorElement>(".sidebar-list a")];
-const hrefs = () => sectionLinks().map((a) => a.getAttribute("href"));
+const hrefs = () => screen.getAllByRole("link").map((a) => a.getAttribute("href"));
 
 // web W52, W68 (the design system's rail; the Rail's behaviors kept)
 describe("Sidebar", () => {
@@ -57,7 +55,7 @@ describe("Sidebar", () => {
   it("links every section by the canvas's names, in the shared order with no persona", () => {
     show();
     expect(hrefs()).toEqual(SECTIONS.map((s) => s.to));  // one list, shared with the palette (web W57)
-    expect(sectionLinks().map((a) => a.textContent)).toEqual([
+    expect(screen.getAllByRole("link").map((a) => a.textContent)).toEqual([
       "Overview", "Detection", "Data Catalog", "Findings & Review", "Sources", "Discovery Scans",
       "Protection Studio", "Policies", "Audit & Compliance", "Lookup"]);
   });
@@ -91,13 +89,12 @@ describe("Sidebar", () => {
     expect(screen.getByRole("link", { name: "Lookup" }).getAttribute("href")).toBe("/lookup");
   });
 
-  // web W73: the Sentinel sidebar: the role over the sections, New Scan at the foot
-  it("is the primary navigation: the role, the sections, then New Scan", () => {
-    act(() => setPersona("dpo"));
-    render(<AsRole role="reviewer"><MemoryRouter><Sidebar activeCount={0} open={false} onNavigate={() => {}} /></MemoryRouter></AsRole>);
-    const nav = screen.getByRole("navigation", { name: "Primary" });
-    expect(nav.textContent?.startsWith("DPO / Privacy Analyst")).toBe(true);
-    expect(within(nav).getByRole("link", { name: "New Scan" }).getAttribute("href")).toBe("/scans/new");
+  it("is the primary navigation, beside the product name", () => {
+    show();
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeTruthy();
+    const rail = document.getElementById("app-sidebar")!;
+    expect(rail.textContent).toContain("ID-PRIVACY®");
+    expect(rail.textContent).toContain("AI DataDiscovery");
   });
 
   it("moves inside the app on a click, and tells the shell (which closes the phone menu)", async () => {
