@@ -125,9 +125,11 @@ A candidate recipe replaces the release only if:
 | T83b sweep | 12 runs | about 3 hours unattended, plus comparison |
 | T84 corpus | no | needs your go-ahead first |
 
-## Decisions for you
+## Decisions (the user, 2026-11-30)
 
-1. Adopt the three-seed adoption rule above (training costs three times the time)?
-2. Phase 5: vary the gold corpus (changes the gate's yardstick), now or later?
-3. Still open from T77: count the model's tax ID on an SSN as right (A) or train it to say
-   national ID (B)?
+1. The three-seed adoption rule above is adopted: every training change runs three seeds.
+2. Phase 5 (vary the gold corpus) comes later, after Phases 2-4, so the yardstick stays fixed
+   while the known errors are fixed.
+3. Option A: the model's tax ID on an SSN counts as right (in the US an SSN is also the
+   taxpayer's number). One way only, in calibration (eval/calibrate.py ALSO_RIGHT): a tax ID on
+   another national ID, or a national ID on a tax ID, stays wrong. Nothing is retrained for it.

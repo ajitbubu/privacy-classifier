@@ -65,3 +65,22 @@ def test_the_recorded_calibration_is_counts_only():
     assert record["by_label"] and record["target_precision"] == 0.9
     for entry in record["by_label"].values():
         assert set(entry) == {"findings", "right", "bands", "suggested_threshold", "configured"}
+
+
+class TaxIdModel:
+    name = "fake-model/1"
+
+    def detect(self, segment):
+        return [Detection(segment_id=segment.id, start=0, end=11, entity="TAX_ID",
+                          detector=self.name, score=0.9)]
+
+
+# gap T80 decision 3 (option A): a tax ID on an SSN is right; on another national ID it is not
+def test_a_tax_id_on_an_ssn_is_right_one_way_only():
+    def doc(label):
+        return {"doc_id": label, "source_type": "t", "text": "123-45-6789 x",
+                "spans": [{"start": 0, "end": 11, "label": label}]}
+
+    assert model_findings(TaxIdModel(), [doc("US_SSN")]) == [("TAX_ID", 0.9, True)]
+    assert model_findings(TaxIdModel(), [doc("IN_AADHAAR")]) == [("TAX_ID", 0.9, False)]
+    assert model_findings(TaxIdModel(), [doc("GOVERNMENT_ID")]) == [("TAX_ID", 0.9, False)]
