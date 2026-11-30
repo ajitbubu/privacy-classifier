@@ -2,6 +2,7 @@
 negatives, the same output for the same seed, GLiNER2 label names only, and nothing shared
 with the evaluation corpora in data/gold and data/benign."""
 
+import dataclasses
 import json
 from pathlib import Path
 
@@ -223,3 +224,78 @@ def test_no_account_shaped_reference_is_left_unlabelled_and_chats_name_an_accoun
                 assert match.start() in covered
         _, chat = _chat(v)
         assert "account_number" in [s["label"] for s in chat.spans]
+
+
+# --- The held-out dev split (gap T80b) ------------------------------------------------------
+
+def _pool_values(pools: datagen.Pools) -> set[str]:
+    values: set[str] = set()
+    for field in dataclasses.fields(pools):
+        value = getattr(pools, field.name)
+        values |= set(value[:1] if isinstance(value, tuple) else value)  # a city, not its codes
+    return values
+
+
+def _word(value: str):
+    import re
+
+    return re.compile(rf"(?<![\w']){re.escape(value)}(?![\w'])", re.IGNORECASE)
+
+
+# gap T80b: no dev value is a training value, an evaluation value, or in any corpus text
+def test_dev_values_are_in_no_training_data_and_no_evaluation_corpus():
+    import re
+
+    dev, train = _pool_values(datagen.DEV), _pool_values(datagen.TRAIN)
+    assert not dev & train
+    builder = _eval_builder()
+    evaluation_pools = {value for name in dir(builder) if re.fullmatch(r"[A-Z_]+", name)
+                        and isinstance(getattr(builder, name), list)
+                        for value in getattr(builder, name) if isinstance(value, str)}
+    assert not {v.casefold() for v in dev} & {v.casefold() for v in evaluation_pools}
+    texts = [path.read_text(encoding="utf-8")
+             for folder in (DATA / "gold" / "rules" / "corpus", DATA / "gold" / "model" / "corpus",
+                            DATA / "benign" / "corpus")
+             for path in folder.iterdir()]
+    texts += [d["text"] for d in datagen.generate(3000, 0.25, seed=11)]
+    for value in sorted(dev):
+        pattern = _word(value.removeprefix("the "))
+        assert not any(pattern.search(text) for text in texts), value
+
+
+# gap T80b: the dev split has the training families, ids of its own and DEV's values only
+def test_the_dev_split_is_marked_and_draws_only_dev_values():
+    dev = list(datagen.generate(400, 0.25, seed=3, split="dev"))
+    assert all(d["doc_id"].startswith("d-") and d["meta"]["split"] == "dev" for d in dev)
+    assert {d["meta"]["family"] for d in dev} == {d["meta"]["family"] for d in DOCS}
+    assert all("split" not in d["meta"] for d in DOCS)  # training documents are as before
+    for d in dev:
+        for span in d["spans"]:
+            value = d["text"][span["start"]:span["end"]]
+            assert value and value == value.strip()
+            if span["label"] == "first_name":
+                assert value in datagen.DEV.first
+            if span["label"] == "last_name":
+                assert value in datagen.DEV.last
+            if span["label"] == "city":
+                assert value in {datagen.DEV.city_in[0], datagen.DEV.city_us[0],
+                                 datagen.DEV.city_uk[0]}
+    train_texts = "\n".join(d["text"] for d in DOCS)
+    assert not any(_word(name).search(train_texts) for name in datagen.DEV.first)
+
+
+# gap T80b
+def test_the_command_writes_the_dev_split_and_never_under_gold(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from pii_app.cli import main
+
+    out = tmp_path / "dev.jsonl"
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "datagen", "--dev", "--n", "20",
+                                      "--out", str(out)])
+    main()
+    lines = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    assert lines == list(datagen.generate(20, 0.25, seed=1, split="dev"))
+    assert not any(name in capsys.readouterr().out for name in datagen.DEV.first)
+    with pytest.raises(ValueError, match="evaluation directory"):
+        datagen.write(DATA / "gold" / "dev.jsonl", 3, split="dev")

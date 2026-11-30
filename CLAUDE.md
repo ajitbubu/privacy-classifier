@@ -319,7 +319,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
-  (data/synthetic/ and artifacts/ are git-ignored)
+  (data/synthetic/ and artifacts/ are git-ignored); held-out dev split (gap T80b): add --dev
 - Fine-tune (needs the `train` extra and a local model): privacy-scan train --config config/train.example.yaml
   (format in src/pii_app/train/finetune.py); then PII_MODEL_ADAPTER_PATH=<output_dir>/final
 - Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config config/verifier.example.yaml

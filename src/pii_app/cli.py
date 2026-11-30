@@ -137,6 +137,8 @@ def ops_main(argv: list[str]) -> None:
     datagen.add_argument("--hard-negative-ratio", type=float, default=0.25)
     datagen.add_argument("--seed", type=int, default=1)
     datagen.add_argument("--out", type=Path, required=True)
+    datagen.add_argument("--dev", action="store_true",  # gap T80b
+                         help="the held-out dev split: values training never uses")
     # gap T28c
     train = sub.add_parser(
         "train", help="fine-tune the local model with LoRA (needs the train extra)")
@@ -206,7 +208,7 @@ def ops_main(argv: list[str]) -> None:
             from .train import datagen as generator
 
             print(json.dumps(generator.write(args.out, args.n, args.hard_negative_ratio,
-                                             args.seed)))
+                                             args.seed, "dev" if args.dev else "train")))
             return
 
         if args.command == "train":

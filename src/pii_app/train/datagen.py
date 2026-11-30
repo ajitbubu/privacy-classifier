@@ -1,6 +1,7 @@
 """Synthetic training data for the model (gap T28a).
 
     privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
+    privacy-scan datagen --dev --n 500 --out data/synthetic/dev.jsonl   # held out (gap T80b)
 
 One JSON document per line:
 
@@ -19,6 +20,7 @@ the output is never written under a gold directory. English only.
 import json
 import random
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -50,6 +52,69 @@ OFFENCES = ["2016 caution for trespass", "2020 conviction for burglary",
 ALIASES = ["Ghost", "Ace", "Tiny", "Blue"]
 # gap T67: places named with no person in sight (a depot, a port, where goods ship from)
 TRADE_CITIES = ["Rotterdam", "Gdansk", "Tampere", "Durban", "Valencia", "Osaka", "Halifax", "Antwerp"]
+
+
+@dataclass(frozen=True)
+class Pools:
+    """The closed lists a split draws its values from (gap T80b). The dev split's share no value
+    with the training split's, nor with the evaluation corpora's (eval/build_corpus.py)."""
+
+    first: list[str]
+    last: list[str]
+    streets: list[str]
+    organisations: list[str]
+    nationalities: list[str]
+    countries: list[str]
+    words: list[str]
+    religions: list[str]
+    ethnicities: list[str]
+    conditions: list[str]
+    medications: list[str]
+    unions: list[str]
+    parties: list[str]
+    statuses: list[str]
+    offences: list[str]
+    aliases: list[str]
+    trade_cities: list[str]
+    city_in: tuple[str, str]  # an Indian city and the first four digits of its PIN codes
+    city_us: tuple[str, str, str]  # a US city, its state and the first three ZIP digits
+    city_uk: tuple[str, str]  # a UK city and its postcode area
+
+
+TRAIN = Pools(FIRST, LAST, STREETS, ORGANISATIONS, NATIONALITIES, COUNTRIES, WORDS, RELIGIONS,
+              ETHNICITIES, CONDITIONS, MEDICATIONS, UNIONS, PARTIES, STATUSES, OFFENCES,
+              ALIASES, TRADE_CITIES, ("Nagpur", "4400"), ("Portland", "OR", "972"),
+              ("Bristol", "BS"))
+# gap T80b: held out from training, to choose between training runs (never gold: gold only
+# confirms the choice). Same document families, other values.
+DEV = Pools(
+    first=["Sigrun", "Kojo", "Lucia", "Haruto", "Amara", "Bastian", "Noor", "Teodor",
+           "Ifeoma", "Joaquin", "Pavel", "Anika", "Saoirse", "Emre", "Thandiwe", "Marisol"],
+    last=["Lundgren", "Ezeani", "Moreau", "Halloran", "Sato", "Nowicki", "Quispe", "Adeyemi",
+          "Brennan", "Rahman", "Vasquez", "Eriksen", "Kapoor", "Mendes", "Horvath", "Oduya"],
+    streets=["Willow Crescent", "Foundry Street", "Quarry Lane", "Tannery Way", "Salt Street",
+             "Rowan Avenue", "Kiln Terrace", "Ferry Road"],
+    organisations=["Darwin Freight", "Turing Analytics", "Faraday Electrical",
+                   "Austen Publishing", "Brunel Engineering", "Kepler Optics",
+                   "Lovelace Software", "Mendel Seeds"],
+    nationalities=["Hungarian", "Nepali", "Uruguayan", "Senegalese", "Estonian", "Filipino"],
+    countries=["Hungary", "Nepal", "Uruguay", "Senegal", "Estonia", "Philippines"],
+    words=["pebble", "cobalt", "thistle", "orbit", "saffron", "glacier", "ember", "tundra"],
+    religions=["Zoroastrian", "Lutheran", "Shinto", "Quaker", "Anglican"],
+    ethnicities=["Berber", "Kurdish", "Gujarati", "Inuit", "Romani"],
+    conditions=["psoriasis", "anaemia", "gout", "tinnitus", "Crohn's disease"],
+    medications=["warfarin", "cetirizine", "prednisolone", "losartan", "gabapentin"],
+    unions=["Firefighters Brotherhood", "Bus Drivers Union", "Steelworkers Alliance"],
+    parties=["the Pirate Party", "the Farmers Party", "the Progressive Alliance"],
+    statuses=["temporary resident", "seasonal worker visa holder", "stateless person"],
+    offences=["2018 caution for shoplifting", "2015 conviction for arson",
+              "2021 fine for speeding"],
+    aliases=["Moose", "Sketch", "Shadow", "Pip"],
+    trade_cities=["Hamburg", "Le Havre", "Piraeus", "Mombasa", "Busan", "Santos", "Felixstowe",
+                  "Genoa"],
+    city_in=("Coimbatore", "6410"), city_us=("Tucson", "AZ", "857"), city_uk=("Norwich", "NR"),
+)
+SPLITS = {"train": TRAIN, "dev": DEV}
 
 # Directories that hold evaluation (gold) data: never written to, never trained on.
 GOLD_DIRECTORIES = (("data", "gold"), ("data", "benign"), ("tests", "fixtures"))  # gap T35b, T35c
@@ -92,11 +157,12 @@ class Doc:
 class Values:
     """Generated values; every call draws from the one seeded generator."""
 
-    def __init__(self, rng: random.Random) -> None:
+    def __init__(self, rng: random.Random, pools: Pools = TRAIN) -> None:
         self.r = rng
+        self.pools = pools
 
     def person(self) -> str:
-        return f"{self.r.choice(FIRST)} {self.r.choice(LAST)}"
+        return f"{self.r.choice(self.pools.first)} {self.r.choice(self.pools.last)}"
 
     def email(self, person: str) -> str:
         first, last = person.lower().split()
@@ -115,14 +181,16 @@ class Values:
 
     def address(self) -> list[tuple[str | None, str]]:
         """(label or None for a separator, text) pieces of one address."""
-        street = ("street_address", f"{self.r.randint(1, 320)} {self.r.choice(STREETS)}")
+        street = ("street_address", f"{self.r.randint(1, 320)} {self.r.choice(self.pools.streets)}")
+        (india, pin), (us, state, zip_), (uk, area) = (
+            self.pools.city_in, self.pools.city_us, self.pools.city_uk)
         return self.r.choice([
-            [street, (None, ", "), ("city", "Nagpur"), (None, " "),
-             ("postal_code", f"4400{self.r.randint(10, 99)}")],
-            [street, (None, ", "), ("city", "Portland"), (None, ", "),
-             ("state_or_region", "OR"), (None, " "), ("postal_code", f"972{self.r.randint(10, 99)}")],
-            [street, (None, ", "), ("city", "Bristol"), (None, " "),
-             ("postal_code", f"BS{self.r.randint(1, 9)} {self.r.randint(1, 9)}DJ")],
+            [street, (None, ", "), ("city", india), (None, " "),
+             ("postal_code", f"{pin}{self.r.randint(10, 99)}")],
+            [street, (None, ", "), ("city", us), (None, ", "),
+             ("state_or_region", state), (None, " "), ("postal_code", f"{zip_}{self.r.randint(10, 99)}")],
+            [street, (None, ", "), ("city", uk), (None, " "),
+             ("postal_code", f"{area}{self.r.randint(1, 9)} {self.r.randint(1, 9)}DJ")],
         ])
 
     def day(self, first_year: int, last_year: int) -> str:
@@ -223,7 +291,7 @@ def _invoice(v: Values) -> tuple[str, Doc]:
     customer = v.person()
     # gap T67: the supplier's own address is not personal data; the customer's is
     return "file", (
-        Doc().t(f"{v.r.choice(ORGANISATIONS)}, {_plain_address(v)}\n")
+        Doc().t(f"{v.r.choice(v.pools.organisations)}, {_plain_address(v)}\n")
         .t(f"Invoice {v.digits(6)}\nBill to: ").s("person", customer).t("\n")
         .address(v.address()).t("\nPaid with card ").s("card_number", v.card())
         .t(f".\nItems: {v.r.randint(1, 9)} x standard service plan.\n")
@@ -233,7 +301,7 @@ def _invoice(v: Values) -> tuple[str, Doc]:
 def _contract(v: Values) -> tuple[str, Doc]:
     tenant = v.person()
     return "file", (
-        Doc().t("This agreement is made between ").t(v.r.choice(ORGANISATIONS))
+        Doc().t("This agreement is made between ").t(v.r.choice(v.pools.organisations))
         .t(' ("the Landlord") and ').s("person", tenant).t(", born ")
         .s("date_of_birth", v.day(1950, 2004)).t(", holder of passport ")
         .s("passport_number", v.passport()).t(", residing at ").address(v.address())
@@ -274,11 +342,11 @@ def _chat(v: Values) -> tuple[str, Doc]:
 
 
 def _identity(v: Values) -> tuple[str, Doc]:
-    first, last = v.r.choice(FIRST), v.r.choice(LAST)
+    first, last = v.r.choice(v.pools.first), v.r.choice(v.pools.last)
     return "file", (
         Doc().t("Applicant details\nGiven name: ").s("first_name", first).t("\nFamily name: ")
-        .s("last_name", last).t("\nCitizenship: ").s("nationality", v.r.choice(NATIONALITIES))
-        .t("\nLives in: ").s("country", v.r.choice(COUNTRIES)).t("\nNational identity no. ")
+        .s("last_name", last).t("\nCitizenship: ").s("nationality", v.r.choice(v.pools.nationalities))
+        .t("\nLives in: ").s("country", v.r.choice(v.pools.countries)).t("\nNational identity no. ")
         .s("national_id_number", f"ID{v.digits(10)}").t("\nDriver's licence no. ")
         .s("drivers_license_number", f"{v.r.choice('ABCDEFGH')}{v.digits(3)}-{v.digits(4)}-{v.digits(4)}")
         # gap T77: an EIN's shape; the SSN shape (3-2-4) taught the model SSNs were tax IDs
@@ -332,7 +400,7 @@ def _us_tax(v: Values) -> tuple[str, Doc]:
 def _fleet(v: Values) -> tuple[str, Doc]:
     """No personal data: vehicles and job references of a depot."""
     lines = [f"{_vehicle(v)} serviced, job {v.digits(12)}" for _ in range(v.r.randint(2, 4))]
-    return "file", Doc().t(f"Depot log, {v.r.choice(TRADE_CITIES)}\n" + "\n".join(lines) + "\n")
+    return "file", Doc().t(f"Depot log, {v.r.choice(v.pools.trade_cities)}\n" + "\n".join(lines) + "\n")
 
 
 def _payment(v: Values) -> tuple[str, Doc]:
@@ -348,7 +416,7 @@ def _access(v: Values) -> tuple[str, Doc]:
     return "file", (
         Doc().t("New starter account\nuser id: ").s("username", v.username(person))
         .t("\ninitial password: ")
-        .s("password", f"{v.r.choice(WORDS)}{v.r.randint(10, 99)}{v.r.choice(WORDS).title()}#")
+        .s("password", f"{v.r.choice(v.pools.words)}{v.r.randint(10, 99)}{v.r.choice(v.pools.words).title()}#")
         .t("\nservice token: ").s("api_key", f"tok_{v.secret(28)}").t("\nallowed from ")
         .s("ip_address", f"198.51.100.{v.r.randint(1, 254)}").t(" only\n"))
 
@@ -357,21 +425,21 @@ def _health(v: Values) -> tuple[str, Doc]:
     return "file", (
         Doc().t("Clinic summary. The patient is a ").s("age", str(v.r.randint(18, 85)))
         .t("-year-old ").s("gender", v.r.choice(["woman", "man", "non-binary person"]))
-        .t(" of ").s("ethnicity", v.r.choice(ETHNICITIES)).t(" background, ")
-        .s("religion", v.r.choice(RELIGIONS)).t(" by faith.\nHistory of ")
-        .s("medical_condition", v.r.choice(CONDITIONS)).t("; currently taking ")
-        .s("medication", v.r.choice(MEDICATIONS)).t(".\nBelongs to the ")
-        .s("trade_union_membership", v.r.choice(UNIONS)).t(". Served as an ")
+        .t(" of ").s("ethnicity", v.r.choice(v.pools.ethnicities)).t(" background, ")
+        .s("religion", v.r.choice(v.pools.religions)).t(" by faith.\nHistory of ")
+        .s("medical_condition", v.r.choice(v.pools.conditions)).t("; currently taking ")
+        .s("medication", v.r.choice(v.pools.medications)).t(".\nBelongs to the ")
+        .s("trade_union_membership", v.r.choice(v.pools.unions)).t(". Served as an ")
         .s("veteran_status", v.r.choice(["air force veteran", "army reservist"])).t(".\n"))
 
 
 def _case(v: Values) -> tuple[str, Doc]:
     return "file", (
-        Doc().t("Background check notes\nVotes for ").s("political_affiliation", v.r.choice(PARTIES))
+        Doc().t("Background check notes\nVotes for ").s("political_affiliation", v.r.choice(v.pools.parties))
         .t(". Describes self as ").s("sexual_orientation", v.r.choice(["lesbian", "straight", "queer"]))
-        .t(".\nResidence basis: ").s("citizenship_or_immigration_status", v.r.choice(STATUSES))
-        .t(".\nPolice record shows a ").s("criminal_record", v.r.choice(OFFENCES))
-        .t(".\nAlso goes by ").s("alias", f"{v.r.choice(ALIASES)} {v.r.choice(LAST)}").t(".\n"))
+        .t(".\nResidence basis: ").s("citizenship_or_immigration_status", v.r.choice(v.pools.statuses))
+        .t(".\nPolice record shows a ").s("criminal_record", v.r.choice(v.pools.offences))
+        .t(".\nAlso goes by ").s("alias", f"{v.r.choice(v.pools.aliases)} {v.r.choice(v.pools.last)}").t(".\n"))
 
 
 # --- Hard negatives: no person, no span -----------------------------------------------------
@@ -387,7 +455,7 @@ def _http_log(v: Values) -> tuple[str, Doc]:
 def _orders(v: Values) -> tuple[str, Doc]:
     return "file", Doc().t(
         f"Order {v.r.randint(100, 899)}-{v.r.randint(10, 99)}-{v.r.randint(1000, 9999)} for "
-        f"{v.r.choice(ORGANISATIONS)}.\nPart PN-{v.digits(5)}, quantity {v.r.randint(1, 400)}.\n"
+        f"{v.r.choice(v.pools.organisations)}.\nPart PN-{v.digits(5)}, quantity {v.r.randint(1, 400)}.\n"
         f"Batch reference {v.card(valid=False)}.\nTracking {v.digits(12)}, "
         f"ticket #{v.digits(4)}.\n")
 
@@ -417,7 +485,7 @@ def _catalogue(v: Values) -> tuple[str, Doc]:
 
 
 def _organisations(v: Values) -> tuple[str, Doc]:
-    first, second = v.r.sample(ORGANISATIONS, 2)
+    first, second = v.r.sample(v.pools.organisations, 2)
     return "file", Doc().t(
         f"{first} and {second} signed a supply agreement. {first} will open "
         f"{v.r.randint(2, 30)} depots, and {second} closes its site every "
@@ -427,15 +495,15 @@ def _organisations(v: Values) -> tuple[str, Doc]:
 def _supplier(v: Values) -> tuple[str, Doc]:
     """gap T67: an organisation's letterhead, registered office and invoice dates; no person."""
     return "file", Doc().t(
-        f"{v.r.choice(ORGANISATIONS)} Ltd\nRegistered office: {_plain_address(v)}\n"
+        f"{v.r.choice(v.pools.organisations)} Ltd\nRegistered office: {_plain_address(v)}\n"
         f"Company no. {v.digits(8)}\nInvoice {v.digits(6)} dated {v.day(2024, 2026)}, payment due "
         f"{v.day(2024, 2026)}.\n{v.r.randint(2, 40)} pallets dispatched from "
-        f"{v.r.choice(TRADE_CITIES)} on {v.r.choice(WEEKDAYS)}.\n")
+        f"{v.r.choice(v.pools.trade_cities)} on {v.r.choice(WEEKDAYS)}.\n")
 
 
 def _operations(v: Values) -> tuple[str, Doc]:
     """gap T67: places and a schedule, with no person in them."""
-    first, second, third = v.r.sample(TRADE_CITIES, 3)
+    first, second, third = v.r.sample(v.pools.trade_cities, 3)
     return "file", Doc().t(
         f"The {first} depot moves to the {second} site on {v.day(2025, 2026)}. "
         f"The quarterly stock count closes on {v.day(2025, 2026)}; freight from {third} "
@@ -451,7 +519,7 @@ def _hours(v: Values) -> str:
 def _branches(v: Values) -> tuple[str, Doc]:
     """gap T68: an organisation's premises with its trading hours; no person (a branch finder,
     a "find us" footer, a directory entry)."""
-    first, second = v.r.sample(ORGANISATIONS, 2)
+    first, second = v.r.sample(v.pools.organisations, 2)
     layouts = [
         f"Branch finder\n{first}\n{_plain_address(v)}\nHours: {_hours(v)}\n\n{second}\n"
         f"{_plain_address(v)}\nHours: {_hours(v)}; closed on {v.r.choice(WEEKDAYS)}s\n",
@@ -484,26 +552,30 @@ NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
 
 
 def generate(count: int, hard_negative_ratio: float = 0.25,
-             seed: int = 1) -> Iterator[dict[str, Any]]:
+             seed: int = 1, split: str = "train") -> Iterator[dict[str, Any]]:
     """`count` documents, round(count * hard_negative_ratio) of them hard negatives, in a
-    shuffled order. The same arguments give the same documents."""
+    shuffled order. The same arguments give the same documents. split "dev" (gap T80b): the
+    values come from DEV, ids start "d-" and meta says split "dev"."""
     if count < 1:
         raise ValueError("n must be at least 1")
     if not 0 <= hard_negative_ratio <= 1:
         raise ValueError("hard-negative-ratio must be between 0 and 1")
+    pools = SPLITS[split]
     rng = random.Random(seed)
-    values = Values(rng)
+    values = Values(rng, pools)
     negatives = round(count * hard_negative_ratio)
     kinds = [True] * negatives + [False] * (count - negatives)
     rng.shuffle(kinds)
     for index, negative in enumerate(kinds, start=1):
         family = rng.choice(NEGATIVE_FAMILIES if negative else PERSON_FAMILIES)
         source_type, doc = family(values)
+        meta = {"lang": "en", "synthetic": True, "family": family.__name__.lstrip("_"),
+                "hard_negative": negative}
+        if split == "dev":
+            meta["split"] = "dev"
         yield {
-            "doc_id": f"s-{index:06d}", "source_type": source_type, "text": doc.text,
-            "spans": doc.spans,
-            "meta": {"lang": "en", "synthetic": True, "family": family.__name__.lstrip("_"),
-                     "hard_negative": negative},
+            "doc_id": f"{'d' if split == 'dev' else 's'}-{index:06d}", "source_type": source_type,
+            "text": doc.text, "spans": doc.spans, "meta": meta,
         }
 
 
@@ -514,14 +586,14 @@ def in_gold_directory(path: Path) -> bool:
 
 
 def write(path: Path, count: int, hard_negative_ratio: float = 0.25,
-          seed: int = 1) -> dict[str, Any]:
+          seed: int = 1, split: str = "train") -> dict[str, Any]:
     """Write the documents as JSONL; returns counts only."""
     if in_gold_directory(path):
         raise ValueError("training data is never written under an evaluation directory")
     path.parent.mkdir(parents=True, exist_ok=True)
     documents = negatives = spans = 0
     with path.open("w", encoding="utf-8") as out:
-        for document in generate(count, hard_negative_ratio, seed):
+        for document in generate(count, hard_negative_ratio, seed, split):
             out.write(json.dumps(document, ensure_ascii=False) + "\n")
             documents += 1
             negatives += document["meta"]["hard_negative"]
