@@ -294,7 +294,10 @@ class ScanWorker:
 
         # The scan's own custom data types, from the definitions it copied at start.
         extra = custom_detector(config)
-        pipeline = self.pipeline.with_detectors([extra]) if extra else self.pipeline
+        # gap T73: Broad also reports, for review, a number that passes an identifier's
+        # checksum with no label near it (docs/eval/broad-level.md)
+        base = self.pipeline.with_broad_rules() if config.get("mode") == "broad" else self.pipeline
+        pipeline = base.with_detectors([extra]) if extra else base
         # gap T37: the merge step must know which types keep_selected will keep.
         pipeline = pipeline.with_selection(selected_entities(config))
         evidence = StrictEvidence()  # this file's values with evidence (PRD C7)

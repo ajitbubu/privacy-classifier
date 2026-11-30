@@ -41,7 +41,7 @@ import { reasonCopy } from "../copy/reasons";
 import { Badge, Button, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
 import { formatBytes, formatDate, formatDateTime, formatDuration, formatTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
-import { CATEGORY_SHORT, packTypes } from "../setup";
+import { CATEGORY_SHORT, MODE_NAMES, packTypes } from "../setup";
 import { COVERAGE, OUTCOME, ScanStateBadge, StatusBadge } from "../status/badges";
 import { STYLE_NAMES } from "../styleSamples";
 import { PageHeader } from "../components/PageHeader";
@@ -153,7 +153,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   // web W32 (K19): a redaction job can start (again, with another style) whenever there are findings.
   const canRedact = filesPresent && totals.detected > 0 && !redacting && IDLE.has(scan.state) && scan.state !== "draft";
   const anyDownload = files.some((f) => f.downloadable);
-  const level = scan.config.mode === "strict" ? "Strict" : "Balanced";
+  const level = MODE_NAMES[scan.config.mode ?? "balanced"];
   const typeOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity);
   const typeName = (entity: string) => typeOf(entity)?.name ?? entity;
   const categoryOf = (entity: string) => typeOf(entity)?.category ?? "pi";

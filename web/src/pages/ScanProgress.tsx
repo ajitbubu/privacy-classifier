@@ -30,7 +30,7 @@ import { Button, Select, StatCard, Table, TableBody, TableCell, TableHead, Table
 import { formatBytes, formatDateTime, formatDuration } from "../format";
 import { activeMs, filesPerMinute, timeLeft } from "../status/time";
 import { usePoll } from "../hooks/usePoll";
-import { CATEGORY_SHORT, packTypes } from "../setup";
+import { CATEGORY_SHORT, MODE_NAMES, packTypes } from "../setup";
 import { ScanStateBadge, STAGE, StatusBadge } from "../status/badges";
 import { optionsSummary, STYLE_NAMES } from "../styleSamples";
 import { PageHeader } from "../components/PageHeader";
@@ -616,7 +616,7 @@ export function ConfigurationUsed({ scan, catalog, bytes }: { scan: Scan; catalo
   const styleOptions = optionsSummary(config.style_options);
   const overrides = Object.entries(config.type_styles ?? {});
   const nameOf = (id: string) => catalog?.data_types.find((t) => t.id === id)?.name ?? id;
-  const mode = config.mode === "strict" ? "Strict" : "Balanced";
+  const mode = MODE_NAMES[config.mode ?? "balanced"];
   return (
     <section aria-labelledby="cfg-title" className="card section-pad">
       <h2 id="cfg-title" className="section-title">Configuration Used</h2>

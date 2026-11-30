@@ -148,13 +148,22 @@ describe("Configure Detection", () => {
   });
 
   // PRD C7
-  it("offers Balanced and Strict with the approved wording", async () => {
+  // gap T73, web W90: Strict, Balanced and Broad in the canvas's order; Broad says what it costs,
+  // and claims nothing about handwriting or poor scans
+  it("offers Strict, Balanced and Broad with the approved wording", async () => {
     const user = userEvent.setup();
-    render(<Harness />);
+    let latest: Setup | null = null;
+    render(<Harness onSetup={(setup) => { latest = setup; }} />);
+    expect(screen.getAllByRole("radio").filter((r) => ["Strict", "Balanced (recommended)", "Broad"]
+      .includes(r.closest("label")?.textContent ?? "")).map((r) => r.closest("label")!.textContent))
+      .toEqual(["Strict", "Balanced (recommended)", "Broad"]);
     expect(screen.getByText("Flags everything the scanner finds. You'll review more.")).toBeTruthy();
     await user.click(screen.getByRole("radio", { name: "Strict" }));
     expect(screen.getByText(/Only flags findings confirmed by a checksum or a nearby label/)).toBeTruthy();
-    expect(screen.queryByText(/Broad/)).toBeNull();
+    await user.click(screen.getByRole("radio", { name: "Broad" }));
+    expect(screen.getByText(/numbers that pass an identifier's checksum with no label near them/)).toBeTruthy();
+    expect(latest!.mode).toBe("broad");
+    expect(document.body.textContent).not.toMatch(/handwriting|poor scans/i);
   });
 
   // web W7 (PRD U4): the person continued while files still upload; detection waits for them

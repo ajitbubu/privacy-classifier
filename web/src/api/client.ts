@@ -209,7 +209,7 @@ export const api = {
                                                { style, hashes, confirm: true }),
   redactions: (id: string) => request<Redactions>("GET", `/v1/upload-scans/${id}/redactions`),
   results: (id: string) => request<Results>("GET", `/v1/upload-scans/${id}/results`),
-  rescan: (id: string, mode?: "strict" | "balanced") =>
+  rescan: (id: string, mode?: "strict" | "balanced" | "broad") =>
     request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, mode ? { mode } : {}),
   // web W30 (PRD C10): the same files with other settings
   rescanWith: (id: string, config: ScanConfig) =>

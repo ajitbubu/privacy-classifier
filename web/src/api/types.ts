@@ -35,7 +35,7 @@ export interface Policy {
   id: string; name: string; created_by: string; created_ms: number;
   /** web W50: who last changed it in place, and when; null until then */
   updated_by: string | null; updated_ms: number | null;
-  pack: string; data_types: string[]; mode: "strict" | "balanced"; style: Style;
+  pack: string; data_types: string[]; mode: "strict" | "balanced" | "broad"; style: Style;
   style_options: StyleOptions; overrides: Record<string, Style>;
 }
 /** Who the API says is calling. csrf is set for a browser session only. */
@@ -58,7 +58,7 @@ export interface StyleOptions {
   partial_names?: boolean;
 }
 export interface ScanConfig {
-  pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced"; style?: Style;
+  pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced" | "broad"; style?: Style;
   style_options?: StyleOptions;
   /** Review of PR #9: how each data type is written when redacted (never whether). */
   type_styles?: Record<string, Style>;

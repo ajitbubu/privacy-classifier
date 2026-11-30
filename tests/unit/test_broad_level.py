@@ -1,4 +1,4 @@
-"""The Broad level (docs/eval/broad-level.md): defined and measured, not offered.
+"""The Broad level (docs/eval/broad-level.md): defined and measured; offered since gap T73.
 Synthetic values only."""
 
 
@@ -48,14 +48,15 @@ def test_only_a_pipeline_asked_for_broad_uses_it():
     assert pipeline.scan_document(document) == []  # the original is unchanged
 
 
-def test_the_api_does_not_accept_broad():
-    """Not offered until its benefit is measured (docs/eval/broad-level.md)."""
+# gap T73: offered, at the user's choice; the measurement stands (more to review)
+def test_the_api_accepts_broad_and_nothing_else_new():
     from pydantic import ValidationError
 
     from pii_app.api.routes import ScanConfig
 
+    assert ScanConfig(pack="GDPR", mode="broad").mode == "broad"
     with pytest.raises(ValidationError):
-        ScanConfig(pack="GDPR", mode="broad")
+        ScanConfig(pack="GDPR", mode="loose")
 
 
 def test_the_recorded_measurement_still_holds():

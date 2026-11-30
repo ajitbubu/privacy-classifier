@@ -41,7 +41,7 @@ import { usePoll } from "../hooks/usePoll";
 import { useUploadsIfAny } from "../upload-queue/UploadQueue";
 import { PageHeader } from "../components/PageHeader";
 import { CATEGORY_SHORT, clearSetup, loadSetup, modification, packTypes, policyFromSetup, saveSetup,
-         scanConfig, setupFromConfig, setupFromPolicy, type Setup, EVERYTHING } from "../setup";
+         MODE_NAMES, scanConfig, setupFromConfig, setupFromPolicy, type Setup, EVERYTHING } from "../setup";
 
 /** The checks a custom data type's matches can be put through. */
 // web W8: the Custom group's line before the first custom type exists (the catalog lists the
@@ -70,12 +70,16 @@ export function markedPieces(text: string, matches: PatternTry["matches"]): { te
 }
 
 // PRD C7: confidence setting (Broad not offered)
+// web W90 (the canvas's order: Strict, Balanced, Broad); gap T73: Broad offered, with what it costs
 export const CONFIDENCE = [
-  { id: "balanced", label: "Balanced", recommended: true,
-    description: "Flags everything the scanner finds. You'll review more." },
   { id: "strict", label: "Strict", recommended: false,
     description: "Only flags findings confirmed by a checksum or a nearby label. Fewer to " +
                  "review, but some personal data may be missed." },
+  { id: "balanced", label: "Balanced", recommended: true,
+    description: "Flags everything the scanner finds. You'll review more." },
+  { id: "broad", label: "Broad", recommended: false,
+    description: "Also flags numbers that pass an identifier's checksum with no label near them, " +
+                 "for review. More to review: many order or reference numbers pass by chance." },
 ] as const;
 
 export function Configure() {
@@ -456,7 +460,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
                           aria-label={`Use policy ${p.name}`}>
                     <span className="pack-name">{p.name}</span>
                     <span className="pack-count">{p.data_types.length} types ·{" "}
-                      {p.mode === "strict" ? "Strict" : "Balanced"} ·{" "}
+                      {MODE_NAMES[p.mode ?? "balanced"]} ·{" "}
                       {p.updated_by ? `updated by ${p.updated_by}` : `saved by ${p.created_by}`}</span>
                   </button>
                   {onUpdatePolicy && (

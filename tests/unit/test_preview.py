@@ -550,3 +550,20 @@ def test_a_pdf_previews_black_boxes_and_left_out_form_fields(client):
     assert set(page["after"]) == {"█"}  # a black box, not the style's label
     form = next(r for r in rows if r["entity"] == "PHONE")
     assert (form["output"], form["after"], form["masked"]) == ("removed", None, shape(PHONE, "PHONE"))
+
+
+# gap T73: a Broad scan also reports, for review, a checksum-valid number with no label near it
+def test_a_broad_scan_reports_an_unlabelled_number_and_a_balanced_one_does_not(client):
+    from test_india_ids import valid_aadhaar
+
+    text = f"ref {valid_aadhaar()} shipped\n".encode()
+    found = {}
+    for mode in ("balanced", "broad"):
+        scan_id, started = start_with(client, {"pack": "EVERYTHING", "mode": mode}, files=(("refs.txt", text),))
+        assert started.status_code == 200, started.text
+        assert started.json()["config"]["mode"] == mode
+        run_worker()
+        results = client.get(f"/v1/upload-scans/{scan_id}/results", headers=NAMED).json()
+        found[mode] = {t["entity"] for t in results["by_type"] if t["detected"] > 0}
+    assert "IN_AADHAAR" not in found["balanced"]
+    assert "IN_AADHAAR" in found["broad"]

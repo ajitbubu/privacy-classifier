@@ -21,11 +21,12 @@ import { formatDate } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { DEFAULT_STYLE_OPTIONS, sample, STYLE_NAMES } from "../styleSamples";
+import { MODE_NAMES } from "../setup";
 
 /** One row of the list: a built pack or a saved policy, in the same shape. */
 export interface PolicyRow {
   id: string; name: string; kind: "pack" | "saved"; about: string; dataTypes: string[];
-  mode: "strict" | "balanced" | null; style: Style | null; by: string | null; when: number | null;
+  mode: "strict" | "balanced" | "broad" | null; style: Style | null; by: string | null; when: number | null;
   saved?: Policy;
 }
 
@@ -100,7 +101,7 @@ function Detail({ row, catalog, usedIn, onDuplicated }: {
         </ul>
       </div>
       <dl className="fd-facts pol-facts">
-        <dt>Match level</dt><dd>{row.mode ? (row.mode === "strict" ? "Strict" : "Balanced") : "Chosen when a scan starts (Balanced by default)"}</dd>
+        <dt>Match level</dt><dd>{row.mode ? MODE_NAMES[row.mode] : "Chosen when a scan starts (Balanced by default)"}</dd>
         <dt>Mask with</dt>
         <dd>{row.style ? <>{STYLE_NAMES[row.style]}{first && <span className="cell-sub mono"> · e.g. {sample(row.style, first, row.saved?.style_options)}</span>}</>
           : "Chosen in each redaction job"}</dd>
@@ -192,7 +193,7 @@ export function Policies() {
                         </span>
                       </TableCell>
                       <TableCell>
-                        {r.mode ? `${r.mode === "strict" ? "Strict" : "Balanced"} · ${r.style ? STYLE_NAMES[r.style] : ""}`
+                        {r.mode ? `${MODE_NAMES[r.mode]} · ${r.style ? STYLE_NAMES[r.style] : ""}`
                           : <span className="cell-sub">Chosen per scan</span>}
                       </TableCell>
                       <TableCell className="cell-last">{n === null ? <span className="cell-sub">—</span> : `${n} ${n === 1 ? "scan" : "scans"}`}</TableCell>

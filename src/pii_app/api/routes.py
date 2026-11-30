@@ -549,7 +549,7 @@ class StyleOptionsBody(BaseModel):
 class ScanConfig(BaseModel):
     pack: str
     data_types: list[str] | None = None  # None: the pack's own types
-    mode: Literal["strict", "balanced"] = "balanced"
+    mode: Literal["strict", "balanced", "broad"] = "balanced"  # gap T73: Broad offered
     style: str = "label"
     style_options: StyleOptionsBody = Field(default_factory=StyleOptionsBody)
     # Review of PR #9: data type -> the style it is written with when redacted (a saved
@@ -1684,7 +1684,7 @@ def download_redacted_log(scan_id: str, request: Request, entity: str | None = _
 
 
 class Rescan(BaseModel):
-    mode: Literal["strict", "balanced"] | None = None
+    mode: Literal["strict", "balanced", "broad"] | None = None  # gap T73
     # "Scan the Other N Files": only the files a stop left unscanned.
     only: Literal["not_scanned"] | None = None
     # web W30 (PRD C10): what to look for this time (pack, data types, confidence)
