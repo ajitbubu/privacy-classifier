@@ -13,7 +13,7 @@
  * paused, resumed or stopped together; refreshed every 2 seconds; a reviewer controls only the
  * scans they started, an admin any (K18), as the API enforces.
  */
-import { CircleStop, Clock, Pause, Play, Plus, ScanSearch } from "lucide-react";
+import { CircleAlert, CircleStop, Clock, Hourglass, Pause, Play, Plus, ScanSearch } from "lucide-react";
 import { useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link } from "react-router-dom";
@@ -23,7 +23,7 @@ import type { Scan, ScanState, SourceRun } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, Checkbox, SearchField, Select, Table, TableBody, TableCell, TableHead,
+import { Badge, Button, Checkbox, SearchField, Select, StatCard, Table, TableBody, TableCell, TableHead,
          TableHeader, TableRow, TabsList, TabsTrigger, UserPill } from "../ds";
 import { formatDateTime, formatDuration } from "../format";
 import { aboutLeft, activeMs, leftMs, timeLeft } from "../status/time";
@@ -145,6 +145,11 @@ export function rowActions(row: { scan?: Scan; run?: SourceRun }): Action[] {
   return [...(run.status === "running" && run.resumable && !asked ? ["pause" as const] : []),
           ...(run.status === "paused" && run.resumable ? ["resume" as const] : []),
           ...(run.status === "paused" || (run.status === "running" && !asked) ? ["stop" as const] : [])];
+}
+
+/** web W79: up to two names, then how many more. */
+export function someNames(names: string[]): string {
+  return names.slice(0, 2).join(", ") + (names.length > 2 ? ` and ${names.length - 2} more` : "");
 }
 
 type Row = {
@@ -388,6 +393,10 @@ export function RunningScans() {
   };
 
   const loading = !data || !runs.data;
+  const running = all.filter((r) => ["running", "pausing", "stopping"].includes(r.state));
+  const paused = all.filter((r) => r.state === "paused");
+  const waiting = all.filter((r) => r.state === "queued" || r.state === "waiting_for_worker");
+  const failed = all.filter((r) => r.tab === "failed" && inPeriod(r.startedMs));
   return (
     <>
       <PageHeader title="Discovery Scans" actions={<div className="header-actions">
@@ -410,6 +419,26 @@ export function RunningScans() {
       {(data?.truncated || runs.data?.truncated) && (
         <p className="page-lede">Showing the newest 200 scans of each kind. Older ones aren't listed here.</p>
       )}
+
+      {/* web W79: the Sentinel F5's number cards. What runs, waits or is paused counts whenever it
+          started; failures count over the chosen period. Each names its scans, never a value. */}
+      <section aria-label="Scans now" className="kpis" aria-busy={loading}>
+        <StatCard label="Running" tone="blue" icon={<Play aria-hidden="true" />}
+                  value={loading ? "—" : running.length}
+                  hint={!loading && <span className="kpi-hint">{running.length ? someNames(running.map((r) => r.name)) : "Nothing running"}</span>} />
+        <StatCard label="Paused" tone="amber" icon={<Pause aria-hidden="true" />}
+                  value={loading ? "—" : paused.length}
+                  hint={!loading && <span className="kpi-hint">{paused.length ? someNames(paused.map((r) => r.name)) : "None paused"}</span>} />
+        <StatCard label="Queued" tone="sky" icon={<Hourglass aria-hidden="true" />}
+                  value={loading ? "—" : waiting.length}
+                  hint={!loading && <span className="kpi-hint">{!waiting.length ? "None waiting"
+                    : going ? `Waiting for ${going}` : "Starts when the worker is free"}</span>} />
+        <StatCard label="Failed" tone="red" icon={<CircleAlert aria-hidden="true" />}
+                  value={loading ? "—" : failed.length}
+                  hint={!loading && <span className={failed.length ? "kpi-hint kpi-hint--bad" : "kpi-hint"}>
+                    {PERIODS.find((p) => p.value === period)!.label}{failed.length ? ` · ${someNames(failed.map((r) => r.name))}` : ""}
+                  </span>} />
+      </section>
 
       {/* Mockup 05: one panel, its tabs, filters and list together. */}
       <section aria-labelledby="list-title" className="card sc-panel" aria-busy={loading}>

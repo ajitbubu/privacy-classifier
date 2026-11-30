@@ -54,6 +54,31 @@ describe("Running Scans", () => {
     expect(within(table).queryByText("Scan d")).toBeNull();  // cancelled draft is gone
   });
 
+  // web W79: the Sentinel F5's number cards, from the same lists, naming the scans
+  it("counts what runs, is paused, waits and failed, and names them", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running"), scan("b", "paused"), scan("q", "queued"),
+                scan("f", "failed", { finished_ms: now - 1000, error_code: "unexpected_error" }), scan("c", "completed")] },
+                "GET /v1/source-runs": { runs: [run("r", "running"), run("x", "failed")], truncated: false },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    const cards = await screen.findByRole("region", { name: "Scans now" });
+    await within(cards).findByText("Scan a, share-r");
+    expect(cards.textContent).toMatch(/Running2/);
+    expect(cards.textContent).toMatch(/Paused1Scan b/);
+    expect(cards.textContent).toMatch(/Queued1Waiting for share-r/);
+    expect(cards.textContent).toMatch(/Failed2Last 7 days · Scan f, share-x/);
+  });
+
+  it("says when nothing runs, waits or failed", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("c", "completed")] }, "GET /v1/health": HEALTH_OK });
+    renderPage();
+    const cards = await screen.findByRole("region", { name: "Scans now" });
+    await within(cards).findByText("Nothing running");
+    expect(cards.textContent).toContain("None paused");
+    expect(cards.textContent).toContain("None waiting");
+    expect(cards.textContent).toMatch(/Failed0Last 7 days/);
+  });
+
   // PRD V5
   it("lists only scans started within the period, last 7 days by default", async () => {
     mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running"),
