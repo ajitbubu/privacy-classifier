@@ -280,8 +280,57 @@ def _identity(v: Values) -> tuple[str, Doc]:
         .t("\nLives in: ").s("country", v.r.choice(COUNTRIES)).t("\nNational identity no. ")
         .s("national_id_number", f"ID{v.digits(10)}").t("\nDriver's licence no. ")
         .s("drivers_license_number", f"{v.r.choice('ABCDEFGH')}{v.digits(3)}-{v.digits(4)}-{v.digits(4)}")
-        .t("\nTaxpayer number: ").s("tax_id", f"{v.digits(3)}-{v.digits(2)}-{v.digits(4)}T")
+        # gap T77: an EIN's shape; the SSN shape (3-2-4) taught the model SSNs were tax IDs
+        .t("\nTaxpayer number: ").s("tax_id", f"{v.digits(2)}-{v.digits(7)}")
         .t("\n"))
+
+
+# gap T77: identifiers the model mistyped (lora-5 calibration): Indian IDs read as accounts, an
+# SSN as a tax ID, a UPI handle as a username, a vehicle number as a driving licence. Each is
+# labelled by the model's own label for its kind (national_id_number, tax_id, account_number);
+# a UPI handle, a vehicle number and a reference have no label of the model's and are left
+# unlabelled (the rules find a UPI ID and a vehicle number by their own types).
+STATES = ["MH", "KA", "DL", "TN", "GJ", "WB"]
+BANKS = ["okhdfc", "oksbi", "ybl", "paytm", "okicici"]
+
+
+def _vehicle(v: Values) -> str:
+    return f"{v.r.choice(STATES)}{v.r.randint(1, 50):02d}{v.r.choice('ABCDEFGHJK')}{v.r.choice('ABCDEFGHJK')}{v.digits(4)}"
+
+
+def _india_kyc(v: Values) -> tuple[str, Doc]:
+    person = v.person()
+    first = person.split()[0].lower()
+    aadhaar = f"{v.r.randint(2, 9)}{v.digits(3)} {v.digits(4)} {v.digits(4)}"
+    abha = f"{v.digits(2)}-{v.digits(4)}-{v.digits(4)}-{v.digits(4)}" if v.r.random() < 0.5 else v.digits(14)
+    pan = "".join(v.r.choice("ABCDEFGHJKLMNPQRSTUVWXYZ") for _ in range(3)) + "P" + person.split()[1][0].upper() \
+        + v.digits(4) + v.r.choice("ABCDEFGHJKLMNPQRSTUVWXYZ")
+    return "file", (
+        Doc().t("Onboarding checklist for ").s("person", person).t("\nPAN card: ").s("tax_id", pan)
+        .t("\nAadhaar ref: ").s("national_id_number", aadhaar)
+        .t("\nEPF UAN ").s("national_id_number", v.digits(12))
+        .t("\nHealth account (ABHA): ").s("national_id_number", abha)
+        .t("\nCentral KYC id ").s("national_id_number", v.digits(14))
+        .t("\nSalary account ").s("account_number", v.account())
+        .t(f"\nPayments to UPI handle {first}{v.r.randint(1, 99)}@{v.r.choice(BANKS)}"
+           f"\nCar registration {_vehicle(v)}\nTicket {v.digits(14)} raised by HR.\n"))
+
+
+def _us_tax(v: Values) -> tuple[str, Doc]:
+    person = v.person()
+    doc = Doc().t("W-9 received from ").s("person", person).t(".\nSSN: ") \
+        .s("national_id_number", f"{v.r.randint(100, 665)}-{v.digits(2)}-{v.digits(4)}")
+    if v.r.random() < 0.5:
+        doc.t("\nEmployer EIN ").s("tax_id", f"{v.digits(2)}-{v.digits(7)}")
+    else:
+        doc.t("\nITIN ").s("tax_id", f"9{v.digits(2)}-7{v.digits(1)}-{v.digits(4)}")
+    return "file", doc.t(f"\nCase reference {v.digits(10)}.\n")
+
+
+def _fleet(v: Values) -> tuple[str, Doc]:
+    """No personal data: vehicles and job references of a depot."""
+    lines = [f"{_vehicle(v)} serviced, job {v.digits(12)}" for _ in range(v.r.randint(2, 4))]
+    return "file", Doc().t(f"Depot log, {v.r.choice(TRADE_CITIES)}\n" + "\n".join(lines) + "\n")
 
 
 def _payment(v: Values) -> tuple[str, Doc]:
@@ -423,11 +472,13 @@ def _policy(v: Values) -> tuple[str, Doc]:
 
 PERSON_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _email, _ticket, _invoice, _contract, _csv, _log, _chat,
-    _identity, _payment, _access, _health, _case)
+    _identity, _payment, _access, _health, _case,
+    _india_kyc, _us_tax)  # gap T77
 NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy,
     _supplier, _operations,  # gap T67
-    _branches)  # gap T68
+    _branches,  # gap T68
+    _fleet)  # gap T77
 
 
 def generate(count: int, hard_negative_ratio: float = 0.25,

@@ -54,6 +54,9 @@ CLASSES = {
     # gap T76: the model's broad licence label on a driving licence is right at its own level
     # (a broad label is never mapped to a subtype without evidence; the rules add that)
     "LICENSE_NUMBER": "LICENSE", "DRIVERS_LICENSE": "LICENSE",
+    # gap T77: the model's national ID label on an SSN or an Indian ID is right at its level
+    "GOVERNMENT_ID": "NATIONAL_ID", "US_SSN": "NATIONAL_ID", "IN_AADHAAR": "NATIONAL_ID",
+    "IN_UAN": "NATIONAL_ID", "IN_ABHA": "NATIONAL_ID", "IN_CKYC": "NATIONAL_ID",
 }
 # gap T28b: the corpus labels a whole name and a whole address. A part of one, found
 # inside the labelled value, is neither a hit nor a false positive.
