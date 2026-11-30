@@ -139,7 +139,7 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await expect(page.getByText(/Stopped with partial results/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Scan Remaining/ })).toHaveCount(0);
   await page.goto("/scans");
-  await expect(page.getByRole("heading", { name: "Discovery Scans", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Running Scans", exact: true })).toBeVisible();
   await shot(page, "8-running-scans");
 });
 
@@ -497,17 +497,17 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await page.getByRole("link", { name: "View Results" }).click();
-  await page.goto("/overview");  // web W67: "/" opens the persona's home
+  await page.goto("/overview");
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
   await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Found in Uploads");
   await noRawValues(page);
   await shot(page, "19-overview");
   const rail = page.getByRole("navigation", { name: "Primary" });  // web W68: the design system's rail
   // web W70: the canvas's section names
-  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Discovery Scans", "Discovery Scans", "21-scans"],
-                                       ["Findings & Review", "Findings & Review", "22-findings"], ["Policies", "Policies", "23-policies"],
-                                       ["Protection Studio", "Protection Studio", "24-redaction"],
-                                       ["Audit & Compliance", "Audit & Compliance", "25-reports"],
+  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Scans", "21-scans"],
+                                       ["Findings", "Findings", "22-findings"], ["Policies", "Policies", "23-policies"],
+                                       ["Redaction", "Redaction", "24-redaction"],
+                                       ["Reports", "Reports", "25-reports"],
                                        ["Lookup", "Person Lookup", "26-lookup"]]) {  // web W56: an admin's
     await rail.getByRole("link", { name: new RegExp(`^${link}`) }).click();
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
@@ -539,11 +539,11 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
     await jobFile.getByRole("button", { name: "Close" }).click();
   }
   // Findings lists the scan's items as shapes.
-  await rail.getByRole("link", { name: "Findings & Review" }).click();
+  await rail.getByRole("link", { name: "Findings" }).click();
   await expect(page.getByRole("table")).toContainText("Email address");
   await noRawValues(page);
   // A report made through the dialog is listed for download.
-  await rail.getByRole("link", { name: "Audit & Compliance" }).click();
+  await rail.getByRole("link", { name: "Reports" }).click();
   await page.getByRole("button", { name: "Generate Risk by Source" }).click();
   await page.getByRole("dialog", { name: "Create a Report" }).getByRole("button", { name: "Generate Report" }).click();
   await expect(page.getByRole("table", { name: "Generated reports" })).toContainText("Risk by Source");
@@ -610,7 +610,7 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   expect(created.status(), await created.text()).toBe(201);
 
   await page.goto("/inventory");
-  await expect(page.getByRole("heading", { name: "Data Catalog", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Data Inventory", level: 1 })).toBeVisible();
   const row = page.getByRole("table", { name: "Systems" }).getByRole("row", { name: /e2e-share/ });
   await expect(async () => {  // the worker scans it when idle; Refresh, never a poll
     await page.getByRole("button", { name: /Refresh/ }).click();
@@ -651,42 +651,20 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   }
 });
 
-// web W65-W71: personas. "/" opens the Overview with no persona, the chosen persona's home after
-// a choice (kept across a reload, this browser only), with its flow above the page; the
-// dashboards show no value.
-test("12. personas: Viewing as opens the persona's home and flow; the dashboards", async ({ page }) => {
+// web W65, W66, W82: "/" opens the Overview; the Detection and Redaction dashboards show no value.
+test("12. the Overview at /, and the Detection and Redaction dashboards", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/overview$/);
-  await expect(page.getByRole("navigation", { name: /^Your flow/ })).toHaveCount(0);  // no persona, no flow
-  const viewingAs = page.getByRole("group", { name: "Viewing as" });
   const rail = page.getByRole("navigation", { name: "Primary" });
-
-  await viewingAs.getByRole("button").click();
-  await page.getByRole("option", { name: "DPO / Privacy Analyst" }).click();
-  await expect(page).toHaveURL(/\/findings$/);
-  await expect(page.getByRole("heading", { name: "Findings & Review", level: 1 })).toBeVisible();
-  const flow = page.getByRole("navigation", { name: /^Your flow/ });
-  await expect(flow).toContainText("Step 1 of 4");
-  await expect(rail.getByRole("link").first()).toHaveAccessibleName("Findings & Review , your home");
-  await page.goto("/");
-  await expect(page).toHaveURL(/\/findings$/);  // kept across a reload
 
   await rail.getByRole("link", { name: "Detection" }).click();
   await expect(page.getByRole("heading", { name: "Detection", level: 1 })).toBeVisible();
-  await expect(flow).toContainText("Not part of your flow");
   await noRawValues(page);
   await shot(page, "29-detection");
 
-  await rail.getByRole("link", { name: /^Protection Studio/ }).click();
+  await rail.getByRole("link", { name: /^Redaction/ }).click();
   await expect(page.getByRole("region", { name: "Redaction totals" })).toContainText("Verified Copies");
-  await expect(flow).toContainText("Step 3 of 4");
   await noRawValues(page);
   await shot(page, "30-redaction-dashboard");
-
-  // a persona hides no section: Lookup is still in the rail for this admin key
   await expect(rail.getByRole("link", { name: "Lookup" })).toBeVisible();
-  await viewingAs.getByRole("button").click();
-  await page.getByRole("option", { name: "Everyone (Overview)" }).click();
-  await page.goto("/");
-  await expect(page).toHaveURL(/\/overview$/);
 });

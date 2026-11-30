@@ -181,8 +181,8 @@ function systemPage(objects: InventoryObject[], extra: Partial<InventorySystemPa
            objects, total: objects.length, offset: 0, page: 200, groups: null, ...extra };
 }
 
-// web W76 (the canvas's S3 Data Catalog): the chosen system's objects beside the list
-describe("Data Catalog detail panel", () => {
+// web W76 (the canvas's S3 Data Inventory): the chosen system's objects beside the list
+describe("Data Inventory detail panel", () => {
   it("shows the first scanned system's objects with personal data, and another on Details", async () => {
     const user = userEvent.setup();
     mockFetch({
@@ -214,7 +214,7 @@ describe("InventorySystem", () => {
     ]) });
     renderAt("/inventory/sources/HR%20Postgres");
     const table = await screen.findByRole("table", { name: "Objects in HR Postgres" });
-    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toContain("Data Catalog");  // web W70
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toContain("Data Inventory");  // web W70
     expect(screen.getByText("HR Ops team")).toBeTruthy();
     expect(screen.getByText(/Candidate regulations: GDPR/)).toBeTruthy();
     const more = within(table).getByRole("button", { name: /All 4 data types/ });

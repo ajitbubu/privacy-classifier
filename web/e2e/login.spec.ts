@@ -27,7 +27,7 @@ test("sign in as yourself, work, and sign out", async ({ page }) => {
 
   await page.getByLabel("Your API key").fill(KEY);
   await page.getByRole("button", { name: "Sign In" }).click();
-  await expect(page.getByRole("heading", { name: "Discovery Scans", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Running Scans", exact: true })).toBeVisible();
   await expect(signedInAs(page)).toBeVisible();
 
   // The session is a cookie page scripts cannot read; the key is nowhere in the page.

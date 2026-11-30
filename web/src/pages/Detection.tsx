@@ -41,7 +41,7 @@ export function Detection() {
       <PageHeader title="Detection"
                   meta={["Scheduled sources", newest ? `newest scan ${formatShortDateTime(newest)}` : null]
                     .filter(Boolean).join(" · ")}
-                  actions={<Button as={Link} variant="outline" to="/inventory">Open Data Catalog</Button>} />
+                  actions={<Button as={Link} variant="outline" to="/inventory">Open Data Inventory</Button>} />
 
       {error && (
         <div className="inline-error" role="alert">
@@ -71,7 +71,7 @@ export function Detection() {
         </>
       )}
       <p className="cell-sub inv-footnote">
-        Upload scans are counted apart, in <Link to="/scans">Discovery Scans</Link>. Zero findings never means a
+        Upload scans are counted apart, in <Link to="/scans">Scans</Link>. Zero findings never means a
         system holds no personal data.
       </p>
     </>

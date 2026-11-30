@@ -151,8 +151,7 @@ export function Reports() {
 
   return (
     <>
-      <PageHeader title="Audit & Compliance" crumbs={<span className="breadcrumb">Sentinel › Audit &amp; Compliance</span>}
-        meta="Reports and the record of who did what. Every value in them is masked; none is a compliance certification, and pack mappings are candidates without legal review."
+      <PageHeader title="Reports" meta="Reports and the record of who did what. Every value in them is masked; none is a compliance certification, and pack mappings are candidates without legal review."
         actions={<Button variant="default" disabled={!canMake} onClick={() => setDialog("summary")}>
           <Plus aria-hidden="true" />Create Report
         </Button>} />

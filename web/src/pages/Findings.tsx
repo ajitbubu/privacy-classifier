@@ -223,7 +223,7 @@ export function Findings() {
   const [q, setQ] = useState("");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
-  // web W74 (the canvas's S2 Findings & Review): the review queue, the breakdown, the redaction log
+  // web W74 (the canvas's S2 Findings): the review queue, the breakdown, the redaction log
   const [view, setView] = useState<"queue" | "breakdown" | "log">("queue");
   const query: FindingQuery = { scope, status: tab, category, pack, source, q: q.trim() || undefined, offset };
   const { data, error, refresh } = usePoll(() => api.findings(query), 30_000, [JSON.stringify(query)]);
@@ -262,8 +262,7 @@ export function Findings() {
 
   return (
     <>
-      <PageHeader title="Findings & Review"
-        crumbs={<span className="breadcrumb">Sentinel › Findings &amp; Review</span>}
+      <PageHeader title="Findings"
         meta="Confirm or reject each finding. Values are shown masked; a reviewer can open an original, and that view is recorded."
         actions={<div className="header-actions">
           <Button variant="outline" as="a" href={api.findingsExportUrl({ ...query, offset: undefined })} download>

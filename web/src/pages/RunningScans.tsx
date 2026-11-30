@@ -399,7 +399,7 @@ export function RunningScans() {
   const failed = all.filter((r) => r.tab === "failed" && inPeriod(r.startedMs));
   return (
     <>
-      <PageHeader title="Discovery Scans" actions={<div className="header-actions">
+      <PageHeader title="Running Scans" actions={<div className="header-actions">
           {canAct ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (

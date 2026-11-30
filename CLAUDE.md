@@ -253,12 +253,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   separate flows, web W32; and the rail's sections: Overview, Sources, Scans, Findings, Policies,
   Redaction, Reports, from api/overview.py, sources.py, findings.py, redaction_overview.py and
   reports.py: upload items and source values never added, web K15); the look is the design
-  canvas's Sentinel Revamp (DESIGN.md, web W73-W80: top bar, white sidebar, 8 px cards, Next
-  Best Action; connectors as built), with
-  the canvas's section names (Data Catalog, Findings & Review, Discovery Scans, Protection
-  Studio, Audit & Compliance; web W70) and the Detection page (web W65); "Viewing as" picks one
-  of five personas, per browser, never access: rail order, home, top-bar action and "Your flow"
-  (shell/persona.ts, FlowStepper.tsx; web W69, W71); vitest + Playwright e2e
+  canvas's Original Design (DESIGN.md, web W81-W90: the design system's navy rail and cards,
+  the canvas's section names and order, the 4-step new-scan wizard), and the Detection page
+  (web W65); vitest + Playwright e2e
 - data/gold/rules/: the rules corpus, gold and baseline; data/gold/model/: names, addresses,
   dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
   to measure false positives; config/: eval_gates.yaml and example label, training and verifier

@@ -100,7 +100,6 @@ export function Overview() {
   return (
     <>
       <PageHeader title="Overview"
-        crumbs={<span className="breadcrumb">Sentinel › Overview</span>}
         meta={actor ? `${greeting(new Date().getHours())}, ${actor}. Posture and where sensitive data sits across your uploads and sources.` : undefined}
         actions={<div className="header-actions">
           <Select size="lg" value={weeks} aria-label="Period for the weekly chart"
@@ -126,7 +125,7 @@ export function Overview() {
                     : <span className="kpi-hint">Scheduled scan jobs</span>)} />
         <StatCard label="High-Risk Systems" tone="red" icon={<ShieldAlert aria-hidden="true" />}
                   value={inventory.data ? format(inventory.data.counts.high_risk) : "—"}
-                  hint={inventory.data && <span className="kpi-hint">of {plural(inventory.data.counts.systems, "system")} in the Data Catalog</span>} />
+                  hint={inventory.data && <span className="kpi-hint">of {plural(inventory.data.counts.systems, "system")} in the Data Inventory</span>} />
         <StatCard label="Found in Uploads" tone="violet" icon={<Search aria-hidden="true" />}
                   value={uploads ? format(uploads.found) : "—"}
                   hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart · {format(data.uploads.files)} files</span>} />
@@ -341,7 +340,7 @@ function StyleMix({ data }: { data: RedactionOverview | null }) {
 }
 
 /** web W75 (the canvas's "Assets" and "Top riskiest assets"): the scheduled sources' systems, risk
- *  first, as the Data Catalog lists them; values in sources, never added to upload items. */
+ *  first, as the Data Inventory lists them; values in sources, never added to upload items. */
 function Assets({ systems }: { systems: InventorySystem[] | null }) {
   const shown = (systems ?? []).filter((s) => s.state === "scanned").slice(0, 8);
   return (
@@ -351,7 +350,7 @@ function Assets({ systems }: { systems: InventorySystem[] | null }) {
           <h2 id="assets-title" className="section-title">Riskiest Systems</h2>
           <p className="page-lede">Scheduled sources, highest risk first. Values need action until a reviewer decides them.</p>
         </div>
-        <Button variant="link" as={Link} to="/inventory">Open Data Catalog</Button>
+        <Button variant="link" as={Link} to="/inventory">Open Data Inventory</Button>
       </div>
       {systems === null ? <p className="muted section-pad-x" aria-busy="true">Loading…</p> : shown.length === 0 ? (
         <p className="page-lede section-pad-x">No source scanned yet. Nothing here doesn't mean you hold no personal data.</p>

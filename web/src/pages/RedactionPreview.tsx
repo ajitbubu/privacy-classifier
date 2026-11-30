@@ -113,7 +113,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
     <>
       <PageHeader
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> · </span>
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>
           <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> · </span>Redaction Job
         </nav>}
         title="Redaction Preview"

@@ -1,7 +1,6 @@
 /**
  * The app's sidebar (web W68, the Original Design canvas): the design system's 108 px navy rail,
- * every section a real link with its icon over its name, the current one marked. The persona
- * (web W69) sets the order and marks its home; with none, the default order. The Scans entry
+ * every section a real link with its icon over its name, the current one marked. The Scans entry
  * announces the number of active scans (PRD V4). Below 768 px it folds away behind the top bar's
  * menu button and closes after a choice.
  */
@@ -11,7 +10,6 @@ import { useLocation, useNavigate } from "react-router-dom";
 
 import { Badge, Sidebar as Rail } from "../ds";
 import { useCan } from "../session/SessionGate";
-import { personaOf, usePersona } from "./persona";
 import { isCurrent, sectionsFor } from "./sections";
 
 export function Sidebar({ activeCount, open, onNavigate }: {
@@ -20,8 +18,7 @@ export function Sidebar({ activeCount, open, onNavigate }: {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const can = useCan();
-  const [persona] = usePersona();
-  const sections = sectionsFor(can("admin"), personaOf(persona)?.order);
+  const sections = sectionsFor(can("admin"));
 
   // The rail renders plain <a href>; keep them real links (open in a new tab, copy address)
   // but route an ordinary click inside the app.
@@ -35,7 +32,7 @@ export function Sidebar({ activeCount, open, onNavigate }: {
     onNavigate();
   }
 
-  const items = sections.map(({ key, label, icon: Icon, to }, index) => ({
+  const items = sections.map(({ key, label, icon: Icon, to }) => ({
     key, href: to, active: isCurrent(to, pathname),
     icon: <Icon aria-hidden="true" />,
     label: (
@@ -45,12 +42,6 @@ export function Sidebar({ activeCount, open, onNavigate }: {
           <>
             <Badge variant="default" aria-hidden="true">{activeCount}</Badge>
             <span className="sr-only">, {activeCount} active</span>
-          </>
-        )}
-        {persona && index === 0 && (
-          <>
-            <span className="rail-home" aria-hidden="true">Home</span>
-            <span className="sr-only">, your home</span>
           </>
         )}
       </span>

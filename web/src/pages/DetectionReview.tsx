@@ -162,7 +162,7 @@ export function DetectionReview() {
     <>
       <PageHeader
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> / </span>
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
           <Link to={`/scans/${id}/results`}>{scan.data.name}</Link><span aria-hidden="true"> / </span>Detections
         </nav>}
         title="Detection Review"

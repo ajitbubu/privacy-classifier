@@ -220,7 +220,7 @@ export function Inventory() {
 
   return (
     <>
-      <PageHeader title="Data Catalog" meta={meta || undefined} actions={
+      <PageHeader title="Data Inventory" meta={meta || undefined} actions={
         <div className="header-actions">
           <Button variant="ghost" onClick={() => void onRefresh()} disabled={refreshing} aria-busy={refreshing}>
             <RefreshCw aria-hidden="true" />{refreshing ? "Refreshing…" : "Refresh"}
@@ -291,7 +291,7 @@ export function Inventory() {
       )}
 
       {view && view.systems.length > 0 && !groups && (() => {
-        // web W76 (the canvas's S3 Data Catalog): the systems, and beside them the chosen one's objects
+        // web W76 (the canvas's S3 Data Inventory): the systems, and beside them the chosen one's objects
         const scanned = view.systems.filter((s) => s.state === "scanned");
         const shown = scanned.find((s) => s.name === picked) ?? scanned[0];
         return (

@@ -209,7 +209,7 @@ export function ScanProgress() {
     <>
       <PageHeader title={scan.name} badge={<ScanStateBadge state={scan.state} />} meta={lede(scan, finished.length)}
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> · </span>{scan.name}
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>{scan.name}
         </nav>}
         actions={<div role="group" aria-label="Scan controls" className="header-actions">
           {scan.state === "running" && (

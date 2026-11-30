@@ -2,7 +2,6 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AnnouncerProvider } from "./components/Announcer";
-import { PersonaHome } from "./shell/PersonaHome";
 import { Configure } from "./pages/Configure";
 import { OAuthCallback } from "./pages/OAuthCallback";
 import { DetectionReview } from "./pages/DetectionReview";
@@ -65,7 +64,7 @@ export function App() {
       <UploadsProvider>
       <AppShell>
         <Routes>
-          <Route path="/" element={<PersonaHome />} />
+          <Route path="/" element={<Navigate replace to={ROUTES.overview} />} />  {/* web W82: no personas */}
           <Route path={ROUTES.overview} element={<Overview />} />
           <Route path={ROUTES.detection} element={<Detection />} />
           <Route path={ROUTES.inventory} element={<Inventory />} />

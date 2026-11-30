@@ -176,7 +176,7 @@ export function Upload() {
     <>
       <PageHeader title="Choose What to Scan"
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <a href="/scans" onClick={(e) => { e.preventDefault(); navigate("/scans"); }}>Discovery Scans</a>
+          <a href="/scans" onClick={(e) => { e.preventDefault(); navigate("/scans"); }}>Scans</a>
           <span aria-hidden="true"> · </span>New Scan
         </nav>}
         actions={<Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>

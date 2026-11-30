@@ -73,9 +73,6 @@ a { color: var(--link); }
 .rail-brand { font-size: 10px; font-weight: 600; letter-spacing: .02em; color: var(--sidebar-foreground); }
 .rail-product { font-size: 11px; line-height: 1.35; }
 .rail-label { display: inline-flex; flex-direction: column; align-items: center; gap: 4px; line-height: 1.25; }
-/* web W69: the persona's home, as the Sentinel sidebar marks it */
-.rail-home { font-size: 10px; font-weight: 700; padding: 1px 7px; border-radius: var(--radius-pill);
-  background: var(--sidebar-primary); color: var(--sidebar-primary-foreground); }
 .topbar { position: sticky; top: 16px; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
   min-height: 64px; box-sizing: border-box; padding: 10px 16px; background: var(--card);
   border-radius: var(--radius-xl); box-shadow: var(--shadow-sm), var(--ring-hairline); }
@@ -124,13 +121,10 @@ a { color: var(--link); }
   .topbar-search { min-width: 44px; }
   .topbar-search span, .topbar-search kbd { display: none; }
   .page-header { padding: 16px; }
-  .flow-steps li { min-width: 132px; }
-  /* two rows: menu, search and theme; then Viewing as across the width, then the rest */
+  /* two rows: menu, search and theme; then the rest */
   .topbar-end { display: contents; }
   .topbar .theme-switch { order: 1; margin-left: auto; }
-  .topbar .persona-switch { order: 2; flex: 1 1 100%; }
-  .topbar .persona-switch .dsg-select-trigger, .topbar .persona-switch [role="group"] { flex: 1; min-width: 0; max-width: none; }
-  .topbar > *:not(.topbar-menu):not(.topbar-search):not(.theme-switch):not(.persona-switch) { order: 3; }
+  .topbar > *:not(.topbar-menu):not(.topbar-search):not(.theme-switch) { order: 3; }
 }
 @media (prefers-reduced-motion: reduce) { .rail.dsg-sidebar { transition: none; } }
 
@@ -1320,31 +1314,6 @@ td .cell-sub { display: block; font-size: 12px; }
 .rd-step--failed .rd-step-mark { border-color: var(--risk-high); }
 @media (max-width: 1100px) { .rd-steps { grid-template-columns: minmax(0, 1fr); } }
 
-/* web W67, W69: "Viewing as" in the top bar */
-.persona-switch { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
-.persona-switch-label { font-size: 12px; font-weight: 600; color: var(--muted-foreground); white-space: nowrap; }
-.persona-switch .dsg-select-trigger { min-width: 220px; max-width: 260px; }
-
-/* web W71: "Your flow", the persona's steps (the canvas's Guided Flow Stepper, in the design
-   system's card and colors) */
-.flow { background: var(--card); border-radius: var(--radius-xl); box-shadow: var(--shadow-sm), var(--ring-hairline);
-  padding: 12px 16px; }
-.flow-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-.flow-title { margin: 0; font-size: 14px; font-weight: 600; }
-.flow-where { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--muted-foreground); }
-.flow-steps { display: flex; gap: 8px; list-style: none; margin: 0; padding: 0 0 2px; overflow-x: auto; }
-.flow-steps li { flex: 1 1 0; min-width: 150px; display: flex; }
-.flow-step { flex: 1; display: flex; align-items: center; gap: 10px; min-height: 52px; box-sizing: border-box; padding: 6px 12px;
-  border-radius: var(--radius-lg); border: 1px solid var(--border); background: var(--card); color: var(--muted-foreground);
-  font-size: 13px; font-weight: 500; line-height: 1.25; text-decoration: none; }
-a.flow-step:hover { background: var(--muted); text-decoration: none; }
-.flow-dot { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: var(--radius-pill);
-  font-size: 12px; font-weight: 700; background: var(--muted); color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); }
-.flow-dot svg { width: 14px; height: 14px; }
-.flow-step--done .flow-dot { background: var(--accent); color: var(--accent-foreground); box-shadow: none; }
-.flow-step--current { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); color: var(--foreground); font-weight: 600; }
-.flow-step--current .flow-dot { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
-
 /* web W72: Scan Results as the canvas draws it (06 Scan Results) */
 .rs-strip { padding: 0; }
 .rs-strip-list { margin: 0; display: flex; flex-wrap: wrap; }
@@ -1532,7 +1501,6 @@ td.rs-type.cell-first { padding-left: 36px; }
 .pv-approve-label { font-size: 16px; }
 .pv-approve-text > :not(.pv-approve-label) { color: var(--muted-foreground); font-size: 13px; }
 .live-box { box-sizing: border-box; width: 100%; line-height: 1.6; }
-.flow-steps, .flow-step { position: relative; }  /* the sr-only "(done)" stays inside the scroller */
 
 /* web W80: the Choose Data summary: label column, then the value */
 .up-sum { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
@@ -1540,7 +1508,7 @@ td.rs-type.cell-first { padding-left: 36px; }
 .up-sum dt { color: var(--muted-foreground); }
 .up-sum dd { margin: 0; }
 .up-sum p { margin: 0; font-size: 12.5px; }
-/* web W74: Findings & Review : the views as a segmented control, the
+/* web W74: Findings : the views as a segmented control, the
    breakdown as cards per category */
 .fd-views.dsg-tabslist { width: auto; height: auto; align-self: flex-start; flex-wrap: wrap; gap: 4px; padding: 4px;
   border-radius: var(--app-radius); background: var(--secondary); border: 1px solid var(--border); }
@@ -1564,7 +1532,7 @@ td.rs-type.cell-first { padding-left: 36px; }
 .ov-mix-sw--4 { background: var(--muted-foreground); }
 .ov-mix .cell-sub { text-align: right; }
 
-/* web W76: the Data Catalog : the systems, and beside them the chosen one's detail */
+/* web W76: the Data Inventory : the systems, and beside them the chosen one's detail */
 .inv-split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 1280px) { .inv-split { grid-template-columns: minmax(0, 1fr); } }
 .inv-row--picked td { background: color-mix(in srgb, var(--primary) 7%, var(--card)); }

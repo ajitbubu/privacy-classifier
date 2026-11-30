@@ -128,7 +128,7 @@ describe("Overview", () => {
                            scan_id: "x", scan_name: "Q" }).fix).toBe("In 3 scans. Q has the most.");
   });
 
-  // web W75 (the canvas's S1): the riskiest systems from the Data Catalog, the redaction styles used
+  // web W75 (the canvas's S1): the riskiest systems from the Data Inventory, the redaction styles used
   it("lists the riskiest systems and the redaction style mix, from real data", async () => {
     const coverage = { worst: "complete", counts: { failed: 0, partial: 0, metadata_only: 0, sampled: 0, complete: 4 },
                        sample: null, not_fully_read: false };
@@ -150,6 +150,6 @@ describe("Overview", () => {
     await waitFor(() => expect(mix.textContent).toContain("9 upload items redacted, by style."));
     expect(mix.textContent).toMatch(/Label6.*66\.7%/);
     const kpis = screen.getByRole("region", { name: "Key numbers" });
-    await waitFor(() => expect(kpis.textContent).toContain("of 1 system in the Data Catalog"));
+    await waitFor(() => expect(kpis.textContent).toContain("of 1 system in the Data Inventory"));
   });
 });

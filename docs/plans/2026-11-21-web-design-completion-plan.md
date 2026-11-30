@@ -935,6 +935,46 @@ Phase 8's look; keeps its personas, flows, section names and every built feature
   scan mode, short job id and live findings feed; F5's mode column, schedule times, pause
   reasons. Stopped stays neutral (not the canvas's red); the scan and redaction flows stay apart.
 
+## Phase 10: back to the Original Design, every page as the handoff draws it (2026-11-29)
+
+The user's handoff of the canvas's Original Design page (HANDOFF.md, pasted 2026-11-29): "The
+Sentinel revamp is not in scope". The user's choices: the Original Design look, personas out;
+the 4-step wizard with Redaction Style before the scan (as the redaction job's starting point;
+preview and approval still after results); the backend built for what the canvas needs (gap
+T72-T75); Sources, the Add Source drawer and Choose Data's source mode restyled with no change
+to connector logic, forms' fields or saved sources. Supersedes Phase 9.
+
+- [x] **W81** The Original Design look back: tokens, the navy rail, the top bar card, cards;
+  Next Best Action removed. Phase 9's page additions kept in the Original tokens.
+- [x] **W82** Personas out (Viewing as, Your flow, persona homes); "/" opens the Overview; the
+  canvas's section names and order: Overview, Sources, Scans, Findings, Policies, Redaction,
+  Reports, then Detection, Data Inventory and Lookup.
+- [ ] **W83** Overview as the canvas draws it: greeting above the title, the date range (7 days,
+  30 days, 8 weeks, 90 days), Sources Connected, Files Scanned, Sensitive Items Found, Redacted;
+  the awaiting card opens the preview; Risk Hotspots' All Sources; Policies in Use with regions.
+  The Sentinel extras (style mix, riskiest systems) removed.
+- [ ] **W84** Scan in Progress and Running Scans as the canvas draws them: the state lines, the
+  stopped header, the time block per state, file kinds, the activity's live row, Configuration
+  Used as one line per part with a read-only full view, the row stop dialogs. The Sentinel extras
+  (number cards, Found So Far) removed.
+- [ ] **W85** Scan Results as the canvas draws it: the subtitle and header buttons, the duration
+  range, all data types with totals, the verification wording, What Was Redacted with numbered
+  pages, reasons with a Review button each, Open Redaction Preview.
+- [ ] **W86** The 4-step wizard: Choose Data · Configure Detection · Redaction Style · Scan.
+  Choose Data's "Where is the data?" cards; Configure's pack and saved-policy dropdowns and
+  Continue; Redaction Style before the scan (its choices go into the scan's configuration), with
+  Start Scan.
+- [ ] **W87** Choose Data's source mode: pick a connected source, what it holds (read-only, from
+  the Data Inventory), its problem with the fix, and Scan Now (the source's own settings; no
+  per-scan scope).
+- [ ] **W88** Sources as the canvas draws it: the table's columns, row actions, connector groups
+  (built connectors only), and the Add Source drawer in two steps (choose a connector, then the
+  server's own form, schedule, Test Connection, Save and Scan).
+- [ ] **W89** Redaction Preview as the canvas draws it: the sample pager, the override note,
+  Approve and Run, "Your original files stay untouched."
+- [ ] **W90** The backend items in the UI: PCI DSS and GLBA packs (gap T72), Broad (gap T73),
+  Configure's Detection Preview (gap T74), Keep the first letter of names (gap T75).
+
 ## PRD coverage
 
 | PRD | Status today | Task | | PRD | Status today | Task |
