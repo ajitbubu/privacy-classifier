@@ -24,7 +24,7 @@
  * web W51: a pattern is tried on sample text before it is saved; the server runs the scan's
  * own detector and answers with positions, and the page marks them in the person's own text.
  */
-import { ArrowLeft, ChevronDown, FlaskConical, Info, Pencil, Play, Plus, RotateCcw, Save, Search, ShieldCheck, Trash2,
+import { ArrowLeft, ArrowRight, ChevronDown, FlaskConical, Info, Pencil, Play, Plus, RotateCcw, Save, Search, ShieldCheck, Trash2,
          Undo2 } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
@@ -211,7 +211,13 @@ export function Configure() {
                         onBack={() => navigate(again ? `/scans/${id}/results` : "/scans/new")}
                         again={again ? { name: scan.data.name, allowed: mayControl(scan.data.created_by) } : undefined}
                         starting={starting} startProblem={startProblem} uploading={uploading}
-                        onContinue={() => void start(catalog.data!, current)} />;
+                        onContinue={() => {
+                          if (again) { void start(catalog.data!, current); return; }
+                          // web W86: the canvas's Continue: the choices are kept (saveSetup), the
+                          // style comes next, and Start Scan sends them all
+                          saveSetup(id, current);
+                          navigate(`/scans/${id}/style`);
+                        }} />;
 }
 
 export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, onContinue,
@@ -387,10 +393,16 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   // PRD C4: summary line
   const summary = `${chosen.size} of ${catalog.data_types.length} data types on`;
   const startButton = (
-    <Button variant="default" size="xl" disabled={chosen.size === 0 || starting || uploading > 0 || (again && !again.allowed)}
-            onClick={onContinue}>
-      <Play aria-hidden="true" />{starting ? "Starting…" : again ? "Scan Again" : "Start Detection"}
-    </Button>
+    again ? (
+      <Button variant="default" size="xl" disabled={chosen.size === 0 || starting || uploading > 0 || !again.allowed}
+              onClick={onContinue}>
+        <Play aria-hidden="true" />{starting ? "Starting…" : "Scan Again"}
+      </Button>
+    ) : (
+      <Button variant="default" size="xl" disabled={chosen.size === 0} onClick={onContinue}>
+        Continue<ArrowRight aria-hidden="true" />
+      </Button>
+    )
   );
   return (
     <>
@@ -772,7 +784,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           )}
           {chosen.size === 0 && <span className="inline-error" role="alert">Turn on at least one data type.</span>}
           {startProblem && <span role="alert" className="inline-error">{startProblem}</span>}
-          {uploading > 0 && (
+          {uploading > 0 && again && (
             <span className="muted" role="status">
               {uploading === 1 ? "1 file is" : `${uploading.toLocaleString()} files are`} still uploading.
               Detection can start once {uploading === 1 ? "it has" : "they have"}.

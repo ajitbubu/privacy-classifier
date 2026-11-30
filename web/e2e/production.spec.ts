@@ -5,7 +5,7 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
-import { file, RAW_VALUES, SAMPLE_TXT } from "./fixtures";
+import { file, RAW_VALUES, SAMPLE_TXT, startScan } from "./fixtures";
 
 const KEY = "e2e-reviewer-key-0123456789abcdef0123456789";
 const ORIGIN = "https://127.0.0.1:8767";
@@ -47,7 +47,7 @@ test("sign in, upload, scan, approve and download the redacted copy over https",
   await expect(page.getByText("Uploaded", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();

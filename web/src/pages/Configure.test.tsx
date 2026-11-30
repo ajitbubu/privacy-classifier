@@ -158,12 +158,12 @@ describe("Configure Detection", () => {
   });
 
   // web W7 (PRD U4): the person continued while files still upload; detection waits for them
-  it("waits for files still uploading before Start Detection", () => {
+  // web W86: files still uploading don't hold up Continue; Start Scan, on the next step, waits
+  it("continues while files still upload", () => {
     render(<Harness uploading={2} />);
-    expect(screen.getAllByRole("status").map((node) => node.textContent))
-      .toContain("2 files are still uploading. Detection can start once they have.");
-    for (const button of screen.getAllByRole("button", { name: /Start Detection/ })) {
-      expect((button as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText(/still uploading/)).toBeNull();
+    for (const button of screen.getAllByRole("button", { name: /^Continue/ })) {
+      expect((button as HTMLButtonElement).disabled).toBe(false);
     }
   });
 
@@ -224,7 +224,7 @@ describe("Configure Detection", () => {
     render(<Harness onContinue={onContinue} />);
     await user.click(screen.getByRole("switch", { name: "Turn on all Personal Information data types" }));
     expect(screen.getByRole("alert").textContent).toBe("Turn on at least one data type.");
-    for (const button of screen.getAllByRole("button", { name: /Start Detection/ })) {
+    for (const button of screen.getAllByRole("button", { name: /^Continue/ })) {
       expect((button as HTMLButtonElement).disabled).toBe(true);
     }
   });
@@ -477,29 +477,23 @@ describe("Configure Detection", () => {
 
 // web W32 (K19): detection and redaction are separate, so Configure starts detection itself.
 describe("Configure Detection page", () => {
-  it("starts detection with the setup, a policy's per-type styles, and no style step", async () => {
+  // web W86: Configure continues to the Redaction Style step, keeping the choices; nothing starts
+  it("continues to Redaction Style with the choices kept, and starts nothing", async () => {
     const user = userEvent.setup();
     const draft = { id: "s1", name: "Q3", state: "draft", files_total: 2, files_state: "present", config: {} };
     saveSetup("s1", { ...defaultSetup(CATALOG), mode: "strict", style: "blackout", overrides: { PHONE: "partial" } });
-    const fetchMock = mockFetch({
-      "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": draft,
-      "PUT /v1/upload-scans/s1/decisions/types/PHONE": { entity: "PHONE", decision: "redact" },
-      "POST /v1/upload-scans/s1/start": { ...draft, state: "queued" } });
+    const fetchMock = mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": draft });
     render(<MemoryRouter initialEntries={["/scans/s1/configure"]}><AnnouncerProvider><Routes>
       <Route path="/scans/:id/configure" element={<Configure />} />
-      <Route path="/scans/:id" element={<h1>Progress page</h1>} />
+      <Route path="/scans/:id/style" element={<h1>Style step</h1>} />
     </Routes></AnnouncerProvider></MemoryRouter>);
     const steps = await screen.findByRole("navigation", { name: "New scan steps" });
-    expect(within(steps).getAllByRole("listitem")).toHaveLength(3);
-    await user.click((await screen.findAllByRole("button", { name: /Start Detection/ }))[0]);
-    expect(await screen.findByText("Progress page")).toBeTruthy();
-    const body = (path: string) => JSON.parse(
-      fetchMock.mock.calls.find(([u]) => String(u).endsWith(path))![1]!.body as string);
-    // Review of PR #9: a policy's per-type styles go with the configuration, never as decisions.
-    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/decisions/"))).toBe(false);
-    expect(body("/start")).toMatchObject({ pack: "EVERYTHING", mode: "strict", style: "blackout", data_types: null,
-                                           type_styles: { PHONE: "partial" } });
-    await waitFor(() => expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull());
+    expect(within(steps).getAllByRole("listitem")).toHaveLength(4);
+    await user.click((await screen.findAllByRole("button", { name: /^Continue/ }))[0]);
+    expect(await screen.findByText("Style step")).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/start"))).toBe(false);
+    expect(JSON.parse(window.sessionStorage.getItem("pii-setup:s1")!)).toMatchObject({ mode: "strict", style: "blackout" });
+    window.sessionStorage.removeItem("pii-setup:s1");
   });
 
   // web W30 (PRD C10): a finished scan scanned again with other settings, no upload; the style stays

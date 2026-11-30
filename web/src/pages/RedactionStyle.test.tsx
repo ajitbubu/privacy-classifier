@@ -7,7 +7,8 @@ import "../ds";
 import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { mockFetch } from "../test/mockApi";
-import { RedactionStyle } from "./RedactionStyle";
+import { defaultSetup, saveSetup } from "../setup";
+import { PreScanStyle, RedactionStyle } from "./RedactionStyle";
 
 afterEach(() => { vi.unstubAllGlobals(); window.sessionStorage.clear(); });
 
@@ -213,5 +214,42 @@ describe("Redaction Style (redaction job, step 1)", () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": { ...DONE, state: "running" } });
     renderPage();
     expect((await screen.findByRole("alert")).textContent).toContain("once detection has finished");
+  });
+});
+
+// web W86 (the handoff's 4-step wizard): Redaction Style before the scan, then Start Scan
+describe("Choose Redaction Style (new scan, step 3)", () => {
+  const DRAFT = { id: "s1", name: "Q3", state: "draft", files_state: "present", files_total: 2, config: {} };
+  const renderStep = () => render(
+    <MemoryRouter initialEntries={["/scans/s1/style"]}><AnnouncerProvider><Routes>
+      <Route path="/scans/:id/style" element={<PreScanStyle />} />
+      <Route path="/scans/:id/redaction" element={<h1>Redaction job</h1>} />
+      <Route path="/scans/:id" element={<h1>Progress page</h1>} />
+    </Routes></AnnouncerProvider></MemoryRouter>);
+
+  it("starts the scan with Configure's choices and the style chosen here", async () => {
+    const user = userEvent.setup();
+    saveSetup("s1", { ...defaultSetup(CATALOG), pack: "GDPR", selected: ["EMAIL", "PHONE"], mode: "strict",
+                      overrides: { PHONE: "partial" } });
+    const fetchMock = mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": DRAFT, "GET /v1/limits": LIMITS,
+                                  "POST /v1/upload-scans/s1/start": { ...DRAFT, state: "queued" } });
+    renderStep();
+    expect(await screen.findByRole("heading", { name: "Choose Redaction Style", level: 1 })).toBeTruthy();
+    const steps = screen.getByRole("navigation", { name: "New scan steps" });
+    expect(within(steps).getByText("Redaction Style").closest("li")!.getAttribute("aria-current")).toBe("step");
+    await user.click(screen.getByRole("radio", { name: /Black Out/ }));
+    await user.click(screen.getAllByRole("button", { name: /Start Scan/ })[0]);
+    expect(await screen.findByText("Progress page")).toBeTruthy();
+    expect(sentBody(fetchMock, "/start")).toMatchObject({
+      pack: "GDPR", mode: "strict", style: "blackout", data_types: ["EMAIL", "PHONE"], type_styles: { PHONE: "partial" } });
+    // Review of PR #9: a style never becomes a decision to redact
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/decisions/"))).toBe(false);
+    await waitFor(() => expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull());
+  });
+
+  it("opens the redaction job's own style page for a scan that has started", async () => {
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1": DONE, "GET /v1/limits": LIMITS });
+    renderStep();
+    expect(await screen.findByText("Redaction job")).toBeTruthy();
   });
 });

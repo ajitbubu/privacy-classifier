@@ -20,9 +20,9 @@
  * write them) are on the main path; the other styles, the options, label text and styles by data
  * type are under Advanced, open when the scan's style or per-type styles live there.
  */
-import { ArrowDown, ArrowLeft, ArrowRight, Info } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, Info, Play } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type { Catalog, Scan, Style, StyleOptions } from "../api/types";
@@ -33,7 +33,9 @@ import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
-import { CATEGORY_SHORT, packTypes, sentOptions, type Setup, typeStyles } from "../setup";
+import { CATEGORY_SHORT, clearSetup, loadSetup, packTypes, saveSetup, scanConfig, sentOptions, type Setup,
+         typeStyles } from "../setup";
+import { useUploadsIfAny } from "../upload-queue/UploadQueue";
 import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS, exampleTypes, sample, STYLE_HOW,
          STYLE_NAMES } from "../styleSamples";
 
@@ -113,10 +115,64 @@ export function RedactionStyle() {
                     onStart={() => void save(setup)} />;
 }
 
+/** web W86 (the handoff's 4-step wizard): Redaction Style before the scan. The choices made on
+ *  Configure Detection (kept per tab, setup.ts) get their style here, and Start Scan sends them
+ *  all; the style is the redaction job's starting point, and the preview and approval still
+ *  come after the results. A scan that has started has its job's style page instead. */
+export function PreScanStyle() {
+  const { id = "" } = useParams();
+  const navigate = useNavigate();
+  const announce = useAnnounce();
+  const can = useCan();
+  const uploads = useUploadsIfAny();
+  const catalog = usePoll(api.catalog, null);
+  const scan = usePoll(() => api.getScan(id), null, [id]);
+  const limits = usePoll(api.limits, null);
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { if (catalog.data && !setup) setSetup(loadSetup(id, catalog.data)); }, [catalog.data, id, setup]);
+  useEffect(() => { if (setup) saveSetup(id, setup); }, [id, setup]);
+
+  const error = catalog.error ?? scan.error;
+  if (error) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
+  if (!catalog.data || !scan.data || !setup) return <p className="muted" aria-busy="true">Loading…</p>;
+  // The old address of the job's style page, from before the wizard had this step
+  if (scan.data.state !== "draft") return <Navigate to={`/scans/${id}/redaction`} replace />;
+  const uploading = uploads?.scanId === id ? uploads.inFlight : 0;
+  const catalogData = catalog.data;
+
+  async function start(chosen: Setup) {
+    setStarting(true);
+    setProblem(null);
+    try {
+      await api.startScan(id, scanConfig(catalogData, chosen));
+      if (uploads?.scanId === id) uploads.finish();  // web W7: this upload is now a scan
+      clearSetup(id);
+      announce("Scan started");
+      navigate(`/scans/${id}`);
+    } catch (caught) {
+      const code = caught instanceof ApiError ? caught.code : "unexpected_error";
+      const copy = errorCopy(code);
+      setProblem(code === "named_actor_required" ? "This needs your own sign-in, not a shared key."
+                                                 : `${copy.title} ${copy.fix}`.trim());
+      setStarting(false);
+    }
+  }
+
+  return <StyleForm catalog={catalogData} setup={setup} starting={starting} problem={problem} scanId={id}
+                    scanName={scan.data.name} canSave={can("reviewer")} styles={availableStyles(limits.data)}
+                    prescan={{ uploading }}
+                    onChange={setSetup} onBack={() => navigate(`/scans/${id}/configure`)}
+                    onStart={() => void start(setup)} />;
+}
+
 export function StyleForm({ catalog, setup, starting, problem, onChange, onBack, onStart,
-                           styles = availableStyles(null), scanId, scanName = "Scan", canSave = true }: {
+                           styles = availableStyles(null), scanId, scanName = "Scan", canSave = true, prescan }: {
   catalog: Catalog; setup: Setup; starting: boolean; problem: string | null; styles?: Style[];
   scanId?: string; scanName?: string; canSave?: boolean;
+  /** web W86: before the scan (the wizard's step 3), with the files still uploading */
+  prescan?: { uploading: number };
   onChange: (next: Setup) => void; onBack: () => void; onStart: () => void;
 }) {
   const examples = exampleTypes(catalog.data_types, setup.selected);
@@ -166,7 +222,11 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
     .sort((a, b) => Number(b === setup.style) - Number(a === setup.style));
   const optionsTitle = withOptions.length === 1 ? `${STYLE_NAMES[withOptions[0]]} Options` : "Style Options";
 
-  const startButton = (
+  const startButton = prescan ? (
+    <Button variant="default" size="xl" disabled={starting || !canSave || prescan.uploading > 0} onClick={onStart}>
+      <Play aria-hidden="true" />{starting ? "Starting…" : "Start Scan"}
+    </Button>
+  ) : (
     <Button variant="default" size="xl" disabled={starting || !canSave} onClick={onStart}>
       {starting ? "Saving…" : "Continue to Review"}<ArrowRight aria-hidden="true" />
     </Button>
@@ -174,19 +234,21 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
   return (
     <>
       <PageHeader
-        crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
+        crumbs={prescan ? <nav aria-label="Breadcrumb" className="breadcrumb">
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>New Scan
+        </nav> : <nav aria-label="Breadcrumb" className="breadcrumb">
           <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>
           {scanId ? <Link to={`/scans/${scanId}/results`}>{scanName}</Link> : scanName}
           <span aria-hidden="true"> · </span>Redaction Job
         </nav>}
-        title="Redaction Style"
+        title={prescan ? "Choose Redaction Style" : "Redaction Style"}
         meta="Choose how the data we find is masked in your redacted files."
         actions={<div className="header-actions">
           <Button variant="outline" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back</Button>
           {startButton}
         </div>} />
 
-      <Steps current={1} scanId={scanId} flow="redaction" />
+      {prescan ? <Steps current={3} scanId={scanId} /> : <Steps current={1} scanId={scanId} flow="redaction" />}
       {!canSave && <RoleBanner need="reviewer" what="Choosing the redaction style" />}
 
       <div className="style-layout">
@@ -375,6 +437,12 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
         <span className="muted">Nothing is redacted until you review a preview and approve it.</span>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           {problem && <span role="alert" className="inline-error">{problem}</span>}
+          {prescan && prescan.uploading > 0 && (
+            <span className="muted" role="status">
+              {prescan.uploading === 1 ? "1 file is" : `${prescan.uploading.toLocaleString()} files are`} still
+              uploading. The scan can start once {prescan.uploading === 1 ? "it has" : "they have"}.
+            </span>
+          )}
           {startButton}
         </div>
       </div>

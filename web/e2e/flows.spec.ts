@@ -5,7 +5,7 @@
  */
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { file, RAW_VALUES, SAMPLE_CSV, SAMPLE_TXT } from "./fixtures";
+import { file, RAW_VALUES, SAMPLE_CSV, SAMPLE_TXT, startScan } from "./fixtures";
 
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `e2e/screenshots/${name}.png`, fullPage: true });
@@ -34,7 +34,7 @@ test("1. upload → configure → start detection", async ({ page }) => {
   await expect(page.getByRole("status").filter({ hasText: "Every built-in data type" })).toBeVisible();
   await expect(page.getByRole("radio", { name: /^GDPR/ })).not.toBeChecked();
   await shot(page, "2-configure");
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Upload");
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
   await shot(page, "4-progress-done");
@@ -42,7 +42,7 @@ test("1. upload → configure → start detection", async ({ page }) => {
 });
 
 // web W7 (PRD U4, U9): the upload is named, the person continues while a file still uploads,
-// and Start Detection waits for it.
+// and Start Scan waits for it.
 test("1b. name the upload and continue while a file uploads", async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -59,12 +59,16 @@ test("1b. name the upload and continue while a file uploads", async ({ page }) =
   await expect(page.getByText("Uploaded", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
-  await expect(page.getByText("1 file is still uploading. Detection can start once it has.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Start Detection/ }).first()).toBeDisabled();
+  // web W86: Configure continues while it uploads; Start Scan, on Redaction Style, waits for it
+  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Choose Redaction Style", level: 1 })).toBeVisible();
+  await expect(page.getByText(/1 file is still\s+uploading\. The scan can start once it has\./)).toBeVisible();
+  const start = page.getByRole("button", { name: /Start Scan/ }).first();
+  await expect(start).toBeDisabled();
 
   release();
-  await expect(page.getByRole("button", { name: /Start Detection/ }).first()).toBeEnabled();
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await expect(start).toBeEnabled();
+  await start.click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("W7 branch files");
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
   await page.goto("/scans");
@@ -101,7 +105,7 @@ test("1c. a large file goes in pieces and resumes after a dropped connection", a
 async function startMany(page: Page, count: number) {
   const many = Array.from({ length: count }, (_, i) => file(`batch-${i}.txt`, SAMPLE_TXT));
   await uploadAndConfigure(page, many);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   const pause = page.getByRole("button", { name: "Pause", exact: true });
   await expect(pause).toBeVisible();
   await pause.click();
@@ -145,7 +149,7 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
 
 test("3. preview → approve → run → download", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await expect(page.getByText(/\+ \d+ awaiting review$/)).toBeVisible();
   await shot(page, "9-results-before");
@@ -247,7 +251,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
 
 test("4. style options: chosen in the redaction job, shown in Preview, written to the copy", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
@@ -319,7 +323,7 @@ test("5. save the choices as a policy, start another scan from it, delete it", a
 
 test("6. a data type's own label text is written to the copy", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
@@ -341,7 +345,7 @@ test("6. a data type's own label text is written to the copy", async ({ page }) 
 test("7. numbered labels: one value, one number, in every file", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT),
                                   file("other.txt", "Cc: sam.lee@example.org, alex.morgan@example.com\n")]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
@@ -380,7 +384,7 @@ async function level(a: Locator, b: Locator) {
 // original on a reviewer's request (recorded); j and k step through the detections
 test("8. review detections in the document viewer", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
@@ -417,7 +421,7 @@ test("8b. a long file in the viewer, whole", async ({ page }) => {
     : n === 140 ? `Line ${n}: call +91 98111 22334 today`
     : `Line ${n}: ${n % 7 === 0 ? `${filler} ${filler}` : "short line"}`).join("\n") + "\n";
   await uploadAndConfigure(page, [file("long.txt", text)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await page.getByRole("button", { name: /Show Original/ }).click();
@@ -453,7 +457,7 @@ test("8a. a long file's viewers do not stretch the page", async ({ page }) => {
   const long = Array.from({ length: 400 }, (_, n) => `Line ${n + 1} of the meeting notes.`).join("\n")
     + "\nWrite to alex.morgan@example.com about the minutes.\n";
   await uploadAndConfigure(page, [file("long-notes.txt", long)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
@@ -470,7 +474,7 @@ test("8a. a long file's viewers do not stretch the page", async ({ page }) => {
 // web W34 (K21): the redaction job's review, original next to what the copy will contain
 test("9. redaction job: original next to redacted, with the detection's detail", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
@@ -495,7 +499,7 @@ test("9. redaction job: original next to redacted, with the detection's detail",
 // the real API, and none shows a value.
 test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Policies, Redaction, Reports, Lookup", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.goto("/overview");
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
@@ -562,7 +566,7 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
 test("10b. person lookup: an upload found, no value kept, the lookup recorded", async ({ page }) => {
   const value = "lookup.person@example.org";
   await uploadAndConfigure(page, [file("person.txt", `Write to ${value} about the claim.\n`)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await expect(page).toHaveURL(/\/scans\/[^/]+\/results/);
   const scanId = page.url().split("/scans/")[1].split("/")[0];

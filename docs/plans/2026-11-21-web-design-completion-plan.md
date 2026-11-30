@@ -961,7 +961,7 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
 - [x] **W85** Scan Results as the canvas draws it: the subtitle and header buttons, the duration
   range, all data types with totals, the verification wording, What Was Redacted with numbered
   pages, reasons with a Review button each, Open Redaction Preview.
-- [ ] **W86** The 4-step wizard: Choose Data · Configure Detection · Redaction Style · Scan.
+- [x] **W86** The 4-step wizard: Choose Data · Configure Detection · Redaction Style · Scan.
   Choose Data's "Where is the data?" cards; Configure's pack and saved-policy dropdowns and
   Continue; Redaction Style before the scan (its choices go into the scan's configuration), with
   Start Scan.
