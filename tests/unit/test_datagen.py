@@ -143,8 +143,13 @@ def test_the_command_writes_jsonl_and_prints_counts_only(tmp_path, monkeypatch, 
     printed = capsys.readouterr().out
     lines = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
     assert lines == list(datagen.generate(40, 0.25, seed=3))
-    assert json.loads(printed) == {"documents": 40, "hard_negatives": 10,
-                                   "spans": sum(len(d["spans"]) for d in lines)}
+    counts = json.loads(printed)
+    assert {k: counts[k] for k in ("documents", "hard_negatives", "spans")} == {
+        "documents": 40, "hard_negatives": 10, "spans": sum(len(d["spans"]) for d in lines)}
+    # gap T82d: counts per label and per family, nothing else
+    assert sum(counts["labels"].values()) == counts["spans"]
+    assert sum(counts["families"].values()) == 40
+    assert counts["labels"]["person"] == sum(s["label"] == "person" for d in lines for s in d["spans"])
     assert not any(name in printed for name in datagen.FIRST)  # no document text
 
 
@@ -299,3 +304,68 @@ def test_the_command_writes_the_dev_split_and_never_under_gold(tmp_path, monkeyp
     assert not any(name in capsys.readouterr().out for name in datagen.DEV.first)
     with pytest.raises(ValueError, match="evaluation directory"):
         datagen.write(DATA / "gold" / "dev.jsonl", 3, split="dev")
+
+
+# gap T82a: a bank is named beside an account and never labelled; notices name one with no span
+def test_banks_are_named_beside_accounts_and_never_labelled():
+    documents = list(datagen.generate(1500, 0.3, 9))
+    by_family: dict[str, list[dict]] = {}
+    for document in documents:
+        by_family.setdefault(document["meta"]["family"], []).append(document)
+    for family in ("bank_letter", "statement"):
+        assert by_family[family]
+        for d in by_family[family]:
+            bank = next(b for b in datagen.INSTITUTIONS if b in d["text"])
+            labelled = [d["text"][s["start"]:s["end"]] for s in d["spans"]]
+            assert "account_number" in {s["label"] for s in d["spans"]}
+            assert not any(bank in value or value in bank for value in labelled)
+    notices = by_family["bank_notice"]
+    assert notices and all(d["spans"] == [] and d["meta"]["hard_negative"] for d in notices)
+    assert all(any(b in d["text"] for b in datagen.INSTITUTIONS) for d in notices)
+    assert len({d["text"].split()[1] for d in notices}) > 1  # more than one layout
+
+
+# gap T82a: the banks are not the evaluation corpora's (Northwind Savings is the gold letters')
+def test_the_banks_are_in_no_evaluation_document():
+    from pii_app.eval.evaluate import ROOT
+
+    texts = [path.read_text(encoding="utf-8") for folder in ("data/gold/model/corpus", "data/benign/corpus",
+                                                              "data/gold/rules/corpus")
+             for path in (ROOT / folder).rglob("*") if path.is_file()]
+    names = datagen.INSTITUTIONS + datagen.DEV.institutions
+    assert texts and not [name for name in names if any(name in text for text in texts)]
+    assert not set(names) & set(_eval_builder().ORGANISATIONS)
+
+
+# gap T82b: emails in several forms (a birth year, no digits) beside labelled dates
+def test_intake_forms_put_emails_beside_dates():
+    import re
+
+    intakes = [d for d in datagen.generate(1500, 0.3, 9) if d["meta"]["family"] == "intake"]
+    assert intakes
+    emails = [d["text"][s["start"]:s["end"]] for d in intakes for s in d["spans"]
+              if s["label"] == "email"]
+    assert any(re.search(r"(19|20)\d\d@", e) for e in emails)
+    assert any(not re.search(r"\d", e) for e in emails)
+    for d in intakes:
+        assert {"email", "date", "date_of_birth"} <= {s["label"] for s in d["spans"]}
+
+
+# gap T82c: a password and a card security code in one document, the code by its other names
+def test_a_security_code_beside_a_password():
+    found = [d for d in datagen.generate(1500, 0.3, 9) if d["meta"]["family"] == "card_and_password"]
+    assert found
+    for d in found:
+        assert {"password", "card_cvv", "card_number"} <= {s["label"] for s in d["spans"]}
+    names = {name for d in found for name in ("CVV", "CVC", "CSC", "security code") if name in d["text"]}
+    assert len(names) >= 3
+
+
+# gap T82d: each family's share is explicit; a weight of 0 leaves a family out
+def test_family_weights(monkeypatch):
+    assert set(datagen.WEIGHTS) == {f.__name__.lstrip("_")
+                                   for f in datagen.PERSON_FAMILIES + datagen.NEGATIVE_FAMILIES}
+    monkeypatch.setitem(datagen.WEIGHTS, "chat", 0.0)
+    monkeypatch.setitem(datagen.WEIGHTS, "intake", 20.0)
+    families = [d["meta"]["family"] for d in datagen.generate(400, 0.0, 2)]
+    assert "chat" not in families and families.count("intake") > 200

@@ -19,6 +19,7 @@ the output is never written under a gold directory. English only.
 
 import json
 import random
+from collections import Counter
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +52,11 @@ OFFENCES = ["2016 caution for trespass", "2020 conviction for burglary",
             "2012 fine for vandalism"]
 ALIASES = ["Ghost", "Ace", "Tiny", "Blue"]
 # gap T67: places named with no person in sight (a depot, a port, where goods ship from)
+# gap T82a: banks and building societies, named beside an account and never labelled (lora-6
+# seed 3 and lora-8 read the gold letters' bank as a bank account; no training document named one)
+INSTITUTIONS = ["Harbourline Bank", "Kestrel Building Society", "Meridian Credit Union",
+                "Oakridge Savings", "Pinecrest Mutual", "Redfern Trust Bank",
+                "Silverbirch Savings Bank", "Tidewater Bank"]
 TRADE_CITIES = ["Rotterdam", "Gdansk", "Tampere", "Durban", "Valencia", "Osaka", "Halifax", "Antwerp"]
 
 
@@ -79,12 +85,13 @@ class Pools:
     city_in: tuple[str, str]  # an Indian city and the first four digits of its PIN codes
     city_us: tuple[str, str, str]  # a US city, its state and the first three ZIP digits
     city_uk: tuple[str, str]  # a UK city and its postcode area
+    institutions: list[str]  # gap T82a
 
 
 TRAIN = Pools(FIRST, LAST, STREETS, ORGANISATIONS, NATIONALITIES, COUNTRIES, WORDS, RELIGIONS,
               ETHNICITIES, CONDITIONS, MEDICATIONS, UNIONS, PARTIES, STATUSES, OFFENCES,
               ALIASES, TRADE_CITIES, ("Nagpur", "4400"), ("Portland", "OR", "972"),
-              ("Bristol", "BS"))
+              ("Bristol", "BS"), INSTITUTIONS)
 # gap T80b: held out from training, to choose between training runs (never gold: gold only
 # confirms the choice). Same document families, other values.
 DEV = Pools(
@@ -113,6 +120,8 @@ DEV = Pools(
     trade_cities=["Hamburg", "Le Havre", "Piraeus", "Mombasa", "Busan", "Santos", "Felixstowe",
                   "Genoa"],
     city_in=("Coimbatore", "6410"), city_us=("Tucson", "AZ", "857"), city_uk=("Norwich", "NR"),
+    institutions=["Lakeshore Bank", "Granite Building Society", "Bluewater Credit Union",
+                  "Marlowe Savings", "Ironbridge Mutual", "Copperfield Bank"],
 )
 SPLITS = {"train": TRAIN, "dev": DEV}
 
@@ -167,6 +176,15 @@ class Values:
     def email(self, person: str) -> str:
         first, last = person.lower().split()
         return f"{first}.{last}{self.r.randint(1, 99)}@example.{self.r.choice(['org', 'net'])}"
+
+    def any_email(self, person: str) -> str:
+        """gap T82b: the forms an email takes beside dates: a birth year, no digits, a separator.
+        (email() keeps its one form, so the families that use it are unchanged.)"""
+        first, last = person.lower().split()
+        local = self.r.choice([f"{first}.{last}{self.r.randint(1950, 2005)}", f"{first}{last[0]}",
+                               f"{first[0]}.{last}", f"{first}_{last}{self.r.randint(1, 99)}",
+                               f"{last}.{first}"])
+        return f"{local}@{self.r.choice(['example.org', 'example.net'])}"
 
     def username(self, person: str) -> str:
         first, last = person.lower().split()
@@ -442,6 +460,65 @@ def _case(v: Values) -> tuple[str, Doc]:
         .t(".\nAlso goes by ").s("alias", f"{v.r.choice(v.pools.aliases)} {v.r.choice(v.pools.last)}").t(".\n"))
 
 
+# gap T82a: a bank's or building society's letter or statement: the institution named (never
+# labelled) beside a labelled account, person and date, in several layouts.
+def _bank_letter(v: Values) -> tuple[str, Doc]:
+    bank, customer, agent = v.r.choice(v.pools.institutions), v.person(), v.person()
+    product = v.r.choice(["current account", "savings account", "mortgage account", "ISA"])
+    doc = Doc()
+    if v.r.random() < 0.5:
+        (doc.t(f"{bank}\n{_plain_address(v)}\n\nDear ").s("person", customer)
+         .t(f",\n\nYour {product} ").s("account_number", v.account())
+         .t(" was updated on ").s("date", v.day(2025, 2026))
+         .t(f". {bank} will send a new card to ").address(v.address())
+         .t(". Questions about this letter can go to ").s("email", v.any_email(customer))
+         .t(" or to ").s("person", agent).t(f" in our customer team.\n\nYours sincerely,\n{bank}\n"))
+    else:
+        (doc.t(f"Notice from {bank} to ").s("person", customer)
+         .t(f": the interest rate on {product} number ").s("account_number", v.account())
+         .t(" changes from ").s("date", v.day(2025, 2026))
+         .t(f". No action is needed. {bank} is a member of the deposit protection scheme.\n"))
+    return "file", doc
+
+
+def _statement(v: Values) -> tuple[str, Doc]:
+    bank, holder = v.r.choice(v.pools.institutions), v.person()
+    doc = (Doc().t(f"{bank} | Statement\nAccount holder: ").s("person", holder)
+           .t("\nAccount: ").s("account_number", v.account()).t("\nPeriod: ")
+           .s("date", v.day(2025, 2026)).t(" to ").s("date", v.day(2025, 2026)).t("\n"))
+    for _ in range(v.r.randint(2, 4)):
+        doc.t(f"{v.r.choice(['Card purchase', 'Transfer in', 'Direct debit', 'Interest'])}  "
+              f"{v.r.randint(2, 900)}.{v.r.randint(0, 99):02d}\n")
+    return "file", doc.t(f"{bank} branch: {v.r.choice(v.pools.trade_cities)}\n")
+
+
+# gap T82b: an intake or registration form: an email (with a year, without digits, ...)
+# beside labelled dates (lora-6 seed 3 and lora-8 read a whole email address as a date).
+def _intake(v: Values) -> tuple[str, Doc]:
+    person = v.person()
+    rows = [("Full name: ", "person", person), ("Date of birth: ", "date_of_birth", v.day(1950, 2004)),
+            ("E-mail: ", "email", v.any_email(person)), ("Phone: ", "phone_number", v.phone()),
+            ("First visit: ", "date", v.day(2025, 2026))]
+    v.r.shuffle(rows)
+    doc = Doc().t(v.r.choice(["Registration form\n", "New patient intake\n", "Member sign-up\n"]))
+    for field, label, value in rows:
+        doc.t(field).s(label, value).t("\n")
+    return "file", doc
+
+
+# gap T82c: a password and a card's security code in one document, the code by its other names
+# (lora-8 read every card security code as a secret).
+def _card_and_password(v: Values) -> tuple[str, Doc]:
+    person = v.person()
+    code_name = v.r.choice(["CVV", "CVC", "CSC", "security code", "card verification code"])
+    return "file", (
+        Doc().t("Account setup for ").s("person", person).t("\nOnline banking password: ")
+        .s("password", f"{v.r.choice(v.pools.words).title()}{v.r.randint(100, 999)}!{v.r.choice(v.pools.words)}")
+        .t("\nDebit card ").s("card_number", v.card()).t(f", {code_name} ")
+        .s("card_cvv", v.digits(v.r.choice([3, 3, 4]))).t(", expires ")
+        .s("card_expiry", f"{v.r.randint(1, 12):02d}/{v.r.randint(27, 31)}").t("\n"))
+
+
 # --- Hard negatives: no person, no span -----------------------------------------------------
 
 def _http_log(v: Values) -> tuple[str, Doc]:
@@ -530,6 +607,18 @@ def _branches(v: Values) -> tuple[str, Doc]:
     return "file", Doc().t(v.r.choice(layouts))
 
 
+def _bank_notice(v: Values) -> tuple[str, Doc]:
+    """gap T82a: a bank named with no customer and no account: rates, branches, opening hours."""
+    bank = v.r.choice(v.pools.institutions)
+    return "file", Doc().t(v.r.choice([
+        f"{bank} savings rates from {v.r.choice(MONTHS)}: easy access {v.r.randint(1, 4)}."
+        f"{v.r.randint(0, 99):02d}% AER, fixed one year {v.r.randint(3, 5)}.{v.r.randint(0, 99):02d}% AER.\n",
+        f"{bank} will close its {v.r.choice(v.pools.trade_cities)} branch on a {v.r.choice(WEEKDAYS)}"
+        f" in {v.r.choice(MONTHS)}; the nearest branch is at {_plain_address(v)}.\n",
+        f"Payments to {bank} take one working day. {bank} is open {_hours(v)}.\n",
+    ]))
+
+
 def _policy(v: Values) -> tuple[str, Doc]:
     """Talks about passwords, keys, cards and tax without containing one."""
     return "file", Doc().t(
@@ -543,12 +632,18 @@ def _policy(v: Values) -> tuple[str, Doc]:
 PERSON_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _email, _ticket, _invoice, _contract, _csv, _log, _chat,
     _identity, _payment, _access, _health, _case,
-    _india_kyc, _us_tax)  # gap T77
+    _india_kyc, _us_tax,  # gap T77
+    _bank_letter, _statement, _intake, _card_and_password)  # gap T82a-c
 NEGATIVE_FAMILIES: tuple[Callable[[Values], tuple[str, Doc]], ...] = (
     _http_log, _orders, _release, _settings, _catalogue, _organisations, _policy,
     _supplier, _operations,  # gap T67
     _branches,  # gap T68
-    _fleet)  # gap T77
+    _fleet,  # gap T77
+    _bank_notice)  # gap T82a
+# gap T82d: each family's share, explicit, so a family added does not take its share from the
+# others unseen. A weight of 1 is the share every family had when the pick was uniform.
+WEIGHTS: dict[str, float] = {f.__name__.lstrip("_"): 1.0
+                             for f in PERSON_FAMILIES + NEGATIVE_FAMILIES}
 
 
 def generate(count: int, hard_negative_ratio: float = 0.25,
@@ -567,7 +662,8 @@ def generate(count: int, hard_negative_ratio: float = 0.25,
     kinds = [True] * negatives + [False] * (count - negatives)
     rng.shuffle(kinds)
     for index, negative in enumerate(kinds, start=1):
-        family = rng.choice(NEGATIVE_FAMILIES if negative else PERSON_FAMILIES)
+        families = NEGATIVE_FAMILIES if negative else PERSON_FAMILIES
+        family = rng.choices(families, [WEIGHTS[f.__name__.lstrip("_")] for f in families])[0]
         source_type, doc = family(values)
         meta = {"lang": "en", "synthetic": True, "family": family.__name__.lstrip("_"),
                 "hard_negative": negative}
@@ -592,10 +688,16 @@ def write(path: Path, count: int, hard_negative_ratio: float = 0.25,
         raise ValueError("training data is never written under an evaluation directory")
     path.parent.mkdir(parents=True, exist_ok=True)
     documents = negatives = spans = 0
+    labels: Counter[str] = Counter()
+    families: Counter[str] = Counter()
     with path.open("w", encoding="utf-8") as out:
         for document in generate(count, hard_negative_ratio, seed, split):
             out.write(json.dumps(document, ensure_ascii=False) + "\n")
             documents += 1
             negatives += document["meta"]["hard_negative"]
             spans += len(document["spans"])
-    return {"documents": documents, "hard_negatives": negatives, "spans": spans}
+            labels.update(span["label"] for span in document["spans"])
+            families[document["meta"]["family"]] += 1
+    # gap T82d: what the file holds, per label and per family (counts only)
+    return {"documents": documents, "hard_negatives": negatives, "spans": spans,
+            "labels": dict(sorted(labels.items())), "families": dict(sorted(families.items()))}
