@@ -11,7 +11,7 @@ import { Database, Download, EyeOff, Plus, ShieldCheck, TriangleAlert } from "lu
 import { type ReactNode, useState } from "react";
 
 import { api, ApiError } from "../api/client";
-import type { NewReport, ReportKind, ReportMeta } from "../api/types";
+import type { NewReport, RedactionOverview, ReportKind, ReportMeta } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { redactedShare } from "../components/CountTile";
@@ -132,6 +132,8 @@ export function Reports() {
   const overview = usePoll(() => api.overview(1), null);
   const catalog = usePoll(api.catalog, null);
   const scans = usePoll(api.listScans, null);
+  // web W77 (the canvas's S5 Audit log): the trails the app keeps, merged: redaction approvals
+  const redaction = usePoll(api.redaction, null);
   const canMake = useCan()("reviewer");
   const announce = useAnnounce();
   const [dialog, setDialog] = useState<ReportKind | null>(null);
@@ -149,7 +151,8 @@ export function Reports() {
 
   return (
     <>
-      <PageHeader title="Audit & Compliance" meta="Every value in them is masked; none is a compliance certification"
+      <PageHeader title="Audit & Compliance" crumbs={<span className="breadcrumb">Sentinel › Audit &amp; Compliance</span>}
+        meta="Reports and the record of who did what. Every value in them is masked; none is a compliance certification, and pack mappings are candidates without legal review."
         actions={<Button variant="default" disabled={!canMake} onClick={() => setDialog("summary")}>
           <Plus aria-hidden="true" />Create Report
         </Button>} />
@@ -282,10 +285,51 @@ export function Reports() {
         </div>
       </section>
 
+      {/* web W77 (the canvas's Audit log): what the app records, newest first. The canvas's control
+          matrix, readiness and signed evidence pack would claim compliance no legal review backs. */}
+      <AuditLog reports={all} jobs={redaction.data?.jobs ?? null} />
+
       {dialog && (
         <CreateReport key={dialog} open initialKind={dialog} onClose={() => setDialog(null)}
                       onMade={(report) => { setDialog(null); announce(`${report.title} is ready to download.`); void reports.refresh(); }} />
       )}
     </>
+  );
+}
+
+/** web W77: the audit trail the app can show here: each report made (who and when) and each
+ *  redaction approved (who, when, how much). Lookups and saved-source changes are an
+ *  administrator's and stay on their own pages. */
+function AuditLog({ reports, jobs }: { reports: ReportMeta[]; jobs: RedactionOverview["jobs"] | null }) {
+  const events = [
+    ...reports.map((r) => ({ key: `r:${r.id}`, at: r.created_ms, what: `Report made: ${r.title}`, by: r.created_by })),
+    ...(jobs ?? []).map((j) => ({ key: `j:${j.run_id}`, at: j.approved_ms,
+      what: `Redaction approved: ${j.scan_name} (${format(j.items_redacted)} ${j.items_redacted === 1 ? "item" : "items"})`, by: j.approved_by })),
+  ].sort((a, b) => b.at - a.at).slice(0, 20);
+  return (
+    <section aria-labelledby="audit-title" className="card ov-table-card">
+      <div className="section-head section-pad-x">
+        <h2 id="audit-title" className="section-title">Audit Log</h2>
+        <p className="page-lede">Reports made and redactions approved, newest first. Values are never in the log.</p>
+      </div>
+      {events.length === 0 ? <p className="page-lede section-pad-x">Nothing recorded yet.</p> : (
+        <div className="table-scroll">
+          <Table aria-labelledby="audit-title">
+            <TableHeader><TableRow>
+              <TableHead className="cell-first">When</TableHead><TableHead>What</TableHead><TableHead className="cell-last">By</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {events.map((e) => (
+                <TableRow key={e.key}>
+                  <TableCell className="cell-first">{formatDateTime(e.at)}</TableCell>
+                  <TableCell>{e.what}</TableCell>
+                  <TableCell className="cell-last">{e.by}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </section>
   );
 }

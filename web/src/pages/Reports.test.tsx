@@ -93,4 +93,18 @@ describe("Reports", () => {
     expect((screen.getByRole("button", { name: "Create Report" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByRole("link", { name: /Download/ })).toBeTruthy();
   });
+
+  // web W77 (the canvas's S5 Audit log): reports made and redactions approved, newest first
+  it("lists reports made and redactions approved in one audit log, newest first", async () => {
+    mockFetch(routes({ "GET /v1/redaction": { totals: { redacted: 0, awaiting: 0, files_written: 0, files_not_redacted: 0 },
+      styles: [], waiting: [], jobs: [{ scan_id: "u1", scan_name: "Q3 records", run_id: "r1", state: "completed",
+        approved_by: "asha", approved_ms: REPORT.created_ms + 1000, finished_ms: null, items_redacted: 5, files_total: 1,
+        files_done: 1, files_written: 1, files_not_redacted: 0, reasons: [], downloadable: true, files_state: "present" }] } }));
+    renderPage();
+    const log = await screen.findByRole("table", { name: "Audit Log" });
+    await waitFor(() => expect(within(log).getAllByRole("row")).toHaveLength(3));
+    const rows = within(log).getAllByRole("row").slice(1).map((r) => r.textContent);
+    expect(rows[0]).toContain("Redaction approved: Q3 records (5 items)");
+    expect(rows[1]).toContain(`Report made: ${REPORT.title}`);
+  });
 });
