@@ -332,6 +332,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_MODEL_PATH=... scripts/release-gate (fails on a regression or a limit passed before; records
   data/gold/model/results/release.json, commit it); python -m pii_app.eval.release_gate --check
   (no model; CI and deploy/smoke.sh) fails when detection, scoring, gates or corpora changed since
+- Adapters side by side (gap T80c; same env as the model; trains nothing): scripts/compare-adapters
+  NAME=ADAPTER[,ADAPTER...] --release ADAPTER (min and median seed; the proposed adoption rule);
+  every false positive and miss per document: python -m pii_app.eval.errors [--model-only] (gap T80a)
 - Score calibration per data type (same env as the model; measured, never applied):
   python -m pii_app.eval.calibrate [--write]  (docs/eval/calibration.json)
 - Span-level scores (gold JSONL, engine spec §6.3): privacy-scan eval [--gold FILE] [--format markdown]

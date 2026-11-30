@@ -25,7 +25,7 @@ our process cannot tell a real gain from noise or stop a bad run from being pick
 
 ## Evidence
 
-Same scoring for all (model alone on the 55-document model corpus; calibration on span gold +
+Reproduced by `scripts/compare-adapters` (T80c). Same scoring for all (model alone on the 55-document model corpus; calibration on span gold +
 benign; the whole pipeline's gates; adapter gliner2/2.5.0):
 
 | Adapter | Model alone tp/fp/fn | Calibration right | Gates |
@@ -33,9 +33,9 @@ benign; the whole pipeline's gates; adapter gliner2/2.5.0):
 | lora-5 (previous release) | 330 / 0 / 0 | 435/552 (0.79) | pass, perfect |
 | lora-6 seed 1 (released) | 327 / 0 / 3 | 511/543 (0.94) | pass, perfect |
 | lora-6 seed 2 | 329 / 1 / 1 | 503/550 (0.91) | pass, perfect |
-| lora-6 seed 3 | 329 / 12 / 1 | 514/565 (0.91) | fail: precision 0.965, family gap 0.077 |
+| lora-6 seed 3 | 329 / 12 / 1 | 514/565 (0.91) | fail: family gap 0.077; regressed: precision 1.00 -> 0.965 |
 | lora-7 (T77 data fix) | 326 / 0 / 4 | 501/553 (0.91) | pass |
-| lora-8 (T78 scan_labels) | 325 / 14 / 5 | 500/553 (0.90) | fail: precision 0.974, family gap 0.07 |
+| lora-8 (T78 scan_labels) | 325 / 14 / 5 | 500/553 (0.90) | fail: family gap 0.07; regressed: precision 1.00 -> 0.974 |
 
 What the failing runs got wrong (per document, synthetic corpus):
 
