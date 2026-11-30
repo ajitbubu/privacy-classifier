@@ -26,7 +26,8 @@ vi.mock("../api/client", async (original) => {
                   createScan: (...args: unknown[]) => createScan(...args),
                   renameScan: (...args: unknown[]) => renameScan(...args),
                   removeDraftFile: (...args: unknown[]) => removeDraftFile(...args),
-                  deleteFiles: vi.fn(async () => ({})) } };
+                  deleteFiles: vi.fn(async () => ({})),
+                  sources: async () => ({ sources: [] }) } };
 });
 
 beforeEach(() => {
@@ -141,6 +142,19 @@ describe("Upload", () => {
     await add(file("a.txt", 1536), file("b.txt", 512));
     const meter = await screen.findByRole("progressbar", { name: "Upload size used" });
     expect(meter.closest(".size-meter")!.textContent).toMatch(/Upload size\s*2\.0 KB of 20 GB/);
+  });
+
+  // web W87: the canvas's "Where is the data?": upload files, a connected source, or connect one
+  it("chooses between uploading files and a connected source", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    const where = await screen.findByRole("group", { name: "Where is the data?" });
+    expect(within(where).getByRole("button", { name: /^Upload Files/ }).getAttribute("aria-pressed")).toBe("true");
+    expect(within(where).getByRole("link", { name: /^Connect a New Source/ }).getAttribute("href")).toBe("/sources");
+    await user.click(within(where).getByRole("button", { name: /^A Connected Source/ }));
+    expect(await screen.findByRole("heading", { name: "Pick a Connected Source" })).toBeTruthy();
+    expect(screen.queryByText("Browse Files")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Continue to Configure/ })).toBeNull();
   });
 
   // web W80: the Sentinel F1's Summary, real rows only (no estimated time)

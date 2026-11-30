@@ -8,13 +8,14 @@
  * folder is one row with its combined progress; the meter shows the upload's size against
  * its limit; the person names the upload.
  */
-import { ArrowDown, ArrowRight, CircleAlert, CircleX, CloudUpload, File as FileIcon, Folder, RotateCcw, X } from "lucide-react";
+import { ArrowDown, ArrowRight, CircleAlert, CircleX, CloudUpload, Database, File as FileIcon, Folder, Plus, RotateCcw, X } from "lucide-react";
 import { type ChangeEvent, type DragEvent, useEffect, useRef, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { Limits } from "../api/types";
+import { SourceMode } from "../components/SourceMode";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
@@ -103,6 +104,9 @@ function timeLeft(items: Item[], now: number): string | null {
 
 export function Upload() {
   const navigate = useNavigate();
+  // web W87: upload files, or one connected source (?source=name picks it)
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<"upload" | "source">(params.has("source") ? "source" : "upload");
   const { data: limits, error: limitsError } = usePoll(api.limits, null);
   const uploads = useUploads();
   const { items, notAdded, scanId, inFlight } = uploads;
@@ -179,12 +183,36 @@ export function Upload() {
           <a href="/scans" onClick={(e) => { e.preventDefault(); navigate("/scans"); }}>Scans</a>
           <span aria-hidden="true"> · </span>New Scan
         </nav>}
-        actions={<Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
+        meta="Pick where the data is: files you upload, or a database, app or storage you have connected."
+        actions={mode === "upload" ? <Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
           Continue to Configure<ArrowRight aria-hidden="true" />
-        </Button>} />
+        </Button> : undefined} />
 
       <Steps current={1} />
 
+      {/* web W87: the canvas's "Where is the data?" */}
+      <section aria-labelledby="where-title" className="card section-pad">
+        <div className="section-head">
+          <h2 id="where-title" className="section-title">Where is the data?</h2>
+          <p className="muted section-lede">A scan looks at one place at a time.</p>
+        </div>
+        <div role="group" aria-labelledby="where-title" className="where-cards">
+          <button type="button" className="where-card" aria-pressed={mode === "upload"} onClick={() => setMode("upload")}>
+            <CloudUpload aria-hidden="true" /><b>Upload Files</b>
+            <span className="muted">Documents, spreadsheets, email and images from your computer.</span>
+          </button>
+          <button type="button" className="where-card" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
+            <Database aria-hidden="true" /><b>A Connected Source</b>
+            <span className="muted">A database, app or storage you have already connected.</span>
+          </button>
+          <Link className="where-card where-card--link" to="/sources">
+            <Plus aria-hidden="true" /><b>Connect a New Source</b>
+            <span className="muted">Add a connector, then come back here to choose what to scan.</span>
+          </Link>
+        </div>
+      </section>
+
+      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} /> : <>
       {limitsError && <p role="alert" className="inline-error">
         <CircleAlert aria-hidden="true" />{errorCopy(limitsError.code).title}</p>}
 
@@ -313,6 +341,7 @@ export function Upload() {
           </Button>
         </div>
       </div>
+      </>}
     </>
   );
 }

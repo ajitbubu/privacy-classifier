@@ -965,7 +965,7 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
   Choose Data's "Where is the data?" cards; Configure's pack and saved-policy dropdowns and
   Continue; Redaction Style before the scan (its choices go into the scan's configuration), with
   Start Scan.
-- [ ] **W87** Choose Data's source mode: pick a connected source, what it holds (read-only, from
+- [x] **W87** Choose Data's source mode: pick a connected source, what it holds (read-only, from
   the Data Inventory), its problem with the fix, and Scan Now (the source's own settings; no
   per-scan scope).
 - [ ] **W88** Sources as the canvas draws it: the table's columns, row actions, connector groups
