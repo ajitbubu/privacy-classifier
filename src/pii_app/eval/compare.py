@@ -90,9 +90,9 @@ def measure_detector(adapter: str, detector: Any, revision: str | None = None,
 
 
 def label(adapter: str) -> str:
-    """artifacts/gliner2-lora-6s2/final -> gliner2-lora-6s2."""
+    """artifacts/gliner2-lora-6s2/final (or /best, gap T83a) -> gliner2-lora-6s2."""
     path = Path(adapter)
-    return path.parent.name if path.name == "final" else path.name
+    return path.parent.name if path.name in ("final", "best") else path.name
 
 
 def median_seed(seeds: list[Measured]) -> Measured:

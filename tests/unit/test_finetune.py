@@ -215,3 +215,51 @@ def test_the_artifact_records_a_label_file(tmp_path, monkeypatch):
     bad.write_text("version: 1\nlabels: []\n")
     with pytest.raises(ValueError, match="model_labels_invalid"):
         finetune.finetune(_config(tmp_path, labels_path=str(bad)))
+
+
+# gap T83a: the dev split is checked during training and the lowest dev loss is kept
+def test_the_dev_split_chooses_the_checkpoint(tmp_path, monkeypatch):
+    dev = tmp_path / "dev.jsonl"
+    datagen.write(dev, 10, 0.25, seed=5, split="dev")
+    datagen.write(tmp_path / "train.jsonl", 400, 0.25, seed=2)  # every label the dev set has
+    calls = []
+
+    def train(config, examples, output_dir, dev_examples=None):
+        calls.append((config, examples, dev_examples))
+        (output_dir / "best").mkdir()
+        return {"total_steps": 40, "total_epochs": 1, "total_time_seconds": 1.0,
+                "eval_metrics_history": [{"step": 10, "eval_loss": 0.5}, {"step": 20, "eval_loss": 0.3},
+                                         {"step": 30, "eval_loss": 0.4}]}
+
+    monkeypatch.setattr(finetune, "_train", train)
+    summary = finetune.finetune(_config(tmp_path, dev_data=[str(dev)], eval_steps=10))
+    out = tmp_path / "artifact"
+    assert summary["adapter"] == str(out / "best") and summary["best_step"] == 20
+    (_, examples, dev_examples), = calls
+    assert len(dev_examples) == 10 and set(dev_examples[0]["entities"]) == set(examples[0]["entities"])
+    artifact = json.loads((out / "artifact.json").read_text())
+    assert artifact["adapter"] == "best" and artifact["result"]["best_step"] == 20
+    assert [c["eval_loss"] for c in artifact["dev_checks"]] == [0.5, 0.3, 0.4]
+    assert artifact["dev_data"][0]["documents"] == 10 and "dev_data" not in artifact["config"]
+
+
+def test_no_best_checkpoint_is_refused(tmp_path, monkeypatch):
+    dev = tmp_path / "dev.jsonl"
+    datagen.write(dev, 5, 0.0, seed=5, split="dev")
+    datagen.write(tmp_path / "train.jsonl", 400, 0.25, seed=2)
+    monkeypatch.setattr(finetune, "_train", lambda *args: {"total_steps": 3})
+    with pytest.raises(ValueError, match="no best adapter"):
+        finetune.finetune(_config(tmp_path, dev_data=[str(dev)]))
+
+
+# gap T83a: dev data is never trained on, and the dev set is only dev data
+def test_dev_and_training_documents_stay_apart(tmp_path):
+    dev, train = tmp_path / "dev.jsonl", tmp_path / "t.jsonl"
+    datagen.write(dev, 5, 0.0, seed=5, split="dev")
+    datagen.write(train, 5, 0.0, seed=5)
+    with pytest.raises(ValueError, match="train data holds a dev document: dev.jsonl line 1"):
+        finetune.load_examples([dev])
+    with pytest.raises(ValueError, match="dev data holds a train document: t.jsonl line 1"):
+        finetune.load_examples([train], "dev")
+    with pytest.raises(ValueError, match="labels the training data has not"):
+        finetune.load_examples([dev], "dev", ["person"])

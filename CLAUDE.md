@@ -322,6 +322,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   (data/synthetic/ and artifacts/ are git-ignored); held-out dev split (gap T80b): add --dev
 - Fine-tune (needs the `train` extra and a local model): privacy-scan train --config config/train.example.yaml
   (format in src/pii_app/train/finetune.py); then PII_MODEL_ADAPTER_PATH=<output_dir>/final
+  (with dev_data, gap T83a: <output_dir>/best, the checkpoint with the lowest dev loss)
 - Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config config/verifier.example.yaml
   (format in src/pii_app/train/verifier.py); then PII_VERIFIER_PATH=<output_dir>/final
 - Model accuracy (same env): python -m pii_app.eval.evaluate --provider [--benign] [--write]

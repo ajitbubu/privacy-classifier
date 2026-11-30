@@ -70,6 +70,7 @@ def test_the_median_seed_is_the_middle_one():
     assert compare.label(compare.median_seed(seeds).adapter) == "b"
     assert compare.label(compare.median_seed(seeds[:2]).adapter) == "a"  # even: the lower
     assert compare.label("artifacts/gliner2-lora-6s2/final") == "gliner2-lora-6s2"
+    assert compare.label("artifacts/gliner2-lora-9s1/best") == "gliner2-lora-9s1"  # gap T83a
     assert compare.label("adapters/gliner2-lora-6") == "gliner2-lora-6"
 
 
