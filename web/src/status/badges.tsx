@@ -66,7 +66,8 @@ export const OUTCOME = {
   awaiting: { variant: "outline", icon: Hourglass, label: "Awaiting approval" },
   queued: { variant: "secondary", icon: Clock, label: "Queued" },
   running: { variant: "info", icon: CirclePlay, label: "Redacting" },
-  verified: { variant: "success", icon: ShieldCheck, label: "Redacted", verified: true },
+  // web W85: the canvas says "Re-scanned, nothing remaining"; kept items may remain, so "verified"
+  verified: { variant: "success", icon: ShieldCheck, label: "Re-scanned, verified", verified: true },
   not_redacted: { variant: "secondary", icon: CircleMinus, label: "Not redacted" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
 } satisfies Record<string, BadgeSpec>;

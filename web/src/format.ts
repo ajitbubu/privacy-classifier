@@ -19,6 +19,9 @@ const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeS
 const dateOnly = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 export const formatDateTime = (ms: number) => dateTime.format(new Date(ms));
 export const formatDate = (ms: number) => dateOnly.format(new Date(ms));
+const timeOnly = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+/** web W85: "10:38 AM", the end of a range on the same page. */
+export const formatTime = (ms: number) => timeOnly.format(new Date(ms));
 const shortThisYear = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const shortOtherYear = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 /** "Nov 14, 1:20 AM" (the year only when it isn't this one): for a table row (canvas 04a). */

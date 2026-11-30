@@ -957,7 +957,7 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
   stopped header, the time block per state, file kinds, the activity's live row, Configuration
   Used as one line per part with a read-only full view, the row stop dialogs. The Sentinel extras
   (number cards, Found So Far) removed.
-- [ ] **W85** Scan Results as the canvas draws it: the subtitle and header buttons, the duration
+- [x] **W85** Scan Results as the canvas draws it: the subtitle and header buttons, the duration
   range, all data types with totals, the verification wording, What Was Redacted with numbered
   pages, reasons with a Review button each, Open Redaction Preview.
 - [ ] **W86** The 4-step wizard: Choose Data · Configure Detection · Redaction Style · Scan.

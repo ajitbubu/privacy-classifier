@@ -39,7 +39,7 @@ import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { reasonCopy } from "../copy/reasons";
 import { Badge, Button, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
-import { formatBytes, formatDate, formatDateTime, formatDuration } from "../format";
+import { formatBytes, formatDate, formatDateTime, formatDuration, formatTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT, packTypes } from "../setup";
 import { COVERAGE, OUTCOME, ScanStateBadge, StatusBadge } from "../status/badges";
@@ -86,9 +86,12 @@ function share(part: number, whole: number): string {
   return whole ? `${(part / whole) * 100}%` : "0%";
 }
 
-/** web W12: the share of what was detected that is now masked, in whole percent. */
+/** web W12, W85: the share of what was detected that is now masked, to one decimal, rounded down
+ *  (never shows more masked than was): "96.9%", as the canvas. */
 export function masked(counts: Counts): string {
-  return counts.detected ? `${Math.floor((counts.redacted / counts.detected) * 100)}%` : "—";
+  if (!counts.detected) return "—";
+  const tenths = Math.floor((counts.redacted / counts.detected) * 1000);
+  return `${tenths % 10 === 0 ? tenths / 10 : (tenths / 10).toFixed(1)}%`;
 }
 
 /** web W12 (PRD R2): "N unique" when known (counts saved before W12 have none). */
@@ -220,7 +223,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   const totalBytes = (scan.files ?? []).reduce((n, f) => n + f.size_bytes, 0);
   const overrides = Object.keys(scan.config.type_styles ?? {}).length;
   const counts: Record<Tab, number> = {
-    summary: results.by_type.filter((t) => t.detected > 0).length, files: files.length,
+    summary: catalog ? catalog.data_types.length : results.by_type.length, files: files.length,  // web W85: every type
     redacted: totals.redacted, "not-redacted": totals.not_redacted + totals.awaiting,
   };
   const countLabel: Record<Tab, string> = {
@@ -239,6 +242,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   return (
     <>
       <PageHeader title="Scan Results" badge={<ScanStateBadge state={exceptions ? "completed_with_exceptions" : scan.state} />}
+        meta="Here's what we found in your files, what was masked, and proof that nothing was left behind."
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
           <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>{scan.name}
         </nav>}
@@ -249,6 +253,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           )}
           {anyDownload && canRedact && (
             <Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/redaction`}>Start Redaction Job</Button>
+          )}
+          {/* web W85: the canvas's Download Report beside the main action */}
+          {scan.state !== "draft" && (
+            <Button variant="outline" size="xl" as="a" href={api.reportUrl(scan.id)} download>
+              <Download aria-hidden="true" />Download Report
+            </Button>
           )}
           {primary}
         </div>} />
@@ -280,7 +290,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
         <dl className="rs-strip-list">
           <div><dt>Duration</dt>
             <dd>{scan.started_ms && scan.finished_ms ? formatDuration(scan.finished_ms - scan.started_ms) : "—"}</dd>
-            <dd className="rs-sub">{scan.started_ms ? formatDateTime(scan.started_ms) : "Not started"}</dd></div>
+            {/* web W85: the canvas's range, start to finish */}
+            <dd className="rs-sub">{scan.started_ms ? `${formatDateTime(scan.started_ms)}${scan.finished_ms ? ` to ${formatTime(scan.finished_ms)}` : ""}` : "Not started"}</dd></div>
           <div><dt>Files</dt>
             <dd>{scannedCount} of {scan.files_total} scanned</dd>
             <dd className="rs-sub rs-coverage">
@@ -325,8 +336,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
             <p className="rs-tile-sum"><strong>{totals.detected} detected</strong> ={" "}
               <CountLink count={totals.redacted} tab="redacted" what="redacted" /> redacted +{" "}
               <CountLink count={totals.not_redacted} tab="not-redacted" what="not redacted" /> not redacted +{" "}
-              {totals.awaiting} awaiting review.</p>
-            <p className="muted num">{masked(totals)} of occurrences masked</p>
+              {totals.awaiting} awaiting review</p>
+            <p className="muted num">{masked(totals)} of everything found is masked</p>
           </div>
           <OutcomeBar counts={totals} label="All findings" big />
           <Legend counts={totals} />
@@ -397,7 +408,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
               <div className="section-bar section-pad-x">
                 <div className="section-head">
                   <h2 id="cat-title" className="section-title">By Category</h2>
-                  <p className="muted section-lede">Every category this app detects. The light bar is everything found;
+                  <p className="muted section-lede">Every category we can detect. The light bar is everything found;
                     the solid bar is what was masked.</p>
                 </div>
                 <p className="muted rs-aside">{categories.filter((c) => c.on > 0).length} of {categories.length} categories
@@ -420,8 +431,9 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                         {c.on === 0 ? (
                           <TableCell colSpan={4} className="cell-last rs-off">
                             <Badge variant="outline">Not Scanned</Badge>
-                            <span className="muted">{c.types.length === 0 ? "No data type of this kind has been added."
-                              : `${c.types.length} ${c.types.length === 1 ? "data type was" : "data types were"} off for this scan.`}</span>
+                            <span className="muted">{c.types.length === 0 ? "You haven't added any custom data types yet."
+                              : `${c.types.length} ${c.types.length === 1 ? "data type was" : "data types were"} off for this scan, so nothing in this category was looked for.`}</span>
+                            {c.types.length === 0 && c.id === "custom" && <Link to="/policies">Add a Custom Type</Link>}
                             {canScanAgain && c.types.length > 0 && (
                               <Link to={`/scans/${scan.id}/configure?again=1`}>Turn On and Scan Again</Link>
                             )}
@@ -452,8 +464,12 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           <section aria-labelledby="type-title" className="card rs-table-card">
             <div className="section-head section-pad-x">
               <h2 id="type-title" className="section-title">All Data Types</h2>
-              <p className="muted section-lede">Every data type by category: what this scan looked for, what it found
-                and how much of it is masked. An example shows a value's shape, never a value from your files.</p>
+              <p className="muted section-lede">All {typeCount} data types, grouped by category. Types that were off
+                for this scan show what to do to include them next time. An example shows a value's shape, never a
+                value from your files.</p>
+              {/* web W85: the canvas's legend */}
+              <p className="muted rs-legend"><Badge variant="accent">Scanned</Badge> On for this scan
+                <Badge variant="outline">Off</Badge> Not looked for</p>
             </div>
             <div className="table-scroll">
               <Table aria-labelledby="type-title">
@@ -484,7 +500,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                             <span className="cell-stack"><span className="cell-strong">{t.name}</span>
                               <span className="mono cell-sub">{t.masked_example}</span></span>
                           </TableCell>
-                          <TableCell>{on ? <Badge variant="accent">On</Badge> : <Badge variant="outline">Off</Badge>}</TableCell>
+                          <TableCell>{on ? <Badge variant="accent">Scanned</Badge> : <Badge variant="outline">Off</Badge>}</TableCell>
                           {on ? (
                             <>
                               <TableCell className="num">{n.detected}
@@ -500,7 +516,11 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                               </TableCell>
                             </>
                           ) : (
-                            <TableCell colSpan={5} className="muted cell-last">Not looked for in this scan</TableCell>
+                            <>
+                              {[0, 1, 2, 3].map((i) => <TableCell key={i} className="num muted">—</TableCell>)}
+                              <TableCell className="muted cell-last">Not scanned · {canScanAgain
+                                ? <Link to={`/scans/${scan.id}/configure?again=1`}>turn on in Configure</Link> : "turn on in Configure"}</TableCell>
+                            </>
                           )}
                         </TableRow>
                       );
@@ -520,6 +540,14 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                       ];
                     })()),
                   ])}
+                  {/* web W85: the canvas's totals row */}
+                  <TableRow className="rs-total">
+                    <TableCell className="cell-first">All data types</TableCell>
+                    <TableCell className="muted">{onCount} of {typeCount} on</TableCell>
+                    <TableCell className="num">{totals.detected}</TableCell><TableCell className="num">{totals.redacted}</TableCell>
+                    <TableCell className="num">{totals.not_redacted}</TableCell><TableCell className="num">{totals.awaiting}</TableCell>
+                    <TableCell className="num cell-last">{masked(totals)}</TableCell>
+                  </TableRow>
                 </TableBody>
               </Table>
             </div>
@@ -537,8 +565,8 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
       <section aria-labelledby="file-title" className="card rs-table-card">
         <div className="section-head section-pad-x">
           <h2 id="file-title" className="section-title">By File</h2>
-          <p className="muted section-lede">After redacting, each file is checked position by position and scanned
-            again to confirm nothing was left behind.</p>
+          <p className="muted section-lede">After masking, we scan each redacted file again to check nothing sensitive
+            is left.</p>
         </div>
         <div className="table-scroll">
           <Table aria-labelledby="file-title">
@@ -668,14 +696,14 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
                 ))}
               </ul>
               <p className="muted" style={{ margin: 0 }}>{results.not_redacted_reasons.map((r) => r.count).join(" + ")} ={" "}
-                {totals.not_redacted} occurrences not redacted.</p>
+                {totals.not_redacted} not redacted.</p>
             </>
           )}
         </section>
         <section aria-labelledby="await-title" className="card section-pad rs-await">
           <div className="section-head">
             <h2 id="await-title" className="section-title"><span className="rs-hatch" aria-hidden="true" />Awaiting Review · {totals.awaiting}</h2>
-            <p className="muted section-lede">Detection is done; redaction is a separate job: choose a style, review a
+            <p className="muted section-lede">These items are ready to mask but need your approval first: review a
               preview, then approve. Nothing is masked until then.</p>
           </div>
           {totals.awaiting > 0 && (
@@ -686,7 +714,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
             </dl>
           )}
           {canRedact && totals.awaiting > 0 && (
-            <Button variant="default" size="xl" as={Link} to={`/scans/${scan.id}/redaction`}>Start Redaction Job</Button>
+            <Button variant="default" size="xl" as={Link} to={`/scans/${scan.id}/preview`}>Review {totals.awaiting} {totals.awaiting === 1 ? "Item" : "Items"}</Button>
           )}
         </section>
       </div>
@@ -750,17 +778,15 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
       {/* web W72: the canvas's Action Bar, on every tab */}
       {scan.state !== "draft" && (
         <div className="card footer-bar">
-          <p style={{ margin: 0 }}>The report includes every count on this page, the configuration used and each
-            file's verification.</p>
+          <p style={{ margin: 0 }}>The report includes every count on this page, the configuration used and the
+            verification result for each file.</p>
           <div className="header-actions">
-            <Button variant="outline" size="xl" as="a" href={api.reportUrl(scan.id)} download>
-              <Download aria-hidden="true" />Download Report
-            </Button>
-            {/* web W17 (PRD R8): the same numbers as a PDF to read or print */}
+            {/* web W85: Download Report is in the header, as the canvas. web W17 (PRD R8): the same numbers as a PDF to read or print */}
             <Button variant="outline" size="xl" as="a" href={api.reportPdfUrl(scan.id)} download>
               <Download aria-hidden="true" />PDF Report
             </Button>
-            {primary}
+            {/* web W85: the canvas's Open Redaction Preview */}
+            {canRedact ? <Button variant="default" size="xl" as={Link} to={`/scans/${scan.id}/preview`}>Open Redaction Preview</Button> : primary}
           </div>
         </div>
       )}
