@@ -15,12 +15,6 @@ async function noRawValues(page: Page) {
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
 }
 
-/** web W53: what a page folds under Advanced (the redaction job's options). web W72: Configure
- *  folds nothing, so there is nothing to open there. */
-async function openAdvanced(page: Page) {
-  const advanced = page.locator("summary", { hasText: "Advanced" });
-  if (await advanced.count()) await advanced.click();
-}
 
 async function uploadAndConfigure(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
   await page.goto("/scans/new");
@@ -264,7 +258,6 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
     await select.getByRole("button").first().click();
     await select.getByRole("option", { name: option }).click();
   };
-  await openAdvanced(page);  // web W54 (redesign R3): Asterisks and the options are under Advanced
   await page.getByRole("radio", { name: /^Asterisks/ }).check({ force: true });
   await choose("Asterisk character", /^#/);
   await choose("Asterisk length", "Fixed (8 characters)");  // web K17, W9
@@ -289,7 +282,6 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
 
 test("5. save the choices as a policy, start another scan from it, delete it", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await openAdvanced(page);
   // web W8: the category groups start closed
   await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   const phone = page.getByRole("switch", { name: "Phone number" });
@@ -306,7 +298,6 @@ test("5. save the choices as a policy, start another scan from it, delete it", a
 
   // A new scan starts from the pack; the saved policy brings the choices back.
   await uploadAndConfigure(page, [file("other.txt", SAMPLE_TXT)]);
-  await openAdvanced(page);
   await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   await expect(page.getByRole("switch", { name: "Phone number" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Use policy Support desk" }).click();
@@ -333,8 +324,6 @@ test("6. a data type's own label text is written to the copy", async ({ page }) 
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
-  await openAdvanced(page);  // web W54: label text is under Advanced
-  await page.getByText("Change per type").click();
   await page.getByRole("textbox", { name: "Label text for Email address" }).fill("WORK EMAIL");
   await shot(page, "15-label-text");
 
@@ -357,7 +346,6 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
-  await openAdvanced(page);  // web W54: label options are under Advanced
   const numbering = page.getByRole("group", { name: "Label numbering" });
   await numbering.getByRole("button").first().click();
   await numbering.getByRole("option", { name: "Number each value" }).click();
@@ -475,7 +463,7 @@ test("8a. a long file's viewers do not stretch the page", async ({ page }) => {
   await page.goBack();
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
-  await expect(page.getByRole("region", { name: "Redacted", exact: true })).toContainText("[EMAIL ADDRESS]");
+  await expect(page.getByRole("region", { name: "After · Exactly As It Will Be Written", exact: true })).toContainText("[EMAIL ADDRESS]");
   await pageEndsWithLayout(page);
 });
 
@@ -486,7 +474,7 @@ test("9. redaction job: original next to redacted, with the detection's detail",
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
-  const redacted = page.getByRole("region", { name: "Redacted", exact: true });
+  const redacted = page.getByRole("region", { name: "After · Exactly As It Will Be Written", exact: true });
   await expect(redacted).toContainText("[EMAIL ADDRESS]");
   await noRawValues(page);
   await redacted.getByRole("button", { name: /Email address, written as/ }).click();
@@ -495,7 +483,7 @@ test("9. redaction job: original next to redacted, with the detection's detail",
   await expect(detail).toContainText("Rule match");
 
   await page.getByRole("button", { name: /Show Original/ }).click();
-  const original = page.getByRole("region", { name: "Original", exact: true });
+  const original = page.getByRole("region", { name: "Before · What We Found", exact: true });
   await expect(original).toContainText("alex.morgan@example.com");
   await expect(redacted).not.toContainText("alex.morgan@example.com");
   await level(original.getByRole("button", { name: /alex\.morgan@example\.com/ }),

@@ -113,11 +113,11 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
     <>
       <PageHeader
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> / </span>
-          <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Redaction Job
+          <Link to="/scans">Discovery Scans</Link><span aria-hidden="true"> · </span>
+          <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> · </span>Redaction Job
         </nav>}
         title="Redaction Preview"
-        meta="Values are masked here; nothing is written until you approve."
+        meta="Check how your files will look before anything is changed. Values are masked here; nothing is written until you approve."
         actions={<Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/results`}>
           <ArrowLeft aria-hidden="true" />Back to Results
         </Button>} />
@@ -129,9 +129,10 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
       {preview.error && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}
         {data && " The findings below are from before that change."}</p>}
 
-      <div className="style-bar">
+      {/* web W72: the canvas's Preview Toolbar, a card */}
+      <div className="card style-bar">
         <span id="style-label" className="field-label">Style to apply</span>
-        <TabsList variant="line" className="tabs44" aria-labelledby="style-label">
+        <TabsList variant="pill" className="pv-styles" aria-labelledby="style-label">
           {styles.map((s) => (
             <TabsTrigger key={s} active={style === s}
                          onSelect={() => { setStyle(s); setChecked(false); if (compare === s) setCompare(null); }}>{STYLE_NAMES[s]}</TabsTrigger>
@@ -159,12 +160,24 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                            page: Number(/^page\/(\d+)$/.exec(r.place_key)?.[1]) || null }))}
                          onSet={(row, body) => act(() => api.setFindingDecision(scan.id, row.occurrence_id, body))} />
           <Removals data={data} />
-          <section aria-labelledby="approve-title" className="card section-pad">
-            <h2 id="approve-title" className="section-title">Approve Redaction</h2>
-            <label className="approve-check">
-              <Checkbox checked={checked} onCheckedChange={setChecked} aria-describedby="approve-text" />
-              <ApprovalText data={data} style={style} seen={seen} />
-            </label>
+          {/* web W72 (the canvas's Approval): one row: the tick and what it approves, then the actions */}
+          <section aria-labelledby="approve-title" className="card section-pad pv-approve">
+            <h2 id="approve-title" className="sr-only">Approve Redaction</h2>
+            <div className="pv-approve-row">
+              <label className="approve-check">
+                <Checkbox checked={checked} onCheckedChange={setChecked} aria-describedby="approve-text" />
+                <span className="pv-approve-text">
+                  <strong className="pv-approve-label">I've checked these samples and approve the redaction</strong>
+                  <ApprovalText data={data} style={style} seen={seen} />
+                </span>
+              </label>
+              <span className="header-actions">
+                <Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/redaction`}>Change Style</Button>
+                <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
+                  <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Redact"}
+                </Button>
+              </span>
+            </div>
             <NotPreviewed data={data} />
             {data.totals.keep_needs_review > 0 && (
               <p role="note" style={{ margin: 0 }}>
@@ -172,12 +185,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                 The detector was not sure they are personal data, so they stay in the copies unless you choose Redact for them above.
               </p>
             )}
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-              <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
-                <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Redact"}
-              </Button>
-              {!checked && <span className="muted">Tick the box above to turn on Approve and Redact.</span>}
-            </div>
+            {!checked && <span className="muted">Tick the box to turn on Approve and Redact.</span>}
           </section>
         </>
       )}

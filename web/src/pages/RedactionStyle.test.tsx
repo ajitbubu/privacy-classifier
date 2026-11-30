@@ -92,7 +92,6 @@ describe("Redaction Style (redaction job, step 1)", () => {
       "PUT /v1/upload-scans/s1/decisions/types/PHONE": { entity: "PHONE", decision: "redact" } });
     renderPage();
     await user.click(await screen.findByRole("radio", { name: /Black Out/ }));
-    await user.click(screen.getByText("Change per type"));
     await user.type(screen.getByRole("textbox", { name: "Label text for Phone number" }), "<TEL> ");
     const list = screen.getByRole("heading", { name: "How Each Style Looks" }).closest("section")!;
     expect(example(list, "Label")).toBe("[PERSON], [TEL ], [EMAIL ADDRESS]");
@@ -125,8 +124,8 @@ describe("Redaction Style (redaction job, step 1)", () => {
     const user = userEvent.setup();
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": DONE });
     renderPage();
-    await user.click(await screen.findByText("Change per type"));
-    expect(screen.getByText("All 4 data types use the default style")).toBeTruthy();
+    expect((await screen.findByRole("heading", { name: "Style by Data Type" })).closest("section")!.textContent)
+      .toContain("0 of 4 have an override");
     const table = screen.getByRole("table", { name: "Style by data type" });
     expect(within(table).getAllByRole("row")).toHaveLength(1 + 4);
   });
@@ -143,7 +142,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
     expect(screen.getByRole("group", { name: "Asterisks" })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Partial Mask" })).toBeNull();
     const live = screen.getByRole("complementary", { name: "Live Example" });
-    expect(within(live).getByText("XXXXX XXXXXX, +XX XXXXX XXXXX, XXXXX@XXXXXXX.XXX")).toBeTruthy();
+    expect(live.querySelector(".live-box")!.textContent).toBe("XXXXX XXXXXX, +XX XXXXX XXXXX, XXXXX@XXXXXXX.XXX");
     const after = live.querySelector("[aria-live]")!;
     expect(after.textContent).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
 
@@ -167,37 +166,36 @@ describe("Redaction Style (redaction job, step 1)", () => {
     }
   });
 
-  // web W54 (redesign R3): Label and Black Out on the main path; the rest under Advanced, closed
-  // unless the scan already uses something there
-  it("keeps Label and Black Out on the main path and the other styles under Advanced", async () => {
+  // web W72 (the canvas's 03 Redaction Style): every style in one grid, in the canvas's order; the
+  // options and the per-type styles are cards on the page, nothing folded (supersedes web W54)
+  it("shows every style in one grid, the options and per-type styles on the page", async () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND,
                 "GET /v1/upload-scans/s1": DONE, "GET /v1/limits": LIMITS });
     renderPage();
     const main = await screen.findByRole("radiogroup", { name: "Default Style" });
-    expect(within(main).getAllByRole("radio").map((r) => (r as HTMLInputElement).value)).toEqual(["blackout", "label"]);
-    const more = screen.getByRole("radiogroup", { name: "More Styles" });
-    expect(within(more).getAllByRole("radio").map((r) => (r as HTMLInputElement).value))
-      .toEqual(["asterisks", "partial", "generalize"]);
-    const advanced = more.closest("details")!;
-    expect(advanced.open).toBe(false);
-    expect(within(advanced).getByRole("heading", { name: "Label Options" })).toBeTruthy();
-    expect(within(advanced).getByRole("heading", { name: "Style by Data Type" })).toBeTruthy();
+    expect(within(main).getAllByRole("radio").map((r) => (r as HTMLInputElement).value))
+      .toEqual(["blackout", "asterisks", "label", "partial", "generalize"]);
+    expect(document.querySelector("details")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Label Options" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Style by Data Type" })).toBeTruthy();
   });
 
-  it("opens Advanced when the scan's style lives there, with it selected", async () => {
+  it("starts with the scan's own style selected", async () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/limits": LIMITS,
                 "GET /v1/upload-scans/s1": { ...DONE, config: { ...DONE.config, style: "partial" } } });
     renderPage();
-    const more = await screen.findByRole("radiogroup", { name: "More Styles" });
-    expect(more.closest("details")!.open).toBe(true);
-    expect((within(more).getByRole("radio", { name: /Partial Mask/ }) as HTMLInputElement).checked).toBe(true);
+    expect((await screen.findByRole("radio", { name: /Partial Mask/ }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it("opens Advanced when a data type has its own style or label text", async () => {
+  it("resets every per-type style to the default", async () => {
+    const user = userEvent.setup();
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/limits": LIMITS,
-                "GET /v1/upload-scans/s1": { ...DONE, config: { ...DONE.config, style_options: { label_text: { PHONE: "TEL" } } } } });
+                "GET /v1/upload-scans/s1": { ...DONE, config: { ...DONE.config, type_styles: { PHONE: "asterisks" } } } });
     renderPage();
-    expect((await screen.findByRole("radiogroup", { name: "More Styles" })).closest("details")!.open).toBe(true);
+    const card = (await screen.findByRole("heading", { name: "Style by Data Type" })).closest("section")!;
+    expect(card.textContent).toContain("1 of 4 have an override");
+    await user.click(within(card).getByRole("button", { name: "Reset All to Default" }));
+    expect(card.textContent).toContain("0 of 4 have an override");
   });
 
   // web W32: nothing to redact before detection has finished

@@ -22,9 +22,10 @@ import { api, ApiError } from "../api/client";
 import type { DocumentSpan, FileDocument, FilePage, Scan, Style } from "../api/types";
 import { DocumentPages, DocumentViewer, type DocRow, PAGE_EXTENSIONS } from "../components/DocumentViewer";
 import { errorCopy } from "../copy/errors";
-import { Button, Input, TabsList, TabsTrigger } from "../ds";
+import { Badge, Button, Input, TabsList, TabsTrigger } from "../ds";
 import { confidence, foundBy, lines, pieces, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
+import { CATEGORY_SHORT } from "../setup";
 import { STYLE_NAMES } from "../styleSamples";
 
 type Decision = { decision: "redact" | "keep" | null; reason?: string | null };
@@ -268,10 +269,16 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
           </div>
         )}
         {(shownPage || (!showPage && data && !data.unavailable_reason)) && (
-          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            Style: <strong className="dv-count">{STYLE_NAMES[style]}</strong> · <strong className="dv-count">{redactCount} redact</strong> ·{" "}
-            <strong className="dv-count">{spans.length - redactCount} keep</strong> in this file
-          </p>
+          // web W72 (the canvas's Before / After): the counts as a badge, the categories as chips
+          <div className="rv-counts">
+            <Badge variant="info">{STYLE_NAMES[style]} style</Badge>
+            <Badge variant="secondary">{redactCount} to mask · {spans.length - redactCount} left as is</Badge>
+            <span className="sr-only">in this file</span>
+            {[...new Set(spans.map((x) => x.span.category))].map((c) => (
+              <span key={c} className={`cchip cchip--${c}`}><span className="cchip-dot" aria-hidden="true" />
+                {CATEGORY_SHORT[c] ?? c} · {spans.filter((x) => x.span.category === c).length}</span>
+            ))}
+          </div>
         )}
       </div>
 
@@ -296,7 +303,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
         <div className="dv-panes">
           <DocumentViewer level="h3" selection={selected} rows={rows}
             left={{
-              id: "rv-orig", title: "Original",
+              id: "rv-orig", title: "Before · What We Found",
               sub: original ? "As read from the file" : "The text as shapes until you show it",
               action: canSeeOriginal && (original
                 ? <Button variant="outline" onClick={hideOriginal}><EyeOff aria-hidden="true" />Hide Original</Button>
@@ -304,20 +311,21 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
                 : <Button variant="outline" disabled={loadingOriginal}
                           onClick={() => (pageable ? setAsPage(true) : void showOriginal())}>
                     <Eye aria-hidden="true" />{loadingOriginal ? "Showing…" : "Show Original"}</Button>),
-              note: original && (
+              note: original ? (
                 <p role="status" className="banner banner-info">
                   <Info aria-hidden="true" />
                   <span>Shown because you asked, as a reviewer, and recorded on the scan's activity (who and
                     when, never the text).</span>
                 </p>
-              ),
+              ) : <p className="muted rv-foot">Values are masked on this screen too, so no one sees the originals while reviewing.</p>,
             }}
             right={{
-              id: "rv-red", title: "Redacted", sub: "What the copy will contain (values as shapes)",
-              note: data.sections.some((s) => s.output === "boxes") && (
+              id: "rv-red", title: "After · Exactly As It Will Be Written", sub: "What the copy will contain (values as shapes)",
+              note: data.sections.some((s) => s.output === "boxes") ? (
                 <p className="muted rv-foot">This PDF is written as page images: every redacted value is a
                   black box, whatever the style, and its text can't be selected.</p>
-              ),
+              ) : <p className="muted rv-foot">Masked text is replaced in the file itself: it can't be copied, searched
+                  or recovered from the redacted copy.</p>,
             }} />
 
           {detail()}

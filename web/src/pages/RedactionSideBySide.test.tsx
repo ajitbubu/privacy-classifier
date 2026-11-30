@@ -40,7 +40,7 @@ describe("Redaction job, side by side", () => {
   it("shows what the copy will contain next to the original, and the selected detection's detail", async () => {
     mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
     show();
-    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    const redacted = (await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).closest("section")!;
     expect(redacted.textContent).toContain("XXXX XXXX: [PERSON]");
     expect(redacted.textContent).toContain("XXXXX XXXX");  // kept: unchanged (as shapes until shown)
     const detail = screen.getByRole("complementary");
@@ -56,13 +56,13 @@ describe("Redaction job, side by side", () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
     show();
-    await screen.findByRole("heading", { name: "Redacted" });
+    await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" });
     fetchMock.mockImplementation(async (url: string) =>
       new Response(JSON.stringify(doc(String(url).includes("original=true"))), { status: 200 }));
     await user.click(screen.getByRole("button", { name: /Show Original/ }));
-    const original = screen.getByRole("heading", { name: "Original" }).closest("section")!;
+    const original = screen.getByRole("heading", { name: "Before · What We Found" }).closest("section")!;
     await waitFor(() => expect(original.textContent).toContain("Full name: Asha Verma"));
-    const redacted = screen.getByRole("heading", { name: "Redacted" }).closest("section")!;
+    const redacted = screen.getByRole("heading", { name: "After · Exactly As It Will Be Written" }).closest("section")!;
     expect(redacted.textContent).toContain("Full name: [PERSON]");
     expect(redacted.textContent).toContain("Debit card");  // kept, so the copy keeps it
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("original=true"))).toHaveLength(1);
@@ -92,7 +92,7 @@ describe("Redaction job, side by side", () => {
           redactions: [{ ...REDACTIONS[0], after: "█".repeat(10) }] },
         { locus: "pdf/page/1/form", where: "Page 1 · form fields", text: SHAPED, spans: SPANS, output: "removed", redactions: [] }] }) });
     show();
-    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    const redacted = (await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).closest("section")!;
     expect(within(redacted).getByRole("button", { name: "Person, covered by a black box" })).toBeTruthy();
     expect(redacted.textContent).not.toContain("[PERSON]");
     expect(redacted.textContent).toContain("Left out of the copy");
@@ -112,7 +112,7 @@ describe("Redaction job, side by side", () => {
                    redactions: [{ start: 11, end: 15, entity: "FIRST_NAME", after: "[FIRST NAME]",
                                   occurrence_ids: ["inner"] }] }] }) });
     show();
-    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
+    const redacted = (await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).closest("section")!;
     expect(redacted.textContent).toContain("XXXX XXXX: [FIRST NAME] XXXXX");
     const list = screen.getByRole("heading", { name: /Not Shown in the Text \(1\)/ }).closest("section")!;
     await user.click(within(list).getByRole("button", { name: "Email address" }));
@@ -132,8 +132,8 @@ describe("Redaction job, side by side", () => {
         redactions: [{ start: 6, end: 16, entity: "PERSON", after: "[PERSON]", occurrence_ids: ["o1"] }] },
       { locus: "pdf/page/1/form", where: "Page 1 · form fields", text: shaped, spans: [], output: "removed", redactions: [] }] }) });
     show();
-    const redacted = (await screen.findByRole("heading", { name: "Redacted" })).closest("section")!;
-    const original = screen.getByRole("heading", { name: "Original" }).closest("section")!;
+    const redacted = (await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).closest("section")!;
+    const original = screen.getByRole("heading", { name: "Before · What We Found" }).closest("section")!;
     const cells = (side: Element) => [...side.querySelectorAll<HTMLElement>(".sbs-line")]
       .map((cell) => [cell.style.getPropertyValue("--r"), cell.textContent]);
     expect(cells(original).map(([row]) => row)).toEqual(["4", "5", "6", "8", "9", "10"]);
@@ -163,7 +163,7 @@ describe("Redaction job, side by side", () => {
     const scan = { ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] } as unknown as Scan;
     const onSet = vi.fn();
     render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false} canSeeOriginal onSet={onSet} />);
-    await screen.findByRole("heading", { name: "Redacted" });
+    await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" });
     await userEvent.click(screen.getByRole("button", { name: "Show the Page" }));
     expect(await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).toBeTruthy();
     expect(screen.getByText(/PDF pages are written as images/)).toBeTruthy();
@@ -176,14 +176,14 @@ describe("Redaction job, side by side", () => {
     expect(screen.getByRole("heading", { name: "Not Shown in the Text (1)" })).toBeTruthy();
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("/pages/"))).toHaveLength(1);
     await userEvent.click(screen.getByRole("button", { name: "Show as Text" }));
-    expect(await screen.findByRole("heading", { name: "Redacted" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).toBeTruthy();
   });
 
   it("offers no page for a text file", async () => {
     mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
     const scan = { ...SCAN, files: [{ id: "f2", name: "notes.txt", extension: ".txt", findings_count: 2 }] } as unknown as Scan;
     render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false} canSeeOriginal onSet={vi.fn()} />);
-    await screen.findByRole("heading", { name: "Redacted" });
+    await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" });
     expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
   });
 
