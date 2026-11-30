@@ -62,7 +62,7 @@ def test_risk_ranks_every_hotspot(env, tmp_path):  # noqa: F811
 def test_bad_requests(env):  # noqa: F811
     store, _ = env
     for kwargs, code in (({"kind": "summary"}, "pack_required"),
-                         ({"kind": "summary", "pack": "PCI_DSS"}, "pack_not_found"),
+                         ({"kind": "summary", "pack": "SOX"}, "pack_not_found"),
                          ({"kind": "record"}, "scan_required"),
                          ({"kind": "record", "scan_id": "nope"}, "scan_not_found")):
         with pytest.raises(ReportError) as caught:

@@ -5,8 +5,10 @@ Measured 2026-11-15 with `tests/eval/broad.py` (now `pii_app.eval.broad`), rules
 
 ## Result
 
-Broad is defined and measured, and is **not offered** in Configure Detection or accepted by
-the API. On the evidence below it adds review work and no measured benefit.
+Broad is defined and measured. Until 2026-11-29 it was **not offered**; since then (gap T73,
+the user's choice in the Original Design handoff) Configure Detection offers it and the API
+accepts it. The evidence below still stands: it adds review work and has no measured benefit,
+and Configure says so ("More to review").
 
 ## What the levels do
 

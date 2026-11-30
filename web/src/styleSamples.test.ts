@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS as D, exampleTypes, sample, STYLES } from "./styleSamples";
+import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS as D, exampleTypes, optionsSummary, sample, STYLES } from "./styleSamples";
 import { CATALOG } from "./test/catalog";
 
 const [person, phone] = CATALOG.data_types;
@@ -88,5 +88,18 @@ describe("style samples", () => {
   it("builds the example sentence from selected types only", () => {
     expect(exampleTypes(CATALOG.data_types, ["EMAIL", "BANK_ACCOUNT"]).map((t) => t.id))
       .toEqual(["EMAIL", "BANK_ACCOUNT"]);
+  });
+
+  // gap T75: names keep each word's first letter (as redact._initials), only for name types
+  it("keeps the first letter of names when asked, as the writer does", () => {
+    const names = { ...D, partial_names: true };
+    const person = { id: "PERSON", label: "PERSON", masked_example: "XXXXX XXXXXX" };
+    expect(sample("partial", person, names)).toBe("·**** ·*****");
+    expect(sample("partial", { ...person, masked_example: "X. XX" }, names)).toBe("*. **");  // too short
+    expect(sample("partial", { ...person, masked_example: "X X X X X X X X" }, names)).toBe("* * * * * * * *");
+    expect(sample("partial", person)).toBe("***** **····");  // off: the partial mask as before
+    const phone = { id: "PHONE", label: "PHONE NUMBER", masked_example: "+XX XXXXX XXXXX" };
+    expect(sample("partial", phone, names)).toBe(sample("partial", phone));
+    expect(optionsSummary(names)).toContain("partial mask keeps the first letter of names");
   });
 });

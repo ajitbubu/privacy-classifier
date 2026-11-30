@@ -57,7 +57,7 @@ The user decides what the scan looks for before it starts, on one screen, withou
 
 | ID | Requirement | Priority | Status | Notes |
 |----|----|----|----|----|
-| C1 | Start from a saved policy, a regulation pack (DPDP, GDPR, HIPAA, PCI DSS, CCPA / CPRA, GLBA), or "everything" | Must | Partial | No PCI DSS or GLBA pack. Extra packs: UK GDPR, LGPD, PIPEDA, Australia, PDPA, APPI |
+| C1 | Start from a saved policy, a regulation pack (DPDP, GDPR, HIPAA, PCI DSS, CCPA / CPRA, GLBA), or "everything" | Must | Built | PCI DSS and GLBA added (gap T72), candidates without legal review like every pack. Extra packs: UK GDPR, LGPD, PIPEDA, Australia, PDPA, APPI |
 | C2 | Data types are grouped by category (PI, PHI, PFI, sensitive, online identifiers, credentials, custom); a category switch turns the whole group on or off | Must | Built | Each category is a group that opens and closes, with its count (web W8); Custom is always shown, and says how to add the first custom type |
 | C3 | Each data type has its own on / off switch; off means it is not detected, not reported and not redacted | Must | Built | |
 | C4 | A summary line always shows how many types are on, by category | Must | Built | Categories with 0 on are hidden; no test checks the per-category numbers |

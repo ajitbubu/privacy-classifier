@@ -7,11 +7,18 @@
  * which a scan never changes in place. Every figure says which it is. Zero found is never
  * shown as safe: the tiles stay neutral and the copy says what was read.
  *
- * web W39 (Scorecard layout): number tiles with an 8-week trend where a weekly series exists
- * (found and redacted), the period as a 4 / 8 / 12 weeks switch, then a 2x2 grid of the weekly
- * chart, categories, risk hotspots and active scans, and the regulation packs as rows of bars.
+ * web W72 (the canvas's 00a Overview): the design system's stat cards with icons, Needs Your
+ * Attention in four columns, the weekly chart beside the categories, risk hotspots beside the
+ * active scans, then Policies in Use: the packs whose data types were found, as tiles. The
+ * period is a select (4, 8 or 12 weeks). The canvas's sample hints this app does not record
+ * (files this week, unique values, source runs in Active Scans, pack regions) are left out.
+ *
+ * web W83 (the handoff): the greeting above the title, the canvas's line under it, its date
+ * range (7 days, 30 days, 8 weeks, 90 days: the weekly chart's buckets; the totals are all
+ * time, and say so), Files Scanned back in the tiles, the awaiting card opening the redaction
+ * preview, Risk Hotspots' All Sources, and each pack's region.
  */
-import { Plus, TriangleAlert } from "lucide-react";
+import { Database, EyeOff, FileText, Plus, Search, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -19,17 +26,18 @@ import { api } from "../api/client";
 import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types";
 import { CATEGORY_LABELS, CATEGORY_SHORT } from "../categories";
 import { CountTile, redactedShare } from "../components/CountTile";
-import { ScoreTile } from "../components/ScoreTile";
 import { niceMax, WeeklyBarChart, WeeklyLegend } from "../components/WeeklyBarChart";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
 import { ScanStateBadge } from "../status/badges";
 import { PageHeader } from "../components/PageHeader";
 
 const format = (n: number) => n.toLocaleString("en-US");
-const PERIODS = ["4", "8", "12"];
+// web W83: the canvas's date range, as weeks of the chart (/v1/overview weeks=1..26)
+const PERIODS = [{ value: "1", label: "Last 7 days" }, { value: "4", label: "Last 30 days" },
+                 { value: "8", label: "Last 8 weeks" }, { value: "13", label: "Last 90 days" }];
 // web K16
 const RISK: Record<Risk, { label: string; variant: "destructive" | "warning" | "secondary" }> = {
   high: { label: "High", variant: "destructive" },
@@ -57,7 +65,7 @@ export function attentionCopy(item: AttentionItem): { title: string; fix: string
                fix: item.scans === 1
                  ? `${item.scan_name} needs a decision before these are redacted.`
                  : `In ${plural(item.scans, "scan")}. ${item.scan_name} has the most.`,
-               cta: "Review", to: `/scans/${item.scan_id}/results` };
+               cta: "Review", to: `/scans/${item.scan_id}/preview` };  // web W83: the canvas's Review
     case "source_failed": {
       const copy = item.error_code ? errorCopy(item.error_code) : null;
       return { title: `${item.source_name} couldn't be scanned`,
@@ -93,17 +101,12 @@ export function Overview() {
   return (
     <>
       <PageHeader title="Overview"
-        crumbs={actor && <span className="breadcrumb">{greeting(new Date().getHours())}, {actor}</span>}
+        crumbs={actor ? <span className="breadcrumb">{greeting(new Date().getHours())}, {actor}</span> : undefined}
+        meta="Where sensitive data lives across your sources, and how much of it is protected."
         actions={<div className="header-actions">
-          <div role="radiogroup" aria-label="Period for the weekly chart" className="seg period-seg">
-            {PERIODS.map((n) => (
-              <label key={n}>
-                <input type="radio" name="period" className="sr-only" value={n} checked={weeks === n}
-                       onChange={() => setWeeks(n)} />
-                <span>{n} weeks</span>
-              </label>
-            ))}
-          </div>
+          <Select size="lg" value={weeks} aria-label="Date range"
+                  options={PERIODS}
+                  onValueChange={(value: string) => setWeeks(value)} />
           {canRun ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
@@ -117,18 +120,20 @@ export function Overview() {
       )}
 
       <section aria-label="Key numbers" className="kpis" aria-busy={!data}>
-        <ScoreTile label="Sources Connected" value={data ? format(data.sources.connected) : "—"}
-                   hint={data && (data.sources.failing
-                     ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
-                     : <span className="kpi-hint">Scheduled scan jobs</span>)} />
-        <ScoreTile label="Files and Tables Scanned" value={data ? format(data.uploads.files + data.sources.assets_scanned) : "—"}
-                   hint={data && <span className="kpi-hint">{format(data.uploads.files)} uploaded · {format(data.sources.assets_scanned)} in sources</span>} />
-        <ScoreTile label="Found in Uploads" value={uploads ? format(uploads.found) : "—"}
-                   trend={data?.weeks.map((w) => w.found)} trendLabel={`Line: found by week, last ${weeks} weeks`} tone="tint"
-                   hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
-        <ScoreTile label="Redacted" value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
-                   trend={data?.weeks.map((w) => w.redacted)} trendLabel={`Line: items redacted by week, last ${weeks} weeks`}
-                   hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
+        <StatCard label="Sources Connected" value={data ? format(data.sources.connected) : "—"} tone="sky"
+                  icon={<Database aria-hidden="true" />}
+                  hint={data && (data.sources.failing
+                    ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
+                    : <span className="kpi-hint">Scheduled scan jobs</span>)} />
+        <StatCard label="Files Scanned" tone="green" icon={<FileText aria-hidden="true" />}
+                  value={uploads ? format(uploads.files) : "—"}
+                  hint={uploads && <span className="kpi-hint">In uploads, all time</span>} />
+        <StatCard label="Sensitive Items Found" tone="violet" icon={<Search aria-hidden="true" />}
+                  value={uploads ? format(uploads.found) : "—"}
+                  hint={data && <span className="kpi-hint">items in uploads · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
+        <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />}
+                  value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
+                  hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
       </section>
 
       {data && (
@@ -165,8 +170,18 @@ export function Overview() {
         </section>
       )}
 
-      <div className="score-grid">
-        <section aria-labelledby="cat-title" className="card section-pad ov-cats">
+      <div className="ov-row">
+        <section aria-labelledby="trend-title" className="card section-pad ov-wide">
+          <div className="section-bar">
+            <div>
+              <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
+              <p className="page-lede">Items in uploads, {PERIODS.find((p) => p.value === weeks)!.label.toLowerCase()}.</p>
+            </div>
+            <WeeklyLegend />
+          </div>
+          {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
+        </section>
+        <section aria-labelledby="cat-title" className="card section-pad ov-cats ov-narrow">
           <div>
             <h2 id="cat-title" className="section-title">Sensitive Data by Category</h2>
             <p className="page-lede">Items in uploads. Light bar is everything found; solid bar is what's redacted.</p>
@@ -181,13 +196,16 @@ export function Overview() {
           )}
         </section>
 
-        <section aria-labelledby="hot-title" className="card ov-table-card">
+      </div>
+
+      <div className="ov-row">
+        <section aria-labelledby="hot-title" className="card ov-table-card ov-narrow">
           <div className="section-bar section-bar--center section-pad-x">
             <div>
               <h2 id="hot-title" className="section-title">Risk Hotspots</h2>
               <p className="page-lede">Uploads and sources with the most sensitive data not redacted.</p>
             </div>
-            <Button variant="link" as={Link} to="/findings">View All</Button>
+            <Button variant="link" as={Link} to="/sources">All Sources</Button>
           </div>
           {data && data.hotspots.length === 0 ? (
             <p className="page-lede section-pad-x">Nothing found is waiting to be redacted.</p>
@@ -232,7 +250,7 @@ export function Overview() {
           )}
         </section>
 
-        <section aria-labelledby="act-title" className="card section-pad ov-active score-span">
+        <section aria-labelledby="act-title" className="card section-pad ov-active ov-wide">
           <div className="section-bar section-bar--center">
             <h2 id="act-title" className="section-title">Active Scans</h2>
             <Button variant="link" as={Link} to="/scans">
@@ -262,53 +280,26 @@ export function Overview() {
         </section>
       </div>
 
-      {/* web W53 (redesign R3): trends no regulation requires, folded under More. */}
-      <details className="card advanced ov-more">
-        <summary className="advanced-summary"><span className="advanced-title">More</span>
-          <span className="muted">Found and redacted by week, redaction by regulation pack</span></summary>
-        <section aria-labelledby="trend-title" className="adv-section">
-          <div className="section-bar">
-            <div>
-              <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
-              <p className="page-lede">Items in uploaded files, last {weeks} weeks. Found when a scan finished; redacted when its redaction finished.</p>
-            </div>
-            <WeeklyLegend />
-          </div>
-          {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
-        </section>
-        <section aria-labelledby="reg-title" className="adv-section">
-          <div className="section-bar">
-            <div>
-              <h2 id="reg-title" className="section-title">Redaction by Regulation Pack</h2>
-              <p className="page-lede">How much of the upload data each pack's data types cover is redacted. A pack names data types; it doesn't establish that the regulation applies. One upload or source can count under several packs, so these don't add up.</p>
-            </div>
-            <Button variant="link" as={Link} to="/policies">Manage Policies</Button>
-          </div>
-          <div className="ov-regs ov-regs--rows">
-            {data?.regulations.map((g) => {
-              const share = g.found > 0 ? Math.min(100, (g.redacted / g.found) * 100) : 0;
-              const holders = g.upload_scans + g.sources;
-              return (
-                <Link key={g.id} className="row-link ov-reg" to="/policies" aria-label={`${g.label}: ${redactedShare(g.found, g.redacted)} of upload items redacted. Open Policies.`}>
-                  <span className="ov-reg-head">
-                    <span className="cell-strong">{g.label}</span>
-                    <Badge variant="secondary">{plural(g.upload_scans, "upload")} · {plural(g.sources, "source")}</Badge>
-                  </span>
-                  <span className="ov-reg-bar">
-                    <span role="img" aria-label={`${g.label}: ${redactedShare(g.found, g.redacted)} of upload items redacted`}
-                          className="ov-bar"><span style={{ width: `${share}%` }} /></span>
-                    <span className="num ov-reg-pct">{redactedShare(g.found, g.redacted)}</span>
-                  </span>
-                  <span className="num cell-sub">
-                    {holders === 0 ? "Nothing of this pack found yet"
-                      : <>{plural(g.found, "item")} in uploads · <strong className="ov-strong">{format(g.found - g.redacted)}</strong> need action</>}
-                  </span>
-                </Link>
-              );
-            })}
-          </div>
-        </section>
-      </details>
+      <section aria-labelledby="reg-title" className="card section-pad">
+        <div>
+          <h2 id="reg-title" className="section-title">Policies in Use</h2>
+          <p className="page-lede">Regulation packs whose data types your scans found. A pack names data types; it doesn't establish that the regulation applies.</p>
+        </div>
+        {data && (data.regulations.some((g) => g.upload_scans + g.sources > 0) ? (
+          <ul className="ov-regs">
+            {data.regulations.filter((g) => g.upload_scans + g.sources > 0).map((g) => (
+              <li key={g.id} className="ov-reg">
+                <span className="cell-stack">
+                  <span className="cell-strong">{g.label}</span>
+                  <span className="cell-sub">{g.region ?? ""}{g.region ? " · " : ""}{g.found > 0 ? `${redactedShare(g.found, g.redacted)} of upload items redacted` : "No upload items"}</span>
+                </span>
+                <Badge variant="accent">{plural(g.upload_scans, "upload")} · {plural(g.sources, "source")}</Badge>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="page-lede">No pack's data types have been found yet.</p>)}
+        <div><Button variant="link" as={Link} to="/policies">Manage Policies</Button></div>
+      </section>
     </>
   );
 }

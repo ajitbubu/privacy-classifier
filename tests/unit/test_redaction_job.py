@@ -36,6 +36,18 @@ def test_the_redaction_job_sets_the_style_after_detection(client):  # noqa: F811
     assert body == "Name: Alex Morgan\nEmail: ########\nPhone: ########\n"
 
 
+# gap T75: the first letter of names is an option the job keeps, and refuses as anything but a bool
+def test_the_job_keeps_the_first_letter_of_names_option(client):  # noqa: F811
+    scan_id = detected(client)
+    response = client.put(style_url(scan_id), json={
+        "style": "partial", "style_options": {"partial_names": True}}, headers=NAMED)
+    assert response.status_code == 200, response.text
+    assert response.json()["config"]["style_options"]["partial_names"] is True
+    refused = client.put(style_url(scan_id), json={
+        "style": "partial", "style_options": {"partial_names": "sometimes"}}, headers=NAMED)
+    assert refused.status_code == 422
+
+
 # web W32: options changed after a preview make its approval stale
 def test_a_style_changed_after_the_preview_asks_to_preview_again(client):  # noqa: F811
     scan_id = detected(client)

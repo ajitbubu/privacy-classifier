@@ -25,6 +25,9 @@ from typing import Any
 VERSIONS: dict[str, str] = {
     "starter-multi-jurisdiction/0.2.0":
         "6795bbcfcbe1b63b9de1eb735e9f6bef4ea9abfdc37dd78167cb3e3d2c9dccbc",
+    # gap T72: PCI DSS and GLBA added
+    "starter-multi-jurisdiction/0.3.0":
+        "445d6a5fc7f217615b0c0d5261456f9b11695693ce0cef7b330fe2f578370934",
 }
 
 

@@ -61,7 +61,8 @@ Defaults taken in this plan (each keeps an approved review decision; the user ma
   redaction-progress banner on Results (ui design 1C, 2D), and the Decisions table, Keep with a
   reason and the "something changed" dialog in Preview (ui eng D17, D27; ui design 3B).
 - **K12 — PCI DSS and GLBA packs wait for legal-reviewed rules** (PRD C1 stays Partial until then).
-  The Overview lists only packs that exist.
+  The Overview lists only packs that exist. *Departure, 2026-11-29:* the user chose to build them
+  now (gap T72), as candidates without legal review like every other pack (gap T70: no sign-off).
 - **K13 — Connectors that do not exist are shown as not available,** never as connected. SharePoint
   stays client credentials (no delegated sign-in); there is no scanning agent.
 - **K14 — One approver.** The Redaction Job design's second approver and Send Back are a later task.
@@ -383,7 +384,7 @@ Each task cites the PRD rows it closes; its code and tests cite `web W<n>` and t
   the style each category was masked with most. A passed check reads "Every copy checked", never
   "verified clean". Not drawn: the canvas's global masking rules and regulation overrides (styles
   are chosen per job and per type, K22) and the second approver (K14).
-- [ ] **W29** PCI DSS and GLBA packs, after legal-reviewed rules (K12). (C1)
+- [x] **W29** PCI DSS and GLBA packs (K12, departed from: built as gap T72, candidates without legal review). (C1)
 - [x] **W30** Scan again with a different configuration, without uploading again. (C10) Built
   2026-11-23: POST .../rescan takes `config` (a ScanConfig, checked and with custom-type definitions
   copied in as at start; not with `mode` or `only`); the scan's style, style options and per-type
@@ -848,6 +849,132 @@ and the outside-voice fixes). Persona homes reverse Data Inventory eng D9 at the
   shell/PersonaHome.tsx ("/" replaced by the home, or /overview), shell/PersonaSwitch.tsx in the
   top bar and, on a phone, the sidebar's drawer; ROUTES.overview and the palette's `g o` moved
   to /overview; e2e flow 12 chooses Security and Legal, reloads, and checks Lookup stays.
+
+## Phase 8: the Original Design canvas, five personas (2026-11-29)
+
+Look: DESIGN.md, rewritten to the AI Data Discovery canvas's Original Design page (the Data
+Safeguard design system as drawn), except connectors. From its Sentinel Revamp page: the five
+personas, their flows and the section names. Only real data: a canvas card that needs data the
+app does not keep is left out. Supersedes W64's look (Archivo, Atkinson, Control Room density)
+and W67's four personas.
+
+- [x] **W68** The look back to the canvas: the design system's tokens (hex, AA; primary #086DE8
+  and two dark shades off by AA), Inter self-hosted, 14 px body, cards (20.8 px corners, shadow
+  and hairline ring), the page header and steps as cards, 44 px controls, the design system's
+  navy rail (icon over name, ID-PRIVACY®, "AI Data Discovery"), the top bar as a card.
+  Built 2026-11-29: tokens.css, app.css (base, shell, page header, cards), shell/Sidebar.tsx (the
+  design system's Sidebar, routed clicks, a drawer below 768 px), shell/TopBar.tsx (UserPill);
+  Archivo, Atkinson and JetBrains Mono removed.
+- [x] **W69** Five personas (CPO / CISO, DPO / Privacy Analyst, Data Steward, Data / Platform
+  Engineer, Compliance Auditor): the rail's order with the home first and marked, "/" opens the
+  home, one top-bar action (hidden on its own page). Nothing hidden, nothing granted. A stored
+  persona from W67 reads as none.
+  Built 2026-11-29: shell/persona.ts (PERSONAS: order, action, flow), sections.ts `sectionsFor`
+  takes an order; the W64 group headings removed.
+- [x] **W70** The canvas's section names: Data Catalog, Findings & Review, Discovery Scans,
+  Protection Studio, Audit & Compliance; page titles and breadcrumbs follow. Sources keeps its
+  name and page.
+- [x] **W71** "Your flow": the persona's steps above every page, the current one marked, earlier
+  ones ticked, the next one a click away; "Not part of your flow" off it. A step on one scan's
+  page links only when the address names a scan.
+  Built 2026-11-29: shell/FlowStepper.tsx (`stepIndex`), in AppShell.
+- [x] **W72** Each canvas screen matched with real data: Overview (stat cards with icons, Needs
+  Your Attention, by category, risk hotspots, active scans, policies in use), Choose Data,
+  Configure Detection, Redaction Style, Scan in Progress and its states, Running Scans, Scan
+  Results and its log, Redaction Preview; cards without data left out and listed.
+  Built 2026-11-29, one commit per screen. Reverses web W53 and W54's folds (Configure's and
+  Redaction Style's Advanced, Overview's More): the canvas folds nothing. Left out, no data
+  yet: a 0-100 risk score, % protected by technique, regions and business domains, owners per
+  asset, files scanned this week, source runs in Active Scans, pack regions on the Overview,
+  findings per file while it runs, a page or sheet count before a scan, Configure's detection
+  preview on one file before the scan (no endpoint), the redacted log's search by file or place,
+  a reason per item awaiting review, the "keep the first letter of names" option, and the Broad
+  confidence level. A stopped scan's unread files no longer count as scanned (percent, Files
+  Done). Every persona and page fits a 390 px phone with no sideways scroll.
+
+## Phase 9: the Sentinel Revamp look, every screen handed off (2026-11-29)
+
+Look: DESIGN.md, rewritten to the canvas's Sentinel Revamp page (the user's choice at handoff:
+"Sentinel, its look too"). Connectors stay out (S4 Data Sources, Add Source, Choose Data's source
+mode). Only real data; gaps listed. Handoff spec: the Sentinel Handoff artifact. Supersedes
+Phase 8's look; keeps its personas, flows, section names and every built feature.
+
+- [x] **W73** The Sentinel shell and tokens: top bar full width and sticky (mark, Search, Viewing
+  as, the persona's action, theme, person), the white 232 px sidebar (role label, Home, active
+  scan count, New Scan, the masked-evidence footer), 8 px cards with a hairline and soft shadow,
+  the page header off its card, category chips with marker shapes, KPI cards without icons, Next
+  Best Action on the persona's home from GET /v1/overview's attention list (nothing when none of
+  the persona's kinds waits). Built 2026-11-29: styles/tokens.css, app.css, shell/TopBar.tsx,
+  Sidebar.tsx, AppShell.tsx, NextBestAction.tsx.
+- [x] **W74** Findings & Review as S2: Review Queue, Breakdown (categories, top data types) and
+  Redaction Log (GET /v1/redaction jobs) views; Review Next Finding; uploads and sources apart;
+  every built filter kept.
+- [x] **W75** Overview as S1: High-Risk Systems from the Data Catalog, the redaction style mix,
+  the riskiest systems; upload items and source values apart.
+- [x] **W76** Data Catalog as S3: the chosen system's detail beside the list (its figures and its
+  objects with personal data); filters, export and owners kept.
+- [x] **W77** Audit & Compliance as S5: an audit log of reports made and redactions approved,
+  newest first. No control matrix or readiness claim without legal review.
+- [x] **W78** Scan in Progress as F4: Found So Far, the finished files' counts by category,
+  mid-scan (GET /v1/upload-scans/{id}/results, polled when a file finishes).
+- [x] **W79** Discovery Scans as F5: number cards (Running, Paused, Queued, Failed in the
+  period), each naming its scans; Queued says what it waits for.
+- [x] **W80** Upload as F1 Choose What to Scan, with its Summary (source and file count, scope,
+  exact size).
+  Already matched in Phase 8 and restyled by W73: F2 Configure Detection, F3 Protection Studio
+  (Redaction Style), F6 Redaction Preview.
+  Left out, no data or against product rules: risk scores and a Critical level; S1's
+  per-source by-family bars, domain by region heatmap, environment and region filters, board
+  report; S2's false-positive rate, average confidence, escalation, SLA, assign policy, record
+  counts and finding numbers; S3's lineage, owners per object (one owner per source), business
+  domain, environment, region and record counts; S5's control matrix, evidence packs and
+  signing, attestation and readiness; the user's job title (the role in words instead); F1's archive, OCR and "only what changed" switches and time estimate;
+  F2's detector switches, confidence slider (Strict / Balanced kept), pre-scan detection preview,
+  PCI DSS, GLBA and Custom packs, a "PII" family; F3's technique tabs beyond the real styles
+  (suppression, k-anonymity, format-preserving, remove value), scope and write-to choices,
+  re-identification risk, utility score, three-person approval and persona acting; F4's rows,
+  scan mode, short job id and live findings feed; F5's mode column, schedule times, pause
+  reasons. Stopped stays neutral (not the canvas's red); the scan and redaction flows stay apart.
+
+## Phase 10: back to the Original Design, every page as the handoff draws it (2026-11-29)
+
+The user's handoff of the canvas's Original Design page (HANDOFF.md, pasted 2026-11-29): "The
+Sentinel revamp is not in scope". The user's choices: the Original Design look, personas out;
+the 4-step wizard with Redaction Style before the scan (as the redaction job's starting point;
+preview and approval still after results); the backend built for what the canvas needs (gap
+T72-T75); Sources, the Add Source drawer and Choose Data's source mode restyled with no change
+to connector logic, forms' fields or saved sources. Supersedes Phase 9.
+
+- [x] **W81** The Original Design look back: tokens, the navy rail, the top bar card, cards;
+  Next Best Action removed. Phase 9's page additions kept in the Original tokens.
+- [x] **W82** Personas out (Viewing as, Your flow, persona homes); "/" opens the Overview; the
+  canvas's section names and order: Overview, Sources, Scans, Findings, Policies, Redaction,
+  Reports, then Detection, Data Inventory and Lookup.
+- [x] **W83** Overview as the canvas draws it: greeting above the title, the date range (7 days,
+  30 days, 8 weeks, 90 days), Sources Connected, Files Scanned, Sensitive Items Found, Redacted;
+  the awaiting card opens the preview; Risk Hotspots' All Sources; Policies in Use with regions.
+  The Sentinel extras (style mix, riskiest systems) removed.
+- [x] **W84** Scan in Progress and Running Scans as the canvas draws them: the state lines, the
+  stopped header, the time block per state, file kinds, the activity's live row, Configuration
+  Used as one line per part with a read-only full view, the row stop dialogs. The Sentinel extras
+  (number cards, Found So Far) removed.
+- [x] **W85** Scan Results as the canvas draws it: the subtitle and header buttons, the duration
+  range, all data types with totals, the verification wording, What Was Redacted with numbered
+  pages, reasons with a Review button each, Open Redaction Preview.
+- [x] **W86** The 4-step wizard: Choose Data · Configure Detection · Redaction Style · Scan.
+  Choose Data's "Where is the data?" cards; Configure's pack and saved-policy dropdowns and
+  Continue; Redaction Style before the scan (its choices go into the scan's configuration), with
+  Start Scan.
+- [x] **W87** Choose Data's source mode: pick a connected source, what it holds (read-only, from
+  the Data Inventory), its problem with the fix, and Scan Now (the source's own settings; no
+  per-scan scope).
+- [x] **W88** Sources as the canvas draws it: the table's columns, row actions, connector groups
+  (built connectors only), and the Add Source drawer in two steps (choose a connector, then the
+  server's own form, schedule, Test Connection, Save and Scan).
+- [x] **W89** Redaction Preview as the canvas draws it: the sample pager, the override note,
+  Approve and Run, "Your original files stay untouched."
+- [x] **W90** The backend items in the UI: PCI DSS and GLBA packs (gap T72), Broad (gap T73),
+  Configure's Detection Preview (gap T74), Keep the first letter of names (gap T75). Built 2026-11-29, with Configure as the canvas: a Regulation pack dropdown, "or", a Saved policy dropdown (the policy list kept for updating and deleting), the saved-policy line, the empty-selection line, the subtitle.
 
 ## PRD coverage
 

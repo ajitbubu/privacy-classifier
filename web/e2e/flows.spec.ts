@@ -5,7 +5,7 @@
  */
 import { expect, type Locator, type Page, test } from "@playwright/test";
 
-import { file, RAW_VALUES, SAMPLE_CSV, SAMPLE_TXT } from "./fixtures";
+import { file, RAW_VALUES, SAMPLE_CSV, SAMPLE_TXT, startScan } from "./fixtures";
 
 const shot = (page: Page, name: string) =>
   page.screenshot({ path: `e2e/screenshots/${name}.png`, fullPage: true });
@@ -15,10 +15,6 @@ async function noRawValues(page: Page) {
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
 }
 
-/** web W53: packs, switches, custom types and confidence are under Configure's Advanced. */
-async function openAdvanced(page: Page) {
-  await page.locator("summary", { hasText: "Advanced" }).click();
-}
 
 async function uploadAndConfigure(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
   await page.goto("/scans/new");
@@ -34,11 +30,16 @@ async function uploadAndConfigure(page: Page, files: { name: string; mimeType: s
 test("1. upload → configure → start detection", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV),
                                   file("scan.pdf", "not really a pdf")]);
-  // web W53 (redesign R5): every built-in data type, with the packs folded under Advanced
+  // web W53 (redesign R5), W72: every built-in data type to start; the packs on the page, none chosen
   await expect(page.getByRole("status").filter({ hasText: "Every built-in data type" })).toBeVisible();
-  await expect(page.getByRole("radio", { name: /^GDPR/ })).toBeHidden();
+  await expect(page.getByRole("group", { name: "Regulation pack" })).toContainText("Everything");  // web W90: a dropdown
+  // gap T74: the Detection Preview on one file, as shapes, before the scan
+  await page.getByRole("button", { name: "Preview This File" }).click();
+  await expect(page.getByText("Detected with these settings")).toBeVisible();
+  await expect(page.getByRole("table", { name: "Detection Preview findings" })).toContainText("Email address");
+  await noRawValues(page);
   await shot(page, "2-configure");
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Upload");
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
   await shot(page, "4-progress-done");
@@ -46,7 +47,7 @@ test("1. upload → configure → start detection", async ({ page }) => {
 });
 
 // web W7 (PRD U4, U9): the upload is named, the person continues while a file still uploads,
-// and Start Detection waits for it.
+// and Start Scan waits for it.
 test("1b. name the upload and continue while a file uploads", async ({ page }) => {
   let release = () => {};
   const held = new Promise<void>((resolve) => { release = resolve; });
@@ -63,12 +64,16 @@ test("1b. name the upload and continue while a file uploads", async ({ page }) =
   await expect(page.getByText("Uploaded", { exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
-  await expect(page.getByText("1 file is still uploading. Detection can start once it has.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Start Detection/ }).first()).toBeDisabled();
+  // web W86: Configure continues while it uploads; Start Scan, on Redaction Style, waits for it
+  await page.getByRole("button", { name: /^Continue/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Choose Redaction Style", level: 1 })).toBeVisible();
+  await expect(page.getByText(/1 file is still\s+uploading\. The scan can start once it has\./)).toBeVisible();
+  const start = page.getByRole("button", { name: /Start Scan/ }).first();
+  await expect(start).toBeDisabled();
 
   release();
-  await expect(page.getByRole("button", { name: /Start Detection/ }).first()).toBeEnabled();
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await expect(start).toBeEnabled();
+  await start.click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("W7 branch files");
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible();
   await page.goto("/scans");
@@ -105,7 +110,7 @@ test("1c. a large file goes in pieces and resumes after a dropped connection", a
 async function startMany(page: Page, count: number) {
   const many = Array.from({ length: count }, (_, i) => file(`batch-${i}.txt`, SAMPLE_TXT));
   await uploadAndConfigure(page, many);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   const pause = page.getByRole("button", { name: "Pause", exact: true });
   await expect(pause).toBeVisible();
   await pause.click();
@@ -113,8 +118,8 @@ async function startMany(page: Page, count: number) {
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("then pause. Nothing is lost");
   await dialog.getByRole("button", { name: "Pause After This File" }).click();
-  // web K2: the file in hand finishes, then the scan pauses.
-  await expect(page.getByText(/Resume continues with the next file/)).toBeVisible();
+  // web K2, W84: the file in hand finishes, then the scan pauses (the canvas's paused line).
+  await expect(page.getByText("The scan is paused. Nothing is lost. Resume when you're ready.")).toBeVisible();
 }
 
 test("2a. pause → pausing → paused → resume", async ({ page }) => {
@@ -134,14 +139,14 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
   await expect(dialog).toContainText("won't be scanned");  // web K3
   await shot(page, "6-stop-dialog");
   await dialog.getByRole("button", { name: "Stop Scan" }).click();
-  await expect(page.getByText(/Stopped with partial results/)).toBeVisible();
+  await expect(page.getByText(/files scanned · \d+ findings? ready to review/)).toBeVisible();  // web W84
   await shot(page, "7-stopped");
 
   // The files the stop left unscanned can be scanned later; the rest keep their results.
-  await page.getByRole("button", { name: /^Scan the Other \d+ Files?$/ }).click();
+  await page.getByRole("button", { name: /^Scan Remaining \d+ Files?$/ }).click();
   await expect(page.getByRole("link", { name: "View Results" })).toBeVisible({ timeout: 90_000 });
-  await expect(page.getByText(/Stopped with partial results/)).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /Scan the Other/ })).toHaveCount(0);
+  await expect(page.getByText(/^This scan was stopped\./)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Scan Remaining/ })).toHaveCount(0);
   await page.goto("/scans");
   await expect(page.getByRole("heading", { name: "Running Scans", exact: true })).toBeVisible();
   await shot(page, "8-running-scans");
@@ -149,9 +154,9 @@ test("2b. stop with confirmation keeps partial results", async ({ page }) => {
 
 test("3. preview → approve → run → download", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
-  await expect(page.getByText(/awaiting review\./)).toBeVisible();
+  await expect(page.getByText(/\+ \d+ awaiting review$/)).toBeVisible();
   await shot(page, "9-results-before");
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
@@ -189,11 +194,12 @@ test("3. preview → approve → run → download", async ({ page }) => {
   await noRawValues(page);
   await shot(page, "10b-preview-compare");
 
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
   await shot(page, "11-results-after");
   await noRawValues(page);
 
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(body).not.toContain("alex.morgan@example.com");
@@ -217,7 +223,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
 
   // web W13 (PRD R5): What Was Redacted is the Redacted Log, a row per value: what the copy
   // holds, the value's shape, file and place, style and approver; never the value.
-  await page.getByRole("tab", { name: /^What Was Redacted/ }).click();  // web W12: its own tab
+  await page.getByRole("tab", { name: /^Redacted Log/ }).click();  // web W12, W72: its own tab
   const log = page.locator("section", { has: page.getByRole("heading", { name: "Redacted Log" }) });
   const email = log.getByRole("row", { name: /Email address.*\[EMAIL ADDRESS\].*XXXX\.XXXXXX@XXXXXXX\.XXX.*notes\.txt.*Label/ });
   await expect(email).toBeVisible();
@@ -232,7 +238,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
   expect(logText).toContain("EMAIL,[EMAIL ADDRESS],XXXX.XXXXXX@XXXXXXX.XXX,notes.txt,");
   for (const raw of RAW_VALUES) expect(logText).not.toContain(raw);
   // PRD R9: the kept phone number's count opens the Not Redacted tab filtered to it
-  await page.getByRole("tab", { name: "Summary" }).click();
+  await page.getByRole("tab", { name: /^Breakdown/ }).click();
   await page.getByRole("link", { name: "2 Phone number not redacted: show them" }).click();
   const kept = page.locator("section", { has: page.getByRole("heading", { name: "Not Redacted: Phone number" }) });
   await expect(kept.getByRole("row", { name: /notes\.txt.*Phone number.*1.*Report only/ })).toBeVisible();
@@ -250,7 +256,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
 
 test("4. style options: chosen in the redaction job, shown in Preview, written to the copy", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
@@ -261,7 +267,6 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
     await select.getByRole("button").first().click();
     await select.getByRole("option", { name: option }).click();
   };
-  await openAdvanced(page);  // web W54 (redesign R3): Asterisks and the options are under Advanced
   await page.getByRole("radio", { name: /^Asterisks/ }).check({ force: true });
   await choose("Asterisk character", /^#/);
   await choose("Asterisk length", "Fixed (8 characters)");  // web K17, W9
@@ -275,9 +280,10 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
   await expect(page.getByText("########").first()).toBeVisible();
   await noRawValues(page);
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(body).toBe("Name: Alex Morgan\nEmail: ########\nPhone: ########\n");
@@ -285,7 +291,6 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
 
 test("5. save the choices as a policy, start another scan from it, delete it", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await openAdvanced(page);
   // web W8: the category groups start closed
   await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   const phone = page.getByRole("switch", { name: "Phone number" });
@@ -302,7 +307,6 @@ test("5. save the choices as a policy, start another scan from it, delete it", a
 
   // A new scan starts from the pack; the saved policy brings the choices back.
   await uploadAndConfigure(page, [file("other.txt", SAMPLE_TXT)]);
-  await openAdvanced(page);
   await page.getByRole("button", { name: "Show Personal Information data types" }).click();
   await expect(page.getByRole("switch", { name: "Phone number" })).toHaveAttribute("aria-checked", "true");
   await page.getByRole("button", { name: "Use policy Support desk" }).click();
@@ -324,21 +328,20 @@ test("5. save the choices as a policy, start another scan from it, delete it", a
 
 test("6. a data type's own label text is written to the copy", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
-  await openAdvanced(page);  // web W54: label text is under Advanced
-  await page.getByText("Change per type").click();
   await page.getByRole("textbox", { name: "Label text for Email address" }).fill("WORK EMAIL");
   await shot(page, "15-label-text");
 
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByText("[WORK EMAIL]").first()).toBeVisible();
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(body).toBe("Name: Alex Morgan\nEmail: [WORK EMAIL]\nPhone: [PHONE NUMBER]\n");
@@ -347,12 +350,11 @@ test("6. a data type's own label text is written to the copy", async ({ page }) 
 test("7. numbered labels: one value, one number, in every file", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT),
                                   file("other.txt", "Cc: sam.lee@example.org, alex.morgan@example.com\n")]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
-  await openAdvanced(page);  // web W54: label options are under Advanced
   const numbering = page.getByRole("group", { name: "Label numbering" });
   await numbering.getByRole("button").first().click();
   await numbering.getByRole("option", { name: "Number each value" }).click();
@@ -363,9 +365,10 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
   await noRawValues(page);
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const text = async (name: string) => {
     const href = await page.getByRole("link", { name: `Download redacted ${name}` }).getAttribute("href");
     return (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
@@ -386,7 +389,7 @@ async function level(a: Locator, b: Locator) {
 // original on a reviewer's request (recorded); j and k step through the detections
 test("8. review detections in the document viewer", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
@@ -423,7 +426,7 @@ test("8b. a long file in the viewer, whole", async ({ page }) => {
     : n === 140 ? `Line ${n}: call +91 98111 22334 today`
     : `Line ${n}: ${n % 7 === 0 ? `${filler} ${filler}` : "short line"}`).join("\n") + "\n";
   await uploadAndConfigure(page, [file("long.txt", text)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await page.getByRole("button", { name: /Show Original/ }).click();
@@ -459,7 +462,7 @@ test("8a. a long file's viewers do not stretch the page", async ({ page }) => {
   const long = Array.from({ length: 400 }, (_, n) => `Line ${n + 1} of the meeting notes.`).join("\n")
     + "\nWrite to alex.morgan@example.com about the minutes.\n";
   await uploadAndConfigure(page, [file("long-notes.txt", long)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
@@ -469,18 +472,18 @@ test("8a. a long file's viewers do not stretch the page", async ({ page }) => {
   await page.goBack();
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
-  await expect(page.getByRole("region", { name: "Redacted", exact: true })).toContainText("[EMAIL ADDRESS]");
+  await expect(page.getByRole("region", { name: "After · Exactly As It Will Be Written", exact: true })).toContainText("[EMAIL ADDRESS]");
   await pageEndsWithLayout(page);
 });
 
 // web W34 (K21): the redaction job's review, original next to what the copy will contain
 test("9. redaction job: original next to redacted, with the detection's detail", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
-  const redacted = page.getByRole("region", { name: "Redacted", exact: true });
+  const redacted = page.getByRole("region", { name: "After · Exactly As It Will Be Written", exact: true });
   await expect(redacted).toContainText("[EMAIL ADDRESS]");
   await noRawValues(page);
   await redacted.getByRole("button", { name: /Email address, written as/ }).click();
@@ -489,7 +492,7 @@ test("9. redaction job: original next to redacted, with the detection's detail",
   await expect(detail).toContainText("Rule match");
 
   await page.getByRole("button", { name: /Show Original/ }).click();
-  const original = page.getByRole("region", { name: "Original", exact: true });
+  const original = page.getByRole("region", { name: "Before · What We Found", exact: true });
   await expect(original).toContainText("alex.morgan@example.com");
   await expect(redacted).not.toContainText("alex.morgan@example.com");
   await level(original.getByRole("button", { name: /alex\.morgan@example\.com/ }),
@@ -501,17 +504,19 @@ test("9. redaction job: original next to redacted, with the detection's detail",
 // the real API, and none shows a value.
 test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Policies, Redaction, Reports, Lookup", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
-  await page.goto("/overview");  // web W67: "/" opens the persona's home
+  await page.goto("/overview");
   await expect(page.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Found in Uploads");
+  await expect(page.getByRole("region", { name: "Key numbers" })).toContainText("Sensitive Items Found");  // web W83
   await noRawValues(page);
   await shot(page, "19-overview");
-  const rail = page.getByRole("navigation", { name: "Main" });  // web W52: the Sidebar
-  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Scans", "21-scans"],
+  const rail = page.getByRole("navigation", { name: "Primary" });  // web W68: the design system's rail
+  // web W82: the canvas's section names (Scans opens Running Scans, as the canvas)
+  for (const [link, heading, name] of [["Sources", "Sources", "20-sources"], ["Scans", "Running Scans", "21-scans"],
                                        ["Findings", "Findings", "22-findings"], ["Policies", "Policies", "23-policies"],
-                                       ["Redaction", "Redaction", "24-redaction"], ["Reports", "Reports", "25-reports"],
+                                       ["Redaction", "Redaction", "24-redaction"],
+                                       ["Reports", "Reports", "25-reports"],
                                        ["Lookup", "Person Lookup", "26-lookup"]]) {  // web W56: an admin's
     await rail.getByRole("link", { name: new RegExp(`^${link}`) }).click();
     await expect(page.getByRole("heading", { name: heading, level: 1 })).toBeVisible();
@@ -526,8 +531,9 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
     el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
   for (const connector of ["Folder or file share", "SQL database", "Amazon S3", "SFTP", "SharePoint Online"]) {
-    // web W42: from the catalog's card
-    await page.getByRole("region", { name: "Available Connectors" })
+    // web W42, W88: from the catalog's card, in the Add Source drawer (step 1)
+    await page.getByRole("button", { name: "Add Source" }).first().click();
+    await page.getByRole("dialog", { name: "Choose a Connector" }).getByRole("region", { name: "Available Connectors" })
       .getByRole("button", { name: new RegExp(`^Set up ${connector}`) }).click();
     if (connector === "Folder or file share") {  // web W44: the same panel, the folder picker in it
       const panel = page.getByRole("dialog", { name: "Folder on this server configuration" });
@@ -566,7 +572,7 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
 test("10b. person lookup: an upload found, no value kept, the lookup recorded", async ({ page }) => {
   const value = "lookup.person@example.org";
   await uploadAndConfigure(page, [file("person.txt", `Write to ${value} about the claim.\n`)]);
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await expect(page).toHaveURL(/\/scans\/[^/]+\/results/);
   const scanId = page.url().split("/scans/")[1].split("/")[0];
@@ -655,33 +661,20 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   }
 });
 
-// web W65-W67: persona homes. "/" opens the Overview with no persona, the chosen persona's home
-// after a choice (kept across a reload, this browser only), and the dashboards show no value.
-test("12. persona homes: Viewing as opens the Detection and Redaction dashboards", async ({ page }) => {
+// web W65, W66, W82: "/" opens the Overview; the Detection and Redaction dashboards show no value.
+test("12. the Overview at /, and the Detection and Redaction dashboards", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/overview$/);
-  const viewingAs = page.getByRole("group", { name: "Viewing as" });
+  const rail = page.getByRole("navigation", { name: "Primary" });
 
-  await viewingAs.getByRole("button").click();
-  await page.getByRole("option", { name: "Security" }).click();
-  await expect(page).toHaveURL(/\/detection$/);
+  await rail.getByRole("link", { name: "Detection" }).click();
   await expect(page.getByRole("heading", { name: "Detection", level: 1 })).toBeVisible();
   await noRawValues(page);
   await shot(page, "29-detection");
-  await page.goto("/");
-  await expect(page).toHaveURL(/\/detection$/);  // kept across a reload
 
-  await viewingAs.getByRole("button").click();
-  await page.getByRole("option", { name: "Legal" }).click();
-  await expect(page).toHaveURL(/\/redaction$/);
+  await rail.getByRole("link", { name: /^Redaction/ }).click();
   await expect(page.getByRole("region", { name: "Redaction totals" })).toContainText("Verified Copies");
   await noRawValues(page);
   await shot(page, "30-redaction-dashboard");
-
-  // a persona changes no section: Lookup is still in the sidebar for this admin key
-  await expect(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name: "Lookup" })).toBeVisible();
-  await viewingAs.getByRole("button").click();
-  await page.getByRole("option", { name: "Everyone (Overview)" }).click();
-  await page.goto("/");
-  await expect(page).toHaveURL(/\/overview$/);
+  await expect(rail.getByRole("link", { name: "Lookup" })).toBeVisible();
 });

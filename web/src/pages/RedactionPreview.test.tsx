@@ -93,12 +93,12 @@ describe("Redaction Preview", () => {
   it("keeps Approve off until the reviewer confirms, then approves exactly what was shown", async () => {
     const user = userEvent.setup();
     const fetchMock = renderScreen({ "POST /v1/upload-scans/s1/approve": { run_id: "r1", state: "queued" } });
-    const approve = await screen.findByRole("button", { name: /Approve and Redact/ });
+    const approve = await screen.findByRole("button", { name: /Approve and Run/ });
     expect((approve as HTMLButtonElement).disabled).toBe(true);
     const box = screen.getByRole("checkbox");
     expect(screen.getByText(/and remove the parts listed/).textContent).toBe(
       "Redact 2 findings in 1 file with Label, keep 0 findings, and remove the parts listed. "
-      + "You have looked at 1 of 1 page and message.");
+      + "You have looked at 1 of 1 page and message. Your original files stay untouched.");
     await user.click(box);
     await user.click(approve);
     expect(await screen.findByText("Results page")).toBeTruthy();
@@ -110,7 +110,7 @@ describe("Redaction Preview", () => {
     const fetchMock = renderScreen({ "POST /v1/upload-scans/s1/approve": () => new Response(
       JSON.stringify({ detail: { code: "approval_stale", changed: ["style", "sources"] } }), { status: 409 }) });
     await user.click(await screen.findByRole("checkbox"));
-    await user.click(screen.getByRole("button", { name: /Approve and Redact/ }));
+    await user.click(screen.getByRole("button", { name: /Approve and Run/ }));
     const dialog = await screen.findByRole("dialog", { name: "Something changed since you opened this preview" });
     expect(dialog.textContent).toContain("The style or a decision was changed");
     expect(dialog.textContent).toContain("A source file changed");
@@ -201,7 +201,7 @@ describe("Compare with", () => {
     await user.click(within(group).getByRole("option", { name: "Compare with Asterisks" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("compare=asterisks"))).toBe(true));
     expect(screen.getByRole("checkbox").getAttribute("aria-checked")).toBe("true");  // still ticked
-    await user.click(screen.getByRole("button", { name: /Approve and Redact/ }));
+    await user.click(screen.getByRole("button", { name: /Approve and Run/ }));
     await screen.findByText("Results page");
     expect(bodyOf(fetchMock, "POST", "/approve")).toEqual({ style: "label", hashes: HASHES, confirm: true });
   });
@@ -248,8 +248,8 @@ describe("Approval copy", () => {
     const text = await screen.findByText(/and remove the parts listed/);
     expect(text.textContent).toBe("Redact 5 findings in 2 files with Label (1 data type set otherwise), keep 3 findings "
       + "(2 of them still need review), and remove the parts listed. 1 finding marked Redact is in files that get "
-      + "no redacted copy (listed below). You have looked at 1 of 1 page and message.");
-    expect(screen.getByRole("button", { name: "Approve and Redact" })).toBeTruthy();  // the button's name stays
+      + "no redacted copy (listed below). You have looked at 1 of 1 page and message. Your original files stay untouched.");
+    expect(screen.getByRole("button", { name: "Approve and Run" })).toBeTruthy();  // the button's name stays
   });
 
   // Review of PR #57: a file the redaction run refuses is never said to be redacted.
@@ -455,8 +455,28 @@ describe("Will Also Be Removed", () => {
     expect(within(decisions).queryByLabelText("Decision for Email address")).toBeNull();
     expect(within(decisions).getAllByText("Redact (default style)")).toHaveLength(2);
     await user.click(screen.getByRole("checkbox"));
-    expect((screen.getByRole("button", { name: "Approve and Redact" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Approve and Run" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText(
       "You are signed in as a viewer. Changing a decision or approving a redaction needs a reviewer.")).toBeTruthy();
+  });
+
+  // web W89: the canvas's pager over the places, and the per-type style note
+  it("pages through the samples one place at a time, and names the types with their own style", async () => {
+    const user = userEvent.setup();
+    const fetchMock = renderScreen({ "GET /v1/upload-scans/s1/preview": preview({
+      places: [{ file_id: "f1", name: "notes.txt", unavailable_reason: null, not_redacted_reason: null, checked_on_redaction: false,
+                 places: [{ key: "page/1", label: "Page 1", count: 1, redact: 1, keep: 0 },
+                          { key: "page/2", label: "Page 2", count: 1, redact: 1, keep: 0 }] }],
+      types: [{ entity: "PHONE", type_name: "Phone number", count: 1, redact: 1, keep: 0,
+                rule: { decision: "redact", style: "partial", reason: null } }] }) });
+    const pager = await screen.findByRole("group", { name: "Samples" });
+    expect(pager.textContent).toContain("First findings of every place · 2 samples");
+    expect(screen.getByRole("note").textContent).toBe("Phone number keep their own style because of your per-type overrides.");
+    await user.click(within(pager).getByRole("button", { name: "Next sample" }));
+    expect(pager.textContent).toContain("Sample 1 of 2 · notes.txt, Page 1");
+    await user.click(within(pager).getByRole("button", { name: "Next sample" }));
+    expect(pager.textContent).toContain("Sample 2 of 2 · notes.txt, Page 2");
+    expect((within(pager).getByRole("button", { name: "Next sample" }) as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("page%2F2"))).toBe(true));
   });
 });

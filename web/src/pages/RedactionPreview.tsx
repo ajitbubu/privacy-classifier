@@ -113,11 +113,11 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
     <>
       <PageHeader
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
-          <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> / </span>Redaction Job
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>
+          <Link to={`/scans/${scan.id}/results`}>{scan.name}</Link><span aria-hidden="true"> · </span>Redaction Job
         </nav>}
         title="Redaction Preview"
-        meta="Values are masked here; nothing is written until you approve."
+        meta="Check how your files will look before anything is changed. Values are masked here; nothing is written until you approve."
         actions={<Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/results`}>
           <ArrowLeft aria-hidden="true" />Back to Results
         </Button>} />
@@ -129,9 +129,10 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
       {preview.error && <p role="alert" className="inline-error">{errorCopy(preview.error.code).title}
         {data && " The findings below are from before that change."}</p>}
 
-      <div className="style-bar">
+      {/* web W72: the canvas's Preview Toolbar, a card */}
+      <div className="card style-bar">
         <span id="style-label" className="field-label">Style to apply</span>
-        <TabsList variant="line" className="tabs44" aria-labelledby="style-label">
+        <TabsList variant="pill" className="pv-styles" aria-labelledby="style-label">
           {styles.map((s) => (
             <TabsTrigger key={s} active={style === s}
                          onSelect={() => { setStyle(s); setChecked(false); if (compare === s) setCompare(null); }}>{STYLE_NAMES[s]}</TabsTrigger>
@@ -143,6 +144,14 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                           ...styles.filter((s) => s !== style).map((s) => ({ value: s, label: `Compare with ${STYLE_NAMES[s]}` }))]}
                 onValueChange={(v: string) => setCompare(v === "none" ? null : v as Style)} />
       </div>
+
+      {data && <SamplePager data={data} sample={sample} onPick={(next) => { setSample(next); setPage(1); }} />}
+      {/* web W89: the canvas's note above the after side: the types with their own style */}
+      {data && data.types.some((t) => t.rule?.decision === "redact" && t.rule.style && t.rule.style !== style) && (
+        <p className="muted" role="note" style={{ margin: 0 }}>
+          {data.types.filter((t) => t.rule?.decision === "redact" && t.rule.style && t.rule.style !== style)
+            .map((t) => t.type_name).join(", ")} keep their own style because of your per-type overrides.</p>
+      )}
 
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
@@ -159,12 +168,24 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                            page: Number(/^page\/(\d+)$/.exec(r.place_key)?.[1]) || null }))}
                          onSet={(row, body) => act(() => api.setFindingDecision(scan.id, row.occurrence_id, body))} />
           <Removals data={data} />
-          <section aria-labelledby="approve-title" className="card section-pad">
-            <h2 id="approve-title" className="section-title">Approve Redaction</h2>
-            <label className="approve-check">
-              <Checkbox checked={checked} onCheckedChange={setChecked} aria-describedby="approve-text" />
-              <ApprovalText data={data} style={style} seen={seen} />
-            </label>
+          {/* web W72 (the canvas's Approval): one row: the tick and what it approves, then the actions */}
+          <section aria-labelledby="approve-title" className="card section-pad pv-approve">
+            <h2 id="approve-title" className="sr-only">Approve Redaction</h2>
+            <div className="pv-approve-row">
+              <label className="approve-check">
+                <Checkbox checked={checked} onCheckedChange={setChecked} aria-describedby="approve-text" />
+                <span className="pv-approve-text">
+                  <strong className="pv-approve-label">I've checked these samples and approve the redaction</strong>
+                  <ApprovalText data={data} style={style} seen={seen} />
+                </span>
+              </label>
+              <span className="header-actions">
+                <Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/redaction`}>Change Style</Button>
+                <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
+                  <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Run"}
+                </Button>
+              </span>
+            </div>
             <NotPreviewed data={data} />
             {data.totals.keep_needs_review > 0 && (
               <p role="note" style={{ margin: 0 }}>
@@ -172,12 +193,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                 The detector was not sure they are personal data, so they stay in the copies unless you choose Redact for them above.
               </p>
             )}
-            <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
-              <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
-                <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Redact"}
-              </Button>
-              {!checked && <span className="muted">Tick the box above to turn on Approve and Redact.</span>}
-            </div>
+            {!checked && <span className="muted">Tick the box to turn on Approve and Run.</span>}
           </section>
         </>
       )}
@@ -223,6 +239,32 @@ function useSeenPlaces(data: Preview | null) {
   const all = (data?.places ?? []).filter((f) => !f.unavailable_reason)
     .flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
   return { has, count: all.filter(has).length, total: all.length };
+}
+
+/** web W89: the canvas's "Sample n of N" pager over every place the preview can show, file by file;
+ *  before a pick, the first findings of every place. */
+function SamplePager({ data, sample, onPick }: {
+  data: Preview; sample: { file: string; place?: string } | null;
+  onPick: (next: { file: string; place?: string } | null) => void;
+}) {
+  const all = data.places.filter((f) => !f.unavailable_reason)
+    .flatMap((f) => f.places.map((p) => ({ file: f.file_id, place: p.key, name: f.name, label: p.label })));
+  const at = sample?.place ? all.findIndex((p) => p.file === sample.file && p.place === sample.place) : -1;
+  if (all.length === 0) return null;
+  const go = (i: number) => onPick({ file: all[i].file, place: all[i].place });
+  return (
+    <div className="card pv-pager" role="group" aria-label="Samples">
+      <Button variant="outline" aria-label="Previous sample" disabled={at <= 0}
+              onClick={() => go(at - 1)}><ChevronLeft aria-hidden="true" /></Button>
+      <span aria-live="polite" className="pv-pager-text">
+        {at < 0 ? <><strong>First findings of every place</strong><span className="muted"> · {all.length} {all.length === 1 ? "sample" : "samples"}</span></>
+          : <><strong>Sample {at + 1} of {all.length}</strong><span className="muted"> · {all[at].name}, {all[at].label}</span></>}
+      </span>
+      <Button variant="outline" aria-label="Next sample" disabled={at >= all.length - 1}
+              onClick={() => go(at + 1)}><ChevronRight aria-hidden="true" /></Button>
+      {at >= 0 && <Button variant="ghost" onClick={() => onPick(null)}>Show First of Every Place</Button>}
+    </div>
+  );
 }
 
 function Samples({ data, sample, seen, onPick }: {
@@ -476,7 +518,8 @@ function ApprovalText({ data, style, seen }: { data: Preview; style: Style; seen
       <strong>{plural(data.totals.keep, "finding")}</strong>{review > 0 && ` (${review} of them still need review)`},
       and remove the parts listed.{stuck > 0 && <> <strong>{plural(stuck, "finding")} marked Redact
       {stuck === 1 ? " is" : " are"} in files that get no redacted copy</strong> (listed below).</>} You have
-      looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}.
+      looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}. Your
+      original files stay untouched.
     </span>
   );
 }

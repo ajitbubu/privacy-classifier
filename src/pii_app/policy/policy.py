@@ -11,7 +11,7 @@ never by changing detectors.
 
 from ..schema import RegulatoryMapping
 
-POLICY_VERSION = "starter-multi-jurisdiction/0.2.0"
+POLICY_VERSION = "starter-multi-jurisdiction/0.3.0"  # gap T72: PCI DSS and GLBA
 
 # framework -> (citation URL, whether the URL was verified to load the official text)
 FRAMEWORKS = {
@@ -46,6 +46,10 @@ FRAMEWORKS = {
         "https://www.japaneselawtranslation.go.jp/en/laws/view/4241/en",
         True,
     ),
+    # gap T72: an industry standard (not a law) for card data, and the US rule on
+    # financial institutions' customer information (Regulation P, 12 CFR part 1016).
+    "PCI_DSS": ("https://www.pcisecuritystandards.org/document_library/", False),
+    "GLBA": ("https://www.ecfr.gov/current/title-12/chapter-X/part-1016", False),
 }
 
 _ART9 = {
@@ -114,12 +118,14 @@ ENTITY_TRAITS: dict[str, set[str]] = {
     # Financial. ACCOUNT_IDENTIFIER is broad (OPF account_number): it is not
     # assumed to be a person's bank account, so no general personal mapping.
     "ACCOUNT_IDENTIFIER": {"financial_combo", "hipaa_id"},
-    "BANK_ACCOUNT": {"personal", "financial_combo", "hipaa_id"},
-    "PAYMENT_CARD": {"personal", "financial_combo", "hipaa_id"},
-    "CARD_SECURITY_CODE": {"financial_code"},
+    "BANK_ACCOUNT": {"personal", "financial_combo", "hipaa_id", "glba_npi"},
+    # gap T72: a card number is PCI DSS cardholder data; the security code is sensitive
+    # authentication data. GLBA: account numbers are nonpublic personal information.
+    "PAYMENT_CARD": {"personal", "financial_combo", "hipaa_id", "pci_pan", "glba_npi"},
+    "CARD_SECURITY_CODE": {"financial_code", "pci_sad"},
     "ROUTING_NUMBER": set(),  # identifies a bank, not a person
     "SUBNET_MASK": set(),  # network configuration, not a person
-    "FINANCIAL_DETAILS": {"personal", "financial_info"},
+    "FINANCIAL_DETAILS": {"personal", "financial_info", "glba_npi"},
     # Credentials: restricted, but not personal data by themselves.
     "SECRET": set(),
     # Location
@@ -285,6 +291,18 @@ RULES: list[tuple[str, str, str, str]] = [
      "Indicates a minor. Selling or sharing data of consumers under 16 requires "
      "opt-in authorisation, from a parent under 13 (Civ. Code 1798.120(c))."
      + _LINKAGE),
+    # gap T72
+    ("pci_pan", "PCI_DSS", "cardholder_data_candidate",
+     "Candidate primary account number, cardholder data under PCI DSS. PCI DSS is an "
+     "industry standard for organizations that store, process or transmit card data; "
+     "verify the number and whether the environment is in scope."),
+    ("pci_sad", "PCI_DSS", "sensitive_authentication_data_candidate",
+     "Candidate card verification code, sensitive authentication data that PCI DSS "
+     "says must not be stored after authorization. Verify the value and scope."),
+    ("glba_npi", "GLBA", "nonpublic_personal_information_candidate",
+     "Candidate nonpublic personal financial information (12 CFR 1016.3). GLBA applies "
+     "only to financial institutions and information obtained in providing a financial "
+     "product or service to a consumer." + _LINKAGE),
     ("hipaa_id", "HIPAA", "phi_identifier_candidate",
      "Identifier type listed in 45 CFR 164.514(b)(2). HIPAA applies only to "
      "health information held by a covered entity or business associate; this "

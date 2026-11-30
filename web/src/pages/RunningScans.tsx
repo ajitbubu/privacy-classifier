@@ -13,7 +13,7 @@
  * paused, resumed or stopped together; refreshed every 2 seconds; a reviewer controls only the
  * scans they started, an admin any (K18), as the API enforces.
  */
-import { CircleStop, Clock, Pause, Play, Plus, ScanSearch, X } from "lucide-react";
+import { CircleStop, Clock, Pause, Play, Plus, ScanSearch } from "lucide-react";
 import { useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link } from "react-router-dom";
@@ -24,7 +24,7 @@ import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Checkbox, SearchField, Select, Table, TableBody, TableCell, TableHead,
-         TableHeader, TableRow, TabsList, TabsTrigger } from "../ds";
+         TableHeader, TableRow, TabsList, TabsTrigger, UserPill } from "../ds";
 import { formatDateTime, formatDuration } from "../format";
 import { aboutLeft, activeMs, leftMs, timeLeft } from "../status/time";
 import { useHealth, WORKER_GRACE_MS } from "../hooks/useHealth";
@@ -115,13 +115,6 @@ export function runState(run: SourceRun): { state: DisplayState; tab: Tab } {
   }
 }
 
-/** Two letters for a person's avatar: "Priya Menon" -> "PM", "alex" -> "AL". */
-export function initials(name: string): string {
-  const words = name.split(/[\s._@-]+/).filter(Boolean);
-  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase();
-  return (words[0] ?? "?").slice(0, 2).toUpperCase();
-}
-
 /** web W41: "About 12 min" once a file is done, from the run's pace so far. */
 export function runTimeLeft(run: SourceRun, now: number): string {
   const done = run.assets_done ?? 0;
@@ -152,6 +145,14 @@ export function rowActions(row: { scan?: Scan; run?: SourceRun }): Action[] {
   return [...(run.status === "running" && run.resumable && !asked ? ["pause" as const] : []),
           ...(run.status === "paused" && run.resumable ? ["resume" as const] : []),
           ...(run.status === "paused" || (run.status === "running" && !asked) ? ["stop" as const] : [])];
+}
+
+/** web W84: the canvas's "Starts after 1 scan": upload scans the worker takes first (one at a time,
+ *  oldest first). */
+export function startsAfter(scan: Scan, scans: Scan[]): string {
+  const ahead = scans.filter((s) => s.id !== scan.id && (["running", "pausing", "stopping"].includes(s.state)
+    || (s.state === "queued" && s.created_ms < scan.created_ms))).length;
+  return ahead === 0 ? "Starts next" : `Starts after ${ahead} ${ahead === 1 ? "scan" : "scans"}`;
 }
 
 type Row = {
@@ -212,7 +213,7 @@ export function RunningScans() {
         pct: scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0,
         findings: scan.state === "queued" || scan.state === "draft" ? null : scan.progress?.findings ?? 0,
         timeMain: done && scan.finished_ms ? formatDateTime(scan.finished_ms)
-          : scan.state === "queued" ? (took ? timeLeft(scan, finished, now) : "Waiting in the queue")
+          : scan.state === "queued" ? (took ? timeLeft(scan, finished, now) : startsAfter(scan, scans))
           : scan.state === "paused" ? "Paused" : timeLeft(scan, finished, now),
         timeSub: done ? (took ? `Took ${took.charAt(0).toLowerCase() + took.slice(1)}` : "")
           : took ? `${took} elapsed` : "Not started",
@@ -357,7 +358,7 @@ export function RunningScans() {
           {canStop && (
             <Button variant="outline" aria-label={`${stopLabel} ${scan.name}`} disabled={!canRun}
                     onClick={() => setStopping(scan)}>
-              {stopLabel === "Cancel" ? <X aria-hidden="true" className="sc-stop" /> : <CircleStop aria-hidden="true" className="sc-stop" />}
+              <CircleStop aria-hidden="true" className="sc-stop" />
               {stopLabel}
             </Button>
           )}
@@ -397,7 +398,8 @@ export function RunningScans() {
   const loading = !data || !runs.data;
   return (
     <>
-      <PageHeader title="Running Scans" actions={<div className="header-actions">
+      <PageHeader title="Running Scans" meta="See every scan, how far it has got, and pause, resume or stop it."
+        actions={<div className="header-actions">
           {canAct ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
@@ -446,7 +448,8 @@ export function RunningScans() {
                   options={[{ value: "anyone", label: "Anyone" }, ...people.map((p) => ({ value: p, label: p }))]} />
           <Select size="lg" aria-label="Started" value={period} onValueChange={setPeriod} options={PERIODS} />
           <Select size="lg" aria-label="Sort" value={sort} onValueChange={setSort} options={SORTS} />
-          {narrowed && <Button variant="ghost" className="h44" onClick={clearFilters}>Clear Filters</Button>}
+          {/* web W84: always there, as the canvas; off while nothing is narrowed */}
+          <Button variant="ghost" className="h44" disabled={!narrowed} onClick={clearFilters}>Clear Filters</Button>
         </div>
         {/* web W11 (PRD V6): act on several scans at once */}
         {chosen.length > 0 && (
@@ -542,8 +545,7 @@ export function RunningScans() {
                     <TableCell>
                       {row.startedBy ? (
                         <span className="sc-person">
-                          <span className="sc-avatar" aria-hidden="true">{initials(row.startedBy)}</span>
-                          {row.startedBy}
+                          <UserPill name={row.startedBy} />
                         </span>
                       ) : (
                         <span className="sc-person muted"><Clock aria-hidden="true" className="sc-sched" />Schedule</span>
@@ -581,7 +583,7 @@ export function RunningScans() {
           <Button variant="outline" data-autofocus onClick={() => setBulkStop(false)}>Keep Scanning</Button>
           <Button variant="destructive" onClick={() => { setBulkStop(false); void bulk("stop"); }}>Stop Scans</Button>
         </>} />
-      <StopDialog scan={stopping} onClose={() => setStopping(null)}
+      <StopDialog row scan={stopping} onClose={() => setStopping(null)}
                   onConfirm={async (scan) => { setStopping(null); await control(scan, "stop"); }} />
       <AccessibleDialog
         open={stoppingRun !== null} onClose={() => setStoppingRun(null)}
@@ -602,38 +604,63 @@ export function RunningScans() {
 }
 
 // PRD S4: Stop asks for confirmation
-export function StopDialog({ scan, onClose, onConfirm, currentFile }: {
+export function StopDialog({ scan, onClose, onConfirm, currentFile, notStarted, row }: {
   scan: Scan | null; onClose: () => void; onConfirm: (scan: Scan) => void; currentFile?: string;
+  /** web W84: files not yet started, when the page knows them (the canvas's "The other 688 files") */
+  notStarted?: number;
+  /** web W84: from a row of the list: the canvas's short "Stop {name}?" dialog */
+  row?: boolean;
 }) {
   const kept = scan?.progress?.files_finished ?? 0;
   const queued = scan?.state === "queued";
   const remaining = scan ? scan.files_total - kept : 0;
   // web K3 (PRD S4): the file in hand is finished first; only files not yet started are left.
   const inHand = scan?.state === "paused" ? null : (currentFile ?? "the file in progress");
-  const affected = inHand
-    ? `We'll finish ${inHand}, then stop. Files not yet scanned won't be scanned; you can scan ` +
-      "them later with the same settings."
-    : `The ${remaining} ${remaining === 1 ? "file" : "files"} not yet scanned won't be scanned; you ` +
-      "can scan them later with the same settings.";
+  const files = (n: number) => `${n} ${n === 1 ? "file" : "files"}`;
+  if (row) {
+    return (
+      <AccessibleDialog
+        open={scan !== null} onClose={onClose} icon={<CircleStop />}
+        title={`${queued ? "Cancel" : "Stop"} ${scan?.name ?? "this scan"}?`}
+        description={queued
+          ? "This scan hasn't started. It will be removed from the queue; you can start it again later."
+          : "We'll finish the file in progress, then stop. You keep results for the files already scanned, and nothing is redacted until you approve it."}
+        footer={<>
+          <Button variant="outline" data-autofocus onClick={onClose}>{queued ? "Keep in Queue" : "Keep Scanning"}</Button>
+          <Button variant="destructive" onClick={() => scan && onConfirm(scan)}>{queued ? "Cancel Scan" : "Stop Scan"}</Button>
+        </>} />
+    );
+  }
+  // web W72: the canvas's dialog: an icon, a title-case title, one line, then what happens as points
   return (
     <AccessibleDialog
-      open={scan !== null} onClose={onClose}
-      title={queued ? "Cancel this scan?" : "Stop this scan?"}
+      open={scan !== null} onClose={onClose} icon={<CircleStop />}
+      title={queued ? "Cancel This Scan?" : "Stop This Scan?"}
       description={queued
-        ? "Nothing has been scanned yet. The uploaded files stay until you delete them or they expire."
-        : `${affected} ${kept} completed ` +
-          `${kept === 1 ? "file keeps its" : "files keep their"} results. Nothing is redacted until ` +
-          "you approve it."}
+        ? "This scan hasn't started. Nothing has been scanned yet; the uploaded files stay until you delete them or they expire."
+        : inHand ? `We'll finish ${inHand}, then stop.` : "The scan is paused; stopping ends it here."}
       footer={
         <>
           <Button variant="outline" data-autofocus onClick={onClose}>
-            {queued ? "Keep Scan" : "Keep Scanning"}
+            {queued ? "Keep in Queue" : "Keep Scanning"}
           </Button>
           <Button variant="destructive" onClick={() => scan && onConfirm(scan)}>
             {queued ? "Cancel Scan" : "Stop Scan"}
           </Button>
         </>
       }
-    />
+    >
+      {!queued && (
+        <ul className="ad-points">
+          <li>You keep results for the <strong>{files(kept)}</strong> already scanned.</li>
+          {notStarted !== 0 && (
+          <li>{inHand ? <>The other <strong>{notStarted !== undefined ? files(notStarted) : "files not yet started"}</strong></>
+            : <>The <strong>{files(remaining)}</strong></>}
+            {" "}won't be scanned. You can scan them later with the same settings.</li>
+          )}
+          <li>Nothing is redacted until you approve it.</li>
+        </ul>
+      )}
+    </AccessibleDialog>
   );
 }

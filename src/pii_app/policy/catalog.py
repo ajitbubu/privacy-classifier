@@ -132,7 +132,9 @@ PACK_LABELS: dict[str, str] = {
     "GDPR": "GDPR",
     "UK_GDPR": "UK GDPR",
     "HIPAA": "HIPAA",
+    "PCI_DSS": "PCI DSS",  # gap T72: the canvas's order
     "CCPA_CPRA": "CCPA / CPRA",
+    "GLBA": "GLBA",  # gap T72
     "LGPD_BRAZIL": "LGPD",
     "PIPEDA_CANADA": "PIPEDA",
     "PRIVACY_ACT_AUSTRALIA": "Privacy Act (Australia)",
@@ -147,7 +149,9 @@ PACK_REGIONS: dict[str, str] = {
     "GDPR": "European Union and EEA",
     "UK_GDPR": "United Kingdom",
     "HIPAA": "United States",
+    "PCI_DSS": "Card data, an industry standard",  # gap T72
     "CCPA_CPRA": "California",
+    "GLBA": "United States, financial institutions",  # gap T72
     "LGPD_BRAZIL": "Brazil",
     "PIPEDA_CANADA": "Canada",
     "PRIVACY_ACT_AUSTRALIA": "Australia",

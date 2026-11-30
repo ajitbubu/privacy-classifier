@@ -35,7 +35,7 @@ export interface Policy {
   id: string; name: string; created_by: string; created_ms: number;
   /** web W50: who last changed it in place, and when; null until then */
   updated_by: string | null; updated_ms: number | null;
-  pack: string; data_types: string[]; mode: "strict" | "balanced"; style: Style;
+  pack: string; data_types: string[]; mode: "strict" | "balanced" | "broad"; style: Style;
   style_options: StyleOptions; overrides: Record<string, Style>;
 }
 /** Who the API says is calling. csrf is set for a browser session only. */
@@ -54,9 +54,11 @@ export interface StyleOptions {
   label_text: Record<string, string>;
   /** "[PERSON 1]": the same value has the same number in the whole scan (PRD X6). */
   label_numbered: boolean;
+  /** gap T75: a partial mask of a name keeps each word's first letter. */
+  partial_names?: boolean;
 }
 export interface ScanConfig {
-  pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced"; style?: Style;
+  pack?: string; data_types?: string[] | null; mode?: "strict" | "balanced" | "broad"; style?: Style;
   style_options?: StyleOptions;
   /** Review of PR #9: how each data type is written when redacted (never whether). */
   type_styles?: Record<string, Style>;
@@ -346,7 +348,8 @@ export interface Overview {
   uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
   sources: { connected: number; failing: number; assets_scanned: number; values: number };
   categories: { id: OverviewCategory; found: number; redacted: number; source_values: number }[];
-  regulations: { id: string; label: string; found: number; redacted: number; upload_scans: number;
+  /** region: web W83, where the pack's law is from (catalog.PACK_REGIONS). */
+  regulations: { id: string; label: string; region?: string | null; found: number; redacted: number; upload_scans: number;
                  sources: number }[];
   hotspots: { kind: "upload" | "source"; id: string; name: string; source_kind: string;
               unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
@@ -543,4 +546,17 @@ export interface InventoryQuery {
   type?: string[]; kind?: string; shape?: string; object_type?: string; regulation?: string;
   q?: string; high_risk?: boolean; not_fully_read?: boolean; group?: string; value?: string;
   offset?: number;
+}
+
+/** gap T74: Detection Preview before the scan: one file's first place as shapes, each
+ *  candidate with the levels that keep it (the browser narrows to the person's choices). */
+export interface DetectionCandidate {
+  segment_id: string; start: number; end: number; entity: string; type_name: string; category: string;
+  source: "rules" | "model"; score: number | null; validation: string; review: boolean;
+  kept: { strict: boolean; balanced: boolean; broad: boolean };
+}
+export interface DetectionPreview {
+  file_id: string; name: string; place: string | null; more_places: boolean; read_from_image: boolean;
+  sections: { segment_id: string; where: string; text: string }[];
+  candidates: DetectionCandidate[]; unavailable_reason: string | null;
 }

@@ -23,7 +23,7 @@ import { useCan } from "../session/SessionGate";
 import { INVENTORY, StatusBadge } from "../status/badges";
 import {
   counted, CoverageCell, ExportMenu, GROUP_LABEL, isFiltered, kindOf, LastScanned, OwnerCell, RiskCell,
-  TypeChips, TypeFilter, useInventoryQuery,
+  TYPE_LABEL, TypeChips, TypeFilter, useInventoryQuery,
 } from "./inventoryParts";
 import { CONNECTORS } from "./Sources";
 
@@ -62,9 +62,11 @@ function SystemName({ row, types }: { row: InventorySystem; types: string[] }) {
   );
 }
 
-function SystemsTable({ rows, label, canEdit, onOwner, types }: {
+function SystemsTable({ rows, label, canEdit, onOwner, types, picked, onPick }: {
   rows: InventorySystem[]; label: string; canEdit: boolean; types: string[];
   onOwner: (name: string, owner: InventoryOwner) => void;
+  /** web W76: the system shown in the detail panel, and how to choose another */
+  picked?: string | null; onPick?: (name: string) => void;
 }) {
   return (
     <div className="inv-table">
@@ -82,8 +84,15 @@ function SystemsTable({ rows, label, canEdit, onOwner, types }: {
         </TableHeader>
         <TableBody>
           {rows.map((row) => (
-            <TableRow key={row.name} className={row.state === "no_longer_scanned" ? "inv-row--muted" : undefined}>
-              <TableCell className="cell-first"><SystemName row={row} types={types} /></TableCell>
+            <TableRow key={row.name} className={[row.state === "no_longer_scanned" ? "inv-row--muted" : "",
+                                                 picked === row.name ? "inv-row--picked" : ""].join(" ").trim() || undefined}>
+              <TableCell className="cell-first">
+                <SystemName row={row} types={types} />
+                {onPick && row.state === "scanned" && (
+                  <button type="button" className="inv-pick" aria-pressed={picked === row.name}
+                          aria-label={`Show ${row.name}'s objects`} onClick={() => onPick(row.name)}>Details</button>
+                )}
+              </TableCell>
               <TableCell>
                 {row.state === "not_scanned_yet" ? <StatusBadge spec={INVENTORY.not_scanned_yet} />
                   : <TypeChips types={row.types} />}
@@ -105,6 +114,61 @@ function SystemsTable({ rows, label, canEdit, onOwner, types }: {
   );
 }
 
+/** web W76 (the canvas's asset detail): one system's numbers and its objects holding personal
+ *  data, risk first (GET /v1/inventory/sources/{name}). The canvas's columns, owner SLA,
+ *  lineage and recommended technique have no data behind them yet; nothing is made up. */
+function SystemPanel({ system }: { system: InventorySystem }) {
+  const { data, error } = usePoll(() => api.inventorySystem(system.name, {}), null, [system.name]);
+  const objects = (data?.objects ?? []).filter((o) => o.types.length > 0).slice(0, 8);
+  const { name: kindName } = kindOf(system.kind);
+  return (
+    <aside className="card inv-panel" aria-labelledby="inv-panel-title">
+      <div className="section-bar">
+        <div className="cell-stack">
+          <h2 id="inv-panel-title" className="section-title">{system.name}</h2>
+          <span className="cell-sub">{kindName} · owner {system.owner?.owner ?? "not set"}</span>
+        </div>
+        <Button variant="outline" as={Link} to={`/inventory/sources/${encodeURIComponent(system.name)}`}>Open System</Button>
+      </div>
+      <dl className="inv-panel-figs">
+        <div><dt>Objects</dt><dd className="num">{format(system.objects)}</dd></div>
+        <div><dt>Needs action</dt><dd className="num">{format(system.needs_action)}</dd></div>
+        <div><dt>Risk</dt><dd><RiskCell risk={system.risk} /></dd></div>
+        <div><dt>Coverage</dt><dd><CoverageCell coverage={system.coverage} /></dd></div>
+      </dl>
+      <h3 className="inv-panel-sub">Objects with personal data</h3>
+      {/* not an alert: the page's own error says it louder; this panel is a preview */}
+      {error && <p className="muted">Its objects couldn't be loaded: {errorCopy(error.code).title}</p>}
+      {!data && !error && <p className="muted" aria-busy="true">Loading…</p>}
+      {data && objects.length === 0 && <p className="page-lede">No data type found in what was read. That doesn't mean it holds none.</p>}
+      {objects.length > 0 && (
+        <div className="table-scroll">
+          <Table aria-label={`Objects in ${system.name} with personal data`}>
+            <TableHeader><TableRow>
+              <TableHead className="cell-first">Object</TableHead><TableHead>Data types</TableHead>
+              <TableHead className="num">Needs action</TableHead><TableHead className="cell-last">Risk</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {objects.map((o) => (
+                <TableRow key={o.key}>
+                  <TableCell className="cell-first"><span className="cell-stack"><span className="mono">{o.name}</span>
+                    <span className="cell-sub">{TYPE_LABEL[o.object_type] ?? o.object_type}</span></span></TableCell>
+                  <TableCell><TypeChips types={o.types} /></TableCell>
+                  <TableCell className="num">{format(o.needs_action)}</TableCell>
+                  <TableCell className="cell-last"><RiskCell risk={o.risk} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+      {data && data.total > objects.length && (
+        <Link to={`/inventory/sources/${encodeURIComponent(system.name)}`}>All {format(data.total)} objects</Link>
+      )}
+    </aside>
+  );
+}
+
 function Skeleton() {
   return (
     <div className="inv-table" aria-busy="true" aria-label="Loading the inventory">
@@ -119,6 +183,7 @@ export function Inventory() {
   const announce = useAnnounce();
   const { data, error, refresh } = usePoll(() => api.inventory(query), null, [key]);
   const [view, setView] = useState<InventoryPage | null>(null);
+  const [picked, setPicked] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [q, setQ] = useState(query.q ?? "");
   useEffect(() => { if (data) setView(data); }, [data]);
@@ -225,9 +290,18 @@ export function Inventory() {
         </div>
       )}
 
-      {view && view.systems.length > 0 && !groups && (
-        <SystemsTable rows={view.systems} label="Systems" canEdit={canEdit} onOwner={setOwner} types={chosen} />
-      )}
+      {view && view.systems.length > 0 && !groups && (() => {
+        // web W76 (the canvas's S3 Data Inventory): the systems, and beside them the chosen one's objects
+        const scanned = view.systems.filter((s) => s.state === "scanned");
+        const shown = scanned.find((s) => s.name === picked) ?? scanned[0];
+        return (
+          <div className="inv-split">
+            <SystemsTable rows={view.systems} label="Systems" canEdit={canEdit} onOwner={setOwner} types={chosen}
+                          picked={shown?.name ?? null} onPick={setPicked} />
+            {shown && <SystemPanel key={shown.name} system={shown} />}
+          </div>
+        );
+      })()}
       {view && view.systems.length > 0 && groups && (
         <section aria-label={`Systems by ${GROUP_LABEL[groups.by].toLowerCase()}`} className="inv-groups">
           {groups.overlap && <p className="page-lede">A system can count under several, so groups don't add up.</p>}

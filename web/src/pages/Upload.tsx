@@ -8,16 +8,17 @@
  * folder is one row with its combined progress; the meter shows the upload's size against
  * its limit; the person names the upload.
  */
-import { ArrowRight, CircleAlert, CloudUpload, File as FileIcon, Folder, RotateCcw, X } from "lucide-react";
+import { ArrowDown, ArrowRight, CircleAlert, CircleX, CloudUpload, Database, File as FileIcon, Folder, Plus, RotateCcw, X } from "lucide-react";
 import { type ChangeEvent, type DragEvent, useEffect, useRef, useState } from "react";
 import { RoleBanner, useCan } from "../session/SessionGate";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { Limits } from "../api/types";
+import { SourceMode } from "../components/SourceMode";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
-import { Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Badge, Button, Input, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { formatBytes } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { CAPABILITY, StatusBadge } from "../status/badges";
@@ -39,6 +40,14 @@ const TYPE_NAMES: Record<string, string> = {
   ".zip": "ZIP archive",  // web W19
 };
 const typeName = (ext: string) => TYPE_NAMES[ext] ?? (ext ? ext.slice(1).toUpperCase() : "Unknown");
+/** web W72: the canvas tints a file's icon by its kind. */
+const KINDS: Record<string, string> = {
+  ".pdf": "pdf", ".xlsx": "sheet", ".xls": "sheet", ".csv": "sheet", ".parquet": "sheet", ".avro": "sheet",
+  ".png": "image", ".jpg": "image", ".jpeg": "image", ".tif": "image", ".tiff": "image", ".bmp": "image",
+  ".gif": "image", ".webp": "image", ".zip": "archive", ".docx": "doc", ".pptx": "doc", ".rtf": "doc",
+  ".eml": "mail", ".msg": "mail",
+};
+const kindOf = (ext: string) => KINDS[ext] ?? "text";
 
 function capabilityNote(item: Item, limits: Limits): string | null {
   if (item.capability === "scan_only") {
@@ -95,9 +104,13 @@ function timeLeft(items: Item[], now: number): string | null {
 
 export function Upload() {
   const navigate = useNavigate();
+  // web W87: upload files, or one connected source (?source=name picks it)
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<"upload" | "source">(params.has("source") ? "source" : "upload");
   const { data: limits, error: limitsError } = usePoll(api.limits, null);
   const uploads = useUploads();
   const { items, notAdded, scanId, inFlight } = uploads;
+  const [dragging, setDragging] = useState(false);  // web W72: the drop area's drag-over state
   const [problem, setProblem] = useState<string | null>(null);
   const canRun = useCan()("reviewer");
 
@@ -157,7 +170,7 @@ export function Upload() {
   if (!canRun) {
     return (
       <>
-        <PageHeader title="Upload Files" />
+        <PageHeader title="Choose What to Scan" />
         <RoleBanner need="reviewer" what="Uploading files and starting a scan" />
       </>
     );
@@ -165,38 +178,57 @@ export function Upload() {
 
   return (
     <>
-      <PageHeader title="Upload Files"
+      <PageHeader title="Choose What to Scan"
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
           <a href="/scans" onClick={(e) => { e.preventDefault(); navigate("/scans"); }}>Scans</a>
-          <span aria-hidden="true"> / </span>New Scan
+          <span aria-hidden="true"> · </span>New Scan
         </nav>}
-        actions={<Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
+        meta="Pick where the data is: files you upload, or a database, app or storage you have connected."
+        actions={mode === "upload" ? <Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
           Continue to Configure<ArrowRight aria-hidden="true" />
-        </Button>} />
+        </Button> : undefined} />
 
       <Steps current={1} />
 
+      {/* web W87: the canvas's "Where is the data?" */}
+      <section aria-labelledby="where-title" className="card section-pad">
+        <div className="section-head">
+          <h2 id="where-title" className="section-title">Where is the data?</h2>
+          <p className="muted section-lede">A scan looks at one place at a time.</p>
+        </div>
+        <div role="group" aria-labelledby="where-title" className="where-cards">
+          <button type="button" className="where-card" aria-pressed={mode === "upload"} onClick={() => setMode("upload")}>
+            <CloudUpload aria-hidden="true" /><b>Upload Files</b>
+            <span className="muted">Documents, spreadsheets, email and images from your computer.</span>
+          </button>
+          <button type="button" className="where-card" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
+            <Database aria-hidden="true" /><b>A Connected Source</b>
+            <span className="muted">A database, app or storage you have already connected.</span>
+          </button>
+          <Link className="where-card where-card--link" to="/sources">
+            <Plus aria-hidden="true" /><b>Connect a New Source</b>
+            <span className="muted">Add a connector, then come back here to choose what to scan.</span>
+          </Link>
+        </div>
+      </section>
+
+      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} /> : <>
       {limitsError && <p role="alert" className="inline-error">
         <CircleAlert aria-hidden="true" />{errorCopy(limitsError.code).title}</p>}
 
+      {/* web W72 (the canvas's Upload Drop Area): the whole area picks files; a drag over it says so */}
       <section aria-labelledby="drop-title" className="card"
                style={{ padding: 20, display: "flex", flexDirection: "column", gap: 14 }}>
-        <div className="upload-name">
-          <label htmlFor="upload-name" className="em">Upload name</label>
-          <Input id="upload-name" maxLength={200} value={uploads.name} autoComplete="off"
-                 aria-describedby="upload-name-help"
-                 onChange={(e: ChangeEvent<HTMLInputElement>) => uploads.setName(e.target.value)}
-                 onBlur={() => void uploads.saveName().then(setProblem)} />
-          <span id="upload-name-help" className="muted" style={{ fontSize: 13 }}>
-            Shown in Scans and reports.</span>
-        </div>
-        <div className="drop" onDragOver={(e) => e.preventDefault()} onDrop={onDrop}>
-          <span className="drop-icon"><CloudUpload aria-hidden="true" /></span>
-          <h2 id="drop-title" style={{ margin: 0, fontSize: 20, fontWeight: 600 }}>
-            Drop files here, or browse
-          </h2>
-          <p className="muted" style={{ margin: 0, fontSize: 14, maxWidth: 520 }}>
-            Files are stored encrypted on this machine and read only when you start the scan.
+        <h2 id="drop-title" className="section-title">Add your files</h2>
+        <div className={dragging ? "drop drop--over" : "drop"}
+             onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+             onDragLeave={() => setDragging(false)}
+             onDrop={(e) => { setDragging(false); onDrop(e); }}>
+          <span className="drop-icon">{dragging ? <ArrowDown aria-hidden="true" /> : <CloudUpload aria-hidden="true" />}</span>
+          <p className="drop-title">{dragging ? "Release to add the files" : <>Drop files or a folder here, or <span className="drop-browse">browse</span></>}</p>
+          <p className="muted" style={{ margin: 0, fontSize: 14, maxWidth: 560 }}>
+            Files are stored encrypted on this machine and read only when you start the scan, to look for the
+            data types you choose next. Nothing is changed until you approve redaction.
           </p>
           <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 12 }}>
             <label className="browse">
@@ -213,16 +245,25 @@ export function Upload() {
           </div>
         </div>
         {limits && (
-          <div className="muted" style={{ display: "flex", flexWrap: "wrap", gap: "8px 24px", fontSize: 13 }}>
+          <div className="up-limits muted">
             <span><strong className="em">Accepted:</strong> {listTypes(limits.accepted_extensions)}.</span>
-            <span><strong className="em">Redacted copies:</strong> {listTypes(limits.redactable_extensions)} in
-              this release; other types are scanned only.</span>
             <span><strong className="em">Limit:</strong> {formatBytes(limits.max_file_bytes)} per file,
               or {formatBytes(limits.max_large_file_bytes)} for {listTypes(limits.large_file_extensions)};
               {" "}{formatBytes(limits.max_upload_bytes)} and {limits.max_upload_files.toLocaleString("en-US")} files
               per upload.</span>
+            <span className="up-limits-note"><strong className="em">Redacted copies:</strong> {listTypes(limits.redactable_extensions)} in
+              this release; other types are scanned only.</span>
           </div>
         )}
+        <div className="upload-name">
+          <label htmlFor="upload-name" className="em">Upload name</label>
+          <Input id="upload-name" maxLength={200} value={uploads.name} autoComplete="off"
+                 aria-describedby="upload-name-help"
+                 onChange={(e: ChangeEvent<HTMLInputElement>) => uploads.setName(e.target.value)}
+                 onBlur={() => void uploads.saveName().then(setProblem)} />
+          <span id="upload-name-help" className="muted" style={{ fontSize: 13 }}>
+            Shown in Scans and reports.</span>
+        </div>
       </section>
 
       {(items.length > 0 || notAdded.length > 0) && limits && (
@@ -277,6 +318,17 @@ export function Upload() {
 
       <div className="card" style={{ padding: "16px 20px", display: "flex", flexWrap: "wrap",
                                      alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+        {/* web W80: the Sentinel F1's Summary, real rows only: no time estimate exists, and the
+            size is exact (sum of the files kept), so it is not "estimated" */}
+        <section aria-labelledby="up-sum-title" className="up-sum">
+          <h2 id="up-sum-title" className="section-title">Summary</h2>
+          <dl>
+            <dt>Source</dt><dd><strong>Upload · {plural(items.filter((i) => i.status !== "error").length, "file")}</strong></dd>
+            <dt>Scope</dt><dd>All uploaded files</dd>
+            <dt>Size</dt><dd className="num">{formatBytes(used)}</dd>
+          </dl>
+          <p className="muted">Next you choose a regulation pack and the data types to look for.</p>
+        </section>
         <p className="muted" style={{ margin: 0, fontSize: 14, flex: "1 1 360px" }} aria-live="polite">
           {inFlight > 0 ? "You can continue while files finish uploading. Detection starts once they have."
             : items.some((i) => i.status === "error") ? "Failed files can be retried, or removed."
@@ -289,6 +341,7 @@ export function Upload() {
           </Button>
         </div>
       </div>
+      </>}
     </>
   );
 }
@@ -302,7 +355,7 @@ function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; l
     <TableRow className={item.status === "error" ? "row-error" : ""}>
       <TableCell style={{ paddingLeft: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span className="file-icon"><FileIcon aria-hidden="true" /></span>
+          <span className={`file-icon file-icon--${kindOf(item.ext)}`}><FileIcon aria-hidden="true" /></span>
           <span style={{ fontWeight: 500 }}>{item.name}</span>
         </div>
       </TableCell>
@@ -405,7 +458,7 @@ function NotAddedPanel({ files, onDismiss }: { files: { key: number; name: strin
   const shown = files.slice(0, 5);
   return (
     <div className="not-added" role="group" aria-labelledby="not-added-title">
-      <CircleAlert aria-hidden="true" />
+      <CircleX aria-hidden="true" />
       <div style={{ display: "flex", flexDirection: "column", gap: 6, flex: 1, minWidth: 0 }}>
         <span id="not-added-title" style={{ fontWeight: 600 }}>{plural(files.length, "file")} not added</span>
         <ul style={{ margin: 0, paddingLeft: 18, display: "flex", flexDirection: "column", gap: 4 }}>
@@ -420,28 +473,25 @@ function NotAddedPanel({ files, onDismiss }: { files: { key: number; name: strin
   );
 }
 
+/** web W72 (the canvas's File Row with Stage): a badge with its figure, a thin bar under them. */
 function UploadCell({ item }: { item: Item }) {
-  if (item.status === "done") {
-    return <span className="ok-text">Uploaded</span>;
-  }
-  if (item.status === "uploading" || item.status === "pending") {
-    return (
-      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-        <div className="bar" role="progressbar" aria-label={`Upload progress for ${item.name}`}
-             aria-valuenow={item.pct} aria-valuemin={0} aria-valuemax={100}>
-          <div style={{ width: `${item.pct}%` }} />
-        </div>
-        <span className="num" style={{ minWidth: 40, textAlign: "right", fontWeight: 600 }}>
-          {item.status === "pending" ? "Waiting" : `${item.pct}%`}
-        </span>
-      </div>
-    );
-  }
-  const copy = errorCopy(item.code ?? "upload_interrupted");
+  const copy = item.status === "error" ? errorCopy(item.code ?? "upload_interrupted") : null;
+  const [variant, label, figure] =
+    item.status === "done" ? ["success", "Uploaded", "100%"]
+    : item.status === "pending" ? ["secondary", "Waiting", ""]
+    : item.status === "uploading" ? ["info", "Uploading", `${item.pct}%`]
+    : ["destructive", "Upload failed", item.pct > 0 ? `Stopped at ${item.pct}%` : ""];
   return (
-    <>
-      <span className="warn-text">{copy.title}</span>
-      <span style={{ display: "block", fontSize: 12 }}>{copy.fix}</span>
-    </>
+    <div className="up-cell">
+      <div className="up-cell-top">
+        <Badge variant={variant}>{label}</Badge>
+        {figure && <span className="num up-cell-figure">{figure}</span>}
+      </div>
+      <div className={`bar up-bar up-bar--${item.status}`} role="progressbar" aria-label={`Upload progress for ${item.name}`}
+           aria-valuenow={item.status === "done" ? 100 : item.pct} aria-valuemin={0} aria-valuemax={100}>
+        <div style={{ width: `${item.status === "done" ? 100 : item.pct}%` }} />
+      </div>
+      {copy && <span className="up-fail">{copy.title} {copy.fix}</span>}
+    </div>
   );
 }

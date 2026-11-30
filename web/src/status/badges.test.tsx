@@ -49,7 +49,7 @@ describe("state → badge map", () => {
 
   it("renders the label as text with a decorative icon", () => {
     const { container } = render(<StatusBadge spec={OUTCOME.verified} />);
-    expect(screen.getByText("Redacted")).toBeTruthy();
+    expect(screen.getByText("Re-scanned, verified")).toBeTruthy();
     expect(container.querySelector(".dsg-badge--success")).not.toBeNull();
     expect(container.querySelector("svg")?.getAttribute("aria-hidden")).toBe("true");
   });

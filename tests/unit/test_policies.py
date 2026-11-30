@@ -58,7 +58,7 @@ def test_a_policy_is_checked_like_a_scan_configuration(client, change, code):
 
 
 @pytest.mark.parametrize("change", [
-    {"data_types": []}, {"name": ""}, {"name": "x" * 101}, {"mode": "broad"},
+    {"data_types": []}, {"name": ""}, {"name": "x" * 101}, {"mode": "loose"},
     {"style_options": {"asterisk_char": "?"}},
 ])
 def test_malformed_policies_are_refused(client, change):

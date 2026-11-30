@@ -4,7 +4,7 @@
  */
 import { expect, type Page, test } from "@playwright/test";
 
-import { file, SAMPLE_TXT } from "./fixtures";
+import { file, SAMPLE_TXT, startScan } from "./fixtures";
 
 const KEY = "e2e-reviewer-key-0123456789abcdef0123456789";
 test.use({ baseURL: "http://127.0.0.1:5175" });
@@ -79,7 +79,7 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
 
-  await page.locator("summary", { hasText: "Advanced" }).click();  // web W53: custom types are there
+  // web W72: Configure folds nothing; custom types are on the page
   await page.getByRole("button", { name: "Add Custom Data Type" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel(/^Name/).fill("Employee code");
@@ -90,7 +90,7 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await expect(page.getByRole("switch", { name: "Employee code" })).toHaveAttribute("aria-checked", "true");
   await page.screenshot({ path: "e2e/screenshots/16-custom-type.png", fullPage: true });
 
-  await page.getByRole("button", { name: /Start Detection/ }).first().click();
+  await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
@@ -99,8 +99,9 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await expect(page.getByText("[EMPLOYEE CODE]").first()).toBeVisible();
   expect(await page.locator("body").innerText()).not.toContain("EMP-123456");
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted staff.txt" }).getAttribute("href");
   expect(await (await page.request.get(href!)).text())
     .toBe("Staff [EMPLOYEE CODE] joined.\nEmail [EMAIL ADDRESS]\n");
@@ -110,7 +111,6 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await page.locator("label", { hasText: "Browse Files" }).locator("input")
     .setInputFiles([file("other.txt", "nothing here\n")]);
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
-  await page.locator("summary", { hasText: "Advanced" }).click();
   await page.getByRole("button", { name: "Delete custom data type Employee code" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete Data Type" }).click();
   await expect(page.getByRole("switch", { name: "Employee code" })).toHaveCount(0);

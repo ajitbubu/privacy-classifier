@@ -9,7 +9,7 @@ import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
-import { ResultsView } from "./ScanResults";
+import { masked, ResultsView } from "./ScanResults";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -45,10 +45,10 @@ function show(r: Results, scan: Scan = SCAN, onChanged = vi.fn(),
 
 describe("Scan Results", () => {
   // PRD R1, R3
-  it("before approval: everything awaits, nothing is called redacted", () => {
+  it("before approval: everything awaits, nothing is called redacted", async () => {
     show(results());
     expect(screen.getByText(/3 detected/).closest("p")!.textContent).toBe(
-      "3 detected = 0 redacted + 0 not redacted + 3 awaiting review.");
+      "3 detected = 0 redacted + 0 not redacted + 3 awaiting review");  // web W85: the canvas's sentence
     // web W32 (K19): redaction is its own job, started from the results
     expect(screen.getAllByRole("link", { name: "Start Redaction Job" }).map((a) => a.getAttribute("href")))
       .toContain("/scans/s1/redaction");
@@ -63,15 +63,22 @@ describe("Scan Results", () => {
       .toBe("/api/v1/upload-scans/s1/report.pdf");
     expect(screen.queryByRole("heading", { name: "What Was Redacted" })).toBeNull();
     expect(screen.getByRole("group", { name: "File retention" }).textContent).toContain("Files are kept until");
+    // web W72: the canvas's four stat cards; each file's outcome on the By File tab
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    expect([...kpis.querySelectorAll(".dsg-statcard-label")].map((l) => l.textContent))
+      .toEqual(["Detected", "Redacted", "Not Redacted", "Awaiting Review"]);
+    await userEvent.setup().click(screen.getByRole("tab", { name: /^By File/ }));
     expect(screen.getAllByText("Awaiting approval")).toHaveLength(2);
   });
 
-  it("says Completed with exceptions when a file wasn't fully scanned", () => {
+  it("says Completed with exceptions when a file wasn't fully scanned", async () => {
     const r = results({ coverage: { scanned: 1, partial: 1, not_scanned: 0, failed: 0 } });
     r.files[1] = { ...r.files[1], coverage: "partial",
                    coverage_reasons: [{ code: "page_without_text_ocr_off", locus: "pdf/page/2", detail: null }] };
     show(r);
     expect(screen.getByText("Completed with exceptions")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Scan summary" }).textContent).toContain("Partly scanned 1");  // web W72
+    await userEvent.setup().click(screen.getByRole("tab", { name: /^By File/ }));
     expect(screen.getByText("A page had no text and text recognition is off")).toBeTruthy();
   });
 
@@ -102,20 +109,24 @@ describe("Scan Results", () => {
              finished_ms: t0 + 400_000, files_done: 2, files_total: 2 } });
     r.files = r.files.map((f) => ({ ...f, outcome: "verified", downloadable: true, awaiting: 0 }));
     show(r, SCAN, vi.fn(), { role: "viewer" });  // web W13: the per-value log is a reviewer's
-    expect(screen.getByText(/From approval at .* by alex\./)).toBeTruthy();
-    const coverage = screen.getByRole("heading", { name: "File Coverage" }).closest("section")!;
-    expect(coverage.querySelector(".dsg-badge--destructive")).toBeNull();  // "Failed 0" isn't an alert
-    expect(screen.getByRole("link", { name: /Download Redacted Files/ }).getAttribute("href"))
+    const summary = screen.getByRole("region", { name: "Scan summary" });
+    expect(summary.textContent).toMatch(/From approval at .* by alex\./);
+    expect(summary.textContent).toContain("Every file read in full");
+    expect(summary.querySelector(".dsg-badge--destructive")).toBeNull();  // "Failed 0" isn't an alert
+    expect(screen.getAllByRole("link", { name: /Download Redacted Files/ })[0].getAttribute("href"))
       .toBe("/api/v1/upload-scans/s1/redactions/archive");
+    await user.click(screen.getByRole("tab", { name: /^By File/ }));
     expect(screen.getByRole("link", { name: "Download redacted a.txt" })).toBeTruthy();
-    // web W12: the log and the reasons are tabs of their own, their counts in their names
-    await user.click(screen.getByRole("tab", { name: "What Was Redacted (2)" }));
+    // web W12, W72: the log and the reasons are tabs of their own, their counts in their names
+    await user.click(screen.getByRole("tab", { name: "Redacted Log 2" }));
     const log = screen.getByRole("heading", { name: "What Was Redacted" }).closest("section")!;
     expect(within(log).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
       "a.txtEmail address2Redacted · Label", "b.txtPhone number1Not redacted: Kept by reviewer"]);
-    await user.click(screen.getByRole("tab", { name: "Not Redacted (1)" }));
+    await user.click(screen.getByRole("tab", { name: "Not Redacted & Review 1" }));
+    expect(screen.getByRole("heading", { name: "Not Redacted · 1" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /Awaiting Review · 0/ })).toBeTruthy();
     expect(screen.getAllByText("Kept by reviewer").length).toBeGreaterThan(0);
-    expect(screen.getByText("1 = 1 occurrences not redacted.")).toBeTruthy();
+    expect(screen.getByText("1 = 1 not redacted.")).toBeTruthy();
   });
 
   // web W55: a finished file's receipt, for reviewers, even after the files are deleted
@@ -128,7 +139,7 @@ describe("Scan Results", () => {
       status: "verified", statement: "The re-scan of the copy found no approved value left and no new detection.",
       reason_code: null, reason: null, counts_kind: "written", counts: [], leftovers: [],
       versions: { detection: null, verification: null } } });
-    show(r, { ...SCAN, files_state: "deleted" }, vi.fn(), { role: "reviewer" });
+    show(r, { ...SCAN, files_state: "deleted" }, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=files" });
     expect(screen.queryByRole("button", { name: "Receipt for b.txt" })).toBeNull();  // not finished
     await userEvent.setup().click(screen.getByRole("button", { name: "Receipt for a.txt" }));
     const dialog = await screen.findByRole("dialog", { name: "Verification Receipt" });
@@ -138,7 +149,8 @@ describe("Scan Results", () => {
   it("offers a viewer no receipt", () => {
     const r = results();
     r.files = r.files.map((f) => ({ ...f, outcome: "verified" as const }));
-    show(r, SCAN, vi.fn(), { role: "viewer" });
+    show(r, SCAN, vi.fn(), { role: "viewer", path: "/scans/s1/results?tab=files" });
+    expect(screen.getByRole("table", { name: "By File" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Receipt for/ })).toBeNull();
   });
 
@@ -154,18 +166,39 @@ describe("Scan Results", () => {
     show(r);
     expect(screen.getByText("Partial results")).toBeTruthy();
     expect(screen.getByText(/stopped before 3 files were scanned/)).toBeTruthy();
-    expect(screen.getByText(/2 detected · 2 redacted · 0 not redacted · 1 awaiting/)).toBeTruthy();
-    expect(screen.getByText("80% of occurrences")).toBeTruthy();
-    const types = screen.getByRole("table", { name: "By Data Type" });
-    const email = within(types).getAllByRole("row")[1];
+    // web W72: unique values are the stat cards' hints
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    expect(kpis.textContent).toContain("2 unique");
+    expect(kpis.textContent).toContain("2 unique · 80% masked");
+    expect(screen.getByText("80% of everything found is masked")).toBeTruthy();
+    const types = screen.getByRole("table", { name: "All Data Types" });
+    const email = within(types).getAllByRole("row").find((row) => row.textContent?.startsWith("Email address"))!;
     expect(email.textContent).toContain("1 unique");
     expect(email.textContent).toContain("100%");
+    expect(screen.getByRole("tab", { name: /^Breakdown/ }).getAttribute("aria-selected")).toBe("true");
+    await user.click(screen.getByRole("tab", { name: /^By File/ }));
     const files = screen.getByRole("table", { name: "By File" });
-    expect(within(files).getAllByRole("columnheader").map((h) => h.textContent)).toContain("Type");
     expect(within(files).getAllByRole("row")[1].textContent).toContain("PDF");
-    expect(screen.getByRole("tab", { name: "Summary" }).getAttribute("aria-selected")).toBe("true");
-    await user.click(screen.getByRole("tab", { name: "Not Redacted" }));
+    await user.click(screen.getByRole("tab", { name: /^Not Redacted/ }));
     expect(screen.queryByRole("table", { name: "By File" })).toBeNull();
+  });
+
+  // web W72: every category and data type, what was on; the types found first, the rest on request
+  it("lists categories and data types with what this scan looked for", async () => {
+    const user = userEvent.setup();
+    show(results());
+    const cats = screen.getByRole("table", { name: "By Category" });
+    const financial = within(cats).getAllByRole("row").find((row) => row.textContent?.includes("Financial"))!;
+    expect(financial.textContent).toContain("Not Scanned");  // the GDPR pack has no financial type
+    expect(financial.textContent).toContain("1 data type was off for this scan, so nothing in this category was looked for.");
+    const types = screen.getByRole("table", { name: "All Data Types" });
+    expect(within(types).queryByText("Person")).toBeNull();  // on, nothing found: folded
+    expect(types.textContent).toContain("1 more on with nothing found");
+    expect(types.textContent).toContain("1 off");
+    await user.click(screen.getByRole("button", { name: "Show All 4 Data Types" }));
+    const person = within(types).getByText("Person").closest("tr")!;
+    expect(person.textContent).toContain("None found");  // never a success state
+    expect(within(types).getByText("Bank account number").closest("tr")!.textContent).toContain("Not scanned · turn on in Configure");
   });
 
   it("shows the run's progress and blocks deletion while redacting", () => {
@@ -257,16 +290,18 @@ describe("Scan Results", () => {
     it("links every redacted and not-redacted count to its findings", async () => {
       const user = userEvent.setup();
       show(done());
-      const types = screen.getByRole("table", { name: "By Data Type" });
-      expect(within(types).getByRole("link", { name: "2 Email address redacted: show them" }).getAttribute("href"))
-        .toBe("/scans/s1/results?tab=redacted&entity=EMAIL");
+      await user.click(screen.getByRole("tab", { name: /^By File/ }));
       const files = screen.getByRole("table", { name: "By File" });
       expect(within(files).getByRole("link", { name: "2 redacted in a.txt: show them" }).getAttribute("href"))
         .toBe("/scans/s1/results?tab=redacted&file=a");
+      await user.click(screen.getByRole("tab", { name: /^Breakdown/ }));
+      const types = screen.getByRole("table", { name: "All Data Types" });
+      expect(within(types).getByRole("link", { name: "2 Email address redacted: show them" }).getAttribute("href"))
+        .toBe("/scans/s1/results?tab=redacted&entity=EMAIL");
       await user.click(within(types).getByRole("link", { name: "1 Phone number not redacted: show them" }));
       const only = screen.getByRole("heading", { name: "Not Redacted: Phone number" }).closest("section")!;
       expect(within(only).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual(["b.txtPhone number1Kept by reviewer"]);
-      expect(screen.getByRole("tab", { name: "Not Redacted (1)" }).getAttribute("aria-selected")).toBe("true");
+      expect(screen.getByRole("tab", { name: "Not Redacted & Review 1" }).getAttribute("aria-selected")).toBe("true");
     });
   });
 
@@ -289,7 +324,16 @@ describe("Scan Results", () => {
     expect(within(left).getAllByRole("row").slice(1).map((row) => row.textContent)).toEqual([
       "a.txtEmail addresscsv/row/22A value was still detected after masking",
       "a.txt——7More places were still detected"]);
-    await user.click(screen.getByRole("tab", { name: "Summary" }));
+    await user.click(screen.getByRole("tab", { name: /^Breakdown/ }));
     expect(screen.queryByRole("heading", { name: "Left After Verification" })).toBeNull();
+  });
+
+  // web W85: the canvas's one-decimal share, rounded down
+  it("gives the share masked to one decimal, never rounded up", () => {
+    const c = (detected: number, redacted: number) => ({ detected, redacted, not_redacted: detected - redacted, awaiting: 0 });
+    expect(masked(c(22176, 21492))).toBe("96.9%");
+    expect(masked(c(10, 8))).toBe("80%");
+    expect(masked(c(1000, 999))).toBe("99.9%");
+    expect(masked(c(0, 0))).toBe("—");
   });
 });

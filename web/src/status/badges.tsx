@@ -5,9 +5,9 @@
  * text, so colour is never the only signal.
  */
 import {
-  Archive, Ban, CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CirclePause,
-  CirclePlay, Clock, Columns3, Download, Hourglass, PencilLine, RefreshCw, Rows3, ShieldCheck, Square,
-  TriangleAlert, type LucideIcon,
+  Archive, Ban, CalendarClock, CircleAlert, CircleCheck, CircleDashed, CircleMinus, CirclePlay,
+  CircleStop, Clock, Columns3, Download, Eye, FileText, Hourglass, Pause, Pen, RefreshCw, Rows3, Search,
+  ShieldCheck, TriangleAlert, type LucideIcon,
 } from "lucide-react";
 
 import { Badge } from "../ds";
@@ -22,21 +22,34 @@ export interface BadgeSpec { variant: Variant; icon: LucideIcon; label: string; 
 
 /** Scan states (canvas StateBadge) plus the derived ones from 1C and 2B. */
 export const SCAN_STATES = {
-  draft: { variant: "outline", icon: PencilLine, label: "Draft" },
+  draft: { variant: "outline", icon: Pen, label: "Draft" },  // web W72: the canvas's icons
   queued: { variant: "secondary", icon: Clock, label: "Queued" },
   waiting_for_worker: { variant: "secondary", icon: Clock, label: "Waiting for a worker" },
   running: { variant: "info", icon: RefreshCw, label: "Running" },  // web W41: as mockup 05
   pausing: { variant: "warning", icon: Hourglass, label: "Pausing" },
   // web K3: Stop finishes the file in hand first.
   stopping: { variant: "warning", icon: Hourglass, label: "Stopping" },
-  paused: { variant: "warning", icon: CirclePause, label: "Paused" },
+  paused: { variant: "warning", icon: Pause, label: "Paused" },
   // Neutral, like coverage: a finished scan says nothing about the data being
   // safe, least of all when it found nothing (CLAUDE.md, ui design 2A).
   completed: { variant: "secondary", icon: CircleCheck, label: "Completed" },
   completed_with_exceptions: { variant: "warning", icon: CircleAlert,
                                label: "Completed with exceptions" },
-  stopped: { variant: "secondary", icon: Square, label: "Stopped" },
+  stopped: { variant: "secondary", icon: CircleStop, label: "Stopped" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
+} satisfies Record<string, BadgeSpec>;
+
+/** web W72: a file's stage while a scan runs (the canvas's Files table). Done stays neutral, as
+ *  coverage does: a finished file says nothing about its data being safe. */
+export const STAGE = {
+  // web W84: the canvas's File Row stage labels
+  queued: { variant: "secondary", icon: Clock, label: "Queued" },
+  extracting: { variant: "info", icon: FileText, label: "Extracting Text" },
+  reading_image: { variant: "info", icon: Eye, label: "Reading Image" },
+  detecting: { variant: "accent", icon: Search, label: "Detecting" },
+  done: { variant: "secondary", icon: CircleCheck, label: "Done" },
+  failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
+  not_scanned: { variant: "outline", icon: Ban, label: "Not scanned" },
 } satisfies Record<string, BadgeSpec>;
 
 /** File coverage (scan_files.coverage). Never success-coloured: being scanned
@@ -53,7 +66,8 @@ export const OUTCOME = {
   awaiting: { variant: "outline", icon: Hourglass, label: "Awaiting approval" },
   queued: { variant: "secondary", icon: Clock, label: "Queued" },
   running: { variant: "info", icon: CirclePlay, label: "Redacting" },
-  verified: { variant: "success", icon: ShieldCheck, label: "Redacted", verified: true },
+  // web W85: the canvas says "Re-scanned, nothing remaining"; kept items may remain, so "verified"
+  verified: { variant: "success", icon: ShieldCheck, label: "Re-scanned, verified", verified: true },
   not_redacted: { variant: "secondary", icon: CircleMinus, label: "Not redacted" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
 } satisfies Record<string, BadgeSpec>;
@@ -83,8 +97,8 @@ export const INVENTORY = {
   // web W65: scanned, but nothing listed (the run failed before listing, or is still running)
   none_listed: { variant: "outline", icon: CircleDashed, label: "Nothing listed" },
   scanning: { variant: "info", icon: RefreshCw, label: "Scanning now" },
-  paused: { variant: "warning", icon: CirclePause, label: "Paused" },
-  stopped: { variant: "secondary", icon: Square, label: "Stopped" },
+  paused: { variant: "warning", icon: Pause, label: "Paused" },
+  stopped: { variant: "secondary", icon: CircleStop, label: "Stopped" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Last run failed" },
   old: { variant: "warning", icon: CalendarClock, label: "Old" },
 } satisfies Record<string, BadgeSpec>;

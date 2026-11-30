@@ -1,8 +1,7 @@
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes, useParams } from "react-router-dom";
+import { Navigate, Route, Routes } from "react-router-dom";
 
 import { AnnouncerProvider } from "./components/Announcer";
-import { PersonaHome } from "./shell/PersonaHome";
 import { Configure } from "./pages/Configure";
 import { OAuthCallback } from "./pages/OAuthCallback";
 import { DetectionReview } from "./pages/DetectionReview";
@@ -16,7 +15,7 @@ import { Policies } from "./pages/Policies";
 import { Placeholder } from "./pages/Placeholder";
 import { Redaction } from "./pages/Redaction";
 import { RedactionPreview } from "./pages/RedactionPreview";
-import { RedactionStyle } from "./pages/RedactionStyle";
+import { PreScanStyle, RedactionStyle } from "./pages/RedactionStyle";
 import { Reports } from "./pages/Reports";
 import { Sources } from "./pages/Sources";
 import { ScanProgress } from "./pages/ScanProgress";
@@ -52,12 +51,6 @@ export const ROUTES = {
 // Development builds only: the import is dropped from the production bundle.
 const DevComponents = import.meta.env.DEV ? lazy(() => import("./pages/DevComponents")) : null;
 
-/** The old address of the style step, from before detection and redaction were separate. */
-function ToRedactionJob() {
-  const { id = "" } = useParams();
-  return <Navigate to={`/scans/${id}/redaction`} replace />;
-}
-
 export function App() {
   return (
     <AnnouncerProvider>
@@ -65,7 +58,7 @@ export function App() {
       <UploadsProvider>
       <AppShell>
         <Routes>
-          <Route path="/" element={<PersonaHome />} />
+          <Route path="/" element={<Navigate replace to={ROUTES.overview} />} />  {/* web W82: no personas */}
           <Route path={ROUTES.overview} element={<Overview />} />
           <Route path={ROUTES.detection} element={<Detection />} />
           <Route path={ROUTES.inventory} element={<Inventory />} />
@@ -80,7 +73,7 @@ export function App() {
           <Route path={ROUTES.upload} element={<Upload />} />
           <Route path={ROUTES.configure} element={<Configure />} />
           <Route path={ROUTES.style} element={<RedactionStyle />} />
-          <Route path="/scans/:id/style" element={<ToRedactionJob />} />
+          <Route path="/scans/:id/style" element={<PreScanStyle />} />  {/* web W86: the wizard's step 3 */}
           <Route path={ROUTES.progress} element={<ScanProgress />} />
           <Route path={ROUTES.results} element={<ScanResults />} />
           <Route path={ROUTES.detections} element={<DetectionReview />} />

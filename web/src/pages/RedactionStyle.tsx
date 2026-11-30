@@ -20,9 +20,9 @@
  * write them) are on the main path; the other styles, the options, label text and styles by data
  * type are under Advanced, open when the scan's style or per-type styles live there.
  */
-import { ArrowLeft, ArrowRight, Check } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, Info, Play } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type { Catalog, Scan, Style, StyleOptions } from "../api/types";
@@ -30,10 +30,12 @@ import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
-import { Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
-import { packTypes, sentOptions, type Setup, typeStyles } from "../setup";
+import { CATEGORY_SHORT, clearSetup, loadSetup, packTypes, saveSetup, scanConfig, sentOptions, type Setup,
+         typeStyles } from "../setup";
+import { useUploadsIfAny } from "../upload-queue/UploadQueue";
 import { availableStyles, cleanLabelText, DEFAULT_STYLE_OPTIONS, exampleTypes, sample, STYLE_HOW,
          STYLE_NAMES } from "../styleSamples";
 
@@ -52,15 +54,10 @@ export function setupFromScan(catalog: Catalog, scan: Scan, found?: string[]): S
 }
 
 /** web W54 (redesign R3): the styles on the main path; the rest are under Advanced. */
-const MAIN_STYLES: Style[] = ["label", "blackout", "pseudonymize", "tokenize"];
-
-/** Whether the setup already uses something that lives under Advanced, so it starts open. */
-function usesAdvanced(setup: Setup): boolean {
-  const o = setup.options, d = DEFAULT_STYLE_OPTIONS;
-  return !MAIN_STYLES.includes(setup.style) || Object.keys(setup.overrides).length > 0
-    || Object.keys(o.label_text).length > 0 || o.label_numbered !== d.label_numbered
-    || o.label_brackets !== d.label_brackets || o.label_case !== d.label_case;
-}
+// web W72: the canvas's order (Black Out, Asterisks, Label, Partial Mask), then the others.
+const ORDER: Style[] = ["blackout", "asterisks", "label", "partial"];
+/** web W72: rows shown in Style by Data Type before Show All. */
+const FIRST_ROWS = 7;
 
 // PRD X1, X8: default style and live example
 export function RedactionStyle() {
@@ -118,26 +115,81 @@ export function RedactionStyle() {
                     onStart={() => void save(setup)} />;
 }
 
+/** web W86 (the handoff's 4-step wizard): Redaction Style before the scan. The choices made on
+ *  Configure Detection (kept per tab, setup.ts) get their style here, and Start Scan sends them
+ *  all; the style is the redaction job's starting point, and the preview and approval still
+ *  come after the results. A scan that has started has its job's style page instead. */
+export function PreScanStyle() {
+  const { id = "" } = useParams();
+  const navigate = useNavigate();
+  const announce = useAnnounce();
+  const can = useCan();
+  const uploads = useUploadsIfAny();
+  const catalog = usePoll(api.catalog, null);
+  const scan = usePoll(() => api.getScan(id), null, [id]);
+  const limits = usePoll(api.limits, null);
+  const [setup, setSetup] = useState<Setup | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { if (catalog.data && !setup) setSetup(loadSetup(id, catalog.data)); }, [catalog.data, id, setup]);
+  useEffect(() => { if (setup) saveSetup(id, setup); }, [id, setup]);
+
+  const error = catalog.error ?? scan.error;
+  if (error) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
+  if (!catalog.data || !scan.data || !setup) return <p className="muted" aria-busy="true">Loading…</p>;
+  // The old address of the job's style page, from before the wizard had this step
+  if (scan.data.state !== "draft") return <Navigate to={`/scans/${id}/redaction`} replace />;
+  const uploading = uploads?.scanId === id ? uploads.inFlight : 0;
+  const catalogData = catalog.data;
+
+  async function start(chosen: Setup) {
+    setStarting(true);
+    setProblem(null);
+    try {
+      await api.startScan(id, scanConfig(catalogData, chosen));
+      if (uploads?.scanId === id) uploads.finish();  // web W7: this upload is now a scan
+      clearSetup(id);
+      announce("Scan started");
+      navigate(`/scans/${id}`);
+    } catch (caught) {
+      const code = caught instanceof ApiError ? caught.code : "unexpected_error";
+      const copy = errorCopy(code);
+      setProblem(code === "named_actor_required" ? "This needs your own sign-in, not a shared key."
+                                                 : `${copy.title} ${copy.fix}`.trim());
+      setStarting(false);
+    }
+  }
+
+  return <StyleForm catalog={catalogData} setup={setup} starting={starting} problem={problem} scanId={id}
+                    scanName={scan.data.name} canSave={can("reviewer")} styles={availableStyles(limits.data)}
+                    prescan={{ uploading }}
+                    onChange={setSetup} onBack={() => navigate(`/scans/${id}/configure`)}
+                    onStart={() => void start(setup)} />;
+}
+
 export function StyleForm({ catalog, setup, starting, problem, onChange, onBack, onStart,
-                           styles = availableStyles(null), scanId, scanName = "Scan", canSave = true }: {
+                           styles = availableStyles(null), scanId, scanName = "Scan", canSave = true, prescan }: {
   catalog: Catalog; setup: Setup; starting: boolean; problem: string | null; styles?: Style[];
   scanId?: string; scanName?: string; canSave?: boolean;
+  /** web W86: before the scan (the wizard's step 3), with the files still uploading */
+  prescan?: { uploading: number };
   onChange: (next: Setup) => void; onBack: () => void; onStart: () => void;
 }) {
   const examples = exampleTypes(catalog.data_types, setup.selected);
-  const [advancedOpen, setAdvancedOpen] = useState(() => usesAdvanced(setup));
-  const mainStyles = styles.filter((s) => MAIN_STYLES.includes(s));
-  const moreStyles = styles.filter((s) => !MAIN_STYLES.includes(s));
+  const [allRows, setAllRows] = useState(false);
+  const ordered = [...styles].sort((a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99));
+  // web W72 (the canvas's Style Picker Card): the radio at the left, the name and what it does,
+  // then an example box
   const styleCard = (s: Style) => (
     <label key={s} className="scard">
-      <input type="radio" name="style" className="sr-only" value={s}
+      <input type="radio" name="style" className="scard-radio" value={s}
              checked={setup.style === s} onChange={() => onChange({ ...setup, style: s })} />
-      <span className="scard-head">
+      <span className="scard-body">
         <span className="scard-name">{STYLE_NAMES[s]}</span>
-        {setup.style === s && <Check aria-hidden="true" className="scard-check" />}
+        <span className="muted scard-how">{STYLE_HOW[s].short}</span>
+        <span className="scard-ex"><span className="scard-ex-label">Example</span>
+          <span className="sample">{examples[0] ? sample(s, examples[0], options) : ""}</span></span>
       </span>
-      <span className="sample">{examples[0] ? sample(s, examples[0], options) : ""}</span>
-      <span className="muted" style={{ fontSize: 13 }}>{STYLE_HOW[s].short}</span>
     </label>
   );
   const selectedTypes = catalog.data_types.filter((t) => setup.selected.includes(t.id));
@@ -153,7 +205,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
   };
   const ownLabels = selectedTypes.filter((t) => options.label_text[t.id]).length;
   const sentence = (style: Style) => examples.map((t) => sample(style, t, options)).join(", ");
-  const overrideOptions = [{ value: "default", label: "Use default" },
+  const overrideOptions = [{ value: "default", label: `Default (${STYLE_NAMES[setup.style]})` },
                            ...styles.map((s) => ({ value: s, label: STYLE_NAMES[s] }))];
   // PRD X2: per-type override
   const setOverride = (entity: string, value: string) => {
@@ -170,7 +222,11 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
     .sort((a, b) => Number(b === setup.style) - Number(a === setup.style));
   const optionsTitle = withOptions.length === 1 ? `${STYLE_NAMES[withOptions[0]]} Options` : "Style Options";
 
-  const startButton = (
+  const startButton = prescan ? (
+    <Button variant="default" size="xl" disabled={starting || !canSave || prescan.uploading > 0} onClick={onStart}>
+      <Play aria-hidden="true" />{starting ? "Starting…" : "Start Scan"}
+    </Button>
+  ) : (
     <Button variant="default" size="xl" disabled={starting || !canSave} onClick={onStart}>
       {starting ? "Saving…" : "Continue to Review"}<ArrowRight aria-hidden="true" />
     </Button>
@@ -178,16 +234,21 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
   return (
     <>
       <PageHeader
-        crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
-          <Link to="/scans">Scans</Link><span aria-hidden="true"> / </span>
+        crumbs={prescan ? <nav aria-label="Breadcrumb" className="breadcrumb">
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>New Scan
+        </nav> : <nav aria-label="Breadcrumb" className="breadcrumb">
+          <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>
           {scanId ? <Link to={`/scans/${scanId}/results`}>{scanName}</Link> : scanName}
-          <span aria-hidden="true"> / </span>Redaction Job
+          <span aria-hidden="true"> · </span>Redaction Job
         </nav>}
-        title="Redaction Style"
-        meta="Nothing is redacted until you review the findings and approve."
-        actions={startButton} />
+        title={prescan ? "Choose Redaction Style" : "Redaction Style"}
+        meta="Choose how the data we find is masked in your redacted files."
+        actions={<div className="header-actions">
+          <Button variant="outline" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back</Button>
+          {startButton}
+        </div>} />
 
-      <Steps current={1} scanId={scanId} flow="redaction" />
+      {prescan ? <Steps current={3} scanId={scanId} /> : <Steps current={1} scanId={scanId} flow="redaction" />}
       {!canSave && <RoleBanner need="reviewer" what="Choosing the redaction style" />}
 
       <div className="style-layout">
@@ -195,72 +256,26 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
       <section aria-labelledby="style-title" className="card section-pad">
         <div className="section-head">
           <h2 id="style-title" className="section-title">Default Style</h2>
-          <p className="muted section-lede">Used for every data type unless you change it below.</p>
+          <p className="muted section-lede">Used for every data type unless you set an override below.</p>
         </div>
         <div role="radiogroup" aria-labelledby="style-title" className="style-cards">
-          {mainStyles.map(styleCard)}
+          {ordered.map(styleCard)}
         </div>
-        <p className="muted" style={{ margin: 0 }}>{STYLE_HOW[setup.style].how}</p>
       </section>
-
-      </div>
-
-      {/* web W9: before and after, live, and every style side by side */}
-      {examples.length > 0 && (
-        <aside aria-labelledby="live-title" className="card section-pad live-example">
-          <div className="live-head">
-            <h2 id="live-title" className="section-title">Live Example</h2>
-            <span className="style-badge">{STYLE_NAMES[setup.style]}</span>
-          </div>
-          <div className="live-pair">
-            <span className="muted live-label">Before</span>
-            <span className="ex">{examples.map((t) => t.masked_example).join(", ")}</span>
-            <span className="muted live-label">After</span>
-            <span className="ex" aria-live="polite">{sentence(setup.style)}</span>
-          </div>
-          <section aria-labelledby="compare-title" className="live-compare">
-            <h3 id="compare-title" className="cat-title">How Each Style Looks</h3>
-            <dl className="compare">
-              {styles.map((s) => (
-                <div key={s} className={s === setup.style ? "compare-row compare-row--on" : "compare-row"}>
-                  <dt>{STYLE_NAMES[s]}{s === setup.style && <span className="sr-only"> (selected)</span>}</dt>
-                  <dd className="ex">{sentence(s)}</dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            Built from masked examples of {examples.map((t) => t.name.toLowerCase()).join(", ")}: your
-            files are not shown here.{setup.style === "partial" && " · marks a character that stays visible."}</p>
-        </aside>
-      )}
-      </div>
-
-      {/* web W54 (redesign R3): what no regulation requires stays here, folded; open when the
-          scan's style, options or per-type styles already live here, so no choice is hidden. */}
-      <details className="card advanced" open={advancedOpen}
-               onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}>
-        <summary className="advanced-summary"><span className="advanced-title">Advanced</span>
-          <span className="muted">More styles, style options, label text, styles by data type</span></summary>
-        {moreStyles.length > 0 && (
-          <section aria-labelledby="more-title" className="adv-section">
-            <div className="section-head">
-              <h3 id="more-title" className="section-title">More Styles</h3>
-            </div>
-            <div role="radiogroup" aria-labelledby="more-title" className="style-cards">
-              {moreStyles.map(styleCard)}
-            </div>
-          </section>
-        )}
-        <section aria-labelledby="opt-title" className="adv-section">
+        <section aria-labelledby="opt-title" className="card section-pad">
           <div className="section-head">
-            <h3 id="opt-title" className="section-title">{optionsTitle}</h3>
+            <h2 id="opt-title" className="section-title">{optionsTitle}</h2>
             <p className="muted section-lede">
               {withOptions.length
-                ? "These apply wherever the style is used in this redaction job. The live example updates as you change them."
+                ? "Changes show straight away in the live example. They apply wherever the style is used in this job."
                 : `${STYLE_NAMES[setup.style]} has no options.`}
             </p>
           </div>
+          {withOptions.length === 0 && setup.style === "blackout" && (
+            <p className="pack-desc"><Info aria-hidden="true" />
+              <span>The original text is removed from the file, not just covered, so it can't be copied or searched
+                afterwards.</span></p>
+          )}
           {withOptions.length > 0 && (
           <div className="style-opts">
             {withOptions.includes("asterisks") && (
@@ -315,46 +330,50 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
                         onValueChange={(v: string) => setOption("partial_side", v as StyleOptions["partial_side"])}
                         options={[{ value: "end", label: "The end" }, { value: "start", label: "The start" }]} /></label>
               <p className="muted">Kept only when at least as many characters are masked.</p>
+              {/* gap T75: the canvas's "Keep the first letter of names" */}
+              <label>Names
+                <Select className="h44" size="lg" aria-label="Names" value={options.partial_names ? "first" : "same"}
+                        onValueChange={(v: string) => setOption("partial_names", v === "first")}
+                        options={[{ value: "same", label: "Like other values" },
+                                  { value: "first", label: "Keep the first letter of names" }]} /></label>
+              <p className="muted">Helps reviewers tell people apart. Names stay partly masked; this is
+                not anonymous.</p>
             </fieldset>
             )}
           </div>
           )}
         </section>
-        <section aria-labelledby="ovr-title" className="adv-section adv-section--table">
-          <div className="section-head" style={{ padding: "0 18px" }}>
-            <h3 id="ovr-title" className="section-title">Style by Data Type</h3>
-            <p className="muted section-lede">Change the style for specific data types, or the text of a
-              type's label (letters, digits, spaces, _ and -). You can still change any decision when
-              you review the findings.</p>
+        <section aria-labelledby="ovr-title" className="card rs-table-card">
+          <div className="section-bar section-pad-x">
+            <div className="section-head">
+              <h2 id="ovr-title" className="section-title">Style by Data Type</h2>
+              <p className="muted section-lede">Override the default for specific data types, or the text of a
+                type's label (letters, digits, spaces, _ and -). {Object.keys(setup.overrides).length} of{" "}
+                {selectedTypes.length} have an override{ownLabels > 0 ? `; ${ownLabels} with their own label text` : ""}.</p>
+            </div>
+            {Object.keys(setup.overrides).length > 0 && (
+              <Button variant="link" onClick={() => onChange({ ...setup, overrides: {} })}>Reset All to Default</Button>
+            )}
           </div>
-          <details className="ovr" open={Object.keys(setup.overrides).length + ownLabels > 0 || undefined}>
-            <summary>
-              {Object.keys(setup.overrides).length
-                ? `${Object.keys(setup.overrides).length} of ${selectedTypes.length} data types use their own style`
-                : `All ${selectedTypes.length} data types use the default style`}
-              {ownLabels > 0 && ` · ${ownLabels} with their own label text`}
-              <span className="ovr-action">Change per type</span>
-            </summary>
+          <div className="table-scroll">
           <Table aria-label="Style by data type">
             <TableHeader>
               <TableRow>
                 <TableHead style={{ paddingLeft: 20 }}>Data Type</TableHead>
+                <TableHead>Category</TableHead>
                 <TableHead>Style</TableHead>
                 <TableHead>Label Text</TableHead>
                 <TableHead style={{ paddingRight: 20 }}>Looks Like</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {selectedTypes.map((t) => {
+              {selectedTypes.filter((t, i) => allRows || i < FIRST_ROWS || setup.overrides[t.id] || options.label_text[t.id]).map((t) => {
                 const value = setup.overrides[t.id] ?? "default";
                 const effective = setup.overrides[t.id] ?? setup.style;
                 return (
                   <TableRow key={t.id}>
-                    <TableCell style={{ paddingLeft: 20 }}>
-                      <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-                        <span className={`sw sw-${t.category}`} aria-hidden="true" />{t.name}
-                      </span>
-                    </TableCell>
+                    <TableCell style={{ paddingLeft: 20, fontWeight: 500 }}>{t.name}</TableCell>
+                    <TableCell><span className={`cchip cchip--${t.category}`}><span className="cchip-dot" aria-hidden="true" />{CATEGORY_SHORT[t.category] ?? t.category}</span></TableCell>
                     <TableCell>
                       <Select className="h44" size="lg" aria-label={`Style for ${t.name}`} value={value}
                               onValueChange={(v: string) => setOverride(t.id, v)} options={overrideOptions} />
@@ -370,14 +389,60 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
               })}
             </TableBody>
           </Table>
-          </details>
+          </div>
+          {selectedTypes.length > FIRST_ROWS && (
+            <div className="section-pad-x">
+              <Button variant="outline" onClick={() => setAllRows((all) => !all)} aria-expanded={allRows}>
+                {allRows ? "Show Fewer" : `Show All ${selectedTypes.length} Data Types`}
+              </Button>
+            </div>
+          )}
         </section>
-      </details>
+      </div>
+
+      {/* web W9: before and after, live, and every style side by side */}
+      {examples.length > 0 && (
+        <aside aria-labelledby="live-title" className="card section-pad live-example">
+          <div className="live-head">
+            <h2 id="live-title" className="section-title">Live Example</h2>
+            <Badge variant="info">{STYLE_NAMES[setup.style]} style</Badge>
+          </div>
+          <div className="live-pair">
+            <span className="live-label">Before</span>
+            <span className="ex live-box">{examples.map((t) => <mark key={t.id} className={`live-mark cchip--${t.category}`}>{t.masked_example}</mark>)
+              .flatMap((m, i) => (i ? [", ", m] : [m]))}</span>
+            <ArrowDown aria-hidden="true" className="live-arrow" />
+            <span className="live-label">After</span>
+            <span className="ex live-box live-box--after" aria-live="polite">{sentence(setup.style)}</span>
+          </div>
+          <section aria-labelledby="compare-title" className="live-compare">
+            <h3 id="compare-title" className="live-label">How Each Style Looks</h3>
+            <dl className="compare">
+              {styles.map((s) => (
+                <div key={s} className={s === setup.style ? "compare-row compare-row--on" : "compare-row"}>
+                  <dt>{STYLE_NAMES[s]}{s === setup.style && <span className="sr-only"> (selected)</span>}</dt>
+                  <dd className="ex">{sentence(s)}</dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+            Built from masked examples of {examples.map((t) => t.name.toLowerCase()).join(", ")}: your
+            files are not shown here.{setup.style === "partial" && " · marks a character that stays visible."}</p>
+        </aside>
+      )}
+      </div>
 
       <div className="card footer-bar">
-        <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />Back to Results</Button>
+        <span className="muted">Nothing is redacted until you review a preview and approve it.</span>
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
           {problem && <span role="alert" className="inline-error">{problem}</span>}
+          {prescan && prescan.uploading > 0 && (
+            <span className="muted" role="status">
+              {prescan.uploading === 1 ? "1 file is" : `${prescan.uploading.toLocaleString()} files are`} still
+              uploading. The scan can start once {prescan.uploading === 1 ? "it has" : "they have"}.
+            </span>
+          )}
           {startButton}
         </div>
       </div>

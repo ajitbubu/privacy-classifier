@@ -41,7 +41,7 @@ export function Detection() {
       <PageHeader title="Detection"
                   meta={["Scheduled sources", newest ? `newest scan ${formatShortDateTime(newest)}` : null]
                     .filter(Boolean).join(" · ")}
-                  actions={<Button as={Link} variant="outline" to="/inventory">Open Inventory</Button>} />
+                  actions={<Button as={Link} variant="outline" to="/inventory">Open Data Inventory</Button>} />
 
       {error && (
         <div className="inline-error" role="alert">

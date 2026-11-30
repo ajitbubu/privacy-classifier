@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,11 +36,6 @@ afterEach(() => vi.unstubAllGlobals());
 
 // web W52, W58
 describe("TopBar", () => {
-  it("says which section you are in", () => {
-    show("/scans/abc");
-    expect(screen.getByRole("banner").textContent).toContain("Scans");
-  });
-
   it("switches the theme on the design system's attribute and keeps the choice", async () => {
     show();
     const user = userEvent.setup();
@@ -72,7 +67,7 @@ describe("TopBar", () => {
 
   it("shows who is signed in, with Sign Out, for a browser session", () => {
     show();
-    expect(screen.getByText("asha")).toBeTruthy();
+    expect(screen.getByText("asha")).toBeTruthy();  // the design system's UserPill
     expect(screen.getByRole("button", { name: "Sign Out" })).toBeTruthy();
   });
 

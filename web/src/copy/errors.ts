@@ -33,7 +33,7 @@ const TABLE: Record<string, ErrorCopy> = {
   scan_has_no_files: { title: "Add at least one file first.", fix: "Upload a file, then continue." },
   // web W7
   uploads_in_progress: { title: "Some files are still uploading.",
-                         fix: "Detection can start once they have finished, or once you cancel them on Upload Files." },
+                         fix: "Detection can start once they have finished, or once you cancel them on Choose What to Scan." },
   upload_cancelled: { title: "The upload was cancelled.", fix: "Add the file again to upload it." },
   // web W23
   scheduler_not_running: { title: "The scheduler for this job file isn't running.",

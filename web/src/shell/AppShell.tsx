@@ -12,7 +12,7 @@ import { TopBar } from "./TopBar";
 const RUNNING = new Set(["queued", "running", "pausing", "stopping", "paused"]);
 const WAITING = new Set(["queued", "running", "pausing", "stopping"]);
 
-// web W52: sidebar, top bar, then the page.
+// web W52, W68: the rail, then the top bar and the page, each a card.
 export function AppShell({ children }: { children: ReactNode }) {
   const scans = usePoll(api.listScans, 10_000);
   const health = useHealth();

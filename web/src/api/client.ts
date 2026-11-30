@@ -6,7 +6,7 @@
  * for writes, plus the session's own CSRF value when signed in. Errors surface
  * the API's fixed code, never a message built from data.
  */
-import type {
+import type { DetectionPreview,
   Catalog, CustomType, CustomTypeEdit, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, InventoryOwner, InventoryPage, InventoryQuery, InventorySystemPage, Limits, NewCustomType, NewReport, NewSavedSource, Overview, PatternTry, Policy, Notice, LookupRecord, LookupResult, Preview, QueuedSource, Receipt, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
 } from "./types";
 
@@ -187,6 +187,9 @@ export const api = {
                        body: { decision: "redact" | "keep" | null; style?: Style | null; reason?: string | null }) =>
     request("PUT", `/v1/upload-scans/${id}/decisions/findings/${occurrence}`, body),
   // web W33 (K6, K20): shapes by default; the original (reviewer, recorded) on request
+  // gap T74: one draft file's first place, detected at the Broad level, as shapes
+  detectionPreview: (id: string, fileId: string) =>
+    request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview`),
   fileDocument: (id: string, fileId: string, original = false, style?: Style) => {
     const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(style ? { style } : {}) });
     const qs = query.toString();
@@ -209,7 +212,7 @@ export const api = {
                                                { style, hashes, confirm: true }),
   redactions: (id: string) => request<Redactions>("GET", `/v1/upload-scans/${id}/redactions`),
   results: (id: string) => request<Results>("GET", `/v1/upload-scans/${id}/results`),
-  rescan: (id: string, mode?: "strict" | "balanced") =>
+  rescan: (id: string, mode?: "strict" | "balanced" | "broad") =>
     request<Scan>("POST", `/v1/upload-scans/${id}/rescan`, mode ? { mode } : {}),
   // web W30 (PRD C10): the same files with other settings
   rescanWith: (id: string, config: ScanConfig) =>

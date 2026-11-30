@@ -21,19 +21,21 @@ describe("Overview", () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
     const kpis = await screen.findByRole("region", { name: "Key numbers" });
-    await within(kpis).findByText("Found in Uploads");
+    await within(kpis).findByText("Sensitive Items Found");
     expect(kpis.textContent).toContain("12");
-    expect(kpis.textContent).toContain("31 values in sources, counted apart");  // web K15: never "more"
+    expect(kpis.textContent).toContain("items in uploads · 31 values in sources, counted apart");  // web K15: never "more"
     expect(kpis.textContent).toContain("75%");  // 9 of 12 upload items
     expect(kpis.textContent).toContain("1 needs attention");
-    expect(kpis.textContent).toContain("5 uploaded · 40 in sources");
+    expect(kpis.textContent).toMatch(/Files Scanned5In uploads, all time/);  // web W83
     expect(screen.getByText("Total: 9 of 12 redacted. 3 still need action.")).toBeTruthy();
   });
 
   it("greets the signed-in person by name, not the canvas's sample name", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
-    expect(await screen.findByText(/, asha$/)).toBeTruthy();
+    // web W83: the greeting above the title, the canvas's line under it
+    expect(await screen.findByText(/^Good (morning|afternoon|evening), asha$/)).toBeTruthy();
+    expect(screen.getByText("Where sensitive data lives across your sources, and how much of it is protected.")).toBeTruthy();
     expect(screen.queryByText(/Priya/)).toBeNull();
     expect([greeting(9), greeting(14), greeting(20)]).toEqual(
       ["Good morning", "Good afternoon", "Good evening"]);
@@ -44,7 +46,7 @@ describe("Overview", () => {
     renderPage();
     const section = await screen.findByRole("region", { name: /Needs Your Attention/ });
     const review = within(section).getByRole("link", { name: /2 items awaiting review/ });
-    expect(review.getAttribute("href")).toBe("/scans/u1/results");
+    expect(review.getAttribute("href")).toBe("/scans/u1/preview");  // web W83: the canvas's Review
     expect(within(section).getByText("crm-db couldn't be scanned")).toBeTruthy();
     expect(within(section).getByRole("link", { name: /crm-db couldn't be scanned/ }).getAttribute("href"))
       .toBe("/sources");  // web W22
@@ -54,7 +56,8 @@ describe("Overview", () => {
     mockFetch({ "GET /v1/overview": overviewData({ attention: [] }) });
     renderPage();
     expect(await screen.findByText("No reviews, failures or secrets are waiting.")).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/\bsafe\b|compliant|protected/i);
+    // "how much of it is protected" is the canvas's line about the share redacted
+    expect(document.body.textContent?.replace("how much of it is protected", "")).not.toMatch(/\bsafe\b|compliant|protected/i);
   });
 
   // web K16
@@ -79,12 +82,15 @@ describe("Overview", () => {
     expect(screen.getByRole("link", { name: "View All 1" }).getAttribute("href")).toBe("/scans");
   });
 
-  // web K12: the regulation tiles are the packs the API sends, nothing more.
-  it("shows each built pack's share of upload items redacted", async () => {
+  // web K12, W72: Policies in Use is the packs the API sends whose data types were found
+  it("shows the packs in use as tiles, each with its share of upload items redacted", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
-    expect(await screen.findByRole("img", { name: "DPDP Act 2023: 75% of upload items redacted" })).toBeTruthy();
-    expect(screen.getByText("Nothing of this pack found yet")).toBeTruthy();
+    const packs = await screen.findByRole("region", { name: "Policies in Use" });
+    expect(within(packs).getByText("DPDP Act 2023")).toBeTruthy();
+    expect(within(packs).getByText("75% of upload items redacted")).toBeTruthy();
+    expect(within(packs).getByText("1 upload · 2 sources")).toBeTruthy();
+    expect(within(packs).queryByText("HIPAA")).toBeNull();  // nothing of it found
     expect(screen.queryByText("PCI DSS")).toBeNull();
   });
 
@@ -93,38 +99,27 @@ describe("Overview", () => {
     renderPage();
     await screen.findByRole("region", { name: "Key numbers" });
     expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/overview?weeks=8");
-    // web W39: the period is a switch of 4, 8 and 12 weeks
-    const period = screen.getByRole("radiogroup", { name: "Period for the weekly chart" });
-    expect((within(period).getByRole("radio", { name: "8 weeks" }) as HTMLInputElement).checked).toBe(true);
-    await userEvent.setup().click(within(period).getByRole("radio", { name: "12 weeks" }));
+    // web W83: the canvas's date range, as weeks of the chart
+    const period = screen.getByRole("group", { name: "Date range" });
+    expect(within(period).getByRole("button").textContent).toContain("Last 8 weeks");
+    await userEvent.setup().click(within(period).getByRole("button"));
+    await userEvent.setup().click(await screen.findByRole("option", { name: "Last 90 days" }));
     await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u)))
-      .toContain("/api/v1/overview?weeks=12"));
+      .toContain("/api/v1/overview?weeks=13"));
+    expect(screen.getByText("Items in uploads, last 90 days.")).toBeTruthy();
   });
 
-  // web W39: a trend only where there is a weekly series (found and redacted), said in words
-  // The caption names what each line plots and its weeks; colours follow the weekly chart.
-  it("draws trends for found and redacted only", async () => {
+  // web W72 (the canvas's 00a Overview): stat cards with icons; the weekly chart and the packs on
+  // the page, nothing folded away
+  it("lays out the canvas's cards, nothing folded", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
     const kpis = await screen.findByRole("region", { name: "Key numbers" });
-    await within(kpis).findByText("Line: found by week, last 8 weeks");
-    expect(within(kpis).getByText("Line: items redacted by week, last 8 weeks")).toBeTruthy();
-    expect([...kpis.querySelectorAll("svg.sparkline")].map((s) => s.getAttribute("class")))
-      .toEqual(["sparkline sparkline--tint", "sparkline sparkline--primary"]);
-  });
-
-  // web W53 (redesign R3): the weekly chart and the pack panel are folded under More; the key
-  // numbers, attention, categories, hotspots and active scans stay on the page.
-  it("folds the weekly trend and the regulation packs under More", async () => {
-    mockFetch({ "GET /v1/overview": overviewData() });
-    renderPage();
-    await screen.findByRole("region", { name: "Key numbers" });
-    const more = screen.getByText("More").closest("details") as HTMLDetailsElement;
-    expect(more.open).toBe(false);
-    expect(within(more).getByRole("heading", { name: "Found and Redacted, by Week" })).toBeTruthy();
-    expect(within(more).getByRole("heading", { name: "Redaction by Regulation Pack" })).toBeTruthy();
-    for (const kept of ["Risk Hotspots", "Active Scans", "Sensitive Data by Category"]) {
-      expect(screen.getByRole("heading", { name: kept }).closest("details")).toBeNull();
+    expect(kpis.querySelectorAll(".dsg-statcard .dsg-statcard-icon svg")).toHaveLength(4);
+    expect(document.querySelector("details")).toBeNull();
+    for (const name of ["Found and Redacted, by Week", "Sensitive Data by Category", "Risk Hotspots",
+                        "Active Scans", "Policies in Use"]) {
+      expect(screen.getByRole("heading", { name })).toBeTruthy();
     }
   });
 
@@ -135,5 +130,17 @@ describe("Overview", () => {
       .toMatchObject({ title: "Q failed", to: "/scans/x/results" });
     expect(attentionCopy({ kind: "awaiting_review", tone: "warning", count: 5, scans: 3,
                            scan_id: "x", scan_name: "Q" }).fix).toBe("In 3 scans. Q has the most.");
+  });
+
+  // web W83: Risk Hotspots' All Sources; each pack with its region; the Sentinel extras gone
+  it("links All Sources, names each pack's region, and has no Sentinel extras", async () => {
+    const data = overviewData();
+    mockFetch({ "GET /v1/overview": { ...data, regulations: data.regulations.map((g) => ({ ...g, region: "India" })) } });
+    renderPage();
+    expect((await screen.findByRole("link", { name: "All Sources" })).getAttribute("href")).toBe("/sources");
+    const packs = screen.getByRole("region", { name: "Policies in Use" });
+    expect(within(packs).getByText(/^India · /)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Redaction Style Mix" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Riskiest Systems" })).toBeNull();
   });
 });

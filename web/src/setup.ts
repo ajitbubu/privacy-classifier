@@ -8,10 +8,14 @@
 import type { Catalog, Policy, ScanConfig, Style, StyleOptions } from "./api/types";
 import { DEFAULT_STYLE_OPTIONS } from "./styleSamples";
 
+/** How sure a match must be (gap T73: Broad offered). */
+export type Mode = "strict" | "balanced" | "broad";
+export const MODE_NAMES: Record<Mode, string> = { strict: "Strict", balanced: "Balanced", broad: "Broad" };
+
 export interface Setup {
   pack: string;
   selected: string[];
-  mode: "strict" | "balanced";
+  mode: Mode;
   style: Style;
   overrides: Record<string, Style>;
   options: StyleOptions;

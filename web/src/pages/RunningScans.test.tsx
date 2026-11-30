@@ -9,7 +9,7 @@ import type { Scan, SourceRun } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { HEALTH_OK, mockFetch as mockApi } from "../test/mockApi";
 import { AsRole } from "../test/asRole";
-import { initials, RunningScans, runLink, runTimeLeft, scheduleText } from "./RunningScans";
+import { RunningScans, runLink, runTimeLeft, scheduleText, startsAfter } from "./RunningScans";
 import { CATALOG } from "../test/catalog";
 
 const now = Date.now();
@@ -54,6 +54,26 @@ describe("Running Scans", () => {
     expect(within(table).queryByText("Scan d")).toBeNull();  // cancelled draft is gone
   });
 
+  // web W84: the canvas's lede, no number cards (another design's), and a queued scan's place
+  it("says what the page is for, and when a queued scan starts", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running"), scan("q", "queued", { created_ms: now - 30_000 }),
+                scan("r", "queued", { created_ms: now - 10_000 })] }, "GET /v1/health": HEALTH_OK });
+    renderPage();
+    expect(await screen.findByText("See every scan, how far it has got, and pause, resume or stop it.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Scans now" })).toBeNull();
+    expect(startsAfter(scan("r", "queued", { created_ms: now - 10_000 }), [scan("a", "running"),
+      scan("q", "queued", { created_ms: now - 30_000 })])).toBe("Starts after 2 scans");
+    expect(startsAfter(scan("q", "queued"), [])).toBe("Starts next");
+  });
+
+  it("asks before cancelling a queued scan, in the canvas's words", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("q", "queued")] }, "GET /v1/health": HEALTH_OK });
+    renderPage();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Cancel Scan q" }));
+    expect(screen.getByRole("dialog", { name: "Cancel Scan q?" }).textContent)
+      .toContain("This scan hasn't started. It will be removed from the queue; you can start it again later.");
+  });
+
   // PRD V5
   it("lists only scans started within the period, last 7 days by default", async () => {
     mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running"),
@@ -96,8 +116,8 @@ describe("Running Scans", () => {
     renderPage();
     const stop = await screen.findByRole("button", { name: "Stop Scan a" });
     await user.click(stop);
-    const dialog = screen.getByRole("dialog", { name: "Stop this scan?" });
-    expect(within(dialog).getByText(/1 completed file keeps its results/)).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Stop Scan a?" });  // web W84: the canvas's row dialog
+    expect(dialog.textContent).toContain("We'll finish the file in progress, then stop. You keep results for the files already scanned, and nothing is redacted until you approve it.");
     expect(document.activeElement?.textContent).toBe("Keep Scanning");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -239,7 +259,8 @@ describe("Running Scans", () => {
       renderPage();
       const table = await screen.findByRole("table", { name: "Active scans" });
       await within(table).findByText("share-r1");
-      expect(screen.queryByRole("button", { name: "Clear Filters" })).toBeNull();
+      // web W84: always there, as the canvas; off while nothing is narrowed
+      expect((screen.getByRole("button", { name: "Clear Filters" }) as HTMLButtonElement).disabled).toBe(true);
       await user.type(screen.getByRole("searchbox", { name: "Search scans" }), "pay");
       expect(within(table).getAllByRole("row")).toHaveLength(2);  // header + Payroll
       await user.click(screen.getByRole("button", { name: "Clear Filters" }));
@@ -253,8 +274,7 @@ describe("Running Scans", () => {
       expect(scheduleText({ interval_minutes: 45, hint: "Nightly at 1:00", watch: false })).toBe("Nightly at 1:00");
     });
 
-    it("makes initials and a time left from the run's pace", () => {
-      expect([initials("Priya Menon"), initials("alex"), initials("neha.kapoor@example.com")]).toEqual(["PM", "AL", "NK"]);
+    it("makes a time left from the run's pace", () => {
       expect(runTimeLeft(run("x", "running", { assets_total: null }), now)).toBe("Listing files…");
       expect(runTimeLeft(run("x", "running", { assets_done: 0 }), now)).toBe("Estimating…");
       // 4 of 10 files in 10 minutes: about 15 minutes for the other 6

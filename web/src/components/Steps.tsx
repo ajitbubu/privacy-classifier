@@ -1,6 +1,7 @@
 // Steppers from the canvas (Main.dc.html; web W6): a card with "Step N of M" over each step,
 // and the finished steps as links back to their page. web W32 (K19): detection and redaction
-// are separate, so a new scan has three steps and a redaction job has its own three.
+// are separate jobs. web W86 (the handoff): a new scan has the canvas's four steps, the style
+// chosen before the scan as the redaction job's starting point; the job keeps its three.
 import { Link } from "react-router-dom";
 
 type Flow = "scan" | "redaction";
@@ -8,8 +9,9 @@ type Flow = "scan" | "redaction";
 const FLOWS: Record<Flow, { label: string; steps: string[]; href: (index: number, id?: string) => string | undefined }> = {
   scan: {
     label: "New scan steps",
-    steps: ["Upload", "Configure Detection", "Scan"],
-    href: (index, id) => index === 0 ? "/scans/new" : id && index === 1 ? `/scans/${id}/configure` : undefined,
+    steps: ["Choose Data", "Configure Detection", "Redaction Style", "Scan"],
+    href: (index, id) => index === 0 ? "/scans/new"
+      : id && index === 1 ? `/scans/${id}/configure` : id && index === 2 ? `/scans/${id}/style` : undefined,
   },
   redaction: {
     label: "Redaction job steps",
@@ -20,7 +22,7 @@ const FLOWS: Record<Flow, { label: string; steps: string[]; href: (index: number
 };
 
 export function Steps({ current, scanId, flow = "scan" }: {
-  current: 1 | 2 | 3; scanId?: string; flow?: Flow;
+  current: 1 | 2 | 3 | 4; scanId?: string; flow?: Flow;
 }) {
   const { label: navLabel, steps, href: stepHref } = FLOWS[flow];
   return (

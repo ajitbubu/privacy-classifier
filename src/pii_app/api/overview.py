@@ -14,7 +14,14 @@ names and fixed codes are returned; no value, masked or otherwise.
 from collections import Counter
 from typing import Any
 
-from ..policy.catalog import CATEGORIES, CUSTOM_CATEGORY, DATA_TYPES, PACK_LABELS, pack_entities
+from ..policy.catalog import (
+    CATEGORIES,
+    CUSTOM_CATEGORY,
+    DATA_TYPES,
+    PACK_LABELS,
+    PACK_REGIONS,
+    pack_entities,
+)
 from ..policy.policy import FRAMEWORKS, classify
 from ..store.store import Store, StoreError
 from ..transform.results import results
@@ -178,7 +185,9 @@ def overview(store: Store, now_ms: int, weeks: int,
                     "assets_scanned": source_assets, "values": source_values},
         "categories": [{"id": c, **categories[c]} for c in category_ids
                        if c != CUSTOM_CATEGORY[0] or any(categories[c].values())],
-        "regulations": [{"id": fw, "label": PACK_LABELS[fw], **regulations[fw]} for fw in packs],
+        # web W83: where each pack's law is from, as the canvas's Policies in Use names it
+        "regulations": [{"id": fw, "label": PACK_LABELS[fw], "region": PACK_REGIONS.get(fw), **regulations[fw]}
+                        for fw in packs],
         "hotspots": hotspots[:max_hotspots],
         "active_scans": {"count": len(active), "scans": active[:MAX_ACTIVE]},
         "attention": attention,

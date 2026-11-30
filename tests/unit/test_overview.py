@@ -57,10 +57,10 @@ def test_an_empty_store_has_no_figures_and_lists_only_built_packs(env):  # noqa:
     assert view["attention"] == [] and view["hotspots"] == []
     assert len(view["weeks"]) == 8 and all(w["found"] == w["redacted"] == 0 for w in view["weeks"])
     assert view["weeks"][0]["start_ms"] == NOW - 8 * WEEK_MS
-    # web K12: only packs that exist; PCI DSS and GLBA wait for legal-reviewed rules.
+    # web K12: only packs that exist; gap T72: PCI DSS and GLBA now among them, with their region
     assert [r["id"] for r in view["regulations"]] == [fw for fw in PACK_LABELS if fw in
                                                        {r["id"] for r in view["regulations"]}]
-    assert not {"PCI_DSS", "GLBA"} & {r["id"] for r in view["regulations"]}
+    assert {"PCI_DSS", "GLBA"} <= {r["id"] for r in view["regulations"]}
     # No custom data type found: no custom row.
     assert [c["id"] for c in view["categories"]] == ["pi", "phi", "pfi", "sens", "oid", "cred"]
 
@@ -88,6 +88,7 @@ def test_upload_items_awaiting_then_redacted(env):  # noqa: F811
     assert pi == {"id": "pi", "found": 3, "redacted": 3, "source_values": 0}
     gdpr = next(r for r in view["regulations"] if r["id"] == "GDPR")
     assert gdpr["found"] == gdpr["redacted"] == 3 and gdpr["upload_scans"] == 1
+    assert gdpr["region"] == "European Union and EEA"  # web W83: the canvas's region line
 
 
 def test_source_values_are_counted_apart_from_upload_items(env, tmp_path):  # noqa: F811

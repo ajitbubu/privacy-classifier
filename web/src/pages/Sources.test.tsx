@@ -29,10 +29,15 @@ function renderPage(role: "viewer" | "reviewer" | "admin" | null = null) {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
 
-/** web W42: the connected sources are on the My Connections tab. */
+/** web W88: the connected sources are on the page, first. */
 async function connections() {
-  await userEvent.setup().click(await screen.findByRole("tab", { name: /^My Connections/ }));
   return screen.findByRole("table", { name: "Connected sources" });
+}
+
+/** web W88: the connector catalog is in the Add Source drawer (step 1). */
+async function catalog() {
+  if (screen.queryByRole("dialog", { name: "Choose a Connector" })) return;
+  await userEvent.setup().click(await screen.findByRole("button", { name: /Add Source/ }));
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -43,7 +48,7 @@ describe("Sources", () => {
     mockFetch({ "GET /v1/sources": { sources: [source("a"), source("b", { status: "failing",
       latest_run: { status: "failed", error_code: "source_unreachable", started_ms: 1, finished_ms: 2, kind: null } })] } });
     renderPage();
-    expect(await screen.findByRole("tab", { name: "My Connections (2)" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Connected Sources · 2" })).toBeTruthy();
     const table = await connections();
     const [, ok, bad] = within(table).getAllByRole("row");
     expect(ok.textContent).toContain("Working");
@@ -59,6 +64,7 @@ describe("Sources", () => {
   it("offers only the connectors that exist, as a catalog", async () => {
     mockFetch({ "GET /v1/sources": { sources: [source("p", { name: "payroll", kind: "sql" })] } });
     renderPage();
+    await catalog();
     const section = await screen.findByRole("region", { name: "Available Connectors" });
     const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
     expect(cards).toHaveLength(CONNECTORS.length);
@@ -89,6 +95,7 @@ describe("Sources", () => {
       source("c", { name: "payroll", kind: "sql" })] } });
     renderPage();
     const user = userEvent.setup();
+    await catalog();
     const section = await screen.findByRole("region", { name: "Available Connectors" });
     const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
     expect(cards.slice(0, 2).map((c) => within(c).getByRole("heading").textContent))
@@ -114,6 +121,7 @@ describe("Sources", () => {
     mockFetch({ "GET /v1/sources": { sources: [] } });
     renderPage("reviewer");
     const user = userEvent.setup();
+    await catalog();
     expect(await screen.findByText(/Sources are added by an administrator/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Set up/ })).toBeNull();
     await user.click(await screen.findByRole("button", { name: "View job file for SQL database" }));
@@ -171,6 +179,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
     const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
     expect(screen.queryByRole("dialog", { name: "Scan a Folder on This Server" })).toBeNull();  // the old dialog is gone
@@ -199,6 +208,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
     const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
     await user.type(within(panel).getByLabelText(/^Connection name/), "payroll");
@@ -223,6 +233,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
     const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
     await user.click(await within(panel).findByRole("button", { name: "/srv" }));
@@ -252,6 +263,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
     const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
     await user.click(await within(panel).findByRole("button", { name: "/srv" }));
@@ -276,6 +288,7 @@ describe("Sources", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up Folder or file share" }));
     const panel = await screen.findByRole("dialog", { name: "Folder on this server configuration" });
     await user.click(await within(panel).findByRole("button", { name: "/srv" }));
@@ -361,6 +374,7 @@ describe("Sources", () => {
   it("shows the logo of a connector that has one, as decoration", async () => {
     mockFetch({ "GET /v1/sources": { sources: [] } });
     renderPage();
+    await catalog();
     const section = await screen.findByRole("region", { name: "Available Connectors" });
     const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
     const card = (name: string) => cards.find((c) => c.querySelector(".src-cat-name")?.textContent === name)!;
@@ -378,8 +392,10 @@ describe("Sources", () => {
   it("offers folder scanning to an administrator only", async () => {
     mockFetch({ "GET /v1/sources": { sources: [source("f", { folder_source: true })] } });
     renderPage("reviewer");
+    await catalog();
     expect(await screen.findByRole("button", { name: "View job file for Folder or file share" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Set up Folder or file share" })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
     const table = await connections();
     expect(within(table).getByRole("button", { name: "Scan src-f now" }).hasAttribute("disabled")).toBe(true);
   });
@@ -444,6 +460,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SQL database" }));
     const dialog = await screen.findByRole("dialog", { name: "SQL database configuration" });
     expect(dialog.textContent).toContain("Database connector");
@@ -477,6 +494,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SQL database" }));
     const dialog = await screen.findByRole("dialog", { name: "SQL database configuration" });
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
@@ -497,6 +515,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SFTP" }));
     const dialog = await screen.findByRole("dialog", { name: "SFTP configuration" });
     expect(within(dialog).queryByLabelText(/^Host key/)).toBeNull();  // never typed
@@ -549,6 +568,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     mockFetch({ "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] } });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SQL database" }));
     const dialog = await screen.findByRole("dialog", { name: "SQL database configuration" });
     const text = dialog.textContent ?? "";
@@ -575,6 +595,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SFTP" }));
     const dialog = await screen.findByRole("dialog", { name: "SFTP configuration" });
     const methods = within(dialog).getByRole("radiogroup", { name: "How it signs in" });
@@ -602,6 +623,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SQL database" }));
     const dialog = await screen.findByRole("dialog", { name: "SQL database configuration" });
     expect(within(dialog).getByRole("button", { name: "Test Connection" }).hasAttribute("disabled")).toBe(true);  // no key: typing is out
@@ -647,6 +669,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     vi.stubGlobal("open", vi.fn(() => popup));
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up Salesforce" }));
     const dialog = await screen.findByRole("dialog", { name: "Salesforce configuration" });
     await user.click(within(dialog).getByRole("radio", { name: "OAuth 2.0 · sign in (web server flow)" }));
@@ -689,6 +712,7 @@ describe("Sources: connect with credentials (web W24)", () => {
                 "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, sharepoint] } });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SharePoint Online" }));
     const dialog = await screen.findByRole("dialog", { name: "SharePoint Online configuration" });
     await user.click(within(dialog).getByRole("radio", { name: "OAuth 2.0 · sign in with Microsoft (delegated)" }));
@@ -704,6 +728,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     });
     renderPage("admin");
     const user = userEvent.setup();
+    await catalog();
     await user.click(await screen.findByRole("button", { name: "Set up SQL database" }));
     const dialog = await screen.findByRole("dialog", { name: "SQL database configuration" });
     expect(within(dialog).getByRole("alert").textContent).toContain("PII_SOURCE_KEY_FILE");
@@ -720,6 +745,27 @@ describe("queuedText", () => {
     expect(queuedText("mongo", "my-drive")).toBe("Scan queued · waits for my-drive to finish");
     expect(queuedText("mongo", undefined)).toBe("Scan queued");
     expect(queuedText("mongo", "mongo")).toBe("Scan queued");
+  });
+
+  // web W88: the canvas's page: connected sources first, the kinds of connector as tiles, and the
+  // catalog in the Add Source drawer, opened on a kind
+  it("lays out the canvas's Sources page and opens the catalog on a kind", async () => {
+    const user = userEvent.setup();
+    mockFetch({ "GET /v1/sources": { sources: [source("p", { name: "payroll", kind: "sql" })] } });
+    renderPage();
+    const table = await connections();
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
+      ["Source", "Connector Type", "Status", "Files or Records", "Sensitive Found", "Last Scan", "Actions"]);
+    expect(within(table).getAllByRole("row")[1].textContent).toContain("Database");
+    const types = screen.getByRole("heading", { name: `Connect Another Source · ${CONNECTORS.length} Connectors` }).closest("section")!;
+    await user.click(within(types).getByRole("button", { name: /^Database/ }));
+    const drawer = screen.getByRole("dialog", { name: "Choose a Connector" });
+    const cards = [...drawer.querySelectorAll<HTMLElement>(".src-cat-card")];
+    expect(cards.every((c) => c.textContent?.includes("Database"))).toBe(true);
+    expect(cards.length).toBe(CONNECTORS.filter((c) => c.category === "Database").length);
+    await user.type(within(drawer).getByRole("searchbox", { name: "Search connectors" }), "mongo");
+    expect((within(drawer).getByRole("searchbox", { name: "Search connectors" }) as HTMLInputElement).value).toBe("mongo");
+    expect([...drawer.querySelectorAll(".src-cat-card h3")].map((h) => h.textContent)).toEqual(["MongoDB"]);
   });
 });
 
