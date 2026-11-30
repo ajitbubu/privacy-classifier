@@ -1,174 +1,180 @@
-/* web W68: the app's tokens, back to the Original Design canvas (AI Data Discovery, "Original
-   Design" page): the Data Safeguard design system's own look. Raw color values live here and
-   nowhere else in the app's CSS (tokens.test.ts fails on a raw color in app.css).
+/* web W73: the app's tokens, the design canvas's Sentinel Revamp page (AI Data Discovery,
+   "Sentinel Revamp"): Inter, one indigo brand on cool greys, white cards with a hairline border.
+   Raw color values live here and nowhere else in the app's CSS (tokens.test.ts fails on a raw
+   color in app.css).
 
    The first block of each theme sets the design system's own variables (web/src/ds/tokens.css)
-   to their own values, written as hex so tokens.test.ts can measure them; every name mapped must
-   still exist in the vendored copy (tokens.test.ts). Three are a shade off the design system's,
-   because its value fails WCAG AA for text: --primary (white on brand-blue-500 is 4.23:1), and in
-   the dark theme --muted-foreground (gray-400 on a card is 3.50:1) and --destructive (3.71:1).
-   The rest are the app's own.
+   to the Sentinel values, so its components (buttons, tables, inputs, dialogs, badges) follow the
+   look; every name mapped must still exist in the vendored copy (tokens.test.ts). The Sentinel
+   names (--bg, --card-2, --fg-2, --fg-3, --line, --brand...) map onto them as noted. One value is
+   a shade off the canvas: Low risk text #2B7549 (the canvas's #2E7D4F is 4.45:1 on its tint).
 
    The theme is the design system's `data-theme` attribute on <html> (theme.ts sets it, light or
-   dark, from the person's choice or the system's). Every text pair here passes WCAG AA in both
-   themes (tokens.test.ts). */
+   dark). Every text pair here passes WCAG AA in both themes (tokens.test.ts). */
 
 :root {
   /* --- the design system's variables ----------------------------------------------- */
   --background: #ffffff;
-  --foreground: #10182a;          /* gray-900 */
+  --foreground: #151826;          /* Sentinel --fg */
   --card: #ffffff;
-  --card-foreground: #10182a;
+  --card-foreground: #151826;
   --popover: #ffffff;
-  --popover-foreground: #10182a;
-  --primary: #086de8;             /* brand-blue-500 is #1a77f2: 4.23:1 under white text */
-  --primary-foreground: #ffffff;
-  --secondary: #f8f8fa;           /* gray-50 */
-  --secondary-foreground: #10182a;
-  --muted: #f8f8fa;               /* the page behind the cards */
-  --muted-foreground: #092339;    /* navy-950 */
-  --accent: #deedff;              /* brand-blue-50 */
-  --accent-foreground: #0048a6;   /* brand-blue-700 */
-  --highlight: #f0f7ff;           /* brand-blue-25 */
-  --destructive: #e7000b;         /* red-500 */
-  --success: #148019;             /* green-700 */
+  --popover-foreground: #151826;
+  --primary: #3b3fd8;             /* --brand */
+  --primary-foreground: #ffffff;  /* --on-brand */
+  --secondary: #f8f9fb;           /* --card-2 */
+  --secondary-foreground: #4a5063;
+  --muted: #f4f5f8;               /* Sentinel bg, the page behind the cards */
+  --muted-foreground: #62687a;    /* --fg-3 */
+  --accent: #ececfc;              /* --brand-soft */
+  --accent-foreground: #2a2db0;   /* --brand-ink */
+  --highlight: #f5f5fe;
+  --destructive: #c62828;         /* --crit */
+  --success: #2b7549;             /* --low, a shade darker for AA */
   --success-foreground: #ffffff;
-  --warning: #c33f00;             /* orange-700 */
+  --warning: #8a5e00;             /* --med */
   --warning-foreground: #ffffff;
-  --border: #e1e4eb;              /* gray-200 */
-  --input: #e1e4eb;
-  --ring: #65a7fa;                /* brand-blue-400 */
-  --sidebar: #0d1120;             /* the navy rail */
-  --sidebar-foreground: #f8f8fa;
-  --sidebar-primary: #1a77f2;
+  --border: #e3e5ec;              /* --line */
+  --input: #e3e5ec;
+  --ring: #3b3fd8;
+  --sidebar: #ffffff;             /* the light labelled sidebar */
+  --sidebar-foreground: #4a5063;  /* --fg-2 */
+  --sidebar-primary: #3b3fd8;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #0048a6;
-  --sidebar-accent-foreground: #f8f8fa;
-  --sidebar-border: #24272a;
-  --sidebar-ring: #65a7fa;
-  --sidebar-active: #65a7fa;
+  --sidebar-accent: #f8f9fb;
+  --sidebar-accent-foreground: #151826;
+  --sidebar-border: #e3e5ec;
+  --sidebar-ring: #3b3fd8;
+  --sidebar-active: #2a2db0;
   /* Chrome has no ui-monospace and Consolas is Windows-only, so the design system's stack fell
      back to Courier; these name the system monospace faces first. */
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
 
   /* --- the app's own ------------------------------------------------------------------ */
-  --text-faint: #646f85;          /* gray-400: secondary lines, still AA */
-  --link: #086de8;                /* links are the primary, as in the design system */
-  --on-accent: #ffffff;           /* text on a solid colored fill */
-  --success-subtle: #dff5ea;      /* green-50 */
-  --success-ink: #14532d;
-  --warning-ink: #a43100;         /* the canvas's warning badge text, oklch(0.48 0.17 48) */
-  --review-bg: #fdf0e7;           /* "needs review": dashed outlines and notes */
-  --review-ink: #9a3412;
-  --line-strong: #64748b;
+  --fg-2: #4a5063;                /* Sentinel secondary text */
+  --line-2: #eef0f4;              /* row rules */
+  --text-faint: #62687a;
+  --link: #2a2db0;                /* text links: --brand-ink */
+  --on-accent: #ffffff;
+  --success-subtle: #e6f4ec;      /* --low-bg */
+  --success-ink: #2b7549;
+  --warning-ink: #8a5e00;
+  --review-bg: #fdebdf;           /* Sentinel high-bg, for "needs review" notes */
+  --review-ink: #b84a0a;
+  --line-strong: #62687a;
   --solid-neutral: #2a3547;       /* the "not redacted" fill */
   --stage: #2a3547;               /* the backdrop behind a page view */
-  --redaction-box: #0d1120;       /* a black box drawn over a value */
-  --code-bg: #0d1120;
-  --code-fg: #e6eaf2;
-  --code-comment: #9aa4b8;
-  --logo-bg: #ffffff;             /* connector logos are drawn for white */
+  --redaction-box: #0d1120;
+  --code-bg: #151826;
+  --code-fg: #e8eaf2;
+  --code-comment: #9399ac;
+  --logo-bg: #ffffff;
   --chip-overlay: rgb(255 255 255 / 0.9);
   --edge-dark: rgb(0 0 0 / 0.18);
-  --shadow-sticky: 0 2px 6px rgb(15 23 42 / 0.06);
-  --shadow-sheet: 0 6px 18px rgb(0 0 0 / 0.35);
+  --shadow-card: 0 1px 2px rgb(20 24 40 / 0.06), 0 1px 3px rgb(20 24 40 / 0.05);  /* --shadow */
+  --shadow-sticky: 0 2px 6px rgb(20 24 40 / 0.08);
+  --shadow-sheet: -8px 0 24px rgb(0 0 0 / 0.14);
+  --scrim: rgb(10 12 20 / 0.4);
 
-  /* Risk and coverage, as the design system's badges draw them: the color on a 10% tint.
-     Coverage textures (web W64) stay, in the design system's greys. */
-  --done: #646f85;
-  --done-tint: #f0f1f7;
-  --done-ink: #374151;
-  --coverage-ink: #646f85;
-  --uncharted: #c3cbd6;
-  --risk-high: #c4000a;
-  --risk-high-tint: #fde6e7;
-  --risk-medium: #a43100;
-  --risk-medium-tint: #f9ece6;
-  --verified-tint: #deedff;       /* the accent badge */
-  --verified-ink: #0048a6;
+  /* Risk, as the canvas's level chips: text on its tint. */
+  --risk-crit: #c62828;   --risk-crit-tint: #fbe4e4;
+  --risk-high: #b84a0a;   --risk-high-tint: #fdebdf;
+  --risk-medium: #8a5e00; --risk-medium-tint: #fcf3d9;
+  --risk-low: #2b7549;    --risk-low-tint: #e6f4ec;
+  --done: #62687a;
+  --done-tint: #f8f9fb;
+  --done-ink: #4a5063;
+  --coverage-ink: #62687a;
+  --uncharted: #c3c8d4;
+  --verified-tint: #ececfc;
+  --verified-ink: #2a2db0;
 
-  /* Category colors (the canvas's): fill, tint, ink (ink on tint passes AA). */
-  --cat-pi: #086de8;     --cat-pi-tint: #e7f0fd;     --cat-pi-ink: #0753b0;
-  --cat-phi: #2ab3a0;    --cat-phi-tint: #e1f5f2;    --cat-phi-ink: #0b6458;
-  --cat-pfi: #f59e3b;    --cat-pfi-tint: #fef0df;    --cat-pfi-ink: #8a4a00;
-  --cat-sens: #741af2;   --cat-sens-tint: #f1e8fe;   --cat-sens-ink: #5b12c2;
-  --cat-oid: #c3cbd6;    --cat-oid-tint: #f1f3f6;    --cat-oid-ink: #3f4b5e;
-  --cat-cred: #092339;   --cat-cred-tint: #e3e7ec;   --cat-cred-ink: #092339;
-  --cat-custom: #9d174d; --cat-custom-tint: #fce7f1; --cat-custom-ink: #9d174d;
+  /* Category colors, the canvas's families: PI blue, PHI teal, PFI orange; Sensitive takes its
+     PII violet; the app's other categories keep their own. Fill, tint (15% into the card), ink. */
+  --cat-pi: #4c72b0;     --cat-pi-tint: #e4eaf3;     --cat-pi-ink: #36598f;
+  --cat-phi: #2a9d8f;    --cat-phi-tint: #dff0ee;    --cat-phi-ink: #1c6e64;
+  --cat-pfi: #dd8452;    --cat-pfi-tint: #faede5;    --cat-pfi-ink: #97501f;
+  --cat-sens: #8172b3;   --cat-sens-tint: #ece9f4;   --cat-sens-ink: #5d4e96;
+  --cat-oid: #8a93a6;    --cat-oid-tint: #eef0f4;    --cat-oid-ink: #4a5063;
+  --cat-cred: #2a3547;   --cat-cred-tint: #e3e5ec;   --cat-cred-ink: #2a3547;
+  --cat-custom: #a3447a; --cat-custom-tint: #f6e8f0; --cat-custom-ink: #8a2f62;
 
-  /* Shape (the canvas: 14 px body, 24 px titles, 44 px controls, rounded cards). */
+  /* Shape (the canvas: 14 px body, 24 px titles, 8 px corners, 44 px controls). */
   --app-font-size: 14px;
   --app-title-size: 24px;
-  --app-radius: var(--radius-xl);
-  --app-sidebar-width: 6.75rem;
+  --app-radius: 8px;
+  --app-sidebar-width: 232px;
 }
 
 :root[data-theme="dark"] {
-  --background: #08090b;          /* gray-950 */
-  --foreground: #f8f8fa;
-  --card: #10182a;                /* gray-900 */
-  --card-foreground: #f8f8fa;
-  --popover: #10182a;
-  --popover-foreground: #f8f8fa;
-  --primary: #086de8;
-  --primary-foreground: #ffffff;
-  --secondary: #24272a;           /* gray-800 */
-  --secondary-foreground: #e1e4eb;
-  --muted: #08090b;               /* the page behind the cards */
-  --muted-foreground: #8d99b0;    /* gray-400 is #646f85: 3.50:1 on a card */
-  --accent: #0048a6;
-  --accent-foreground: #f8f8fa;
-  --highlight: #24272a;
-  --destructive: #fc5950;         /* red-500 is #e7000b: 3.71:1 on a card */
-  --success: #1ec279;             /* green-500 */
-  --success-foreground: #08090b;
-  --warning: #f98f3a;             /* orange-500 */
-  --warning-foreground: #08090b;
-  --border: #24272a;
-  --input: #24272a;
-  --ring: #65a7fa;
-  --sidebar: #0d1120;
-  --sidebar-foreground: #f8f8fa;
-  --sidebar-primary: #1a77f2;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #0048a6;
-  --sidebar-accent-foreground: #f8f8fa;
-  --sidebar-border: #24272a;
-  --sidebar-ring: #65a7fa;
-  --sidebar-active: #65a7fa;
+  --background: #0f1117;          /* Sentinel bg */
+  --foreground: #e8eaf2;
+  --card: #171a23;
+  --card-foreground: #e8eaf2;
+  --popover: #171a23;
+  --popover-foreground: #e8eaf2;
+  --primary: #7c80ff;
+  --primary-foreground: #0f1117;
+  --secondary: #1d212c;
+  --secondary-foreground: #b4b9c9;
+  --muted: #0f1117;
+  --muted-foreground: #9399ac;
+  --accent: #23254a;
+  --accent-foreground: #a9acff;
+  --highlight: #1d212c;
+  --destructive: #ff7a7a;
+  --success: #5fc48c;
+  --success-foreground: #0f1117;
+  --warning: #e5b53a;
+  --warning-foreground: #0f1117;
+  --border: #2a2f3d;
+  --input: #2a2f3d;
+  --ring: #7c80ff;
+  --sidebar: #171a23;
+  --sidebar-foreground: #b4b9c9;
+  --sidebar-primary: #7c80ff;
+  --sidebar-primary-foreground: #0f1117;
+  --sidebar-accent: #1d212c;
+  --sidebar-accent-foreground: #e8eaf2;
+  --sidebar-border: #2a2f3d;
+  --sidebar-ring: #7c80ff;
+  --sidebar-active: #a9acff;
 
-  --text-faint: #8d99b0;
-  --link: #65a7fa;
-  --success-subtle: #0f2a1b;
-  --success-ink: #86efac;
-  --warning-ink: #f98f3a;
-  --review-bg: #2a1a0e;
-  --review-ink: #fdba74;
-  --line-strong: #8c99ab;
+  --fg-2: #b4b9c9;
+  --line-2: #222633;
+  --text-faint: #9399ac;
+  --link: #a9acff;
+  --success-subtle: #17301f;
+  --success-ink: #5fc48c;
+  --warning-ink: #e5b53a;
+  --review-bg: #3a2213;
+  --review-ink: #ff8a4c;
+  --line-strong: #9399ac;
   --stage: #05080d;
   --redaction-box: #000000;
-  --code-bg: #05080d;
-  --chip-overlay: rgb(15 21 31 / 0.92);
+  --code-bg: #0b0d12;
+  --chip-overlay: rgb(15 17 23 / 0.92);
   --edge-dark: rgb(255 255 255 / 0.18);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 0.4);
   --shadow-sticky: 0 2px 6px rgb(0 0 0 / 0.4);
 
-  --done: #8d99b0;
-  --done-tint: #24272a;
-  --done-ink: #c3cbd6;
-  --coverage-ink: #8d99b0;
-  --uncharted: #4a5666;
-  --risk-high: #fc5950;
-  --risk-high-tint: #2e1c21;
-  --risk-medium: #f98f3a;
-  --risk-medium-tint: #3a2f26;
-  --verified-tint: #0048a6;
-  --verified-ink: #f8f8fa;
+  --risk-crit: #ff7a7a;   --risk-crit-tint: #3d1717;
+  --risk-high: #ff8a4c;   --risk-high-tint: #3a2213;
+  --risk-medium: #e5b53a; --risk-medium-tint: #33290d;
+  --risk-low: #5fc48c;    --risk-low-tint: #17301f;
+  --done: #9399ac;
+  --done-tint: #1d212c;
+  --done-ink: #b4b9c9;
+  --coverage-ink: #9399ac;
+  --uncharted: #3a4050;
+  --verified-tint: #23254a;
+  --verified-ink: #a9acff;
 
-  --cat-pi: #3b82f6;     --cat-pi-tint: #0f2547;     --cat-pi-ink: #93c5fd;
-  --cat-phi: #2dd4bf;    --cat-phi-tint: #0b2b28;    --cat-phi-ink: #5eead4;
-  --cat-pfi: #f59e0b;    --cat-pfi-tint: #2e1f08;    --cat-pfi-ink: #fcd34d;
-  --cat-sens: #a78bfa;   --cat-sens-tint: #21183b;   --cat-sens-ink: #c4b5fd;
-  --cat-oid: #94a3b8;    --cat-oid-tint: #18202b;    --cat-oid-ink: #cbd5e1;
-  --cat-cred: #e2e8f0;   --cat-cred-tint: #1b2533;   --cat-cred-ink: #e2e8f0;
-  --cat-custom: #f472b6; --cat-custom-tint: #2f1222; --cat-custom-ink: #f9a8d4;
+  --cat-pi: #7fa2db;     --cat-pi-tint: #1f2738;     --cat-pi-ink: #9db9e8;
+  --cat-phi: #4cc2b3;    --cat-phi-tint: #17302e;    --cat-phi-ink: #6fd3c6;
+  --cat-pfi: #f0a473;    --cat-pfi-tint: #33241c;    --cat-pfi-ink: #f5bb93;
+  --cat-sens: #a99bdd;   --cat-sens-tint: #262338;   --cat-sens-ink: #c0b5ea;
+  --cat-oid: #9399ac;    --cat-oid-tint: #1d212c;    --cat-oid-ink: #c3c8d4;
+  --cat-cred: #e8eaf2;   --cat-cred-tint: #222633;   --cat-cred-ink: #e8eaf2;
+  --cat-custom: #e08ab8; --cat-custom-tint: #331d2a; --cat-custom-ink: #f0a9cf;
 }

@@ -13,7 +13,7 @@ import { TopBar } from "./TopBar";
 const RUNNING = new Set(["queued", "running", "pausing", "stopping", "paused"]);
 const WAITING = new Set(["queued", "running", "pausing", "stopping"]);
 
-// web W52, W68: the rail, then the top bar and the page, each a card.
+// web W52, W73: the top bar, then the sidebar beside the page (the canvas's Sentinel shell).
 export function AppShell({ children }: { children: ReactNode }) {
   const scans = usePoll(api.listScans, 10_000);
   const health = useHealth();
@@ -28,9 +28,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const problem = systemProblem(health.data, apiDown, list.some((s) => WAITING.has(s.state)));
   return (
     <div className="app-shell">
-      <Sidebar activeCount={active} open={menuOpen} onNavigate={() => setMenuOpen(false)} />
+      {/* web W73: the Sentinel shell: the top bar across the window, then the sidebar and the page */}
+      <TopBar menuOpen={menuOpen} onMenu={() => setMenuOpen((open) => !open)} onSearch={openPalette} />
       <div className="app-body">
-        <TopBar menuOpen={menuOpen} onMenu={() => setMenuOpen((open) => !open)} onSearch={openPalette} />
+        <Sidebar activeCount={active} open={menuOpen} onNavigate={() => setMenuOpen(false)} />
         <main className="app-main" id="main">
           <SystemBanner problem={problem} onRetry={() => { void health.refresh(); void scans.refresh(); }} />
           <Notices />
