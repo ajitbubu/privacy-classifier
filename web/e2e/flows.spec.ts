@@ -15,9 +15,11 @@ async function noRawValues(page: Page) {
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
 }
 
-/** web W53: packs, switches, custom types and confidence are under Configure's Advanced. */
+/** web W53: what a page folds under Advanced (the redaction job's options). web W72: Configure
+ *  folds nothing, so there is nothing to open there. */
 async function openAdvanced(page: Page) {
-  await page.locator("summary", { hasText: "Advanced" }).click();
+  const advanced = page.locator("summary", { hasText: "Advanced" });
+  if (await advanced.count()) await advanced.click();
 }
 
 async function uploadAndConfigure(page: Page, files: { name: string; mimeType: string; buffer: Buffer }[]) {
@@ -34,9 +36,9 @@ async function uploadAndConfigure(page: Page, files: { name: string; mimeType: s
 test("1. upload → configure → start detection", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT), file("people.csv", SAMPLE_CSV),
                                   file("scan.pdf", "not really a pdf")]);
-  // web W53 (redesign R5): every built-in data type, with the packs folded under Advanced
+  // web W53 (redesign R5), W72: every built-in data type to start; the packs on the page, none chosen
   await expect(page.getByRole("status").filter({ hasText: "Every built-in data type" })).toBeVisible();
-  await expect(page.getByRole("radio", { name: /^GDPR/ })).toBeHidden();
+  await expect(page.getByRole("radio", { name: /^GDPR/ })).not.toBeChecked();
   await shot(page, "2-configure");
   await page.getByRole("button", { name: /Start Detection/ }).first().click();
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Upload");

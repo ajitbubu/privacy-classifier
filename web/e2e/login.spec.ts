@@ -79,7 +79,7 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
   await expect(page.getByRole("heading", { name: "Configure Detection" })).toBeVisible();
 
-  await page.locator("summary", { hasText: "Advanced" }).click();  // web W53: custom types are there
+  // web W72: Configure folds nothing; custom types are on the page
   await page.getByRole("button", { name: "Add Custom Data Type" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel(/^Name/).fill("Employee code");
@@ -111,7 +111,6 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await page.locator("label", { hasText: "Browse Files" }).locator("input")
     .setInputFiles([file("other.txt", "nothing here\n")]);
   await page.getByRole("button", { name: /Continue to Configure/ }).first().click();
-  await page.locator("summary", { hasText: "Advanced" }).click();
   await page.getByRole("button", { name: "Delete custom data type Employee code" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete Data Type" }).click();
   await expect(page.getByRole("switch", { name: "Employee code" })).toHaveCount(0);

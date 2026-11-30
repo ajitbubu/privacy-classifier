@@ -24,7 +24,7 @@
  * web W51: a pattern is tried on sample text before it is saved; the server runs the scan's
  * own detector and answers with positions, and the page marks them in the person's own text.
  */
-import { ArrowLeft, ChevronDown, FlaskConical, Info, Pencil, Play, Plus, RotateCcw, Save, Search, Trash2,
+import { ArrowLeft, ChevronDown, FlaskConical, Info, Pencil, Play, Plus, RotateCcw, Save, Search, ShieldCheck, Trash2,
          Undo2 } from "lucide-react";
 import { type ChangeEvent, type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
@@ -36,7 +36,7 @@ import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { Steps } from "../components/Steps";
 import { errorCopy } from "../copy/errors";
-import { Button, Input, Select, Switch } from "../ds";
+import { Badge, Button, Input, Select, Switch } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { useUploadsIfAny } from "../upload-queue/UploadQueue";
 import { PageHeader } from "../components/PageHeader";
@@ -255,11 +255,6 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
   // web W8: open groups, the search and the On / Off filter
   const [open, setOpen] = useState<Set<string>>(() => new Set());
   const [query, setQuery] = useState("");
-  // web W53: Advanced starts open when the scan already starts from something other than the default
-  const [advancedOpen, setAdvancedOpen] = useState(() => {
-    const { off, on } = modification(catalog, setup);
-    return setup.pack !== EVERYTHING || off + on > 0 || setup.mode !== "balanced";
-  });
   const [show, setShow] = useState<"all" | "on" | "off">("all");
   const closeDialogs = () => {
     setSaving(false); setDeleting(null); setAdding(false); setRemoving(null); setDialogProblem(null);
@@ -417,9 +412,31 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
 
       {!again && <Steps current={2} scanId={scanId} />}
 
-      {policies.length > 0 && (
-        <section aria-labelledby="policies-title" className="card section-pad">
-            <h2 id="policies-title" className="section-title">Start From a Saved Policy</h2>
+      {/* web W72 (the canvas's 02 Configure Detection): the starting point is a card on the page,
+          a pack or a saved policy; nothing is folded away (supersedes web W53's Advanced). */}
+      <section aria-labelledby="start-title" className="card section-pad">
+        <div className="section-head">
+          <h2 id="start-title" className="section-title">Choose a Starting Point</h2>
+          <p className="muted section-lede">Pick a regulation pack or one of your saved policies. You can fine-tune
+            every data type below.</p>
+        </div>
+        <span className="field-label" id="pack-label">Regulation pack</span>
+        <div role="radiogroup" aria-labelledby="pack-label" className="pack-list">
+          {catalog.packs.map((p) => (
+            <label key={p.id} className="pack">
+              {/* click, not change: choosing the already-selected pack must still
+                  reset a modified selection, and change doesn't fire for it. */}
+              <input type="radio" name="pack" className="sr-only" value={p.id}
+                     checked={setup.pack === p.id} onChange={() => undefined}
+                     onClick={() => pickPack(p.id)} />
+              <span className="pack-name">{p.label}</span>
+              <span className="pack-count">{p.data_type_ids.length} types</span>
+            </label>
+          ))}
+        </div>
+        {policies.length > 0 && (
+          <>
+            <h3 id="policies-title" className="field-label cf-or">Or start from a saved policy</h3>
             <ul className="policy-list" aria-labelledby="policies-title">
               {policies.map((p) => (
                 <li key={p.id}>
@@ -446,78 +463,67 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
                 </li>
               ))}
             </ul>
-          </section>
-      )}
+          </>
+        )}
+        <div className="pack-desc">
+          <ShieldCheck aria-hidden="true" />
+          <span>{pack?.description
+            ? <><strong>{pack.label}</strong> · {pack.description} Its data types are switched on below; you can change any of them.</>
+            : <><strong>{packLabel}</strong> · its data types are switched on below; you can change any of them.</>}
+            {modified && " Choosing a pack replaces your current selection."}</span>
+          <span className="cf-undo">
+            {undo && (
+              <Button variant="outline" className="h44" onClick={() => onChange(undo)}>
+                <Undo2 aria-hidden="true" />Undo
+              </Button>
+            )}
+            {modified && (
+              <Button variant="outline" className="h44" onClick={() => pickPack(setup.pack)}>
+                <RotateCcw aria-hidden="true" />Reset to Pack
+              </Button>
+            )}
+          </span>
+        </div>
+        <p className="muted notice"><Info aria-hidden="true" />{catalog.notice}</p>
+      </section>
 
       <RoleBanner need="admin" what="Saving, changing or deleting a policy or a custom data type" />
-      <div role="status" aria-live="polite" className="card status-row status-row--sticky">
-        <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px 16px" }}>
-          <strong>{setup.pack === EVERYTHING && !modified ? "Every built-in data type" : `${packLabel}${modified ? " · Modified" : ""}`}</strong>
-          <span>{summary} · {setup.mode === "strict" ? "Strict" : "Balanced"}</span>
+      {/* web W72: the canvas's Detection Summary, sticky: what is looked for, and how sure */}
+      <div className="card cf-summary status-row--sticky">
+        <div role="status" aria-live="polite" className="cf-summary-text">
+          <strong>Looking for {chosen.size} {chosen.size === 1 ? "data type" : "data types"}
+            {groups.some((g) => g.types.some((t) => chosen.has(t.id))) && ": "}
+            {groups.map((g) => ({ g, n: g.types.filter((t) => chosen.has(t.id)).length })).filter(({ n }) => n > 0)
+              .map(({ g, n }) => `${g.short} ${n}`).join(", ")}</strong>
+          <span className="muted">{setup.pack === EVERYTHING && !modified ? "Every built-in data type" : `${packLabel}${modified ? " · Modified" : ""}`}
+            {" "}· {summary}</span>
           <span className="chips">
             {groups.map((g) => {
               const count = g.types.filter((t) => chosen.has(t.id)).length;
               return count > 0 && (
-                <span key={g.id} className="chip"><span className={`sw sw-${g.id}`} aria-hidden="true" />{g.short} {count}</span>
+                <span key={g.id} className={`cchip cchip--${g.id}`}><span className="cchip-dot" aria-hidden="true" />{g.name} · {count}</span>
               );
             })}
           </span>
         </div>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-          {onSavePolicy && chosen.size > 0 && (
-            <Button variant="outline" className="h44" disabled={!canAdmin}
-                    onClick={() => { setDialogProblem(null); setSaving(true); }}>
-              <Save aria-hidden="true" />Save as Policy
-            </Button>
-          )}
-          {undo && (
-            <Button variant="outline" className="h44" onClick={() => onChange(undo)}>
-              <Undo2 aria-hidden="true" />Undo
-            </Button>
-          )}
-          {modified && (
-            <Button variant="outline" className="h44" onClick={() => pickPack(setup.pack)}>
-              <RotateCcw aria-hidden="true" />Reset to Pack
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* web W53 (redesign R3): what no regulation requires stays here, folded; open when the
-          scan already starts from something other than the default, so no choice is hidden. */}
-      <details className="card advanced" open={advancedOpen}
-               onToggle={(e) => setAdvancedOpen((e.currentTarget as HTMLDetailsElement).open)}>
-        <summary className="advanced-summary"><span className="advanced-title">Advanced</span>
-          <span className="muted">Regulation packs, individual data types, custom types, confidence</span></summary>
-        <section aria-labelledby="start-title" className="adv-section">
-          <div className="section-head">
-            <h3 id="start-title" className="section-title">Regulation Packs</h3>
-            <p className="muted section-lede">A pack switches on its data types. You can change any of them below.</p>
-          </div>
-          <div role="radiogroup" aria-labelledby="start-title" className="pack-list">
-            {catalog.packs.map((p) => (
-              <label key={p.id} className="pack">
-                {/* click, not change: choosing the already-selected pack must still
-                    reset a modified selection, and change doesn't fire for it. */}
-                <input type="radio" name="pack" className="sr-only" value={p.id}
-                       checked={setup.pack === p.id} onChange={() => undefined}
-                       onClick={() => pickPack(p.id)} />
-                <span className="pack-name">{p.label}</span>
-                <span className="pack-count">{p.data_type_ids.length} types</span>
+        <div className="cf-conf">
+          <span className="field-label" id="conf-title">How sure should a match be?</span>
+          <div role="radiogroup" aria-labelledby="conf-title" className="seg">
+            {CONFIDENCE.map((c) => (
+              <label key={c.id}>
+                <input type="radio" name="confidence" className="sr-only" value={c.id}
+                       checked={setup.mode === c.id} onChange={() => set({ mode: c.id })} />
+                {c.label}{c.recommended && " (recommended)"}
               </label>
             ))}
           </div>
-          {pack?.description && (
-            <p className="pack-desc"><Info aria-hidden="true" />
-              <span><strong>{pack.label}</strong> · {pack.description} Its data types are switched on
-                below; you can change any of them.</span></p>
-          )}
-          <p className="muted notice"><Info aria-hidden="true" />{catalog.notice}</p>
-          {modified && <p className="muted" style={{ margin: 0, fontSize: 13 }}>Choosing a pack replaces your current selection.</p>}
-        </section>
-      <section aria-labelledby="types-title" className="adv-section">
-        <div className="types-head">
-          <h3 id="types-title" className="section-title">Data Types</h3>
+          <p className="muted cf-hint" id="conf-hint">{CONFIDENCE.find((c) => c.id === setup.mode)!.description}</p>
+        </div>
+      </div>
+
+      <section aria-labelledby="types-title" className="cf-types">
+        <div className="card section-pad-x cf-types-head types-head">
+          <h2 id="types-title" className="section-title">Data Types</h2>
           {/* PRD C5: search and filter the data type list */}
           <div className="types-tools">
             <label className="search-box">
@@ -548,21 +554,19 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           const count = ids.filter((t) => chosen.has(t)).length;
           const expanded = isOpen(g.id) && g.types.length > 0;
           return (
-            <section key={g.id} aria-labelledby={`grp-${g.id}`} className="cat">
+            <section key={g.id} aria-labelledby={`grp-${g.id}`} className="card cat cf-cat">
               <div className="cat-head">
-                <span className={`cat-chip sw-${g.id}`} aria-hidden="true" />
+                <span className={`cchip cchip--${g.id} cf-code`} aria-hidden="true">{g.short}</span>
                 <div style={{ flex: "1 1 220px", minWidth: 0, display: "flex", flexDirection: "column", gap: 2 }}>
-                  <h4 id={`grp-${g.id}`} className="cat-title">{g.name} <span className="muted">({g.short})</span></h4>
-                  {g.description && <span className="muted" style={{ fontSize: 13 }}>{g.description}</span>}
+                  <h3 id={`grp-${g.id}`} className="cat-title">{g.name} <span className="sr-only">({g.short})</span></h3>
+                  {g.description && <span className="muted" style={{ fontSize: 12 }}>{g.description}</span>}
                 </div>
-                <span className={`count-badge${count ? " count-badge--on" : ""}`}>
-                  {ids.length ? `${count} of ${ids.length} on` : "None yet"}
-                </span>
+                <Badge variant={count ? "accent" : "secondary"}>{ids.length ? `${count} of ${ids.length} on` : "None yet"}</Badge>
                 {ids.length > 0 && (
                   <label className="all-switch">
+                    <span className="muted">All</span>
                     <Switch checked={count === ids.length} onCheckedChange={(v: boolean) => toggle(ids, v)}
                             aria-label={`Turn on all ${g.name} data types`} />
-                    All {g.short}
                   </label>
                 )}
                 {ids.length > 0 && !filtering && (
@@ -583,7 +587,7 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
                       <span className="trow-text">
                         <span className="trow-name">{t.name}</span>
                         <span className="muted">{t.description}</span>
-                        <span className="muted trow-ex">Example: <span className="ex">{t.masked_example}</span></span>
+                        <span className="muted trow-ex">Example <span className="ex cf-ex">{t.masked_example}</span></span>
                       </span>
                     </div>
                   ))}
@@ -592,8 +596,12 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
               {g.id === "custom" && ids.length === 0 && (
                 <div className="cat-empty">
                   <span className="muted">You haven't added any custom data types yet: a pattern your
-                    organisation treats as sensitive, such as an employee code.
-                    {onAddCustomType && " Add one under Custom Data Types below."}</span>
+                    organisation treats as sensitive, such as an employee code.</span>
+                  {onAddCustomType && (
+                    <Button variant="outline" className="h44" disabled={!canAdmin} onClick={() => openCustom(null)}>
+                      <Plus aria-hidden="true" />Add Custom Data Type
+                    </Button>
+                  )}
                 </div>
               )}
             </section>
@@ -602,9 +610,9 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
       </section>
 
       {onAddCustomType && (
-        <section aria-labelledby="custom-title" className="adv-section">
+        <section aria-labelledby="custom-title" className="card section-pad">
           <div className="section-head">
-            <h3 id="custom-title" className="section-title">Custom Data Types</h3>
+            <h2 id="custom-title" className="section-title">Custom Data Types</h2>
             <p className="muted section-lede">Look for something of your own, such as an employee code,
               by its pattern. A custom type is switched on like any other, under Custom above.</p>
           </div>
@@ -638,35 +646,18 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
               ))}
             </ul>
           )}
-          <div>
-            <Button variant="outline" className="h44" disabled={!canAdmin}
-                    onClick={() => openCustom(null)}>
-              <Plus aria-hidden="true" />Add Custom Data Type
-            </Button>
-          </div>
+          {/* web W72: with none yet, the button sits in the Custom category, as the canvas has it */}
+          {catalog.data_types.some((t) => t.category === "custom") && (
+            <div>
+              <Button variant="outline" className="h44" disabled={!canAdmin}
+                      onClick={() => openCustom(null)}>
+                <Plus aria-hidden="true" />Add Custom Data Type
+              </Button>
+            </div>
+          )}
         </section>
       )}
 
-      <section aria-labelledby="conf-title" className="adv-section">
-        <div className="section-head">
-          <h3 id="conf-title" className="section-title">How Sure Should We Be?</h3>
-          <p className="muted section-lede">This sets how much evidence we need before we flag something.</p>
-        </div>
-        <div role="radiogroup" aria-labelledby="conf-title" className="seg seg--wide">
-          {CONFIDENCE.map((c) => (
-            <label key={c.id}>
-              <input type="radio" name="confidence" className="sr-only" value={c.id}
-                     checked={setup.mode === c.id} onChange={() => set({ mode: c.id })} />
-              {c.label}{c.recommended && " (recommended)"}
-            </label>
-          ))}
-        </div>
-        <p className="muted" style={{ margin: 0 }} id="conf-hint">
-          {CONFIDENCE.find((c) => c.id === setup.mode)!.description}
-        </p>
-      </section>
-
-      </details>
 
       <AccessibleDialog open={saving} onClose={closeDialogs} title="Save as policy"
         description={`Saves the ${chosen.size} data types that are on, the confidence level and the redaction style, so a later scan can start from them.`}
@@ -769,7 +760,16 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
 
       <div className="card footer-bar">
         <Button variant="ghost" size="xl" onClick={onBack}><ArrowLeft aria-hidden="true" />{again ? "Back to Results" : "Back to Upload"}</Button>
+        {onSavePolicy && chosen.size > 0 && (
+          <span className="muted cf-save-note">Save these choices as a policy to reuse them on your next scan.</span>
+        )}
         <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+          {onSavePolicy && chosen.size > 0 && (
+            <Button variant="outline" size="xl" disabled={!canAdmin}
+                    onClick={() => { setDialogProblem(null); setSaving(true); }}>
+              <Save aria-hidden="true" />Save as Policy
+            </Button>
+          )}
           {chosen.size === 0 && <span className="inline-error" role="alert">Turn on at least one data type.</span>}
           {startProblem && <span role="alert" className="inline-error">{startProblem}</span>}
           {uploading > 0 && (

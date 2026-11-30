@@ -80,44 +80,34 @@ async function openGroups() {
   for (const button of screen.queryAllByRole("button", { name: /^Show .* data types$/ })) await user.click(button);
 }
 
-// web W53 (redesign R3, R5): the main path is every built-in data type; what no regulation
-// requires is under Advanced, open whenever the scan starts from something other than the default.
-describe("Configure Detection main path (web W53)", () => {
-  const advanced = () => screen.getByText("Advanced").closest("details") as HTMLDetailsElement;
-
-  it("starts with every built-in data type, Balanced, with Advanced folded", () => {
+// web W53 (redesign R5), W72 (the canvas's 02 Configure Detection): every built-in data type to
+// start; the starting point, the data types and the confidence on the page, nothing folded.
+describe("Configure Detection main path (web W53, W72)", () => {
+  it("starts with every built-in data type, Balanced, nothing folded away", () => {
     let latest: Setup | null = null;
     render(<Harness initial={defaultSetup(CATALOG)} onSetup={(setup) => { latest = setup; }} />);
     expect(latest!.pack).toBe("EVERYTHING");
     expect(latest!.selected).toHaveLength(4);
     const status = screen.getByRole("status");
+    expect(status.textContent).toContain("Looking for 4 data types: PI 3, PFI 1");
     expect(status.textContent).toContain("Every built-in data type");
-    expect(status.textContent).toContain("4 of 4 data types on · Balanced");
-    expect(advanced().open).toBe(false);
-    // The packs, switches and confidence are folded away, not removed; the honest notice stays
-    // next to the packs it qualifies.
-    expect(within(advanced()).getByRole("radiogroup", { name: "Regulation Packs" })).toBeTruthy();
-    expect(within(advanced()).getByRole("radiogroup", { name: /How Sure Should We Be/ })).toBeTruthy();
-    expect(within(advanced()).getByText(CATALOG.notice)).toBeTruthy();
+    expect(status.textContent).toContain("4 of 4 data types on");
+    expect(document.querySelector("details")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Choose a Starting Point", level: 2 })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Regulation pack" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "How sure should a match be?" })).toBeTruthy();
+    expect(screen.getByText(CATALOG.notice)).toBeTruthy();
   });
 
-  it("opens Advanced when the scan starts from a pack, a changed selection or Strict", () => {
-    const { unmount } = render(<Harness initial={GDPR_START} />);
-    expect(advanced().open).toBe(true);
-    unmount();
-    const strict = render(<Harness initial={{ ...defaultSetup(CATALOG), mode: "strict" }} />);
-    expect(advanced().open).toBe(true);
-    strict.unmount();
+  it("says Modified when the selection differs from the pack", () => {
     render(<Harness initial={{ ...defaultSetup(CATALOG), selected: ["EMAIL"] }} />);
-    expect(advanced().open).toBe(true);
     expect(screen.getByRole("status").textContent).toContain("Everything · Modified");
   });
 
-  it("keeps saved policies on the main path, outside Advanced", () => {
+  it("offers saved policies in the starting point", () => {
     render(<Harness initial={defaultSetup(CATALOG)} policies={[POLICY]} />);
-    const button = screen.getByRole("button", { name: "Use policy HR records" });
-    expect(button.closest("details")).toBeNull();
-    expect(screen.getByRole("heading", { name: "Start From a Saved Policy", level: 2 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use policy HR records" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Or start from a saved policy", level: 3 })).toBeTruthy();
   });
 });
 
@@ -129,7 +119,7 @@ describe("Configure Detection", () => {
     expect((screen.getByRole("radio", { name: /GDPR/ }) as HTMLInputElement).checked).toBe(true);
     expect(screen.getByRole("switch", { name: "Phone number" }).getAttribute("aria-checked")).toBe("true");
     expect(screen.getByRole("switch", { name: "Bank account number" }).getAttribute("aria-checked")).toBe("false");
-    expect(screen.getAllByText("Example:", { exact: false })[0].textContent).toContain("XXXXX XXXXXX");  // web K1: a shape
+    expect(screen.getAllByText("Example", { exact: false })[0].textContent).toContain("XXXXX XXXXXX");  // web K1: a shape
     expect(screen.getByText(CATALOG.notice)).toBeTruthy();
   });
 
@@ -183,7 +173,7 @@ describe("Configure Detection", () => {
     const user = userEvent.setup();
     render(<Harness />);
     expect(screen.getByText(/European Union and EEA\. The 3 data types policy maps to GDPR/)).toBeTruthy();
-    const pi = screen.getByRole("heading", { name: /Personal Information/, level: 4 }).closest("section")!;
+    const pi = screen.getByRole("heading", { name: /Personal Information/, level: 3 }).closest("section")!;
     expect(within(pi).getByText("3 of 3 on")).toBeTruthy();
     expect(within(pi).getByText("Details that identify a person.")).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Phone number" })).toBeNull();  // closed
@@ -193,9 +183,9 @@ describe("Configure Detection", () => {
     expect(within(pi).getByRole("button", { name: "Hide Personal Information data types" })
       .getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("switch", { name: "Phone number" })).toBeTruthy();
-    const pfi = screen.getByRole("heading", { name: /Financial Information/, level: 4 }).closest("section")!;
+    const pfi = screen.getByRole("heading", { name: /Financial Information/, level: 3 }).closest("section")!;
     expect(within(pfi).getByText("0 of 1 on")).toBeTruthy();
-    const custom = screen.getByRole("heading", { name: /Custom/, level: 4 }).closest("section")!;
+    const custom = screen.getByRole("heading", { name: /Custom/, level: 3 }).closest("section")!;
     expect(within(custom).getByText("None yet")).toBeTruthy();
     expect(within(custom).getByText(/You haven't added any custom data types yet/)).toBeTruthy();
   });
@@ -209,7 +199,7 @@ describe("Configure Detection", () => {
     expect(screen.getAllByRole("status").map((s) => s.textContent)).toContain("1 data type matches.");
     expect(screen.getByRole("switch", { name: "Bank account number" })).toBeTruthy();
     expect(screen.queryByRole("switch", { name: "Phone number" })).toBeNull();
-    expect(screen.queryByRole("heading", { name: /Personal Information/, level: 4 })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Personal Information/, level: 3 })).toBeNull();
     await user.clear(search);
     await user.type(search, "phone NUMBER");  // the label matches too, in any case
     expect(screen.getByRole("switch", { name: "Phone number" })).toBeTruthy();
@@ -411,7 +401,7 @@ describe("Configure Detection", () => {
     await openGroups();
     const toggle = screen.getByRole("switch", { name: "Employee code" });
     expect(toggle.getAttribute("aria-checked")).toBe("false");  // in no pack
-    expect(screen.getByRole("heading", { name: /Custom/, level: 4 })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /Custom/, level: 3 })).toBeTruthy();
     await user.click(toggle);
     expect(latest!.selected).toContain("CUSTOM_EMPLOYEE_CODE");
     expect(screen.getByRole("status").textContent).toContain("Custom 1");
