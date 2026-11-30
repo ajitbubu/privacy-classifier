@@ -178,3 +178,47 @@ def test_only_criminal_records_are_trimmed():
     assert [value for _, value, _, _ in found] == ["a migraine"]
     # a span that is only an article and a space is left alone (nothing would remain)
     assert detect("x a y", ("criminal_record", "a", 0.9))[0][1] == "a"
+
+
+# gap T77: a surname the model also reads as an ethnicity is a name, not GDPR Article 9 data;
+# synthetic names
+def test_a_special_category_read_from_a_name_is_dropped_and_the_name_kept():
+    text = "First name: Sam\nLast name: Iyer\n"
+    found = detect(text, ("first_name", "Sam", 1.0), ("last_name", "Iyer", 1.0),
+                   ("ethnicity", "Iyer", 0.97))
+    assert [entity for entity, *_ in found] == ["FIRST_NAME", "LAST_NAME"]
+    # inside a whole name too, and for a religion read from one
+    found = detect("Signed: Mary Christian", ("person", "Mary Christian", 0.9),
+                   ("religion", "Christian", 0.9))
+    assert [entity for entity, *_ in found] == ["PERSON"]
+
+
+def test_a_special_category_the_model_is_surer_of_than_the_name_stays():
+    found = detect("Ethnicity: Punjabi", ("ethnicity", "Punjabi", 0.95), ("last_name", "Punjabi", 0.6))
+    assert {entity for entity, *_ in found} == {"RACIAL_ETHNIC_ORIGIN", "LAST_NAME"}
+
+
+def test_a_special_category_beside_a_name_is_not_touched():
+    found = detect("Sunita Verma, Punjabi background", ("person", "Sunita Verma", 1.0),
+                   ("ethnicity", "Punjabi", 0.8))
+    assert {entity for entity, *_ in found} == {"PERSON", "RACIAL_ETHNIC_ORIGIN"}
+    # a nationality is not a name reading this rule covers
+    found = detect("Last name: Kenyan", ("last_name", "Kenyan", 1.0), ("nationality", "Kenyan", 0.9))
+    assert {entity for entity, *_ in found} == {"LAST_NAME", "NATIONAL_ORIGIN"}
+
+
+# gap T77: a card's expiry is not also a plain date, nor its security code a secret, where the
+# model is at least as sure of the narrower finding; synthetic card details
+def test_a_card_expiry_and_security_code_are_not_also_a_date_and_a_secret():
+    text = "Card expires 06/29, security code 554."
+    found = detect(text, ("card_expiry", "06/29", 1.0), ("date", "06/29", 1.0),
+                   ("card_cvv", "554", 1.0), ("secret", "554", 0.69))
+    assert [entity for entity, *_ in found] == ["CARD_EXPIRY", "CARD_SECURITY_CODE"]
+
+
+def test_a_broad_finding_the_model_is_surer_of_stays_beside_the_narrow_one():
+    found = detect("Card expires 06/29.", ("card_expiry", "06/29", 0.6), ("date", "06/29", 0.9))
+    assert {entity for entity, *_ in found} == {"CARD_EXPIRY", "PRIVATE_DATE"}
+    # a secret on another span is untouched
+    found = detect("code 554, pin 7781", ("card_cvv", "554", 1.0), ("secret", "7781", 0.8))
+    assert {entity for entity, *_ in found} == {"CARD_SECURITY_CODE", "SECRET"}

@@ -269,7 +269,8 @@ def _chat(v: Values) -> tuple[str, Doc]:
         .s("date_of_birth", v.day(1950, 2004)).t("\nagent: Where should we send the letter?\n")
         .t("customer: To ").address(v.address()).t(", please.\nagent: Done. We will call ")
         .s("phone_number", v.phone()).t(" on ").s("date", v.day(2025, 2026))
-        .t(" to confirm.\n"))
+        # gap T77: an account named in a chat (lora-6 lost one when asked with every label)
+        .t(" to confirm the transfer from account ").s("account_number", v.account()).t(".\n"))
 
 
 def _identity(v: Values) -> tuple[str, Doc]:
@@ -288,8 +289,9 @@ def _identity(v: Values) -> tuple[str, Doc]:
 # gap T77: identifiers the model mistyped (lora-5 calibration): Indian IDs read as accounts, an
 # SSN as a tax ID, a UPI handle as a username, a vehicle number as a driving licence. Each is
 # labelled by the model's own label for its kind (national_id_number, tax_id, account_number);
-# a UPI handle, a vehicle number and a reference have no label of the model's and are left
-# unlabelled (the rules find a UPI ID and a vehicle number by their own types).
+# a UPI handle and a vehicle number have no label of the model's and are left unlabelled (the
+# rules find them by their own types). No bare reference numbers beside them: shaped like an
+# account number and unlabelled, they cost lora-6 an account the model had found before.
 STATES = ["MH", "KA", "DL", "TN", "GJ", "WB"]
 BANKS = ["okhdfc", "oksbi", "ybl", "paytm", "okicici"]
 
@@ -313,7 +315,7 @@ def _india_kyc(v: Values) -> tuple[str, Doc]:
         .t("\nCentral KYC id ").s("national_id_number", v.digits(14))
         .t("\nSalary account ").s("account_number", v.account())
         .t(f"\nPayments to UPI handle {first}{v.r.randint(1, 99)}@{v.r.choice(BANKS)}"
-           f"\nCar registration {_vehicle(v)}\nTicket {v.digits(14)} raised by HR.\n"))
+           f"\nCar registration {_vehicle(v)}\n"))
 
 
 def _us_tax(v: Values) -> tuple[str, Doc]:
@@ -324,7 +326,7 @@ def _us_tax(v: Values) -> tuple[str, Doc]:
         doc.t("\nEmployer EIN ").s("tax_id", f"{v.digits(2)}-{v.digits(7)}")
     else:
         doc.t("\nITIN ").s("tax_id", f"9{v.digits(2)}-7{v.digits(1)}-{v.digits(4)}")
-    return "file", doc.t(f"\nCase reference {v.digits(10)}.\n")
+    return "file", doc.t(".\n")
 
 
 def _fleet(v: Values) -> tuple[str, Doc]:

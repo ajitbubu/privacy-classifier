@@ -204,3 +204,22 @@ def test_identifiers_are_labelled_by_their_kind():
         _, ident = _identity(v)
         [taxpayer] = [ident.text[s["start"]:s["end"]] for s in ident.spans if s["label"] == "tax_id"]
         assert not re.fullmatch(r"\d{3}-\d{2}-\d{4}T?", taxpayer)
+
+
+# gap T77: no unlabelled bare reference number shaped like an account (10-14 digits) beside the
+# identifiers, and a chat names an account, labelled
+def test_no_account_shaped_reference_is_left_unlabelled_and_chats_name_an_account():
+    import random
+    import re
+
+    from pii_app.train.datagen import Values, _chat, _india_kyc, _us_tax
+
+    v = Values(random.Random(11))
+    for _ in range(20):
+        for family in (_india_kyc, _us_tax):
+            _, doc = family(v)
+            covered = {i for s in doc.spans for i in range(s["start"], s["end"])}
+            for match in re.finditer(r"(?<![\d-])\d{10,14}(?![\d-])", doc.text):
+                assert match.start() in covered
+        _, chat = _chat(v)
+        assert "account_number" in [s["label"] for s in chat.spans]
