@@ -60,6 +60,7 @@ test("sign in, upload, scan, approve and download the redacted copy over https",
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   expect(href).toMatch(/^\/api\//);
   const copy = await page.request.get(href!);

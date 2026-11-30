@@ -194,6 +194,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
   await shot(page, "11-results-after");
   await noRawValues(page);
 
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(body).not.toContain("alex.morgan@example.com");
@@ -217,7 +218,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
 
   // web W13 (PRD R5): What Was Redacted is the Redacted Log, a row per value: what the copy
   // holds, the value's shape, file and place, style and approver; never the value.
-  await page.getByRole("tab", { name: /^What Was Redacted/ }).click();  // web W12: its own tab
+  await page.getByRole("tab", { name: /^Redacted Log/ }).click();  // web W12, W72: its own tab
   const log = page.locator("section", { has: page.getByRole("heading", { name: "Redacted Log" }) });
   const email = log.getByRole("row", { name: /Email address.*\[EMAIL ADDRESS\].*XXXX\.XXXXXX@XXXXXXX\.XXX.*notes\.txt.*Label/ });
   await expect(email).toBeVisible();
@@ -232,7 +233,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
   expect(logText).toContain("EMAIL,[EMAIL ADDRESS],XXXX.XXXXXX@XXXXXXX.XXX,notes.txt,");
   for (const raw of RAW_VALUES) expect(logText).not.toContain(raw);
   // PRD R9: the kept phone number's count opens the Not Redacted tab filtered to it
-  await page.getByRole("tab", { name: "Summary" }).click();
+  await page.getByRole("tab", { name: /^Breakdown/ }).click();
   await page.getByRole("link", { name: "2 Phone number not redacted: show them" }).click();
   const kept = page.locator("section", { has: page.getByRole("heading", { name: "Not Redacted: Phone number" }) });
   await expect(kept.getByRole("row", { name: /notes\.txt.*Phone number.*1.*Report only/ })).toBeVisible();
@@ -278,6 +279,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(body).toBe("Name: Alex Morgan\nEmail: ########\nPhone: ########\n");
@@ -339,6 +341,7 @@ test("6. a data type's own label text is written to the copy", async ({ page }) 
   await page.getByRole("checkbox").click();
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
   const body = await (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(body).toBe("Name: Alex Morgan\nEmail: [WORK EMAIL]\nPhone: [PHONE NUMBER]\n");
@@ -366,6 +369,7 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   await page.getByRole("button", { name: /Approve and Redact/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
+  await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const text = async (name: string) => {
     const href = await page.getByRole("link", { name: `Download redacted ${name}` }).getAttribute("href");
     return (await page.request.get(href!, { headers: { "X-PII-CSRF": "1" } })).text();
