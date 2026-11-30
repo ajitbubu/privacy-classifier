@@ -133,3 +133,25 @@ A candidate recipe replaces the release only if:
 3. Option A: the model's tax ID on an SSN counts as right (in the US an SSN is also the
    taxpayer's number). One way only, in calibration (eval/calibrate.py ALSO_RIGHT): a tax ID on
    another national ID, or a national ID on a tax ID, stays wrong. Nothing is retrained for it.
+
+## First result: lora-9 (2026-11-30)
+
+lora-6's recipe (3,000 documents, 30% without personal data, one epoch, learning rate 5e-4) on the
+T82 data, three seeds, the dev split checked every 250 steps (T83a; best step 1500, 1250, 1500).
+Scored by `scripts/compare-adapters` against lora-6 (adapter 2.6.0; calibration with decision 3):
+
+| Adapter | Model alone tp/fp/fn | Calibration right | Gates |
+|---|---|---|---|
+| lora-6 seed 1 (released) | 327 / 0 / 3 | 531/543 (0.98) | pass |
+| lora-9 seed 1 | 330 / 0 / 0 | 526/563 (0.93) | pass, no regression |
+| lora-9 seed 2 | 330 / 0 / 0 | 528/556 (0.95) | pass, no regression |
+| lora-9 seed 3 | 330 / 0 / 0 | 535/577 (0.93) | pass, no regression |
+
+Every seed finds everything on the model corpus with no false positive (the bank name, the
+email read as a date and the chat accounts are all gone) and passes every gate. It does not meet
+the adoption rule on one count: the median seed's calibration (0.93) is below lora-6's (0.98).
+What is wrong (seed 1, span gold): 17 invoice numbers grouped in fours and 10 fourteen-digit
+references read as accounts at score 1.0 (lora-6: 8), and 10 GSTINs read as national IDs. The
+new bank letters and statements taught many more labelled accounts; nothing in the data shows a
+number of the same shape labelled as an invoice or a reference. Not adopted.
+
