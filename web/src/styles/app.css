@@ -1486,6 +1486,12 @@ td.rs-type.cell-first { padding-left: 36px; }
 .drop-browse { color: var(--link); text-decoration: underline; text-underline-offset: 4px; }
 .up-limits { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; font-size: 13px; }
 .up-limits-note { flex-basis: 100%; }
+/* web W80: the Sentinel F1's Summary: label column, then the value */
+.up-sum { flex: 1 1 100%; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.up-sum dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; margin: 0; font-size: 13px; }
+.up-sum dt { color: var(--muted-foreground); }
+.up-sum dd { margin: 0; }
+.up-sum p { margin: 0; font-size: 12.5px; }
 .file-icon { border-radius: 10px; }
 .file-icon--pdf { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 10%, transparent); }
 .file-icon--sheet { color: var(--success); background: color-mix(in oklch, var(--success) 10%, transparent); }

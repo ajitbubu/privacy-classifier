@@ -143,6 +143,18 @@ describe("Upload", () => {
     expect(meter.closest(".size-meter")!.textContent).toMatch(/Upload size\s*2\.0 KB of 20 GB/);
   });
 
+  // web W80: the Sentinel F1's Summary, real rows only (no estimated time)
+  it("sums up what will be scanned: the files, their scope and exact size", async () => {
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 1, name: "Choose What to Scan" })).toBeTruthy();
+    await add(file("a.txt", 1536), file("b.txt", 512));
+    const summary = screen.getByRole("region", { name: "Summary" });
+    await waitFor(() => expect(summary.textContent).toContain("Upload · 2 files"));
+    expect(summary.textContent).toContain("All uploaded files");
+    expect(summary.textContent).toContain("2.0 KB");
+    expect(summary.textContent).not.toMatch(/Estimated|minutes/);
+  });
+
   // web W7 (PRD U4): continue while files finish; the next screen knows they are still going
   it("continues to Configure while files still upload", async () => {
     const finish = heldUpload();

@@ -166,7 +166,7 @@ export function Upload() {
   if (!canRun) {
     return (
       <>
-        <PageHeader title="Upload Files" />
+        <PageHeader title="Choose What to Scan" />
         <RoleBanner need="reviewer" what="Uploading files and starting a scan" />
       </>
     );
@@ -174,7 +174,7 @@ export function Upload() {
 
   return (
     <>
-      <PageHeader title="Upload Files"
+      <PageHeader title="Choose What to Scan"
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
           <a href="/scans" onClick={(e) => { e.preventDefault(); navigate("/scans"); }}>Discovery Scans</a>
           <span aria-hidden="true"> · </span>New Scan
@@ -290,6 +290,17 @@ export function Upload() {
 
       <div className="card" style={{ padding: "16px 20px", display: "flex", flexWrap: "wrap",
                                      alignItems: "center", justifyContent: "space-between", gap: 16 }}>
+        {/* web W80: the Sentinel F1's Summary, real rows only: no time estimate exists, and the
+            size is exact (sum of the files kept), so it is not "estimated" */}
+        <section aria-labelledby="up-sum-title" className="up-sum">
+          <h2 id="up-sum-title" className="section-title">Summary</h2>
+          <dl>
+            <dt>Source</dt><dd><strong>Upload · {plural(items.filter((i) => i.status !== "error").length, "file")}</strong></dd>
+            <dt>Scope</dt><dd>All uploaded files</dd>
+            <dt>Size</dt><dd className="num">{formatBytes(used)}</dd>
+          </dl>
+          <p className="muted">Next you choose a regulation pack and the data types to look for.</p>
+        </section>
         <p className="muted" style={{ margin: 0, fontSize: 14, flex: "1 1 360px" }} aria-live="polite">
           {inFlight > 0 ? "You can continue while files finish uploading. Detection starts once they have."
             : items.some((i) => i.status === "error") ? "Failed files can be retried, or removed."
