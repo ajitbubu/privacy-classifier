@@ -949,11 +949,11 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
 - [x] **W82** Personas out (Viewing as, Your flow, persona homes); "/" opens the Overview; the
   canvas's section names and order: Overview, Sources, Scans, Findings, Policies, Redaction,
   Reports, then Detection, Data Inventory and Lookup.
-- [ ] **W83** Overview as the canvas draws it: greeting above the title, the date range (7 days,
+- [x] **W83** Overview as the canvas draws it: greeting above the title, the date range (7 days,
   30 days, 8 weeks, 90 days), Sources Connected, Files Scanned, Sensitive Items Found, Redacted;
   the awaiting card opens the preview; Risk Hotspots' All Sources; Policies in Use with regions.
   The Sentinel extras (style mix, riskiest systems) removed.
-- [ ] **W84** Scan in Progress and Running Scans as the canvas draws them: the state lines, the
+- [x] **W84** Scan in Progress and Running Scans as the canvas draws them: the state lines, the
   stopped header, the time block per state, file kinds, the activity's live row, Configuration
   Used as one line per part with a read-only full view, the row stop dialogs. The Sentinel extras
   (number cards, Found So Far) removed.

@@ -9,7 +9,7 @@ import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
-import { bytesPercent, fileProgress, ScanProgress } from "./ScanProgress";
+import { bytesPercent, fileProgress, ScanProgress, typeOf } from "./ScanProgress";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -103,7 +103,7 @@ describe("Scan in Progress", () => {
   it("keeps the duration and files per minute of a finished scan", async () => {
     renderPage(scan("completed", [file(0, "done"), file(1, "done")], { finished_ms: t0 + 120_000 }));
     expect((await screen.findByText("Elapsed")).nextSibling?.textContent).toBe("2 min");
-    expect(stat("Speed")).toBe("1.0");
+    expect(stat("Speed")).toBe("1");  // web W84: a whole number, as the canvas
   });
 
   // web K2 (PRD S2): Pausing finishes the file in hand, and says so.
@@ -124,23 +124,25 @@ describe("Scan in Progress", () => {
     expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 
-  // web K2: nothing was cut off, so Resume simply continues.
-  it("says Resume continues with the next file", async () => {
+  // web K2, W84: nothing was cut off, so Resume simply continues; the canvas's paused lines
+  it("says nothing is lost and Resume continues", async () => {
     const fetchMock = renderPage(scan("paused", [file(0, "done"), file(1, "queued")]),
                                  { "POST /v1/upload-scans/s1/control": scan("queued", []) });
-    expect((await screen.findByText(/Resume continues with the next file/)).textContent).not.toContain("restart");
+    expect(await screen.findByText("The scan is paused. Nothing is lost. Resume when you're ready.")).toBeTruthy();
+    expect(screen.getByText("Resume to continue")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("restart");
     await userEvent.setup().click(screen.getByRole("button", { name: "Resume" }));
     const call = fetchMock.mock.calls.find(([u]) => String(u).endsWith("/control"))!;
     expect(JSON.parse(call[1]!.body as string)).toEqual({ action: "resume" });
   });
 
   it("names the in-flight file in the Stop dialog", async () => {
-    renderPage(scan("running", [file(0, "done"), file(1, "detecting")]));
+    renderPage(scan("running", [file(0, "done"), file(1, "detecting"), file(2, "queued"), file(3, "queued")]));
     await userEvent.setup().click(await screen.findByRole("button", { name: "Stop" }));
     const text = screen.getByRole("dialog").textContent;  // web K3, W72
     expect(text).toContain("We'll finish file-1.txt, then stop.");
     expect(text).toContain("You keep results for the 1 file already scanned.");
-    expect(text).toContain("won't be scanned. You can scan them later with the same settings.");
+    expect(text).toContain("The other 2 files won't be scanned. You can scan them later with the same settings.");  // web W84
   });
 
   // PRD S7, V7: every control action on the timeline, with who asked and when.
@@ -153,12 +155,13 @@ describe("Scan in Progress", () => {
     ] }));
     const activity = (await screen.findByRole("heading", { name: "Activity" })).closest("section")!;
     const items = [...activity.querySelectorAll("li")].map((li) => li.textContent ?? "");
-    // web W72: newest first, as the canvas's Control Timeline
-    const labels = ["Resumed", "Paused", "Pause requested", "Scan started", "Scan created"];
+    // web W72, W84: newest first, as the canvas's Control Timeline, under its live row
+    const labels = ["Scanning 2 files", "Scan resumed", "Scan paused", "Pause requested", "Scan started", "Scan created"];
     expect(items).toHaveLength(labels.length);
     labels.forEach((label, i) => expect(items[i].startsWith(label)).toBe(true));
-    expect(items[2]).toContain("arjun · ");
-    expect(items[1]).not.toContain(" · ");  // the scan itself paused: no actor
+    expect(items[0]).toContain("System · now");
+    expect(items[3]).toContain("arjun · ");
+    expect(items[2]).not.toContain(" · ");  // the scan itself paused: no actor
     expect(activity.querySelector(".tl-dot--pause")).toBeTruthy();
   });
 
@@ -166,7 +169,10 @@ describe("Scan in Progress", () => {
   it("explains partial results after a stop", async () => {
     renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned"), file(2, "not_scanned")],
                     { finished_ms: t0 + 300_000 }));
-    expect(await screen.findByText(/^Stopped with partial results: 1 of 3 files scanned/)).toBeTruthy();
+    // web W84: the canvas's stopped lines
+    expect(await screen.findByText(/^1 of 3 files scanned · 0 findings ready to review/)).toBeTruthy();
+    expect(screen.getByText(/2 files were not\s+scanned\. You can start a new scan with only those files and the same settings\./)).toBeTruthy();
+    expect(screen.getByText("This scan was stopped. 1 of 3 files scanned. Results for those files are ready to review.")).toBeTruthy();
     // web W72: files the stop left unread count neither in the percent nor as done
     expect(screen.getByRole("progressbar", { name: "Scan progress" }).getAttribute("aria-valuenow")).toBe("33");
     expect(stat("Files Done")).toBe("1");
@@ -185,7 +191,7 @@ describe("Scan in Progress", () => {
 
   it("offers no partial scan once the files are deleted or nothing was left out", async () => {
     renderPage(scan("stopped", [file(0, "done"), file(1, "not_scanned")], { files_state: "deleted" }));
-    await screen.findByText(/^Stopped with partial results: 1 of 2 files scanned/);
+    await screen.findByText(/^1 of 2 files scanned/);
     expect(screen.queryByRole("button", { name: /Scan Remaining/ })).toBeNull();
   });
 
@@ -193,10 +199,11 @@ describe("Scan in Progress", () => {
   it("shows the configuration used, including changes to the pack", async () => {
     renderPage(scan("running", [file(0, "queued")]));
     const config = (await screen.findByRole("heading", { name: "Configuration Used" })).closest("section")!;
-    expect(config.textContent).toContain("GDPR (modified: 2 types off, 1 on)");
-    expect(config.textContent).toContain("2 · PI 1, PFI 1");
-    expect(config.textContent).toContain("Label by default");
-    expect(config.textContent).not.toContain("Style options");  // defaults: nothing to say
+    // web W84: one line per part, as the canvas
+    expect(config.textContent).toContain("GDPR · 2 data types (PI 1, PFI 1); modified: 2 off, 1 on");
+    expect(config.textContent).toContain("Label style");
+    expect(config.textContent).toContain("Started Byalex");
+    expect(config.textContent).toContain("Upload · 1 file (");
   });
 
   it("names the style options that differ from the defaults", async () => {
@@ -204,10 +211,13 @@ describe("Scan in Progress", () => {
       pack: "GDPR", mode: "balanced", style: "asterisks", data_types: ["PERSON"],
       style_options: { asterisk_char: "#", asterisk_fixed: true, label_brackets: "curly",
                        label_case: "title", partial_keep: 2, partial_side: "start", label_text: {}, label_numbered: false } } }));
-    const config = (await screen.findByRole("heading", { name: "Configuration Used" })).closest("section")!;
-    expect(config.textContent).toContain(
+    // web W84: the options are in the full configuration
+    await userEvent.setup().click(await screen.findByRole("button", { name: "View Full Configuration" }));
+    const dialog = screen.getByRole("dialog");
+    expect(dialog.textContent).toContain(
       "asterisks written as #; asterisk masks always 8 characters; labels in {{ }}; " +
       "labels in Title Case; partial mask keeps 2 at the start");
+    expect(dialog.textContent).toContain("Person");
   });
 });
 
@@ -233,12 +243,12 @@ describe("Stop while paused", () => {
                        progress_done: 2, progress_total: 40, progress_unit: "pages" as const };
     renderPage(scan("running", [file(0, "done", 3), scanning]));
     const now = (await screen.findByRole("heading", { name: "Now scanning" })).closest("section")!;
-    expect(within(now).getByText("Reading image (OCR)")).toBeTruthy();  // web W72: the stage badge
+    expect(within(now).getByText("Reading Image")).toBeTruthy();  // web W72: the stage badge
     expect(within(now).getByText(/^PDF · .+ · Page 3 of 40$/)).toBeTruthy();
     expect(within(now).getByRole("progressbar", { name: "scans.pdf: how far through the file" })
       .getAttribute("aria-valuetext")).toBe("Page 3 of 40");
     const table = screen.getByRole("table");
-    expect(within(table).getByText("Reading image (OCR)")).toBeTruthy();
+    expect(within(table).getByText("Reading Image")).toBeTruthy();
     expect(within(table).getByText("Page 3 of 40")).toBeTruthy();
   });
 
@@ -322,8 +332,7 @@ describe("Stop while paused", () => {
                     { finished_ms: t0 + 300_000 }));
     expect(await screen.findByText("Not scanned: file-1.txt, file-2.txt")).toBeTruthy();
     expect(screen.getByText(/4 findings/)).toBeTruthy();
-    expect(screen.getByText("Finished")).toBeTruthy();
-    expect(screen.queryByText("Estimated Time Left")).toBeNull();
+    expect(within(screen.getByRole("region", { name: "Time" })).getByText("Scan stopped")).toBeTruthy();  // web W84
   });
 
   // web W13: the Redacted Log's events are named on the timeline
@@ -356,17 +365,9 @@ describe("Stop while paused", () => {
     expect(screen.queryByRole("button", { name: "Retry file-0.txt" })).toBeNull();
   });
 
-  // web W78 (the canvas's F4 "Found so far"): the finished files' counts by category, mid-scan
-  it("shows what the finished files hold so far, by category", async () => {
-    const counts = (detected: number) => ({ detected, redacted: 0, not_redacted: 0, awaiting: detected });
-    renderPage(scan("running", [file(0, "done", 3), file(1, "detecting")]), {
-      "GET /v1/upload-scans/s1/results": { totals: counts(3), by_type: [{ entity: "EMAIL", ...counts(2) },
-        { entity: "BANK_ACCOUNT", ...counts(1) }], files: [], coverage: { scanned: 1, partial: 0, not_scanned: 0, failed: 0 },
-        not_redacted_reasons: [], run: null, files_state: "present", files_deleted_ms: null, expires_ms: 0, from_snapshot: false,
-        partial: { reason: "running", files_not_scanned: 1 } } });
-    const card = (await screen.findByRole("heading", { name: "Found So Far" })).closest("section")!;
-    const items = within(card).getAllByRole("listitem").map((li) => li.textContent);
-    expect(items).toHaveLength(2);
-    expect(items[0]).toMatch(/^PI2/);
+  // web W84: the canvas's friendly kind of file in the Files table
+  it("names each file's kind as the canvas does", () => {
+    expect([".tiff", ".eml", ".xlsx", ".docx", ".pdf", ".txt", ".zzz", ""].map((extension) => typeOf({ extension })))
+      .toEqual(["Image", "Email", "Spreadsheet", "Word", "PDF", "Text", "ZZZ", "—"]);
   });
 });

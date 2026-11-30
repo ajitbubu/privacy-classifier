@@ -74,12 +74,21 @@ export function bytesPercent(files: ScanFile[]): number {
 
 /** web W10: the stage filter's groups. */
 const STAGE_FILTERS = [
-  { value: "all", label: "All stages" }, { value: "queued", label: "Waiting" },
+  { value: "all", label: "All stages" }, { value: "queued", label: "Queued" },
   { value: "in_progress", label: "In progress" }, { value: "done", label: "Done" },
   { value: "failed", label: "Failed" }, { value: "not_scanned", label: "Not scanned" },
 ] as const;
 const stageGroup = (f: ScanFile) => (IN_FLIGHT.has(f.stage) ? "in_progress" : f.stage);
-const typeOf = (f: ScanFile) => (f.extension ? f.extension.slice(1).toUpperCase() : "—");
+// web W84: the canvas's friendly kind of file (Image, Email, PDF, Spreadsheet, Word)
+const KINDS: Record<string, string> = {
+  ".pdf": "PDF", ".doc": "Word", ".docx": "Word", ".rtf": "Word", ".xls": "Spreadsheet", ".xlsx": "Spreadsheet",
+  ".csv": "Spreadsheet", ".png": "Image", ".jpg": "Image", ".jpeg": "Image", ".tif": "Image", ".tiff": "Image",
+  ".eml": "Email", ".msg": "Email", ".pptx": "Presentation", ".zip": "Archive", ".txt": "Text", ".md": "Text",
+  ".log": "Text", ".json": "Data", ".jsonl": "Data", ".xml": "Data", ".yaml": "Data", ".yml": "Data",
+  ".html": "Web page", ".htm": "Web page", ".parquet": "Data", ".avro": "Data",
+};
+export const typeOf = (f: Pick<ScanFile, "extension">) =>
+  (f.extension ? KINDS[f.extension.toLowerCase()] ?? f.extension.slice(1).toUpperCase() : "—");
 
 /** web W19: how an archive's file went. */
 const MEMBER_LABEL: Record<"scanned" | "skipped" | "failed", string> = {
@@ -92,8 +101,6 @@ export function ScanProgress() {
   const [interval, setIntervalMs] = useState<number | null>(2000);
   const { data: scan, error, refresh } = usePoll(() => api.getScan(id), interval, [id]);
   const catalog = usePoll(api.catalog, null);
-  // web W78 (the canvas's F4 "Found so far"): the counts by category from the finished files
-  const results = usePoll(() => api.results(id), interval, [id]);
   const canRun = useCan()("reviewer");
   const mayControl = useMayControl();  // web W11 (K18): a reviewer controls only their own scans
   const [stopping, setStopping] = useState(false);
@@ -207,7 +214,7 @@ export function ScanProgress() {
 
   return (
     <>
-      <PageHeader title={scan.name} badge={<ScanStateBadge state={scan.state} />} meta={lede(scan, finished.length)}
+      <PageHeader title={scan.name} badge={<ScanStateBadge state={scan.state} />} meta={<span role="status">{lede(scan, read.length)}</span>}
         crumbs={<nav aria-label="Breadcrumb" className="breadcrumb">
           <Link to="/scans">Scans</Link><span aria-hidden="true"> · </span>{scan.name}
         </nav>}
@@ -242,8 +249,8 @@ export function ScanProgress() {
               Scan Remaining {notScanned} {notScanned === 1 ? "File" : "Files"}
             </Button>
           )}
-          {/* web W72: a stopped scan's View Partial Results sits in its progress card */}
-          {["completed", "failed"].includes(scan.state) && (
+          {/* web W84: the canvas puts a stopped scan's View Partial Results in the header */}
+          {["completed", "failed", "stopped"].includes(scan.state) && (
             <Button variant="default" size="xl" as={Link} to={`/scans/${id}/results`}>
               {scan.state === "completed" ? "View Results" : "View Partial Results"}
             </Button>
@@ -270,7 +277,7 @@ export function ScanProgress() {
               <span className="sp-pct num">{shownPct}%</span>
               <span className="sp-count num"><strong>{read.length}</strong> of {scan.files_total} files scanned
                 <span className="muted"> · {formatBytes(bytesRead(files))} of {formatBytes(files.reduce((n, f) => n + f.size_bytes, 0))}</span></span>
-              <span className={`sp-note sp-note--${scan.state}`}>{stateNote(scan, left, notScanned)}</span>
+              <span className={`sp-note sp-note--${scan.state}`}>{stateNote(scan, left, notScanned, perMinute)}</span>
             </div>
             <div className={`bar sp-bar sp-bar--${scan.state}`} role="progressbar"
                  aria-label="Scan progress" aria-valuenow={shownPct} aria-valuemin={0} aria-valuemax={100}
@@ -290,18 +297,19 @@ export function ScanProgress() {
             {scan.state === "stopped" && (
               <div className="sp-stopped" role="status">
                 <span className="sp-stopped-text">
-                  <strong>Stopped with partial results: {read.length} of {scan.files_total} files scanned
+                  <strong>{read.length.toLocaleString()} of {scan.files_total.toLocaleString()} files scanned
                     {" "}· {findings.toLocaleString()} {findings === 1 ? "finding" : "findings"} ready to review</strong>
-                  <span className="muted">Results and redaction cover only the files that finished
-                    {failed > 0 ? `; ${failed} couldn't be read` : ""}.
-                    {notScannedFiles.length > 0 ? " The others weren't scanned; scan them when you're ready, with the same settings." : ""}</span>
+                  {notScannedFiles.length > 0 && (
+                    <span className="muted">{notScannedFiles.length.toLocaleString()} {notScannedFiles.length === 1 ? "file was" : "files were"} not
+                      scanned. You can start a new scan with only those files and the same settings.</span>
+                  )}
+                  {failed > 0 && <span className="muted">{failed} couldn't be read; see the table.</span>}
                   {notScannedFiles.length > 0 && (
                     <span className="muted sp-small">
                       Not scanned: {notScannedFiles.slice(0, 5).map((f) => f.name).join(", ")}
                       {notScannedFiles.length > 5 ? ` and ${notScannedFiles.length - 5} more` : ""}</span>
                   )}
                 </span>
-                <Button variant="default" size="xl" as={Link} to={`/scans/${id}/results`}>View Partial Results</Button>
               </div>
             )}
           </section>
@@ -310,17 +318,12 @@ export function ScanProgress() {
           <section aria-label="Counters" className="kpis">
             <StatCard label="Files Done" value={read.length} tone="blue" icon={<CircleCheck aria-hidden="true" />}
                       hint={<span className="kpi-hint">of {scan.files_total}</span>} />
-            <StatCard label="Findings So Far" value={findings.toLocaleString()} tone="violet" icon={<Search aria-hidden="true" />}
-                      hint={<span className="kpi-hint">in finished files</span>} />
+            <StatCard label="Findings So Far" value={findings.toLocaleString()} tone="violet" icon={<Search aria-hidden="true" />} />
             <StatCard label="Files Failed" value={failed} tone="red" icon={<TriangleAlert aria-hidden="true" />}
-                      hint={<span className="kpi-hint">{failed > 0 ? "see the table" : "couldn't be read"}</span>} />
-            <StatCard label="Speed" value={perMinute ? perMinute.toFixed(1) : "—"} tone="green" icon={<Gauge aria-hidden="true" />}
+                      hint={<span className="kpi-hint">see table</span>} />
+            <StatCard label="Speed" value={perMinute ? Math.round(perMinute) : "—"} tone="green" icon={<Gauge aria-hidden="true" />}
                       hint={<span className="kpi-hint">files / min{scan.state === "paused" ? " · paused" : ""}</span>} />
           </section>
-
-          {results.data && results.data.totals.detected > 0 && catalog.data && (
-            <FoundSoFar byType={results.data.by_type} catalog={catalog.data} />
-          )}
 
           {/* web W72: the canvas's Time Block */}
           <section aria-label="Time" className="card sp-time">
@@ -329,11 +332,14 @@ export function ScanProgress() {
                 <dd className="rs-sub">by {scan.created_by}</dd></div>
               <div><dt>Elapsed</dt><dd className="sp-time-v">{scan.started_ms ? formatDuration(elapsedMs) : "—"}</dd>
                 <dd className="rs-sub">{scan.state === "paused" ? "Clock stopped while paused" : "Active scanning time"}</dd></div>
-              {scan.finished_ms && !ACTIVE.has(scan.state) && scan.state !== "paused"
+              {scan.finished_ms && !ACTIVE.has(scan.state) && scan.state !== "paused" && scan.state !== "stopped"
                 ? <div><dt>Finished</dt><dd className="sp-time-v">{formatDateTime(scan.finished_ms)}</dd>
-                    <dd className="rs-sub">{scan.state === "stopped" ? "Scan stopped" : scan.state === "failed" ? "Scan failed" : "Detection done"}</dd></div>
-                : <div><dt>Estimated Time Left</dt><dd className="sp-time-v">{left}</dd>
-                    <dd className="rs-sub">{scan.state === "paused" ? "Resume continues with the next file" : "At the current speed"}</dd></div>}
+                    <dd className="rs-sub">{scan.state === "failed" ? "Scan failed" : "Detection done"}</dd></div>
+                : <div><dt>Estimated Time Left</dt>
+                    {/* web W84: the canvas's value and line per state */}
+                    <dd className="sp-time-v">{scan.state === "paused" ? "Paused" : scan.state === "stopped" ? "—" : left}</dd>
+                    <dd className="rs-sub">{scan.state === "paused" ? "Resume to continue" : scan.state === "stopped" ? "Scan stopped"
+                      : scan.state === "pausing" ? "After you resume" : "At the current speed"}</dd></div>}
             </dl>
           </section>
 
@@ -462,6 +468,11 @@ export function ScanProgress() {
           <section aria-labelledby="tl-title" className="card section-pad">
             <h2 id="tl-title" className="section-title">Activity</h2>
             <ol className="tl">
+              {/* web W84: the canvas's live row while the scan runs */}
+              {scan.state === "running" && (
+                <li><span className="tl-dot tl-dot--start" aria-hidden="true" /><span><strong>Scanning {scan.files_total.toLocaleString()} {scan.files_total === 1 ? "file" : "files"}</strong>
+                  <span className="muted tl-when">System · now</span></span></li>
+              )}
               {[...timeline(scan)].reverse().map((item, index) => (
                 <li key={index}><span className={`tl-dot tl-dot--${item.tone}`} aria-hidden="true" /><span><strong>{item.what}</strong>
                   <span className="muted tl-when">
@@ -469,7 +480,7 @@ export function ScanProgress() {
               ))}
             </ol>
           </section>
-          <ConfigurationUsed scan={scan} catalog={catalog.data} />
+          <ConfigurationUsed scan={scan} catalog={catalog.data} bytes={files.reduce((n, f) => n + f.size_bytes, 0)} />
         </aside>
       </div>
 
@@ -487,15 +498,16 @@ export function ScanProgress() {
       <StopDialog scan={stopping ? { ...scan, progress: { files_finished: finished.length, findings } } : null}
                   onClose={() => setStopping(false)}
                   onConfirm={() => { setStopping(false); void control("stop"); }}
-                  currentFile={current?.name} />
+                  currentFile={current?.name}
+                  notStarted={files.filter((f) => f.stage === "queued").length} />
     </>
   );
 }
 
 /** PRD S7, V7: what each recorded action is called on the timeline. */
 const EVENT_LABELS: Record<ScanEvent["action"], string> = {
-  started: "Scan started", pause_requested: "Pause requested", paused: "Paused",
-  resumed: "Resumed", stop_requested: "Stop requested", stopped: "Stopped", cancelled: "Cancelled",
+  started: "Scan started", pause_requested: "Pause requested", paused: "Scan paused",
+  resumed: "Scan resumed", stop_requested: "Stop requested", stopped: "Scan stopped", cancelled: "Scan cancelled",
   completed: "Scan finished", failed: "Scan failed", rescan: "Scanned again",
   rescan_remaining: "Scanning the remaining files",
   original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
@@ -534,16 +546,19 @@ export function timeline(scan: Scan): TimelineItem[] {
 }
 
 /** web W72: the note at the right of the progress card, by state. */
-function stateNote(scan: Scan, left: string, notScanned: number): string {
+function stateNote(scan: Scan, left: string, notScanned: number, perMinute: number | null): string {
   switch (scan.state) {
-    case "running": return left === "—" ? "" : left === "Estimating…" ? "Estimating time left…" : `${left} left`;
+    case "running": {
+      const time = left === "—" ? "" : left === "Estimating…" ? "Estimating time left…" : `${left} left`;
+      return [time, perMinute ? `${Math.round(perMinute)} files per minute` : ""].filter(Boolean).join(" · ");  // web W84
+    }
     case "pausing": return "Pausing…";
     case "stopping": return "Stopping…";
     case "paused": {
       const at = [...(scan.events ?? [])].reverse().find((e) => e.action === "paused")?.at_ms;
       return at ? `Paused at ${formatDateTime(at)}` : "Paused";
     }
-    case "stopped": return `Stopped${scan.finished_ms ? ` at ${formatDateTime(scan.finished_ms)}` : ""}${notScanned ? ` · ${notScanned} not scanned` : ""}`;
+    case "stopped": return `Stopped${scan.finished_ms ? ` at ${formatDateTime(scan.finished_ms)}` : ""}${notScanned ? ` · ${notScanned} ${notScanned === 1 ? "file" : "files"} not scanned` : ""}`;
     case "completed": return scan.finished_ms ? `Finished ${formatDateTime(scan.finished_ms)}` : "Finished";
     default: return "";
   }
@@ -559,15 +574,16 @@ function rank(f: ScanFile): number {
   return IN_FLIGHT.has(f.stage) ? 0 : FINISHED.has(f.stage) ? 1 : 2;
 }
 
-function lede(scan: Scan, finished: number): string {
+/** web W84: the canvas's line under the title, by state. */
+export function lede(scan: Scan, finished: number): string {
   switch (scan.state) {
     case "queued": return "Waiting for the scan worker to pick this scan up.";
-    case "running": return `Scanning ${scan.files_total} uploaded files for the data types you chose.`;
-    case "pausing": return "Finishing the current file, then pausing.";
+    case "running": return "We're scanning your files. You can leave this page; the scan keeps running.";
+    case "pausing": return "Finishing the current file before pausing. This usually takes under a minute.";
     case "stopping": return "Finishing the current file, then stopping.";
-    case "paused": return `Paused after ${finished} of ${scan.files_total} files.`;
+    case "paused": return "The scan is paused. Nothing is lost. Resume when you're ready.";
     case "completed": return "Detection finished. Review the findings, then approve redaction.";
-    case "stopped": return "You stopped this scan; results cover the files that finished.";
+    case "stopped": return `This scan was stopped. ${finished.toLocaleString()} of ${scan.files_total.toLocaleString()} files scanned. Results for those files are ready to review.`;
     case "failed": return "The scan couldn't finish.";
     default: return "";
   }
@@ -582,8 +598,10 @@ function nowNote(scan: Scan): string {
   return "Nothing is being scanned.";
 }
 
-// PRD V7: the configuration used
-export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Catalog | null }) {
+// PRD V7: the configuration used. web W84: one line per part as the canvas, Started By, and the
+// full configuration in a dialog (read-only: a started scan's settings are fixed).
+export function ConfigurationUsed({ scan, catalog, bytes }: { scan: Scan; catalog: Catalog | null; bytes?: number }) {
+  const [full, setFull] = useState(false);
   const config = scan.config;
   const pack = catalog?.packs.find((p) => p.id === config.pack);
   const types = config.data_types ?? (catalog && config.pack ? packTypes(catalog, config.pack) : []);
@@ -592,49 +610,43 @@ export function ConfigurationUsed({ scan, catalog }: { scan: Scan; catalog: Cata
   const off = [...packIds].filter((t) => !chosen.has(t)).length;
   const on = [...chosen].filter((t) => !packIds.has(t)).length;
   const byCategory = catalog ? catalog.categories.map((c) => ({
-    short: CATEGORY_SHORT[c.id] ?? c.name,
-    count: catalog.data_types.filter((t) => t.category === c.id && chosen.has(t.id)).length,
-  })).filter((c) => c.count > 0) : [];
+    id: c.id, name: c.name, short: CATEGORY_SHORT[c.id] ?? c.name,
+    types: catalog.data_types.filter((t) => t.category === c.id && chosen.has(t.id)),
+  })).filter((c) => c.types.length > 0) : [];
   const styleOptions = optionsSummary(config.style_options);
+  const overrides = Object.entries(config.type_styles ?? {});
+  const nameOf = (id: string) => catalog?.data_types.find((t) => t.id === id)?.name ?? id;
+  const mode = config.mode === "strict" ? "Strict" : "Balanced";
   return (
     <section aria-labelledby="cfg-title" className="card section-pad">
       <h2 id="cfg-title" className="section-title">Configuration Used</h2>
       <dl className="cfg">
-        <dt>Source</dt><dd>Upload · {scan.files_total} {scan.files_total === 1 ? "file" : "files"}</dd>
-        <dt>Starting point</dt>
-        <dd>{pack?.label ?? config.pack ?? "—"}{off + on > 0 && ` (modified: ${off} types off, ${on} on)`}</dd>
-        <dt>Data types</dt>
-        <dd>{types.length}{byCategory.length > 0 && ` · ${byCategory.map((c) => `${c.short} ${c.count}`).join(", ")}`}</dd>
-        <dt>Confidence</dt><dd>{config.mode === "strict" ? "Strict" : "Balanced"}</dd>
-        <dt>Redaction</dt><dd>{config.style ? `${STYLE_NAMES[config.style]} by default` : "—"}</dd>
-        {styleOptions.length > 0 && (<><dt>Style options</dt><dd>{styleOptions.join("; ")}</dd></>)}
+        <dt>Source</dt><dd>Upload · {scan.files_total} {scan.files_total === 1 ? "file" : "files"}{bytes ? ` (${formatBytes(bytes)})` : ""}</dd>
+        <dt>Detection</dt>
+        <dd>{pack?.label ?? config.pack ?? "Your own choice"} · {types.length} data {types.length === 1 ? "type" : "types"}
+          {byCategory.length > 0 && ` (${byCategory.map((c) => `${c.short} ${c.types.length}`).join(", ")})`}
+          {off + on > 0 && `; modified: ${off} off, ${on} on`}</dd>
+        <dt>Confidence</dt><dd>{mode}</dd>
+        <dt>Redaction</dt>
+        <dd>{config.style ? `${STYLE_NAMES[config.style]} style` : "—"}{overrides.length > 0 && ` · ${overrides.length} ${overrides.length === 1 ? "override" : "overrides"}`}</dd>
+        <dt>Started By</dt><dd>{scan.created_by}</dd>
       </dl>
-    </section>
-  );
-}
-
-/** web W78: what the finished files hold so far, by category; a file's findings count once it
- *  finishes, so these only rise. Counts, never a value. */
-function FoundSoFar({ byType, catalog }: { byType: { entity: string; detected: number }[]; catalog: Catalog }) {
-  const categoryOf = (entity: string) => catalog.data_types.find((t) => t.id === entity)?.category ?? "pi";
-  const totals = new Map<string, number>();
-  for (const t of byType) totals.set(categoryOf(t.entity), (totals.get(categoryOf(t.entity)) ?? 0) + t.detected);
-  const cats = catalog.categories.filter((c) => (totals.get(c.id) ?? 0) > 0);
-  return (
-    <section aria-labelledby="sofar-title" className="card section-pad">
-      <div className="section-head">
-        <h2 id="sofar-title" className="section-title">Found So Far</h2>
-        <p className="muted section-lede">In the files finished so far, by category. A file's findings count once it finishes.</p>
-      </div>
-      <ul className="sp-sofar">
-        {cats.map((c) => (
-          <li key={c.id} className="card">
-            <span className={`cchip cchip--${c.id}`}><span className="cchip-dot" aria-hidden="true" />{CATEGORY_SHORT[c.id] ?? c.name}</span>
-            <span className="sp-sofar-n num">{(totals.get(c.id) ?? 0).toLocaleString()}</span>
-            <span className="cell-sub">{c.name}</span>
-          </li>
-        ))}
-      </ul>
+      <div><Button variant="link" onClick={() => setFull(true)}>View Full Configuration</Button></div>
+      <AccessibleDialog open={full} onClose={() => setFull(false)} title="Full Configuration"
+        description="The settings this scan was started with. They can't be changed once the scan has started."
+        footer={<Button variant="outline" data-autofocus onClick={() => setFull(false)}>Close</Button>}>
+        <dl className="cfg">
+          <dt>Starting point</dt><dd>{pack?.label ?? config.pack ?? "Your own choice"}</dd>
+          <dt>Confidence</dt><dd>{mode}</dd>
+          {byCategory.map((c) => (
+            <Fragment key={c.id}><dt>{c.name}</dt><dd>{c.types.map((t) => t.name).join(", ")}</dd></Fragment>
+          ))}
+          <dt>Default style</dt><dd>{config.style ? STYLE_NAMES[config.style] : "—"}</dd>
+          {styleOptions.length > 0 && (<><dt>Style options</dt><dd>{styleOptions.join("; ")}</dd></>)}
+          {overrides.length > 0 && (<><dt>Overrides</dt>
+            <dd>{overrides.map(([t, st]) => `${nameOf(t)}: ${STYLE_NAMES[st]}`).join("; ")}</dd></>)}
+        </dl>
+      </AccessibleDialog>
     </section>
   );
 }

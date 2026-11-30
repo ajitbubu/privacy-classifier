@@ -42,9 +42,10 @@ export const SCAN_STATES = {
 /** web W72: a file's stage while a scan runs (the canvas's Files table). Done stays neutral, as
  *  coverage does: a finished file says nothing about its data being safe. */
 export const STAGE = {
-  queued: { variant: "secondary", icon: Clock, label: "Waiting" },
-  extracting: { variant: "info", icon: FileText, label: "Extracting text" },
-  reading_image: { variant: "info", icon: Eye, label: "Reading image (OCR)" },
+  // web W84: the canvas's File Row stage labels
+  queued: { variant: "secondary", icon: Clock, label: "Queued" },
+  extracting: { variant: "info", icon: FileText, label: "Extracting Text" },
+  reading_image: { variant: "info", icon: Eye, label: "Reading Image" },
   detecting: { variant: "accent", icon: Search, label: "Detecting" },
   done: { variant: "secondary", icon: CircleCheck, label: "Done" },
   failed: { variant: "destructive", icon: TriangleAlert, label: "Failed" },
