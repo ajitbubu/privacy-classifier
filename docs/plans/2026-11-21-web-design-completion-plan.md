@@ -968,7 +968,7 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
 - [x] **W87** Choose Data's source mode: pick a connected source, what it holds (read-only, from
   the Data Inventory), its problem with the fix, and Scan Now (the source's own settings; no
   per-scan scope).
-- [ ] **W88** Sources as the canvas draws it: the table's columns, row actions, connector groups
+- [x] **W88** Sources as the canvas draws it: the table's columns, row actions, connector groups
   (built connectors only), and the Add Source drawer in two steps (choose a connector, then the
   server's own form, schedule, Test Connection, Save and Scan).
 - [x] **W89** Redaction Preview as the canvas draws it: the sample pager, the override note,

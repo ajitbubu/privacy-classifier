@@ -35,6 +35,10 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   const titleId = useId();
   const descriptionId = useId();
   const panel = useRef<HTMLDivElement>(null);
+  // The latest onClose, read when Escape is pressed: a parent that re-renders (typing in a field
+  // whose state it holds) passes a new function each time, and focus must not move for that.
+  const close = useRef(onClose);
+  close.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -47,7 +51,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
         event.preventDefault();
-        onClose();
+        close.current();
         return;
       }
       if (event.key !== "Tab" || !root) return;
@@ -67,7 +71,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
       document.removeEventListener("keydown", onKey);
       opener?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
   if (drawer) {

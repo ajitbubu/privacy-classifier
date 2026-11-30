@@ -17,7 +17,7 @@
  * recorded; Scan Now asks that scheduler to run it, offered only while it is running. A source
  * added here has an on/off switch for its schedule (off: Scan Now still runs it).
  */
-import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Server, X } from "lucide-react";
+import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -130,6 +130,8 @@ export const CONNECTORS: Connector[] = [
 export const NOT_AVAILABLE: string[] = [];
 
 const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
+/** web W88: the kinds of connector, in catalog order. */
+const CATEGORIES = [...new Set(CONNECTORS.map((c) => c.category))];
 
 /** "Finance Share" -> "finance-share": the job file's name. */
 export const slug = (name: string) =>
@@ -250,7 +252,6 @@ function stateOf(s: SourceView, going?: string): { text: string; bad: boolean } 
   return { text: "Working", bad: false };
 }
 
-type Tab = "catalog" | "connections";
 
 export function Sources() {
   const { data, error, refresh } = usePoll(api.sources, 30_000);
@@ -259,7 +260,11 @@ export function Sources() {
   const announce = useAnnounce();
   const can = useCan();
   const admin = can("admin");
-  const [tab, setTab] = useState<Tab>("catalog");
+  // web W88: the Add Source drawer (step 1), opened on one kind of connector or all
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalogCategory, setCatalogCategory] = useState<string | null>(null);
+  const [catalogQuery, setCatalogQuery] = useState("");
+  const openCatalog = (category: string | null) => { setCatalogCategory(category); setCatalogQuery(""); setCatalogOpen(true); };
   const [jobFor, setJobFor] = useState<{ connector: Connector; sourceName?: string } | null>(null);
   // web W24: an admin's forms and saved sources
   const [forms, setForms] = useState<SourceForms | null>(null);
@@ -275,6 +280,7 @@ export function Sources() {
   /** An admin sets a source up with its form (web W44: a folder too, the picker in its panel);
    *  anyone else, or an admin without the forms, gets the job file. */
   function setUp(c: Connector) {
+    setCatalogOpen(false);  // web W88: step 2, the connector's own form
     const form = formFor(c.kind);
     if (admin && form) setEditing({ form, connector: c });
     else setJobFor({ connector: c });
@@ -325,17 +331,30 @@ export function Sources() {
 
   return (
     <>
-      <PageHeader title="Sources" meta="Where your files and records live · the scanner only reads them" />
+      {/* web W88 (the canvas's Sources): connected sources first, then the kinds of connector;
+          Add Source opens the catalog in a drawer (step 1), and a connector its own form (step 2,
+          the server's form, unchanged). */}
+      <PageHeader title="Sources" meta="Connect the places your files and records live, so you can scan them for sensitive data."
+        actions={<Button variant="default" size="xl" onClick={() => openCatalog(null)}><Plus aria-hidden="true" />Add Source</Button>} />
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
 
-      <TabsList variant="line" className="tabs44 src-tabs" aria-label="Sources">
-        <TabsTrigger active={tab === "catalog"} onSelect={() => setTab("catalog")}>Connector Catalog</TabsTrigger>
-        <TabsTrigger active={tab === "connections"} onSelect={() => { setKindFilter(null); setTab("connections"); }}>
-          My Connections ({connections})</TabsTrigger>
-      </TabsList>
-
-      {tab === "catalog" && (
+      {catalogOpen && (
+        <AccessibleDialog open drawer onClose={() => setCatalogOpen(false)} eyebrow="Add Source"
+          steps={[{ label: "Choose a connector", current: true }, { label: "Connect and schedule", current: false }]}
+          title="Choose a Connector" description="Pick the system your data lives in. We only ask for read access."
+          footer={<><span /><Button variant="outline" data-autofocus onClick={() => setCatalogOpen(false)}>Cancel</Button></>}>
+        <div className="src-drawer-tools">
+          <Input type="search" aria-label="Search connectors" placeholder="Search connectors" value={catalogQuery}
+                 onChange={(e: { target: { value: string } }) => setCatalogQuery(e.target.value)} />
+          <TabsList variant="line" className="tabs44" aria-label="Kind of connector">
+            <TabsTrigger active={catalogCategory === null} onSelect={() => setCatalogCategory(null)}>All {CONNECTORS.length}</TabsTrigger>
+            {CATEGORIES.map((c) => (
+              <TabsTrigger key={c} active={catalogCategory === c} onSelect={() => setCatalogCategory(c)}>
+                {c} {CONNECTORS.filter((x) => x.category === c).length}</TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
         <section aria-labelledby="conn-title" className="src-catalog">
           <div>
             <h2 id="conn-title" className="src-catalog-title">Available Connectors</h2>
@@ -346,7 +365,8 @@ export function Sources() {
           </div>
           <ul className="src-cat-grid">
             {/* Connected connectors first, each marked, with its connections named (web W42) */}
-            {[...CONNECTORS].sort((a, b) => Number(connectionsOf(b.kind).length > 0) - Number(connectionsOf(a.kind).length > 0))
+            {[...CONNECTORS].filter((c) => (!catalogCategory || c.category === catalogCategory)
+              && `${c.name} ${c.examples}`.toLowerCase().includes(catalogQuery.trim().toLowerCase())).sort((a, b) => Number(connectionsOf(b.kind).length > 0) - Number(connectionsOf(a.kind).length > 0))
               .map((c) => {
               const mine = connectionsOf(c.kind);
               const one = mine.length === 1 ? mine[0] : null;
@@ -380,7 +400,7 @@ export function Sources() {
                       : one && !shown ? <span className={one.bad ? "src-cat-state src-cat-state--bad" : "src-cat-state"}>{one.name} · {one.text}</span>
                       : (
                         <button type="button" className="src-cat-view"
-                                onClick={() => { setKindFilter(c.kind); setQuery(""); setTab("connections"); }}>
+                                onClick={() => { setKindFilter(c.kind); setQuery(""); setCatalogOpen(false); }}>
                           {one ? <>{one.name} · <span className={one.bad ? "src-cat-state--bad" : undefined}>{one.text}</span></>
                             : `View ${mine.length} connections`}
                         </button>
@@ -400,10 +420,13 @@ export function Sources() {
           {NOT_AVAILABLE.length > 0 && (
             <p className="cell-sub">Not available in this release: {NOT_AVAILABLE.join(", ")}.</p>
           )}
+          <p className="cell-sub">We never change files in your source. Redacted copies of a source are made from the command
+            line (privacy-scan redact or transform).</p>
         </section>
+        </AccessibleDialog>
       )}
 
-      {tab === "connections" && (
+      {(
         <>
           <section aria-labelledby="src-title" className="card ov-table-card src-table-card" aria-busy={!data}>
             <div className="section-bar section-pad-x">
@@ -428,7 +451,7 @@ export function Sources() {
               </p>
             )}
             {all.length === 0 && data && (
-              <p className="section-pad-x"><Button variant="outline" onClick={() => setTab("catalog")}>Open the Connector Catalog</Button></p>
+              <p className="section-pad-x"><Button variant="outline" onClick={() => openCatalog(null)}>Add Source</Button></p>
             )}
             {all.length > 0 && list.length === 0 && <p className="cell-sub section-pad-x">No source matches “{query.trim()}”.</p>}
             {list.length > 0 && (
@@ -437,10 +460,10 @@ export function Sources() {
                   <TableHeader>
                     <TableRow>
                       <TableHead className="cell-first">Source</TableHead>
-                      <TableHead>Packs</TableHead>
+                      <TableHead>Connector Type</TableHead>
                       <TableHead>Status</TableHead>
-                      <TableHead className="num">Files or Tables</TableHead>
-                      <TableHead className="num">Values Found</TableHead>
+                      <TableHead className="num">Files or Records</TableHead>
+                      <TableHead className="num">Sensitive Found</TableHead>
                       <TableHead>Last Scan</TableHead>
                       <TableHead className="cell-last"><span className="sr-only">Actions</span></TableHead>
                     </TableRow>
@@ -454,12 +477,7 @@ export function Sources() {
                           <TableCell className="cell-first">
                             <span className="cell-stack"><span className="cell-strong">{s.name}</span><span className="cell-sub">{KIND_NAMES[s.kind] ?? s.kind}</span></span>
                           </TableCell>
-                          <TableCell>
-                            <span className="src-packs">
-                              {s.packs.slice(0, 3).map((p) => <Badge key={p} variant="outline">{p}</Badge>)}
-                              {s.packs.length > 3 && <span className="cell-sub">+{s.packs.length - 3}</span>}
-                            </span>
-                          </TableCell>
+                          <TableCell>{connector?.category ?? "—"}</TableCell>
                           <TableCell>
                             <span className="cell-stack src-status">
                               {statusBadge(s)}
@@ -532,6 +550,26 @@ export function Sources() {
           )}
         </>
       )}
+
+      {/* web W88: the canvas's Connect Another Source: the kinds of connector this release has */}
+      <section aria-labelledby="types-title" className="card section-pad src-types">
+        <div className="section-head">
+          <h2 id="types-title" className="section-title">Connect Another Source · {CONNECTORS.length} Connectors</h2>
+          <p className="muted section-lede">Pick the kind of system your data lives in. We only ask for read access.</p>
+        </div>
+        <div className="src-type-tiles">
+          {CATEGORIES.map((c) => {
+            const of = CONNECTORS.filter((x) => x.category === c);
+            return (
+              <button key={c} type="button" className="type-tile" onClick={() => openCatalog(c)}>
+                <span className="cell-stack"><span className="cell-strong">{c}</span>
+                  <span className="cell-sub">{of.map((x) => x.name).join(", ")}</span></span>
+                <Badge variant="secondary">{of.length}</Badge>
+              </button>
+            );
+          })}
+        </div>
+      </section>
 
       {jobFor && <JobFileDrawer connector={jobFor.connector} sourceName={jobFor.sourceName} onClose={() => setJobFor(null)} />}
       {editing && (
