@@ -1595,3 +1595,18 @@ td.rs-type.cell-first { padding-left: 36px; }
 .ov-mix-sw--2 { background: var(--cat-sens); } .ov-mix-sw--3 { background: var(--cat-pfi); }
 .ov-mix-sw--4 { background: var(--muted-foreground); }
 .ov-mix .cell-sub { text-align: right; }
+
+/* web W76: the Data Catalog as the Sentinel S3: the systems, and beside them the chosen one's detail */
+.inv-split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 1280px) { .inv-split { grid-template-columns: minmax(0, 1fr); } }
+.inv-row--picked td { background: color-mix(in srgb, var(--primary) 7%, var(--card)); }
+.inv-pick { margin-top: 6px; min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--card); color: var(--fg-2); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.inv-pick[aria-pressed="true"] { border-color: var(--primary); color: var(--accent-foreground); box-shadow: inset 0 0 0 1px var(--primary); }
+.inv-panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 80px; }
+.inv-panel-figs { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.inv-panel-figs > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--app-radius); }
+.inv-panel-figs dt { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground); }
+.inv-panel-figs dd { margin: 0; font-size: 20px; font-weight: 700; }
+.inv-panel-sub { margin: 0; font-size: 13px; font-weight: 600; }
+@media (max-width: 1280px) { .inv-panel { position: static; } }

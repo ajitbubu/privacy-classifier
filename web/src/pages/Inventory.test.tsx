@@ -181,6 +181,26 @@ function systemPage(objects: InventoryObject[], extra: Partial<InventorySystemPa
            objects, total: objects.length, offset: 0, page: 200, groups: null, ...extra };
 }
 
+// web W76 (the canvas's S3 Data Catalog): the chosen system's objects beside the list
+describe("Data Catalog detail panel", () => {
+  it("shows the first scanned system's objects with personal data, and another on Details", async () => {
+    const user = userEvent.setup();
+    mockFetch({
+      "GET /v1/inventory": page(ESTATE.slice(0, 2)),
+      "GET /v1/inventory/sources/HR%20Postgres": systemPage([object("hr.people", { types: [
+        { entity: "EMAIL", name: "Email address", category: "pi", unverified: false, from_column_names: false }] })]),
+      "GET /v1/inventory/sources/Finance%20share": systemPage([]),
+    });
+    renderAt("/inventory");
+    const panel = await screen.findByRole("complementary", { name: "HR Postgres" });
+    expect(await within(panel).findByRole("table", { name: "Objects in HR Postgres with personal data" })).toBeTruthy();
+    expect(panel.textContent).toContain("hr.people");
+    await user.click(screen.getByRole("button", { name: "Show Finance share's objects" }));
+    const other = await screen.findByRole("complementary", { name: "Finance share" });
+    expect(await within(other).findByText(/No data type found in what was read/)).toBeTruthy();
+  });
+});
+
 describe("InventorySystem", () => {
   it("shows the system's owner and regulations and its objects, marking types the latest read could not check", async () => {
     mockFetch({ "GET /v1/inventory/sources/HR%20Postgres": systemPage([
