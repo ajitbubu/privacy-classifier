@@ -75,7 +75,7 @@ class TaxIdModel:
                           detector=self.name, score=0.9)]
 
 
-# gap T80 decision 3 (option A): a tax ID on an SSN is right; on another national ID it is not
+# gap T81 (training plan decision 3, option A): a tax ID on an SSN is right; on another national ID it is not
 def test_a_tax_id_on_an_ssn_is_right_one_way_only():
     def doc(label):
         return {"doc_id": label, "source_type": "t", "text": "123-45-6789 x",
