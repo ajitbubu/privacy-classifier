@@ -13,12 +13,12 @@
  * period is a select (4, 8 or 12 weeks). The canvas's sample hints this app does not record
  * (files this week, unique values, source runs in Active Scans, pack regions) are left out.
  */
-import { Database, EyeOff, FileCheck, Plus, Search, TriangleAlert } from "lucide-react";
+import { Database, EyeOff, Plus, Search, ShieldAlert, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
-import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types";
+import type { AttentionItem, InventorySystem, Overview as OverviewData, RedactionOverview, Risk } from "../api/types";
 import { CATEGORY_LABELS, CATEGORY_SHORT } from "../categories";
 import { CountTile, redactedShare } from "../components/CountTile";
 import { niceMax, WeeklyBarChart, WeeklyLegend } from "../components/WeeklyBarChart";
@@ -27,6 +27,9 @@ import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead
 import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
 import { ScanStateBadge } from "../status/badges";
+import { STYLE_NAMES } from "../styleSamples";
+import { CoverageCell, kindOf, LastScanned, RiskCell, TypeChips } from "./inventoryParts";
+import { NeedsAction } from "./Inventory";
 import { PageHeader } from "../components/PageHeader";
 
 const format = (n: number) => n.toLocaleString("en-US");
@@ -85,6 +88,9 @@ function percent(finished: number, total: number): number {
 export function Overview() {
   const [weeks, setWeeks] = useState("8");
   const { data, error } = usePoll(() => api.overview(Number(weeks)), 30_000, [weeks]);
+  // web W75 (the canvas's S1 Overview): the riskiest systems and the redaction styles used, real
+  const inventory = usePoll(() => api.inventory({}), 60_000, []);
+  const redaction = usePoll(api.redaction, 60_000, []);
   const actor = useSession().session?.actor;
   const canRun = useCan()("reviewer");
   const uploads = data?.uploads;
@@ -94,7 +100,8 @@ export function Overview() {
   return (
     <>
       <PageHeader title="Overview"
-        crumbs={actor && <span className="breadcrumb">{greeting(new Date().getHours())}, {actor}</span>}
+        crumbs={<span className="breadcrumb">Sentinel › Overview</span>}
+        meta={actor ? `${greeting(new Date().getHours())}, ${actor}. Posture and where sensitive data sits across your uploads and sources.` : undefined}
         actions={<div className="header-actions">
           <Select size="lg" value={weeks} aria-label="Period for the weekly chart"
                   options={PERIODS.map((n) => ({ value: n, label: `Last ${n} weeks` }))}
@@ -117,12 +124,12 @@ export function Overview() {
                   hint={data && (data.sources.failing
                     ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
                     : <span className="kpi-hint">Scheduled scan jobs</span>)} />
-        <StatCard label="Files and Tables Scanned" tone="green" icon={<FileCheck aria-hidden="true" />}
-                  value={data ? format(data.uploads.files + data.sources.assets_scanned) : "—"}
-                  hint={data && <span className="kpi-hint">{format(data.uploads.files)} uploaded · {format(data.sources.assets_scanned)} in sources</span>} />
+        <StatCard label="High-Risk Systems" tone="red" icon={<ShieldAlert aria-hidden="true" />}
+                  value={inventory.data ? format(inventory.data.counts.high_risk) : "—"}
+                  hint={inventory.data && <span className="kpi-hint">of {plural(inventory.data.counts.systems, "system")} in the Data Catalog</span>} />
         <StatCard label="Found in Uploads" tone="violet" icon={<Search aria-hidden="true" />}
                   value={uploads ? format(uploads.found) : "—"}
-                  hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
+                  hint={data && <span className="kpi-hint">items · {plural(data.sources.values, "value")} in sources, counted apart · {format(data.uploads.files)} files</span>} />
         <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />}
                   value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
                   hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
@@ -272,6 +279,11 @@ export function Overview() {
         </section>
       </div>
 
+      <div className="ov-row">
+        <StyleMix data={redaction.data} />
+        <Assets systems={inventory.data?.systems ?? null} />
+      </div>
+
       <section aria-labelledby="reg-title" className="card section-pad">
         <div>
           <h2 id="reg-title" className="section-title">Policies in Use</h2>
@@ -293,5 +305,85 @@ export function Overview() {
         <div><Button variant="link" as={Link} to="/policies">Manage Policies</Button></div>
       </section>
     </>
+  );
+}
+
+/** web W75 (the canvas's "Protection technique mix"): how often each redaction style was used on
+ *  upload items (GET /v1/redaction styles). Styles the app writes; nothing anonymized. */
+function StyleMix({ data }: { data: RedactionOverview | null }) {
+  const byStyle = new Map<string, number>();
+  for (const c of data?.styles ?? []) for (const s of c.by_style) byStyle.set(s.style, (byStyle.get(s.style) ?? 0) + s.items);
+  const rows = [...byStyle.entries()].sort((a, b) => b[1] - a[1]);
+  const total = rows.reduce((n, [, v]) => n + v, 0);
+  return (
+    <section aria-labelledby="mix-title" className="card section-pad ov-narrow">
+      <div>
+        <h2 id="mix-title" className="section-title">Redaction Style Mix</h2>
+        <p className="page-lede">{total ? `${format(total)} upload items redacted, by style.` : "Upload items redacted, by style."}</p>
+      </div>
+      {!data ? <p className="muted" aria-busy="true">Loading…</p> : total === 0 ? (
+        <p className="page-lede">Nothing redacted yet.</p>
+      ) : (
+        <ul className="ov-mix">
+          {rows.map(([style, items], i) => (
+            <li key={style}>
+              <span className={`ov-mix-sw ov-mix-sw--${i % 5}`} aria-hidden="true" />
+              <span>{STYLE_NAMES[style as keyof typeof STYLE_NAMES] ?? style}</span>
+              <span className="ov-mix-bar" aria-hidden="true"><span className={`ov-mix-sw--${i % 5}`} style={{ width: `${(items / total) * 100}%` }} /></span>
+              <b className="num">{format(items)}</b>
+              <span className="num cell-sub">{((items / total) * 100).toFixed(1)}%</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** web W75 (the canvas's "Assets" and "Top riskiest assets"): the scheduled sources' systems, risk
+ *  first, as the Data Catalog lists them; values in sources, never added to upload items. */
+function Assets({ systems }: { systems: InventorySystem[] | null }) {
+  const shown = (systems ?? []).filter((s) => s.state === "scanned").slice(0, 8);
+  return (
+    <section aria-labelledby="assets-title" className="card ov-table-card ov-wide">
+      <div className="section-bar section-bar--center section-pad-x">
+        <div>
+          <h2 id="assets-title" className="section-title">Riskiest Systems</h2>
+          <p className="page-lede">Scheduled sources, highest risk first. Values need action until a reviewer decides them.</p>
+        </div>
+        <Button variant="link" as={Link} to="/inventory">Open Data Catalog</Button>
+      </div>
+      {systems === null ? <p className="muted section-pad-x" aria-busy="true">Loading…</p> : shown.length === 0 ? (
+        <p className="page-lede section-pad-x">No source scanned yet. Nothing here doesn't mean you hold no personal data.</p>
+      ) : (
+        <div className="table-scroll">
+          <Table aria-labelledby="assets-title">
+            <TableHeader><TableRow>
+              <TableHead className="cell-first">System</TableHead><TableHead>Owner</TableHead><TableHead>Data Types</TableHead>
+              <TableHead className="num">Needs Action</TableHead><TableHead>Risk</TableHead><TableHead>Coverage</TableHead>
+              <TableHead className="cell-last">Last Scan</TableHead>
+            </TableRow></TableHeader>
+            <TableBody>
+              {shown.map((s) => (
+                <TableRow key={s.name}>
+                  <TableCell className="cell-first">
+                    <span className="cell-stack">
+                      <Link className="cell-strong" to={`/inventory/sources/${encodeURIComponent(s.name)}`}>{s.name}</Link>
+                      <span className="cell-sub">{kindOf(s.kind).name}</span>
+                    </span>
+                  </TableCell>
+                  <TableCell>{s.owner?.owner ?? <span className="cell-sub">Not set</span>}</TableCell>
+                  <TableCell><TypeChips types={s.types} /></TableCell>
+                  <TableCell className="num"><NeedsAction count={s.needs_action} sourceId={s.source_id} /></TableCell>
+                  <TableCell><RiskCell risk={s.risk} /></TableCell>
+                  <TableCell><CoverageCell coverage={s.coverage} /></TableCell>
+                  <TableCell className="cell-last"><LastScanned ms={s.newest_ms} /></TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </section>
   );
 }

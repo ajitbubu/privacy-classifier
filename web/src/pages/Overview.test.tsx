@@ -26,14 +26,14 @@ describe("Overview", () => {
     expect(kpis.textContent).toContain("31 values in sources, counted apart");  // web K15: never "more"
     expect(kpis.textContent).toContain("75%");  // 9 of 12 upload items
     expect(kpis.textContent).toContain("1 needs attention");
-    expect(kpis.textContent).toContain("5 uploaded · 40 in sources");
+    expect(kpis.textContent).toContain("5 files");  // web W75: files uploaded beside the items
     expect(screen.getByText("Total: 9 of 12 redacted. 3 still need action.")).toBeTruthy();
   });
 
   it("greets the signed-in person by name, not the canvas's sample name", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
-    expect(await screen.findByText(/, asha$/)).toBeTruthy();
+    expect(await screen.findByText(/, asha\. Posture/)).toBeTruthy();
     expect(screen.queryByText(/Priya/)).toBeNull();
     expect([greeting(9), greeting(14), greeting(20)]).toEqual(
       ["Good morning", "Good afternoon", "Good evening"]);
@@ -126,5 +126,30 @@ describe("Overview", () => {
       .toMatchObject({ title: "Q failed", to: "/scans/x/results" });
     expect(attentionCopy({ kind: "awaiting_review", tone: "warning", count: 5, scans: 3,
                            scan_id: "x", scan_name: "Q" }).fix).toBe("In 3 scans. Q has the most.");
+  });
+
+  // web W75 (the canvas's S1): the riskiest systems from the Data Catalog, the redaction styles used
+  it("lists the riskiest systems and the redaction style mix, from real data", async () => {
+    const coverage = { worst: "complete", counts: { failed: 0, partial: 0, metadata_only: 0, sampled: 0, complete: 4 },
+                       sample: null, not_fully_read: false };
+    mockFetch({
+      "GET /v1/overview": overviewData(),
+      "GET /v1/inventory": { counts: { systems: 1, high_risk: 1, not_fully_read: 0 }, estate: {}, groups: null,
+        range: { newest_ms: 1, oldest_ms: 1 }, types_present: [],
+        systems: [{ name: "crm-db", source_id: "s1", kind: "sql", state: "scanned", deleted_ms: null, run_state: null, run: null,
+                    risk: "RESTRICTED", types: [], needs_action: 7, regulations: [], owner: { owner: "Asha", set_by: "x", set_ms: 1 },
+                    coverage, objects: 4, newest_ms: 1, oldest_ms: 1 }] },
+      "GET /v1/redaction": { totals: { redacted: 9, awaiting: 0, files_written: 1, files_not_redacted: 0 }, waiting: [], jobs: [],
+        styles: [{ category: "pi", style: "label", items: 9, by_style: [{ style: "label", items: 6 }, { style: "blackout", items: 3 }] }] },
+    });
+    renderPage();
+    const systems = await screen.findByRole("table", { name: "Riskiest Systems" });
+    expect(await within(systems).findByText("crm-db")).toBeTruthy();
+    expect(systems.textContent).toContain("Asha");
+    const mix = screen.getByRole("region", { name: "Redaction Style Mix" });
+    await waitFor(() => expect(mix.textContent).toContain("9 upload items redacted, by style."));
+    expect(mix.textContent).toMatch(/Label6.*66\.7%/);
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    await waitFor(() => expect(kpis.textContent).toContain("of 1 system in the Data Catalog"));
   });
 });
