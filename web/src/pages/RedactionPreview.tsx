@@ -145,6 +145,14 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                 onValueChange={(v: string) => setCompare(v === "none" ? null : v as Style)} />
       </div>
 
+      {data && <SamplePager data={data} sample={sample} onPick={(next) => { setSample(next); setPage(1); }} />}
+      {/* web W89: the canvas's note above the after side: the types with their own style */}
+      {data && data.types.some((t) => t.rule?.decision === "redact" && t.rule.style && t.rule.style !== style) && (
+        <p className="muted" role="note" style={{ margin: 0 }}>
+          {data.types.filter((t) => t.rule?.decision === "redact" && t.rule.style && t.rule.style !== style)
+            .map((t) => t.type_name).join(", ")} keep their own style because of your per-type overrides.</p>
+      )}
+
       {!data ? <p className="muted" aria-busy="true">Loading findings…</p> : (
         <>
           <RedactionSideBySide scan={scan} style={style} version={version} readOnly={readOnly}
@@ -174,7 +182,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
               <span className="header-actions">
                 <Button variant="outline" size="xl" as={Link} to={`/scans/${scan.id}/redaction`}>Change Style</Button>
                 <Button variant="default" size="xl" disabled={readOnly || !checked || saving} onClick={() => void approve(data)}>
-                  <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Redact"}
+                  <ShieldCheck aria-hidden="true" />{saving ? "Saving approval…" : "Approve and Run"}
                 </Button>
               </span>
             </div>
@@ -185,7 +193,7 @@ export function PreviewScreen({ scan }: { scan: Scan }) {
                 The detector was not sure they are personal data, so they stay in the copies unless you choose Redact for them above.
               </p>
             )}
-            {!checked && <span className="muted">Tick the box to turn on Approve and Redact.</span>}
+            {!checked && <span className="muted">Tick the box to turn on Approve and Run.</span>}
           </section>
         </>
       )}
@@ -231,6 +239,32 @@ function useSeenPlaces(data: Preview | null) {
   const all = (data?.places ?? []).filter((f) => !f.unavailable_reason)
     .flatMap((f) => f.places.map((p) => placeId(f.file_id, p.key)));
   return { has, count: all.filter(has).length, total: all.length };
+}
+
+/** web W89: the canvas's "Sample n of N" pager over every place the preview can show, file by file;
+ *  before a pick, the first findings of every place. */
+function SamplePager({ data, sample, onPick }: {
+  data: Preview; sample: { file: string; place?: string } | null;
+  onPick: (next: { file: string; place?: string } | null) => void;
+}) {
+  const all = data.places.filter((f) => !f.unavailable_reason)
+    .flatMap((f) => f.places.map((p) => ({ file: f.file_id, place: p.key, name: f.name, label: p.label })));
+  const at = sample?.place ? all.findIndex((p) => p.file === sample.file && p.place === sample.place) : -1;
+  if (all.length === 0) return null;
+  const go = (i: number) => onPick({ file: all[i].file, place: all[i].place });
+  return (
+    <div className="card pv-pager" role="group" aria-label="Samples">
+      <Button variant="outline" aria-label="Previous sample" disabled={at <= 0}
+              onClick={() => go(at - 1)}><ChevronLeft aria-hidden="true" /></Button>
+      <span aria-live="polite" className="pv-pager-text">
+        {at < 0 ? <><strong>First findings of every place</strong><span className="muted"> · {all.length} {all.length === 1 ? "sample" : "samples"}</span></>
+          : <><strong>Sample {at + 1} of {all.length}</strong><span className="muted"> · {all[at].name}, {all[at].label}</span></>}
+      </span>
+      <Button variant="outline" aria-label="Next sample" disabled={at >= all.length - 1}
+              onClick={() => go(at + 1)}><ChevronRight aria-hidden="true" /></Button>
+      {at >= 0 && <Button variant="ghost" onClick={() => onPick(null)}>Show First of Every Place</Button>}
+    </div>
+  );
 }
 
 function Samples({ data, sample, seen, onPick }: {
@@ -484,7 +518,8 @@ function ApprovalText({ data, style, seen }: { data: Preview; style: Style; seen
       <strong>{plural(data.totals.keep, "finding")}</strong>{review > 0 && ` (${review} of them still need review)`},
       and remove the parts listed.{stuck > 0 && <> <strong>{plural(stuck, "finding")} marked Redact
       {stuck === 1 ? " is" : " are"} in files that get no redacted copy</strong> (listed below).</>} You have
-      looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}.
+      looked at {seen.count} of {plural(seen.total, "page and message", "pages and messages")}. Your
+      original files stay untouched.
     </span>
   );
 }

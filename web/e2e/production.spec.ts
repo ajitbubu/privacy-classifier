@@ -57,7 +57,7 @@ test("sign in, upload, scan, approve and download the redacted copy over https",
   const text = await page.locator("body").innerText();
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
   await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab

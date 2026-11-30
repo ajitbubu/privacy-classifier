@@ -971,7 +971,7 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
 - [ ] **W88** Sources as the canvas draws it: the table's columns, row actions, connector groups
   (built connectors only), and the Add Source drawer in two steps (choose a connector, then the
   server's own form, schedule, Test Connection, Save and Scan).
-- [ ] **W89** Redaction Preview as the canvas draws it: the sample pager, the override note,
+- [x] **W89** Redaction Preview as the canvas draws it: the sample pager, the override note,
   Approve and Run, "Your original files stay untouched."
 - [ ] **W90** The backend items in the UI: PCI DSS and GLBA packs (gap T72), Broad (gap T73),
   Configure's Detection Preview (gap T74), Keep the first letter of names (gap T75).

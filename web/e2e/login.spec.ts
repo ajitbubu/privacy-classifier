@@ -99,7 +99,7 @@ test("add a custom data type, find it, redact it, delete it", async ({ page }) =
   await expect(page.getByText("[EMPLOYEE CODE]").first()).toBeVisible();
   expect(await page.locator("body").innerText()).not.toContain("EMP-123456");
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
   await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted staff.txt" }).getAttribute("href");

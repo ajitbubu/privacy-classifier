@@ -189,7 +189,7 @@ test("3. preview → approve → run → download", async ({ page }) => {
   await noRawValues(page);
   await shot(page, "10b-preview-compare");
 
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
   await shot(page, "11-results-after");
   await noRawValues(page);
@@ -275,7 +275,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
   await expect(page.getByText("########").first()).toBeVisible();
   await noRawValues(page);
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
   await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
@@ -334,7 +334,7 @@ test("6. a data type's own label text is written to the copy", async ({ page }) 
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();
   await expect(page.getByText("[WORK EMAIL]").first()).toBeVisible();
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
   await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
   const href = await page.getByRole("link", { name: "Download redacted notes.txt" }).getAttribute("href");
@@ -360,7 +360,7 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   await expect(page.getByRole("heading", { name: "Redaction Preview" })).toBeVisible();
   await noRawValues(page);
   await page.getByRole("checkbox").click();
-  await page.getByRole("button", { name: /Approve and Redact/ }).click();
+  await page.getByRole("button", { name: /Approve and Run/ }).click();
   await expect(page.getByText(/From approval at .* by Priya N\./)).toBeVisible();
 
   await page.getByRole("tab", { name: /^By File/ }).click();  // web W72: files have their own tab
