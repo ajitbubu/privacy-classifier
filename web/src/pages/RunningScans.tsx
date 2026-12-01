@@ -79,6 +79,7 @@ const SOURCE_KINDS: Record<string, string> = {
   sharepoint: "SharePoint", gdrive: "Google Drive", salesforce: "Salesforce", mongodb: "MongoDB",
   onedrive: "OneDrive", m365mail: "Microsoft 365 Mail", spserver: "SharePoint Server",
   hubspot: "HubSpot",  // gap T97
+  outreach: "Outreach",  // gap T98
 };
 const kindName = (kind: string) => SOURCE_KINDS[kind] ?? kind;
 

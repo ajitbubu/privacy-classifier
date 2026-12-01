@@ -344,6 +344,41 @@ class HubSpotSource(_Strict):
         return self
 
 
+def _outreach_default_include() -> list[str]:
+    from ..connectors.outreach import RESOURCES
+
+    return list(RESOURCES)
+
+
+class OutreachSource(_Strict):
+    """Outreach records via the REST API v2 (connectors/outreach.py; gap T98), as the person
+    who signed in: their refresh token and the app's client secret live in secret files (a
+    saved source keeps them encrypted), never in the job file."""
+
+    kind: Literal["outreach"]
+    client_id: str = Field(min_length=1, max_length=255)
+    client_secret_secret: str
+    refresh_token_secret: str
+    redirect_uri: str = Field(max_length=2048)  # the callback URL the sign-in used
+    include: list[str] = Field(default_factory=_outreach_default_include)  # resource names
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    api_url: str = "https://api.outreach.io"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "outreach_endpoint_not_https")
+            check_endpoint(self.redirect_uri, "outreach_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url and redirect_uri must be https") from None
+        return self
+
+
 class GoogleDriveSource(_Strict):
     """Google Drive files via the Drive API (connectors/gdrive.py; gap T55). The service
     account's JSON key lives in a mounted secret file, never in the job file."""
@@ -464,7 +499,7 @@ class Job(_Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
-             | GoogleDriveSource | MongoSource | HubSpotSource) = Field(
+             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -669,6 +704,15 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             access_token_secret=source.access_token_secret, include=source.include,
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
             api_url=source.api_url, mask=mask)
+    if source.kind == "outreach":  # gap T98
+        from ..connectors.outreach import OutreachConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return OutreachConnector(
+            client_id=source.client_id, client_secret_secret=source.client_secret_secret,
+            refresh_token_secret=source.refresh_token_secret, redirect_uri=source.redirect_uri,
+            include=source.include, exclude=source.exclude, mode=source.mode,
+            sample_rows=source.sample_rows, api_url=source.api_url, mask=mask)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 

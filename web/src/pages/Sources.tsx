@@ -124,6 +124,12 @@ export const CONNECTORS: Connector[] = [
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
+  // gap T98
+  { kind: "outreach", category: "CRM",
+    name: "Outreach", group: "databases", icon: Users,
+    examples: "One asset per record type (prospects, accounts, mailings, calls); sampled, full or attribute names only",
+    auth: "Sign in with Outreach in the panel: scans read as that person",
+    template: JOB("<org-name>", "  kind: outreach\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  refresh_token_secret: /run/secrets/<refresh-token-file>   # from a sign-in; used once: prefer the web UI\n  redirect_uri: https://<this-app>/oauth/callback") },
   // gap T97
   { kind: "hubspot", category: "CRM",
     name: "HubSpot", group: "databases", icon: Users,

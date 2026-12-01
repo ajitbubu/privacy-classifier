@@ -45,6 +45,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from ..audit.keys import KeyRing, SourceKey
 from ..connectors.base import memory_secret, secrets_in_memory
+from ..connectors.outreach import SCOPES as OUTREACH_SCOPES
 from ..pipeline import Pipeline
 from ..settings import Settings
 from ..store.store import Store
@@ -319,6 +320,28 @@ class AccessToken(_Form):
     access_token: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Access token"))
 
 
+def _callback_url(value: str) -> str:
+    """gap T98: this app's /oauth/callback page (https, or plain http on this machine)."""
+    from .oauth import SignInError, check_redirect
+
+    try:
+        return check_redirect(value.strip())
+    except SignInError:
+        raise ValueError("must be this app's callback URL") from None
+
+
+class OutreachForm(_Rows):
+    """gap T98: the Outreach app a person signs in with; scans read as that person."""
+    client_id: str = Field(min_length=1, max_length=255, json_schema_extra=_meta("Client ID", bound=True))
+    redirect_uri: str = Field(max_length=2048, json_schema_extra=_meta(
+        "Callback URL", hint="the callback URL below, as registered in the Outreach app"))
+    include: Patterns | None = Field(None, json_schema_extra=_meta(
+        "Records", hint="default: prospects, accounts, opportunities, mailings, calls, users"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _callback = field_validator("redirect_uri")(_callback_url)
+
+
 class GoogleDriveForm(_Form):
     folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
     drive_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,200}$",
@@ -378,6 +401,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "salesforce": (SalesforceForm, ConsumerSecret, "Salesforce"),
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
     "hubspot": (HubSpotForm, AccessToken, "HubSpot"),  # gap T97
+    "outreach": (OutreachForm, ClientSecret, "Outreach"),  # gap T98
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
@@ -503,6 +527,15 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
                 "In the app's policies, keep refresh tokens valid until revoked, or scans stop "
                 "when the token expires."),
             sign_in="salesforce", scopes=("api", "refresh_token"))),
+    "outreach": (AuthMethod(  # gap T98
+        "web_server", "OAuth 2.0 · sign in", ("client_id", "redirect_uri"),
+        ("client_secret", "refresh_token"), (
+            "In Outreach's developer portal, create an app with the read scopes below, "
+            "and add the callback URL below to its redirect URIs.",
+            "Copy its client ID and secret, then sign in as a user who can see the records to "
+            "scan: scans run as that user.",
+            "Outreach replaces the session at every scan; the source keeps the newest one."),
+        sign_in="outreach", scopes=OUTREACH_SCOPES),),
     "hubspot": (AuthMethod(  # gap T97
         "private_app", "Private app · access token", (), ("access_token",), (
             "In HubSpot, create a private app (Settings, Integrations, Private Apps).",
@@ -968,6 +1001,13 @@ def _source(kind: str, form: dict[str, Any],
         if "refresh_token" in credentials:  # web W43c: signed in
             secret_fields["refresh_token_secret"] = credentials["refresh_token"]
         return source, secret_fields
+    if kind == "outreach":  # gap T98
+        source = {"kind": "outreach", "client_id": form["client_id"],
+                  "redirect_uri": form["redirect_uri"], **common}
+        if form["include"] is None:
+            source.pop("include")
+        return source, {"client_secret_secret": credentials["client_secret"],
+                        "refresh_token_secret": credentials["refresh_token"]}
     if kind == "hubspot":  # gap T97
         source = {"kind": "hubspot", **common}
         if form["include"] is None:
