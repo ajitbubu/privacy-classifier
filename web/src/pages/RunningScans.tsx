@@ -81,6 +81,7 @@ const SOURCE_KINDS: Record<string, string> = {
   hubspot: "HubSpot",  // gap T97
   outreach: "Outreach",  // gap T98
   slack: "Slack",  // gap T99
+  highspot: "Highspot",  // gap T100
 };
 const kindName = (kind: string) => SOURCE_KINDS[kind] ?? kind;
 

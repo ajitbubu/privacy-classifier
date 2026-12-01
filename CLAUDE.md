@@ -219,6 +219,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     (message text only, threads after their parent, a count line first); closed months skipped
     after one read, the open month every run; shared files as files (files_url host only);
     locators carry channel ids, never names; engine spec §1.2 changed for it
+  - highspot.py (gap T100): the downloadable files of the spots the API user may view; no public
+    API reference, so built to a working open-source client's shapes (HTTP Basic key/secret on the
+    instance's *.highspot.com API host, "collection" lists by start/limit); links, undownloadable
+    and unreadable types counted; date_updated change token; storage redirect followed without
+    the credentials; an unknown answer shape is highspot_list_failed; not yet run on a real instance
   - gdrive.py (gap T55): Google Drive files via the Drive API v3; a service account's JWT
     signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
     drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
@@ -321,7 +326,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Cloud connectors against real test accounts (gap T58; skipped unless set; docs/runbooks/real-service-tests.md):
-  PII_TEST_<SERVICE>_* (SALESFORCE, HUBSPOT, OUTREACH, SLACK, SHAREPOINT, ONEDRIVE, M365MAIL, GDRIVE, S3) pytest tests/integration/test_real_services.py -rs
+  PII_TEST_<SERVICE>_* (SALESFORCE, HUBSPOT, OUTREACH, SLACK, HIGHSPOT, SHAREPOINT, ONEDRIVE, M365MAIL, GDRIVE, S3) pytest tests/integration/test_real_services.py -rs
 - MongoDB tests against a real server: PII_TEST_MONGODB_URL=mongodb://root:pw@127.0.0.1:27018/?authSource=admin
   pytest tests/integration/test_mongodb_connector.py (a disposable mongo:7 in Docker)
 - MySQL and MariaDB tests (gap T57; disposable mysql:8.4 and mariadb:11 in Docker):
@@ -401,7 +406,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   pages that fall back to a whole-page image; some layouts are refused (see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph
   for SharePoint Online, OneDrive and mail, a JDBC-shaped fake for DB2 for i, a fake Salesforce
-  org, a fake HubSpot account, a fake Outreach org, a fake Slack workspace, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,
+  org, a fake HubSpot account, a fake Outreach org, a fake Slack workspace, a fake Highspot instance, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,
   tests/integration/test_real_services.py) but run only with PII_TEST_<SERVICE>_* set);
   MongoDB, MySQL, MariaDB, Oracle and SQL Server run against real servers in Docker with
   PII_TEST_MONGODB_URL, PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL, PII_TEST_ORACLE_URL and

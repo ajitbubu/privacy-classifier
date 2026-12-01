@@ -5,8 +5,10 @@ product discovery, then a spec). The four are numbered SaaS-1..SaaS-4 here; each
 in the requirements-gap plan when the user approves it. 2026-12-01, the user: "start with
 HubSpot connector": SaaS-1 is gap T97, built (docs/runbooks/hubspot.md). Then "complete all
 connector then push": SaaS-2 Outreach is T98 and SaaS-3 Slack is T99, built (decisions 2 and 4 taken as
-recommended: Slack in scope, channels the app is added to, no DMs). SaaS-4 Highspot is not built: no
-API reference was found (E0 still open).
+recommended: Slack in scope, channels the app is added to, no DMs). SaaS-4 Highspot was then held back: no
+API reference was found. 2026-12-01, "start with Highspot connector": built as gap T100 to
+the request shapes of a working open-source client (Onyx's); E0 (a real instance) is still the
+check of those shapes.
 
 Slack is out of scope in docs/specs/pii-engine-spec.md §1.2 ("SaaS connectors (Slack, ...)").
 Building it needs that line changed by a user decision first, as Salesforce and Google Drive
@@ -188,7 +190,7 @@ As the existing SaaS connectors (Salesforce T54, Drive T55, Microsoft 365 Mail T
   skipped; a thread's replies scanned; a deleted message's finding becomes `not_detected`;
   files read as documents; nothing but masked names in locators and the report.
 
-### SaaS-4 Highspot (`kind: highspot`), only after E0
+### SaaS-4 Highspot (`kind: highspot`), gap T100, built 2026-12-01 (unverified on a real instance)
 
 - **Sign-in (to confirm in E0):** client key and secret (HTTP Basic) for the instance's API
   host, `https://api-<region>.highspot.com/v1.0`; only that host pattern accepted.

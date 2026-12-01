@@ -124,6 +124,12 @@ export const CONNECTORS: Connector[] = [
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
+  // gap T100
+  { kind: "highspot", category: "Content",
+    name: "Highspot", group: "cloud", icon: FolderOpen,
+    examples: "The files in the spots the API user may view: decks, documents, PDFs",
+    auth: "The instance's API key and secret (API access enabled by Highspot)",
+    template: JOB("<instance-name>", "  kind: highspot\n  api_url: https://api-su2.highspot.com/v1.0\n  client_key: <api-key>\n  client_secret_secret: /run/secrets/<api-secret-file>") },
   // gap T99
   { kind: "slack", category: "Chat",
     name: "Slack", group: "cloud", icon: MessagesSquare,
