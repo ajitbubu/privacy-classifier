@@ -17,7 +17,7 @@
  * recorded; Scan Now asks that scheduler to run it, offered only while it is running. A source
  * added here has an on/off switch for its schedule (off: Scan Now still runs it).
  */
-import { CalendarClock, CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, MessagesSquare, Plus, Server, Users, X } from "lucide-react";
+import { CalendarClock, CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -36,10 +36,14 @@ import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
 import gdriveLogo from "../assets/connectors/gdrive.png";
+import highspotLogo from "../assets/connectors/highspot.png";
+import hubspotLogo from "../assets/connectors/hubspot.png";
 import m365mailLogo from "../assets/connectors/m365mail.png";
 import mongodbLogo from "../assets/connectors/mongodb.png";
+import outreachLogo from "../assets/connectors/outreach.png";
 import s3Logo from "../assets/connectors/s3.png";
 import salesforceLogo from "../assets/connectors/salesforce.png";
+import slackLogo from "../assets/connectors/slack.png";
 
 const format = (n: number) => n.toLocaleString("en-US");
 
@@ -127,25 +131,25 @@ export const CONNECTORS: Connector[] = [
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
   // gap T100
   { kind: "highspot", category: "Content",
-    name: "Highspot", group: "cloud", icon: FolderOpen,
+    name: "Highspot", group: "cloud", icon: logo(highspotLogo),
     examples: "The files in the spots the API user may view: decks, documents, PDFs",
     auth: "The instance's API key and secret (API access enabled by Highspot)",
     template: JOB("<instance-name>", "  kind: highspot\n  api_url: https://api-su2.highspot.com/v1.0\n  client_key: <api-key>\n  client_secret_secret: /run/secrets/<api-secret-file>") },
   // gap T99
   { kind: "slack", category: "Chat",
-    name: "Slack", group: "cloud", icon: MessagesSquare,
+    name: "Slack", group: "cloud", icon: logo(slackLogo),
     examples: "The channels your internal Slack app was added to: messages by month, and shared files",
     auth: "Your own internal app's bot token, read scopes only (direct messages are never read)",
     template: JOB("<workspace-name>", "  kind: slack\n  bot_token_secret: /run/secrets/<bot-token-file>\n  months: 12") },
   // gap T98
   { kind: "outreach", category: "CRM",
-    name: "Outreach", group: "databases", icon: Users,
+    name: "Outreach", group: "databases", icon: logo(outreachLogo),
     examples: "One asset per record type (prospects, accounts, mailings, calls); sampled, full or attribute names only",
     auth: "Sign in with Outreach in the panel: scans read as that person",
     template: JOB("<org-name>", "  kind: outreach\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  refresh_token_secret: /run/secrets/<refresh-token-file>   # from a sign-in; used once: prefer the web UI\n  redirect_uri: https://<this-app>/oauth/callback") },
   // gap T97
   { kind: "hubspot", category: "CRM",
-    name: "HubSpot", group: "databases", icon: Users,
+    name: "HubSpot", group: "databases", icon: logo(hubspotLogo),
     examples: "One asset per object (contacts, companies, deals, notes, custom objects); sampled, full or property names only",
     auth: "A private app with read scopes only (its access token in a file)",
     template: JOB("<account-name>", "  kind: hubspot\n  access_token_secret: /run/secrets/<access-token-file>") },
