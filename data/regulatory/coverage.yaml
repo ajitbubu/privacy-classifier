@@ -1,0 +1,192 @@
+# Regulatory coverage matrix (gap T85; docs/plans/2026-11-30-regulatory-coverage-plan.md, section 2).
+# Each row: a category a regulation names, the data types that answer it, and how far they are
+# detected. Status: measured (detected, every entity has 20+ gold), detected, keyword (topic only,
+# not linked to a person), planned (task named), out_of_reach (task or decision named).
+# Checked by src/pii_app/eval/regulatory.py; tests/unit/test_regulatory_coverage.py holds it clean.
+# Every row is a candidate mapping until legal review (gap T70).
+categories:
+  # --- EU GDPR ------------------------------------------------------------------------------
+  - {framework: GDPR, category: "Art. 4(1) names and contact details", status: measured,
+     entities: [PERSON, EMAIL, PHONE, ADDRESS]}
+  - {framework: GDPR, category: "Art. 4(1) name parts and other names", status: detected,
+     entities: [FIRST_NAME, MIDDLE_NAME, LAST_NAME, ALIAS]}
+  - {framework: GDPR, category: "Art. 4(1) dates", status: measured,
+     entities: [DATE_OF_BIRTH, PRIVATE_DATE]}
+  - {framework: GDPR, category: "Art. 4(1) quasi-identifiers", status: detected,
+     entities: [POSTAL_CODE, LOCATION, MARITAL_STATUS, AGE, GENDER, NATIONAL_ORIGIN]}
+  - {framework: GDPR, category: "Art. 4(1) online identifiers: IP address", status: measured,
+     entities: [IP_ADDRESS]}
+  - {framework: GDPR, category: "Art. 4(1) online identifiers and devices", status: detected,
+     entities: [ONLINE_IDENTIFIER, USERNAME, DEVICE_IMEI]}
+  - {framework: GDPR, category: "Art. 4(1) location data", status: detected,
+     entities: [PRECISE_GEOLOCATION], note: "labelled coordinates only"}
+  - {framework: GDPR, category: "Art. 4(1) financial identifiers", status: detected,
+     entities: [BANK_ACCOUNT, ACCOUNT_IDENTIFIER, PAYMENT_CARD, CARD_EXPIRY, CARD_SECURITY_CODE,
+                FINANCIAL_DETAILS]}
+  - {framework: GDPR, category: "Art. 4(1) other assigned identifiers", status: detected,
+     entities: [EMPLOYEE_ID, VEHICLE_ID, LICENSE_NUMBER, INSURANCE_ID, MEDICAL_RECORD_NUMBER,
+                PATIENT_ACCOUNT_NUMBER, DATE_OF_ADMISSION, DATE_OF_DISCHARGE]}
+  - {framework: GDPR, category: "Art. 87 national identification numbers (present today)",
+     status: detected,
+     entities: [GOVERNMENT_ID, PASSPORT, DRIVERS_LICENSE, TAX_ID, UK_NATIONAL_INSURANCE_NUMBER,
+                UK_NHS_NUMBER], note: "DE Steuer-ID and IBAN only among EU member states"}
+  - {framework: GDPR, category: "Art. 87 national identification numbers (member states)",
+     status: planned, task: T88,
+     entities: [FR_NIR, ES_DNI_NIE, IT_CODICE_FISCALE, NL_BSN, BE_RRN, PL_PESEL, SE_PERSONNUMMER,
+                FI_HETU, IE_PPSN, PT_NIF, AT_SVNR, DE_PERSONALAUSWEIS, DK_CPR]}
+  - {framework: GDPR, category: "Art. 9(1) health", status: keyword, task: T94,
+     entities: [HEALTH_DATA, MEDICAL_CONDITION, MEDICATION],
+     note: "English keywords and zero-shot model labels"}
+  - {framework: GDPR, category: "Art. 9(1) genetic data", status: keyword, task: T94,
+     entities: [GENETIC_DATA]}
+  - {framework: GDPR, category: "Art. 9(1) biometric data", status: keyword, task: T94,
+     entities: [BIOMETRIC_DATA]}
+  - {framework: GDPR, category: "Art. 9(1) racial or ethnic origin", status: keyword, task: T94,
+     entities: [RACIAL_ETHNIC_ORIGIN]}
+  - {framework: GDPR, category: "Art. 9(1) religious or philosophical beliefs", status: keyword,
+     task: T94, entities: [RELIGIOUS_BELIEF]}
+  - {framework: GDPR, category: "Art. 9(1) political opinions", status: keyword, task: T94,
+     entities: [POLITICAL_OPINION]}
+  - {framework: GDPR, category: "Art. 9(1) trade union membership", status: keyword, task: T94,
+     entities: [TRADE_UNION_MEMBERSHIP]}
+  - {framework: GDPR, category: "Art. 9(1) sex life or sexual orientation", status: keyword,
+     task: T94, entities: [SEX_LIFE_OR_ORIENTATION]}
+  - {framework: GDPR, category: "Art. 10 criminal convictions and offences", status: keyword,
+     task: T94, entities: [CRIMINAL_RECORD]}
+  - {framework: GDPR, category: "Art. 8 children", status: detected, entities: [CHILD_AGE]}
+  - {framework: GDPR, category: "Art. 9(1) and 10 in languages other than English",
+     status: planned, task: T94, entities: [HEALTH_DATA, RELIGIOUS_BELIEF, CRIMINAL_RECORD]}
+  # --- UK GDPR (as GDPR; UK identifiers) -------------------------------------------------------
+  - {framework: UK_GDPR, category: "Art. 4(1) personal data", status: measured,
+     entities: [PERSON, EMAIL, PHONE, ADDRESS, IP_ADDRESS]}
+  - {framework: UK_GDPR, category: "UK identifiers (NHS, National Insurance)", status: detected,
+     entities: [UK_NHS_NUMBER, UK_NATIONAL_INSURANCE_NUMBER]}
+  - {framework: UK_GDPR, category: "Art. 9(1) special categories", status: keyword, task: T94,
+     entities: [HEALTH_DATA, GENETIC_DATA, BIOMETRIC_DATA, RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF,
+                POLITICAL_OPINION, TRADE_UNION_MEMBERSHIP, SEX_LIFE_OR_ORIENTATION]}
+  # --- United States -------------------------------------------------------------------------
+  - {framework: CCPA_CPRA, category: "SPI: SSN", status: measured, entities: [US_SSN]}
+  - {framework: CCPA_CPRA, category: "SPI: driver's licence, state ID, passport", status: detected,
+     entities: [DRIVERS_LICENSE, GOVERNMENT_ID, PASSPORT], note: "US passport only with a label"}
+  - {framework: CCPA_CPRA, category: "SPI: account log-in, card or account with credentials",
+     status: detected, entities: [USERNAME, SECRET, PAYMENT_CARD, BANK_ACCOUNT, CARD_SECURITY_CODE],
+     note: "document note when they appear together"}
+  - {framework: CCPA_CPRA, category: "SPI: precise geolocation", status: detected,
+     entities: [PRECISE_GEOLOCATION], note: "labelled coordinates only"}
+  - {framework: CCPA_CPRA, category: "SPI: racial/ethnic, religion, union, sex life, health, genetic, biometric",
+     status: keyword, task: T94,
+     entities: [RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF, TRADE_UNION_MEMBERSHIP,
+                SEX_LIFE_OR_ORIENTATION, HEALTH_DATA, MEDICAL_CONDITION, MEDICATION, GENETIC_DATA,
+                BIOMETRIC_DATA]}
+  - {framework: CCPA_CPRA, category: "SPI: citizenship or immigration status, neural data",
+     status: keyword, task: T94, entities: [CITIZENSHIP_IMMIGRATION_STATUS, NEURAL_DATA]}
+  - {framework: CCPA_CPRA, category: "SPI: contents of mail, email or text", status: detected,
+     entities: [COMMUNICATION_CONTENT], note: "EML headers"}
+  - {framework: CCPA_CPRA, category: "Protected classifications", status: keyword, task: T94,
+     entities: [GENDER_IDENTITY, VETERAN_STATUS, AGE, GENDER, NATIONAL_ORIGIN]}
+  - {framework: CCPA_CPRA, category: "Minors under 16", status: detected, entities: [CHILD_AGE]}
+  - {framework: HIPAA, category: "164.514(b)(2) names, contact, dates, numbers (present)",
+     status: detected,
+     entities: [PERSON, ADDRESS, POSTAL_CODE, DATE_OF_BIRTH, DATE_OF_ADMISSION, DATE_OF_DISCHARGE,
+                PHONE, EMAIL, US_SSN, MEDICAL_RECORD_NUMBER, INSURANCE_ID, PATIENT_ACCOUNT_NUMBER,
+                ACCOUNT_IDENTIFIER, LICENSE_NUMBER, VEHICLE_ID, DEVICE_IMEI, IP_ADDRESS,
+                ONLINE_IDENTIFIER, ALIAS]}
+  - {framework: HIPAA, category: "164.514(b)(2) URLs", status: planned, task: T91,
+     entities: [PRIVATE_URL], note: "in the policy, but no detector emits it"}
+  - {framework: HIPAA, category: "164.514(b)(2) date of death, ages over 89", status: planned,
+     task: T91, entities: [DATE_OF_DEATH, AGE]}
+  - {framework: HIPAA, category: "164.514(b)(2) health plan beneficiary numbers (Medicare MBI)",
+     status: planned, task: T91, entities: [US_MEDICARE_MBI]}
+  - {framework: HIPAA, category: "Provider identifiers (NPI, DEA)", status: planned, task: T91,
+     entities: [US_NPI, US_DEA_NUMBER]}
+  - {framework: HIPAA, category: "164.514(b)(2) full-face photographs, biometric identifiers",
+     status: out_of_reach, task: "decision 1 (spec section 6)", entities: [FACE_IMAGE],
+     note: "needs an image model; the model policy allows one model"}
+  - {framework: GLBA, category: "Nonpublic personal information: accounts and cards",
+     status: detected, entities: [BANK_ACCOUNT, PAYMENT_CARD, FINANCIAL_DETAILS],
+     note: "income, credit score and loans by keyword"}
+  - {framework: PCI_DSS, category: "Cardholder data (PAN)", status: measured,
+     entities: [PAYMENT_CARD]}
+  - {framework: PCI_DSS, category: "Sensitive authentication data", status: detected,
+     entities: [CARD_SECURITY_CODE]}
+  - {framework: US_STATE_PRIVACY, category: "Sensitive data under state comprehensive laws",
+     status: planned, task: T95,
+     entities: [RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF, HEALTH_DATA, SEX_LIFE_OR_ORIENTATION,
+                CITIZENSHIP_IMMIGRATION_STATUS, GENETIC_DATA, BIOMETRIC_DATA, PRECISE_GEOLOCATION,
+                CHILD_AGE, NEURAL_DATA, GENDER_IDENTITY]}
+  - {framework: US_STATE_PRIVACY, category: "Crime victim status", status: planned, task: T93,
+     entities: [CRIME_VICTIM_STATUS], note: "verify which states list it"}
+  - {framework: US_STATE_PRIVACY, category: "Consumer health data (WA, NV, CT)", status: planned,
+     task: T93, entities: [HEALTH_DATA], note: "reproductive health, gender-affirming care keywords"}
+  - {framework: COPPA, category: "Children under 13", status: planned, task: T95,
+     entities: [CHILD_AGE]}
+  - {framework: FERPA, category: "Education records", status: planned, task: T93,
+     entities: [STUDENT_ID]}
+  - {framework: BIPA_ILLINOIS, category: "Biometric identifiers", status: planned, task: T95,
+     entities: [BIOMETRIC_DATA]}
+  - {framework: CCPA_CPRA, category: "Tax IDs: ITIN format, IRS IP PIN, VIN check digit",
+     status: planned, task: T91, entities: [TAX_ID, US_IRS_IP_PIN, VEHICLE_ID]}
+  # --- Canada --------------------------------------------------------------------------------
+  - {framework: PIPEDA_CANADA, category: "Personal information", status: measured,
+     entities: [PERSON, EMAIL, PHONE, ADDRESS]}
+  - {framework: PIPEDA_CANADA, category: "Sch. 1 4.3.4 medical and income records",
+     status: keyword, task: T94, entities: [HEALTH_DATA, FINANCIAL_DETAILS]}
+  - {framework: PIPEDA_CANADA, category: "SIN", status: detected, entities: [CA_SIN],
+     note: "English labels only"}
+  - {framework: PIPEDA_CANADA, category: "SIN in French (NAS)", status: planned, task: T87,
+     entities: [CA_SIN]}
+  - {framework: PIPEDA_CANADA, category: "Provincial health card numbers", status: planned,
+     task: T87, entities: [CA_HEALTH_CARD]}
+  - {framework: PIPEDA_CANADA, category: "Provincial driver's licences, passport", status: detected,
+     entities: [DRIVERS_LICENSE, PASSPORT], note: "generic labels; province formats are T87"}
+  - {framework: QUEBEC_LAW25, category: "Sensitive by nature: medical, biometric, intimate",
+     status: planned, task: T95,
+     entities: [HEALTH_DATA, BIOMETRIC_DATA, GENETIC_DATA, SEX_LIFE_OR_ORIENTATION]}
+  # --- India ---------------------------------------------------------------------------------
+  - {framework: DPDP_INDIA, category: "Digital personal data: identifiers measured",
+     status: measured, entities: [IN_AADHAAR, IN_PAN, PERSON, EMAIL, PHONE]}
+  - {framework: DPDP_INDIA, category: "Digital personal data: other Indian identifiers",
+     status: detected,
+     entities: [IN_VOTER_ID, IN_UAN, IN_ABHA, IN_CKYC, IN_RATION_CARD, IN_GSTIN, IN_UPI_ID,
+                DRIVERS_LICENSE, VEHICLE_ID, BANK_ACCOUNT]}
+  - {framework: DPDP_INDIA, category: "Children under 18 (s. 9)", status: detected,
+     entities: [CHILD_AGE]}
+  - {framework: DPDP_INDIA, category: "Aadhaar VID, masked Aadhaar, passport, TAN, ESIC, EPF",
+     status: planned, task: T90,
+     entities: [IN_AADHAAR_VID, IN_AADHAAR, PASSPORT, IN_TAN, IN_ESIC, IN_EPF]}
+  - {framework: DPDP_INDIA, category: "Labels in Indian languages beyond Hindi", status: planned,
+     task: T90, entities: [IN_AADHAAR, IN_PAN, IN_VOTER_ID]}
+  - {framework: DPDP_INDIA, category: "Caste", status: out_of_reach,
+     task: "decision 2 (spec section 6)", entities: [CASTE], note: "not a DPDP category"}
+  # --- Singapore, Malaysia, Thailand ---------------------------------------------------------
+  - {framework: PDPA_SINGAPORE, category: "NRIC/FIN, birth certificate, work permit",
+     status: detected, entities: [SG_NRIC, BIRTH_CERTIFICATE_NUMBER, WORK_PERMIT_NUMBER]}
+  - {framework: PDPA_SINGAPORE, category: "Personal data", status: measured,
+     entities: [PERSON, EMAIL, PHONE, ADDRESS]}
+  - {framework: PDPA_MALAYSIA, category: "MyKad / NRIC number", status: planned, task: T89,
+     entities: [MY_NRIC]}
+  - {framework: PDPA_MALAYSIA, category: "s. 4 sensitive personal data, biometric (2024)",
+     status: planned, task: T95,
+     entities: [HEALTH_DATA, POLITICAL_OPINION, RELIGIOUS_BELIEF, CRIMINAL_RECORD, BIOMETRIC_DATA]}
+  - {framework: PDPA_THAILAND, category: "National ID (13 digits)", status: planned, task: T89,
+     entities: [TH_NATIONAL_ID]}
+  - {framework: PDPA_THAILAND, category: "s. 26 sensitive data", status: planned, task: T95,
+     entities: [RACIAL_ETHNIC_ORIGIN, POLITICAL_OPINION, RELIGIOUS_BELIEF, SEX_LIFE_OR_ORIENTATION,
+                CRIMINAL_RECORD, HEALTH_DATA, TRADE_UNION_MEMBERSHIP, GENETIC_DATA,
+                BIOMETRIC_DATA]}
+  # --- Other frameworks in the policy --------------------------------------------------------
+  - {framework: LGPD_BRAZIL, category: "Personal data; CPF", status: detected,
+     entities: [PERSON, EMAIL, PHONE, BR_CPF]}
+  - {framework: LGPD_BRAZIL, category: "Art. 5 II sensitive personal data", status: keyword,
+     task: T94, entities: [HEALTH_DATA, RELIGIOUS_BELIEF, POLITICAL_OPINION]}
+  - {framework: PRIVACY_ACT_AUSTRALIA, category: "Personal information; Medicare, TFN",
+     status: detected, entities: [PERSON, EMAIL, AU_MEDICARE_NUMBER, TAX_ID]}
+  - {framework: PRIVACY_ACT_AUSTRALIA, category: "s. 6(1) sensitive information", status: keyword,
+     task: T94, entities: [HEALTH_DATA, CRIMINAL_RECORD, RACIAL_ETHNIC_ORIGIN]}
+  - {framework: APPI_JAPAN, category: "Individual identification codes (My Number, passport, DL)",
+     status: detected, entities: [JP_MY_NUMBER, PASSPORT, DRIVERS_LICENSE]}
+  - {framework: APPI_JAPAN, category: "Art. 2(3) special care-required", status: keyword,
+     task: T94, entities: [RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF, HEALTH_DATA, CRIMINAL_RECORD]}
+  # --- Not personal data on their own (listed so every policy entity is accounted for) ---------
+  - {framework: NOT_PERSONAL, category: "Identifies a bank or a network, not a person",
+     status: detected, entities: [ROUTING_NUMBER, SUBNET_MASK]}
