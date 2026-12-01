@@ -30,10 +30,13 @@ def test_packs_reproduce_the_frozen_rules():
 
     def key(row):
         return (row["entity"], row["pattern"])
-    assert sorted(loaded, key=key) == sorted(frozen, key=key)
+    # a country task may add label alternatives (gap T87: French), never drop or change one
+    for got, want in zip(sorted(loaded, key=key), sorted(frozen, key=key), strict=True):
+        assert got["label"].startswith(want["label"]), want["entity"]
+        assert {**got, "label": ""} == {**want, "label": ""}
     for entity in {r["entity"] for r in frozen}:  # same order within an entity
-        assert [r for r in loaded if r["entity"] == entity] == \
-               [r for r in frozen if r["entity"] == entity]
+        assert [r["pattern"] for r in loaded if r["entity"] == entity] == \
+               [r["pattern"] for r in frozen if r["entity"] == entity]
 
 
 # gap T85

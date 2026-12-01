@@ -101,7 +101,7 @@ def test_the_summary_counts(env):
     counts = summary(env["store"], "share", env["source_id"])
     assert counts == {"findings": 2, "by_source": {"share": 2},
                       "by_label": {"EMAIL": 1, "PERSON": 1},
-                      "by_detector": {"fake-model/1": 1, "rules/0.4.0": 1},
+                      "by_detector": {"fake-model/1": 1, "rules/0.5.0": 1},
                       "by_action": {"reported": 2}, "by_status": {"current": 2}, "assets": 2,
                       "assets_by_coverage": {"full": 2}}
 

@@ -22,6 +22,7 @@ from pii_app.detectors.identifiers import (
     aba_valid,
     au_medicare_valid,
     au_tfn_valid,
+    bc_phn_valid,
     ca_sin_valid,
     cpf_valid,
     de_tax_id_valid,
@@ -31,6 +32,8 @@ from pii_app.detectors.identifiers import (
     my_number_valid,
     nhs_valid,
     nric_valid,
+    ohip_valid,
+    ramq_valid,
     uk_ni_valid,
     voter_id_valid,
 )
@@ -213,43 +216,55 @@ def _in_dl(rng_: random.Random) -> str:
     return f"{state}{rng_.randint(1, 99):02d} {rng_.randint(1995, 2024)}{_num(rng_, 7)}"
 
 
-# entity, label written before the value, value maker, check
-ID_RULE_GOLD: list[tuple[str, str, Callable[[random.Random], str], Callable[[str], bool]]] = [
-    ("CA_SIN", "SIN", lambda r: _group(_num(r, 9), (3, 3, 3)), ca_sin_valid),
-    ("UK_NHS_NUMBER", "NHS number", lambda r: _group(_num(r, 10), (3, 3, 4)), nhs_valid),
-    ("UK_NATIONAL_INSURANCE_NUMBER", "National Insurance number", _uk_ni, uk_ni_valid),
-    ("TAX_ID", "Steuer-ID", lambda r: _group(_num(r, 11), (2, 3, 3, 3)), de_tax_id_valid),
-    ("TAX_ID", "TFN", lambda r: _group(_num(r, 9), (3, 3, 3)), au_tfn_valid),
+def _ramq(rng_: random.Random) -> str:
+    letters = "".join(rng_.choice(UPPER) for _ in range(4))
+    month = rng_.randint(1, 12) + rng_.choice((0, 50))
+    return f"{letters} {rng_.randint(40, 99):02d}{month:02d} {rng_.randint(1, 28):02d}" \
+           f"{rng_.randint(10, 99)}"
+
+
+# entity, label written before the value, value maker, check, how many values (10 per document)
+ID_RULE_GOLD: list[tuple[str, str, Callable[[random.Random], str], Callable[[str], bool], int]] = [
+    ("CA_SIN", "SIN", lambda r: _group(_num(r, 9), (3, 3, 3)), ca_sin_valid, 20),
+    ("UK_NHS_NUMBER", "NHS number", lambda r: _group(_num(r, 10), (3, 3, 4)), nhs_valid, 20),
+    ("UK_NATIONAL_INSURANCE_NUMBER", "National Insurance number", _uk_ni, uk_ni_valid, 20),
+    ("TAX_ID", "Steuer-ID", lambda r: _group(_num(r, 11), (2, 3, 3, 3)), de_tax_id_valid, 10),
+    ("TAX_ID", "TFN", lambda r: _group(_num(r, 9), (3, 3, 3)), au_tfn_valid, 10),
     ("AU_MEDICARE_NUMBER", "Medicare",
-     lambda r: _group(str(r.randint(2, 6)) + _num(r, 9), (4, 5, 1)), au_medicare_valid),
+     lambda r: _group(str(r.randint(2, 6)) + _num(r, 9), (4, 5, 1)), au_medicare_valid, 20),
     ("BR_CPF", "CPF", lambda r: (lambda d: f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}")(_num(r, 11)),
-     cpf_valid),
-    ("SG_NRIC", "NRIC", _nric, nric_valid),
-    ("JP_MY_NUMBER", "My Number", lambda r: _group(_num(r, 12), (4, 4, 4)), my_number_valid),
-    ("DEVICE_IMEI", "IMEI", lambda r: _group(_num(r, 15), (2, 6, 6, 1)), imei_valid),
+     cpf_valid, 20),
+    ("SG_NRIC", "NRIC", _nric, nric_valid, 20),
+    ("JP_MY_NUMBER", "My Number", lambda r: _group(_num(r, 12), (4, 4, 4)), my_number_valid, 20),
+    ("DEVICE_IMEI", "IMEI", lambda r: _group(_num(r, 15), (2, 6, 6, 1)), imei_valid, 20),
     ("IN_VOTER_ID", "EPIC",
-     lambda r: "".join(r.choice(UPPER) for _ in range(3)) + _num(r, 7), voter_id_valid),
-    ("BANK_ACCOUNT", "IBAN", _iban, iban_valid),
-    ("ROUTING_NUMBER", "routing number", lambda r: f"0{_num(r, 8)}", aba_valid),
-    ("DRIVERS_LICENSE", "Driving licence", _in_dl, in_driving_licence_valid),
-    ("DRIVERS_LICENSE", "Driver's license", lambda r: f"D{_num(r, 7)}", lambda v: True),
+     lambda r: "".join(r.choice(UPPER) for _ in range(3)) + _num(r, 7), voter_id_valid, 20),
+    ("BANK_ACCOUNT", "IBAN", _iban, iban_valid, 20),
+    ("ROUTING_NUMBER", "routing number", lambda r: f"0{_num(r, 8)}", aba_valid, 20),
+    ("DRIVERS_LICENSE", "Driving licence", _in_dl, in_driving_licence_valid, 10),
+    ("DRIVERS_LICENSE", "Driver's license", lambda r: f"D{_num(r, 7)}", lambda v: True, 10),
+    # gap T87: Canada (appended, so the documents above keep their bytes)
+    ("CA_SIN", "Numéro d’assurance sociale", lambda r: _group(_num(r, 9), (3, 3, 3)),
+     ca_sin_valid, 10),
+    ("CA_SIN", "NAS", lambda r: _group(_num(r, 9), (3, 3, 3), "-"), ca_sin_valid, 10),
+    ("CA_HEALTH_CARD", "OHIP", lambda r: _group(_num(r, 10), (4, 3, 3)), ohip_valid, 5),
+    ("CA_HEALTH_CARD", "RAMQ", _ramq, ramq_valid, 5),
+    ("CA_HEALTH_CARD", "PHN", lambda r: _group("9" + _num(r, 9), (4, 3, 3)), bc_phn_valid, 5),
+    ("CA_HEALTH_CARD", "AHCIP", lambda r: f"{_num(r, 5)}-{_num(r, 4)}", lambda v: True, 5),
 ]
 
 
 def id_docs(rng_: random.Random) -> list[tuple[str, str, list[tuple[str, str]]]]:
-    """One document per rule: 10 labelled values per rule (20 per entity where two rules share
-    it; otherwise two documents), and an unlabelled order number that no rule may report."""
-    per_entity: dict[str, int] = {}
-    for entity, *_ in ID_RULE_GOLD:
-        per_entity[entity] = per_entity.get(entity, 0) + 1
+    """Documents of up to 10 labelled values per rule (ID_RULE_GOLD's count), each with an
+    unlabelled order number that no rule may report."""
     docs: list[tuple[str, str, list[tuple[str, str]]]] = []
     seen: set[str] = set()
     index = 40
-    for entity, label, make, check in ID_RULE_GOLD:
-        for _ in range(2 // per_entity[entity]):
+    for entity, label, make, check, count in ID_RULE_GOLD:
+        for size in [10] * (count // 10) + ([count % 10] if count % 10 else []):
             lines = [f"Identity check {index}"]
             gold: list[tuple[str, str]] = []
-            while len(gold) < 10:
+            while len(gold) < size:
                 value = sample_valid(rng_, make, check)
                 if value in seen:
                     continue

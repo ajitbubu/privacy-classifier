@@ -34,7 +34,7 @@
    "recall": 1.0,
    "tp": 20
   },
-  "CA_SIN": {
+  "CA_HEALTH_CARD": {
    "fn": 0,
    "fp": 0,
    "fp_review": 0,
@@ -44,6 +44,17 @@
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
+  },
+  "CA_SIN": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 40,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 40
   },
   "DEVICE_IMEI": {
    "fn": 0,

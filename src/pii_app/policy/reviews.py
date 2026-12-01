@@ -31,6 +31,9 @@ VERSIONS: dict[str, str] = {
     # gap T95: Malaysia, Thailand, Quebec, US state laws, COPPA, BIPA
     "starter-multi-jurisdiction/0.4.0":
         "af41b7f8741153af200fbf2f9f45c6824647811dad5e676cd2798443c94d7153",
+    # gap T87: CA_HEALTH_CARD
+    "starter-multi-jurisdiction/0.4.1":
+        "1cbb73bea446a16af9ace52c4be091890e0225006096ea53d5a21d80de8f7872",
 }
 
 

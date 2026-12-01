@@ -10,7 +10,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 34,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -160,7 +160,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 54,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -308,7 +308,7 @@
     "internal_label": "CONFIDENTIAL",
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
-    "policy_version": "starter-multi-jurisdiction/0.4.0",
+    "policy_version": "starter-multi-jurisdiction/0.4.1",
     "schema_version": "1.2",
     "segment_count": 2,
     "status": "needs_review",
@@ -331,7 +331,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 22,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -481,7 +481,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 59,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -631,7 +631,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 39,
         "entity": "US_SSN",
         "internal_label": "RESTRICTED",
@@ -789,7 +789,7 @@
     "internal_label": "RESTRICTED",
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
-    "policy_version": "starter-multi-jurisdiction/0.4.0",
+    "policy_version": "starter-multi-jurisdiction/0.4.1",
     "schema_version": "1.2",
     "segment_count": 1,
     "status": "needs_review",

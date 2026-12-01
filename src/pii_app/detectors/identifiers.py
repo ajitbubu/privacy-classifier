@@ -240,6 +240,34 @@ def _not_placeholder(value: str) -> bool:
     return not _placeholder(_digits(value))
 
 
+# gap T87: Canadian provincial health card numbers. A health card number identifies a person
+# to a provincial health plan; it is a government identifier, not health data.
+def ohip_valid(value: str) -> bool:
+    """Ontario: 10 digits, Luhn over all 10. A 2-letter version code after it is ignored."""
+    d = _digits(value)
+    return len(d) == 10 and not _placeholder(d) and luhn_digits(d)
+
+
+def ramq_valid(value: str) -> bool:
+    """Quebec: 4 letters (from the name) and 8 digits, YYMMDD plus 2; the month is 01-12, or
+    51-62 for women; the day is 01-31. No public check digit."""
+    compact = re.sub(r"[ -]", "", value)
+    if not re.fullmatch(r"[A-Z]{4}\d{8}", compact):
+        return False
+    month, day = int(compact[6:8]), int(compact[8:10])
+    return (1 <= month <= 12 or 51 <= month <= 62) and 1 <= day <= 31
+
+
+def bc_phn_valid(value: str) -> bool:
+    """British Columbia: 10 digits starting with 9; weights 2,4,8,5,10,9,7,3 on digits 2-9, and
+    the check digit is 11 minus the sum mod 11 (a result of 10 or 11 is not issued)."""
+    d = _digits(value)
+    if len(d) != 10 or d[0] != 9 or _placeholder(d):
+        return False
+    check = 11 - sum(w * x for w, x in zip((2, 4, 8, 5, 10, 9, 7, 3), d[1:9], strict=True)) % 11
+    return check < 10 and check == d[9]
+
+
 # US driver's licence number formats by state, separators removed. Source: the
 # format summaries commonly published from AAMVA/DMV data; NOT verified against
 # each DMV and formats change over time. Many states share formats, so a match
@@ -267,6 +295,19 @@ US_DL_FORMATS = {
     "WI": r"[A-Z]\d{13}", "WY": r"\d{9,10}",
 }
 _US_DL = {state: re.compile(rf"(?:{fmt})") for state, fmt in US_DL_FORMATS.items()}
+
+
+# gap T87: provincial licence formats, separators removed (the same caveat as the states')
+CA_DL_FORMATS = {"ON": r"[A-Z]\d{4}-?\d{5}-?\d{5}", "QC": r"[A-Z]\d{12}", "BC": r"\d{7}",
+                 "AB": r"\d{6}-?\d{3}|\d{5,9}"}
+_CA_DL = {province: re.compile(rf"(?:{fmt})") for province, fmt in CA_DL_FORMATS.items()}
+
+
+def ca_dl_provinces(value: str) -> list[str]:
+    compact = re.sub(r"[ -]", "", value)
+    if len(compact) < 5 or not re.search(r"\d", compact) or _placeholder(_digits(compact)):
+        return []
+    return [province for province, pattern in _CA_DL.items() if pattern.fullmatch(compact)]
 
 
 def us_dl_states(value: str) -> list[str]:
@@ -308,6 +349,7 @@ CHECKS: dict[str, Callable[[str], bool]] = {
     "voter_id": voter_id_valid, "in_driving_licence": in_driving_licence_valid,
     "gstin": gstin_valid, "in_vehicle_registration": in_vehicle_registration_valid,
     "not_placeholder": _not_placeholder, "any": _any_value,
+    "ohip": ohip_valid, "ramq": ramq_valid, "bc_phn": bc_phn_valid,  # gap T87
 }
 
 # Script -> the letters a label in it must not touch on either side; None: no edge check.

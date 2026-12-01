@@ -72,6 +72,7 @@ RULES = {
     "AU_MEDICARE_NUMBER": digits,
     "BR_CPF": digits,
     "CA_SIN": digits,
+    "CA_HEALTH_CARD": code,  # gap T87: digits, or RAMQ letters and digits
     "CARD_SECURITY_CODE": digits,
     "DEVICE_IMEI": digits,
     "IN_AADHAAR": digits,

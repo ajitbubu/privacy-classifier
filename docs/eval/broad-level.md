@@ -47,13 +47,13 @@ none.
 
 | | True positives | False positives | Missed |
 |---|---|---|---|
-| Balanced | 590 | 0 | 0 |
-| Broad | 590 | 33 | 0 |
+| Balanced | 630 | 0 | 0 |
+| Broad | 630 | 36 | 0 |
 
-Broad found nothing that Balanced missed, and added 33 false positives: 11 as Japanese My
-Number, 7 as Aadhaar, 5 as Canadian SIN, 5 as UK NHS number, 4 as tax IDs and 1 as Brazilian
-CPF. (Re-measured 2026-11-30 after gap T86 added 260 identifier gold values to the corpus; the
-first measurement, on 330 values, was 17: 3 Aadhaar, 9 My Number, 5 NHS.)
+Broad found nothing that Balanced missed, and added 36 false positives: 11 as Japanese My
+Number, 7 as Aadhaar, 7 as tax IDs, 5 as Canadian SIN, 5 as UK NHS number and 1 as Brazilian
+CPF. (Re-measured 2026-11-30 after gaps T86 and T87 added 300 identifier gold values to the
+corpus; the first measurement, on 330 values, was 17: 3 Aadhaar, 9 My Number, 5 NHS.)
 
 This shows the cost only. The corpus was written for the rules, so every true identifier in
 it has its label and Balanced already finds all of them. It contains no unlabelled true

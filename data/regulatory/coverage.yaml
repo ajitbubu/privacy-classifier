@@ -143,14 +143,14 @@ categories:
   - {framework: PIPEDA_CANADA, category: "Sch. 1 4.3.4 medical and income records",
      status: keyword, task: T94, entities: [HEALTH_DATA, FINANCIAL_DETAILS],
      note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
-  - {framework: PIPEDA_CANADA, category: "SIN", status: measured, entities: [CA_SIN],
-     note: "English labels only"}
-  - {framework: PIPEDA_CANADA, category: "SIN in French (NAS)", status: planned, task: T87,
-     entities: [CA_SIN]}
-  - {framework: PIPEDA_CANADA, category: "Provincial health card numbers", status: planned,
-     task: T87, entities: [CA_HEALTH_CARD]}
+  - {framework: PIPEDA_CANADA, category: "SIN", status: measured, entities: [CA_SIN]}
+  - {framework: PIPEDA_CANADA, category: "SIN in French (NAS)", status: measured,
+     entities: [CA_SIN], note: "French labels since gap T87"}
+  - {framework: PIPEDA_CANADA, category: "Provincial health card numbers", status: measured,
+     entities: [CA_HEALTH_CARD], note: "OHIP, RAMQ, BC PHN, Alberta (gap T87)"}
   - {framework: PIPEDA_CANADA, category: "Provincial driver's licences, passport", status: detected,
-     entities: [DRIVERS_LICENSE, PASSPORT], note: "generic labels; province formats are T87"}
+     entities: [DRIVERS_LICENSE, PASSPORT],
+     note: "English and French labels; ON, QC, BC, AB licence formats (gap T87)"}
   - {framework: QUEBEC_LAW25, category: "Personal information", status: measured,
      entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: QUEBEC_LAW25, category: "Sensitive by nature: medical, biometric, intimate",

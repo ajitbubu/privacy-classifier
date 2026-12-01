@@ -12,7 +12,7 @@ from pii_app.settings import Settings
 
 def rule(start, end, entity="PHONE", validation="format_candidate"):
     return Detection(segment_id="s1", start=start, end=end, entity=entity,
-                     detector="rules/0.4.0", validation=validation)
+                     detector="rules/0.5.0", validation=validation)
 
 
 def model(start, end, entity="PHONE", score=0.9, detector="fake-model/1",
@@ -95,14 +95,14 @@ def test_a_scan_stores_one_finding_per_overlap():
     text = "write to asha.rao7@example.com today"
     start = text.index("asha")
     found = scan(text, (start, start + 21, "EMAIL"), (0, 5, "PERSON"))
-    assert found == [("EMAIL", "asha.rao7@example.com", "rules/0.4.0"),
+    assert found == [("EMAIL", "asha.rao7@example.com", "rules/0.5.0"),
                      ("PERSON", "write", "fake-model/1")]
 
     # A labelled Indian mobile number survives Strict mode; the model's longer span must
     # not replace it.
     text = "mobile: 9876543210 ok"
     found = scan(text, (0, 18, "PHONE"))
-    assert found == [("PHONE", "9876543210", "rules/0.4.0")]
+    assert found == [("PHONE", "9876543210", "rules/0.5.0")]
 
 
 # gap T37
