@@ -163,6 +163,14 @@ def test_slack(tmp_path):  # gap T99: the open month is read on every run
             tmp_path, env.get("PLANTED_EMAIL"), rereads=lambda locator: locator.endswith(f"/{now}.jsonl"))
 
 
+def test_highspot(tmp_path):  # gap T100
+    env = _env("HIGHSPOT", ["API_URL", "CLIENT_KEY", "CLIENT_SECRET"], ["INCLUDE", "PLANTED_EMAIL"])
+    with _secrets({"client_secret_secret": env["CLIENT_SECRET"]}, None) as refs:
+        _check("real-highspot", {
+            "kind": "highspot", "api_url": env["API_URL"], "client_key": env["CLIENT_KEY"], **refs,
+            "include": _list(env.get("INCLUDE")) or ["*"]}, tmp_path, env.get("PLANTED_EMAIL"))
+
+
 def test_sharepoint_online(tmp_path):
     env = _env("SHAREPOINT", ["TENANT_ID", "CLIENT_ID", "CLIENT_SECRET", "SITE_HOSTNAME"],
                ["SITE_PATH", "DRIVE", "FOLDER", "REFRESH_TOKEN_FILE", "PLANTED_EMAIL"])
@@ -289,6 +297,20 @@ def test_the_checks_against_the_fake_slack_workspace(tmp_path, monkeypatch):  # 
         test_slack(tmp_path)
     finally:
         workspace.close()
+
+
+def test_the_checks_against_the_fake_highspot_instance(tmp_path, monkeypatch):  # gap T100
+    from test_highspot_connector import KEY, SECRET, Instance
+
+    instance = Instance()
+    try:
+        for name, value in {"API_URL": f"http://127.0.0.1:{instance.port}/v1.0", "CLIENT_KEY": KEY,
+                            "CLIENT_SECRET": SECRET, "INCLUDE": "Sales*",
+                            "PLANTED_EMAIL": "case.person@example.com"}.items():
+            monkeypatch.setenv(f"PII_TEST_HIGHSPOT_{name}", value)
+        test_highspot(tmp_path)
+    finally:
+        instance.close()
 
 
 def test_the_checks_against_a_mocked_s3_bucket(tmp_path, monkeypatch):

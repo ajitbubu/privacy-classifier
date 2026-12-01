@@ -72,7 +72,7 @@ describe("Sources", () => {
     const salesforce = cards.find((c) => c.textContent?.includes("Salesforce"))!;
     expect(salesforce.textContent).toContain("CRM");
     expect(salesforce.textContent).toContain("Available");
-    for (const [name, category] of [["Outreach", "CRM"], ["Slack", "Chat"]]) {  // gap T98, T99
+    for (const [name, category] of [["Outreach", "CRM"], ["Slack", "Chat"], ["Highspot", "Content"]]) {  // gap T98-T100
       const card = cards.find((c) => c.textContent?.includes(name))!;
       expect(card.textContent).toContain(category);
       expect(card.textContent).toContain("Available");

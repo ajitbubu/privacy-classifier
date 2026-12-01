@@ -358,6 +358,35 @@ class BotToken(_Form):
     bot_token: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Bot token"))
 
 
+def _highspot_url(value: str) -> str:
+    """gap T100: an https URL on a highspot.com host."""
+    from ..connectors.base import SourceError
+    from ..connectors.highspot import check_api_url
+
+    value = _https_url(value)
+    try:
+        return check_api_url(value)
+    except SourceError:
+        raise ValueError("must be the instance's highspot.com API URL") from None
+
+
+class HighspotForm(_Form):
+    """gap T100: an instance's API URL and key; the spots the API user may view."""
+    api_url: str = Field(max_length=2048, json_schema_extra=_meta(
+        "API URL", bound=True, host=True, hint="https://api-su2.highspot.com/v1.0 (Settings, Developer, Basics)"))
+    client_key: str = Field(min_length=1, max_length=255, json_schema_extra=_meta("API key", bound=True))
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta(
+        "Spots", hint="spot titles; the API user's view decides what can be read"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _api = field_validator("api_url")(_highspot_url)
+
+
+class HighspotSecret(_Form):
+    """gap T100: the API secret beside the key."""
+    client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("API secret"))
+
+
 class GoogleDriveForm(_Form):
     folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
     drive_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,200}$",
@@ -419,6 +448,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "hubspot": (HubSpotForm, AccessToken, "HubSpot"),  # gap T97
     "outreach": (OutreachForm, ClientSecret, "Outreach"),  # gap T98
     "slack": (SlackForm, BotToken, "Slack"),  # gap T99
+    "highspot": (HighspotForm, HighspotSecret, "Highspot"),  # gap T100
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
@@ -553,6 +583,13 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             "scan: scans run as that user.",
             "Outreach replaces the session at every scan; the source keeps the newest one."),
         sign_in="outreach", scopes=OUTREACH_SCOPES),),
+    "highspot": (AuthMethod(  # gap T100
+        "api_key", "API key · key and secret", ("api_url", "client_key"), ("client_secret",), (
+            "Ask Highspot support to enable API access for your instance, if it is not.",
+            "Signed in as the user the scanner should read as (give it view access to the spots "
+            "to scan, and nothing more): Settings, Developer, Basics. Copy the API URL, key "
+            "and secret; generate them if there are none.",
+            "Items that user may not download are counted, not read.")),),
     "slack": (AuthMethod(  # gap T99
         "internal_app", "Internal app · bot token", (), ("bot_token",), (
             "At api.slack.com/apps, create an app in your own workspace and keep it internal: "
@@ -1032,6 +1069,10 @@ def _source(kind: str, form: dict[str, Any],
             source.pop("include")
         return source, {"client_secret_secret": credentials["client_secret"],
                         "refresh_token_secret": credentials["refresh_token"]}
+    if kind == "highspot":  # gap T100
+        return ({"kind": "highspot", "api_url": form["api_url"], "client_key": form["client_key"],
+                 "include": form["include"], "exclude": form["exclude"]},
+                {"client_secret_secret": credentials["client_secret"]})
     if kind == "slack":  # gap T99
         return ({"kind": "slack", "include": form["include"], "exclude": form["exclude"],
                  "months": form["months"], "files": form["files"]},

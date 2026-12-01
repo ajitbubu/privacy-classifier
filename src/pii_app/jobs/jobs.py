@@ -406,6 +406,29 @@ class SlackSource(_Strict):
         return self
 
 
+class HighspotSource(_Strict):
+    """Highspot content via its REST API v1.0 (connectors/highspot.py; gap T100). The API
+    secret lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["highspot"]
+    api_url: str  # the instance's API host: https://api-su2.highspot.com/v1.0
+    client_key: str = Field(min_length=1, max_length=255)
+    client_secret_secret: str
+    include: list[str] = Field(default_factory=lambda: ["*"])  # spot titles
+    exclude: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.highspot import check_api_url
+
+        try:
+            check_api_url(self.api_url)
+        except SourceError:
+            raise ValueError("api_url must be https on a highspot.com host") from None
+        return self
+
+
 class GoogleDriveSource(_Strict):
     """Google Drive files via the Drive API (connectors/gdrive.py; gap T55). The service
     account's JSON key lives in a mounted secret file, never in the job file."""
@@ -526,7 +549,7 @@ class Job(_Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
-             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource) = Field(
+             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource | HighspotSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -747,6 +770,13 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             bot_token_secret=source.bot_token_secret, include=source.include,
             exclude=source.exclude, months=source.months, files=source.files,
             api_url=source.api_url, files_url=source.files_url)
+    if source.kind == "highspot":  # gap T100
+        from ..connectors.highspot import HighspotConnector
+
+        return HighspotConnector(
+            api_url=source.api_url, client_key=source.client_key,
+            client_secret_secret=source.client_secret_secret, include=source.include,
+            exclude=source.exclude)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 
