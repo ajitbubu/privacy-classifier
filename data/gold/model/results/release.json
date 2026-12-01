@@ -6,7 +6,7 @@
   "benign": 30,
   "model": 55
  },
- "fingerprint": "180a3c3da47cdfd8dba2757c4d5a28b5f7ed091fae0137100789dee2f1e14dd2",
+ "fingerprint": "ec9f8406e0ade3f258bb8d2c19d8c4148420e844db611a6d63b566c04b09a534",
  "gates": {
   "benign_doc_flag_rate_max": {
    "limit": 0.1,

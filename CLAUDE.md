@@ -63,8 +63,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - train/finetune.py: LoRA fine-tuning with gliner2's own trainer (`privacy-scan train --config`):
   writes an adapter and artifact.json; refuses evaluation data; scan with it via
   PII_MODEL_ADAPTER_PATH (the detector name carries the adapter's hash)
-- detectors/identifiers.py: country ID rules (format + checksum + nearby label; India
-  labels in English and Hindi)
+- detectors/identifiers.py: country ID checks (CHECKS) and the pack loader; the rules are YAML
+  packs in detectors/packs/, one per country (format, nearby label in English and the local
+  language, check name; gap T85), loaded at import, a broken pack fails loudly; labels also in
+  Hindi (India), French (Canada), Malay and Thai
 - detectors/sensitive.py: special/sensitive-category keyword detector (review-only)
 - detectors/dictionary.py: user-defined YAML dictionary (PII_DICTIONARY_PATH), and the custom
   data types people add in the UI (/v1/custom-types; a scan copies the definitions
@@ -256,7 +258,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   canvas's Original Design (DESIGN.md, web W81-W90: the design system's navy rail and cards,
   the canvas's section names and order, the 4-step new-scan wizard), and the Detection page
   (web W65); vitest + Playwright e2e
-- data/gold/rules/: the rules corpus, gold and baseline; data/gold/model/: names, addresses,
+- data/gold/rules/: the rules corpus, gold and baseline (20+ gold per identifier rule, gap T86);
+  data/gold/sensitive/: special categories in sentences about a person or only the topic (gap
+  T86); data/regulatory/coverage.yaml: each regulation's categories, their data types and
+  status (gap T85); data/gold/model/: names, addresses,
   dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
   to measure false positives; config/: eval_gates.yaml and example label, training and verifier
   files; src/pii_app/eval/: the evaluation tools (python -m pii_app.eval.evaluate);
@@ -336,6 +341,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Adapters side by side (gap T80c; same env as the model; trains nothing): scripts/compare-adapters
   NAME=ADAPTER[,ADAPTER...] --release ADAPTER (min and median seed; the proposed adoption rule);
   every false positive and miss per document: python -m pii_app.eval.errors [--model-only] (gap T80a)
+- Regulatory coverage (no model; gap T85): python -m pii_app.eval.regulatory (what each framework's
+  categories map to and how far each is detected; tests/unit/test_regulatory_coverage.py holds it
+  clean). Special categories on linked/unlinked sentences (gap T86):
+  python -m pii_app.eval.sensitive_eval [--provider]
 - Score calibration per data type (same env as the model; measured, never applied):
   python -m pii_app.eval.calibrate [--write]  (docs/eval/calibration.json)
 - Span-level scores (gold JSONL, engine spec §6.3): privacy-scan eval [--gold FILE] [--format markdown]

@@ -3,7 +3,7 @@
 Date: 2026-11-30. Asked by the user: "do some discovery what even sensitive data as per regulation is
 not detecting ... plan to detect it ... mostly US, Canada, EU-GDPR, DPDP, PDPA etc."
 
-Status: proposed. Task IDs T85-T96 are proposals; each becomes a gap-plan entry when approved.
+Status: slice 1 built 2026-11-30 (T85, T86, T87, T89, T95; docs/plans/2026-11-30-regulatory-coverage-implementation-plan.md). T88, T90-T94 and T96 are next, each in its own plan. Finding from A2: MyKad has no check digit, so a random value passes its date and place-of-birth check about 1 time in 40; it always needs its label, hyphenated or not.
 Nothing here is legal advice. Every new mapping is a candidate until the legal review that T70
 records (no sign-off exists yet).
 
