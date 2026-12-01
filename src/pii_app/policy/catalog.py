@@ -140,6 +140,13 @@ PACK_LABELS: dict[str, str] = {
     "PRIVACY_ACT_AUSTRALIA": "Privacy Act (Australia)",
     "PDPA_SINGAPORE": "PDPA (Singapore)",
     "APPI_JAPAN": "APPI (Japan)",
+    # gap T95
+    "PDPA_MALAYSIA": "PDPA (Malaysia)",
+    "PDPA_THAILAND": "PDPA (Thailand)",
+    "QUEBEC_LAW25": "Law 25 (Quebec)",
+    "US_STATE_PRIVACY": "US state privacy laws",
+    "COPPA": "COPPA",
+    "BIPA_ILLINOIS": "BIPA (Illinois)",
 }
 
 
@@ -157,6 +164,13 @@ PACK_REGIONS: dict[str, str] = {
     "PRIVACY_ACT_AUSTRALIA": "Australia",
     "PDPA_SINGAPORE": "Singapore",
     "APPI_JAPAN": "Japan",
+    # gap T95
+    "PDPA_MALAYSIA": "Malaysia",
+    "PDPA_THAILAND": "Thailand",
+    "QUEBEC_LAW25": "Quebec",
+    "US_STATE_PRIVACY": "US states with comprehensive privacy laws",
+    "COPPA": "United States, children under 13",
+    "BIPA_ILLINOIS": "Illinois",
 }
 
 

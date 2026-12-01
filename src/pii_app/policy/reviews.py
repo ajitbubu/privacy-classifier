@@ -28,6 +28,9 @@ VERSIONS: dict[str, str] = {
     # gap T72: PCI DSS and GLBA added
     "starter-multi-jurisdiction/0.3.0":
         "445d6a5fc7f217615b0c0d5261456f9b11695693ce0cef7b330fe2f578370934",
+    # gap T95: Malaysia, Thailand, Quebec, US state laws, COPPA, BIPA
+    "starter-multi-jurisdiction/0.4.0":
+        "af41b7f8741153af200fbf2f9f45c6824647811dad5e676cd2798443c94d7153",
 }
 
 

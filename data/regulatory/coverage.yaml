@@ -121,7 +121,7 @@ categories:
   - {framework: PCI_DSS, category: "Sensitive authentication data", status: detected,
      entities: [CARD_SECURITY_CODE]}
   - {framework: US_STATE_PRIVACY, category: "Sensitive data under state comprehensive laws",
-     status: planned, task: T95,
+     status: keyword, task: T94, note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)",
      entities: [RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF, HEALTH_DATA, SEX_LIFE_OR_ORIENTATION,
                 CITIZENSHIP_IMMIGRATION_STATUS, GENETIC_DATA, BIOMETRIC_DATA, PRECISE_GEOLOCATION,
                 CHILD_AGE, NEURAL_DATA, GENDER_IDENTITY]}
@@ -129,12 +129,12 @@ categories:
      entities: [CRIME_VICTIM_STATUS], note: "verify which states list it"}
   - {framework: US_STATE_PRIVACY, category: "Consumer health data (WA, NV, CT)", status: planned,
      task: T93, entities: [HEALTH_DATA], note: "reproductive health, gender-affirming care keywords"}
-  - {framework: COPPA, category: "Children under 13", status: planned, task: T95,
-     entities: [CHILD_AGE]}
+  - {framework: COPPA, category: "Children under 13", status: detected, entities: [CHILD_AGE],
+     note: "detects under 18; the mapping asks to verify the age is under 13"}
   - {framework: FERPA, category: "Education records", status: planned, task: T93,
      entities: [STUDENT_ID]}
-  - {framework: BIPA_ILLINOIS, category: "Biometric identifiers", status: planned, task: T95,
-     entities: [BIOMETRIC_DATA]}
+  - {framework: BIPA_ILLINOIS, category: "Biometric identifiers", status: keyword, task: T94,
+     entities: [BIOMETRIC_DATA], note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: CCPA_CPRA, category: "Tax IDs: ITIN format, IRS IP PIN, VIN check digit",
      status: planned, task: T91, entities: [TAX_ID, US_IRS_IP_PIN, VEHICLE_ID]}
   # --- Canada --------------------------------------------------------------------------------
@@ -151,8 +151,10 @@ categories:
      task: T87, entities: [CA_HEALTH_CARD]}
   - {framework: PIPEDA_CANADA, category: "Provincial driver's licences, passport", status: detected,
      entities: [DRIVERS_LICENSE, PASSPORT], note: "generic labels; province formats are T87"}
+  - {framework: QUEBEC_LAW25, category: "Personal information", status: measured,
+     entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: QUEBEC_LAW25, category: "Sensitive by nature: medical, biometric, intimate",
-     status: planned, task: T95,
+     status: keyword, task: T94, note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)",
      entities: [HEALTH_DATA, BIOMETRIC_DATA, GENETIC_DATA, SEX_LIFE_OR_ORIENTATION]}
   # --- India ---------------------------------------------------------------------------------
   - {framework: DPDP_INDIA, category: "Digital personal data: identifiers measured",
@@ -178,12 +180,17 @@ categories:
      entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: PDPA_MALAYSIA, category: "MyKad / NRIC number", status: planned, task: T89,
      entities: [MY_NRIC]}
+  - {framework: PDPA_MALAYSIA, category: "s. 4 personal data", status: measured,
+     entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: PDPA_MALAYSIA, category: "s. 4 sensitive personal data, biometric (2024)",
-     status: planned, task: T95,
+     status: keyword, task: T94, note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)",
      entities: [HEALTH_DATA, POLITICAL_OPINION, RELIGIOUS_BELIEF, CRIMINAL_RECORD, BIOMETRIC_DATA]}
   - {framework: PDPA_THAILAND, category: "National ID (13 digits)", status: planned, task: T89,
      entities: [TH_NATIONAL_ID]}
-  - {framework: PDPA_THAILAND, category: "s. 26 sensitive data", status: planned, task: T95,
+  - {framework: PDPA_THAILAND, category: "s. 6 personal data", status: measured,
+     entities: [PERSON, EMAIL, PHONE, ADDRESS]}
+  - {framework: PDPA_THAILAND, category: "s. 26 sensitive data", status: keyword, task: T94,
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)",
      entities: [RACIAL_ETHNIC_ORIGIN, POLITICAL_OPINION, RELIGIOUS_BELIEF, SEX_LIFE_OR_ORIENTATION,
                 CRIMINAL_RECORD, HEALTH_DATA, TRADE_UNION_MEMBERSHIP, GENETIC_DATA,
                 BIOMETRIC_DATA]}
