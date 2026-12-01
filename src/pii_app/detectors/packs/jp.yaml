@@ -1,0 +1,7 @@
+# Japan: country identifier rules (gap T85 slice; see README.md).
+description: 'Japan'
+rules:
+  - entity: JP_MY_NUMBER
+    pattern: '(?<![\w.-])\d{4}[ -]?\d{4}[ -]?\d{4}(?![\w-])'
+    labels: ['my ?number|individual number|マイナンバー|個人番号']
+    check: my_number

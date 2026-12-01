@@ -1,0 +1,12 @@
+# International formats (IBAN, IMEI): country identifier rules (gap T85 slice; see README.md).
+description: 'International formats (IBAN, IMEI)'
+rules:
+  - entity: BANK_ACCOUNT
+    pattern: '(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])'
+    labels: ['\bIBAN\b']
+    check: iban
+    standalone: true
+  - entity: DEVICE_IMEI
+    pattern: '(?<![\w.-])\d{2}[ -]?\d{6}[ -]?\d{6}[ -]?\d(?![\w-])'
+    labels: ['\bIMEI\b']
+    check: imei

@@ -1,0 +1,13 @@
+# Singapore: country identifier rules (gap T85 slice; see README.md).
+description: 'Singapore'
+rules:
+  - entity: SG_NRIC
+    pattern: '(?<![A-Za-z0-9])[STFG]\d{7}[A-Z](?![A-Za-z0-9])'
+    labels: ['\bNRIC\b|\bFIN\b']
+    check: nric
+    standalone: true
+  - entity: SG_NRIC
+    pattern: '(?<![A-Za-z0-9])M\d{7}[A-Z](?![A-Za-z0-9])'
+    labels: ['\bNRIC\b|\bFIN\b']
+    check: not_placeholder
+    has_checksum: false

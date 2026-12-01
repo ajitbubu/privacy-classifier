@@ -1,0 +1,7 @@
+# Canada: country identifier rules (gap T85 slice; see README.md).
+description: 'Canada'
+rules:
+  - entity: CA_SIN
+    pattern: '(?<![\w.-])\d{3}[ -]?\d{3}[ -]?\d{3}(?![\w-])'
+    labels: ['\bSIN\b|social insurance']
+    check: ca_sin

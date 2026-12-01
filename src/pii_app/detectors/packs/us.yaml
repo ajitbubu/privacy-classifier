@@ -1,0 +1,7 @@
+# United States: country identifier rules (gap T85 slice; see README.md).
+description: 'United States'
+rules:
+  - entity: ROUTING_NUMBER
+    pattern: '(?<![\w.-])\d{9}(?![\w-])'
+    labels: ['\brouting\b|\bABA\b|\bRTN\b|\btransit\s+(?:number|no)']
+    check: aba

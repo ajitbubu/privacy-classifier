@@ -1,0 +1,62 @@
+# India: country identifier rules (gap T85 slice; see README.md).
+description: 'India'
+rules:
+  - entity: IN_AADHAAR
+    pattern: '(?<![\w.-])\d{4}[ -]?\d{4}[ -]?\d{4}(?![\w-])'
+    labels: ['\b(?:aadhaa?r|UIDAI)\b|(?<![\u0900-\u097F])आधार(?![\u0900-\u097F])']
+    check: aadhaar
+  - entity: IN_PAN
+    pattern: '(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])'
+    labels: ['\bPAN\b|permanent account number|(?<![\u0900-\u097F])पैन(?![\u0900-\u097F])|(?<![\u0900-\u097F])स्थायी\s+लेखा\s+संख्या(?![\u0900-\u097F])']
+    check: pan
+    has_checksum: false
+  - entity: IN_VOTER_ID
+    pattern: '(?<![A-Za-z0-9])[A-Z]{3}\d{7}(?![A-Za-z0-9])'
+    labels: ['\bvoter\b|\bEPIC\b|election\s+(?:card|commission)|(?<![\u0900-\u097F])मतदाता(?![\u0900-\u097F])|(?<![\u0900-\u097F])निर्वाचन\s+आयोग(?![\u0900-\u097F])']
+    check: voter_id
+    has_checksum: false
+  - entity: DRIVERS_LICENSE
+    pattern: '(?<![A-Za-z0-9])[A-Z]{2}[ -]?\d{2}[ -]?\d{4}[ -]?\d{7}(?![A-Za-z0-9])'
+    labels: ['driv(?:er''?s?|ing)\s+licen[cs]e|\bDL\b|(?<![\u0900-\u097F])ड्राइविंग\s+लाइसे(?:ं|न्)स(?![\u0900-\u097F])|(?<![\u0900-\u097F])चाल[कन]\s+अनुज्ञप्ति(?![\u0900-\u097F])']
+    check: in_driving_licence
+    has_checksum: false
+  - entity: IN_GSTIN
+    pattern: '(?<![A-Za-z0-9])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z](?![A-Za-z0-9])'
+    labels: ['\bGSTIN\b|\bGST\b|(?<![\u0900-\u097F])जीएसटी(?![\u0900-\u097F])|(?<![\u0900-\u097F])जीएसटीआईएन(?![\u0900-\u097F])']
+    check: gstin
+    standalone: true
+  - entity: ROUTING_NUMBER
+    pattern: '(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])'
+    labels: ['\bIFSC\b|(?<![\u0900-\u097F])आईएफएससी(?![\u0900-\u097F])']
+    check: not_placeholder
+    has_checksum: false
+  - entity: IN_UPI_ID
+    pattern: '(?<![\w.@-])[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z]{2,64}(?![\w.@-])'
+    labels: ['\bUPI\b|\bVPA\b|(?<![\u0900-\u097F])यूपीआई(?![\u0900-\u097F])']
+    check: any
+    has_checksum: false
+  - entity: IN_UAN
+    pattern: '(?<![\w.-])\d{12}(?![\w-])'
+    labels: ['\bUAN\b|universal account number']
+    check: not_placeholder
+    has_checksum: false
+  - entity: IN_ABHA
+    pattern: '(?<![\w.-])\d{2}-?\d{4}-?\d{4}-?\d{4}(?![\w-])'
+    labels: ['\bABHA\b|health (?:id|account)|(?<![\u0900-\u097F])स्वास्थ्य\s+(?:खाता|आईडी)(?![\u0900-\u097F])']
+    check: not_placeholder
+    has_checksum: false
+  - entity: IN_CKYC
+    pattern: '(?<![\w.-])\d{14}(?![\w-])'
+    labels: ['\bC-?KYC(?:R)?\b|\bKIN\b']
+    check: not_placeholder
+    has_checksum: false
+  - entity: VEHICLE_ID
+    pattern: '(?<![A-Za-z0-9])[A-Z]{2}[ -]?\d{1,2}[ -]?[A-Z]{1,3}[ -]?\d{4}(?![A-Za-z0-9])'
+    labels: ['\bRC\b|registration|vehicle\s+(?:no|number)|(?<![\u0900-\u097F])पंजीकरण(?![\u0900-\u097F])|(?<![\u0900-\u097F])पंजीयन(?![\u0900-\u097F])|(?<![\u0900-\u097F])वाहन\s+(?:संख्या|नंबर|क्रमांक)(?![\u0900-\u097F])']
+    check: in_vehicle_registration
+    has_checksum: false
+  - entity: IN_RATION_CARD
+    pattern: '(?<![A-Za-z0-9])(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{7,19}(?![A-Za-z0-9])'
+    labels: ['ration\s+card|(?<![\u0900-\u097F])राशन\s+कार्ड(?![\u0900-\u097F])']
+    check: not_placeholder
+    has_checksum: false

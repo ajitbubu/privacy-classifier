@@ -1,0 +1,7 @@
+# Germany: country identifier rules (gap T85 slice; see README.md).
+description: 'Germany'
+rules:
+  - entity: TAX_ID
+    pattern: '(?<![\w.-])\d{2} ?\d{3} ?\d{3} ?\d{3}(?![\w-])'
+    labels: ['\btax[ -]?id\b|steuer[- ]?id|steuer-?identifikationsnummer|\bIdNr\b']
+    check: de_tax_id

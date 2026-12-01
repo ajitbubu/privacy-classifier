@@ -1,0 +1,210 @@
+[
+ {
+  "entity": "IN_AADHAAR",
+  "pattern": "(?<![\\w.-])\\d{4}[ -]?\\d{4}[ -]?\\d{4}(?![\\w-])",
+  "label": "\\b(?:aadhaa?r|UIDAI)\\b|(?<![\\u0900-\\u097F])आधार(?![\\u0900-\\u097F])",
+  "validate": "aadhaar_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "IN_PAN",
+  "pattern": "(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])",
+  "label": "\\bPAN\\b|permanent account number|(?<![\\u0900-\\u097F])पैन(?![\\u0900-\\u097F])|(?<![\\u0900-\\u097F])स्थायी\\s+लेखा\\s+संख्या(?![\\u0900-\\u097F])",
+  "validate": "pan_valid",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "UK_NHS_NUMBER",
+  "pattern": "(?<![\\w.-])\\d{3}[ -]?\\d{3}[ -]?\\d{4}(?![\\w-])",
+  "label": "\\bNHS\\b",
+  "validate": "nhs_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "UK_NATIONAL_INSURANCE_NUMBER",
+  "pattern": "(?<![A-Za-z0-9])[A-Z]{2} ?\\d{2} ?\\d{2} ?\\d{2} ?[A-D](?![A-Za-z0-9])",
+  "label": "national insurance|\\bNINO?\\b",
+  "validate": "uk_ni_valid",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "BANK_ACCOUNT",
+  "pattern": "(?<![A-Za-z0-9])[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])",
+  "label": "\\bIBAN\\b",
+  "validate": "iban_valid",
+  "has_checksum": true,
+  "standalone": true
+ },
+ {
+  "entity": "TAX_ID",
+  "pattern": "(?<![\\w.-])\\d{2} ?\\d{3} ?\\d{3} ?\\d{3}(?![\\w-])",
+  "label": "\\btax[ -]?id\\b|steuer[- ]?id|steuer-?identifikationsnummer|\\bIdNr\\b",
+  "validate": "de_tax_id_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "CA_SIN",
+  "pattern": "(?<![\\w.-])\\d{3}[ -]?\\d{3}[ -]?\\d{3}(?![\\w-])",
+  "label": "\\bSIN\\b|social insurance",
+  "validate": "ca_sin_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "AU_MEDICARE_NUMBER",
+  "pattern": "(?<![\\w.-])\\d{4} ?\\d{5} ?\\d(?: ?\\d)?(?![\\w-])",
+  "label": "\\bmedicare\\b",
+  "validate": "au_medicare_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "TAX_ID",
+  "pattern": "(?<![\\w.-])\\d{3} ?\\d{3} ?\\d{2,3}(?![\\w-])",
+  "label": "\\bTFN\\b|tax file number",
+  "validate": "au_tfn_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "BR_CPF",
+  "pattern": "(?<![\\w.-])\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}(?![\\w-])",
+  "label": "\\bCPF\\b",
+  "validate": "cpf_valid",
+  "has_checksum": true,
+  "standalone": true
+ },
+ {
+  "entity": "BR_CPF",
+  "pattern": "(?<![\\w.-])\\d{11}(?![\\w-])",
+  "label": "\\bCPF\\b",
+  "validate": "cpf_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "SG_NRIC",
+  "pattern": "(?<![A-Za-z0-9])[STFG]\\d{7}[A-Z](?![A-Za-z0-9])",
+  "label": "\\bNRIC\\b|\\bFIN\\b",
+  "validate": "nric_valid",
+  "has_checksum": true,
+  "standalone": true
+ },
+ {
+  "entity": "SG_NRIC",
+  "pattern": "(?<![A-Za-z0-9])M\\d{7}[A-Z](?![A-Za-z0-9])",
+  "label": "\\bNRIC\\b|\\bFIN\\b",
+  "validate": "_not_placeholder",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "DEVICE_IMEI",
+  "pattern": "(?<![\\w.-])\\d{2}[ -]?\\d{6}[ -]?\\d{6}[ -]?\\d(?![\\w-])",
+  "label": "\\bIMEI\\b",
+  "validate": "imei_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "IN_VOTER_ID",
+  "pattern": "(?<![A-Za-z0-9])[A-Z]{3}\\d{7}(?![A-Za-z0-9])",
+  "label": "\\bvoter\\b|\\bEPIC\\b|election\\s+(?:card|commission)|(?<![\\u0900-\\u097F])मतदाता(?![\\u0900-\\u097F])|(?<![\\u0900-\\u097F])निर्वाचन\\s+आयोग(?![\\u0900-\\u097F])",
+  "validate": "voter_id_valid",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "DRIVERS_LICENSE",
+  "pattern": "(?<![A-Za-z0-9])[A-Z]{2}[ -]?\\d{2}[ -]?\\d{4}[ -]?\\d{7}(?![A-Za-z0-9])",
+  "label": "driv(?:er'?s?|ing)\\s+licen[cs]e|\\bDL\\b|(?<![\\u0900-\\u097F])ड्राइविंग\\s+लाइसे(?:ं|न्)स(?![\\u0900-\\u097F])|(?<![\\u0900-\\u097F])चाल[कन]\\s+अनुज्ञप्ति(?![\\u0900-\\u097F])",
+  "validate": "in_driving_licence_valid",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "JP_MY_NUMBER",
+  "pattern": "(?<![\\w.-])\\d{4}[ -]?\\d{4}[ -]?\\d{4}(?![\\w-])",
+  "label": "my ?number|individual number|マイナンバー|個人番号",
+  "validate": "my_number_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "IN_GSTIN",
+  "pattern": "(?<![A-Za-z0-9])\\d{2}[A-Z]{5}\\d{4}[A-Z][1-9A-Z]Z[0-9A-Z](?![A-Za-z0-9])",
+  "label": "\\bGSTIN\\b|\\bGST\\b|(?<![\\u0900-\\u097F])जीएसटी(?![\\u0900-\\u097F])|(?<![\\u0900-\\u097F])जीएसटीआईएन(?![\\u0900-\\u097F])",
+  "validate": "gstin_valid",
+  "has_checksum": true,
+  "standalone": true
+ },
+ {
+  "entity": "ROUTING_NUMBER",
+  "pattern": "(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])",
+  "label": "\\bIFSC\\b|(?<![\\u0900-\\u097F])आईएफएससी(?![\\u0900-\\u097F])",
+  "validate": "_not_placeholder",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "ROUTING_NUMBER",
+  "pattern": "(?<![\\w.-])\\d{9}(?![\\w-])",
+  "label": "\\brouting\\b|\\bABA\\b|\\bRTN\\b|\\btransit\\s+(?:number|no)",
+  "validate": "aba_valid",
+  "has_checksum": true,
+  "standalone": false
+ },
+ {
+  "entity": "IN_UPI_ID",
+  "pattern": "(?<![\\w.@-])[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z]{2,64}(?![\\w.@-])",
+  "label": "\\bUPI\\b|\\bVPA\\b|(?<![\\u0900-\\u097F])यूपीआई(?![\\u0900-\\u097F])",
+  "validate": "_any_value",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "IN_UAN",
+  "pattern": "(?<![\\w.-])\\d{12}(?![\\w-])",
+  "label": "\\bUAN\\b|universal account number",
+  "validate": "_not_placeholder",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "IN_ABHA",
+  "pattern": "(?<![\\w.-])\\d{2}-?\\d{4}-?\\d{4}-?\\d{4}(?![\\w-])",
+  "label": "\\bABHA\\b|health (?:id|account)|(?<![\\u0900-\\u097F])स्वास्थ्य\\s+(?:खाता|आईडी)(?![\\u0900-\\u097F])",
+  "validate": "_not_placeholder",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "IN_CKYC",
+  "pattern": "(?<![\\w.-])\\d{14}(?![\\w-])",
+  "label": "\\bC-?KYC(?:R)?\\b|\\bKIN\\b",
+  "validate": "_not_placeholder",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "VEHICLE_ID",
+  "pattern": "(?<![A-Za-z0-9])[A-Z]{2}[ -]?\\d{1,2}[ -]?[A-Z]{1,3}[ -]?\\d{4}(?![A-Za-z0-9])",
+  "label": "\\bRC\\b|registration|vehicle\\s+(?:no|number)|(?<![\\u0900-\\u097F])पंजीकरण(?![\\u0900-\\u097F])|(?<![\\u0900-\\u097F])पंजीयन(?![\\u0900-\\u097F])|(?<![\\u0900-\\u097F])वाहन\\s+(?:संख्या|नंबर|क्रमांक)(?![\\u0900-\\u097F])",
+  "validate": "in_vehicle_registration_valid",
+  "has_checksum": false,
+  "standalone": false
+ },
+ {
+  "entity": "IN_RATION_CARD",
+  "pattern": "(?<![A-Za-z0-9])(?=[A-Z0-9/-]*\\d{4})[A-Z0-9][A-Z0-9/-]{7,19}(?![A-Za-z0-9])",
+  "label": "ration\\s+card|(?<![\\u0900-\\u097F])राशन\\s+कार्ड(?![\\u0900-\\u097F])",
+  "validate": "_not_placeholder",
+  "has_checksum": false,
+  "standalone": false
+ }
+]

@@ -14,6 +14,10 @@ their own (IBAN, NRIC, punctuated CPF) are ``standalone``.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import yaml
 
 
 def _digits(value: str) -> list[int]:
@@ -284,98 +288,108 @@ class IdRule:
     standalone: bool = False
 
 
-_NUM = r"(?<![\w.-]){}(?![\w-])"
+# --- Country packs (gap T85 slice; regulatory coverage plan, idea B) -------------------------
+# The rules live in detectors/packs/*.yaml, one file per country or format family: the format, the
+# nearby label (in English and the local language) and the name of a check from CHECKS. Adding a
+# country is a pack plus tests; a check that needs code is added here. A broken pack fails at
+# import, naming its file: it never loads as zero rules (a failure must never become zero findings).
 
 
-def _hi(*phrases: str) -> str:
-    """Hindi (Devanagari) alternatives for a label, to append to its regex.
-
-    "\\b" is wrong for this script: a word ending in a vowel sign (मतदाता) has
-    no word boundary after it, because the sign is a mark, not a letter. The
-    edges are therefore "no Devanagari letter or sign on either side", which
-    also keeps a label from matching inside a longer word (आधार in आधारभूत).
-    These labels only say where to look; the number's own format and checksum
-    still decide, exactly as for the English labels.
-    """
-    return "".join(rf"|(?<![\u0900-\u097F]){phrase}(?![\u0900-\u097F])" for phrase in phrases)
+def _any_value(value: str) -> bool:
+    """For formats whose label and shape are the whole evidence (a UPI ID)."""
+    return True
 
 
-ID_RULES = [
-    IdRule("IN_AADHAAR", _NUM.format(r"\d{4}[ -]?\d{4}[ -]?\d{4}"),
-           r"\b(?:aadhaa?r|UIDAI)\b" + _hi("आधार"), aadhaar_valid),
-    IdRule("IN_PAN", r"(?<![A-Za-z0-9])[A-Z]{5}[0-9]{4}[A-Z](?![A-Za-z0-9])",
-           r"\bPAN\b|permanent account number" + _hi("पैन", r"स्थायी\s+लेखा\s+संख्या"),
-           pan_valid, has_checksum=False),
-    IdRule("UK_NHS_NUMBER", _NUM.format(r"\d{3}[ -]?\d{3}[ -]?\d{4}"),
-           r"\bNHS\b", nhs_valid),
-    IdRule("UK_NATIONAL_INSURANCE_NUMBER",
-           r"(?<![A-Za-z0-9])[A-Z]{2} ?\d{2} ?\d{2} ?\d{2} ?[A-D](?![A-Za-z0-9])",
-           r"national insurance|\bNINO?\b", uk_ni_valid, has_checksum=False),
-    IdRule("BANK_ACCOUNT",
-           r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?"
-           r"(?![A-Za-z0-9])",
-           r"\bIBAN\b", iban_valid, standalone=True),
-    IdRule("TAX_ID", _NUM.format(r"\d{2} ?\d{3} ?\d{3} ?\d{3}"),
-           r"\btax[ -]?id\b|steuer[- ]?id|steuer-?identifikationsnummer|\bIdNr\b",
-           de_tax_id_valid),
-    IdRule("CA_SIN", _NUM.format(r"\d{3}[ -]?\d{3}[ -]?\d{3}"),
-           r"\bSIN\b|social insurance", ca_sin_valid),
-    IdRule("AU_MEDICARE_NUMBER", _NUM.format(r"\d{4} ?\d{5} ?\d(?: ?\d)?"),
-           r"\bmedicare\b", au_medicare_valid),
-    IdRule("TAX_ID", _NUM.format(r"\d{3} ?\d{3} ?\d{2,3}"),
-           r"\bTFN\b|tax file number", au_tfn_valid),
-    IdRule("BR_CPF", r"(?<![\w.-])\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w-])",
-           r"\bCPF\b", cpf_valid, standalone=True),
-    IdRule("BR_CPF", _NUM.format(r"\d{11}"), r"\bCPF\b", cpf_valid),
-    IdRule("SG_NRIC", r"(?<![A-Za-z0-9])[STFG]\d{7}[A-Z](?![A-Za-z0-9])",
-           r"\bNRIC\b|\bFIN\b", nric_valid, standalone=True),
-    # M-series FINs (issued from 2022): no official checksum is published, so
-    # format only, and only with an NRIC/FIN label.
-    IdRule("SG_NRIC", r"(?<![A-Za-z0-9])M\d{7}[A-Z](?![A-Za-z0-9])",
-           r"\bNRIC\b|\bFIN\b", lambda value: not _placeholder(_digits(value)),
-           has_checksum=False),
-    IdRule("DEVICE_IMEI", _NUM.format(r"\d{2}[ -]?\d{6}[ -]?\d{6}[ -]?\d"),
-           r"\bIMEI\b", imei_valid),
-    IdRule("IN_VOTER_ID", r"(?<![A-Za-z0-9])[A-Z]{3}\d{7}(?![A-Za-z0-9])",
-           r"\bvoter\b|\bEPIC\b|election\s+(?:card|commission)"
-           + _hi("मतदाता", r"निर्वाचन\s+आयोग"), voter_id_valid, has_checksum=False),
-    IdRule("DRIVERS_LICENSE",
-           r"(?<![A-Za-z0-9])[A-Z]{2}[ -]?\d{2}[ -]?\d{4}[ -]?\d{7}(?![A-Za-z0-9])",
-           r"driv(?:er'?s?|ing)\s+licen[cs]e|\bDL\b"
-           + _hi(r"ड्राइविंग\s+लाइसे(?:ं|न्)स", r"चाल[कन]\s+अनुज्ञप्ति"),
-           in_driving_licence_valid, has_checksum=False),
-    IdRule("JP_MY_NUMBER", _NUM.format(r"\d{4}[ -]?\d{4}[ -]?\d{4}"),
-           r"my ?number|individual number|マイナンバー|個人番号", my_number_valid),
-    # India (Wave 1). GSTIN carries a checksum and the holder's PAN, so it may
-    # stand alone; the others have no public checksum and need their label.
-    IdRule("IN_GSTIN", r"(?<![A-Za-z0-9])\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
-           r"(?![A-Za-z0-9])", r"\bGSTIN\b|\bGST\b" + _hi("जीएसटी", "जीएसटीआईएन"),
-           gstin_valid, standalone=True),
-    IdRule("ROUTING_NUMBER", r"(?<![A-Za-z0-9])[A-Z]{4}0[A-Z0-9]{6}(?![A-Za-z0-9])",
-           r"\bIFSC\b" + _hi("आईएफएससी"), _not_placeholder, has_checksum=False),
-    # gap T41: US routing numbers. Nine-digit numbers are everywhere, so a label is needed.
-    IdRule("ROUTING_NUMBER", _NUM.format(r"\d{9}"),
-           r"\brouting\b|\bABA\b|\bRTN\b|\btransit\s+(?:number|no)", aba_valid),
-    IdRule("IN_UPI_ID", r"(?<![\w.@-])[A-Za-z0-9][A-Za-z0-9._-]{1,255}@[A-Za-z]{2,64}"
-           r"(?![\w.@-])", r"\bUPI\b|\bVPA\b" + _hi("यूपीआई"), lambda value: True,
-           has_checksum=False),
-    IdRule("IN_UAN", _NUM.format(r"\d{12}"), r"\bUAN\b|universal account number",
-           _not_placeholder, has_checksum=False),
-    IdRule("IN_ABHA", _NUM.format(r"\d{2}-?\d{4}-?\d{4}-?\d{4}"),
-           # Not आभा: it is also a common given name.
-           r"\bABHA\b|health (?:id|account)" + _hi(r"स्वास्थ्य\s+(?:खाता|आईडी)"),
-           _not_placeholder, has_checksum=False),
-    IdRule("IN_CKYC", _NUM.format(r"\d{14}"), r"\bC-?KYC(?:R)?\b|\bKIN\b",
-           _not_placeholder, has_checksum=False),
-    IdRule("VEHICLE_ID",
-           r"(?<![A-Za-z0-9])[A-Z]{2}[ -]?\d{1,2}[ -]?[A-Z]{1,3}[ -]?\d{4}(?![A-Za-z0-9])",
-           r"\bRC\b|registration|vehicle\s+(?:no|number)"
-           + _hi("पंजीकरण", "पंजीयन", r"वाहन\s+(?:संख्या|नंबर|क्रमांक)"),
-           in_vehicle_registration_valid, has_checksum=False),
-    IdRule("IN_RATION_CARD", r"(?<![A-Za-z0-9])(?=[A-Z0-9/-]*\d{4})[A-Z0-9][A-Z0-9/-]{7,19}"
-           r"(?![A-Za-z0-9])", r"ration\s+card" + _hi(r"राशन\s+कार्ड"), _not_placeholder,
-           has_checksum=False),
-]
+CHECKS: dict[str, Callable[[str], bool]] = {
+    "aadhaar": aadhaar_valid, "pan": pan_valid, "nhs": nhs_valid, "uk_ni": uk_ni_valid,
+    "iban": iban_valid, "aba": aba_valid, "de_tax_id": de_tax_id_valid, "ca_sin": ca_sin_valid,
+    "au_medicare": au_medicare_valid, "au_tfn": au_tfn_valid, "cpf": cpf_valid,
+    "nric": nric_valid, "my_number": my_number_valid, "imei": imei_valid,
+    "voter_id": voter_id_valid, "in_driving_licence": in_driving_licence_valid,
+    "gstin": gstin_valid, "in_vehicle_registration": in_vehicle_registration_valid,
+    "not_placeholder": _not_placeholder, "any": _any_value,
+}
+
+# Script -> the letters a label in it must not touch on either side; None: no edge check.
+# "\b" is wrong for Devanagari: a word ending in a vowel sign (मतदाता) has no word boundary
+# after it, because the sign is a mark, not a letter; the edges are therefore "no Devanagari
+# letter or sign on either side", which also keeps a label from matching inside a longer word
+# (आधार in आधारभूत). Thai writes words without spaces, so a Thai label has no edges at all.
+SCRIPT_EDGES: dict[str, str | None] = {"devanagari": "\u0900-\u097F", "thai": None}
+
+# The order packs load in; within a pack, rules keep file order. An earlier rule for an entity
+# comes before a later one for the same entity (India's IFSC before the US routing number).
+PACK_ORDER: tuple[str, ...] = ("in", "uk", "intl", "de", "ca", "au", "br", "sg", "jp", "us")
+PACKS_DIR = Path(__file__).with_name("packs")
+_PACK_KEYS = {"description", "rules"}
+_RULE_KEYS = {"entity", "pattern", "labels", "script_labels", "check", "has_checksum",
+              "standalone"}
+
+
+class PackError(ValueError):
+    """A country pack that cannot be loaded; the message starts with its file name."""
+
+
+def script_label(script: str, *phrases: str) -> str:
+    """Alternatives in a non-Latin script, to append to a label's regex. These labels only say
+    where to look; the number's own format and check still decide, as for English labels."""
+    edge = SCRIPT_EDGES[script]
+    if edge is None:
+        return "".join(f"|{phrase}" for phrase in phrases)
+    return "".join(rf"|(?<![{edge}]){phrase}(?![{edge}])" for phrase in phrases)
+
+
+def _rule(name: str, index: int, raw: Any) -> IdRule:
+    where = f"{name}: rule {index}"
+    if not isinstance(raw, dict):
+        raise PackError(f"{where}: not a mapping")
+    for key in raw:
+        if key not in _RULE_KEYS:
+            raise PackError(f"{where}: unknown key {key}")
+    for key in ("entity", "pattern", "labels", "check"):
+        if key not in raw:
+            raise PackError(f"{where}: missing {key}")
+    if raw["check"] not in CHECKS:
+        raise PackError(f"{where}: unknown check {raw['check']}")
+    label = "|".join(raw["labels"])
+    for script, phrases in (raw.get("script_labels") or {}).items():
+        if script not in SCRIPT_EDGES:
+            raise PackError(f"{where}: unknown script {script}")
+        label += script_label(script, *phrases)
+    for part, regex in (("pattern", raw["pattern"]), ("label", label)):
+        try:
+            re.compile(regex)
+        except re.error as error:
+            raise PackError(f"{where}: {part} does not compile ({error})") from error
+    return IdRule(raw["entity"], raw["pattern"], label, CHECKS[raw["check"]],
+                  has_checksum=bool(raw.get("has_checksum", True)),
+                  standalone=bool(raw.get("standalone", False)))
+
+
+def load_packs(directory: Path = PACKS_DIR) -> list[IdRule]:
+    files = {path.stem: path for path in sorted(directory.glob("*.yaml"))}
+    for stem in files:
+        if stem not in PACK_ORDER:
+            raise PackError(f"{stem}.yaml: not in PACK_ORDER")
+    rules: list[IdRule] = []
+    for stem in PACK_ORDER:
+        if stem not in files:
+            raise PackError(f"{stem}.yaml: in PACK_ORDER but missing")
+        name = files[stem].name
+        try:
+            pack = yaml.safe_load(files[stem].read_text(encoding="utf-8"))
+        except yaml.YAMLError as error:
+            raise PackError(f"{name}: not valid YAML ({error})") from error
+        if not isinstance(pack, dict) or "rules" not in pack:
+            raise PackError(f"{name}: needs a rules list")
+        for key in pack:
+            if key not in _PACK_KEYS:
+                raise PackError(f"{name}: unknown key {key}")
+        rules += [_rule(name, index, raw) for index, raw in enumerate(pack["rules"] or [], 1)]
+    return rules
+
+
+ID_RULES = load_packs()
 
 
 def label_before(text: str, start: int, label: str, window: int = 40) -> bool:

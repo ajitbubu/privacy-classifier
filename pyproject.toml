@@ -122,6 +122,10 @@ privacy-scan = "pii_app.cli:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+# gap T85 slice: the country ID packs ship with the package
+[tool.setuptools.package-data]
+"pii_app.detectors" = ["packs/*.yaml"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 # gap T35c: tests import shared fixtures from each other across the two folders.
