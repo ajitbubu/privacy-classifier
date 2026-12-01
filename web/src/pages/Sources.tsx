@@ -44,6 +44,7 @@ import mongodbLogo from "../assets/connectors/mongodb.png";
 import outreachLogo from "../assets/connectors/outreach.png";
 import s3Logo from "../assets/connectors/s3.png";
 import salesforceLogo from "../assets/connectors/salesforce.png";
+import sapLogo from "../assets/connectors/sap.png";
 import slackLogo from "../assets/connectors/slack.png";
 
 const format = (n: number) => n.toLocaleString("en-US");
@@ -112,6 +113,12 @@ export const CONNECTORS: Connector[] = [
     examples: "The mailboxes you list: each message, its bodies and its attachments",
     auth: "An app registration with Mail.Read, narrowed to those mailboxes",
     template: JOB("<mailboxes-name>", "  kind: m365mail\n  tenant_id: <tenant-id>\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  mailboxes: [<hr>@<tenant>.com]") },
+  // gap T105
+  { kind: "sap_rfc", category: "Database",
+    name: "SAP ECC / S/4 tables (RFC)", group: "databases", icon: logo(sapLogo),
+    examples: "ABAP tables (KNA1, LFA1, ADRC, BUT000, PA0002...) through RFC_READ_TABLE over https; sampled, full or field names only",
+    auth: "An RFC user with display access to the tables (Basic, over https)",
+    template: JOB("<system-name>", "  kind: sap_rfc\n  base_url: https://<sap-host>:<https-port>\n  sap_client: \"100\"\n  user: <rfc-user>\n  password_secret: /run/secrets/<password-file>") },
   // gap T56
   { kind: "mongodb", category: "Database",
     name: "MongoDB", group: "databases", icon: logo(mongodbLogo),

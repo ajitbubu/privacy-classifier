@@ -483,6 +483,38 @@ class Db2iForm(_Rows):
     _host = field_validator("host")(_host)
 
 
+def _sap_base_url(value: str) -> str:
+    """gap T105: the system's https ICM address, scheme, host and port only."""
+    from ..connectors.base import SourceError
+    from ..connectors.sap_rfc import check_base_url
+
+    value = _https_url(value)
+    try:
+        return check_base_url(value)
+    except SourceError:
+        raise ValueError("must be https://<host>:<port>, with no path") from None
+
+
+def _sap_default_tables() -> list[str]:
+    from ..connectors.sap_rfc import DEFAULT_TABLES
+
+    return list(DEFAULT_TABLES)
+
+
+class SapRfcForm(_Rows):
+    """gap T105: an SAP system's https address, its client, an RFC user and the tables."""
+    base_url: str = Field(max_length=2048, json_schema_extra=_meta(
+        "System URL", bound=True, host=True, hint="https://<host>:<port>, the system's ICM https port"))
+    sap_client: str = Field(pattern=r"^[0-9]{3}$", json_schema_extra=_meta(
+        "Client", bound=True, hint="Three digits, for example 100"))
+    user: str = Field(min_length=1, max_length=40, json_schema_extra=_meta("RFC user", bound=True))
+    tables: list[Annotated[str, Field(pattern=r"^[A-Z0-9_/]{1,30}$")]] = Field(
+        default_factory=_sap_default_tables, min_length=1, max_length=500, json_schema_extra=_meta(
+            "Tables", hint="default: KNA1, LFA1, ADRC, ADR6, ADR2, BUT000, PA0002, PA0006, PA0009, PA0105"))
+
+    _base = field_validator("base_url")(_sap_base_url)
+
+
 class PasswordOnly(_Form):
     password: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Password"))
 
@@ -511,6 +543,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "highspot": (HighspotForm, HighspotSecret, "Highspot"),  # gap T100
     "firebase": (FirebaseForm, FirebaseSecret, "Firebase"),  # gap T101
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
+    "sap_rfc": (SapRfcForm, PasswordOnly, "SAP ECC / S/4 tables (RFC)"),  # gap T105
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
 OPTIONAL_CREDENTIALS = {"s3"}
@@ -698,6 +731,14 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             scopes=("openid", "email", "https://www.googleapis.com/auth/drive.readonly"))),
     "db2i": (AuthMethod("password", "IBM i user · password", ("user",), ("password",), (
         "A user profile with *USE on the libraries to scan, and nothing more.",)),),
+    "sap_rfc": (AuthMethod(  # gap T105
+        "password", "RFC user · password (Basic, over https)", ("user",), ("password",), (
+            "Basis activates the ICF service /sap/bc/soap/rfc (transaction SICF) on the client to "
+            "scan, reachable over https from this server.",
+            "A system user (type B or C) for the scanner, with S_RFC for the function modules "
+            "RFC_READ_TABLE and DDIF_FIELDINFO_GET (function groups SDTX and SDIFRUNTIME), and "
+            "S_TABU_DIS or S_TABU_NAM with display only (activity 03) for the tables to scan.",
+            "Nothing that changes data: the scanner only reads.")),),
 }
 # web W43a: what to scan rather than where or how to connect; shown closed by default
 SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases", "since_days"}
@@ -1164,6 +1205,9 @@ def _source(kind: str, form: dict[str, Any],
                     {"client_secret_secret": credentials["client_secret"],
                      "refresh_token_secret": credentials["refresh_token"]})
         return source, {"credentials_secret": credentials["service_account_json"]}
+    if kind == "sap_rfc":  # gap T105
+        return ({"kind": "sap_rfc", **{k: form[k] for k in ("base_url", "sap_client", "user", "tables")},
+                 **common}, {"password_secret": credentials["password"]})
     if kind == "db2i":
         return ({"kind": "db2i", "host": form["host"], "user": form["user"],
                  "libraries": form["libraries"], "tls": form["tls"], **common},

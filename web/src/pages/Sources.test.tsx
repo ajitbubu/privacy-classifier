@@ -72,7 +72,8 @@ describe("Sources", () => {
     expect(salesforce.textContent).toContain("CRM");
     expect(salesforce.textContent).toContain("Available");
     for (const [name, category] of [["Outreach", "CRM"], ["Slack", "Chat"], ["Highspot", "Content"],
-                                    ["Firebase", "Database"]]) {  // gap T98-T101
+                                    ["Firebase", "Database"],
+                                    ["SAP ECC / S/4 tables (RFC)", "Database"]]) {  // gap T98-T101, T105
       const card = cards.find((c) => c.textContent?.includes(name))!;
       expect(card.textContent).toContain(category);
       expect(card.textContent).toContain("Available");
@@ -392,7 +393,7 @@ describe("Sources", () => {
                               ["Amazon S3 and compatible stores", "s3"],
                               ["Microsoft 365 Mail", "m365mail"],
                               ["HubSpot", "hubspot"], ["Outreach", "outreach"], ["Slack", "slack"], ["Highspot", "highspot"],
-                              ["Firebase", "firebase"]]) {
+                              ["Firebase", "firebase"], ["SAP ECC / S/4 tables (RFC)", "sap"]]) {
       const img = card(name).querySelector<HTMLImageElement>(".src-cat-icon img")!;
       expect(img.getAttribute("src")).toContain(file);
       expect(img.getAttribute("alt")).toBe("");  // the name is next to it
