@@ -35,6 +35,7 @@ import { formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
+import firebaseLogo from "../assets/connectors/firebase.png";
 import gdriveLogo from "../assets/connectors/gdrive.png";
 import highspotLogo from "../assets/connectors/highspot.png";
 import hubspotLogo from "../assets/connectors/hubspot.png";
@@ -129,6 +130,12 @@ export const CONNECTORS: Connector[] = [
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
+  // gap T101
+  { kind: "firebase", category: "Database",
+    name: "Firebase", group: "databases", icon: logo(firebaseLogo),
+    examples: "Firestore collections, Authentication users, Storage files and Realtime Database keys; sampled, full or field names only",
+    auth: "A service account with viewer roles only (its JSON key)",
+    template: JOB("<project-name>", "  kind: firebase\n  project_id: <project-id>\n  credentials_secret: /run/secrets/<service-account-key-file>") },
   // gap T100
   { kind: "highspot", category: "Content",
     name: "Highspot", group: "cloud", icon: logo(highspotLogo),

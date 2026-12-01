@@ -465,6 +465,51 @@ class GoogleDriveSource(_Strict):
         return self
 
 
+class FirebaseSource(_Strict):
+    """Firebase: Firestore, Authentication users, Storage files and the Realtime Database of one
+    project (connectors/firebase.py; gap T101). The service account's JSON key lives in a mounted
+    secret file, never in the job file."""
+
+    kind: Literal["firebase"]
+    project_id: str = Field(pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$")  # Google Cloud's rule
+    credentials_secret: str
+    firestore: bool = True
+    users: bool = True
+    storage: bool = True
+    realtime_database: bool = True
+    database: str = Field(default="(default)", pattern=r"^(\(default\)|[a-z][a-z0-9-]{3,62})$")
+    database_url: str | None = None  # default: https://<project_id>-default-rtdb.firebaseio.com
+    storage_bucket: str | None = Field(default=None, pattern=r"^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$")
+    include: list[str] = Field(default_factory=lambda: ["*"])  # collection ids, database keys
+    exclude: list[str] = Field(default_factory=list)
+    file_include: list[str] = Field(default_factory=lambda: ["**"])  # Storage paths
+    file_exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    firestore_url: str = "https://firestore.googleapis.com"
+    auth_url: str = "https://identitytoolkit.googleapis.com"
+    storage_url: str = "https://storage.googleapis.com"
+    token_url: str = "https://oauth2.googleapis.com/token"
+
+    @model_validator(mode="after")
+    def _checks(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.firebase import check_database_url
+        from ..connectors.http import check_endpoint
+
+        if not (self.firestore or self.users or self.storage or self.realtime_database):
+            raise ValueError("choose at least one part: firestore, users, storage, realtime_database")
+        try:
+            for url in (self.firestore_url, self.auth_url, self.storage_url, self.token_url):
+                check_endpoint(url, "firebase_endpoint_not_https")
+            if self.database_url is not None:
+                check_database_url(self.database_url)
+        except SourceError:
+            raise ValueError("endpoints must be https; database_url on firebaseio.com or "
+                             "firebasedatabase.app") from None
+        return self
+
+
 class MongoSource(_Strict):
     """MongoDB collections (connectors/mongodb.py; `mongodb` extra; gap T56). The URL holds a
     password, so it lives in a mounted secret file, never in the job file."""
@@ -549,7 +594,8 @@ class Job(_Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
-             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource | HighspotSource) = Field(
+             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource | HighspotSource
+             | FirebaseSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -777,6 +823,19 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             api_url=source.api_url, client_key=source.client_key,
             client_secret_secret=source.client_secret_secret, include=source.include,
             exclude=source.exclude)
+    if source.kind == "firebase":  # gap T101
+        from ..connectors.firebase import FirebaseConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return FirebaseConnector(
+            project_id=source.project_id, credentials_secret=source.credentials_secret,
+            firestore=source.firestore, users=source.users, storage=source.storage,
+            realtime_database=source.realtime_database, database=source.database,
+            database_url=source.database_url, storage_bucket=source.storage_bucket,
+            include=source.include, exclude=source.exclude, file_include=source.file_include,
+            file_exclude=source.file_exclude, mode=source.mode, sample_rows=source.sample_rows,
+            mask=mask, firestore_url=source.firestore_url, auth_url=source.auth_url,
+            storage_url=source.storage_url, token_url=source.token_url)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 
