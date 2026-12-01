@@ -17,7 +17,7 @@
  * recorded; Scan Now asks that scheduler to run it, offered only while it is running. A source
  * added here has an on/off switch for its schedule (off: Scan Now still runs it).
  */
-import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
+import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, Users, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -124,6 +124,12 @@ export const CONNECTORS: Connector[] = [
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
+  // gap T97
+  { kind: "hubspot", category: "CRM",
+    name: "HubSpot", group: "databases", icon: Users,
+    examples: "One asset per object (contacts, companies, deals, notes, custom objects); sampled, full or property names only",
+    auth: "A private app with read scopes only (its access token in a file)",
+    template: JOB("<account-name>", "  kind: hubspot\n  access_token_secret: /run/secrets/<access-token-file>") },
 ];
 
 // gap T64: every connector the catalog named is now built; the line shows only if one is not

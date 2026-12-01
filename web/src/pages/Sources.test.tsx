@@ -72,7 +72,10 @@ describe("Sources", () => {
     const salesforce = cards.find((c) => c.textContent?.includes("Salesforce"))!;
     expect(salesforce.textContent).toContain("CRM");
     expect(salesforce.textContent).toContain("Available");
-    const sql = cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
+    const hubspot = cards.find((c) => c.textContent?.includes("HubSpot"))!;  // gap T97
+    expect(hubspot.textContent).toContain("CRM");
+    expect(hubspot.textContent).toContain("Available");
+    const sql =cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
     expect(sql.textContent).toContain("payroll · Working");  // its one connection and its state
     expect(within(section).getByRole("button", { name: /SQL database/ })).toBeTruthy();
     expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
