@@ -21,12 +21,15 @@ code and its tests, not from a deployed stack.
 | `Store error:` (exit code 3) | [migration-failure.md](migration-failure.md) |
 | Setting up tokenize, giving someone the detokenize permission, an erasure request, or `vault_*` codes | [vault.md](vault.md) |
 | Scanning an IBM i system (DB2 for i), or `db2i_*` and `java_runtime_missing` codes | [db2-for-i.md](db2-for-i.md) |
+| Scanning SAP ECC / S/4 tables through RFC, or `sap_rfc_*` codes | [sap-rfc.md](sap-rfc.md) |
 | Scanning a Salesforce org, or `salesforce_*` codes | [salesforce.md](salesforce.md) |
 | Scanning a HubSpot account, or `hubspot_*` codes | [hubspot.md](hubspot.md) |
 | Scanning an Outreach org, or `outreach_*` codes | [outreach.md](outreach.md) |
 | Scanning Slack channels, or `slack_*` codes | [slack.md](slack.md) |
 | Scanning a Highspot instance, or `highspot_*` codes | [highspot.md](highspot.md) |
 | Scanning a Firebase project, or `firebase_*` codes | [firebase.md](firebase.md) |
+| Scanning SAP S/4HANA through OData, or `s4hana_*` codes | [s4hana.md](s4hana.md) |
+| Scanning SAP SuccessFactors, or `successfactors_*` codes | [successfactors.md](successfactors.md) |
 | Scanning Google Drive, or `gdrive_*` codes | [google-drive.md](google-drive.md) |
 | Scanning a user's OneDrive, or `onedrive_*` codes | [onedrive.md](onedrive.md) |
 | Scanning Microsoft 365 mailboxes, or `m365mail_*` codes | [m365-mail.md](m365-mail.md) |
@@ -35,6 +38,7 @@ code and its tests, not from a deployed stack.
 | Scanning MySQL or MariaDB, or a transformed copy to one | [mysql.md](mysql.md) |
 | Scanning Oracle | [oracle.md](oracle.md) |
 | Scanning SQL Server | [sqlserver.md](sqlserver.md) |
+| Scanning SAP HANA | [sap-hana.md](sap-hana.md) |
 
 ## Exit codes of `privacy-scan run`
 

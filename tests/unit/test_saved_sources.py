@@ -38,12 +38,13 @@ def test_every_kind_has_a_form_and_secrets_are_credentials_only():
     kinds = {k["kind"]: k for k in saved.form_schema()["kinds"]}
     assert set(kinds) == {"fs", "sql", "mongodb", "s3", "sftp", "sharepoint", "salesforce",
                           "gdrive", "db2i", "onedrive", "m365mail", "spserver", "hubspot",
-                          "outreach", "slack", "highspot", "firebase"}
+                          "outreach", "slack", "highspot", "firebase", "s4hana", "successfactors", "sap_rfc"}
     for kind in kinds.values():
         assert all(f["type"] != "secret" for f in kind["fields"])
         assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])
     sql = {f["name"]: f for f in kinds["sql"]["fields"]}
-    assert sql["engine"]["options"] == ["postgresql", "mysql", "mariadb", "oracle", "mssql"]  # never sqlite
+    assert sql["engine"]["options"] == ["postgresql", "mysql", "mariadb", "oracle", "mssql",
+                                        "hana"]  # never sqlite; gap T104: hana
     assert sql["host"]["host"] and sql["host"]["bound"] and not sql["database"]["bound"]
     assert [f["name"] for f in kinds["sql"]["fields"]][-1] == "exclude"  # reading options last
 

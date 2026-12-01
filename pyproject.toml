@@ -93,6 +93,13 @@ spserver = [
 mssql = [
     "pymssql>=2.3,<3",
 ]
+# SAP HANA sources (gap T104): sqlalchemy-hana (Apache 2.0) on hdbcli, SAP's driver. hdbcli is
+# under the SAP Developer License Agreement, not an open-source licence: not in the default
+# image, and docs/runbooks/sap-hana.md carries the note for legal review.
+hana = [
+    "hdbcli>=2.20,<3",
+    "sqlalchemy-hana>=4,<6",
+]
 # Oracle sources (gap T61): python-oracledb (Apache 2.0 or UPL) in thin mode, no Oracle Client
 oracle = [
     "oracledb>=2.5,<4",

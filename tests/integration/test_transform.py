@@ -248,6 +248,9 @@ def test_refusals_before_anything_is_written(env, tmp_path):
     oracle.write_text("mssql://u:p@db.internal/crm")  # gap T62: SQL Server too
     with pytest.raises(TransformError, match="target_engine_unsupported"):
         transform_job(_job(env, target_url_secret=str(oracle)), Pipeline(), _settings(env))
+    oracle.write_text("hana://u:p@db.internal:30015")  # gap T104: SAP HANA too
+    with pytest.raises(TransformError, match="target_engine_unsupported"):
+        transform_job(_job(env, target_url_secret=str(oracle)), Pipeline(), _settings(env))
     engine = admin_engine(env["target"])
     names = sa.inspect(engine).get_table_names(schema=env["schema"]) if (
         env["schema"] is None or sa.inspect(engine).has_schema(env["schema"])) else []

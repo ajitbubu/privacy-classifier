@@ -141,21 +141,24 @@ class FsForm(_Form):
 
 
 class SqlForm(_Rows):
-    engine: Literal["postgresql", "mysql", "mariadb", "oracle", "mssql"] = Field(  # gap T61, T62
-        json_schema_extra=_meta("Database", bound=True, options={
+    engine: Literal["postgresql", "mysql", "mariadb", "oracle", "mssql", "hana"] = Field(
+        json_schema_extra=_meta("Database", bound=True, options={  # gap T61, T62, T104
             "postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "oracle": "Oracle",
-            "mssql": "SQL Server"}))
+            "mssql": "SQL Server", "hana": "SAP HANA"}))
     host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
-    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
+    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta(
+        "Port", bound=True, hint="Default: the database's usual port; SAP HANA 30015, "
+        "SAP HANA Cloud 443"))
     database: str = Field(pattern=r"^[^/?#@\s]{1,128}$", json_schema_extra=_meta(
-        "Database name", hint="On Oracle, the service name (FREEPDB1)"))
+        "Database name", hint="On Oracle, the service name (FREEPDB1); on SAP HANA, the schema "
+        "to read"))
     username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
     tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta(
         "TLS", bound=True, options=TLS_WORDS,
         hint="The certificate is checked against this server's trusted authorities"))
     schemas: list[Name] | None = Field(None, max_length=50, json_schema_extra=_meta(
-        "Schemas", hint="On MySQL and MariaDB, databases; on Oracle, the owners (users); "
-        "default: the database above, or on Oracle the user's own"))
+        "Schemas", hint="On MySQL and MariaDB, databases; on Oracle, the owners (users); on SAP "
+        "HANA, schemas; default: the database above, or on Oracle the user's own"))
     include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
     exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
 
@@ -446,6 +449,113 @@ class FirebaseSecret(_Form):
         "Service account key", multiline=True, hint="The JSON key file's content"))
 
 
+def _optional_https(value: str | None) -> str | None:
+    return None if value is None or not value.strip() else _https_url(value)
+
+
+def _s4hana_url(value: str) -> str:
+    """gap T102: the system's https URL, with no user, query or fragment."""
+    from ..connectors.base import SourceError
+    from ..connectors.s4hana import check_base_url
+
+    value = _https_url(value)
+    try:
+        return check_base_url(value)
+    except SourceError:
+        raise ValueError("must be the system's https URL, without a query") from None
+
+
+def _s4hana_service(value: str) -> str:
+    """gap T102: an OData service path."""
+    from ..connectors.base import SourceError
+    from ..connectors.s4hana import check_service
+
+    try:
+        return check_service(value.strip())
+    except SourceError:
+        raise ValueError("must be a service path such as /sap/opu/odata/sap/API_BUSINESS_PARTNER") from None
+
+
+S4Service = Annotated[str, Field(min_length=2, max_length=1024)]
+SapUser = Annotated[str, Field(pattern=r"^[^:\s]{1,256}$")]
+
+
+class S4HanaForm(_Rows):
+    """gap T102: an S/4HANA system's OData services, Basic or OAuth 2.0 client credentials."""
+    base_url: str = Field(max_length=2048, json_schema_extra=_meta(
+        "System URL", bound=True, host=True,
+        hint="https://my-s4.example.com; S/4HANA Cloud: https://<tenant>-api.s4hana.cloud.sap"))
+    sap_client: str | None = Field(None, pattern=r"^[0-9]{3}$", json_schema_extra=_meta(
+        "Client", bound=True, hint="sap-client, three digits; empty: the system's default"))
+    services: list[S4Service] = Field(
+        default_factory=lambda: ["/sap/opu/odata/sap/API_BUSINESS_PARTNER"], min_length=1,
+        max_length=50, json_schema_extra=_meta("Services", hint="OData v2 service paths"))
+    username: SapUser | None = Field(None, json_schema_extra=_meta(
+        "User", bound=True, hint="The communication user"))
+    token_url: str | None = Field(None, max_length=2048, json_schema_extra=_meta(
+        "Token URL", bound=True, host=True, hint="https://<host>/sap/bc/sec/oauth2/token?sap-client=<NNN>"))
+    client_id: str | None = Field(None, min_length=1, max_length=255, json_schema_extra=_meta(
+        "Client ID", bound=True))
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta(
+        "Entity sets", hint="A_BusinessPartner, A_AddressEmailAddress..."))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _base_url = field_validator("base_url")(_s4hana_url)
+    _token_url = field_validator("token_url")(_optional_https)
+
+    @field_validator("services")
+    @classmethod
+    def _services(cls, value: list[str]) -> list[str]:
+        return [_s4hana_service(path) for path in value]
+
+
+class S4HanaSecrets(_Form):
+    """gap T102: the user's password, or the OAuth client's secret (which, METHODS says)."""
+    password: str | None = Field(None, min_length=1, max_length=1024, json_schema_extra=_meta("Password"))
+    client_secret: str | None = Field(None, min_length=1, max_length=1024, json_schema_extra=_meta(
+        "Client secret"))
+
+
+def _successfactors_url(value: str) -> str:
+    """gap T103: an https URL on a SuccessFactors API host."""
+    from ..connectors.base import SourceError
+    from ..connectors.successfactors import check_api_url
+
+    value = _https_url(value)
+    try:
+        return check_api_url(value)
+    except SourceError:
+        raise ValueError("must be the SuccessFactors API host's URL") from None
+
+
+class SuccessFactorsForm(_Rows):
+    """gap T103: an instance's API host and company, the entities to read, and the API user."""
+    api_url: str = Field(max_length=2048, json_schema_extra=_meta(
+        "API URL", bound=True, host=True, hint="https://api4.successfactors.com (your data centre's API server)"))
+    company_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$", json_schema_extra=_meta(
+        "Company ID", bound=True))
+    entities: list[Annotated[str, Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")]] = Field(
+        default_factory=lambda: ["User", "PerPerson", "PerPersonal", "PerEmail", "PerPhone",
+                                 "PerAddressDEFLT", "PerNationalId", "PerEmergencyContacts",
+                                 "EmpEmployment", "EmpJob"],
+        min_length=1, max_length=200, json_schema_extra=_meta("Entities"))
+    client_id: str | None = Field(None, min_length=1, max_length=255, json_schema_extra=_meta(
+        "API key", bound=True, hint="The OAuth client application's API key"))
+    user_id: SapUser | None = Field(None, json_schema_extra=_meta(
+        "User ID", bound=True, hint="The API user the scanner reads as"))
+    username: SapUser | None = Field(None, json_schema_extra=_meta(
+        "User name", bound=True, hint="Without @company: it is added"))
+
+    _api = field_validator("api_url")(_successfactors_url)
+
+
+class SuccessFactorsSecrets(_Form):
+    """gap T103: the X.509 private key (SAML bearer), or the password (Basic)."""
+    private_key: str | None = Field(None, min_length=16, max_length=16_384, json_schema_extra=_meta(
+        "Private key", multiline=True, hint="PEM, or the base64 text SuccessFactors shows; never sent"))
+    password: str | None = Field(None, min_length=1, max_length=1024, json_schema_extra=_meta("Password"))
+
+
 
 class GoogleDriveForm(_Form):
     folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
@@ -483,6 +593,38 @@ class Db2iForm(_Rows):
     _host = field_validator("host")(_host)
 
 
+def _sap_base_url(value: str) -> str:
+    """gap T105: the system's https ICM address, scheme, host and port only."""
+    from ..connectors.base import SourceError
+    from ..connectors.sap_rfc import check_base_url
+
+    value = _https_url(value)
+    try:
+        return check_base_url(value)
+    except SourceError:
+        raise ValueError("must be https://<host>:<port>, with no path") from None
+
+
+def _sap_default_tables() -> list[str]:
+    from ..connectors.sap_rfc import DEFAULT_TABLES
+
+    return list(DEFAULT_TABLES)
+
+
+class SapRfcForm(_Rows):
+    """gap T105: an SAP system's https address, its client, an RFC user and the tables."""
+    base_url: str = Field(max_length=2048, json_schema_extra=_meta(
+        "System URL", bound=True, host=True, hint="https://<host>:<port>, the system's ICM https port"))
+    sap_client: str = Field(pattern=r"^[0-9]{3}$", json_schema_extra=_meta(
+        "Client", bound=True, hint="Three digits, for example 100"))
+    user: str = Field(min_length=1, max_length=40, json_schema_extra=_meta("RFC user", bound=True))
+    tables: list[Annotated[str, Field(pattern=r"^[A-Z0-9_/]{1,30}$")]] = Field(
+        default_factory=_sap_default_tables, min_length=1, max_length=500, json_schema_extra=_meta(
+            "Tables", hint="default: KNA1, LFA1, ADRC, ADR6, ADR2, BUT000, PA0002, PA0006, PA0009, PA0105"))
+
+    _base = field_validator("base_url")(_sap_base_url)
+
+
 class PasswordOnly(_Form):
     password: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Password"))
 
@@ -510,7 +652,10 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "slack": (SlackForm, BotToken, "Slack"),  # gap T99
     "highspot": (HighspotForm, HighspotSecret, "Highspot"),  # gap T100
     "firebase": (FirebaseForm, FirebaseSecret, "Firebase"),  # gap T101
+    "s4hana": (S4HanaForm, S4HanaSecrets, "SAP S/4HANA"),  # gap T102
+    "successfactors": (SuccessFactorsForm, SuccessFactorsSecrets, "SAP SuccessFactors"),  # gap T103
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
+    "sap_rfc": (SapRfcForm, PasswordOnly, "SAP ECC / S/4 tables (RFC)"),  # gap T105
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
 OPTIONAL_CREDENTIALS = {"s3"}
@@ -652,6 +797,34 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             "(Firestore), Firebase Authentication Viewer (users), Storage Object Viewer (files) "
             "and Firebase Realtime Database Viewer.",
             "A part the project does not use is counted, not an error.")),),
+    "s4hana": (  # gap T102
+        AuthMethod("basic", "Basic · communication user and password", ("username",), ("password",), (
+            "S/4HANA Cloud: a communication system for the scanner, a communication user with a "
+            "password, and a communication arrangement for each API to scan (SAP_COM_0008 for "
+            "Business Partner).",
+            "On premise: a technical user with display authorizations for the business data and "
+            "S_SERVICE for the services, which are activated in /IWFND/MAINT_SERVICE.",
+            "The scanner only reads (GET), and sends the password over https to the system "
+            "URL only.")),
+        AuthMethod("client_credentials", "OAuth 2.0 · client credentials",
+                   ("token_url", "client_id"), ("client_secret",), (
+            "An OAuth 2.0 client for the scanner, allowed the scopes of the services to scan "
+            "(on premise: SOAUTH2; S/4HANA Cloud: the communication arrangement's OAuth 2.0 "
+            "inbound settings).",
+            "The token URL is the system's token endpoint (with ?sap-client=<NNN> when the "
+            "system needs it). The secret goes to it only, the token to the system URL only."))),
+    "successfactors": (  # gap T103
+        AuthMethod("saml_bearer", "OAuth 2.0 · SAML bearer (API key and private key)",
+                   ("client_id", "user_id"), ("private_key",), (
+            "In Admin Center, Manage OAuth2 Client Applications, register an application for the "
+            "scanner and generate an X.509 certificate; keep its private key, and copy the API key.",
+            "The user ID is the API user the scanner reads as: give it a permission role with "
+            "read access to the employee data to scan (and API access), and nothing more.",
+            "The assertion is signed here; the private key is never sent.")),
+        AuthMethod("basic", "Basic · user name and password", ("username",), ("password",), (
+            "An API user with read access to the entities to scan, and API login permission.",
+            "SAP is retiring Basic authentication for the SuccessFactors API: prefer the SAML "
+            "bearer method."))),
     "highspot": (AuthMethod(  # gap T100
         "api_key", "API key · key and secret", ("api_url", "client_key"), ("client_secret",), (
             "Ask Highspot support to enable API access for your instance, if it is not.",
@@ -698,9 +871,18 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             scopes=("openid", "email", "https://www.googleapis.com/auth/drive.readonly"))),
     "db2i": (AuthMethod("password", "IBM i user · password", ("user",), ("password",), (
         "A user profile with *USE on the libraries to scan, and nothing more.",)),),
+    "sap_rfc": (AuthMethod(  # gap T105
+        "password", "RFC user · password (Basic, over https)", ("user",), ("password",), (
+            "Basis activates the ICF service /sap/bc/soap/rfc (transaction SICF) on the client to "
+            "scan, reachable over https from this server.",
+            "A system user (type B or C) for the scanner, with S_RFC for the function modules "
+            "RFC_READ_TABLE and DDIF_FIELDINFO_GET (function groups SDTX and SDIFRUNTIME), and "
+            "S_TABU_DIS or S_TABU_NAM with display only (activity 03) for the tables to scan.",
+            "Nothing that changes data: the scanner only reads.")),),
 }
 # web W43a: what to scan rather than where or how to connect; shown closed by default
-SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases", "since_days"}
+SCAN_FIELDS = {"include", "exclude", "mode", "sample_rows", "schemas", "databases", "since_days",
+               "entities"}  # gap T103
 
 
 # web W43b: a secret named instead of pasted: an environment variable or a file, by name only
@@ -1047,6 +1229,13 @@ def sql_url(form: dict[str, Any], password: str) -> str:
                                    host=form["host"], port=form["port"], database=form["database"],
                                    query={"encrypt": tls})
         return url.render_as_string(hide_password=False)
+    elif engine == "hana":  # gap T104: read by connectors/sql.hana_args; the database is a schema
+        url = sa.engine.URL.create(
+            "hana", username=form["username"], password=password, host=form["host"],
+            port=form["port"] or 30015, query={
+                "encrypt": "false" if tls == "off" else "true",
+                "sslValidateCertificate": "true" if tls == "verify" else "false"})
+        return url.render_as_string(hide_password=False)
     else:  # PyMySQL: any ssl option makes TLS required, never silently dropped
         if tls == "verify":
             query.update(ssl_ca=_system_ca(), ssl_check_hostname="true")
@@ -1084,7 +1273,10 @@ def _source(kind: str, form: dict[str, Any],
     if kind == "fs":
         return {"kind": "fs", "root": form["root"], **common}, {}
     if kind == "sql":
-        return ({"kind": "sql", "schemas": form["schemas"], **common},
+        schemas = form["schemas"]
+        if not schemas and form["engine"] == "hana":  # gap T104: the database field is a schema
+            schemas = [form["database"]]
+        return ({"kind": "sql", "schemas": schemas, **common},
                 {"url_secret": sql_url(form, credentials["password"])})
     if kind == "mongodb":
         return ({"kind": "mongodb", "databases": form["databases"], **common},
@@ -1143,6 +1335,20 @@ def _source(kind: str, form: dict[str, Any],
                     "project_id", "database", "database_url", "storage_bucket", "firestore", "users",
                     "storage", "realtime_database", "file_include", "file_exclude")}, **common},
                 {"credentials_secret": credentials["service_account_json"]})
+    if kind == "s4hana":  # gap T102: Basic, or OAuth 2.0 client credentials
+        source = {"kind": "s4hana", "base_url": form["base_url"], "services": form["services"],
+                  "sap_client": form["sap_client"], **common}
+        if method_of(kind, form).id == "basic":
+            return {**source, "username": form["username"]}, {"password_secret": credentials["password"]}
+        return ({**source, "token_url": form["token_url"], "client_id": form["client_id"]},
+                {"client_secret_secret": credentials["client_secret"]})
+    if kind == "successfactors":  # gap T103: SAML bearer, or Basic
+        source = {"kind": "successfactors", "api_url": form["api_url"],
+                  "company_id": form["company_id"], "entities": form["entities"], **common}
+        if method_of(kind, form).id == "basic":
+            return {**source, "username": form["username"]}, {"password_secret": credentials["password"]}
+        return ({**source, "client_id": form["client_id"], "user_id": form["user_id"]},
+                {"private_key_secret": credentials["private_key"]})
     if kind == "highspot":  # gap T100
         return ({"kind": "highspot", "api_url": form["api_url"], "client_key": form["client_key"],
                  "include": form["include"], "exclude": form["exclude"]},
@@ -1164,6 +1370,9 @@ def _source(kind: str, form: dict[str, Any],
                     {"client_secret_secret": credentials["client_secret"],
                      "refresh_token_secret": credentials["refresh_token"]})
         return source, {"credentials_secret": credentials["service_account_json"]}
+    if kind == "sap_rfc":  # gap T105
+        return ({"kind": "sap_rfc", **{k: form[k] for k in ("base_url", "sap_client", "user", "tables")},
+                 **common}, {"password_secret": credentials["password"]})
     if kind == "db2i":
         return ({"kind": "db2i", "host": form["host"], "user": form["user"],
                  "libraries": form["libraries"], "tls": form["tls"], **common},

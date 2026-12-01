@@ -72,7 +72,8 @@ describe("Sources", () => {
     expect(salesforce.textContent).toContain("CRM");
     expect(salesforce.textContent).toContain("Available");
     for (const [name, category] of [["Outreach", "CRM"], ["Slack", "Chat"], ["Highspot", "Content"],
-                                    ["Firebase", "Database"]]) {  // gap T98-T101
+                                    ["Firebase", "Database"], ["SAP S/4HANA", "Database"],
+                                    ["SAP SuccessFactors", "HR"], ["SAP ECC / S/4 tables (RFC)", "Database"]]) {  // gap T98-T103, T105
       const card = cards.find((c) => c.textContent?.includes(name))!;
       expect(card.textContent).toContain(category);
       expect(card.textContent).toContain("Available");
@@ -82,6 +83,11 @@ describe("Sources", () => {
     expect(hubspot.textContent).toContain("Available");
     const sql =cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
     expect(sql.textContent).toContain("payroll · Working");  // its one connection and its state
+    // gap T104: SAP HANA has its own card (the SAP logo), the SQL form with its engine chosen
+    const hana = cards.find((c) => c.querySelector(".src-cat-name")?.textContent === "SAP HANA")!;
+    expect(hana.textContent).toContain("Database");
+    expect(hana.textContent).toContain("Available");
+    expect(sql.textContent).not.toContain("SAP HANA");
     expect(within(section).getByRole("button", { name: /SQL database/ })).toBeTruthy();
     expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
     expect(NOT_AVAILABLE).not.toContain("OneDrive"); // gap T60
@@ -144,6 +150,7 @@ describe("Sources", () => {
     expect(yaml.textContent).toContain("kind: sql");
     expect(yaml.textContent).toContain("url_secret: /run/secrets/");
     expect(yaml.textContent).toContain("mysql://"); // gap T57
+    expect(yaml.textContent).not.toContain("hana://"); // gap T104: on the SAP HANA card's own job file
     expect(drawer.textContent).toContain("Job file · finance-db.yaml");
     expect(drawer.textContent).toContain("privacy-scan sources test --job finance-db.yaml");
   });
@@ -392,7 +399,8 @@ describe("Sources", () => {
                               ["Amazon S3 and compatible stores", "s3"],
                               ["Microsoft 365 Mail", "m365mail"],
                               ["HubSpot", "hubspot"], ["Outreach", "outreach"], ["Slack", "slack"], ["Highspot", "highspot"],
-                              ["Firebase", "firebase"]]) {
+                              ["Firebase", "firebase"], ["SAP S/4HANA", "sap"], ["SAP SuccessFactors", "sap"],
+                              ["SAP HANA", "sap"], ["SAP ECC / S/4 tables (RFC)", "sap"]]) {
       const img = card(name).querySelector<HTMLImageElement>(".src-cat-icon img")!;
       expect(img.getAttribute("src")).toContain(file);
       expect(img.getAttribute("alt")).toBe("");  // the name is next to it
@@ -427,8 +435,8 @@ const FORMS = {
   kinds: [
     { kind: "sql", label: "SQL database", credentials_optional: false,
       fields: [
-        { ...FIELD, name: "engine", label: "Database", type: "select", options: ["postgresql", "mysql", "mariadb"], required: true, bound: true, default: "postgresql",
-          option_labels: { postgresql: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB" }, section: "connection" },
+        { ...FIELD, name: "engine", label: "Database", type: "select", options: ["postgresql", "mysql", "mariadb", "hana"], required: true, bound: true, default: "postgresql",
+          option_labels: { postgresql: "PostgreSQL", mysql: "MySQL", mariadb: "MariaDB", hana: "SAP HANA" }, section: "connection" },
         { ...FIELD, name: "host", label: "Host", type: "text", required: true, bound: true, host: true, section: "connection" },
         { ...FIELD, name: "port", label: "Port", type: "number", bound: true, section: "connection" },
         { ...FIELD, name: "database", label: "Database name", type: "text", required: true, section: "connection" },
@@ -545,6 +553,48 @@ describe("Sources: connect with credentials (web W24)", () => {
     await user.type(within(dialog).getByLabelText(/^Host/), "x");  // another host: trust again
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
     expect((tests[2].settings as Record<string, unknown>).host_key).toBeNull();
+  });
+
+  // gap T104: the SAP HANA card opens the SQL form with SAP HANA chosen; a saved HANA source is
+  // that card's connection, not the SQL database card's.
+  it("sets SAP HANA up from its own card", async () => {
+    const sent: Record<string, unknown>[] = [];
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] },
+      "POST /v1/source-tests": (init: RequestInit) => { sent.push(body(init)); return { ok: true, assets: 1, more: false, code: null }; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await catalog();
+    await user.click(await screen.findByRole("button", { name: "Set up SAP HANA" }));
+    const dialog = await screen.findByRole("dialog", { name: "SAP HANA configuration" });
+    await user.type(within(dialog).getByLabelText(/^Connection name/), "erp-hana");
+    await user.type(within(dialog).getByLabelText(/^Host/), "hana.internal");
+    await user.type(within(dialog).getByLabelText(/^Database name/), "SAPABAP1");
+    await user.type(within(dialog).getByLabelText(/^User/), "scanner");
+    await user.type(within(dialog).getByLabelText(/^Password/), "pw-not-real");
+    await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    expect((sent[0].settings as Record<string, unknown>).engine).toBe("hana");
+  });
+
+  it("counts a saved SAP HANA source on the SAP HANA card", async () => {
+    const saved = { name: "erp-hana", kind: "sql", interval_minutes: null, created_by: "alex", created_ms: 1, scan_requested: false,
+                    settings: { engine: "hana", host: "hana.internal", port: 30015, database: "SAPABAP1", username: "scanner", include: ["*"] },
+                    credentials: { set: true, set_by: "alex", set_ms: 1_700_000_000_000 } };
+    mockFetch({
+      "GET /v1/sources": { sources: [source("x", { name: "erp-hana", kind: "sql", saved_source: true })] },
+      "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [saved] },
+    });
+    renderPage("admin");
+    await catalog();
+    const section = await screen.findByRole("region", { name: "Available Connectors" });
+    await vi.waitFor(() => {
+      const cards = [...section.querySelectorAll<HTMLElement>(".src-cat-card")];
+      const card = (name: string) => cards.find((c) => c.querySelector(".src-cat-name")?.textContent === name)!;
+      expect(card("SAP HANA").textContent).toContain("erp-hana");
+      expect(card("SQL database").textContent).not.toContain("erp-hana");
+    });
   });
 
   // web W24: credentials are write-only; blank keeps them, and where they go is marked.

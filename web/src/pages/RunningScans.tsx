@@ -83,6 +83,9 @@ const SOURCE_KINDS: Record<string, string> = {
   slack: "Slack",  // gap T99
   highspot: "Highspot",  // gap T100
   firebase: "Firebase",  // gap T101
+  s4hana: "SAP S/4HANA",  // gap T102
+  successfactors: "SAP SuccessFactors",  // gap T103
+  sap_rfc: "SAP ECC / S/4 tables (RFC)",  // gap T105
 };
 const kindName = (kind: string) => SOURCE_KINDS[kind] ?? kind;
 

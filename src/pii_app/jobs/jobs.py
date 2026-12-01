@@ -129,6 +129,39 @@ class Db2iSource(_Strict):
     driver_jar: str = "/opt/jtopen/jt400.jar"  # connectors/db2i.py DEFAULT_JAR
 
 
+def _sap_rfc_default_tables() -> list[str]:
+    from ..connectors.sap_rfc import DEFAULT_TABLES
+
+    return list(DEFAULT_TABLES)
+
+
+class SapRfcSource(_Strict):
+    """SAP ECC / S/4 ABAP tables through RFC_READ_TABLE over SAP's SOAP-RFC service
+    (connectors/sap_rfc.py; gap T105). The RFC user's password lives in a mounted secret file,
+    never in the job file."""
+
+    kind: Literal["sap_rfc"]
+    base_url: str  # the system's https ICM address: https://<host>:<port>
+    sap_client: str = Field(pattern=r"^[0-9]{3}$")
+    user: str = Field(min_length=1, max_length=40)
+    password_secret: str
+    tables: list[Annotated[str, Field(pattern=r"^[A-Z0-9_/]{1,30}$")]] = Field(
+        default_factory=_sap_rfc_default_tables, min_length=1, max_length=500)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.sap_rfc import check_base_url
+
+        try:
+            check_base_url(self.base_url)
+        except SourceError:
+            raise ValueError("base_url must be https://<host>:<port>, with no path") from None
+        return self
+
+
 class S3Source(_Strict):
     """An S3 bucket or S3-compatible store (connectors/s3.py; `s3` extra)."""
 
@@ -510,6 +543,100 @@ class FirebaseSource(_Strict):
         return self
 
 
+def _s4hana_default_services() -> list[str]:
+    from ..connectors.s4hana import DEFAULT_SERVICES
+
+    return list(DEFAULT_SERVICES)
+
+
+class S4HanaSource(_Strict):
+    """SAP S/4HANA business data through its OData v2 APIs (connectors/s4hana.py; gap T102).
+    Basic (username, password_secret) or OAuth 2.0 client credentials (token_url, client_id,
+    client_secret_secret), exactly one; the secrets live in mounted files, never in the job file."""
+
+    kind: Literal["s4hana"]
+    base_url: str  # the system: https://my-s4.example.com
+    services: list[str] = Field(default_factory=_s4hana_default_services, min_length=1, max_length=50)
+    include: list[str] = Field(default_factory=lambda: ["*"])  # entity set names
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    sap_client: str | None = Field(default=None, pattern=r"^[0-9]{3}$")
+    username: str | None = None
+    password_secret: str | None = None
+    token_url: str | None = None
+    client_id: str | None = Field(default=None, min_length=1, max_length=255)
+    client_secret_secret: str | None = None
+
+    @model_validator(mode="after")
+    def _checks(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+        from ..connectors.s4hana import auth_method, check_base_url, check_service
+
+        try:
+            auth_method(self.username, self.password_secret, self.token_url, self.client_id,
+                        self.client_secret_secret)
+        except SourceError:
+            raise ValueError("sign in with username and password_secret, or with token_url, "
+                             "client_id and client_secret_secret") from None
+        try:
+            check_base_url(self.base_url)
+            if self.token_url is not None:
+                check_endpoint(self.token_url, "s4hana_endpoint_not_https")
+            for service in self.services:
+                check_service(service)
+        except SourceError:
+            raise ValueError("base_url and token_url must be https; services are OData service "
+                             "paths (/sap/opu/odata/sap/API_BUSINESS_PARTNER)") from None
+        return self
+
+
+def _successfactors_default_entities() -> list[str]:
+    from ..connectors.successfactors import DEFAULT_ENTITIES
+
+    return list(DEFAULT_ENTITIES)
+
+
+class SuccessFactorsSource(_Strict):
+    """SAP SuccessFactors employee data through the OData v2 API (connectors/successfactors.py;
+    gap T103). OAuth 2.0 SAML bearer (client_id = the API key, user_id, private_key_secret) or
+    Basic (username, password_secret), exactly one; the secrets live in mounted files."""
+
+    kind: Literal["successfactors"]
+    api_url: str  # the API host: https://api4.successfactors.com
+    company_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,100}$")
+    entities: list[str] = Field(default_factory=_successfactors_default_entities, min_length=1,
+                                max_length=200)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    client_id: str | None = Field(default=None, min_length=1, max_length=255)
+    user_id: str | None = None
+    private_key_secret: str | None = None
+    username: str | None = None
+    password_secret: str | None = None
+
+    @model_validator(mode="after")
+    def _checks(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.odata import NAME
+        from ..connectors.successfactors import auth_method, check_api_url
+
+        try:
+            auth_method(self.client_id, self.user_id, self.private_key_secret, self.username,
+                        self.password_secret)
+        except SourceError:
+            raise ValueError("sign in with client_id, user_id and private_key_secret, or with "
+                             "username and password_secret") from None
+        try:
+            check_api_url(self.api_url)
+        except SourceError:
+            raise ValueError("api_url must be https on a SuccessFactors API host") from None
+        if not all(NAME.match(name) for name in self.entities):
+            raise ValueError("entities are OData entity names")
+        return self
+
+
 class MongoSource(_Strict):
     """MongoDB collections (connectors/mongodb.py; `mongodb` extra; gap T56). The URL holds a
     password, so it lives in a mounted secret file, never in the job file."""
@@ -595,7 +722,7 @@ class Job(_Strict):
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
              | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource | HighspotSource
-             | FirebaseSource) = Field(
+             | FirebaseSource | S4HanaSource | SuccessFactorsSource | SapRfcSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -724,6 +851,14 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
         return SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
                             exclude=source.exclude, mode=source.mode,
                             sample_rows=source.sample_rows, mask=mask)
+    if source.kind == "sap_rfc":  # gap T105
+        from ..connectors.sap_rfc import SapRfcConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return SapRfcConnector(
+            base_url=source.base_url, sap_client=source.sap_client, user=source.user,
+            password_secret=source.password_secret, tables=source.tables, mode=source.mode,
+            sample_rows=source.sample_rows, mask=mask)
     if source.kind == "db2i":  # gap T53
         from ..connectors.db2i import Db2iConnector
 
@@ -836,6 +971,25 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             file_exclude=source.file_exclude, mode=source.mode, sample_rows=source.sample_rows,
             mask=mask, firestore_url=source.firestore_url, auth_url=source.auth_url,
             storage_url=source.storage_url, token_url=source.token_url)
+    if source.kind == "s4hana":  # gap T102
+        from ..connectors.s4hana import S4HanaConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return S4HanaConnector(
+            base_url=source.base_url, services=source.services, include=source.include,
+            exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
+            sap_client=source.sap_client, username=source.username,
+            password_secret=source.password_secret, token_url=source.token_url,
+            client_id=source.client_id, client_secret_secret=source.client_secret_secret, mask=mask)
+    if source.kind == "successfactors":  # gap T103
+        from ..connectors.successfactors import SuccessFactorsConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return SuccessFactorsConnector(
+            api_url=source.api_url, company_id=source.company_id, entities=source.entities,
+            mode=source.mode, sample_rows=source.sample_rows, client_id=source.client_id,
+            user_id=source.user_id, private_key_secret=source.private_key_secret,
+            username=source.username, password_secret=source.password_secret, mask=mask)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 

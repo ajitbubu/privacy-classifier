@@ -183,6 +183,49 @@ def test_firebase(tmp_path):  # gap T101
             tmp_path, env.get("PLANTED_EMAIL"))
 
 
+def test_s4hana(tmp_path):  # gap T102: Basic, or OAuth 2.0 client credentials with TOKEN_URL
+    env = _env("S4HANA", ["BASE_URL"], ["SERVICES", "SAP_CLIENT", "USERNAME", "PASSWORD", "TOKEN_URL",
+                                         "CLIENT_ID", "CLIENT_SECRET", "INCLUDE", "PLANTED_EMAIL"])
+    if env.get("TOKEN_URL"):
+        sign_in = {"token_url": env["TOKEN_URL"], "client_id": env.get("CLIENT_ID")}
+        held = {"client_secret_secret": env.get("CLIENT_SECRET", "")}
+    else:
+        sign_in, held = {"username": env.get("USERNAME")}, {"password_secret": env.get("PASSWORD", "")}
+    with _secrets(held, None) as refs:
+        _check("real-s4hana", {
+            "kind": "s4hana", "base_url": env["BASE_URL"], **sign_in, **refs,
+            "services": _list(env.get("SERVICES")) or ["/sap/opu/odata/sap/API_BUSINESS_PARTNER"],
+            "sap_client": env.get("SAP_CLIENT"), "include": _list(env.get("INCLUDE")) or ["*"],
+            "mode": "sampled", "sample_rows": 50}, tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
+
+
+def test_successfactors(tmp_path):  # gap T103: SAML bearer, or Basic with USERNAME
+    env = _env("SUCCESSFACTORS", ["API_URL", "COMPANY_ID"],
+               ["CLIENT_ID", "USER_ID", "PRIVATE_KEY_FILE", "USERNAME", "PASSWORD", "ENTITIES",
+                "PLANTED_EMAIL"])
+    if env.get("USERNAME"):
+        sign_in, held = {"username": env["USERNAME"]}, {"password_secret": env.get("PASSWORD", "")}
+    else:
+        sign_in = {"client_id": env.get("CLIENT_ID"), "user_id": env.get("USER_ID")}
+        held = {"private_key_secret": Path(env["PRIVATE_KEY_FILE"]).read_text()
+                if env.get("PRIVATE_KEY_FILE") else ""}
+    with _secrets(held, None) as refs:
+        _check("real-successfactors", {
+            "kind": "successfactors", "api_url": env["API_URL"], "company_id": env["COMPANY_ID"],
+            **sign_in, **refs, "entities": _list(env.get("ENTITIES")) or ["User", "PerEmail"],
+            "mode": "sampled", "sample_rows": 50}, tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
+
+
+def test_sap_rfc(tmp_path):  # gap T105
+    env = _env("SAP_RFC", ["BASE_URL", "CLIENT", "USER", "PASSWORD"], ["TABLES", "PLANTED_EMAIL"])
+    with _secrets({"password_secret": env["PASSWORD"]}, None) as refs:
+        _check("real-sap-rfc", {
+            "kind": "sap_rfc", "base_url": env["BASE_URL"], "sap_client": env["CLIENT"],
+            "user": env["USER"], **refs, "tables": _list(env.get("TABLES")) or ["KNA1"],
+            "mode": "sampled", "sample_rows": 50},
+            tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
+
+
 def test_sharepoint_online(tmp_path):
     env = _env("SHAREPOINT", ["TENANT_ID", "CLIENT_ID", "CLIENT_SECRET", "SITE_HOSTNAME"],
                ["SITE_PATH", "DRIVE", "FOLDER", "REFRESH_TOKEN_FILE", "PLANTED_EMAIL"])

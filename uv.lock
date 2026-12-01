@@ -724,6 +724,21 @@ wheels = [
 ]
 
 [[package]]
+name = "hdbcli"
+version = "2.30.32"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/25/b5/99ce9f0aa0ed29c9e8360a9ea674650935f025c5b1621b5a68b3213651c9/hdbcli-2.30.32-cp310-abi3-macosx_13_0_arm64.whl", hash = "sha256:36bf0e3edefb063017dc587107d876264cd12ef6121f8610eb616ab9dc3a5bd9", size = 5267734, upload-time = "2026-11-12T15:31:04.791Z" },
+    { url = "https://files.pythonhosted.org/packages/a1/38/3a5ac3e23dcdf8d2d30bc76ea89aa9a03229e308eccdd179f0d669a7ac9a/hdbcli-2.30.32-cp310-abi3-macosx_13_0_x86_64.whl", hash = "sha256:553d62eeeea59f1800637feffc99470b38f4869bccc3bbd029c49f56765f7684", size = 5766810, upload-time = "2026-11-12T15:31:06.87Z" },
+    { url = "https://files.pythonhosted.org/packages/20/30/7fde8fba10e06a0520bd4f6ccdbe57602840282a02d12b7c6fd241863912/hdbcli-2.30.32-cp310-abi3-manylinux2014_aarch64.whl", hash = "sha256:3868fed13a690d666fc2cf17f66cfd891cfce1b3f1dc967667eae02a94ef08d3", size = 5586040, upload-time = "2026-11-12T15:31:08.634Z" },
+    { url = "https://files.pythonhosted.org/packages/e4/56/df26a11e080c62ac578db82a6443a0c4ae26b732ebc6ecc2343ebc039018/hdbcli-2.30.32-cp310-abi3-manylinux2014_ppc64le.whl", hash = "sha256:2719e82118c53fa0034619eb64f085c9896ae2e17c0cf3dab82f203ba17df4a9", size = 6179379, upload-time = "2026-11-12T15:31:10.547Z" },
+    { url = "https://files.pythonhosted.org/packages/35/29/587a06cdbad9fd3cc4eacc02387052796d389e5a83563604ebc5237a47e5/hdbcli-2.30.32-cp310-abi3-manylinux2014_x86_64.whl", hash = "sha256:5795c0822b561ac8c64fc2debc59e4520ad0ff3e21d216fde4ea0f41392535cb", size = 5911203, upload-time = "2026-11-12T15:31:14.472Z" },
+    { url = "https://files.pythonhosted.org/packages/06/f6/875b6580586c0bf0bef3ccd312f190a57a849000f4c20f7a62d561a18791/hdbcli-2.30.32-cp310-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:3c85eb9999f9f1a280fa7f93be5bb3c224557e00d27645036ed08cf922a0d144", size = 6015405, upload-time = "2026-11-12T15:31:16.952Z" },
+    { url = "https://files.pythonhosted.org/packages/59/ba/81b5771c9b8575a0e8c54041076439b4873656e9ce6e33a5768f35901280/hdbcli-2.30.32-cp310-abi3-win32.whl", hash = "sha256:a2e33fa94fe7b71b4655918fcecab6d0a1c1456a00c014d518675e3c93d04c1e", size = 3475002, upload-time = "2026-11-12T15:31:18.892Z" },
+    { url = "https://files.pythonhosted.org/packages/38/88/603b196a8dd15e189930624d33708be3b6a8a93adbeed951527cf0209654/hdbcli-2.30.32-cp310-abi3-win_amd64.whl", hash = "sha256:f21432266cc0de749e80394211c23bd8114c139911a256a1d1a12382b05aa2f9", size = 3833811, upload-time = "2026-11-12T15:31:20.436Z" },
+]
+
+[[package]]
 name = "hf-xet"
 version = "1.8.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1637,6 +1652,10 @@ gliner2 = [
     { name = "torch", version = "2.15.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'linux'" },
     { name = "transformers" },
 ]
+hana = [
+    { name = "hdbcli" },
+    { name = "sqlalchemy-hana" },
+]
 ibmi = [
     { name = "jpype1" },
 ]
@@ -1691,6 +1710,7 @@ requires-dist = [
     { name = "fastavro", marker = "extra == 'columnar'", specifier = ">=1.9,<2" },
     { name = "gliner2", marker = "extra == 'gliner2'", specifier = "==2.1.0" },
     { name = "gliner2", extras = ["train"], marker = "extra == 'train'", specifier = "==2.1.0" },
+    { name = "hdbcli", marker = "extra == 'hana'", specifier = ">=2.20,<3" },
     { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.28,<1" },
     { name = "jpype1", marker = "extra == 'ibmi'", specifier = ">=1.5,<2" },
     { name = "moto", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=5,<6" },
@@ -1721,6 +1741,7 @@ requires-dist = [
     { name = "requests-ntlm", marker = "extra == 'spserver'", specifier = ">=1.3,<2" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
     { name = "sqlalchemy", specifier = ">=2.0.30,<3" },
+    { name = "sqlalchemy-hana", marker = "extra == 'hana'", specifier = ">=4,<6" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'gliner2'", specifier = ">=2.2,<3", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform == 'linux' and extra == 'train'", specifier = ">=2.2,<3", index = "https://download.pytorch.org/whl/cpu" },
     { name = "torch", marker = "sys_platform != 'linux' and extra == 'gliner2'", specifier = ">=2.2,<3" },
@@ -1732,7 +1753,7 @@ requires-dist = [
     { name = "watchdog", marker = "extra == 'watch'", specifier = ">=4,<7" },
     { name = "xlrd", specifier = ">=2.0.1,<3" },
 ]
-provides-extras = ["paddle", "gliner2", "train", "dev", "postgres", "watch", "s3", "sftp", "ibmi", "mongodb", "mysql", "spserver", "mssql", "oracle", "columnar", "msg"]
+provides-extras = ["paddle", "gliner2", "train", "dev", "postgres", "watch", "s3", "sftp", "ibmi", "mongodb", "mysql", "spserver", "mssql", "hana", "oracle", "columnar", "msg"]
 
 [[package]]
 name = "propcache"
@@ -2592,6 +2613,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/01/42/2c2622f1c7763815b4ac5bcfdb4e8fc668978033a522ef539f135ebe4002/sqlalchemy-2.1.8-cp312-cp312-win_amd64.whl", hash = "sha256:06ba41b90d1cf018cbe9a5474958dbdd2a72ec946ace8d314021d24e42ae2f39", size = 2442167, upload-time = "2026-11-04T01:37:04.498Z" },
     { url = "https://files.pythonhosted.org/packages/93/a7/c8b4eff4ab7e00a6918bd8d6be10f411d2aa2e8d1b58a97f20fa7b1a7e80/sqlalchemy-2.1.8-cp312-cp312-win_arm64.whl", hash = "sha256:4523d270fcbf771ab3e25942485530b0209567e3368036ebd6c5a6636f6856aa", size = 2401768, upload-time = "2026-11-04T02:23:58.466Z" },
     { url = "https://files.pythonhosted.org/packages/a3/1e/6eba6770b626a991e58de306385d414b9f3ae780ae60c61aa1d0841dcaaf/sqlalchemy-2.1.8-py3-none-any.whl", hash = "sha256:69aea77b5d8a64e95d01fd7ec54985c84b4a8ef3cac3108e9271145441400c1b", size = 2067639, upload-time = "2026-11-04T01:30:31.914Z" },
+]
+
+[[package]]
+name = "sqlalchemy-hana"
+version = "5.0.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "hdbcli" },
+    { name = "sqlalchemy" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/46/ea/e971ff2c0da9c73142425907d16164ae8f39a8b0c8491f11cbca2c43e0e4/sqlalchemy_hana-5.0.0.tar.gz", hash = "sha256:d07badcd7a5177ec1e7db24f43422d6cb461914a45ba351c6444acf71a6305c8", size = 48034, upload-time = "2026-10-02T12:17:08.936Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8e/bd/40472d109d8b334f7667c0842a626a0eb5c6febec6129c24e50b47d51005/sqlalchemy_hana-5.0.0-py3-none-any.whl", hash = "sha256:e005f3694a1ea9df108ab8590c2fea2bfdf54bf1d2b174936c16933b614255ff", size = 30983, upload-time = "2026-10-02T12:17:07.695Z" },
 ]
 
 [[package]]

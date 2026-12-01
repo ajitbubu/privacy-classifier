@@ -179,11 +179,21 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     Oracle through python-oracledb thin (`oracle` extra; gap T61): sql.oracle_dsn builds the
     descriptor (SQLAlchemy drops protocol=tcps), each transaction SET TRANSACTION READ ONLY;
     SQL Server through pymssql (`mssql` extra; gap T62): encrypt=verify by default, via a private
-    FreeTDS config (sql.tds_section), and no commit ever (no read-only session)
+    FreeTDS config (sql.tds_section), and no commit ever (no read-only session);
+    SAP HANA through sqlalchemy-hana + hdbcli (`hana` extra, hdbcli under SAP's developer licence;
+    gap T104): sql.hana_args, encrypt + certificate check by default, each transaction SET
+    TRANSACTION READ ONLY, M_TABLES estimate, TABLESAMPLE on column tables only
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
   - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
     JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
     default; the image adds Java and the pinned jar only with EXTRAS ibmi
+  - sap_rfc.py (gap T105): SAP ECC / S/4 ABAP tables through RFC_READ_TABLE at the SOAP-RFC service
+    (/sap/bc/soap/rfc, https, Basic with an RFC user, sap-client); fields from DDIF_FIELDINFO_GET
+    (raw skipped and counted, strings and too-wide fields skipped); chunks of at most 512 characters,
+    each with the key, no delimiter (sliced by OFFSET/LENGTH), joined by key, never position; rows
+    changing between calls dropped and counted; sampled (ROWCOUNT, coverage N/N+) | full (ROWSKIPS
+    pages) | metadata_only; faults by RFC exception name, their text never kept; defusedxml, no DTD;
+    not yet run on a real system
   - mongodb.py (`mongodb` extra, pymongo; gap T56): one asset per collection (not system
     databases, system.* or views); sampled ($sample) | full | metadata_only (field paths);
     each document a JSON line through the JSONL extraction (field paths, never an id);
@@ -232,6 +242,18 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     Storage files (md5 change token; <project>.firebasestorage.app then .appspot.com) and Realtime
     Database top-level keys; a service account's JWT (gdrive.signed_assertion) with the chosen
     parts' scopes, viewer roles; a part not set up counted; not yet run on a real project
+  - odata.py (gap T102, T103): the OData v2 JSON reader both SAP connectors share: the service
+    document's entity sets, $top/$skip pages or __next (only under the service root, else
+    next_link_unexpected), $count; rows through sql.rows_result, columns from the first record
+    (no __metadata, no navigation), complex values as JSON text, /Date(ms)/ as ISO text
+  - s4hana.py (gap T102): S/4HANA's OData v2 APIs (default API_BUSINESS_PARTNER); one asset per
+    entity set of each service; Basic or OAuth 2.0 client credentials (exactly one), sap-client;
+    services missing or refused counted; not yet run on a real system
+  - successfactors.py (gap T103): SuccessFactors OData v2 (<api_url>/odata/v2, api_url on SAP's
+    SuccessFactors hosts); one asset per entity (User, PerPerson, PerEmail...), one unreadable
+    counted; OAuth 2.0 SAML bearer (assertion signed here, RSA-SHA256, exclusive canonical bytes
+    written directly; the key never sent, /oauth/idp never used) or Basic; not yet run on a real
+    instance
   - gdrive.py (gap T55): Google Drive files via the Drive API v3; a service account's JWT
     signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
     drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
@@ -309,7 +331,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ## Commands
 - Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle, mssql,
-  spserver)
+  spserver, hana)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -340,13 +362,16 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Cloud connectors against real test accounts (gap T58; skipped unless set; docs/runbooks/real-service-tests.md):
-  PII_TEST_<SERVICE>_* (SALESFORCE, HUBSPOT, OUTREACH, SLACK, HIGHSPOT, FIREBASE, SHAREPOINT, ONEDRIVE, M365MAIL, GDRIVE, S3) pytest tests/integration/test_real_services.py -rs
+  PII_TEST_<SERVICE>_* (SALESFORCE, HUBSPOT, OUTREACH, SLACK, HIGHSPOT, FIREBASE, S4HANA, SUCCESSFACTORS, SAP_RFC, SHAREPOINT, ONEDRIVE, M365MAIL, GDRIVE, S3) pytest tests/integration/test_real_services.py -rs
 - MongoDB tests against a real server: PII_TEST_MONGODB_URL=mongodb://root:pw@127.0.0.1:27018/?authSource=admin
   pytest tests/integration/test_mongodb_connector.py (a disposable mongo:7 in Docker)
 - MySQL and MariaDB tests (gap T57; disposable mysql:8.4 and mariadb:11 in Docker):
   PII_TEST_MYSQL_URL=mysql+pymysql://root:pw@127.0.0.1:33061/piitest
   PII_TEST_MARIADB_URL=mariadb+pymysql://root:pw@127.0.0.1:33062/piitest
   pytest tests/integration/test_sql_connector.py tests/integration/test_transform.py
+- SAP HANA tests (gap T104; skipped unless set; a test system, the `hana` extra installed):
+  PII_TEST_HANA_URL=hana://piitest:pw@hana.internal:30015?sslValidateCertificate=false
+  pytest tests/integration/test_hana_connector.py (docs/runbooks/sap-hana.md)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
@@ -428,11 +453,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   pages that fall back to a whole-page image; some layouts are refused (see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph
   for SharePoint Online, OneDrive and mail, a JDBC-shaped fake for DB2 for i, a fake Salesforce
-  org, a fake HubSpot account, a fake Outreach org, a fake Slack workspace, a fake Highspot instance, a fake Firebase project, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,
+  org, a fake HubSpot account, a fake Outreach org, a fake Slack workspace, a fake Highspot instance, a fake Firebase project, a fake S/4HANA system, a fake SuccessFactors instance, a fake SAP SOAP-RFC service, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,
   tests/integration/test_real_services.py) but run only with PII_TEST_<SERVICE>_* set);
   MongoDB, MySQL, MariaDB, Oracle and SQL Server run against real servers in Docker with
   PII_TEST_MONGODB_URL, PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL, PII_TEST_ORACLE_URL and
-  PII_TEST_MSSQL_URL
+  PII_TEST_MSSQL_URL; SAP HANA only against a fake dialect so far (PII_TEST_HANA_URL runs it
+  against a real one; none has been)
 - Legal review of the policy: versions and sign-offs are recorded (gap T70), but no sign-off
   exists yet: every mapping is a candidate without legal review (DPDP first, TODOS.md)
 
