@@ -70,6 +70,17 @@ sources = sa.Table(
     sa.Column("created_ms", sa.BigInteger, nullable=False),
 )
 
+# web W92: a running run whose lease heartbeat is older than this has no worker behind it (the
+# worker's STALE_AFTER_MS and the scheduler's default PII_LEASE_STALE_SECONDS are both 120 s)
+STALE_RUN_MS = 120_000
+
+
+def _worker_gone(lease: Any, run_id: str, now: int, stale_after_ms: int) -> bool:
+    """web W92: no live worker holds this run: the lease moved on, or its heartbeat is stale."""
+    return (lease is None or lease.holder_run_id != run_id or lease.heartbeat_ms is None
+            or now - lease.heartbeat_ms > stale_after_ms)
+
+
 leases = sa.Table(
     "leases", metadata,
     sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), primary_key=True),
@@ -975,7 +986,7 @@ class Store:
         return None if row is None or row.control is None else (row.control, row.control_by)
 
     def control_run(self, run_id: str, action: str, actor: str,
-                    only_owner: bool = False) -> str:
+                    only_owner: bool = False, stale_after_ms: int = STALE_RUN_MS) -> str:
         """web W41: a reviewer's Pause, Resume or Stop on a source run. Returns the run's
         state after it, or raises ValueError with a code.
 
@@ -990,14 +1001,37 @@ class Store:
         now = self.clock()
         with self.engine.begin() as conn:
             row = conn.execute(sa.select(runs.c.status, runs.c.control, runs.c.started_by,
-                                         sources.c.name)
+                                         runs.c.source_id, sources.c.name)
                                .join(sources, runs.c.source_id == sources.c.id)
                                .where(runs.c.id == run_id)).one_or_none()
             if row is None:
                 raise ValueError("run_not_found")
             if only_owner and row.started_by != actor:
                 raise ValueError("owner_required")
+            if row.status == "running" and action == "stop":
+                # web W92: no worker is left to read a request between files, so Stop ends the
+                # run now and frees its lease (a new generation fences out a writer that wakes)
+                lease = conn.execute(sa.select(leases)
+                                     .where(leases.c.source_id == row.source_id)).one_or_none()
+                if _worker_gone(lease, run_id, now, stale_after_ms):
+                    if lease is not None and lease.holder_run_id == run_id:
+                        conn.execute(leases.update()
+                                     .where(leases.c.source_id == row.source_id)
+                                     .where(leases.c.generation == lease.generation)
+                                     .values(generation=lease.generation + 1, holder_run_id=None,
+                                             heartbeat_ms=None))
+                    conn.execute(runs.update().where(runs.c.id == run_id)
+                                 .where(runs.c.status == "running")
+                                 .values(status="stopped", control="stop", control_by=actor,
+                                         control_ms=now, finished_ms=now))
+                    return "stopped"
             if row.status == "running" and action in ("pause", "stop"):
+                if row.control == "pause" and action == "stop":  # web W92: Stop overrides a pause
+                    conn.execute(runs.update().where(runs.c.id == run_id)
+                                 .where(runs.c.status == "running")
+                                 .where(runs.c.control == "pause")
+                                 .values(control="stop", control_by=actor, control_ms=now))
+                    return "stop_requested"
                 if row.control is not None:
                     return f"{row.control}_requested"
                 conn.execute(runs.update().where(runs.c.id == run_id)
@@ -1045,12 +1079,14 @@ class Store:
                                      .where(redaction_runs.c.state == "queued").limit(1)).first()
         return scan is not None or redaction is not None
 
-    def source_runs(self, since_ms: int, limit: int = 200) -> tuple[list[dict[str, Any]], bool]:
+    def source_runs(self, since_ms: int, limit: int = 200,
+                    stale_after_ms: int = STALE_RUN_MS) -> tuple[list[dict[str, Any]], bool]:
         """web W41: full runs of every source for the Scans page, newest first: those started
         since `since_ms`, and every one running or paused whenever it started. No locator,
         no value. (rows, truncated)."""
         listed = ("running", "paused", "resumed", "stopped", "completed", "partial", "failed",
                   "abandoned", "superseded")
+        now = self.clock()
         with self._read() as conn:
             found = conn.execute(
                 sa.select(runs.c.id, runs.c.status, runs.c.started_ms, runs.c.finished_ms,
@@ -1058,9 +1094,11 @@ class Store:
                           runs.c.started_by, runs.c.control, runs.c.control_by, runs.c.error_code,
                           runs.c.summary, sources.c.name, sources.c.kind,
                           sources.c.id.label("source_id"),
-                          folder_sources.c.name.label("folder"))
+                          folder_sources.c.name.label("folder"),
+                          leases.c.holder_run_id, leases.c.heartbeat_ms)  # web W92
                 .join(sources, runs.c.source_id == sources.c.id)
                 .outerjoin(folder_sources, folder_sources.c.name == sources.c.name)
+                .outerjoin(leases, leases.c.source_id == sources.c.id)
                 .where(runs.c.status.in_(listed))
                 # An upload scan's own runs are its rows already (it owns a source of kind upload).
                 .where(sources.c.kind != "upload")
@@ -1083,6 +1121,8 @@ class Store:
             "control": r.control, "control_by": r.control_by, "error_code": r.error_code,
             "reason": (r.summary or {}).get("reason"),
             "resumable": r.folder is not None,  # the worker runs it, so Resume can ask again
+            # web W92: running with no worker behind it (killed, restarted): only Stop helps
+            "stale": r.status == "running" and _worker_gone(r, r.id, now, stale_after_ms),
         } for r in found[:limit]]
         return rows, len(found) > limit
 
@@ -1750,6 +1790,22 @@ class Store:
                          .values(credentials=credentials))
             self._source_event(conn, name, row.kind, "credentials_rotated", None, "worker")
         return True
+
+    def cancel_source_request(self, name: str, actor: str) -> bool:
+        """web W92: take a saved source out of the queue (its Scan Now or Resume request), before
+        a run has started. False when nothing is queued for it."""
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)
+                                .where(folder_sources.c.requested_ms.is_not(None))).scalar()
+            if kind is None:
+                return False
+            done = conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                                .where(folder_sources.c.requested_ms.is_not(None))
+                                .values(requested_by=None, requested_ms=None)).rowcount
+            if done:
+                self._source_event(conn, name, kind, "scan_cancelled", None, actor)
+            return bool(done)
 
     def queued_sources(self) -> list[dict[str, Any]]:
         """web W48: saved sources asked to scan that have not started yet (a run's start clears

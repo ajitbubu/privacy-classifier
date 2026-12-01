@@ -27,7 +27,7 @@ const mockFetch = (routes: Record<string, unknown>) =>
 function run(id: string, status: SourceRun["status"], extra: Partial<SourceRun> = {}): SourceRun {
   return { id, source: `share-${id}`, source_id: `src-${id}`, kind: "fs", status, started_ms: now - 600_000, finished_ms: null,
            assets_total: 10, assets_done: 4, findings_found: 7, started_by: "Priya Menon", control: null,
-           control_by: null, error_code: null, reason: null, resumable: true, ...extra };
+           control_by: null, error_code: null, reason: null, resumable: true, stale: false, ...extra };
 }
 
 function renderPage() {
@@ -245,12 +245,61 @@ describe("Running Scans", () => {
       expect(within(table).queryByRole("button", { name: /share-r1/ })).toBeNull();
     });
 
-    it("says a Pause or Stop is on its way instead of offering it again", async () => {
-      mockFetch(routes({ "GET /v1/source-runs": { runs: [run("r1", "running", { control: "pause" })], truncated: false } }));
+    // web W92: a pause on its way can still become a stop; a stop on its way is not offered again
+    it("offers Stop on a pausing run, and nothing once a stop is on its way", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [run("r1", "running", { control: "pause" }),
+                                                          run("r2", "running", { control: "stop" })], truncated: false } }));
       renderPage();
       const table = await screen.findByRole("table", { name: "Active scans" });
       expect(await within(table).findByText("Pausing")).toBeTruthy();
-      expect(within(table).queryByRole("button", { name: /share-r1/ })).toBeNull();
+      expect(within(table).getByRole("button", { name: "Stop share-r1" })).toBeTruthy();
+      expect(within(table).queryByRole("button", { name: "Pause share-r1" })).toBeNull();
+      expect(within(table).queryByRole("button", { name: /share-r2/ })).toBeNull();
+    });
+
+    // web W92: a run whose worker is gone never reaches a file boundary: it says so, offers only
+    // Stop, and Stop ends it at once
+    it("stops a run whose worker is gone at once, and says why it is stuck", async () => {
+      const user = userEvent.setup();
+      const fetchMock = mockFetch(routes({
+        "GET /v1/source-runs": { runs: [run("r1", "running", { control: "stop", stale: true })], truncated: false },
+        "POST /v1/source-runs/r1/control": { state: "stopped" } }));
+      renderPage();
+      const row = (await screen.findByText("share-r1")).closest("tr")!;
+      expect(row.textContent).toContain("The worker is not running this scan");
+      expect(within(row).queryByRole("button", { name: "Pause share-r1" })).toBeNull();
+      await user.click(within(row).getByRole("button", { name: "Stop share-r1" }));
+      const dialog = screen.getByRole("dialog", { name: "Stop this scan of share-r1?" });
+      expect(dialog.textContent).toContain("stops at once");
+      await user.click(within(dialog).getByRole("button", { name: "Stop Scan" }));
+      expect(fetchMock.mock.calls.some(([u, init]) => String(u).includes("/v1/source-runs/r1/control")
+        && JSON.parse((init as RequestInit).body as string).action === "stop")).toBe(true);
+      expect(await screen.findByText("Scan stopped")).toBeTruthy();
+    });
+
+    // web W92: Scan Again on a run that ended, for a saved source (an admin's, as Scan Now is)
+    it("offers Scan Again on an ended run of a saved source, to an admin", async () => {
+      const user = userEvent.setup();
+      const ended = { runs: [run("r1", "stopped", { finished_ms: now - 1000 }),
+                             run("r2", "stopped", { finished_ms: now - 1000, resumable: false })], truncated: false };
+      const fetchMock = mockFetch(routes({ "GET /v1/source-runs": ended,
+                                           "POST /v1/saved-sources/share-r1/scan": { requested: true } }));
+      render(<MemoryRouter><AnnouncerProvider><AsRole role="admin"><RunningScans /></AsRole></AnnouncerProvider></MemoryRouter>);
+      await user.click(await screen.findByRole("tab", { name: /Stopped/ }));
+      await user.click(await screen.findByRole("button", { name: "Scan Again share-r1" }));
+      expect(screen.queryByRole("button", { name: "Scan Again share-r2" })).toBeNull();  // a CLI job's run
+      expect(fetchMock.mock.calls.some(([u, init]) => String(u).includes("/v1/saved-sources/share-r1/scan")
+        && (init as RequestInit).method === "POST")).toBe(true);
+      expect(await screen.findByText("Scan of share-r1 asked for")).toBeTruthy();
+    });
+
+    it("offers no Scan Again to a reviewer, who cannot ask for a saved source", async () => {
+      mockFetch(routes({ "GET /v1/source-runs": { runs: [run("r1", "stopped", { finished_ms: now - 1000 })], truncated: false } }));
+      const user = userEvent.setup();
+      render(<MemoryRouter><AnnouncerProvider><AsRole role="reviewer"><RunningScans /></AsRole></AnnouncerProvider></MemoryRouter>);
+      await user.click(await screen.findByRole("tab", { name: /Stopped/ }));
+      await screen.findByText("share-r1");
+      expect(screen.queryByRole("button", { name: "Scan Again share-r1" })).toBeNull();
     });
 
     it("filters by state, source and person, and clears them", async () => {
@@ -387,7 +436,23 @@ describe("A queued source", () => {
     const row = (await screen.findByText("mongo-leave-planner")).closest("tr")!;
     expect(row.textContent).toContain("Waits for my-drive to finish");
     expect(row.textContent).toContain("Waiting in the queue");
-    expect(within(row).queryByRole("button")).toBeNull();  // nothing to pause or stop yet
+    // web W92: nothing to pause or stop yet, but it can be taken out of the queue
+    expect(within(row).getAllByRole("button").map((b) => b.getAttribute("aria-label")))
+      .toEqual(["Cancel mongo-leave-planner"]);
+  });
+
+  // web W92: Cancel takes a queued source out of the queue
+  it("takes a queued source out of the queue", async () => {
+    const user = userEvent.setup();
+    const fetchMock = mockFetch({ "GET /v1/upload-scans": { scans: [], truncated: false }, "GET /v1/health": HEALTH_OK,
+      "GET /v1/source-runs": { runs: [], truncated: false, queued: [
+        { source: "mongo-leave-planner", kind: "mongodb", requested_by: "Priya Menon", requested_ms: now }] },
+      "DELETE /v1/saved-sources/mongo-leave-planner/scan": new Response(null, { status: 204 }) });
+    renderPage();
+    await user.click(await screen.findByRole("button", { name: "Cancel mongo-leave-planner" }));
+    expect(fetchMock.mock.calls.some(([u, init]) => String(u).includes("/v1/saved-sources/mongo-leave-planner/scan")
+      && (init as RequestInit).method === "DELETE")).toBe(true);
+    expect(await screen.findByText("mongo-leave-planner taken out of the queue")).toBeTruthy();
   });
 
   it("starts when the worker is free when nothing else is being scanned", async () => {

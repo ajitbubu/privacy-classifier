@@ -497,6 +497,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/oauth/sign-ins/{state}"),
     ("GET", "/v1/saved-sources"), ("POST", "/v1/saved-sources"), ("PUT", "/v1/saved-sources/n"),
     ("POST", "/v1/saved-sources/n/test"), ("POST", "/v1/saved-sources/n/scan"),
+    ("DELETE", "/v1/saved-sources/n/scan"),  # web W92
     ("DELETE", "/v1/saved-sources/n"), ("GET", "/v1/saved-sources/n/events"),
     ("PUT", "/v1/saved-sources/n/schedule"), ("POST", "/v1/sources/n/scan"),  # web W23
     ("PUT", "/v1/sources/n/owner"),  # web W61

@@ -187,6 +187,8 @@ ADMIN_READS = frozenset({"/v1/lookups", "/v1/folders", "/v1/folder-sources", "/v
 REVIEWER_WRITES = frozenset({
     ("POST", "/v1/scans"),
     ("POST", "/v1/source-runs/{run_id}/control"),  # web W41: as an upload scan's controls
+    # web W92: out of the queue; the handler lets a reviewer take out only their own request
+    ("DELETE", "/v1/saved-sources/{name}/scan"),
     ("POST", _UPLOAD),
     ("PATCH", _UPLOAD + "/{scan_id}"),  # PRD U9: naming the upload
     ("PUT", _UPLOAD + "/{scan_id}/files"),
@@ -1080,6 +1082,23 @@ def scan_saved_source(name: str, actor: str = Depends(authenticate),
     if not up.store.request_folder_scan(name, actor):
         raise _source_error("saved_source_not_found")
     return {"requested": True}
+
+
+# web W92: take a saved source out of the queue before its run starts (a reviewer their own
+# request, an admin anyone's)
+@app.delete("/v1/saved-sources/{name}/scan", status_code=204, response_model=None)
+def cancel_saved_source_scan(name: str, request: Request, actor: str = Depends(authenticate),
+                             up: Uploads = Depends(uploads)) -> Response:
+    saved = up.store.saved_source(name)
+    if saved is None:
+        raise _source_error("saved_source_not_found")
+    if saved["requested_ms"] is None:
+        raise HTTPException(404, "not_queued")
+    if _owner_only(request, actor) and saved["requested_by"] != actor:
+        raise HTTPException(403, "owner_required")
+    if not up.store.cancel_source_request(name, actor):
+        raise HTTPException(404, "not_queued")  # its run started meanwhile
+    return Response(status_code=204)
 
 
 class ScheduleSwitch(BaseModel):

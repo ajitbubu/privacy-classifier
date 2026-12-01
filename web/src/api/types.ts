@@ -312,6 +312,8 @@ export interface SourceRun {
   reason: string | null;
   /** The worker runs this source, so Resume can ask for it again. */
   resumable: boolean;
+  /** web W92: running, but no worker is behind it (killed or restarted): only Stop helps, at once. */
+  stale: boolean;
 }
 
 /** web W40 (K6): one page of an image or PDF. `before` and `after` are JPEGs (base64): before

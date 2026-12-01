@@ -980,6 +980,7 @@ to connector logic, forms' fields or saved sources. Supersedes Phase 9.
   search and kinds, below the connected sources (it was cramped in W88's Add Source drawer); Add Source takes you to its
   search; Set Up, Configure and View Job File open in the side panel as before (the server's form, unchanged). The
   kinds-of-connector tiles are gone: the catalog's kinds do their job.
+- [x] **W92** Stop, Pause, Start on every row of the Scans page (asked 2026-12-01: "there is no stop pause or start option in this running application, can you add that so that i can stop, pause start/resume"). The controls existed (W11, W41) but hid on the rows that needed them: a run asked to pause or stop, a run whose worker had died (out of memory) and a source waiting in the queue. Now: a run lists `stale` when its lease heartbeat is older than 2 minutes (no worker behind it), says "The worker is not running this scan" and offers only Stop, which ends it at once and frees its lease (a new generation fences out a writer that wakes); Stop turns a pause on its way into a stop; a queued source has Cancel (DELETE /v1/saved-sources/{name}/scan: a reviewer their own request, an admin any); a run that ended has Scan Again for a saved source (an admin's, as Scan Now is). Built 2026-12-01.
 
 ## PRD coverage
 

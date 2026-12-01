@@ -122,6 +122,9 @@ export const api = {
     request<SourceTestResult>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/test`, body),
   scanSavedSource: (name: string) =>
     request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
+  // web W92: take a saved source out of the queue before its run starts
+  cancelSavedSourceScan: (name: string) =>
+    request<void>("DELETE", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
   deleteSavedSource: (name: string) =>
     request<void>("DELETE", `/v1/saved-sources/${encodeURIComponent(name)}`),
   // web W23: Scan Now for a job file's source; a saved source's schedule switch
