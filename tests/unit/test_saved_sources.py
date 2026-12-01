@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from test_folder_sources import KEYS, _client, as_, share  # noqa: F401  (fixture)
 
 from pii_app.audit.keys import KeyConfigError, KeyRing, SourceKey, load_source_key
+from pii_app.connectors import hubspot
 from pii_app.connectors.base import AssetRef, SourceError, read_secret, secrets_in_memory
 from pii_app.jobs import saved
 from pii_app.jobs.jobs import Job, RunnerConfig
@@ -36,7 +37,7 @@ CONFIG = RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120, claim_ttl_s
 def test_every_kind_has_a_form_and_secrets_are_credentials_only():
     kinds = {k["kind"]: k for k in saved.form_schema()["kinds"]}
     assert set(kinds) == {"fs", "sql", "mongodb", "s3", "sftp", "sharepoint", "salesforce",
-                          "gdrive", "db2i", "onedrive", "m365mail", "spserver"}
+                          "gdrive", "db2i", "onedrive", "m365mail", "spserver", "hubspot"}
     for kind in kinds.values():
         assert all(f["type"] != "secret" for f in kind["fields"])
         assert all(f["type"] == "secret" and f["default"] is None for f in kind["credentials"])
@@ -173,6 +174,24 @@ def test_a_salesforce_source_can_scan_files_too():
     assert source["files"] is True
     assert Job.model_validate({"version": 1, "name": "org", "source": {
         **source, "client_secret_secret": "/run/secrets/x"}}).source.files is True
+
+
+# gap T97: a HubSpot source is its reading options and the access token; with no objects
+# chosen, the connector's default selection applies; no field says where it connects.
+def test_a_hubspot_source_is_a_token_and_reading_options():
+    form, credentials = saved.parse("hubspot", {"mode": "full"}, {"access_token": "pat-x"})
+    source, secrets = saved._source("hubspot", form, credentials)
+    assert source == {"kind": "hubspot", "exclude": [], "mode": "full", "sample_rows": 1000}
+    assert secrets == {"access_token_secret": "pat-x"}
+    job = Job.model_validate({"version": 1, "name": "crm", "source": {
+        **source, "access_token_secret": "/run/secrets/x"}})
+    assert job.source.include == hubspot.DEFAULT_INCLUDE
+    form, credentials = saved.parse("hubspot", {"include": ["contacts"]}, {"access_token": "pat-x"})
+    assert saved._source("hubspot", form, credentials)[0]["include"] == ["contacts"]
+    assert saved.bound_fields("hubspot") == set()
+    assert [m.id for m in saved.METHODS["hubspot"]] == ["private_app"]
+    with pytest.raises(saved.SavedSourceError):
+        saved.parse("hubspot", {"api_url": "https://evil.example"}, {"access_token": "pat-x"})
 
 
 # --- credentials -------------------------------------------------------------------------

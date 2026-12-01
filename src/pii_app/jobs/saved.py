@@ -307,6 +307,18 @@ class SalesforceForm(_Rows):
     _login = field_validator("login_url")(_https_url)
 
 
+class HubSpotForm(_Rows):
+    """gap T97: a HubSpot account's CRM records; the token names the account."""
+    include: Patterns | None = Field(None, json_schema_extra=_meta(
+        "Objects", hint="default: contacts, companies, deals, tickets, engagements and custom objects"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+
+class AccessToken(_Form):
+    """gap T97: a HubSpot private app's access token."""
+    access_token: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Access token"))
+
+
 class GoogleDriveForm(_Form):
     folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
     drive_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,200}$",
@@ -365,6 +377,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "spserver": (SharePointServerForm, PasswordOnly, "SharePoint Server (on-premises)"),  # gap T64
     "salesforce": (SalesforceForm, ConsumerSecret, "Salesforce"),
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
+    "hubspot": (HubSpotForm, AccessToken, "HubSpot"),  # gap T97
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
@@ -490,6 +503,13 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
                 "In the app's policies, keep refresh tokens valid until revoked, or scans stop "
                 "when the token expires."),
             sign_in="salesforce", scopes=("api", "refresh_token"))),
+    "hubspot": (AuthMethod(  # gap T97
+        "private_app", "Private app · access token", (), ("access_token",), (
+            "In HubSpot, create a private app (Settings, Integrations, Private Apps).",
+            "Give it read scopes only, for the objects to scan (contacts, companies, deals, "
+            "tickets and the engagements), and crm.schemas.custom.read with "
+            "crm.objects.custom.read for custom objects. No write scope.",
+            "Copy its access token. Objects it has no scope for are not listed.")),),
     "gdrive": (
         AuthMethod("service_account", "Service account · folders shared with it", (),
                    ("service_account_json",), (
@@ -948,6 +968,11 @@ def _source(kind: str, form: dict[str, Any],
         if "refresh_token" in credentials:  # web W43c: signed in
             secret_fields["refresh_token_secret"] = credentials["refresh_token"]
         return source, secret_fields
+    if kind == "hubspot":  # gap T97
+        source = {"kind": "hubspot", **common}
+        if form["include"] is None:
+            source.pop("include")
+        return source, {"access_token_secret": credentials["access_token"]}
     if kind == "gdrive":
         source = {"kind": "gdrive", "folder_id": form["folder_id"], "drive_id": form["drive_id"],
                   "subject": form["subject"], **common}

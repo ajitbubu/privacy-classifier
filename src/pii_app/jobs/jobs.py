@@ -314,6 +314,36 @@ class SalesforceSource(_Strict):
         return self
 
 
+def _hubspot_default_include() -> list[str]:
+    from ..connectors.hubspot import DEFAULT_INCLUDE
+
+    return list(DEFAULT_INCLUDE)
+
+
+class HubSpotSource(_Strict):
+    """HubSpot CRM records via the CRM v3 API (connectors/hubspot.py; gap T97). The private
+    app's access token lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["hubspot"]
+    access_token_secret: str
+    include: list[str] = Field(default_factory=_hubspot_default_include)  # object names
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    api_url: str = "https://api.hubapi.com"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "hubspot_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url must be https") from None
+        return self
+
+
 class GoogleDriveSource(_Strict):
     """Google Drive files via the Drive API (connectors/gdrive.py; gap T55). The service
     account's JSON key lives in a mounted secret file, never in the job file."""
@@ -434,7 +464,7 @@ class Job(_Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
-             | GoogleDriveSource | MongoSource) = Field(
+             | GoogleDriveSource | MongoSource | HubSpotSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -631,6 +661,14 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
             files=source.files, file_include=source.file_include,
             file_exclude=source.file_exclude, api_version=source.api_version, mask=mask)
+    if source.kind == "hubspot":  # gap T97
+        from ..connectors.hubspot import HubSpotConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return HubSpotConnector(
+            access_token_secret=source.access_token_secret, include=source.include,
+            exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
+            api_url=source.api_url, mask=mask)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 
