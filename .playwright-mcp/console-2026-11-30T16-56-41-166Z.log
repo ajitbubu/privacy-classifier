@@ -1,0 +1,7 @@
+[   16161ms] [ERROR] Executing inline event handler violates the following Content Security Policy directive 'script-src 'nonce-zkfJzq0fzADM0xbooFkPSg' 'strict-dynamic' 'report-sample' 'unsafe-eval' 'unsafe-inline' https: http:'. Note that 'unsafe-inline' is ignored if either a hash or nonce value is present in the source list. The action has been blocked. @ https://www.google.com/search?q=iqworks&rlz=1C5AJCO_enUS1207US1208&oq=iqworks&gs_lcrp=EgZjaHJvbWUyBggAEEUYOTILCAEQABgKGAsYgAQyEQgCEC4YChgLGMcBGNEDGIAEMgcIAxAAGIAEMgcIBBAAGIAEMg0IBRAuGK8BGMcBGIAEMgkIBhAAGAoYgAQyCQgHEAAYChiABDILCAgQABgKGAsYgAQyCwgJEAAYChgLGIAE0gEJMTQ0NjRqMGo3qAIAsAIA&sourceid=chrome&source=chrome.ob&ie=UTF-8&sei=2KoNa__YN5KiptQPhtzXmAY:1
+[   26679ms] [WARNING] logoDevUrl: LOGO_DEV_TOKEN is not set @ https://iqworks.ai/_next/static/immutable/chunks/3woffyaf-y6ba.js:27
+[   26689ms] [WARNING] logoDevUrl: LOGO_DEV_TOKEN is not set @ https://iqworks.ai/_next/static/immutable/chunks/3woffyaf-y6ba.js:27
+[   26689ms] [WARNING] logoDevUrl: LOGO_DEV_TOKEN is not set @ https://iqworks.ai/_next/static/immutable/chunks/3woffyaf-y6ba.js:27
+[  231416ms] [WARNING] logoDevUrl: LOGO_DEV_TOKEN is not set @ https://iqworks.ai/_next/static/immutable/chunks/3woffyaf-y6ba.js:27
+[  231416ms] [WARNING] logoDevUrl: LOGO_DEV_TOKEN is not set @ https://iqworks.ai/_next/static/immutable/chunks/3woffyaf-y6ba.js:27
+[  231416ms] [WARNING] logoDevUrl: LOGO_DEV_TOKEN is not set @ https://iqworks.ai/_next/static/immutable/chunks/3woffyaf-y6ba.js:27

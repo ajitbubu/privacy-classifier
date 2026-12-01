@@ -1,0 +1,271 @@
+- generic [ref=f2e3]:
+  - complementary "AI Data Discovery" [ref=f2e4]:
+    - generic [ref=f2e5]: ID-PRIVACY®
+    - navigation "Primary" [ref=f2e11]:
+      - link "Overview" [ref=f2e12] [cursor=pointer]:
+        - /url: /overview
+      - link "Sources" [ref=f2e19] [cursor=pointer]:
+        - /url: /sources
+      - link "Scans" [ref=f2e25] [cursor=pointer]:
+        - /url: /scans
+      - link "Findings" [ref=f2e34] [cursor=pointer]:
+        - /url: /findings
+      - link "Policies" [ref=f2e41] [cursor=pointer]:
+        - /url: /policies
+      - link "Redaction" [ref=f2e46] [cursor=pointer]:
+        - /url: /redaction
+      - link "Reports" [ref=f2e53] [cursor=pointer]:
+        - /url: /reports
+      - link "Detection" [ref=f2e58] [cursor=pointer]:
+        - /url: /detection
+      - link "Data Inventory" [ref=f2e67] [cursor=pointer]:
+        - /url: /inventory
+      - link "Lookup" [ref=f2e72] [cursor=pointer]:
+        - /url: /lookup
+    - generic [ref=f2e79]: AI DataDiscovery
+  - generic [ref=f2e81]:
+    - banner [ref=f2e82]:
+      - button "Search" [ref=f2e83] [cursor=pointer]:
+        - generic [aria-hidden] [ref=f2e88]: ⌘K
+      - group "Theme" [ref=f2e90]:
+        - button "Light" [ref=f2e91] [cursor=pointer]
+        - button "Dark" [ref=f2e99] [cursor=pointer]
+        - button "System" [pressed] [ref=f2e103] [cursor=pointer]
+    - main [ref=f2e107]:
+      - status
+      - generic [ref=f2e108]:
+        - generic [ref=f2e109]:
+          - generic [ref=f2e110]:
+            - heading "Sources" [level=1] [ref=f2e112]
+            - paragraph [ref=f2e113]: Connect the places your files and records live, so you can scan them for sensitive data.
+          - button "Add Source" [ref=f2e114] [cursor=pointer]
+        - region "Connected Sources · 2" [ref=f2e268]:
+          - generic [ref=f2e116]:
+            - generic [ref=f2e117]:
+              - heading "Connected Sources · 2" [level=2] [ref=f2e269]
+              - paragraph [ref=f2e270]: 2 working normally.
+            - searchbox "Search connected sources" [ref=f2e271]
+          - table "Connected sources" [ref=f2e274]:
+            - rowgroup [ref=f2e275]:
+              - row [ref=f2e276]:
+                - columnheader "Source" [ref=f2e277]
+                - columnheader "Connector Type" [ref=f2e278]
+                - columnheader "Status" [ref=f2e279]
+                - columnheader "Files or Records" [ref=f2e280]
+                - columnheader "Sensitive Found" [ref=f2e281]
+                - columnheader "Last Scan" [ref=f2e282]
+                - columnheader "Actions" [ref=f2e283]
+            - rowgroup [ref=f2e285]:
+              - row [ref=f2e286]:
+                - cell "demo-share Folder or file share" [ref=f2e287]:
+                  - generic [ref=f2e288]:
+                    - generic [ref=f2e289]: demo-share
+                    - generic [ref=f2e290]: Folder or file share
+                - cell "Files" [ref=f2e291]
+                - cell "Working" [ref=f2e292]
+                - cell "4" [ref=f2e295]
+                - cell "26" [ref=f2e296]
+                - cell "Nov 29, 2026, 4:52 PM Run by hand or by your own scheduler · added in this app" [ref=f2e297]:
+                  - generic [ref=f2e298]:
+                    - generic [ref=f2e299]: Nov 29, 2026, 4:52 PM
+                    - generic [ref=f2e300]: Run by hand or by your own scheduler · added in this app
+                - cell [ref=f2e301]:
+                  - generic [ref=f2e302]:
+                    - button "Scan demo-share now" [ref=f2e303] [cursor=pointer]: Scan Now
+                    - button "Configure demo-share" [ref=f2e304] [cursor=pointer]: Configure
+                    - link "Findings in demo-share" [ref=f2e305] [cursor=pointer]:
+                      - /url: /findings?scope=sources&source=13b62c92-abd6-4a8b-9195-952e64f8fb44
+                      - text: Findings
+              - row [ref=f2e306]:
+                - cell "prd Folder or file share" [ref=f2e307]:
+                  - generic [ref=f2e308]:
+                    - generic [ref=f2e309]: prd
+                    - generic [ref=f2e310]: Folder or file share
+                - cell "Files" [ref=f2e311]
+                - cell "Working" [ref=f2e312]
+                - cell "3" [ref=f2e315]
+                - cell "14" [ref=f2e316]
+                - cell "Nov 29, 2026, 4:55 PM Run by hand or by your own scheduler · added in this app" [ref=f2e317]:
+                  - generic [ref=f2e318]:
+                    - generic [ref=f2e319]: Nov 29, 2026, 4:55 PM
+                    - generic [ref=f2e320]: Run by hand or by your own scheduler · added in this app
+                - cell [ref=f2e321]:
+                  - generic [ref=f2e322]:
+                    - button "Scan prd now" [ref=f2e323] [cursor=pointer]: Scan Now
+                    - button "Configure prd" [ref=f2e324] [cursor=pointer]: Configure
+                    - link "Findings in prd" [ref=f2e325] [cursor=pointer]:
+                      - /url: /findings?scope=sources&source=9c5b54a6-9373-4a10-a226-23404ba89971
+                      - text: Findings
+        - region "Available Connectors" [ref=f2e119]:
+          - generic [ref=f2e120]:
+            - heading "Available Connectors" [level=2] [ref=f2e121]
+            - paragraph [ref=f2e122]: Set a source up with its credentials, test the connection and save it. Credentials are kept encrypted and never shown again; the scanner only asks for read access.
+          - generic [ref=f2e123]:
+            - searchbox "Search connectors" [ref=f2e124]
+            - tablist "Kind of connector" [ref=f2e125]:
+              - tab "All 11" [selected] [ref=f2e126] [cursor=pointer]
+              - tab "Files 2" [ref=f2e127] [cursor=pointer]
+              - tab "Database 2" [ref=f2e128] [cursor=pointer]
+              - tab "Storage 1" [ref=f2e129] [cursor=pointer]
+              - tab "Content 4" [ref=f2e130] [cursor=pointer]
+              - tab "Email 1" [ref=f2e131] [cursor=pointer]
+              - tab "CRM 1" [ref=f2e132] [cursor=pointer]
+          - list [ref=f2e133]:
+            - listitem [ref=f2e134]:
+              - generic [ref=f2e140]:
+                - generic [ref=f2e326]: Connected · 2
+                - generic [ref=f2e141]: Files
+              - heading "Folder or file share" [level=3] [ref=f2e142]
+              - paragraph [ref=f2e143]: A local folder, or an SMB or NFS share mounted on this server
+              - list "Connections to Folder or file share" [ref=f2e330]:
+                - listitem [ref=f2e331]:
+                  - text: demo-share
+                  - generic [ref=f2e332]: · Working
+                - listitem [ref=f2e333]:
+                  - text: prd
+                  - generic [ref=f2e334]: · Working
+              - generic [ref=f2e144]:
+                - button "View 2 connections" [ref=f2e335] [cursor=pointer]
+                - button "Set up Folder or file share" [ref=f2e146] [cursor=pointer]: Set Up
+            - listitem [ref=f2e147]:
+              - generic [ref=f2e148]: Files
+              - heading "SFTP" [level=3] [ref=f2e155]
+              - paragraph [ref=f2e156]: A server's folders over SSH
+              - generic [ref=f2e157]:
+                - generic [ref=f2e158]: Available
+                - button "Set up SFTP" [ref=f2e159] [cursor=pointer]: Set Up
+            - listitem [ref=f2e160]:
+              - generic [ref=f2e161]: Database
+              - heading "SQL database" [level=3] [ref=f2e169]
+              - paragraph [ref=f2e170]: "PostgreSQL, MySQL, MariaDB, Oracle or SQL Server: one asset per table; sampled, full or column names only"
+              - generic [ref=f2e171]:
+                - generic [ref=f2e172]: Available
+                - button "Set up SQL database" [ref=f2e173] [cursor=pointer]: Set Up
+            - listitem [ref=f2e174]:
+              - generic [ref=f2e175]: Storage
+              - heading "Amazon S3 and compatible stores" [level=3] [ref=f2e180]
+              - paragraph [ref=f2e181]: S3, MinIO, Ceph
+              - generic [ref=f2e182]:
+                - generic [ref=f2e183]: Available
+                - button "Set up Amazon S3 and compatible stores" [ref=f2e184] [cursor=pointer]: Set Up
+            - listitem [ref=f2e185]:
+              - generic [ref=f2e186]: Content
+              - heading "SharePoint Online" [level=3] [ref=f2e192]
+              - paragraph [ref=f2e193]: A site's document library, through Microsoft Graph
+              - generic [ref=f2e194]:
+                - generic [ref=f2e195]: Available
+                - button "Set up SharePoint Online" [ref=f2e196] [cursor=pointer]: Set Up
+            - listitem [ref=f2e197]:
+              - generic [ref=f2e198]: Content
+              - heading "OneDrive" [level=3] [ref=f2e204]
+              - paragraph [ref=f2e205]: One user's OneDrive for Business, through Microsoft Graph
+              - generic [ref=f2e206]:
+                - generic [ref=f2e207]: Available
+                - button "Set up OneDrive" [ref=f2e208] [cursor=pointer]: Set Up
+            - listitem [ref=f2e209]:
+              - generic [ref=f2e210]: Content
+              - heading "SharePoint Server (on-premises)" [level=3] [ref=f2e217]
+              - paragraph [ref=f2e218]: A site's document library on your own farm, through its REST API
+              - generic [ref=f2e219]:
+                - generic [ref=f2e220]: Available
+                - button "Set up SharePoint Server (on-premises)" [ref=f2e221] [cursor=pointer]: Set Up
+            - listitem [ref=f2e222]:
+              - generic [ref=f2e223]: Email
+              - heading "Microsoft 365 Mail" [level=3] [ref=f2e228]
+              - paragraph [ref=f2e229]: "The mailboxes you list: each message, its bodies and its attachments"
+              - generic [ref=f2e230]:
+                - generic [ref=f2e231]: Available
+                - button "Set up Microsoft 365 Mail" [ref=f2e232] [cursor=pointer]: Set Up
+            - listitem [ref=f2e233]:
+              - generic [ref=f2e234]: Database
+              - heading "MongoDB" [level=3] [ref=f2e239]
+              - paragraph [ref=f2e240]: One asset per collection; sampled, full or field names only
+              - generic [ref=f2e241]:
+                - generic [ref=f2e242]: Available
+                - button "Set up MongoDB" [ref=f2e243] [cursor=pointer]: Set Up
+            - listitem [ref=f2e244]:
+              - generic [ref=f2e245]: Content
+              - heading "Google Drive" [level=3] [ref=f2e250]
+              - paragraph [ref=f2e251]: A folder or a shared drive; Google Docs, Sheets and Slides are exported to read
+              - generic [ref=f2e252]:
+                - generic [ref=f2e253]: Available
+                - button "Set up Google Drive" [ref=f2e254] [cursor=pointer]: Set Up
+            - listitem [ref=f2e255]:
+              - generic [ref=f2e256]: CRM
+              - heading "Salesforce" [level=3] [ref=f2e261]
+              - paragraph [ref=f2e262]: One asset per object (Contact, Lead, custom objects); sampled, full or field names only
+              - generic [ref=f2e263]:
+                - generic [ref=f2e264]: Available
+                - button "Set up Salesforce" [ref=f2e265] [cursor=pointer]: Set Up
+          - paragraph [ref=f2e266]: We never change files in your source. Redacted copies of a source are made from the command line (privacy-scan redact or transform).
+        - dialog "SQL database configuration" [ref=f2e337]:
+          - generic [ref=f2e338]:
+            - generic [ref=f2e339]:
+              - generic [ref=f2e345]:
+                - generic [ref=f2e346]: Database connector
+                - heading "SQL database configuration" [level=2] [ref=f2e347]
+              - button "Close" [active] [ref=f2e348] [cursor=pointer]
+            - paragraph [ref=f2e349]: The scanner only reads this source. Test the connection before you save it.
+          - generic [ref=f2e350]:
+            - heading "Connection Details" [level=3] [ref=f2e351]
+            - generic [ref=f2e352]:
+              - generic [ref=f2e353] [cursor=pointer]: Connection name
+              - textbox "Connection name" [ref=f2e354]
+              - generic [ref=f2e355]: Letters, digits, dots, dashes and underscores. It names the source in scans and reports.
+            - heading "Sign In" [level=3] [ref=f2e356]
+            - generic [ref=f2e357]:
+              - generic [ref=f2e358]: Database user · password
+              - group [ref=f2e359]:
+                - generic "Setup requirements" [ref=f2e360] [cursor=pointer]
+            - group "Settings" [ref=f2e361]:
+              - generic [ref=f2e363]:
+                - generic [ref=f2e364] [cursor=pointer]: User
+                - textbox "User" [ref=f2e365]
+            - group "Secrets" [ref=f2e366]:
+              - generic [ref=f2e368]:
+                - generic [ref=f2e369] [cursor=pointer]: Password
+                - radiogroup "How to give the password" [ref=f2e373]:
+                  - generic [ref=f2e374] [cursor=pointer]:
+                    - radio "Type it" [checked] [ref=f2e375]
+                    - text: Type it
+                  - generic [ref=f2e376] [cursor=pointer]:
+                    - radio "A secret on the server" [ref=f2e377]
+                    - text: A secret on the server
+                - textbox "Password" [ref=f2e378]
+              - paragraph [ref=f2e379]: Typed secrets are kept encrypted on the server and never shown again.
+            - heading "Connection" [level=3] [ref=f2e380]
+            - group "Settings" [ref=f2e381]:
+              - generic [ref=f2e383]:
+                - generic [ref=f2e384] [cursor=pointer]: Database
+                - group "Database" [ref=f2e385]:
+                  - button "Select" [ref=f2e386] [cursor=pointer]
+              - generic [ref=f2e390]:
+                - generic [ref=f2e391] [cursor=pointer]: Host
+                - textbox "Host" [ref=f2e392]
+              - generic [ref=f2e393]:
+                - generic [ref=f2e394] [cursor=pointer]: Port · optional
+                - spinbutton "Port · optional" [ref=f2e395]
+              - generic [ref=f2e396]:
+                - generic [ref=f2e397] [cursor=pointer]: Database name
+                - textbox "Database name" [ref=f2e398]
+                - generic [ref=f2e399]: On Oracle, the service name (FREEPDB1)
+              - generic [ref=f2e400]:
+                - generic [ref=f2e401] [cursor=pointer]: TLS
+                - group "TLS" [ref=f2e402]:
+                  - button "Encrypted, certificate checked" [ref=f2e403] [cursor=pointer]
+                - generic [ref=f2e407]: The certificate is checked against this server's trusted authorities
+            - group [ref=f2e408]:
+              - generic "What to Scan" [ref=f2e409] [cursor=pointer]
+            - generic [ref=f2e410]:
+              - generic [ref=f2e411]: Scan again
+              - group "Scan again" [ref=f2e412]:
+                - button "Every day" [ref=f2e413] [cursor=pointer]
+            - generic [ref=f2e417] [cursor=pointer]:
+              - checkbox "Scan it once saved" [checked] [ref=f2e418]
+              - generic [ref=f2e421]: Scan it once saved
+          - generic [ref=f2e422]:
+            - button "Use a Job File Instead" [ref=f2e423] [cursor=pointer]
+            - generic [ref=f2e424]:
+              - button "Cancel" [ref=f2e425] [cursor=pointer]
+              - button "Test Connection" [ref=f2e426] [cursor=pointer]
+              - button "Save Configuration" [disabled]

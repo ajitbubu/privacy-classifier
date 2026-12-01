@@ -1,0 +1,3 @@
+[     100ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5190/node_modules/.vite/deps/react-dom_client.js?v=8335ceed:17985
+[    8934ms] [INFO] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold @ http://127.0.0.1:5190/node_modules/.vite/deps/react-dom_client.js?v=8335ceed:17985
+[   10866ms] [VERBOSE] [DOM] Password field is not contained in a form: (More info: https://goo.gl/9p2vKq) %o @ http://127.0.0.1:5190/sources:1
