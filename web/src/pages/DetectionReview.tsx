@@ -2,9 +2,11 @@
  * Detection Review (web W33, W54; redesign E1; K6, K19, K20): one file's detections on its own
  * text. Detection only: nothing is redacted here (K19).
  *
- * The document viewer (components/DocumentViewer.tsx) fills the main column with the text as
- * the API sends it: shapes unless a reviewer asks for the original, each such request recorded on
- * the scan's timeline (who and when, never the text), so viewers never see it. Each detection is
+ * The document viewer (components/DocumentViewer.tsx) shows two columns, line for line (web W94,
+ * asked 2026-12-01 to match the design's Detection Preview): the original file on the left, hidden
+ * behind a cover until a reviewer asks for it, and what we detect on the right, the text as the
+ * API sends it: shapes unless a reviewer asked for the original, each such request recorded on the
+ * scan's timeline (who and when, never the text), so viewers never see it. Each detection is
  * its shape with a category underline; the strip at the right edge marks where they are; j and k
  * step to the next and previous one (not while typing); the inspector shows the selected one, its
  * score labelled uncalibrated (CLAUDE.md). Show Original is a button, never a single key.
@@ -143,14 +145,16 @@ export function DetectionReview() {
   const rows: DocRow[] = [];
   for (const section of data?.sections ?? []) {
     const title = <span className="dv-section-title">{section.where}</span>;
-    rows.push({ key: `${section.locus}#title`, kind: "title", left: title, right: null });
+    rows.push({ key: `${section.locus}#title`, kind: "title", left: title, right: title });
     lines(pieces(section.text, section.spans)).forEach((line, n) => {
       for (const piece of line) {
         if (piece.span && piece.first) marks.push({ key: piece.span.occurrence_id, at: rows.length,
           category: piece.span.category, on: isOn(piece.span, section.locus) });
       }
-      rows.push({ key: `${section.locus}#${n}`, kind: "line", right: null,
-                  left: line.map((piece, index) => fragment(section.locus, index, piece)) });
+      // web W94: the left column is the line as read, with nothing marked; the right, its detections
+      rows.push({ key: `${section.locus}#${n}`, kind: "line",
+                  left: shown ? line.map((piece) => piece.text).join("") : null,
+                  right: line.map((piece, index) => fragment(section.locus, index, piece)) });
     });
   }
   for (const mark of marks) mark.at /= Math.max(rows.length, 1);
@@ -228,13 +232,26 @@ export function DetectionReview() {
 
           {data && !data.unavailable_reason && (
             <DocumentViewer selection={selected} rows={rows} marks={marks} onMark={setSelected}
+              cover={shown ? undefined : (
+                <div className="dv-locked">
+                  <span className="dv-lock"><EyeOff aria-hidden="true" /></span>
+                  <h3>The original is hidden</h3>
+                  <p className="muted">{pages
+                    ? "This file's original is its pages: use Show Original above. Each view is recorded on the scan's activity (who and when, never the content)."
+                    : "Shown only when a reviewer asks. Each view is recorded on the scan's activity (who and when, never the text)."}</p>
+                  {can("reviewer") && !pages && (
+                    <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(true); }}>
+                      <Eye aria-hidden="true" />Show Original</Button>
+                  )}
+                  {!can("reviewer") && <RoleBanner need="reviewer" what="Showing the original text" />}
+                </div>
+              )}
               left={{
-                id: "dv-doc", title: "Detections",
-                sub: shown ? "The original, as read from the file" : "The text as shapes, each detection underlined",
-                action: can("reviewer") && !pages && (
-                  <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(!original); }}>
-                    {original ? <><EyeOff aria-hidden="true" />Hide Original</> : <><Eye aria-hidden="true" />Show Original</>}
-                  </Button>
+                id: "dv-orig", title: "Original File",
+                sub: shown ? "As read from the file" : "Hidden until a reviewer asks",
+                action: shown && (
+                  <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(false); }}>
+                    <EyeOff aria-hidden="true" />Hide Original</Button>
                 ),
                 note: shown ? (
                   <p role="status" className="banner banner-info">
@@ -242,7 +259,11 @@ export function DetectionReview() {
                     <span>Shown because you asked, as a reviewer. This view was recorded on the scan's
                       activity (who and when, never the text). Nothing here is stored.</span>
                   </p>
-                ) : <RoleBanner need="reviewer" what="Showing the original text" />,
+                ) : null,
+              }}
+              right={{
+                id: "dv-doc", title: "What We Detect",
+                sub: shown ? "Each detection marked on the original" : "The text as shapes, each detection underlined",
               }} />
           )}
           </>}

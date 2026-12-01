@@ -1,9 +1,10 @@
 /**
  * The document viewer (web W54, redesign E1; replaces SideBySide and PageView, retired here).
  *
- * DocumentViewer: a file's text, line for line (web W38), in one column (Detection Review: the
- * text as shapes, each detection its shape with a category underline, K1) or two (the redaction
- * job: the original next to what the copy will contain, web W34). Each column is its own region;
+ * DocumentViewer: a file's text, line for line (web W38), in one column or two: Detection Review
+ * (web W94) has the original file, covered until a reviewer asks, next to what we detect (each
+ * detection with a category underline, K1); the redaction job has the original next to what the
+ * copy will contain (web W34). Each column is its own region;
  * on two, a line of one is level with the same line of the other. A position strip at the right
  * edge marks where the detections are. Nothing here changes what text is shown: the pages pass
  * what the API sent (shapes, or the original a reviewer asked for, recorded by the API, K6).
