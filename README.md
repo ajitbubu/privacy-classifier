@@ -30,7 +30,7 @@ src/pii_app/
   api/           authenticated REST API (FastAPI; `pii_app.api:app`)
   store/         store, encrypted storage, migrations, upload retention
   jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
-  connectors/    folder, SQL (SQLite, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server), DB2 for i, MongoDB, S3, SFTP, SharePoint (Online and Server), OneDrive, Microsoft 365 Mail, Salesforce, Google Drive
+  connectors/    folder, SQL (SQLite, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server), DB2 for i, MongoDB, S3, SFTP, SharePoint (Online and Server), OneDrive, Microsoft 365 Mail, Salesforce, HubSpot, Google Drive
   train/         training data, LoRA fine-tuning, verifier training, review export
   eval/          span and value evaluation, gates, score calibration
 tests/
@@ -283,7 +283,7 @@ redaction is waiting, and does not interrupt one that has started.
 ### Sources added with their credentials (web W24)
 
 The API can also save a source of any kind (a database, MongoDB, S3, SFTP, SharePoint Online and Server,
-OneDrive, Microsoft 365 Mail, Salesforce, Google Drive, DB2 for i) with its credentials, test it, and have the worker run
+OneDrive, Microsoft 365 Mail, Salesforce, HubSpot, Google Drive, DB2 for i) with its credentials, test it, and have the worker run
 it like a folder source. In the web UI an administrator uses Sources → Add Source: the
 connector's form, Test Connection, then Save (W24b). The routes behind it:
 `GET /v1/source-forms` (each kind's fields), `POST /v1/source-tests` (Test Connection before

@@ -128,6 +128,16 @@ def test_salesforce(tmp_path):
             "files": env.get("FILES") == "1"}, tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
 
 
+def test_hubspot(tmp_path):  # gap T97
+    env = _env("HUBSPOT", ["ACCESS_TOKEN"], ["INCLUDE", "PLANTED_EMAIL", "API_URL"])
+    with _secrets({"access_token_secret": env["ACCESS_TOKEN"]}, None) as refs:
+        _check("real-hubspot", {
+            "kind": "hubspot", **refs, "include": _list(env.get("INCLUDE")) or ["contacts"],
+            "mode": "sampled", "sample_rows": 50,
+            **({"api_url": env["API_URL"]} if env.get("API_URL") else {})},
+            tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
+
+
 def test_sharepoint_online(tmp_path):
     env = _env("SHAREPOINT", ["TENANT_ID", "CLIENT_ID", "CLIENT_SECRET", "SITE_HOSTNAME"],
                ["SITE_PATH", "DRIVE", "FOLDER", "REFRESH_TOKEN_FILE", "PLANTED_EMAIL"])
@@ -207,6 +217,20 @@ def test_the_checks_against_the_fake_salesforce_org(tmp_path, monkeypatch):
         assert len(org.downloads) == 2  # each supported File once: the second run skipped them
     finally:
         org.close()
+
+
+def test_the_checks_against_the_fake_hubspot_account(tmp_path, monkeypatch):  # gap T97
+    from test_hubspot_connector import TOKEN, Portal
+
+    portal = Portal()
+    try:
+        for name, value in {"ACCESS_TOKEN": TOKEN, "API_URL": f"http://127.0.0.1:{portal.port}",
+                            "INCLUDE": "contacts,notes",
+                            "PLANTED_EMAIL": "person2@example.com"}.items():
+            monkeypatch.setenv(f"PII_TEST_HUBSPOT_{name}", value)
+        test_hubspot(tmp_path)
+    finally:
+        portal.close()
 
 
 def test_the_checks_against_a_mocked_s3_bucket(tmp_path, monkeypatch):
