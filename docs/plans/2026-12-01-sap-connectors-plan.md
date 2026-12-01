@@ -76,8 +76,9 @@ test (`PII_TEST_<SERVICE>_*`, skipped unless set).
     the right to read `M_TABLES`, a table is counted exactly.
   - In the saved form the database field is the schema to read (HANA Cloud has no database name
     to give, and a tenant has its own SQL port); the Schemas field adds more.
-  - HANA is one engine of the catalog's "SQL database" card, which has one icon for every
-    engine, so the SAP logo is not shown for it: HANA has no card of its own.
+  - The catalog has its own "SAP HANA" card with the SAP logo (the user asked for it,
+    2026-12-01). It opens the SQL form with engine hana. A saved source whose engine is hana is
+    that card's connection, not the "SQL database" card's (a card's `preset`, Sources.tsx).
 
 ## T105 ECC / S/4 tables through RFC over SOAP (`kind: sap_rfc`)
 

@@ -163,7 +163,7 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
 }) {
   const announce = useAnnounce();
   const [values, setValues] = useState<Values>(() => Object.fromEntries(
-    form.fields.map((f) => [f.name, initial(f, existing?.settings[f.name])])));
+    form.fields.map((f) => [f.name, initial(f, existing ? existing.settings[f.name] : connector.preset?.[f.name])])));
   const [name, setName] = useState(existing?.name ?? "");
   const [renamed, setRenamed] = useState(false);  // web W44: a folder names the connection until typed
   // web W44 (decided 2026-11-24): a new folder is scanned once unless a schedule is chosen, as the
@@ -345,7 +345,7 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
   return (
     <AccessibleDialog open drawer onClose={onClose} icon={<connector.icon aria-hidden="true" />}
       eyebrow={`${connector.category} connector`}
-      title={`${existing ? existing.name : form.label} configuration`}
+      title={`${existing ? existing.name : connector.preset ? connector.name : form.label} configuration`}
       description="The scanner only reads this source. Test the connection before you save it."
       footer={
         <>
