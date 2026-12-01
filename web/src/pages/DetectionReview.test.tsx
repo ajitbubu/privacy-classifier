@@ -40,18 +40,22 @@ const routes = () => mockFetch({
   "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
 });
 
-const viewer = async () => (await screen.findByRole("heading", { name: "Detections" })).closest("section")!;
+const viewer = async () => (await screen.findByRole("heading", { name: "What We Detect" })).closest("section")!;
+const originalColumn = () => screen.getByRole("heading", { name: "Original File" }).closest("section")!;
 
-// web W33 (K20), W54 (redesign E1): one column, the text as shapes
+// web W94 (asked 2026-12-01, the design's Detection Preview): the original file beside what we
+// detect; the original hidden until a reviewer asks (K6), the detections as shapes until then
 describe("Detection Review", () => {
-  it("opens the first file with detections, as shapes in one column, the original never in the page", async () => {
+  it("opens the first file with detections, the original hidden beside the shapes", async () => {
     const fetchMock = routes();
     renderPage();
     const text = await viewer();
     expect(text.textContent).toContain("XXXX XXXX: XXXX XXXXX");
     expect(within(text).getByRole("button", { name: "Person, 1 of 2" }).className).toContain("dv-cat-pi");
     expect(within(text).getByRole("button", { name: "Payment card number, needs review, 2 of 2" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Original" })).toBeNull();  // one column (the redesign eng review chose it)
+    const left = originalColumn();
+    expect(left.textContent).toContain("The original is hidden");
+    expect(within(left).getByRole("button", { name: /Show Original/ })).toBeTruthy();
     expect(document.body.textContent).not.toContain("Asha");
     expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/document")))
       .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
@@ -62,7 +66,7 @@ describe("Detection Review", () => {
   });
 
   // web K6: the original, for a reviewer who asks; fetched once, not polled
-  it("shows the original in place of the shapes when a reviewer asks, and records it", async () => {
+  it("shows the original beside its detections when a reviewer asks, and records it", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({
       "GET /v1/upload-scans/s1": SCAN,
@@ -75,7 +79,13 @@ describe("Detection Review", () => {
     await user.click(screen.getByRole("button", { name: /Show Original/ }));
     const text = await viewer();
     await waitFor(() => expect(text.textContent).toContain("Full name: Asha Verma"));
-    expect(text.textContent).toContain("recorded on the scan's activity");
+    // the right column: the original with each detection highlighted; the left: the plain text
+    expect(within(text).getByRole("button", { name: "Person, 1 of 2" }).textContent).toBe("Asha Verma");
+    const left = originalColumn();
+    expect(left.textContent).toContain("Full name: Asha Verma");
+    expect(within(left).queryAllByRole("button", { name: /of 2/ })).toHaveLength(0);
+    expect(left.textContent).toContain("recorded on the scan's activity");
+    expect(screen.getByRole("button", { name: /Hide Original/ })).toBeTruthy();
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("original=true"))).toHaveLength(1);
   });
 
@@ -205,7 +215,7 @@ describe("Detection Review", () => {
         initialEntries={["/scans/s1/detections?file=f2%2Fdocument%3Foriginal%3Dtrue%23"]}><Routes>
       <Route path="/scans/:id/detections" element={<DetectionReview />} />
     </Routes></MemoryRouter></AsRole>);
-    await screen.findByRole("heading", { name: "Detections" });
+    await screen.findByRole("heading", { name: "What We Detect" });
     expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/files/")))
       .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
   });
@@ -236,7 +246,7 @@ describe("Detection Review", () => {
     await user.click(await screen.findByRole("button", { name: /Show Original/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("The original couldn't be shown");
     expect(await screen.findByRole("button", { name: /Show Original/ })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Detections" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What We Detect" })).toBeTruthy();
   });
 
   // web K6, K18: viewers never see the original
