@@ -44,13 +44,14 @@ import mongodbLogo from "../assets/connectors/mongodb.png";
 import outreachLogo from "../assets/connectors/outreach.png";
 import s3Logo from "../assets/connectors/s3.png";
 import salesforceLogo from "../assets/connectors/salesforce.png";
+import sapLogo from "../assets/connectors/sap.png";
 import slackLogo from "../assets/connectors/slack.png";
 
 const format = (n: number) => n.toLocaleString("en-US");
 
 type Group = "files" | "databases" | "cloud";
 /** web W42: the catalog's category chip. */
-export type Category = "Files" | "Database" | "Storage" | "Content" | "CRM" | "Email" | "Chat";
+export type Category = "Files" | "Database" | "Storage" | "Content" | "CRM" | "Email" | "Chat" | "HR";
 export interface Connector {
   kind: string; name: string; examples: string; auth: string; template: string; group: Group;
   icon: ComponentType<{ "aria-hidden"?: boolean | "true" }>;
@@ -130,6 +131,18 @@ export const CONNECTORS: Connector[] = [
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
+  // gap T102
+  { kind: "s4hana", category: "Database",
+    name: "SAP S/4HANA", group: "databases", icon: logo(sapLogo),
+    examples: "Business partners, customers and suppliers through SAP's OData APIs: one asset per entity set; sampled, full or property names only",
+    auth: "A communication user (Basic) or OAuth 2.0 client credentials, over https",
+    template: JOB("<system-name>", "  kind: s4hana\n  base_url: https://<s4-host>\n  # sap_client: \"100\"\n  username: <communication-user>\n  password_secret: /run/secrets/<password-file>") },
+  // gap T103
+  { kind: "successfactors", category: "HR",
+    name: "SAP SuccessFactors", group: "databases", icon: logo(sapLogo),
+    examples: "Employee data (User, PerPerson, PerEmail, PerNationalId, EmpJob...) through the OData API; sampled, full or property names only",
+    auth: "OAuth 2.0 SAML bearer: the API key and the X.509 private key, which signs here and is never sent",
+    template: JOB("<company-name>", "  kind: successfactors\n  api_url: https://<api-host>.successfactors.com\n  company_id: <company-id>\n  client_id: <api-key>\n  user_id: <api-user-id>\n  private_key_secret: /run/secrets/<private-key-file>") },
   // gap T101
   { kind: "firebase", category: "Database",
     name: "Firebase", group: "databases", icon: logo(firebaseLogo),
