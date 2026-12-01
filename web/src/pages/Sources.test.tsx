@@ -194,8 +194,9 @@ describe("Sources", () => {
     expect(urls).toEqual(["/api/v1/folders", "/api/v1/folders?path=%2Fsrv", "/api/v1/folders?path=%2Fsrv%2FFinance+Share"]);
     await user.click(within(panel).getByRole("button", { name: "Save Configuration" }));
     await vi.waitFor(() => expect(created).not.toBeNull());
-    expect(created).toMatchObject({ name: "finance-share", kind: "fs", scan_now: true,
-                                    interval_minutes: null, schedule: null,  // web W44: scanned once unless a schedule is chosen
+    // web W93: nothing is scanned unless the person asks: "Scan it once saved" starts unticked
+    expect(created).toMatchObject({ name: "finance-share", kind: "fs", scan_now: false,
+                                    interval_minutes: null, schedule: null,
                                     settings: { root: "/srv/Finance Share", auth_method: "server_account" } });
   });
 
@@ -480,11 +481,12 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect(sent[0]).toEqual({ kind: "sql", credentials: { password: "pw-not-real" },
       settings: { auth_method: "password", engine: "postgresql", host: "db.internal", port: 5432, database: "crm", username: "scanner", include: ["*"] } });
     await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
-    // web W93: a new source is scanned every day at 02:00 from tomorrow, in the person's time zone
-    expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: true, interval_minutes: null,
-                                    schedule: { repeat: "days", every: 1, days: null },
-                                    credentials: { password: "pw-not-real" } });
-    expect((sent[1].schedule as { start: string }).start).toMatch(/^\d{4}-\d\d-\d\dT02:00$/);
+    // web W93: a new source has no schedule and is not scanned until the person asks
+    expect(dialog.textContent).toContain("Only when asked");
+    expect(within(dialog).getByText("Scan it once saved").closest("label")!
+      .querySelector('[role="checkbox"]')!.getAttribute("aria-checked")).toBe("false");
+    expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: false, interval_minutes: null,
+                                    schedule: null, credentials: { password: "pw-not-real" } });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 

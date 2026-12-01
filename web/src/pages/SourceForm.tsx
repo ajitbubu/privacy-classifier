@@ -40,7 +40,7 @@ import { slug } from "./Sources";
 import { baseName, FolderPicker } from "./FolderPicker";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
-import { defaultSchedule, ScheduleEditor, scheduleBody, type ScheduleValue, scheduleValueOf } from "../components/ScheduleEditor";
+import { ScheduleEditor, scheduleBody, type ScheduleValue, scheduleValueOf } from "../components/ScheduleEditor";
 import { connectionCopy, errorCopy } from "../copy/errors";
 import { Button, Checkbox, Input, Select } from "../ds";
 import { formatDateTime } from "../format";
@@ -167,10 +167,9 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
   // web W44 (decided 2026-11-24): a new folder is scanned once unless a schedule is chosen, as the
   // old Scan a Folder dialog did; other new sources are scanned daily (web W93: at 02:00, from
   // tomorrow, in the person's time zone)
-  const [schedule, setSchedule] = useState<ScheduleValue>(() => existing ? scheduleValueOf(existing)
-    : form.kind === "fs" ? { kind: "none" }
-    : { kind: "schedule", schedule: defaultSchedule(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC") });
-  const [scanNow, setScanNow] = useState(true);
+  // web W93: a new source is never scanned unless the person asks: no schedule, not scanned on save
+  const [schedule, setSchedule] = useState<ScheduleValue>(() => existing ? scheduleValueOf(existing) : { kind: "none" });
+  const [scanNow, setScanNow] = useState(false);
   const [result, setResult] = useState<SourceTestResult | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
   const [error, setError] = useState<string | null>(null);
