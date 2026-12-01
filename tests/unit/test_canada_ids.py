@@ -59,6 +59,9 @@ def test_sample_values_pass_their_checks():
     ("Permis de conduire : A1234-56789-01234", "DRIVERS_LICENSE"),
     ("Driver's licence: B1234567", "DRIVERS_LICENSE"),
     ("Passeport : AB123456", "PASSPORT"),
+    ("passeport n° AB1234567", "PASSPORT"),  # final review: French "n°"
+    ("permis de conduire n° A1234-56789-01234", "DRIVERS_LICENSE"),
+    ("Numéro de passeport : AB1234567", "PASSPORT"),
     ("Compte bancaire : 004-12345-6789012", "BANK_ACCOUNT"),
 ])
 def test_canadian_identifiers(text, entity):
@@ -98,3 +101,26 @@ def test_placeholders_go_to_review_or_nowhere():
     assert {d.validation for d in labelled} <= {
         "validation_failed_review_possible_placeholder_or_ocr"}
     assert "CA_HEALTH_CARD" not in found(f"ref {OHIP}")
+    # final review: RAMQ has no check digit, so placeholders must fail its structure check
+    for value in ("AAAA 1111 1111", "XXXX 1111 1111", "TREM 1111 1111"):
+        assert not identifiers.ramq_valid(value), value
+
+
+# gap T87 (final review): the span ends at the card, and the version code is not part of its
+# identity, so one card fingerprints one way
+def test_the_ohip_span_stops_at_the_number_and_fingerprints_once():
+    from pii_app.audit.normalize import normalize
+
+    def spans(text):
+        return [text[d.start:d.end] for d in RuleDetector().detect(seg(text))
+                if d.entity == "CA_HEALTH_CARD"]
+    assert spans(f"OHIP {OHIP} OK, thanks") == [OHIP]
+    versioned = f"{OHIP[:4]}-{OHIP[4:7]}-{OHIP[7:]}-AB"
+    assert spans(f"OHIP {versioned}") == [versioned]
+    assert normalize("CA_HEALTH_CARD", versioned) == normalize("CA_HEALTH_CARD", OHIP) == OHIP
+    assert normalize("CA_HEALTH_CARD", "TREM 8503 1512") == "TREM85031512"
+
+
+# gap T87 (final review): a generic label with no check is not evidence of an Alberta number
+def test_a_generic_health_care_label_is_not_an_alberta_number():
+    assert "CA_HEALTH_CARD" not in found("health care number 123456789")

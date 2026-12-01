@@ -54,6 +54,22 @@ def test_id_rules_are_the_packs():
      "unknown key colour"),
     ("rules: [{entity: X, pattern: 'a', labels: [b], check: any, script_labels: {klingon: [c]}}]",
      "unknown script klingon"),
+    # final review: each of these used to load silently
+    ("rules: []", "no rules"),
+    ("rules:", "no rules"),
+    ("rules: [{entity: X, pattern: 'a', labels: [], check: any}]",
+     "labels must be a non-empty list of non-empty strings"),
+    ("rules: [{entity: X, pattern: 'a', labels: 'SIN', check: any}]",
+     "labels must be a non-empty list of non-empty strings"),
+    ("rules: [{entity: X, pattern: 'a', labels: [''], check: any}]",
+     "labels must be a non-empty list of non-empty strings"),
+    ("rules: [{entity: X, pattern: 'a', labels: [b], check: any, script_labels: {thai: []}}]",
+     "script_labels thai must be a non-empty list of non-empty strings"),
+    ("rules: [{entity: X, pattern: 'a', labels: [b], check: any, standalone: 'no'}]",
+     "standalone must be true or false"),
+    ("rules: [{entity: X, pattern: 'a', labels: [b], check: any, has_checksum: 1}]",
+     "has_checksum must be true or false"),
+    ("rules: [{entity: '', pattern: 'a', labels: [b], check: any}]", "bad entity"),
 ])
 def test_a_broken_pack_fails_loudly(tmp_path, monkeypatch, body, message):
     (tmp_path / "zz.yaml").write_text(body, encoding="utf-8")
@@ -85,3 +101,12 @@ def test_packs_ship_in_the_wheel(tmp_path):
                     str(tmp_path)], cwd=ROOT, check=True, capture_output=True)
     names = zipfile.ZipFile(next(tmp_path.glob("*.whl"))).namelist()
     assert "pii_app/detectors/packs/in.yaml" in names
+
+
+# gap T85 (final review): every pack entity is a policy entity and a catalog data type; a test,
+# so detection does not import the policy
+def test_every_pack_entity_is_in_the_policy_and_the_catalog():
+    from pii_app.policy import catalog, policy
+    entities = {rule.entity for rule in identifiers.ID_RULES}
+    assert entities <= set(policy.ENTITY_TRAITS)
+    assert entities <= set(catalog.DATA_TYPES)

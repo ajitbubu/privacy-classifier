@@ -9,7 +9,9 @@ rules:
     check: ca_sin
   # gap T87: provincial health card numbers (one entity; the province is the rule)
   - entity: CA_HEALTH_CARD
-    pattern: '(?<![\w.-])\d{4}[ -]?\d{3}[ -]?\d{3}(?:[ -]?[A-Z]{2})?(?![\w-])'
+    # the version code only touching the number or after one hyphen, so a following word
+    # ("1234567897 OK") is never part of the span (final review)
+    pattern: '(?<![\w.-])\d{4}[ -]?\d{3}[ -]?\d{3}(?:-?[A-Z]{2})?(?![\w-])'
     labels: ['\bOHIP\b', 'Ontario\s+health', 'health\s+card', 'carte\s+sant[ée]']
     check: ohip
   - entity: CA_HEALTH_CARD
@@ -23,6 +25,7 @@ rules:
     check: bc_phn
   - entity: CA_HEALTH_CARD
     pattern: '(?<![\w.-])\d{5}-?\d{4}(?![\w-])'
-    labels: ['\bAHCIP\b', 'Alberta\s+health', 'health\s+care\s+number']
+    # no generic "health care number": this rule has no check (final review)
+    labels: ['\bAHCIP\b', 'Alberta\s+health']
     check: not_placeholder
     has_checksum: false

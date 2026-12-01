@@ -255,6 +255,9 @@ def ramq_valid(value: str) -> bool:
     compact = re.sub(r"[ -]", "", value)
     if not re.fullmatch(r"[A-Z]{4}\d{8}", compact):
         return False
+    # no check digit: all-same digits or letters are placeholders (final review)
+    if _placeholder(_digits(compact)) or len(set(compact[:4])) == 1:
+        return False
     month, day = int(compact[6:8]), int(compact[8:10])
     return (1 <= month <= 12 or 51 <= month <= 62) and 1 <= day <= 31
 
@@ -414,6 +417,13 @@ def script_label(script: str, *phrases: str) -> str:
     return "".join(rf"|(?<![{edge}]){phrase}(?![{edge}])" for phrase in phrases)
 
 
+def _strings(value: Any) -> bool:
+    """A non-empty list of non-empty strings: an empty label would make every match count as
+    labelled, and a bare string would be joined character by character (final review)."""
+    return (isinstance(value, list) and bool(value)
+            and all(isinstance(item, str) and item for item in value))
+
+
 def _rule(name: str, index: int, raw: Any) -> IdRule:
     where = f"{name}: rule {index}"
     if not isinstance(raw, dict):
@@ -424,12 +434,22 @@ def _rule(name: str, index: int, raw: Any) -> IdRule:
     for key in ("entity", "pattern", "labels", "check"):
         if key not in raw:
             raise PackError(f"{where}: missing {key}")
+    if not isinstance(raw["entity"], str) or not re.fullmatch(r"[A-Z][A-Z0-9_]*", raw["entity"]):
+        raise PackError(f"{where}: bad entity {raw['entity']!r}")
     if raw["check"] not in CHECKS:
         raise PackError(f"{where}: unknown check {raw['check']}")
+    if not _strings(raw["labels"]):
+        raise PackError(f"{where}: labels must be a non-empty list of non-empty strings")
+    for flag in ("has_checksum", "standalone"):
+        if flag in raw and not isinstance(raw[flag], bool):
+            raise PackError(f"{where}: {flag} must be true or false")
     label = "|".join(raw["labels"])
     for script, phrases in (raw.get("script_labels") or {}).items():
         if script not in SCRIPT_EDGES:
             raise PackError(f"{where}: unknown script {script}")
+        if not _strings(phrases):
+            raise PackError(f"{where}: script_labels {script} must be a non-empty list of "
+                            "non-empty strings")
         label += script_label(script, *phrases)
     for part, regex in (("pattern", raw["pattern"]), ("label", label)):
         try:
@@ -437,8 +457,8 @@ def _rule(name: str, index: int, raw: Any) -> IdRule:
         except re.error as error:
             raise PackError(f"{where}: {part} does not compile ({error})") from error
     return IdRule(raw["entity"], raw["pattern"], label, CHECKS[raw["check"]],
-                  has_checksum=bool(raw.get("has_checksum", True)),
-                  standalone=bool(raw.get("standalone", False)))
+                  has_checksum=raw.get("has_checksum", True),
+                  standalone=raw.get("standalone", False))
 
 
 def load_packs(directory: Path = PACKS_DIR) -> list[IdRule]:
@@ -460,7 +480,9 @@ def load_packs(directory: Path = PACKS_DIR) -> list[IdRule]:
         for key in pack:
             if key not in _PACK_KEYS:
                 raise PackError(f"{name}: unknown key {key}")
-        rules += [_rule(name, index, raw) for index, raw in enumerate(pack["rules"] or [], 1)]
+        if not isinstance(pack["rules"], list) or not pack["rules"]:
+            raise PackError(f"{name}: no rules (a pack with none would drop a country silently)")
+        rules += [_rule(name, index, raw) for index, raw in enumerate(pack["rules"], 1)]
     return rules
 
 

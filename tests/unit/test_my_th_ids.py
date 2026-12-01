@@ -56,7 +56,7 @@ def test_unlabelled_plain_numbers_are_not_reported():
 
 # gap T89
 def test_a_thai_id_is_not_also_a_generic_government_id():
-    entities = found(f"national ID {TH}")
+    entities = found(f"Thai national ID {TH}")
     assert entities.count("TH_NATIONAL_ID") == 1 and "GOVERNMENT_ID" not in entities
 
 
@@ -84,3 +84,18 @@ def test_impossible_thai_values_are_not_valid():
 def test_both_are_government_identifiers():
     for entity in ("MY_NRIC", "TH_NATIONAL_ID"):
         assert policy.ENTITY_TRAITS[entity] == {"personal", "gov_id"}
+
+
+# gap T89 (final review): a generic label is not evidence that a number is Thai
+def test_a_generic_national_id_label_is_not_thai_evidence():
+    invalid = TH[:-1] + str((int(TH[-1]) + 1) % 10)
+    for value in (invalid, TH):
+        entities = found(f"National ID: {value}")
+        assert "TH_NATIONAL_ID" not in entities and "GOVERNMENT_ID" in entities
+    assert "TH_NATIONAL_ID" not in found(f"Citizen ID {TH}")
+
+
+# gap T89 (final review): MyKad has no check digit, so its "IC" label is case-sensitive
+def test_a_lowercase_ic_is_not_a_mykad_label():
+    assert "MY_NRIC" not in found(f"the ic {MYKAD}")
+    assert "MY_NRIC" in found(f"IC {MYKAD}")

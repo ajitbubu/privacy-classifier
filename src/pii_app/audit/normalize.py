@@ -67,12 +67,19 @@ def exact(value: str) -> str:
     return _nfkc(value)
 
 
+
+def health_card(value: str) -> str:
+    """gap T87 (final review): a numeric card (OHIP, BC, Alberta) is its digits, so an Ontario
+    version code ("-AB") never splits one card's identity; a Quebec card keeps its letters."""
+    compact = _CODE_SEPARATORS.sub("", _nfkc(value)).upper()
+    return digits(value) if compact[:1].isdigit() else compact
+
 RULES = {
     # Numeric identifiers
     "AU_MEDICARE_NUMBER": digits,
     "BR_CPF": digits,
     "CA_SIN": digits,
-    "CA_HEALTH_CARD": code,  # gap T87: digits, or RAMQ letters and digits
+    "CA_HEALTH_CARD": health_card,  # gap T87
     "MY_NRIC": digits,  # gap T89
     "TH_NATIONAL_ID": digits,  # gap T89
     "CARD_SECURITY_CODE": digits,

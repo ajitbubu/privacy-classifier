@@ -67,7 +67,9 @@ _DATE = (
 )
 
 # Between a label and its value: "passport number: X", "username is X", "MRN-X".
-_SEP = r"(?:\s+(?:number|identifier|num|no\.?|id|code)\b)?(?:\s+is\b)?[\s:#=-]*"
+# gap T87 (final review): French "n°" and "numéro" too ("passeport n° X")
+_SEP = (r"(?:\s+(?:(?:number|identifier|num|no\.?|id|code|num[ée]ro)\b|n[°º]))?"
+        r"(?:\s+is\b)?[\s:#=-]*")
 _TOKEN = r"[A-Za-z0-9](?:[A-Za-z0-9-]{1,30}[A-Za-z0-9])"
 
 # Identifiers with no fixed format, found only by the label in front of them.
