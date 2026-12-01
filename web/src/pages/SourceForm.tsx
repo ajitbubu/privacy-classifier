@@ -47,11 +47,13 @@ import { formatDateTime } from "../format";
 
 type Values = Record<string, string | boolean>;
 /** web W43c: who a person signs in with, by the method's provider. */
-const PROVIDER_NAMES: Record<string, string> = { salesforce: "Salesforce", microsoft: "Microsoft", google: "Google" };
+const PROVIDER_NAMES: Record<string, string> = { salesforce: "Salesforce", microsoft: "Microsoft", google: "Google",
+                                                 outreach: "Outreach" };  // gap T98
 /** web W43b: a secret named, not typed: "env:NAME" or "file:NAME". */
 export type Refs = Record<string, { scheme: "env" | "file"; name: string }>;
 const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;  // the API's (a job name)
-const HIDDEN = new Set(["host_key"]);  // SFTP: pinned by trusting the key Test Connection shows
+const HIDDEN = new Set(["host_key",  // SFTP: pinned by trusting the key Test Connection shows
+                        "redirect_uri"]);  // gap T98: Outreach's callback URL, always this page's (below)
 /** Can be left empty: not required, and nothing filled in for it. */
 const optional = (field: SourceFormField) =>
   !field.required && (field.default === null || field.default === "" ||
@@ -224,7 +226,9 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
       setName(typeof value === "string" && value ? slug(baseName(value)) : "");
     }
   };
-  const settings = () => toSettings(form, values, method.id, refsSent());
+  // gap T98: a form that keeps the callback URL (Outreach renews its session with it) gets this page's
+  const settings = () => ({ ...toSettings(form, values, method.id, refsSent()),
+    ...(form.fields.some((f) => f.name === "redirect_uri") ? { redirect_uri: callbackUrl } : {}) });
   const credentials = () => {
     const typed = toCredentials(form, values, method, named);
     if (!grant || obtained.length === 0) return typed;

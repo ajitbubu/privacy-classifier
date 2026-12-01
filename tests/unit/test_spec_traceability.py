@@ -183,7 +183,7 @@ def test_expand_handles_lists_and_ranges():
 
 def test_the_check_rejects_unknown_and_unprefixed_citations():
     assert not _resolves("PRD", "X11")
-    assert not _resolves("gap", "T99")
+    assert not _resolves("gap", "T9999")
     assert not _resolves("ui", "design 9A")
     assert _resolves("gap", "eng D7") and _resolves("ui", "design 3B") and _resolves("PRD", "S4")
     assert LEGACY.search("# (eng D7) re-read") and LEGACY.search('"""T5 (writers)')
