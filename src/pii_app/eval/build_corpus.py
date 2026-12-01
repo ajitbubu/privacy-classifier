@@ -18,6 +18,7 @@ from pii_app.detectors.detect import luhn
 from pii_app.detectors.identifiers import (
     _GSTIN_CHARS,
     _IN_STATES,
+    MY_PLACE_OF_BIRTH,
     aadhaar_valid,
     aba_valid,
     au_medicare_valid,
@@ -30,10 +31,12 @@ from pii_app.detectors.identifiers import (
     imei_valid,
     in_driving_licence_valid,
     my_number_valid,
+    mykad_valid,
     nhs_valid,
     nric_valid,
     ohip_valid,
     ramq_valid,
+    th_id_valid,
     uk_ni_valid,
     voter_id_valid,
 )
@@ -223,6 +226,16 @@ def _ramq(rng_: random.Random) -> str:
            f"{rng_.randint(10, 99)}"
 
 
+def _mykad(rng_: random.Random) -> str:
+    return f"{rng_.randint(50, 99):02d}{rng_.randint(1, 12):02d}{rng_.randint(1, 28):02d}-" \
+           f"{rng_.choice(sorted(MY_PLACE_OF_BIRTH)):02d}-{_num(rng_, 4)}"
+
+
+def _th(rng_: random.Random) -> str:
+    d = [rng_.randint(1, 8)] + [rng_.randint(0, 9) for _ in range(11)]
+    return "".join(map(str, d)) + str((11 - sum(x * (13 - i) for i, x in enumerate(d)) % 11) % 10)
+
+
 # entity, label written before the value, value maker, check, how many values (10 per document)
 ID_RULE_GOLD: list[tuple[str, str, Callable[[random.Random], str], Callable[[str], bool], int]] = [
     ("CA_SIN", "SIN", lambda r: _group(_num(r, 9), (3, 3, 3)), ca_sin_valid, 20),
@@ -251,6 +264,12 @@ ID_RULE_GOLD: list[tuple[str, str, Callable[[random.Random], str], Callable[[str
     ("CA_HEALTH_CARD", "RAMQ", _ramq, ramq_valid, 5),
     ("CA_HEALTH_CARD", "PHN", lambda r: _group("9" + _num(r, 9), (4, 3, 3)), bc_phn_valid, 5),
     ("CA_HEALTH_CARD", "AHCIP", lambda r: f"{_num(r, 5)}-{_num(r, 4)}", lambda v: True, 5),
+    # gap T89: Malaysia and Thailand (appended)
+    ("MY_NRIC", "IC No", _mykad, mykad_valid, 10),
+    ("MY_NRIC", "Nombor kad pengenalan", lambda r: _mykad(r).replace("-", ""), mykad_valid, 10),
+    ("TH_NATIONAL_ID", "Thai ID",
+     lambda r: (lambda v: f"{v[0]}-{v[1:5]}-{v[5:10]}-{v[10:12]}-{v[12]}")(_th(r)), th_id_valid, 10),
+    ("TH_NATIONAL_ID", "เลขประจำตัวประชาชน", _th, th_id_valid, 10),
 ]
 
 

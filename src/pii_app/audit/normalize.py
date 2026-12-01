@@ -73,6 +73,8 @@ RULES = {
     "BR_CPF": digits,
     "CA_SIN": digits,
     "CA_HEALTH_CARD": code,  # gap T87: digits, or RAMQ letters and digits
+    "MY_NRIC": digits,  # gap T89
+    "TH_NATIONAL_ID": digits,  # gap T89
     "CARD_SECURITY_CODE": digits,
     "DEVICE_IMEI": digits,
     "IN_AADHAAR": digits,

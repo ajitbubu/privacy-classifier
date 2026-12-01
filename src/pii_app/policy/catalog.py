@@ -72,6 +72,10 @@ DATA_TYPES: dict[str, tuple[str, str, str, str]] = {
     "CA_HEALTH_CARD": ("pi", "Canadian health card number",  # gap T87
                        "A provincial health card number (Ontario, Quebec, British Columbia or "
                        "Alberta).", "XXXX XXX XXX"),
+    "MY_NRIC": ("pi", "MyKad number", "Malaysian identity card (MyKad) number.",  # gap T89
+                "XXXXXX-XX-XXXX"),
+    "TH_NATIONAL_ID": ("pi", "Thai national ID", "Thai national identification number.",
+                       "X-XXXX-XXXXX-XX-X"),
     "UK_NATIONAL_INSURANCE_NUMBER": ("pi", "National Insurance number", "UK NI numbers.", "XX XX XX XX X"),
     "CA_SIN": ("pi", "Canadian SIN", "Canadian Social Insurance Number.", "XXX XXX XXX"),
     "AU_MEDICARE_NUMBER": ("pi", "Medicare number (AU)", "Australian Medicare card number.", "XXXX XXXXX X"),

@@ -11,7 +11,7 @@ never by changing detectors.
 
 from ..schema import RegulatoryMapping
 
-POLICY_VERSION = "starter-multi-jurisdiction/0.4.1"  # gap T87: CA_HEALTH_CARD
+POLICY_VERSION = "starter-multi-jurisdiction/0.4.2"  # gap T89: MY_NRIC, TH_NATIONAL_ID
 
 # framework -> (citation URL, whether the URL was verified to load the official text)
 FRAMEWORKS = {
@@ -119,6 +119,8 @@ ENTITY_TRAITS: dict[str, set[str]] = {
     # gap T87: a provincial health card number identifies a person to a health plan; it is a
     # government identifier, not health data (no special_health trait)
     "CA_HEALTH_CARD": {"personal", "gov_id"},
+    "MY_NRIC": {"personal", "gov_id"},  # gap T89: MyKad
+    "TH_NATIONAL_ID": {"personal", "gov_id"},  # gap T89
     "UK_NATIONAL_INSURANCE_NUMBER": {"personal", "gov_id"},
     "CA_SIN": {"personal", "gov_id"},
     "AU_MEDICARE_NUMBER": {"personal", "gov_id"},

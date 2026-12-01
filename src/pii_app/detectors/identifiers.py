@@ -14,6 +14,7 @@ their own (IBAN, NRIC, punctuated CPF) are ``standalone``.
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -297,6 +298,36 @@ US_DL_FORMATS = {
 _US_DL = {state: re.compile(rf"(?:{fmt})") for state, fmt in US_DL_FORMATS.items()}
 
 
+# gap T89: Malaysia's MyKad (NRIC) number, YYMMDD-PB-###G. PB is the place of birth: a state
+# (01-16, 21-59), a foreign country (60-68, 71, 72, 74-79, 83-93) or unknown (82, 98, 99).
+MY_PLACE_OF_BIRTH = frozenset([*range(1, 17), *range(21, 69), 71, 72, *range(74, 80),
+                               *range(82, 94), 98, 99])
+
+
+def mykad_valid(value: str) -> bool:
+    """12 digits; YYMMDD is a real date in some century; the place-of-birth code is issued. No
+    check digit exists, so the label is always required (a random value passes about 1 in 40)."""
+    d = _digits(value)
+    if len(d) != 12 or _placeholder(d) or d[6] * 10 + d[7] not in MY_PLACE_OF_BIRTH:
+        return False
+    year, month, day = d[0] * 10 + d[1], d[2] * 10 + d[3], d[4] * 10 + d[5]
+    for century in (1900, 2000):
+        try:
+            date(century + year, month, day)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def th_id_valid(value: str) -> bool:
+    """Thailand: 13 digits, first 1-8; check = (11 - sum(d[i] * (13 - i), i < 12) % 11) % 10."""
+    d = _digits(value)
+    if len(d) != 13 or not 1 <= d[0] <= 8 or _placeholder(d):
+        return False
+    return (11 - sum(x * (13 - i) for i, x in enumerate(d[:12])) % 11) % 10 == d[12]
+
+
 # gap T87: provincial licence formats, separators removed (the same caveat as the states')
 CA_DL_FORMATS = {"ON": r"[A-Z]\d{4}-?\d{5}-?\d{5}", "QC": r"[A-Z]\d{12}", "BC": r"\d{7}",
                  "AB": r"\d{6}-?\d{3}|\d{5,9}"}
@@ -350,6 +381,7 @@ CHECKS: dict[str, Callable[[str], bool]] = {
     "gstin": gstin_valid, "in_vehicle_registration": in_vehicle_registration_valid,
     "not_placeholder": _not_placeholder, "any": _any_value,
     "ohip": ohip_valid, "ramq": ramq_valid, "bc_phn": bc_phn_valid,  # gap T87
+    "mykad": mykad_valid, "th_id": th_id_valid,  # gap T89
 }
 
 # Script -> the letters a label in it must not touch on either side; None: no edge check.
@@ -361,7 +393,8 @@ SCRIPT_EDGES: dict[str, str | None] = {"devanagari": "\u0900-\u097F", "thai": No
 
 # The order packs load in; within a pack, rules keep file order. An earlier rule for an entity
 # comes before a later one for the same entity (India's IFSC before the US routing number).
-PACK_ORDER: tuple[str, ...] = ("in", "uk", "intl", "de", "ca", "au", "br", "sg", "jp", "us")
+PACK_ORDER: tuple[str, ...] = ("in", "uk", "intl", "de", "ca", "au", "br", "sg", "jp", "us",
+                               "my", "th")  # gap T89
 PACKS_DIR = Path(__file__).with_name("packs")
 _PACK_KEYS = {"description", "rules"}
 _RULE_KEYS = {"entity", "pattern", "labels", "script_labels", "check", "has_checksum",

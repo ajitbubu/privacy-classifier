@@ -34,6 +34,9 @@ VERSIONS: dict[str, str] = {
     # gap T87: CA_HEALTH_CARD
     "starter-multi-jurisdiction/0.4.1":
         "1cbb73bea446a16af9ace52c4be091890e0225006096ea53d5a21d80de8f7872",
+    # gap T89: MY_NRIC, TH_NATIONAL_ID
+    "starter-multi-jurisdiction/0.4.2":
+        "f7dd0b5fdad343f0c5d487b899caff6ef47d4a7b597e0f8a98ce33d897200a0d",
 }
 
 

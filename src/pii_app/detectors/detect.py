@@ -74,7 +74,8 @@ _TOKEN = r"[A-Za-z0-9](?:[A-Za-z0-9-]{1,30}[A-Za-z0-9])"
 # Order matters: an earlier rule claims its span ("bank account" before the
 # bare "account"). Tokens must contain a digit (usernames: a digit or . _ @ -).
 LABELED_IDS = [
-    (r"passport|passeport", "PASSPORT", _TOKEN),  # gap T87: French labels
+    # gap T87: French labels; gap T89: Malay and Thai
+    (r"passport|passeport|pasport|หนังสือเดินทาง", "PASSPORT", _TOKEN),
     (r"driver'?s?\s+licen[cs]e|driving\s+licen[cs]e|permis\s+de\s+conduire", "DRIVERS_LICENSE",
      _TOKEN),
     (r"work\s+permit|employment\s+pass", "WORK_PERMIT_NUMBER", _TOKEN),

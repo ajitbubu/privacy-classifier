@@ -178,15 +178,15 @@ categories:
      entities: [BIRTH_CERTIFICATE_NUMBER, WORK_PERMIT_NUMBER]}
   - {framework: PDPA_SINGAPORE, category: "Personal data", status: measured,
      entities: [PERSON, EMAIL, PHONE, ADDRESS]}
-  - {framework: PDPA_MALAYSIA, category: "MyKad / NRIC number", status: planned, task: T89,
-     entities: [MY_NRIC]}
+  - {framework: PDPA_MALAYSIA, category: "MyKad / NRIC number", status: measured,
+     entities: [MY_NRIC], note: "label required, English or Malay (gap T89)"}
   - {framework: PDPA_MALAYSIA, category: "s. 4 personal data", status: measured,
      entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: PDPA_MALAYSIA, category: "s. 4 sensitive personal data, biometric (2024)",
      status: keyword, task: T94, note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)",
      entities: [HEALTH_DATA, POLITICAL_OPINION, RELIGIOUS_BELIEF, CRIMINAL_RECORD, BIOMETRIC_DATA]}
-  - {framework: PDPA_THAILAND, category: "National ID (13 digits)", status: planned, task: T89,
-     entities: [TH_NATIONAL_ID]}
+  - {framework: PDPA_THAILAND, category: "National ID (13 digits)", status: measured,
+     entities: [TH_NATIONAL_ID], note: "dashed form standalone; plain needs an English or Thai label (gap T89)"}
   - {framework: PDPA_THAILAND, category: "s. 6 personal data", status: measured,
      entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: PDPA_THAILAND, category: "s. 26 sensitive data", status: keyword, task: T94,
