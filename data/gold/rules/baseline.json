@@ -1,9 +1,79 @@
 {
  "detection_mode": "rules_only",
  "metrics": {
+  "AU_MEDICARE_NUMBER": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "BANK_ACCOUNT": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "BR_CPF": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "CA_SIN": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "DEVICE_IMEI": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "DRIVERS_LICENSE": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
   "EMAIL": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 80,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 80
@@ -11,6 +81,10 @@
   "IN_AADHAAR": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 30,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 30
@@ -18,6 +92,10 @@
   "IN_ABHA": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 10,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 10
@@ -25,6 +103,10 @@
   "IN_CKYC": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 10,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 10
@@ -32,6 +114,10 @@
   "IN_GSTIN": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 10,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 10
@@ -39,6 +125,10 @@
   "IN_PAN": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
@@ -46,6 +136,10 @@
   "IN_UAN": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 10,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 10
@@ -53,13 +147,43 @@
   "IN_UPI_ID": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 10,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 10
   },
+  "IN_VOTER_ID": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
   "IP_ADDRESS": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "JP_MY_NUMBER": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
@@ -67,6 +191,10 @@
   "PAYMENT_CARD": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
@@ -74,13 +202,76 @@
   "PHONE": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 80,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 80
   },
+  "ROUTING_NUMBER": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "SG_NRIC": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "TAX_ID": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "UK_NATIONAL_INSURANCE_NUMBER": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
+  "UK_NHS_NUMBER": {
+   "fn": 0,
+   "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
+   "precision": 1.0,
+   "recall": 1.0,
+   "tp": 20
+  },
   "US_SSN": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 20,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 20
@@ -88,6 +279,10 @@
   "VEHICLE_ID": {
    "fn": 0,
    "fp": 0,
+   "fp_review": 0,
+   "overlap_found": 10,
+   "overlap_precision": 1.0,
+   "overlap_recall": 1.0,
    "precision": 1.0,
    "recall": 1.0,
    "tp": 10

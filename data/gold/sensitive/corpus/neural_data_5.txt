@@ -1,0 +1,4 @@
+The library added two books on neuroimaging.
+The file for Rafael Duarte notes neural data.
+A seminar on brain-computer interface is planned for spring.
+Leila Haas asked us to record EEG.

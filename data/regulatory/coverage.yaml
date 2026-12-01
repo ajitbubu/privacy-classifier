@@ -36,30 +36,38 @@ categories:
                 FI_HETU, IE_PPSN, PT_NIF, AT_SVNR, DE_PERSONALAUSWEIS, DK_CPR]}
   - {framework: GDPR, category: "Art. 9(1) health", status: keyword, task: T94,
      entities: [HEALTH_DATA, MEDICAL_CONDITION, MEDICATION],
-     note: "English keywords and zero-shot model labels"}
+     note: "English keywords and zero-shot model labels; rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 9(1) genetic data", status: keyword, task: T94,
-     entities: [GENETIC_DATA]}
+     entities: [GENETIC_DATA],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 9(1) biometric data", status: keyword, task: T94,
-     entities: [BIOMETRIC_DATA]}
+     entities: [BIOMETRIC_DATA],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 9(1) racial or ethnic origin", status: keyword, task: T94,
-     entities: [RACIAL_ETHNIC_ORIGIN]}
+     entities: [RACIAL_ETHNIC_ORIGIN],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 9(1) religious or philosophical beliefs", status: keyword,
-     task: T94, entities: [RELIGIOUS_BELIEF]}
+     task: T94, entities: [RELIGIOUS_BELIEF],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 9(1) political opinions", status: keyword, task: T94,
-     entities: [POLITICAL_OPINION]}
+     entities: [POLITICAL_OPINION],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 9(1) trade union membership", status: keyword, task: T94,
-     entities: [TRADE_UNION_MEMBERSHIP]}
+     entities: [TRADE_UNION_MEMBERSHIP],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 9(1) sex life or sexual orientation", status: keyword,
-     task: T94, entities: [SEX_LIFE_OR_ORIENTATION]}
+     task: T94, entities: [SEX_LIFE_OR_ORIENTATION],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 10 criminal convictions and offences", status: keyword,
-     task: T94, entities: [CRIMINAL_RECORD]}
+     task: T94, entities: [CRIMINAL_RECORD],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: GDPR, category: "Art. 8 children", status: detected, entities: [CHILD_AGE]}
   - {framework: GDPR, category: "Art. 9(1) and 10 in languages other than English",
      status: planned, task: T94, entities: [HEALTH_DATA, RELIGIOUS_BELIEF, CRIMINAL_RECORD]}
   # --- UK GDPR (as GDPR; UK identifiers) -------------------------------------------------------
   - {framework: UK_GDPR, category: "Art. 4(1) personal data", status: measured,
      entities: [PERSON, EMAIL, PHONE, ADDRESS, IP_ADDRESS]}
-  - {framework: UK_GDPR, category: "UK identifiers (NHS, National Insurance)", status: detected,
+  - {framework: UK_GDPR, category: "UK identifiers (NHS, National Insurance)", status: measured,
      entities: [UK_NHS_NUMBER, UK_NATIONAL_INSURANCE_NUMBER]}
   - {framework: UK_GDPR, category: "Art. 9(1) special categories", status: keyword, task: T94,
      entities: [HEALTH_DATA, GENETIC_DATA, BIOMETRIC_DATA, RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF,
@@ -77,13 +85,16 @@ categories:
      status: keyword, task: T94,
      entities: [RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF, TRADE_UNION_MEMBERSHIP,
                 SEX_LIFE_OR_ORIENTATION, HEALTH_DATA, MEDICAL_CONDITION, MEDICATION, GENETIC_DATA,
-                BIOMETRIC_DATA]}
+                BIOMETRIC_DATA],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: CCPA_CPRA, category: "SPI: citizenship or immigration status, neural data",
-     status: keyword, task: T94, entities: [CITIZENSHIP_IMMIGRATION_STATUS, NEURAL_DATA]}
+     status: keyword, task: T94, entities: [CITIZENSHIP_IMMIGRATION_STATUS, NEURAL_DATA],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: CCPA_CPRA, category: "SPI: contents of mail, email or text", status: detected,
      entities: [COMMUNICATION_CONTENT], note: "EML headers"}
   - {framework: CCPA_CPRA, category: "Protected classifications", status: keyword, task: T94,
-     entities: [GENDER_IDENTITY, VETERAN_STATUS, AGE, GENDER, NATIONAL_ORIGIN]}
+     entities: [GENDER_IDENTITY, VETERAN_STATUS, AGE, GENDER, NATIONAL_ORIGIN],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: CCPA_CPRA, category: "Minors under 16", status: detected, entities: [CHILD_AGE]}
   - {framework: HIPAA, category: "164.514(b)(2) names, contact, dates, numbers (present)",
      status: detected,
@@ -130,8 +141,9 @@ categories:
   - {framework: PIPEDA_CANADA, category: "Personal information", status: measured,
      entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: PIPEDA_CANADA, category: "Sch. 1 4.3.4 medical and income records",
-     status: keyword, task: T94, entities: [HEALTH_DATA, FINANCIAL_DETAILS]}
-  - {framework: PIPEDA_CANADA, category: "SIN", status: detected, entities: [CA_SIN],
+     status: keyword, task: T94, entities: [HEALTH_DATA, FINANCIAL_DETAILS],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
+  - {framework: PIPEDA_CANADA, category: "SIN", status: measured, entities: [CA_SIN],
      note: "English labels only"}
   - {framework: PIPEDA_CANADA, category: "SIN in French (NAS)", status: planned, task: T87,
      entities: [CA_SIN]}
@@ -159,8 +171,9 @@ categories:
   - {framework: DPDP_INDIA, category: "Caste", status: out_of_reach,
      task: "decision 2 (spec section 6)", entities: [CASTE], note: "not a DPDP category"}
   # --- Singapore, Malaysia, Thailand ---------------------------------------------------------
-  - {framework: PDPA_SINGAPORE, category: "NRIC/FIN, birth certificate, work permit",
-     status: detected, entities: [SG_NRIC, BIRTH_CERTIFICATE_NUMBER, WORK_PERMIT_NUMBER]}
+  - {framework: PDPA_SINGAPORE, category: "NRIC/FIN", status: measured, entities: [SG_NRIC]}
+  - {framework: PDPA_SINGAPORE, category: "Birth certificate, work permit", status: detected,
+     entities: [BIRTH_CERTIFICATE_NUMBER, WORK_PERMIT_NUMBER]}
   - {framework: PDPA_SINGAPORE, category: "Personal data", status: measured,
      entities: [PERSON, EMAIL, PHONE, ADDRESS]}
   - {framework: PDPA_MALAYSIA, category: "MyKad / NRIC number", status: planned, task: T89,
@@ -175,16 +188,20 @@ categories:
                 CRIMINAL_RECORD, HEALTH_DATA, TRADE_UNION_MEMBERSHIP, GENETIC_DATA,
                 BIOMETRIC_DATA]}
   # --- Other frameworks in the policy --------------------------------------------------------
-  - {framework: LGPD_BRAZIL, category: "Personal data; CPF", status: detected,
+  - {framework: LGPD_BRAZIL, category: "Personal data; CPF", status: measured,
      entities: [PERSON, EMAIL, PHONE, BR_CPF]}
   - {framework: LGPD_BRAZIL, category: "Art. 5 II sensitive personal data", status: keyword,
-     task: T94, entities: [HEALTH_DATA, RELIGIOUS_BELIEF, POLITICAL_OPINION]}
+     task: T94, entities: [HEALTH_DATA, RELIGIOUS_BELIEF, POLITICAL_OPINION],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
   - {framework: PRIVACY_ACT_AUSTRALIA, category: "Personal information; Medicare, TFN",
-     status: detected, entities: [PERSON, EMAIL, AU_MEDICARE_NUMBER, TAX_ID]}
+     status: measured, entities: [PERSON, EMAIL, AU_MEDICARE_NUMBER, TAX_ID]}
   - {framework: PRIVACY_ACT_AUSTRALIA, category: "s. 6(1) sensitive information", status: keyword,
-     task: T94, entities: [HEALTH_DATA, CRIMINAL_RECORD, RACIAL_ETHNIC_ORIGIN]}
-  - {framework: APPI_JAPAN, category: "Individual identification codes (My Number, passport, DL)",
-     status: detected, entities: [JP_MY_NUMBER, PASSPORT, DRIVERS_LICENSE]}
+     task: T94, entities: [HEALTH_DATA, CRIMINAL_RECORD, RACIAL_ETHNIC_ORIGIN],
+     note: "rules: P 0.50 R 1.00 on data/gold/sensitive, topic not linked to a person (T86)"}
+  - {framework: APPI_JAPAN, category: "Individual identification code: My Number",
+     status: measured, entities: [JP_MY_NUMBER]}
+  - {framework: APPI_JAPAN, category: "Individual identification codes: passport, DL",
+     status: detected, entities: [PASSPORT, DRIVERS_LICENSE]}
   - {framework: APPI_JAPAN, category: "Art. 2(3) special care-required", status: keyword,
      task: T94, entities: [RACIAL_ETHNIC_ORIGIN, RELIGIOUS_BELIEF, HEALTH_DATA, CRIMINAL_RECORD]}
   # --- Not personal data on their own (listed so every policy entity is accounted for) ---------

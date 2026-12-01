@@ -1,0 +1,4 @@
+The library added two books on palm print.
+Our policy page explains fingerprint in general.
+Felix Ochoa asked us to record iris scan.
+Notes on Marco Quist: facial recognition.

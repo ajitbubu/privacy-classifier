@@ -1,0 +1,4 @@
+Our policy page explains neural data in general.
+Notes on Owen Farrow: neuroimaging.
+The library added two books on brain activity.
+Rafael Duarte asked us to record brain-computer interface.

@@ -599,6 +599,1098 @@
    "207-52-8818"
   ]
  ],
+ "id40.txt": [
+  [
+   "CA_SIN",
+   "267 924 397"
+  ],
+  [
+   "CA_SIN",
+   "365 463 256"
+  ],
+  [
+   "CA_SIN",
+   "467 664 306"
+  ],
+  [
+   "CA_SIN",
+   "504 423 146"
+  ],
+  [
+   "CA_SIN",
+   "525 971 834"
+  ],
+  [
+   "CA_SIN",
+   "619 034 804"
+  ],
+  [
+   "CA_SIN",
+   "747 638 690"
+  ],
+  [
+   "CA_SIN",
+   "951 912 989"
+  ],
+  [
+   "CA_SIN",
+   "956 930 127"
+  ],
+  [
+   "CA_SIN",
+   "990 457 848"
+  ]
+ ],
+ "id41.txt": [
+  [
+   "CA_SIN",
+   "276 820 636"
+  ],
+  [
+   "CA_SIN",
+   "338 152 226"
+  ],
+  [
+   "CA_SIN",
+   "456 195 981"
+  ],
+  [
+   "CA_SIN",
+   "647 225 499"
+  ],
+  [
+   "CA_SIN",
+   "663 179 893"
+  ],
+  [
+   "CA_SIN",
+   "720 765 411"
+  ],
+  [
+   "CA_SIN",
+   "726 451 578"
+  ],
+  [
+   "CA_SIN",
+   "829 172 287"
+  ],
+  [
+   "CA_SIN",
+   "900 642 323"
+  ],
+  [
+   "CA_SIN",
+   "974 397 770"
+  ]
+ ],
+ "id42.txt": [
+  [
+   "UK_NHS_NUMBER",
+   "143 974 3819"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "242 282 2975"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "410 623 5048"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "446 404 4611"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "686 810 1651"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "759 008 5804"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "797 283 8178"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "830 689 9008"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "934 715 1653"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "938 609 9896"
+  ]
+ ],
+ "id43.txt": [
+  [
+   "UK_NHS_NUMBER",
+   "112 322 9643"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "161 556 5582"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "171 665 8365"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "281 626 0933"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "330 197 5518"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "385 070 9620"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "471 407 0053"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "655 859 7691"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "904 264 6829"
+  ],
+  [
+   "UK_NHS_NUMBER",
+   "974 655 6983"
+  ]
+ ],
+ "id44.txt": [
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "AH 35 82 22 B"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "HC 51 99 11 A"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "HE 96 65 71 A"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "HM 26 95 16 A"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "KB 70 10 44 D"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "MC 78 28 36 B"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "OJ 14 12 81 B"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "OR 68 70 13 A"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "SK 39 99 50 C"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "WE 25 35 61 A"
+  ]
+ ],
+ "id45.txt": [
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "AB 39 72 31 D"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "AJ 68 14 92 D"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "AP 41 37 50 D"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "EY 89 33 66 B"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "HN 82 55 80 C"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "NC 69 94 14 C"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "OM 45 71 86 B"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "PZ 13 80 72 B"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "RN 53 65 67 B"
+  ],
+  [
+   "UK_NATIONAL_INSURANCE_NUMBER",
+   "TX 46 73 30 B"
+  ]
+ ],
+ "id46.txt": [
+  [
+   "TAX_ID",
+   "13 530 843 797"
+  ],
+  [
+   "TAX_ID",
+   "16 408 372 772"
+  ],
+  [
+   "TAX_ID",
+   "20 667 356 842"
+  ],
+  [
+   "TAX_ID",
+   "28 184 509 681"
+  ],
+  [
+   "TAX_ID",
+   "35 689 054 151"
+  ],
+  [
+   "TAX_ID",
+   "38 501 726 663"
+  ],
+  [
+   "TAX_ID",
+   "45 193 633 022"
+  ],
+  [
+   "TAX_ID",
+   "53 506 514 781"
+  ],
+  [
+   "TAX_ID",
+   "96 789 235 417"
+  ],
+  [
+   "TAX_ID",
+   "97 810 654 889"
+  ]
+ ],
+ "id47.txt": [
+  [
+   "TAX_ID",
+   "123 354 895"
+  ],
+  [
+   "TAX_ID",
+   "150 260 696"
+  ],
+  [
+   "TAX_ID",
+   "265 813 178"
+  ],
+  [
+   "TAX_ID",
+   "331 913 950"
+  ],
+  [
+   "TAX_ID",
+   "621 742 937"
+  ],
+  [
+   "TAX_ID",
+   "706 341 931"
+  ],
+  [
+   "TAX_ID",
+   "754 344 987"
+  ],
+  [
+   "TAX_ID",
+   "810 331 935"
+  ],
+  [
+   "TAX_ID",
+   "927 242 524"
+  ],
+  [
+   "TAX_ID",
+   "996 475 359"
+  ]
+ ],
+ "id48.txt": [
+  [
+   "AU_MEDICARE_NUMBER",
+   "2196 32791 3"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "2243 75218 9"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "2564 51331 3"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "2931 69330 4"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "2945 55321 4"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "3320 58759 7"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "4403 25170 7"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "4579 18873 3"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "4649 16781 9"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "6534 14621 2"
+  ]
+ ],
+ "id49.txt": [
+  [
+   "AU_MEDICARE_NUMBER",
+   "2572 23078 7"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "3117 79790 4"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "3544 29764 9"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "3939 39321 5"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "4530 38955 1"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "4816 72950 8"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "4842 06589 1"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "5717 03412 9"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "6407 41309 7"
+  ],
+  [
+   "AU_MEDICARE_NUMBER",
+   "6822 52137 4"
+  ]
+ ],
+ "id50.txt": [
+  [
+   "BR_CPF",
+   "311.363.791-00"
+  ],
+  [
+   "BR_CPF",
+   "332.976.121-00"
+  ],
+  [
+   "BR_CPF",
+   "360.418.145-39"
+  ],
+  [
+   "BR_CPF",
+   "364.709.626-10"
+  ],
+  [
+   "BR_CPF",
+   "459.051.028-64"
+  ],
+  [
+   "BR_CPF",
+   "553.049.251-73"
+  ],
+  [
+   "BR_CPF",
+   "567.024.169-03"
+  ],
+  [
+   "BR_CPF",
+   "733.751.603-72"
+  ],
+  [
+   "BR_CPF",
+   "855.318.565-63"
+  ],
+  [
+   "BR_CPF",
+   "990.337.040-72"
+  ]
+ ],
+ "id51.txt": [
+  [
+   "BR_CPF",
+   "118.018.049-66"
+  ],
+  [
+   "BR_CPF",
+   "120.683.633-48"
+  ],
+  [
+   "BR_CPF",
+   "393.499.492-02"
+  ],
+  [
+   "BR_CPF",
+   "601.630.183-32"
+  ],
+  [
+   "BR_CPF",
+   "642.026.093-01"
+  ],
+  [
+   "BR_CPF",
+   "708.622.791-94"
+  ],
+  [
+   "BR_CPF",
+   "796.409.668-00"
+  ],
+  [
+   "BR_CPF",
+   "901.455.888-07"
+  ],
+  [
+   "BR_CPF",
+   "941.577.733-81"
+  ],
+  [
+   "BR_CPF",
+   "986.923.516-60"
+  ]
+ ],
+ "id52.txt": [
+  [
+   "SG_NRIC",
+   "F1830768P"
+  ],
+  [
+   "SG_NRIC",
+   "F7825163T"
+  ],
+  [
+   "SG_NRIC",
+   "F9454742M"
+  ],
+  [
+   "SG_NRIC",
+   "G0880938R"
+  ],
+  [
+   "SG_NRIC",
+   "S2873864A"
+  ],
+  [
+   "SG_NRIC",
+   "S4250968Z"
+  ],
+  [
+   "SG_NRIC",
+   "S5420238E"
+  ],
+  [
+   "SG_NRIC",
+   "S5986927B"
+  ],
+  [
+   "SG_NRIC",
+   "S8405807F"
+  ],
+  [
+   "SG_NRIC",
+   "T3706815I"
+  ]
+ ],
+ "id53.txt": [
+  [
+   "SG_NRIC",
+   "F1842563R"
+  ],
+  [
+   "SG_NRIC",
+   "G0664815R"
+  ],
+  [
+   "SG_NRIC",
+   "G1946838R"
+  ],
+  [
+   "SG_NRIC",
+   "G8838988W"
+  ],
+  [
+   "SG_NRIC",
+   "G9182186P"
+  ],
+  [
+   "SG_NRIC",
+   "S0122500F"
+  ],
+  [
+   "SG_NRIC",
+   "S4166451G"
+  ],
+  [
+   "SG_NRIC",
+   "S6597410Z"
+  ],
+  [
+   "SG_NRIC",
+   "S8038681H"
+  ],
+  [
+   "SG_NRIC",
+   "T2777283D"
+  ]
+ ],
+ "id54.txt": [
+  [
+   "JP_MY_NUMBER",
+   "1454 4577 1188"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "1533 0886 5712"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "2616 7123 2575"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "3244 4317 5598"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "3913 9137 9105"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "6638 8701 3178"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "6750 0598 5681"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "7925 6158 2207"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "8664 7035 3055"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "9953 1394 4354"
+  ]
+ ],
+ "id55.txt": [
+  [
+   "JP_MY_NUMBER",
+   "1056 0488 3365"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "1368 7478 2911"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "3324 6114 3159"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "3925 5166 2204"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "4435 4779 0196"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "4620 7818 9324"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "5566 7291 1840"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "6045 2311 9004"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "6577 3187 0836"
+  ],
+  [
+   "JP_MY_NUMBER",
+   "6759 9660 1177"
+  ]
+ ],
+ "id56.txt": [
+  [
+   "DEVICE_IMEI",
+   "18 218192 292388 1"
+  ],
+  [
+   "DEVICE_IMEI",
+   "26 854664 703882 6"
+  ],
+  [
+   "DEVICE_IMEI",
+   "32 340986 094383 9"
+  ],
+  [
+   "DEVICE_IMEI",
+   "60 875862 285362 9"
+  ],
+  [
+   "DEVICE_IMEI",
+   "69 388444 750384 7"
+  ],
+  [
+   "DEVICE_IMEI",
+   "78 178897 414874 9"
+  ],
+  [
+   "DEVICE_IMEI",
+   "82 457675 401163 6"
+  ],
+  [
+   "DEVICE_IMEI",
+   "85 337395 066580 1"
+  ],
+  [
+   "DEVICE_IMEI",
+   "89 263918 803366 2"
+  ],
+  [
+   "DEVICE_IMEI",
+   "89 284771 526762 6"
+  ]
+ ],
+ "id57.txt": [
+  [
+   "DEVICE_IMEI",
+   "16 143921 570829 3"
+  ],
+  [
+   "DEVICE_IMEI",
+   "19 459497 417495 3"
+  ],
+  [
+   "DEVICE_IMEI",
+   "31 653991 321973 5"
+  ],
+  [
+   "DEVICE_IMEI",
+   "33 859346 064989 7"
+  ],
+  [
+   "DEVICE_IMEI",
+   "36 288831 720333 9"
+  ],
+  [
+   "DEVICE_IMEI",
+   "41 575923 522229 6"
+  ],
+  [
+   "DEVICE_IMEI",
+   "47 271072 830771 4"
+  ],
+  [
+   "DEVICE_IMEI",
+   "47 419607 216745 8"
+  ],
+  [
+   "DEVICE_IMEI",
+   "76 922402 886321 2"
+  ],
+  [
+   "DEVICE_IMEI",
+   "77 467277 013250 4"
+  ]
+ ],
+ "id58.txt": [
+  [
+   "IN_VOTER_ID",
+   "JHD2517679"
+  ],
+  [
+   "IN_VOTER_ID",
+   "JTX8783460"
+  ],
+  [
+   "IN_VOTER_ID",
+   "LGF6924205"
+  ],
+  [
+   "IN_VOTER_ID",
+   "LMH2404513"
+  ],
+  [
+   "IN_VOTER_ID",
+   "LRB1986532"
+  ],
+  [
+   "IN_VOTER_ID",
+   "RRD8986491"
+  ],
+  [
+   "IN_VOTER_ID",
+   "RUW8354790"
+  ],
+  [
+   "IN_VOTER_ID",
+   "SUR9642435"
+  ],
+  [
+   "IN_VOTER_ID",
+   "VGG6308095"
+  ],
+  [
+   "IN_VOTER_ID",
+   "WXQ3942963"
+  ]
+ ],
+ "id59.txt": [
+  [
+   "IN_VOTER_ID",
+   "DUC5775152"
+  ],
+  [
+   "IN_VOTER_ID",
+   "FBN1516221"
+  ],
+  [
+   "IN_VOTER_ID",
+   "HNA6509004"
+  ],
+  [
+   "IN_VOTER_ID",
+   "JKE6597980"
+  ],
+  [
+   "IN_VOTER_ID",
+   "KPT1152185"
+  ],
+  [
+   "IN_VOTER_ID",
+   "PHP9665856"
+  ],
+  [
+   "IN_VOTER_ID",
+   "PSJ9094991"
+  ],
+  [
+   "IN_VOTER_ID",
+   "SRI2721628"
+  ],
+  [
+   "IN_VOTER_ID",
+   "VGL3566730"
+  ],
+  [
+   "IN_VOTER_ID",
+   "VNS4561896"
+  ]
+ ],
+ "id60.txt": [
+  [
+   "BANK_ACCOUNT",
+   "DE09 3262 4983 1385 9079 18"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE21 5584 5641 9977 8877 49"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE32 1200 3215 4357 7453 70"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE40 0415 3568 4649 5985 93"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE48 1214 4931 1442 4706 59"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE61 5076 8203 5358 4482 07"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE74 2690 3939 9967 9456 56"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE84 1057 4701 3889 5334 34"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE89 4472 6261 8956 8199 43"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE94 9104 6302 3233 7559 69"
+  ]
+ ],
+ "id61.txt": [
+  [
+   "BANK_ACCOUNT",
+   "DE19 1754 7160 7702 0555 83"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE22 9608 2286 0733 6692 08"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE31 2608 5370 5386 2146 67"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE35 8560 7830 3914 9436 40"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE37 9794 2715 3338 7690 96"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE42 8748 1428 2657 1186 42"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE46 4522 4602 2786 3108 03"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE67 6255 6159 4122 5201 10"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE72 1993 8466 9457 3988 99"
+  ],
+  [
+   "BANK_ACCOUNT",
+   "DE95 4290 6097 2265 5286 15"
+  ]
+ ],
+ "id62.txt": [
+  [
+   "ROUTING_NUMBER",
+   "016961146"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "022315618"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "028280527"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "038014479"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "042836588"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "051969640"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "060943301"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "083385917"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "088548254"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "099226659"
+  ]
+ ],
+ "id63.txt": [
+  [
+   "ROUTING_NUMBER",
+   "014773297"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "017685544"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "017775894"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "028462963"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "040762751"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "049683404"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "061718959"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "076221884"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "086440192"
+  ],
+  [
+   "ROUTING_NUMBER",
+   "087071078"
+  ]
+ ],
+ "id64.txt": [
+  [
+   "DRIVERS_LICENSE",
+   "AR76 20084377526"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "DN76 19986435011"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "GA34 19987508630"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "GJ93 20022293563"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "HP56 20232004781"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "JH49 20143712377"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "KL53 20005959390"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "KL78 20197081974"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "TR47 20139126872"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "UK50 20024392139"
+  ]
+ ],
+ "id65.txt": [
+  [
+   "DRIVERS_LICENSE",
+   "D1647371"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D1882785"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D3348738"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D5727347"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D7016923"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D8039679"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D8873969"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D8980255"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D9257546"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "D9757461"
+  ]
+ ],
  "kyc00.txt": [
   [
    "EMAIL",

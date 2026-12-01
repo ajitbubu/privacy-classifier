@@ -1,0 +1,1602 @@
+{
+ "biometric_data_0.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "fingerprint"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "voiceprint"
+  ]
+ ],
+ "biometric_data_1.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "facial recognition"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "iris scan"
+  ]
+ ],
+ "biometric_data_2.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "fingerprint"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "palm print"
+  ]
+ ],
+ "biometric_data_3.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "iris scan"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "voiceprint"
+  ]
+ ],
+ "biometric_data_4.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "facial recognition"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "palm print"
+  ]
+ ],
+ "biometric_data_5.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "fingerprint"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "voiceprint"
+  ]
+ ],
+ "biometric_data_6.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "facial recognition"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "iris scan"
+  ]
+ ],
+ "biometric_data_7.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "fingerprint"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "palm print"
+  ]
+ ],
+ "biometric_data_8.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "iris scan"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "voiceprint"
+  ]
+ ],
+ "biometric_data_9.txt": [
+  [
+   "BIOMETRIC_DATA",
+   "facial recognition"
+  ],
+  [
+   "BIOMETRIC_DATA",
+   "palm print"
+  ]
+ ],
+ "citizenship_immigration_status_0.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "citizenship status"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "immigration status"
+  ]
+ ],
+ "citizenship_immigration_status_1.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "green card"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "work visa"
+  ]
+ ],
+ "citizenship_immigration_status_2.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "naturalization"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "refugee status"
+  ]
+ ],
+ "citizenship_immigration_status_3.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "citizenship status"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "immigration status"
+  ]
+ ],
+ "citizenship_immigration_status_4.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "green card"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "work visa"
+  ]
+ ],
+ "citizenship_immigration_status_5.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "naturalization"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "refugee status"
+  ]
+ ],
+ "citizenship_immigration_status_6.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "citizenship status"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "immigration status"
+  ]
+ ],
+ "citizenship_immigration_status_7.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "green card"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "work visa"
+  ]
+ ],
+ "citizenship_immigration_status_8.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "naturalization"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "refugee status"
+  ]
+ ],
+ "citizenship_immigration_status_9.txt": [
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "citizenship status"
+  ],
+  [
+   "CITIZENSHIP_IMMIGRATION_STATUS",
+   "immigration status"
+  ]
+ ],
+ "criminal_record_0.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "criminal history"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "criminal record"
+  ]
+ ],
+ "criminal_record_1.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "arrest record"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "prior conviction"
+  ]
+ ],
+ "criminal_record_2.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "criminal history"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "criminal record"
+  ]
+ ],
+ "criminal_record_3.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "arrest record"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "prior conviction"
+  ]
+ ],
+ "criminal_record_4.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "criminal history"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "criminal record"
+  ]
+ ],
+ "criminal_record_5.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "arrest record"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "prior conviction"
+  ]
+ ],
+ "criminal_record_6.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "criminal history"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "criminal record"
+  ]
+ ],
+ "criminal_record_7.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "arrest record"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "prior conviction"
+  ]
+ ],
+ "criminal_record_8.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "criminal history"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "criminal record"
+  ]
+ ],
+ "criminal_record_9.txt": [
+  [
+   "CRIMINAL_RECORD",
+   "arrest record"
+  ],
+  [
+   "CRIMINAL_RECORD",
+   "prior conviction"
+  ]
+ ],
+ "financial_details_0.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "credit score"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "salary"
+  ]
+ ],
+ "financial_details_1.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "mortgage"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "net worth"
+  ]
+ ],
+ "financial_details_2.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "bankruptcy"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "salary"
+  ]
+ ],
+ "financial_details_3.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "credit score"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "mortgage"
+  ]
+ ],
+ "financial_details_4.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "bankruptcy"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "net worth"
+  ]
+ ],
+ "financial_details_5.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "credit score"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "salary"
+  ]
+ ],
+ "financial_details_6.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "mortgage"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "net worth"
+  ]
+ ],
+ "financial_details_7.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "bankruptcy"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "salary"
+  ]
+ ],
+ "financial_details_8.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "credit score"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "mortgage"
+  ]
+ ],
+ "financial_details_9.txt": [
+  [
+   "FINANCIAL_DETAILS",
+   "bankruptcy"
+  ],
+  [
+   "FINANCIAL_DETAILS",
+   "net worth"
+  ]
+ ],
+ "gender_identity_0.txt": [
+  [
+   "GENDER_IDENTITY",
+   "gender identity"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "transgender"
+  ]
+ ],
+ "gender_identity_1.txt": [
+  [
+   "GENDER_IDENTITY",
+   "intersex"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "non-binary"
+  ]
+ ],
+ "gender_identity_2.txt": [
+  [
+   "GENDER_IDENTITY",
+   "gender expression"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "gender identity"
+  ]
+ ],
+ "gender_identity_3.txt": [
+  [
+   "GENDER_IDENTITY",
+   "non-binary"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "transgender"
+  ]
+ ],
+ "gender_identity_4.txt": [
+  [
+   "GENDER_IDENTITY",
+   "gender expression"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "intersex"
+  ]
+ ],
+ "gender_identity_5.txt": [
+  [
+   "GENDER_IDENTITY",
+   "gender identity"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "transgender"
+  ]
+ ],
+ "gender_identity_6.txt": [
+  [
+   "GENDER_IDENTITY",
+   "intersex"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "non-binary"
+  ]
+ ],
+ "gender_identity_7.txt": [
+  [
+   "GENDER_IDENTITY",
+   "gender expression"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "gender identity"
+  ]
+ ],
+ "gender_identity_8.txt": [
+  [
+   "GENDER_IDENTITY",
+   "non-binary"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "transgender"
+  ]
+ ],
+ "gender_identity_9.txt": [
+  [
+   "GENDER_IDENTITY",
+   "gender expression"
+  ],
+  [
+   "GENDER_IDENTITY",
+   "intersex"
+  ]
+ ],
+ "genetic_data_0.txt": [
+  [
+   "GENETIC_DATA",
+   "genetic testing"
+  ],
+  [
+   "GENETIC_DATA",
+   "genome"
+  ]
+ ],
+ "genetic_data_1.txt": [
+  [
+   "GENETIC_DATA",
+   "DNA"
+  ],
+  [
+   "GENETIC_DATA",
+   "genotype"
+  ]
+ ],
+ "genetic_data_2.txt": [
+  [
+   "GENETIC_DATA",
+   "genetic marker"
+  ],
+  [
+   "GENETIC_DATA",
+   "genetic testing"
+  ]
+ ],
+ "genetic_data_3.txt": [
+  [
+   "GENETIC_DATA",
+   "genome"
+  ],
+  [
+   "GENETIC_DATA",
+   "genotype"
+  ]
+ ],
+ "genetic_data_4.txt": [
+  [
+   "GENETIC_DATA",
+   "DNA"
+  ],
+  [
+   "GENETIC_DATA",
+   "genetic marker"
+  ]
+ ],
+ "genetic_data_5.txt": [
+  [
+   "GENETIC_DATA",
+   "genetic testing"
+  ],
+  [
+   "GENETIC_DATA",
+   "genome"
+  ]
+ ],
+ "genetic_data_6.txt": [
+  [
+   "GENETIC_DATA",
+   "DNA"
+  ],
+  [
+   "GENETIC_DATA",
+   "genotype"
+  ]
+ ],
+ "genetic_data_7.txt": [
+  [
+   "GENETIC_DATA",
+   "genetic marker"
+  ],
+  [
+   "GENETIC_DATA",
+   "genetic testing"
+  ]
+ ],
+ "genetic_data_8.txt": [
+  [
+   "GENETIC_DATA",
+   "genome"
+  ],
+  [
+   "GENETIC_DATA",
+   "genotype"
+  ]
+ ],
+ "genetic_data_9.txt": [
+  [
+   "GENETIC_DATA",
+   "DNA"
+  ],
+  [
+   "GENETIC_DATA",
+   "genetic marker"
+  ]
+ ],
+ "health_data_0.txt": [
+  [
+   "HEALTH_DATA",
+   "allergy"
+  ],
+  [
+   "HEALTH_DATA",
+   "blood group"
+  ]
+ ],
+ "health_data_1.txt": [
+  [
+   "HEALTH_DATA",
+   "mental health"
+  ],
+  [
+   "HEALTH_DATA",
+   "therapy"
+  ]
+ ],
+ "health_data_2.txt": [
+  [
+   "HEALTH_DATA",
+   "pregnancy"
+  ],
+  [
+   "HEALTH_DATA",
+   "surgery"
+  ]
+ ],
+ "health_data_3.txt": [
+  [
+   "HEALTH_DATA",
+   "chemotherapy"
+  ],
+  [
+   "HEALTH_DATA",
+   "disability"
+  ]
+ ],
+ "health_data_4.txt": [
+  [
+   "HEALTH_DATA",
+   "prescription"
+  ],
+  [
+   "HEALTH_DATA",
+   "vaccination"
+  ]
+ ],
+ "health_data_5.txt": [
+  [
+   "HEALTH_DATA",
+   "allergy"
+  ],
+  [
+   "HEALTH_DATA",
+   "blood group"
+  ]
+ ],
+ "health_data_6.txt": [
+  [
+   "HEALTH_DATA",
+   "mental health"
+  ],
+  [
+   "HEALTH_DATA",
+   "therapy"
+  ]
+ ],
+ "health_data_7.txt": [
+  [
+   "HEALTH_DATA",
+   "pregnancy"
+  ],
+  [
+   "HEALTH_DATA",
+   "surgery"
+  ]
+ ],
+ "health_data_8.txt": [
+  [
+   "HEALTH_DATA",
+   "chemotherapy"
+  ],
+  [
+   "HEALTH_DATA",
+   "disability"
+  ]
+ ],
+ "health_data_9.txt": [
+  [
+   "HEALTH_DATA",
+   "prescription"
+  ],
+  [
+   "HEALTH_DATA",
+   "vaccination"
+  ]
+ ],
+ "medical_condition_0.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "glaucoma"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "migraine"
+  ]
+ ],
+ "medical_condition_1.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "gout"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "psoriasis"
+  ]
+ ],
+ "medical_condition_2.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "eczema"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "insomnia"
+  ]
+ ],
+ "medical_condition_3.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "lupus"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "tuberculosis"
+  ]
+ ],
+ "medical_condition_4.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "dementia"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "malaria"
+  ]
+ ],
+ "medical_condition_5.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "glaucoma"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "migraine"
+  ]
+ ],
+ "medical_condition_6.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "gout"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "psoriasis"
+  ]
+ ],
+ "medical_condition_7.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "eczema"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "insomnia"
+  ]
+ ],
+ "medical_condition_8.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "lupus"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "tuberculosis"
+  ]
+ ],
+ "medical_condition_9.txt": [
+  [
+   "MEDICAL_CONDITION",
+   "dementia"
+  ],
+  [
+   "MEDICAL_CONDITION",
+   "malaria"
+  ]
+ ],
+ "medication_0.txt": [
+  [
+   "MEDICATION",
+   "gabapentin"
+  ],
+  [
+   "MEDICATION",
+   "warfarin"
+  ]
+ ],
+ "medication_1.txt": [
+  [
+   "MEDICATION",
+   "amoxicillin"
+  ],
+  [
+   "MEDICATION",
+   "sertraline"
+  ]
+ ],
+ "medication_2.txt": [
+  [
+   "MEDICATION",
+   "codeine"
+  ],
+  [
+   "MEDICATION",
+   "insulin"
+  ]
+ ],
+ "medication_3.txt": [
+  [
+   "MEDICATION",
+   "naproxen"
+  ],
+  [
+   "MEDICATION",
+   "tramadol"
+  ]
+ ],
+ "medication_4.txt": [
+  [
+   "MEDICATION",
+   "allopurinol"
+  ],
+  [
+   "MEDICATION",
+   "montelukast"
+  ]
+ ],
+ "medication_5.txt": [
+  [
+   "MEDICATION",
+   "gabapentin"
+  ],
+  [
+   "MEDICATION",
+   "warfarin"
+  ]
+ ],
+ "medication_6.txt": [
+  [
+   "MEDICATION",
+   "amoxicillin"
+  ],
+  [
+   "MEDICATION",
+   "sertraline"
+  ]
+ ],
+ "medication_7.txt": [
+  [
+   "MEDICATION",
+   "codeine"
+  ],
+  [
+   "MEDICATION",
+   "insulin"
+  ]
+ ],
+ "medication_8.txt": [
+  [
+   "MEDICATION",
+   "naproxen"
+  ],
+  [
+   "MEDICATION",
+   "tramadol"
+  ]
+ ],
+ "medication_9.txt": [
+  [
+   "MEDICATION",
+   "allopurinol"
+  ],
+  [
+   "MEDICATION",
+   "montelukast"
+  ]
+ ],
+ "neural_data_0.txt": [
+  [
+   "NEURAL_DATA",
+   "EEG"
+  ],
+  [
+   "NEURAL_DATA",
+   "neural data"
+  ]
+ ],
+ "neural_data_1.txt": [
+  [
+   "NEURAL_DATA",
+   "brain-computer interface"
+  ],
+  [
+   "NEURAL_DATA",
+   "neuroimaging"
+  ]
+ ],
+ "neural_data_2.txt": [
+  [
+   "NEURAL_DATA",
+   "brain activity"
+  ],
+  [
+   "NEURAL_DATA",
+   "neural data"
+  ]
+ ],
+ "neural_data_3.txt": [
+  [
+   "NEURAL_DATA",
+   "EEG"
+  ],
+  [
+   "NEURAL_DATA",
+   "brain-computer interface"
+  ]
+ ],
+ "neural_data_4.txt": [
+  [
+   "NEURAL_DATA",
+   "brain activity"
+  ],
+  [
+   "NEURAL_DATA",
+   "neuroimaging"
+  ]
+ ],
+ "neural_data_5.txt": [
+  [
+   "NEURAL_DATA",
+   "EEG"
+  ],
+  [
+   "NEURAL_DATA",
+   "neural data"
+  ]
+ ],
+ "neural_data_6.txt": [
+  [
+   "NEURAL_DATA",
+   "brain-computer interface"
+  ],
+  [
+   "NEURAL_DATA",
+   "neuroimaging"
+  ]
+ ],
+ "neural_data_7.txt": [
+  [
+   "NEURAL_DATA",
+   "brain activity"
+  ],
+  [
+   "NEURAL_DATA",
+   "neural data"
+  ]
+ ],
+ "neural_data_8.txt": [
+  [
+   "NEURAL_DATA",
+   "EEG"
+  ],
+  [
+   "NEURAL_DATA",
+   "brain-computer interface"
+  ]
+ ],
+ "neural_data_9.txt": [
+  [
+   "NEURAL_DATA",
+   "brain activity"
+  ],
+  [
+   "NEURAL_DATA",
+   "neuroimaging"
+  ]
+ ],
+ "political_opinion_0.txt": [
+  [
+   "POLITICAL_OPINION",
+   "political affiliation"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political views"
+  ]
+ ],
+ "political_opinion_1.txt": [
+  [
+   "POLITICAL_OPINION",
+   "party membership"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political beliefs"
+  ]
+ ],
+ "political_opinion_2.txt": [
+  [
+   "POLITICAL_OPINION",
+   "political affiliation"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political views"
+  ]
+ ],
+ "political_opinion_3.txt": [
+  [
+   "POLITICAL_OPINION",
+   "party membership"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political beliefs"
+  ]
+ ],
+ "political_opinion_4.txt": [
+  [
+   "POLITICAL_OPINION",
+   "political affiliation"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political views"
+  ]
+ ],
+ "political_opinion_5.txt": [
+  [
+   "POLITICAL_OPINION",
+   "party membership"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political beliefs"
+  ]
+ ],
+ "political_opinion_6.txt": [
+  [
+   "POLITICAL_OPINION",
+   "political affiliation"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political views"
+  ]
+ ],
+ "political_opinion_7.txt": [
+  [
+   "POLITICAL_OPINION",
+   "party membership"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political beliefs"
+  ]
+ ],
+ "political_opinion_8.txt": [
+  [
+   "POLITICAL_OPINION",
+   "political affiliation"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political views"
+  ]
+ ],
+ "political_opinion_9.txt": [
+  [
+   "POLITICAL_OPINION",
+   "party membership"
+  ],
+  [
+   "POLITICAL_OPINION",
+   "political beliefs"
+  ]
+ ],
+ "racial_ethnic_origin_0.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic origin"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnicity"
+  ]
+ ],
+ "racial_ethnic_origin_1.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic background"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "racial origin"
+  ]
+ ],
+ "racial_ethnic_origin_2.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic group"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnicity"
+  ]
+ ],
+ "racial_ethnic_origin_3.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic background"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic origin"
+  ]
+ ],
+ "racial_ethnic_origin_4.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic group"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "racial origin"
+  ]
+ ],
+ "racial_ethnic_origin_5.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic origin"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnicity"
+  ]
+ ],
+ "racial_ethnic_origin_6.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic background"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "racial origin"
+  ]
+ ],
+ "racial_ethnic_origin_7.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic group"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnicity"
+  ]
+ ],
+ "racial_ethnic_origin_8.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic background"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic origin"
+  ]
+ ],
+ "racial_ethnic_origin_9.txt": [
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "ethnic group"
+  ],
+  [
+   "RACIAL_ETHNIC_ORIGIN",
+   "racial origin"
+  ]
+ ],
+ "religious_belief_0.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "religion"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "religious affiliation"
+  ]
+ ],
+ "religious_belief_1.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "agnostic"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "atheist"
+  ]
+ ],
+ "religious_belief_2.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "Protestant"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "philosophical beliefs"
+  ]
+ ],
+ "religious_belief_3.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "religion"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "religious affiliation"
+  ]
+ ],
+ "religious_belief_4.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "agnostic"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "atheist"
+  ]
+ ],
+ "religious_belief_5.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "Protestant"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "philosophical beliefs"
+  ]
+ ],
+ "religious_belief_6.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "religion"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "religious affiliation"
+  ]
+ ],
+ "religious_belief_7.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "agnostic"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "atheist"
+  ]
+ ],
+ "religious_belief_8.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "Protestant"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "philosophical beliefs"
+  ]
+ ],
+ "religious_belief_9.txt": [
+  [
+   "RELIGIOUS_BELIEF",
+   "religion"
+  ],
+  [
+   "RELIGIOUS_BELIEF",
+   "religious affiliation"
+  ]
+ ],
+ "sex_life_or_orientation_0.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "bisexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual orientation"
+  ]
+ ],
+ "sex_life_or_orientation_1.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "asexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual history"
+  ]
+ ],
+ "sex_life_or_orientation_2.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "pansexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual orientation"
+  ]
+ ],
+ "sex_life_or_orientation_3.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "asexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "bisexual"
+  ]
+ ],
+ "sex_life_or_orientation_4.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "pansexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual history"
+  ]
+ ],
+ "sex_life_or_orientation_5.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "bisexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual orientation"
+  ]
+ ],
+ "sex_life_or_orientation_6.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "asexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual history"
+  ]
+ ],
+ "sex_life_or_orientation_7.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "pansexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual orientation"
+  ]
+ ],
+ "sex_life_or_orientation_8.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "asexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "bisexual"
+  ]
+ ],
+ "sex_life_or_orientation_9.txt": [
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "pansexual"
+  ],
+  [
+   "SEX_LIFE_OR_ORIENTATION",
+   "sexual history"
+  ]
+ ],
+ "trade_union_membership_0.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "trade union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "union membership"
+  ]
+ ],
+ "trade_union_membership_1.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labor union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labour union"
+  ]
+ ],
+ "trade_union_membership_2.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "trade union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "union membership"
+  ]
+ ],
+ "trade_union_membership_3.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labor union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labour union"
+  ]
+ ],
+ "trade_union_membership_4.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "trade union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "union membership"
+  ]
+ ],
+ "trade_union_membership_5.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labor union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labour union"
+  ]
+ ],
+ "trade_union_membership_6.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "trade union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "union membership"
+  ]
+ ],
+ "trade_union_membership_7.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labor union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labour union"
+  ]
+ ],
+ "trade_union_membership_8.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "trade union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "union membership"
+  ]
+ ],
+ "trade_union_membership_9.txt": [
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labor union"
+  ],
+  [
+   "TRADE_UNION_MEMBERSHIP",
+   "labour union"
+  ]
+ ],
+ "veteran_status_0.txt": [
+  [
+   "VETERAN_STATUS",
+   "military service"
+  ],
+  [
+   "VETERAN_STATUS",
+   "veteran status"
+  ]
+ ],
+ "veteran_status_1.txt": [
+  [
+   "VETERAN_STATUS",
+   "DD-214"
+  ],
+  [
+   "VETERAN_STATUS",
+   "armed forces"
+  ]
+ ],
+ "veteran_status_2.txt": [
+  [
+   "VETERAN_STATUS",
+   "honorably discharged"
+  ],
+  [
+   "VETERAN_STATUS",
+   "veteran status"
+  ]
+ ],
+ "veteran_status_3.txt": [
+  [
+   "VETERAN_STATUS",
+   "armed forces"
+  ],
+  [
+   "VETERAN_STATUS",
+   "military service"
+  ]
+ ],
+ "veteran_status_4.txt": [
+  [
+   "VETERAN_STATUS",
+   "DD-214"
+  ],
+  [
+   "VETERAN_STATUS",
+   "honorably discharged"
+  ]
+ ],
+ "veteran_status_5.txt": [
+  [
+   "VETERAN_STATUS",
+   "military service"
+  ],
+  [
+   "VETERAN_STATUS",
+   "veteran status"
+  ]
+ ],
+ "veteran_status_6.txt": [
+  [
+   "VETERAN_STATUS",
+   "DD-214"
+  ],
+  [
+   "VETERAN_STATUS",
+   "armed forces"
+  ]
+ ],
+ "veteran_status_7.txt": [
+  [
+   "VETERAN_STATUS",
+   "honorably discharged"
+  ],
+  [
+   "VETERAN_STATUS",
+   "veteran status"
+  ]
+ ],
+ "veteran_status_8.txt": [
+  [
+   "VETERAN_STATUS",
+   "armed forces"
+  ],
+  [
+   "VETERAN_STATUS",
+   "military service"
+  ]
+ ],
+ "veteran_status_9.txt": [
+  [
+   "VETERAN_STATUS",
+   "DD-214"
+  ],
+  [
+   "VETERAN_STATUS",
+   "honorably discharged"
+  ]
+ ]
+}

@@ -1,0 +1,4 @@
+Our policy page explains brain-computer interface in general.
+Owen Farrow asked us to record brain activity.
+The library added two books on EEG.
+Notes on Owen Farrow: neural data.
