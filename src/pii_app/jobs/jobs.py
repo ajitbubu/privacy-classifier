@@ -379,6 +379,33 @@ class OutreachSource(_Strict):
         return self
 
 
+class SlackSource(_Strict):
+    """Slack channel messages and files via the Web API (connectors/slack.py; gap T99): the
+    channels the customer's own internal app was added to. Its bot token lives in a mounted
+    secret file, never in the job file."""
+
+    kind: Literal["slack"]
+    bot_token_secret: str
+    include: list[str] = Field(default_factory=lambda: ["*"])  # channel names
+    exclude: list[str] = Field(default_factory=list)
+    months: int = Field(default=12, ge=1, le=120)  # calendar months back, the current one included
+    files: bool = True
+    api_url: str = "https://slack.com/api"
+    files_url: str = "https://files.slack.com"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "slack_endpoint_not_https")
+            check_endpoint(self.files_url, "slack_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url and files_url must be https") from None
+        return self
+
+
 class GoogleDriveSource(_Strict):
     """Google Drive files via the Drive API (connectors/gdrive.py; gap T55). The service
     account's JSON key lives in a mounted secret file, never in the job file."""
@@ -499,7 +526,7 @@ class Job(_Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
-             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource) = Field(
+             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -713,6 +740,13 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             refresh_token_secret=source.refresh_token_secret, redirect_uri=source.redirect_uri,
             include=source.include, exclude=source.exclude, mode=source.mode,
             sample_rows=source.sample_rows, api_url=source.api_url, mask=mask)
+    if source.kind == "slack":  # gap T99
+        from ..connectors.slack import SlackConnector
+
+        return SlackConnector(
+            bot_token_secret=source.bot_token_secret, include=source.include,
+            exclude=source.exclude, months=source.months, files=source.files,
+            api_url=source.api_url, files_url=source.files_url)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 

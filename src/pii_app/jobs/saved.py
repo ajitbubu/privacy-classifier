@@ -342,6 +342,22 @@ class OutreachForm(_Rows):
     _callback = field_validator("redirect_uri")(_callback_url)
 
 
+class SlackForm(_Form):
+    """gap T99: the channels the customer's internal Slack app was added to."""
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta(
+        "Channels", hint="channel names; the app reads only channels it was added to"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+    months: int = Field(12, ge=1, le=120, json_schema_extra=_meta(
+        "Months to read", hint="calendar months back, this one included"))
+    files: bool = Field(True, json_schema_extra=_meta(
+        "Files too", hint="Also scan the files shared in those channels"))
+
+
+class BotToken(_Form):
+    """gap T99: a Slack internal app's bot token (xoxb-...)."""
+    bot_token: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Bot token"))
+
+
 class GoogleDriveForm(_Form):
     folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
     drive_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,200}$",
@@ -402,6 +418,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
     "hubspot": (HubSpotForm, AccessToken, "HubSpot"),  # gap T97
     "outreach": (OutreachForm, ClientSecret, "Outreach"),  # gap T98
+    "slack": (SlackForm, BotToken, "Slack"),  # gap T99
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
@@ -536,6 +553,13 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             "scan: scans run as that user.",
             "Outreach replaces the session at every scan; the source keeps the newest one."),
         sign_in="outreach", scopes=OUTREACH_SCOPES),),
+    "slack": (AuthMethod(  # gap T99
+        "internal_app", "Internal app · bot token", (), ("bot_token",), (
+            "At api.slack.com/apps, create an app in your own workspace and keep it internal: "
+            "do not distribute it (Slack limits distributed apps to one history call a minute).",
+            "Bot token scopes, read only: channels:read, channels:history, groups:read, "
+            "groups:history, files:read. Install it, and copy the bot token (xoxb-...).",
+            "Add the app to each channel to scan. Direct messages are never read.")),),
     "hubspot": (AuthMethod(  # gap T97
         "private_app", "Private app · access token", (), ("access_token",), (
             "In HubSpot, create a private app (Settings, Integrations, Private Apps).",
@@ -1008,6 +1032,10 @@ def _source(kind: str, form: dict[str, Any],
             source.pop("include")
         return source, {"client_secret_secret": credentials["client_secret"],
                         "refresh_token_secret": credentials["refresh_token"]}
+    if kind == "slack":  # gap T99
+        return ({"kind": "slack", "include": form["include"], "exclude": form["exclude"],
+                 "months": form["months"], "files": form["files"]},
+                {"bot_token_secret": credentials["bot_token"]})
     if kind == "hubspot":  # gap T97
         source = {"kind": "hubspot", **common}
         if form["include"] is None:
