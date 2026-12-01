@@ -30,7 +30,7 @@ src/pii_app/
   api/           authenticated REST API (FastAPI; `pii_app.api:app`)
   store/         store, encrypted storage, migrations, upload retention
   jobs/          scheduled scanning: jobs, scheduler, watch, diff, discovery, reports, alerts
-  connectors/    folder, SQL (SQLite, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server), DB2 for i, MongoDB, S3, SFTP, SharePoint (Online and Server), OneDrive, Microsoft 365 Mail, Salesforce, HubSpot, Outreach, Slack, Highspot, Firebase, Google Drive
+  connectors/    folder, SQL (SQLite, PostgreSQL, MySQL, MariaDB, Oracle, SQL Server, SAP HANA), DB2 for i, MongoDB, S3, SFTP, SharePoint (Online and Server), OneDrive, Microsoft 365 Mail, Salesforce, HubSpot, Outreach, Slack, Highspot, Firebase, Google Drive
   train/         training data, LoRA fine-tuning, verifier training, review export
   eval/          span and value evaluation, gates, score calibration
 tests/

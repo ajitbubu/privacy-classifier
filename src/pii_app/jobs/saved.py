@@ -141,21 +141,24 @@ class FsForm(_Form):
 
 
 class SqlForm(_Rows):
-    engine: Literal["postgresql", "mysql", "mariadb", "oracle", "mssql"] = Field(  # gap T61, T62
-        json_schema_extra=_meta("Database", bound=True, options={
+    engine: Literal["postgresql", "mysql", "mariadb", "oracle", "mssql", "hana"] = Field(
+        json_schema_extra=_meta("Database", bound=True, options={  # gap T61, T62, T104
             "postgresql": "PostgreSQL", "mysql": "MySQL", "mariadb": "MariaDB", "oracle": "Oracle",
-            "mssql": "SQL Server"}))
+            "mssql": "SQL Server", "hana": "SAP HANA"}))
     host: str = Field(json_schema_extra=_meta("Host", bound=True, host=True))
-    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta("Port", bound=True))
+    port: int | None = Field(None, ge=1, le=65535, json_schema_extra=_meta(
+        "Port", bound=True, hint="Default: the database's usual port; SAP HANA 30015, "
+        "SAP HANA Cloud 443"))
     database: str = Field(pattern=r"^[^/?#@\s]{1,128}$", json_schema_extra=_meta(
-        "Database name", hint="On Oracle, the service name (FREEPDB1)"))
+        "Database name", hint="On Oracle, the service name (FREEPDB1); on SAP HANA, the schema "
+        "to read"))
     username: str = Field(min_length=1, max_length=128, json_schema_extra=_meta("User", bound=True))
     tls: Literal["verify", "require", "off"] = Field("verify", json_schema_extra=_meta(
         "TLS", bound=True, options=TLS_WORDS,
         hint="The certificate is checked against this server's trusted authorities"))
     schemas: list[Name] | None = Field(None, max_length=50, json_schema_extra=_meta(
-        "Schemas", hint="On MySQL and MariaDB, databases; on Oracle, the owners (users); "
-        "default: the database above, or on Oracle the user's own"))
+        "Schemas", hint="On MySQL and MariaDB, databases; on Oracle, the owners (users); on SAP "
+        "HANA, schemas; default: the database above, or on Oracle the user's own"))
     include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta("Include"))
     exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
 
@@ -1047,6 +1050,13 @@ def sql_url(form: dict[str, Any], password: str) -> str:
                                    host=form["host"], port=form["port"], database=form["database"],
                                    query={"encrypt": tls})
         return url.render_as_string(hide_password=False)
+    elif engine == "hana":  # gap T104: read by connectors/sql.hana_args; the database is a schema
+        url = sa.engine.URL.create(
+            "hana", username=form["username"], password=password, host=form["host"],
+            port=form["port"] or 30015, query={
+                "encrypt": "false" if tls == "off" else "true",
+                "sslValidateCertificate": "true" if tls == "verify" else "false"})
+        return url.render_as_string(hide_password=False)
     else:  # PyMySQL: any ssl option makes TLS required, never silently dropped
         if tls == "verify":
             query.update(ssl_ca=_system_ca(), ssl_check_hostname="true")
@@ -1084,7 +1094,10 @@ def _source(kind: str, form: dict[str, Any],
     if kind == "fs":
         return {"kind": "fs", "root": form["root"], **common}, {}
     if kind == "sql":
-        return ({"kind": "sql", "schemas": form["schemas"], **common},
+        schemas = form["schemas"]
+        if not schemas and form["engine"] == "hana":  # gap T104: the database field is a schema
+            schemas = [form["database"]]
+        return ({"kind": "sql", "schemas": schemas, **common},
                 {"url_secret": sql_url(form, credentials["password"])})
     if kind == "mongodb":
         return ({"kind": "mongodb", "databases": form["databases"], **common},

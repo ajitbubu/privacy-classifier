@@ -35,6 +35,7 @@ code and its tests, not from a deployed stack.
 | Scanning MySQL or MariaDB, or a transformed copy to one | [mysql.md](mysql.md) |
 | Scanning Oracle | [oracle.md](oracle.md) |
 | Scanning SQL Server | [sqlserver.md](sqlserver.md) |
+| Scanning SAP HANA | [sap-hana.md](sap-hana.md) |
 
 ## Exit codes of `privacy-scan run`
 

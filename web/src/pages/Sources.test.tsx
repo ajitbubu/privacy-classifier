@@ -82,6 +82,8 @@ describe("Sources", () => {
     expect(hubspot.textContent).toContain("Available");
     const sql =cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
     expect(sql.textContent).toContain("payroll · Working");  // its one connection and its state
+    expect(sql.textContent).toContain("SAP HANA");  // gap T104: one of its engines, no card of its own
+    expect(cards.filter((c) => c.textContent?.includes("SAP HANA"))).toEqual([sql]);
     expect(within(section).getByRole("button", { name: /SQL database/ })).toBeTruthy();
     expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
     expect(NOT_AVAILABLE).not.toContain("OneDrive"); // gap T60
@@ -144,6 +146,7 @@ describe("Sources", () => {
     expect(yaml.textContent).toContain("kind: sql");
     expect(yaml.textContent).toContain("url_secret: /run/secrets/");
     expect(yaml.textContent).toContain("mysql://"); // gap T57
+    expect(yaml.textContent).toContain("hana://"); // gap T104
     expect(drawer.textContent).toContain("Job file · finance-db.yaml");
     expect(drawer.textContent).toContain("privacy-scan sources test --job finance-db.yaml");
   });

@@ -79,13 +79,14 @@ export const CONNECTORS: Connector[] = [
     name: "SFTP", group: "files", icon: Server, examples: "A server's folders over SSH",
     auth: "A key or password file, and the server's pinned host key",
     template: JOB("<sftp-name>", "  kind: sftp\n  host: <host>\n  username: <user>\n  known_hosts_secret: /run/secrets/<known-hosts-file>\n  key_secret: /run/secrets/<private-key-file>\n  root: .") },
-  // gap T57, T61, T62: MySQL, MariaDB, Oracle and SQL Server through the same connector (the
-  // `mysql`, `oracle` and `mssql` extras)
+  // gap T57, T61, T62, T104: MySQL, MariaDB, Oracle, SQL Server and SAP HANA through the same
+  // connector (the `mysql`, `oracle`, `mssql` and `hana` extras). One card for every engine, so
+  // SAP HANA is named here, not given a card (and the SAP logo) of its own.
   { kind: "sql", category: "Database",
     name: "SQL database", group: "databases", icon: Database,
-    examples: "PostgreSQL, MySQL, MariaDB, Oracle or SQL Server: one asset per table; sampled, full or column names only",
+    examples: "PostgreSQL, MySQL, MariaDB, Oracle, SQL Server or SAP HANA: one asset per table; sampled, full or column names only",
     auth: "A read-only database user",
-    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://, mysql://, oracle:// or mssql://...\n  include: [\"*\"]") },
+    template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://, mysql://, oracle://, mssql:// or hana://...\n  include: [\"*\"]") },
   { kind: "s3", category: "Storage",
     name: "Amazon S3 and compatible stores", group: "cloud", icon: logo(s3Logo),
     examples: "S3, MinIO, Ceph",
