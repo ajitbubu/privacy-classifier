@@ -58,7 +58,7 @@ Detection is hybrid:
 - Phases A–E in §9 (core library, rules, model, file + Postgres connectors, policy + transforms, CLI, REST API, evaluation harness, training tooling scaffold).
 
 ### 1.2 Out of scope for v1 (design for, do not build)
-- SaaS connectors (M365 beyond SharePoint, Google Workspace beyond Drive), IMAP/Graph mailbox connectors. Changed 2026-11-22 (user decision): Salesforce records and Google Drive files are built as scheduled sources (requirements-gap plan T54, T55). Changed 2026-12-01 (user decision, "complete all connector"): HubSpot CRM records (T97), Outreach records (T98) and Slack channels, those the customer's internal app was added to, never DMs (T99). Changed 2026-12-01 (user decision): Highspot content (T100).
+- SaaS connectors (M365 beyond SharePoint, Google Workspace beyond Drive), IMAP/Graph mailbox connectors. Changed 2026-11-22 (user decision): Salesforce records and Google Drive files are built as scheduled sources (requirements-gap plan T54, T55). Changed 2026-12-01 (user decision, "complete all connector"): HubSpot CRM records (T97), Outreach records (T98) and Slack channels, those the customer's internal app was added to, never DMs (T99). Changed 2026-12-01 (user decision): Highspot content (T100). Changed 2026-12-01 (user decision): Firebase, a project's Firestore, Authentication users, Storage files and Realtime Database (T101).
 - Format-preserving encryption (FPE). Interface stub only.
 - Review UI. Findings store + export only.
 - External or self-hosted LLM adjudicator: plug-in interface only, no implementation.
