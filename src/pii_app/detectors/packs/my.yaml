@@ -1,0 +1,13 @@
+# Malaysia: country identifier rules (gap T89; see README.md).
+description: 'Malaysia'
+rules:
+  # MyKad (NRIC). No check digit: a date plus a place-of-birth code passes about 1 time in 40 at
+  # random, over the 1-in-1,000 limit for standalone (spec assumption A2), so the label is required.
+  - entity: MY_NRIC
+    pattern: '(?<![\w.-])\d{6}-?\d{2}-?\d{4}(?![\w-])'
+    # "IC" is matched case-sensitively: labels are matched ignoring case, and MyKad has no
+    # check digit, so "the ic ..." in prose must not count (final review).
+    labels: ['\bMyKad\b', '\bNRIC\b', '(?-i:\bI/?C\b)(?:\s*(?:No|Number)\b)?', 'No\.?\s*K/?P',
+             'kad\s+pengenalan']
+    check: mykad
+    has_checksum: false

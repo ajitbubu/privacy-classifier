@@ -13,13 +13,13 @@
  * paused, resumed or stopped together; refreshed every 2 seconds; a reviewer controls only the
  * scans they started, an admin any (K18), as the API enforces.
  */
-import { CircleStop, Clock, Pause, Play, Plus, ScanSearch } from "lucide-react";
+import { CircleStop, Clock, Pause, Play, Plus, RotateCw, ScanSearch, X } from "lucide-react";
 import { useState } from "react";
 import { RoleBanner, useCan, useMayControl } from "../session/SessionGate";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { Scan, ScanState, SourceRun } from "../api/types";
+import type { QueuedSource, Scan, ScanState, SourceRun } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
 import { errorCopy } from "../copy/errors";
@@ -146,10 +146,16 @@ export function rowActions(row: { scan?: Scan; run?: SourceRun }): Action[] {
   const run = row.run;
   if (!run) return [];
   const asked = run.status === "running" && run.control !== null;
-  return [...(run.status === "running" && run.resumable && !asked ? ["pause" as const] : []),
+  // web W92: a pause on its way can still become a stop, and a run whose worker is gone stops at
+  // once; only a stop already on its way to a live worker is not offered again
+  const stopOnItsWay = run.status === "running" && run.control === "stop" && !run.stale;
+  return [...(run.status === "running" && run.resumable && !asked && !run.stale ? ["pause" as const] : []),
           ...(run.status === "paused" && run.resumable ? ["resume" as const] : []),
-          ...(run.status === "paused" || (run.status === "running" && !asked) ? ["stop" as const] : [])];
+          ...(run.status === "paused" || (run.status === "running" && !stopOnItsWay) ? ["stop" as const] : [])];
 }
+
+/** web W92: a run that has ended, after which its source can be scanned again. */
+const ENDED: SourceRun["status"][] = ["stopped", "completed", "partial", "failed", "abandoned", "superseded"];
 
 /** web W84: the canvas's "Starts after 1 scan": upload scans the worker takes first (one at a time,
  *  oldest first). */
@@ -164,7 +170,7 @@ type Row = {
   state: DisplayState; note: string | null; pct: number | null; findings: number | null;
   timeMain: string; timeSub: string; startedBy: string | null; startedMs: number;
   left: number | null;
-  scan?: Scan; run?: SourceRun;
+  scan?: Scan; run?: SourceRun; queued?: QueuedSource;
 };
 
 export function RunningScans() {
@@ -175,6 +181,7 @@ export function RunningScans() {
   const health = useHealth();
   // PRD S8
   const canAct = useCan()("reviewer");
+  const canScanSources = useCan()("admin");  // web W92: Scan Again is a saved source's Scan Now
   const mayControl = useMayControl();  // web W11 (K18): whose scans this person may control
   const [sort, setSort] = useState("newest");
   const [selected, setSelected] = useState<Set<string>>(() => new Set());
@@ -235,11 +242,12 @@ export function RunningScans() {
         sub: [kindName(run.kind), total != null ? `${total.toLocaleString()} ${total === 1 ? "file" : "files"}` : null]
           .filter(Boolean).join(" · "),
         source: run.kind, state,
-        note: run.reason === "uploads_first" && run.status === "paused" ? "Gave way to an upload; goes on after it"
+        note: run.stale ? "The worker is not running this scan; Stop ends it"  // web W92
+          : run.reason === "uploads_first" && run.status === "paused" ? "Gave way to an upload; goes on after it"
           : under === "failed" && run.error_code ? errorCopy(run.error_code).title : null,
         pct: total ? Math.round(((run.assets_done ?? 0) / total) * 100) : 0,
         findings: run.findings_found,
-        timeMain: run.status === "running" ? runTimeLeft(run, now)
+        timeMain: run.stale ? "Not running" : run.status === "running" ? runTimeLeft(run, now)
           : run.status === "paused" ? "Paused" : run.status === "resumed" ? "Goes on next"
           : run.finished_ms ? formatDateTime(run.finished_ms) : "—",
         timeSub: run.status === "running" || run.status === "paused" ? `${elapsed} elapsed`
@@ -254,7 +262,7 @@ export function RunningScans() {
       source: q.kind, state: "queued",
       note: going ? `Waits for ${going} to finish` : "Starts when the worker is free",
       pct: null, findings: null, timeMain: "Waiting in the queue", timeSub: `Asked ${formatDateTime(q.requested_ms)}`,
-      startedBy: q.requested_by, startedMs: q.requested_ms, left: null,
+      startedBy: q.requested_by, startedMs: q.requested_ms, left: null, queued: q,
     })),
   ];
 
@@ -341,8 +349,40 @@ export function RunningScans() {
     }
   }
 
+  // web W92: take a queued source out of the queue
+  async function cancelQueued(queued: QueuedSource) {
+    setActionError(null);
+    try {
+      await api.cancelSavedSourceScan(queued.source);
+      announce(`${queued.source} taken out of the queue`);
+      await runs.refresh();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setActionError(`${copy.title} ${copy.fix}`);
+    }
+  }
+
+  // web W92: Scan Again on a run that ended: the saved source's Scan Now
+  async function scanAgain(run: SourceRun) {
+    setActionError(null);
+    try {
+      await api.scanSavedSource(run.source);
+      announce(`Scan of ${run.source} asked for`);
+      await runs.refresh();
+    } catch (caught) {
+      const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
+      setActionError(`${copy.title} ${copy.fix}`);
+    }
+  }
+
+  // web W92: sources with a run going or a request waiting are not offered Scan Again
+  const busySources = new Set([
+    ...(runs.data?.queued ?? []).map((q) => q.source),
+    ...(runs.data?.runs ?? []).filter((r) => ["running", "paused", "resumed"].includes(r.status)).map((r) => r.source),
+  ]);
+
   const controls = (row: Row) => {
-    const { scan, run } = row;
+    const { scan, run, queued } = row;
     // web W11 (K18): a reviewer controls only the scans they started
     const mine = mayControl(row.startedBy);
     const canRun = canAct && mine;
@@ -374,21 +414,31 @@ export function RunningScans() {
         </>
       );
     }
+    if (queued) {  // web W92
+      return (
+        <Button variant="outline" aria-label={`Cancel ${queued.source}`} disabled={!canRun}
+                onClick={() => cancelQueued(queued)}><X aria-hidden="true" />Cancel</Button>
+      );
+    }
     if (!run) return null;
-    const asked = run.status === "running" && run.control !== null;
+    const actions = rowActions(row);
     return (
       <>
-        {run.status === "running" && run.resumable && !asked && (
+        {actions.includes("pause") && (
           <Button variant="outline" aria-label={`Pause ${run.source}`} disabled={!canRun}
                   onClick={() => controlRun(run, "pause")}><Pause aria-hidden="true" />Pause</Button>
         )}
-        {run.status === "paused" && run.resumable && (
+        {actions.includes("resume") && (
           <Button variant="outline" aria-label={`Resume ${run.source}`} disabled={!canRun}
                   onClick={() => controlRun(run, "resume")}><Play aria-hidden="true" />Resume</Button>
         )}
-        {(run.status === "paused" || (run.status === "running" && !asked)) && (
+        {actions.includes("stop") && (
           <Button variant="outline" aria-label={`Stop ${run.source}`} disabled={!canRun}
                   onClick={() => setStoppingRun(run)}><CircleStop aria-hidden="true" className="sc-stop" />Stop</Button>
+        )}
+        {ENDED.includes(run.status) && run.resumable && canScanSources && !busySources.has(run.source) && (
+          <Button variant="outline" aria-label={`Scan Again ${run.source}`}
+                  onClick={() => scanAgain(run)}><RotateCw aria-hidden="true" />Scan Again</Button>
         )}
         {runLink(run) && (
           <Button variant="outline" as={Link} to={runLink(run)!} aria-label={`View Results: ${run.source}`}>
@@ -592,8 +642,12 @@ export function RunningScans() {
       <AccessibleDialog
         open={stoppingRun !== null} onClose={() => setStoppingRun(null)}
         title={`Stop this scan of ${stoppingRun?.source ?? "the source"}?`}
-        description={"The file in hand is finished first. Files read so far keep their results; the " +
-          "rest aren't read this time, and nothing that wasn't reached is taken to be gone."}
+        description={stoppingRun?.stale
+          // web W92: no worker is left to finish a file, so the stop is at once
+          ? "No worker is running this scan, so it stops at once. Files read so far keep their results; " +
+            "nothing that wasn't reached is taken to be gone."
+          : "The file in hand is finished first. Files read so far keep their results; the " +
+            "rest aren't read this time, and nothing that wasn't reached is taken to be gone."}
         footer={
           <>
             <Button variant="outline" data-autofocus onClick={() => setStoppingRun(null)}>Keep Scanning</Button>

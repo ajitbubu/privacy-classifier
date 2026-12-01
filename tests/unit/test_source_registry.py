@@ -30,7 +30,7 @@ def test_a_job_file_source_is_listed_read_only_before_any_run(monkeypatch, tmp_p
         view = sources(client)["finance"]
     assert (view["job_file"], view["saved_source"], view["status"]) == (True, False, "never_run")
     assert view["schedule"] == {"interval_minutes": 60, "hint": "hourly", "watch": False,
-                                "full_rescan_every": 7}
+                                "full_rescan_every": 7, "at": None}  # web W93
     assert view["scheduler_running"] is True
     assert view["schedule_on"] is None  # a job file's schedule is the file's
     assert view["scan_requested"] is False

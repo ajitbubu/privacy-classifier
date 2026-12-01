@@ -19,7 +19,7 @@ from typing import Protocol
 
 from ..resolution.resolve import BY_CONTEXT, NO_DIGITS, REVIEW, context_adjustment
 from ..schema import Detection, ScanError, Segment
-from .identifiers import ID_RULES, label_before, us_dl_states
+from .identifiers import ID_RULES, ca_dl_provinces, label_before, us_dl_states
 from .model_labels import ModelLabel, default_labels, labels_hash
 
 
@@ -67,15 +67,19 @@ _DATE = (
 )
 
 # Between a label and its value: "passport number: X", "username is X", "MRN-X".
-_SEP = r"(?:\s+(?:number|identifier|num|no\.?|id|code)\b)?(?:\s+is\b)?[\s:#=-]*"
+# gap T87 (final review): French "n°" and "numéro" too ("passeport n° X")
+_SEP = (r"(?:\s+(?:(?:number|identifier|num|no\.?|id|code|num[ée]ro)\b|n[°º]))?"
+        r"(?:\s+is\b)?[\s:#=-]*")
 _TOKEN = r"[A-Za-z0-9](?:[A-Za-z0-9-]{1,30}[A-Za-z0-9])"
 
 # Identifiers with no fixed format, found only by the label in front of them.
 # Order matters: an earlier rule claims its span ("bank account" before the
 # bare "account"). Tokens must contain a digit (usernames: a digit or . _ @ -).
 LABELED_IDS = [
-    (r"passport", "PASSPORT", _TOKEN),
-    (r"driver'?s?\s+licen[cs]e|driving\s+licen[cs]e", "DRIVERS_LICENSE", _TOKEN),
+    # gap T87: French labels; gap T89: Malay and Thai
+    (r"passport|passeport|pasport|หนังสือเดินทาง", "PASSPORT", _TOKEN),
+    (r"driver'?s?\s+licen[cs]e|driving\s+licen[cs]e|permis\s+de\s+conduire", "DRIVERS_LICENSE",
+     _TOKEN),
     (r"work\s+permit|employment\s+pass", "WORK_PERMIT_NUMBER", _TOKEN),
     (r"birth\s+certificate", "BIRTH_CERTIFICATE_NUMBER", _TOKEN),
     (r"national\s+id(?:entity)?(?:\s+card)?|identity\s+card|id\s+card",
@@ -87,10 +91,11 @@ LABELED_IDS = [
     (r"vehicle\s+registration|licen[cs]e\s+plate|number\s+plate|VIN",
      "VEHICLE_ID", _TOKEN),
     (r"employee|staff\s+id", "EMPLOYEE_ID", _TOKEN),
-    (r"bank\s+account", "BANK_ACCOUNT", _TOKEN),
+    (r"bank\s+account|compte\s+bancaire", "BANK_ACCOUNT", _TOKEN),
     (r"tax\s+(?:id|number)|TIN|EIN|ITIN", "TAX_ID", _TOKEN),
     (r"patient\s+account|PAC", "PATIENT_ACCOUNT_NUMBER", _TOKEN),
-    (r"(?:customer|client|user)\s+id|account", "ACCOUNT_IDENTIFIER", _TOKEN),
+    (r"(?:customer|client|user)\s+id|account|num[ée]ro\s+de\s+compte", "ACCOUNT_IDENTIFIER",
+     _TOKEN),
     (r"(?:cookie|device|advertising|session)\s+id|IDFA|GAID|RFID(?:\s+tag)?|EPC",
      "ONLINE_IDENTIFIER", _TOKEN),
     (r"user\s*name", "USERNAME", r"[A-Za-z0-9][A-Za-z0-9._@-]{1,62}[A-Za-z0-9]"),
@@ -138,7 +143,7 @@ _MONTH_NUMBERS = {
         start=1,
     )
 }
-_DL_LABEL = r"driv(?:er'?s?|ing)\s+licen[cs]e|\bDL\b"
+_DL_LABEL = r"driv(?:er'?s?|ing)\s+licen[cs]e|\bDL\b|permis\s+de\s+conduire"  # gap T87
 
 _MARITAL_VALUES = (
     r"single|married|unmarried|never\s+married|divorced|widow(?:ed|er)?|separated"
@@ -188,7 +193,9 @@ BROAD_ONLY = "broad_unlabelled_number_review"
 
 
 class RuleDetector:
-    name = "rules/0.4.0"  # gap T41 (ABA routing), gap T52b (isbn13): a new name rescans assets
+    # gap T41 (ABA routing), gap T52b (isbn13), gap T87 (Canada), gap T89 (Malaysia, Thailand):
+    # a new name rescans assets
+    name = "rules/0.5.0"
 
     def __init__(self, today: date | None = None, broad: bool = False):
         self.today = today  # fixed date for tests; defaults to the scan date
@@ -487,11 +494,13 @@ class RuleDetector:
                 span = (run_start, run_start + end)
                 if _overlaps(span, claimed):
                     break
-                if us_dl_states(text[span[0]:span[1]]):
+                value = text[span[0]:span[1]]
+                if us_dl_states(value) or ca_dl_provinces(value):  # gap T87: provinces too
                     results.append(Detection(
                         segment_id=segment.id, start=span[0], end=span[1],
                         entity="DRIVERS_LICENSE", detector=self.name,
-                        validation="label_and_us_state_format",
+                        validation="label_and_us_state_format" if us_dl_states(value)
+                        else "label_and_ca_province_format",
                     ))
                     claimed.append(span)
                     break
@@ -714,12 +723,23 @@ def _names_are_not_categories(results: list[Detection]) -> list[Detection]:
                             and (n.score or 0.0) >= (d.score or 0.0) for n in names))]
 
 
+# gap T81: a date never holds an "@". Fine-tuned runs (lora-6 seed 3, lora-8) read a whole email
+# address as a date in the review band; such a date finding is dropped. The email itself is
+# still found (the email rule and the model's own email label), so nothing is hidden.
+DATE_ENTITIES = frozenset({"PRIVATE_DATE", "DATE_OF_BIRTH"})
+
+
+def _dates_are_not_emails(results: list[Detection], text: str) -> list[Detection]:
+    return [d for d in results
+            if not (d.entity in DATE_ENTITIES and "@" in text[d.start:d.end])]
+
+
 class GLiNER2Detector:
     # 2.2.0: number-type spans without a digit need review (web W35); 2.3.0: a criminal record's
     # leading article is not part of it (gap T68); 2.4.0: nor a tax ID's label (gap T76);
     # 2.5.0: a name is not read as a special category, a card expiry as a date or a security
-    # code as a secret (gap T77)
-    name = "gliner2/2.5.0"
+    # code as a secret (gap T77); 2.6.0: a span holding "@" is not a date (gap T81)
+    name = "gliner2/2.6.0"
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
@@ -864,4 +884,5 @@ class GLiNER2Detector:
         results = [item for item in results
                    if narrow.get((item.start, item.end, item.entity), -1.0) < (item.score or 0.0)]
         results = _names_are_not_categories(results)  # gap T77
+        results = _dates_are_not_emails(results, segment.text)  # gap T81
         return _needs_digits(_compose_addresses(results, segment.text), segment.text)

@@ -28,6 +28,15 @@ VERSIONS: dict[str, str] = {
     # gap T72: PCI DSS and GLBA added
     "starter-multi-jurisdiction/0.3.0":
         "445d6a5fc7f217615b0c0d5261456f9b11695693ce0cef7b330fe2f578370934",
+    # gap T95: Malaysia, Thailand, Quebec, US state laws, COPPA, BIPA
+    "starter-multi-jurisdiction/0.4.0":
+        "af41b7f8741153af200fbf2f9f45c6824647811dad5e676cd2798443c94d7153",
+    # gap T87: CA_HEALTH_CARD
+    "starter-multi-jurisdiction/0.4.1":
+        "1cbb73bea446a16af9ace52c4be091890e0225006096ea53d5a21d80de8f7872",
+    # gap T89: MY_NRIC, TH_NATIONAL_ID
+    "starter-multi-jurisdiction/0.4.2":
+        "f7dd0b5fdad343f0c5d487b899caff6ef47d4a7b597e0f8a98ce33d897200a0d",
 }
 
 

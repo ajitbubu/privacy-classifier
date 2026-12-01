@@ -11,14 +11,40 @@ Values are generated, never copied from real records.
 
 import json
 import random
+from collections.abc import Callable
 from pathlib import Path
 
 from pii_app.detectors.detect import luhn
-from pii_app.detectors.identifiers import _GSTIN_CHARS, aadhaar_valid
+from pii_app.detectors.identifiers import (
+    _GSTIN_CHARS,
+    _IN_STATES,
+    MY_PLACE_OF_BIRTH,
+    aadhaar_valid,
+    aba_valid,
+    au_medicare_valid,
+    au_tfn_valid,
+    bc_phn_valid,
+    ca_sin_valid,
+    cpf_valid,
+    de_tax_id_valid,
+    iban_valid,
+    imei_valid,
+    in_driving_licence_valid,
+    my_number_valid,
+    mykad_valid,
+    nhs_valid,
+    nric_valid,
+    ohip_valid,
+    ramq_valid,
+    th_id_valid,
+    uk_ni_valid,
+    voter_id_valid,
+)
 
 ROOT = Path(__file__).resolve().parents[3]  # the repository
 HERE = ROOT / "data"
 RULES, MODEL, BENIGN = HERE / "gold" / "rules", HERE / "gold" / "model", HERE / "benign"
+SENSITIVE = HERE / "gold" / "sensitive"  # gap T86
 rng = random.Random(20261112)
 
 FIRST = ["Asha", "Ravi", "Meera", "Arjun", "Kavya", "Sam", "Lena", "Omar", "Priya", "Tom"]
@@ -141,6 +167,200 @@ def csv_doc(index: int) -> tuple[str, str, list[tuple[str, str]]]:
     return f"table{index:02d}.csv", "name,email,phone\n" + "\n".join(rows) + "\n", gold
 
 
+# --- Identifier gold (gap T86) ---------------------------------------------------------------
+# Every country identifier rule, 20 labelled values each, so its precision and recall can be
+# stated. Its own seed: the documents above (and the model and benign corpora) keep their bytes.
+ID_SEED = 20261130
+UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def sample_valid(rng_: random.Random, make: Callable[[random.Random], str],
+                 check: Callable[[str], bool]) -> str:
+    """Draw values until one passes `check` and is not a placeholder (all one digit)."""
+    while True:
+        value = make(rng_)
+        digits_only = [char for char in value if char.isdigit()]
+        if len(set(digits_only)) > 1 and check(value):
+            return value
+
+
+def _num(rng_: random.Random, n: int) -> str:
+    return str(rng_.randint(1, 9)) + "".join(str(rng_.randint(0, 9)) for _ in range(n - 1))
+
+
+def _group(value: str, sizes: tuple[int, ...], sep: str = " ") -> str:
+    parts, at = [], 0
+    for size in sizes:
+        parts.append(value[at:at + size])
+        at += size
+    return sep.join(parts)
+
+
+def _iban(rng_: random.Random) -> str:
+    bban = "".join(str(rng_.randint(0, 9)) for _ in range(18))
+    rearranged = "".join(str(int(c, 36)) for c in bban + "DE00")
+    check = 98 - int(rearranged) % 97
+    return _group(f"DE{check:02d}{bban}", (4, 4, 4, 4, 4, 2))
+
+
+def _uk_ni(rng_: random.Random) -> str:
+    letters = rng_.choice(UPPER) + rng_.choice(UPPER)
+    return f"{letters} {rng_.randint(10, 99)} {rng_.randint(10, 99)} {rng_.randint(10, 99)} " \
+           f"{rng_.choice('ABCD')}"
+
+
+def _nric(rng_: random.Random) -> str:
+    stem = rng_.choice("STFG") + "".join(str(rng_.randint(0, 9)) for _ in range(7))
+    return stem + rng_.choice(UPPER)
+
+
+def _in_dl(rng_: random.Random) -> str:
+    state = rng_.choice(sorted(_IN_STATES))
+    return f"{state}{rng_.randint(1, 99):02d} {rng_.randint(1995, 2024)}{_num(rng_, 7)}"
+
+
+def _ramq(rng_: random.Random) -> str:
+    letters = "".join(rng_.choice(UPPER) for _ in range(4))
+    month = rng_.randint(1, 12) + rng_.choice((0, 50))
+    return f"{letters} {rng_.randint(40, 99):02d}{month:02d} {rng_.randint(1, 28):02d}" \
+           f"{rng_.randint(10, 99)}"
+
+
+def _mykad(rng_: random.Random) -> str:
+    return f"{rng_.randint(50, 99):02d}{rng_.randint(1, 12):02d}{rng_.randint(1, 28):02d}-" \
+           f"{rng_.choice(sorted(MY_PLACE_OF_BIRTH)):02d}-{_num(rng_, 4)}"
+
+
+def _th(rng_: random.Random) -> str:
+    d = [rng_.randint(1, 8)] + [rng_.randint(0, 9) for _ in range(11)]
+    return "".join(map(str, d)) + str((11 - sum(x * (13 - i) for i, x in enumerate(d)) % 11) % 10)
+
+
+# entity, label written before the value, value maker, check, how many values (10 per document)
+ID_RULE_GOLD: list[tuple[str, str, Callable[[random.Random], str], Callable[[str], bool], int]] = [
+    ("CA_SIN", "SIN", lambda r: _group(_num(r, 9), (3, 3, 3)), ca_sin_valid, 20),
+    ("UK_NHS_NUMBER", "NHS number", lambda r: _group(_num(r, 10), (3, 3, 4)), nhs_valid, 20),
+    ("UK_NATIONAL_INSURANCE_NUMBER", "National Insurance number", _uk_ni, uk_ni_valid, 20),
+    ("TAX_ID", "Steuer-ID", lambda r: _group(_num(r, 11), (2, 3, 3, 3)), de_tax_id_valid, 10),
+    ("TAX_ID", "TFN", lambda r: _group(_num(r, 9), (3, 3, 3)), au_tfn_valid, 10),
+    ("AU_MEDICARE_NUMBER", "Medicare",
+     lambda r: _group(str(r.randint(2, 6)) + _num(r, 9), (4, 5, 1)), au_medicare_valid, 20),
+    ("BR_CPF", "CPF", lambda r: (lambda d: f"{d[:3]}.{d[3:6]}.{d[6:9]}-{d[9:]}")(_num(r, 11)),
+     cpf_valid, 20),
+    ("SG_NRIC", "NRIC", _nric, nric_valid, 20),
+    ("JP_MY_NUMBER", "My Number", lambda r: _group(_num(r, 12), (4, 4, 4)), my_number_valid, 20),
+    ("DEVICE_IMEI", "IMEI", lambda r: _group(_num(r, 15), (2, 6, 6, 1)), imei_valid, 20),
+    ("IN_VOTER_ID", "EPIC",
+     lambda r: "".join(r.choice(UPPER) for _ in range(3)) + _num(r, 7), voter_id_valid, 20),
+    ("BANK_ACCOUNT", "IBAN", _iban, iban_valid, 20),
+    ("ROUTING_NUMBER", "routing number", lambda r: f"0{_num(r, 8)}", aba_valid, 20),
+    ("DRIVERS_LICENSE", "Driving licence", _in_dl, in_driving_licence_valid, 10),
+    ("DRIVERS_LICENSE", "Driver's license", lambda r: f"D{_num(r, 7)}", lambda v: True, 10),
+    # gap T87: Canada (appended, so the documents above keep their bytes)
+    ("CA_SIN", "Numéro d’assurance sociale", lambda r: _group(_num(r, 9), (3, 3, 3)),
+     ca_sin_valid, 10),
+    ("CA_SIN", "NAS", lambda r: _group(_num(r, 9), (3, 3, 3), "-"), ca_sin_valid, 10),
+    ("CA_HEALTH_CARD", "OHIP", lambda r: _group(_num(r, 10), (4, 3, 3)), ohip_valid, 5),
+    ("CA_HEALTH_CARD", "RAMQ", _ramq, ramq_valid, 5),
+    ("CA_HEALTH_CARD", "PHN", lambda r: _group("9" + _num(r, 9), (4, 3, 3)), bc_phn_valid, 5),
+    ("CA_HEALTH_CARD", "AHCIP", lambda r: f"{_num(r, 5)}-{_num(r, 4)}", lambda v: True, 5),
+    # gap T89: Malaysia and Thailand (appended)
+    ("MY_NRIC", "IC No", _mykad, mykad_valid, 10),
+    ("MY_NRIC", "Nombor kad pengenalan", lambda r: _mykad(r).replace("-", ""), mykad_valid, 10),
+    ("TH_NATIONAL_ID", "Thai ID",
+     lambda r: (lambda v: f"{v[0]}-{v[1:5]}-{v[5:10]}-{v[10:12]}-{v[12]}")(_th(r)), th_id_valid, 10),
+    ("TH_NATIONAL_ID", "เลขประจำตัวประชาชน", _th, th_id_valid, 10),
+]
+
+
+def id_docs(rng_: random.Random) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """Documents of up to 10 labelled values per rule (ID_RULE_GOLD's count), each with an
+    unlabelled order number that no rule may report."""
+    docs: list[tuple[str, str, list[tuple[str, str]]]] = []
+    seen: set[str] = set()
+    index = 40
+    for entity, label, make, check, count in ID_RULE_GOLD:
+        for size in [10] * (count // 10) + ([count % 10] if count % 10 else []):
+            lines = [f"Identity check {index}"]
+            gold: list[tuple[str, str]] = []
+            while len(gold) < size:
+                value = sample_valid(rng_, make, check)
+                if value in seen:
+                    continue
+                seen.add(value)
+                lines.append(f"{label}: {value}")
+                gold.append((entity, value))
+            lines.append(f"Order {_num(rng_, 6)} shipped.")
+            docs.append((f"id{index}.txt", "\n".join(lines) + "\n", sorted(gold)))
+            index += 1
+    return docs
+
+
+# --- Special-category gold (gap T86) ---------------------------------------------------------
+# Linked sentences name a person with the category's term (in gold); unlinked ones mention the
+# topic with no person (not in gold), so a keyword finding there is a false positive. Word lists
+# share nothing with the EVAL_* lists above or the training pools.
+SENSITIVE_SEED = 20261201
+SENSITIVE_PEOPLE = ["Aiko Brandt", "Tomas Reyes", "Nadia Petrov", "Felix Ochoa", "Leila Haas",
+                    "Marco Quist", "Sunita Vale", "Owen Farrow", "Ines Kowal", "Rafael Duarte"]
+SENSITIVE_VALUES: dict[str, list[str]] = {
+    "HEALTH_DATA": ["blood group", "allergy", "mental health", "therapy", "surgery",
+                    "pregnancy", "disability", "chemotherapy", "vaccination", "prescription"],
+    "MEDICAL_CONDITION": ["migraine", "glaucoma", "psoriasis", "gout", "insomnia", "eczema",
+                          "lupus", "tuberculosis", "dementia", "malaria"],
+    "MEDICATION": ["warfarin", "gabapentin", "sertraline", "amoxicillin", "insulin", "codeine",
+                   "tramadol", "naproxen", "allopurinol", "montelukast"],
+    "GENETIC_DATA": ["genetic testing", "genome", "genotype", "DNA", "genetic marker"],
+    "BIOMETRIC_DATA": ["fingerprint", "voiceprint", "iris scan", "facial recognition",
+                       "palm print"],
+    "RACIAL_ETHNIC_ORIGIN": ["ethnicity", "ethnic origin", "ethnic background", "racial origin",
+                             "ethnic group"],
+    "RELIGIOUS_BELIEF": ["religion", "religious affiliation", "atheist", "agnostic",
+                         "Protestant", "philosophical beliefs"],
+    "CITIZENSHIP_IMMIGRATION_STATUS": ["citizenship status", "immigration status", "green card",
+                                       "work visa", "refugee status", "naturalization"],
+    "NEURAL_DATA": ["neural data", "EEG", "brain-computer interface", "neuroimaging",
+                    "brain activity"],
+    "GENDER_IDENTITY": ["gender identity", "transgender", "non-binary", "intersex",
+                        "gender expression"],
+    "VETERAN_STATUS": ["veteran status", "military service", "armed forces", "DD-214",
+                       "honorably discharged"],
+    "POLITICAL_OPINION": ["political views", "political affiliation", "party membership",
+                          "political beliefs"],
+    "TRADE_UNION_MEMBERSHIP": ["trade union", "union membership", "labour union",
+                               "labor union"],
+    "SEX_LIFE_OR_ORIENTATION": ["sexual orientation", "bisexual", "asexual", "sexual history",
+                                "pansexual"],
+    "CRIMINAL_RECORD": ["criminal record", "criminal history", "prior conviction",
+                        "arrest record"],
+    "FINANCIAL_DETAILS": ["salary", "credit score", "mortgage", "net worth", "bankruptcy"],
+}
+LINKED = ["{p} mentioned {v} during the interview.", "The file for {p} notes {v}.",
+          "{p} asked us to record {v}.", "Notes on {p}: {v}."]
+UNLINKED = ["The newsletter has an article about {v}.", "A seminar on {v} is planned for spring.",
+            "The library added two books on {v}.", "Our policy page explains {v} in general."]
+
+
+def sensitive_docs(seed: int = SENSITIVE_SEED) -> list[tuple[str, str, list[tuple[str, str]]]]:
+    """10 documents per category, each with 2 linked values and 2 unlinked ones, all 4 distinct:
+    the scoring counts unique values per document, so an unlinked value equal to a linked one
+    would hide its false positive."""
+    rng_ = random.Random(seed)
+    docs = []
+    for entity, values in SENSITIVE_VALUES.items():
+        n = len(values)
+        for index in range(10):
+            linked = [values[(2 * index + k) % n] for k in range(2)]
+            unlinked = [values[(2 * index + 2 + k) % n] for k in range(2)]
+            sentences = [LINKED[(index + k) % 4].format(p=rng_.choice(SENSITIVE_PEOPLE), v=value)
+                         for k, value in enumerate(linked)]
+            sentences += [UNLINKED[(index + k) % 4].format(v=value)
+                          for k, value in enumerate(unlinked)]
+            rng_.shuffle(sentences)
+            docs.append((f"{entity.lower()}_{index}.txt", "\n".join(sentences) + "\n",
+                         sorted((entity, value) for value in linked)))
+    return docs
+
 def main() -> None:
     corpus = RULES / "corpus"
     corpus.mkdir(exist_ok=True)
@@ -159,6 +379,9 @@ def main() -> None:
         name, body, items = csv_doc(index)
         (corpus / name).write_text(body, encoding="utf-8")
         gold[name] = sorted(items)
+    for name, body, items in id_docs(random.Random(ID_SEED)):  # gap T86
+        (corpus / name).write_text(body, encoding="utf-8")
+        gold[name] = items
     (RULES / "gold.json").write_text(json.dumps(gold, indent=1, sort_keys=True) + "\n")
     print(f"{len(gold)} documents, {sum(len(v) for v in gold.values())} gold values")
 
@@ -186,6 +409,19 @@ def main() -> None:
     (BENIGN / "gold.json").write_text(
         json.dumps({name: [] for name, _ in benign}, indent=1, sort_keys=True) + "\n")
     print(f"{len(benign)} benign documents")
+
+    # gap T86: linked and unlinked special-category sentences, measured report-only
+    sensitive_corpus = SENSITIVE / "corpus"
+    sensitive_corpus.mkdir(parents=True, exist_ok=True)
+    for old in sensitive_corpus.iterdir():
+        old.unlink()
+    sensitive_gold = {}
+    for name, body, items in sensitive_docs():
+        (sensitive_corpus / name).write_text(body, encoding="utf-8")
+        sensitive_gold[name] = items
+    (SENSITIVE / "gold.json").write_text(
+        json.dumps(sensitive_gold, indent=1, sort_keys=True) + "\n")
+    print(f"{len(sensitive_gold)} sensitive documents")
 
 
 # --- Model corpus (gap T21) ------------------------------------------------------------

@@ -528,12 +528,21 @@ test("10. every section from the sidebar: Overview, Sources, Scans, Findings, Po
   // administrator a connector opens its form (web W24; a folder too, web W44); the job file is
   // one click away.
   await rail.getByRole("link", { name: /^Sources/ }).click();
+  // web W91: the connected sources fit their card at 1440 and 1024: no column hidden behind a
+  // sideways scroll (the actions were, at 1432)
+  for (const width of [1440, 1024]) {
+    await page.setViewportSize({ width, height: 1000 });
+    await expect(page.getByRole("region", { name: "Available Connectors" })).toBeVisible();
+    const hidden = await page.locator(".src-table-card .dsg-table-container").evaluateAll((cs) =>
+      cs.map((c) => c.scrollWidth - c.clientWidth));
+    expect(hidden.every((px) => px <= 0)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1440, height: 1000 });
   const fits = (dialog: Locator) => dialog.evaluate((d) => [...d.querySelectorAll("*")].filter((el) =>
     el.getBoundingClientRect().right > d.getBoundingClientRect().right + 1 && !el.closest("pre")).length);
   for (const connector of ["Folder or file share", "SQL database", "Amazon S3", "SFTP", "SharePoint Online"]) {
-    // web W42, W88: from the catalog's card, in the Add Source drawer (step 1)
-    await page.getByRole("button", { name: "Add Source" }).first().click();
-    await page.getByRole("dialog", { name: "Choose a Connector" }).getByRole("region", { name: "Available Connectors" })
+    // web W42, W91: from the catalog's card, on the page; its form opens in the side panel
+    await page.getByRole("region", { name: "Available Connectors" })
       .getByRole("button", { name: new RegExp(`^Set up ${connector}`) }).click();
     if (connector === "Folder or file share") {  // web W44: the same panel, the folder picker in it
       const panel = page.getByRole("dialog", { name: "Folder on this server configuration" });

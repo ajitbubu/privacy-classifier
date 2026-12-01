@@ -1,60 +1,212 @@
-# The scheduled scanner on one server, with a SQLite store (plan T16).
+# Every service of Privacy Classifier in one Docker Compose project, `privacy-classifier`
+# (one group in Docker Desktop; asked 2026-11-30). Profiles choose what runs:
 #
-#   cd deploy
-#   PII_SOURCE_DIR=/mnt/share PII_NER_PROVIDER=none docker compose up -d
+#   (default)      migrate, api, worker   the web UI and the API over HTTPS (serve S5), the
+#                                         upload worker and saved sources (web W24), one store
+#   scanner        scanner-migrate, scanner   the scheduled scanner (plan T16), its own store
+#   test-db        test-postgres, test-mysql, test-mariadb, test-mongodb, test-mssql
+#   test-oracle    test-oracle            disposable databases for the connector tests (large)
 #
-# See README.md in this folder for the secrets, the job file and the model.
-# The API, the upload worker and the web UI are not part of this file.
+#   deploy/local-up.sh                      # this Mac: secrets, the model, https://localhost:8443
+#   cd deploy && PII_UI_HOSTS=scan.example.com:8443 PII_NER_PROVIDER=gliner2 \
+#     PII_MODEL_DIR=/srv/models/gliner2-pii docker compose up -d          # a server
+#   ... docker compose --profile scanner up -d                            # + the scanner
+#
+# People open https://<PII_UI_HOSTS> and sign in with their own API key. TLS ends in uvicorn,
+# with the certificate in secrets/tls.crt and secrets/tls.key; behind your own TLS proxy
+# (proxy/nginx.conf, proxy/Caddyfile) the proxy forwards to this port. Each part keeps its
+# own store volume: the app's (store) and the scanner's (scanner-store) never mix.
+# See README.md for every secret and setting.
 name: privacy-classifier
 
-x-scanner: &scanner
+x-locked: &locked
   image: ${PII_IMAGE:-privacy-classifier:latest}
   user: "10001:10001"
   read_only: true
   tmpfs: [/tmp]
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+
+x-app: &app
+  <<: *locked
   environment:
     PII_STORE_URL: sqlite:////var/lib/pii/store.db
+    PII_DATA_DIR: /var/lib/pii/data
+    PII_STORAGE_KEY_FILE: /run/secrets/storage_key
     PII_HMAC_KEYRING: /run/secrets/hmac_keyring
+    PII_API_KEYS_FILE: /run/secrets/api_keys
+    # web W24: credentials of sources added in the UI are kept encrypted under this key
+    PII_SOURCE_KEY_FILE: /run/secrets/source_key
     # Rules-only mode is an explicit choice (none); there is no default here.
     PII_NER_PROVIDER: ${PII_NER_PROVIDER:?set PII_NER_PROVIDER (gliner2 or none)}
     PII_MODEL_PATH: /models
+    # The fine-tuned adapter, when PII_ADAPTER_DIR names one (empty: the base model)
+    PII_MODEL_ADAPTER_PATH: ${PII_ADAPTER_DIR:+/adapter}
     PII_OCR: ${PII_OCR:-on}
+    # gap T59: the folder picker offers only what is under /scan (PII_SCAN_DIR, read-only)
+    PII_SCAN_ROOTS: /scan
+    # web W24: hosts saved sources may reach (empty: any)
+    PII_SOURCE_HOSTS: ${PII_SOURCE_HOSTS:-}
+    # The names people type in the browser, with the port when it is not 443 (the API).
+    PII_UI_HOSTS: ${PII_UI_HOSTS:?set PII_UI_HOSTS to the host name people open, e.g. scan.example.com:8443}
   volumes:
     - store:/var/lib/pii
-    - ${PII_SOURCE_DIR:?set PII_SOURCE_DIR to the folder or mounted share to scan}:/source:ro
     - ${PII_MODEL_DIR:-./no-model}:/models:ro
+    - ${PII_ADAPTER_DIR:-./no-model}:/adapter:ro
+    - ${PII_SCAN_DIR:-./no-source}:/scan:ro
+  secrets: [storage_key, hmac_keyring, api_keys, source_key]
+
+x-scanner: &scanner
+  <<: *locked
+  profiles: [scanner]
+  environment:
+    PII_STORE_URL: sqlite:////var/lib/pii/store.db
+    PII_HMAC_KEYRING: /run/secrets/hmac_keyring
+    PII_NER_PROVIDER: ${PII_NER_PROVIDER:?set PII_NER_PROVIDER (gliner2 or none)}
+    PII_MODEL_PATH: /models
+    PII_MODEL_ADAPTER_PATH: ${PII_ADAPTER_DIR:+/adapter}
+    PII_OCR: ${PII_OCR:-on}
+  volumes:
+    - scanner-store:/var/lib/pii
+    # The folder or mounted share the job scans (jobs/job.yaml: root /source). Unset, it is
+    # an empty folder: set PII_SOURCE_DIR before starting the scanner profile.
+    - ${PII_SOURCE_DIR:-./no-source}:/source:ro
+    - ${PII_MODEL_DIR:-./no-model}:/models:ro
+    - ${PII_ADAPTER_DIR:-./no-model}:/adapter:ro
     - ${PII_JOBS_DIR:-./jobs}:/jobs:ro
   secrets: [hmac_keyring, webhook_url]
   # No route out: the scanner reaches only containers attached to this network
   # (attach your webhook receiver or a forwarding proxy to it).
   networks: [sinks]
 
+x-test-db: &test-db
+  profiles: [test-db]
+  restart: "no"
+
 services:
+  # --- The app: the web UI and the API over HTTPS, the worker ----------------------------
   migrate:
-    <<: *scanner
+    <<: *app
     command: [migrate]
+    network_mode: none   # reaches nothing
     restart: "no"
 
-  scan:
-    <<: *scanner
-    command: [serve, --job, /jobs/job.yaml]
+  api:
+    <<: *app
+    build:
+      context: ..
+      args:
+        # every connector the web UI offers (not ibmi: Java; build it apart, see README)
+        EXTRAS: ${PII_EXTRAS:-gliner2 postgres s3 sftp columnar msg mysql mongodb oracle mssql spserver}
+    entrypoint: [uvicorn]
+    command: [pii_app.server:create_app, --factory, --host, 0.0.0.0, --port, "8443",
+              --no-access-log, --ssl-certfile, /run/secrets/tls_cert,
+              --ssl-keyfile, /run/secrets/tls_key,
+              # Behind your TLS proxy (proxy/): its address, as the API sees it, so
+              # X-Forwarded-For names each person for the sign-in limits. Never "*".
+              --forwarded-allow-ips, "${PII_FORWARDED_ALLOW_IPS:-127.0.0.1}"]
+    secrets: [storage_key, hmac_keyring, api_keys, source_key, tls_cert, tls_key]
+    # web: the browser's way in, and Test Connection to a source being set up
+    networks: [web]
+    ports: ["${PII_HTTPS_PORT:-8443}:8443"]
     depends_on:
       migrate:
         condition: service_completed_successfully
     restart: unless-stopped
+
+  worker:
+    <<: *app
+    entrypoint: [python]
+    command: [-m, pii_app.worker]
+    # sources: the saved sources it scans (databases, cloud drives, SFTP); no port is
+    # published. Uploads and folders need no network; PII_SOURCE_HOSTS narrows the hosts.
+    networks: [sources]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    stop_grace_period: 2m
+
+  # --- The scheduled scanner (profile scanner; plan T16) ----------------------------------
+  scanner-migrate:
+    <<: *scanner
+    command: [migrate]
+    restart: "no"
+
+  scanner:
+    <<: *scanner
+    command: [serve, --job, /jobs/job.yaml]
+    depends_on:
+      scanner-migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
     stop_grace_period: 10m   # SIGTERM lets the current run finish
 
+  # --- Disposable databases for the connector tests (profiles test-db, test-oracle) -------
+  # Loopback ports only, invented data only, invented passwords; never a real database.
+  # The URLs the tests read are in README.md ("Test databases").
+  test-postgres:
+    <<: *test-db
+    image: postgres:16
+    environment: {POSTGRES_PASSWORD: pw, POSTGRES_DB: piitest}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [test-postgres:/var/lib/postgresql/data]
+
+  test-mysql:
+    <<: *test-db
+    image: mysql:8.4
+    environment: {MYSQL_ROOT_PASSWORD: pw, MYSQL_DATABASE: piitest}
+    ports: ["127.0.0.1:33061:3306"]
+
+  test-mariadb:
+    <<: *test-db
+    image: mariadb:11
+    environment: {MARIADB_ROOT_PASSWORD: pw, MARIADB_DATABASE: piitest}
+    ports: ["127.0.0.1:33062:3306"]
+
+  test-mongodb:
+    <<: *test-db
+    image: mongo:7
+    environment: {MONGO_INITDB_ROOT_USERNAME: root, MONGO_INITDB_ROOT_PASSWORD: pw}
+    ports: ["127.0.0.1:27018:27017"]
+
+  test-mssql:
+    <<: *test-db
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    platform: linux/amd64
+    environment: {ACCEPT_EULA: "Y", MSSQL_SA_PASSWORD: "Pii-test-Pw1"}
+    ports: ["127.0.0.1:14330:1433"]
+
+  test-oracle:
+    profiles: [test-oracle]
+    restart: "no"
+    image: gvenzl/oracle-free:23-slim
+    environment: {ORACLE_PASSWORD: pw, APP_USER: piitest, APP_USER_PASSWORD: pw}
+    ports: ["127.0.0.1:15210:1521"]
+
 networks:
+  web: {}
+  sources: {}
   sinks:
     internal: true
 
 volumes:
   store: {}
+  scanner-store: {}
+  test-postgres: {}
 
 secrets:
+  storage_key:
+    file: ${PII_SECRETS_DIR:-./secrets}/storage.key
   hmac_keyring:
     file: ${PII_SECRETS_DIR:-./secrets}/keyring.json
+  api_keys:
+    file: ${PII_SECRETS_DIR:-./secrets}/api-keys.json
+  source_key:
+    file: ${PII_SECRETS_DIR:-./secrets}/source.key
+  tls_cert:
+    file: ${PII_SECRETS_DIR:-./secrets}/tls.crt
+  tls_key:
+    file: ${PII_SECRETS_DIR:-./secrets}/tls.key
   webhook_url:
     file: ${PII_SECRETS_DIR:-./secrets}/webhook.url

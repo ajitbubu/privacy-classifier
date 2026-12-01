@@ -1,14 +1,14 @@
-# Deploying the scheduled scanner
+# Deploying Privacy Classifier
 
-One image runs the `privacy-scan` CLI, and also holds the API and the upload worker.
-This folder deploys the scheduled scanner in two ways:
+One image runs the `privacy-scan` CLI, the API with the built web UI, and the workers.
 
-- `compose.yaml`: one server, SQLite store, `privacy-scan serve` running continuously.
-- `k8s/`: Kubernetes, PostgreSQL store, a CronJob running `privacy-scan run`.
-
-The upload product (the web UI, the API and the upload worker) is `compose.upload.yaml`:
-see [The upload product](#the-upload-product-compose) below
-([docs/plans/2026-11-17-tls-ui-serving-plan.md](../docs/plans/2026-11-17-tls-ui-serving-plan.md)).
+- `compose.yaml`: every service in **one Docker Compose project, `privacy-classifier`** (one
+  group in Docker Desktop; gap T79). By default the app: `migrate`, `api` (the web UI and the
+  API over HTTPS) and `worker`. Profiles add the scheduled scanner (`scanner`) and disposable
+  test databases (`test-db`, `test-oracle`). Each part keeps its own store volume.
+- `local-up.sh`: the app on this machine over HTTPS (secrets, a certificate for localhost, an
+  administrator's key, the model): see [On this machine](#on-this-machine-https).
+- `k8s/` and `helm/`: the scheduled scanner on Kubernetes, PostgreSQL store, a CronJob.
 
 ## Build
 
@@ -53,47 +53,102 @@ be readable by that uid, for example `chown 10001 secrets/* && chmod 0400 secret
 Rules-only mode is a choice you make explicitly: `PII_NER_PROVIDER=none`. Names, free-form
 addresses and contextual personal data are then not comprehensively detected.
 
-## Compose
+## On this machine (https)
 
 ```bash
-cd deploy
-cp jobs/job.example.yaml jobs/job.yaml         # then edit
-PII_SOURCE_DIR=/mnt/share PII_MODEL_DIR=/srv/models/gliner2-pii \
-  PII_NER_PROVIDER=gliner2 docker compose up -d
-docker compose logs scan                       # one JSON line per run
-docker compose exec scan privacy-scan runs --job /jobs/job.yaml
-docker compose exec scan privacy-scan report --job /jobs/job.yaml --format html > inventory.html
+deploy/local-up.sh                                     # rules + the base model (models/gliner2-pii)
+PII_ADAPTER_DIR=~/.privacy-scan-local/adapters/gliner2-lora-6 deploy/local-up.sh   # the released model
+PII_SCAN_DIR=~/scan-me deploy/local-up.sh              # folders offered by the folder picker (read-only)
+deploy/local-up.sh down                                # stop; the store volume stays
 ```
 
-The scanner's network is internal: it has no route out. To deliver alerts, attach the
-webhook receiver (or a forwarding proxy) to the `privacy-classifier_sinks` network and use
-its service name in `secrets/webhook.url`. If the job has no `alerts`, the file must still
-exist; it is not read.
+It builds `privacy-classifier:latest` if it is missing (every connector's extra, not `ibmi`),
+creates what is missing in `deploy/secrets/` (never overwrites; ignored by git), publishes
+port 8443 on 127.0.0.1 only and waits until `https://localhost:8443` answers. Sign in with
+the key in `deploy/secrets/admin-api-key.txt` (an administrator; never printed). The
+certificate is self-signed for `localhost`: the browser warns until you trust it, for
+example `security add-trusted-cert -r trustRoot -k ~/Library/Keychains/login.keychain-db
+deploy/secrets/tls.crt` on macOS. Plain http is refused. The store starts empty: sources
+added in the web UI are saved here, encrypted under `secrets/source.key`.
 
-## The upload product (compose)
+## Compose
 
-One project, `privacy-classifier-upload`, separate from the scanner's: `migrate`, then `api`
-(the UI and the API over HTTPS on port 8443, `pii_app.server`) and `worker`. Only `api` has a
-network; `migrate` and `worker` have none.
+All services are in `compose.yaml`, project `privacy-classifier`:
+
+| Service | Profile | What | Network |
+|---|---|---|---|
+| `migrate` | (default) | creates or upgrades the app's store, then exits | none |
+| `api` | (default) | the web UI and the API over HTTPS on 8443 (`pii_app.server`) | `web` |
+| `worker` | (default) | upload scans, redactions, saved sources (web W24) | `sources` (no port) |
+| `scanner-migrate`, `scanner` | `scanner` | the scheduled scanner (`privacy-scan serve`), its own store | `sinks` (internal) |
+| `test-postgres`, `test-mysql`, `test-mariadb`, `test-mongodb`, `test-mssql` | `test-db` | disposable connector-test databases | loopback ports |
+| `test-oracle` | `test-oracle` | Oracle Free for the Oracle tests (large image) | loopback port |
+
+### The app
 
 | What | Where |
 |---|---|
 | The names people open, with the port unless 443 | `PII_UI_HOSTS`, e.g. `scan.example.com:8443` |
 | Storage key (64 hex characters; readable by uid 10001 only) | `secrets/storage.key` |
 | Fingerprint key ring | `secrets/keyring.json` |
-| People's API keys (`{sha256 of the key: name}`) | `secrets/api-keys.json` |
+| People's API keys (`{sha256 of the key: name}` or `{"actor", "role"}`) | `secrets/api-keys.json` |
+| Saved sources' credentials key (64 hex characters; uid 10001 only) | `secrets/source.key` |
 | TLS certificate and key | `secrets/tls.crt`, `secrets/tls.key` |
+| The model, and the fine-tuned adapter (optional) | `PII_MODEL_DIR`, `PII_ADAPTER_DIR` |
+| Folders the folder picker offers (optional, read-only) | `PII_SCAN_DIR` (mounted at `/scan`) |
+| Hosts saved sources may reach (optional) | `PII_SOURCE_HOSTS` |
 
 ```bash
 cd deploy
-chown 10001 secrets/* && chmod 0400 secrets/storage.key secrets/tls.key
-PII_UI_HOSTS=scan.example.com:8443 PII_NER_PROVIDER=none \
-  docker compose -f compose.upload.yaml up -d
+chown 10001 secrets/* && chmod 0400 secrets/storage.key secrets/source.key secrets/tls.key
+PII_UI_HOSTS=scan.example.com:8443 PII_NER_PROVIDER=gliner2 PII_MODEL_DIR=/srv/models/gliner2-pii \
+  docker compose up -d
 ```
 
-Plain http is refused. `PII_UI_API_KEY` (the Vite proxy's single-user mode) is refused.
-`deploy/smoke.sh` starts this file from the image it builds and signs in over https.
+`migrate` has no network. The `worker` is on the `sources` network so it can reach the
+saved sources it scans (databases, cloud drives, SFTP); it publishes no port, and uploads
+and folders need no network; narrow it with `PII_SOURCE_HOSTS`. Only `api` publishes a
+port. Plain http is refused. `PII_UI_API_KEY` (the Vite proxy's single-user mode) is
+refused. `deploy/smoke.sh` starts this file from the image it builds and signs in over https.
 When something fails: [docs/runbooks/upload-server.md](../docs/runbooks/upload-server.md).
+
+### The scheduled scanner
+
+```bash
+cd deploy
+cp jobs/job.example.yaml jobs/job.yaml         # then edit
+PII_SOURCE_DIR=/mnt/share PII_MODEL_DIR=/srv/models/gliner2-pii PII_UI_HOSTS=scan.example.com:8443 \
+  PII_NER_PROVIDER=gliner2 docker compose --profile scanner up -d scanner
+docker compose logs scanner                    # one JSON line per run
+docker compose exec scanner privacy-scan runs --job /jobs/job.yaml
+docker compose exec scanner privacy-scan report --job /jobs/job.yaml --format html > inventory.html
+```
+
+Set `PII_SOURCE_DIR` before starting it: unset, `/source` is an empty folder. The scanner's
+network is internal: it has no route out. To deliver alerts, attach the webhook receiver
+(or a forwarding proxy) to the `privacy-classifier_sinks` network and use its service name
+in `secrets/webhook.url`. If the job has no `alerts`, the file must still exist; it is not
+read. Its store is the `scanner-store` volume, never the app's.
+
+### Test databases
+
+```bash
+docker compose --profile test-db up -d test-mysql test-mariadb   # or any of them
+PII_TEST_MYSQL_URL=mysql+pymysql://root:pw@127.0.0.1:33061/piitest \
+PII_TEST_MARIADB_URL=mariadb+pymysql://root:pw@127.0.0.1:33062/piitest \
+  pytest tests/integration/test_sql_connector.py
+```
+
+| Service | URL |
+|---|---|
+| `test-postgres` | `postgresql+psycopg://postgres:pw@127.0.0.1:55432/piitest` |
+| `test-mysql` | `mysql+pymysql://root:pw@127.0.0.1:33061/piitest` |
+| `test-mariadb` | `mariadb+pymysql://root:pw@127.0.0.1:33062/piitest` |
+| `test-mongodb` | `mongodb://root:pw@127.0.0.1:27018/?authSource=admin` |
+| `test-mssql` | `mssql+pymssql://sa:Pii-test-Pw1@127.0.0.1:14330/master?encrypt=require` |
+| `test-oracle` (profile `test-oracle`) | `oracle+oracledb://piitest:pw@127.0.0.1:15210/?service_name=FREEPDB1` |
+
+Invented passwords, loopback ports, invented data only: never point them at a real database.
 
 ### Behind your own TLS proxy
 
@@ -163,11 +218,18 @@ helm install privacy-scan helm/privacy-scan -n privacy-classifier \
 
 ## What has been checked, and what has not
 
+Checked on 2026-11-30, on Docker Desktop (arm64), gap T79: `local-up.sh` with every connector's
+extra and the lora-6 adapter: `https://localhost:8443` serves the UI with HSTS and the CSP,
+plain http is refused, the administrator's key signs in (Secure cookie), the API and the
+worker report ok, and the worker's model is `gliner2/2.5.0+labels@870c496fa77a+adapter@6ad8aab0ae12`.
+Not checked there: the `scanner` and `test-*` profiles running (their configuration is
+validated by `docker compose config` and tests/unit/test_deploy.py).
+
 Checked on 2026-11-15, on Docker Desktop (arm64):
 - `deploy/smoke.sh`: the rules-only image runs as uid 10001, and migrate, `sources test`,
   a run and a report work with `--network none`, a read-only root filesystem and all
   capabilities dropped.
-- `compose.yaml`: migrate, then one scheduled run, as uid 10001, with no route to the
+- `compose.yaml` (then the scanner's file): migrate, then one scheduled run, as uid 10001, with no route to the
   internet from inside the container.
 - The default (model-backed) image builds, and `torch`, `transformers`, `psycopg` and the
   API import in it with the network disabled.

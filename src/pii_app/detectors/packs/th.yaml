@@ -1,0 +1,21 @@
+# Thailand: country identifier rules (gap T89; see README.md).
+description: 'Thailand'
+rules:
+  # The dashed form 1-2345-67890-12-3 is distinctive and carries a mod 11 check: standalone.
+  # Labels name Thailand: a generic "national ID" is not evidence that a number is Thai (final
+  # review), and stays the generic GOVERNMENT_ID labelled-token rule's.
+  - entity: TH_NATIONAL_ID
+    pattern: '(?<![\d-])\d-\d{4}-\d{5}-\d{2}-\d(?![\d-])'
+    labels: ['Thai\s+(?:national\s+|citizen\s+)?ID']
+    script_labels:
+      thai: ['เลขประจำตัวประชาชน', 'บัตรประจำตัวประชาชน', 'เลขบัตรประชาชน']
+    check: th_id
+    standalone: true
+  # Plain 13 digits: a random value passes 1 in 10, so the label is required. Thai letters count
+  # as \w in Python, so the edges here are ASCII only: a Thai label may touch the number.
+  - entity: TH_NATIONAL_ID
+    pattern: '(?<![0-9A-Za-z.-])\d{13}(?![0-9A-Za-z-])'
+    labels: ['Thai\s+(?:national\s+|citizen\s+)?ID']
+    script_labels:
+      thai: ['เลขประจำตัวประชาชน', 'บัตรประจำตัวประชาชน', 'เลขบัตรประชาชน']
+    check: th_id

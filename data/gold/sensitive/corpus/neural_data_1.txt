@@ -1,0 +1,4 @@
+The file for Felix Ochoa notes brain-computer interface.
+Ines Kowal asked us to record neuroimaging.
+A seminar on brain activity is planned for spring.
+The library added two books on neural data.

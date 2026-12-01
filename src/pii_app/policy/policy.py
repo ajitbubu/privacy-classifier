@@ -11,7 +11,7 @@ never by changing detectors.
 
 from ..schema import RegulatoryMapping
 
-POLICY_VERSION = "starter-multi-jurisdiction/0.3.0"  # gap T72: PCI DSS and GLBA
+POLICY_VERSION = "starter-multi-jurisdiction/0.4.2"  # gap T89: MY_NRIC, TH_NATIONAL_ID
 
 # framework -> (citation URL, whether the URL was verified to load the official text)
 FRAMEWORKS = {
@@ -50,6 +50,20 @@ FRAMEWORKS = {
     # financial institutions' customer information (Regulation P, 12 CFR part 1016).
     "PCI_DSS": ("https://www.pcisecuritystandards.org/document_library/", False),
     "GLBA": ("https://www.ecfr.gov/current/title-12/chapter-X/part-1016", False),
+    # gap T95: candidates until the legal review of gap T70; none of these URLs is verified.
+    "PDPA_MALAYSIA": ("https://mylaw.my/legislation/akta-perlindungan-data-peribadi-pindaan-2024",
+                      False),
+    "PDPA_THAILAND": (
+        "https://www.pimlegal.com/2026/05/18/what-counts-as-sensitive-data-under-thai-law/",
+        False,
+    ),
+    "QUEBEC_LAW25": ("https://www.legisquebec.gouv.qc.ca/en/document/cs/P-39.1", False),
+    "US_STATE_PRIVACY": (
+        "https://law.lis.virginia.gov/vacode/title59.1/chapter53/section59.1-575/",
+        False,
+    ),
+    "COPPA": ("https://www.ecfr.gov/current/title-16/chapter-I/subchapter-C/part-312", False),
+    "BIPA_ILLINOIS": ("https://www.ilga.gov/legislation/ilcs/ilcs3.asp?ActID=3004", False),
 }
 
 _ART9 = {
@@ -102,6 +116,11 @@ ENTITY_TRAITS: dict[str, set[str]] = {
     "IN_GSTIN": {"personal"},
     "IN_UPI_ID": {"personal", "financial_combo"},
     "UK_NHS_NUMBER": {"personal", "gov_id"},
+    # gap T87: a provincial health card number identifies a person to a health plan; it is a
+    # government identifier, not health data (no special_health trait)
+    "CA_HEALTH_CARD": {"personal", "gov_id"},
+    "MY_NRIC": {"personal", "gov_id"},  # gap T89: MyKad
+    "TH_NATIONAL_ID": {"personal", "gov_id"},  # gap T89
     "UK_NATIONAL_INSURANCE_NUMBER": {"personal", "gov_id"},
     "CA_SIN": {"personal", "gov_id"},
     "AU_MEDICARE_NUMBER": {"personal", "gov_id"},
@@ -151,7 +170,8 @@ ENTITY_TRAITS: dict[str, set[str]] = {
     # gender, age and nationality are not listed special categories.
     "AGE": {"quasi", "ccpa_protected"},
     "GENDER": {"quasi", "ccpa_protected"},
-    "GENDER_IDENTITY": {"personal", "ccpa_protected"},
+    # gap T95: transgender or nonbinary status is sensitive data in some US states
+    "GENDER_IDENTITY": {"personal", "ccpa_protected", "gender_identity"},
     "NATIONAL_ORIGIN": {"quasi", "ccpa_protected"},
     "VETERAN_STATUS": {"personal", "ccpa_protected"},
     # Children: DPDP s.9 (under 18), GDPR Art. 8 (16, or 13-16 by member
@@ -279,7 +299,9 @@ RULES: list[tuple[str, str, str, str]] = [
     ("child", "DPDP_INDIA", "child_personal_data_candidate",
      "Indicates an individual under 18 (s. 2(f)). Section 9 requires verifiable "
      "parental consent and bars tracking, behavioural monitoring and targeted "
-     "advertising directed at children." + _LINKAGE),
+     "advertising directed at children. The DPDP Rules, 2025 (notified November 2025) bring "
+     "the verifiable-consent duty (Rule 10) into force from May 2027; verify the date."
+     + _LINKAGE),
     *[
         ("child", framework, "child_data_candidate",
          "Indicates a minor. Where consent is the basis for an information "
@@ -303,6 +325,55 @@ RULES: list[tuple[str, str, str, str]] = [
      "Candidate nonpublic personal financial information (12 CFR 1016.3). GLBA applies "
      "only to financial institutions and information obtained in providing a financial "
      "product or service to a consumer." + _LINKAGE),
+    # gap T95: Malaysia, Thailand, Quebec, US state laws, COPPA, BIPA
+    ("personal", "PDPA_MALAYSIA", "personal_data_candidate",
+     "May be personal data relating to an identifiable individual (s. 4)." + _LINKAGE),
+    *[
+        (trait, "PDPA_MALAYSIA", "sensitive_personal_data_candidate",
+         "Text indicates a category of sensitive personal data in s. 4 (physical or mental "
+         "health, political opinions, religious or similar beliefs, offences; biometric data "
+         "since the 2024 amendment)." + _LINKAGE)
+        for trait in ("special_health", "special_religion", "special_political", "criminal",
+                      "special_biometric")
+    ],
+    ("personal", "PDPA_THAILAND", "personal_data_candidate",
+     "May be information relating to an identifiable person (s. 6)." + _LINKAGE),
+    *[
+        (trait, "PDPA_THAILAND", "sensitive_data_candidate",
+         "Text indicates a category of sensitive data in s. 26 (race, ethnicity, political "
+         "opinions, religious or philosophical beliefs, sexual behaviour, criminal records, "
+         "health and disability, trade union, genetic and biometric data)." + _LINKAGE)
+        for trait in ("special_ethnic", "special_political", "special_religion", "special_sex",
+                      "criminal", "special_health", "special_union", "special_genetic",
+                      "special_biometric")
+    ],
+    ("personal", "QUEBEC_LAW25", "personal_information_candidate",
+     "May be information concerning a natural person that allows them to be identified "
+     "(s. 2)." + _LINKAGE),
+    *[
+        (trait, "QUEBEC_LAW25", "sensitive_information_candidate",
+         "Text indicates information sensitive by its medical, biometric or otherwise intimate "
+         "nature (s. 12); the context of use can make other information sensitive too."
+         + _LINKAGE)
+        for trait in ("special_health", "special_biometric", "special_genetic", "special_sex")
+    ],
+    *[
+        (trait, "US_STATE_PRIVACY", "sensitive_data_candidate",
+         "Text indicates a category of sensitive data under several US state comprehensive "
+         "privacy laws (for example Va. Code 59.1-575). The lists differ by state: neural data, "
+         "and transgender or nonbinary status, are listed in some only." + _LINKAGE)
+        for trait in ("special_ethnic", "special_religion", "special_health", "special_sex",
+                      "special_genetic", "special_biometric", "precise_geo", "ccpa_spi",
+                      "child", "gender_identity")
+    ],
+    ("child", "COPPA", "child_under_13_review",
+     "Indicates a minor (under 18). COPPA covers personal information collected online from "
+     "children under 13 (16 CFR part 312); verify the age before treating it as COPPA data."
+     + _LINKAGE),
+    ("special_biometric", "BIPA_ILLINOIS", "biometric_identifier_candidate",
+     "Text indicates biometric data. BIPA (740 ILCS 14/10) covers retina or iris scans, "
+     "fingerprints, voiceprints and scans of hand or face geometry; a keyword does not show "
+     "that a biometric identifier was captured." + _LINKAGE),
     ("hipaa_id", "HIPAA", "phi_identifier_candidate",
      "Identifier type listed in 45 CFR 164.514(b)(2). HIPAA applies only to "
      "health information held by a covered entity or business associate; this "

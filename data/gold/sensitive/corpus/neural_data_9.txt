@@ -1,0 +1,4 @@
+Tomas Reyes asked us to record brain activity.
+The library added two books on EEG.
+A seminar on neural data is planned for spring.
+The file for Marco Quist notes neuroimaging.

@@ -1,0 +1,31 @@
+# Canada: country identifier rules (gap T85 slice; see README.md).
+description: 'Canada'
+rules:
+  - entity: CA_SIN
+    pattern: '(?<![\w.-])\d{3}[ -]?\d{3}[ -]?\d{3}(?![\w-])'
+    # gap T87: the French labels (Quebec Law 25 data is often in French)
+    labels: ['\bSIN\b|social insurance', '\bNAS\b', 'num[ée]ro\s+d[''’]assurance\s+sociale',
+             'assurance\s+sociale']
+    check: ca_sin
+  # gap T87: provincial health card numbers (one entity; the province is the rule)
+  - entity: CA_HEALTH_CARD
+    # the version code only touching the number or after one hyphen, so a following word
+    # ("1234567897 OK") is never part of the span (final review)
+    pattern: '(?<![\w.-])\d{4}[ -]?\d{3}[ -]?\d{3}(?:-?[A-Z]{2})?(?![\w-])'
+    labels: ['\bOHIP\b', 'Ontario\s+health', 'health\s+card', 'carte\s+sant[ée]']
+    check: ohip
+  - entity: CA_HEALTH_CARD
+    pattern: '(?<![A-Za-z0-9])[A-Z]{4} ?\d{4} ?\d{4}(?![A-Za-z0-9])'
+    labels: ['\bRAMQ\b', 'assurance[\s-]maladie', 'health\s+card']
+    check: ramq
+    has_checksum: false
+  - entity: CA_HEALTH_CARD
+    pattern: '(?<![\w.-])9\d{3} ?\d{3} ?\d{3}(?![\w-])'
+    labels: ['\bPHN\b', 'personal\s+health\s+number', 'care\s?card', 'BC\s+Services\s+Card']
+    check: bc_phn
+  - entity: CA_HEALTH_CARD
+    pattern: '(?<![\w.-])\d{5}-?\d{4}(?![\w-])'
+    # no generic "health care number": this rule has no check (final review)
+    labels: ['\bAHCIP\b', 'Alberta\s+health']
+    check: not_placeholder
+    has_checksum: false

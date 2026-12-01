@@ -39,7 +39,9 @@ paddle = [
 gliner2 = [
   "gliner2==2.1.0",
   "transformers>=5.22,<6",
-  "torch>=2.2,<3"
+  "torch>=2.2,<3",
+  # the fine-tuned adapter (PII_MODEL_ADAPTER_PATH, the released model) loads through peft
+  "peft>=0.21,<1"
 ]
 # Fine-tuning the model (gap T28c): gliner2's own trainer with LoRA, which needs peft.
 # Never needed to scan.
@@ -119,6 +121,10 @@ privacy-scan = "pii_app.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# gap T85 slice: the country ID packs ship with the package
+[tool.setuptools.package-data]
+"pii_app.detectors" = ["packs/*.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

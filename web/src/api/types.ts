@@ -312,6 +312,8 @@ export interface SourceRun {
   reason: string | null;
   /** The worker runs this source, so Resume can ask for it again. */
   resumable: boolean;
+  /** web W92: running, but no worker is behind it (killed or restarted): only Stop helps, at once. */
+  stale: boolean;
 }
 
 /** web W40 (K6): one page of an image or PDF. `before` and `after` are JPEGs (base64): before
@@ -395,6 +397,14 @@ export interface FindingDetail extends FindingRow {
   history: { what: string; actor: string | null; at_ms: number }[];
 }
 
+/** web W93: a saved source's scan schedule: a start date and time in a time zone, then once or
+ *  every N hours, days, weeks (on chosen days, 0 Monday ... 6 Sunday) or months. set_ms is when it
+ *  was saved (the server's). */
+export interface ScanScheduleSpec {
+  start: string; repeat: "once" | "hours" | "days" | "weeks" | "months"; every: number;
+  days: number[] | null; tz: string; set_ms?: number;
+}
+
 /** web W22: a scheduled source as the Scans and Sources pages show it (read-only). */
 export interface SourceView {
   id: string; name: string; kind: string; created_ms: number;
@@ -402,7 +412,9 @@ export interface SourceView {
   latest_run: { status: string; error_code: string | null; started_ms: number;
                 finished_ms: number | null; kind: string | null } | null;
   schedule: { interval_minutes: number | null; hint: string | null; watch: boolean;
-              full_rescan_every: number | null };
+              full_rescan_every: number | null;
+              /** web W93: a saved source's dated schedule */
+              at: ScanScheduleSpec | null };
   next_run_ms: number | null; assets_scanned: number; values: number;
   top_category: OverviewCategory | null; risk: Risk | null; packs: string[];
   /** gap T59: a folder chosen in this app (Scan Now applies), and whether a scan is asked for. */
@@ -453,6 +465,8 @@ export interface SourceTestResult {
 }
 export interface SavedSource {
   name: string; kind: string; settings: Record<string, unknown>; interval_minutes: number | null;
+  /** web W93 */
+  schedule: ScanScheduleSpec | null;
   created_by: string; created_ms: number; scan_requested: boolean;
   /** Write-only: whether they are set, by whom and when; never the values. */
   credentials: { set: boolean; set_by: string | null; set_ms: number | null };
@@ -460,6 +474,7 @@ export interface SavedSource {
 export interface NewSavedSource {
   name: string; kind: string; settings: Record<string, unknown>;
   credentials: Record<string, string> | null; interval_minutes: number | null; scan_now: boolean;
+  schedule: ScanScheduleSpec | null;  // web W93
 }
 
 /** gap T59: one folder on the scanning machine: its subfolders and supported files here. */

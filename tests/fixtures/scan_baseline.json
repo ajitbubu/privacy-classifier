@@ -10,7 +10,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 34,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -106,6 +106,36 @@
             "status": "candidate_requires_context"
           },
           {
+            "category": "personal_data_candidate",
+            "citation_url": "https://mylaw.my/legislation/akta-perlindungan-data-peribadi-pindaan-2024",
+            "citation_verified": false,
+            "framework": "PDPA_MALAYSIA",
+            "legally_reviewed": false,
+            "reason": "May be personal data relating to an identifiable individual (s. 4). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_data_candidate",
+            "citation_url": "https://www.pimlegal.com/2026/05/18/what-counts-as-sensitive-data-under-thai-law/",
+            "citation_verified": false,
+            "framework": "PDPA_THAILAND",
+            "legally_reviewed": false,
+            "reason": "May be information relating to an identifiable person (s. 6). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_information_candidate",
+            "citation_url": "https://www.legisquebec.gouv.qc.ca/en/document/cs/P-39.1",
+            "citation_verified": false,
+            "framework": "QUEBEC_LAW25",
+            "legally_reviewed": false,
+            "reason": "May be information concerning a natural person that allows them to be identified (s. 2). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
             "category": "phi_identifier_candidate",
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
@@ -130,7 +160,7 @@
           "path": "csv/row/2",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 54,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -226,6 +256,36 @@
             "status": "candidate_requires_context"
           },
           {
+            "category": "personal_data_candidate",
+            "citation_url": "https://mylaw.my/legislation/akta-perlindungan-data-peribadi-pindaan-2024",
+            "citation_verified": false,
+            "framework": "PDPA_MALAYSIA",
+            "legally_reviewed": false,
+            "reason": "May be personal data relating to an identifiable individual (s. 4). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_data_candidate",
+            "citation_url": "https://www.pimlegal.com/2026/05/18/what-counts-as-sensitive-data-under-thai-law/",
+            "citation_verified": false,
+            "framework": "PDPA_THAILAND",
+            "legally_reviewed": false,
+            "reason": "May be information relating to an identifiable person (s. 6). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_information_candidate",
+            "citation_url": "https://www.legisquebec.gouv.qc.ca/en/document/cs/P-39.1",
+            "citation_verified": false,
+            "framework": "QUEBEC_LAW25",
+            "legally_reviewed": false,
+            "reason": "May be information concerning a natural person that allows them to be identified (s. 2). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
             "category": "phi_identifier_candidate",
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
@@ -248,7 +308,7 @@
     "internal_label": "CONFIDENTIAL",
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
-    "policy_version": "starter-multi-jurisdiction/0.3.0",
+    "policy_version": "starter-multi-jurisdiction/0.4.2",
     "schema_version": "1.2",
     "segment_count": 2,
     "status": "needs_review",
@@ -271,7 +331,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 22,
         "entity": "EMAIL",
         "internal_label": "CONFIDENTIAL",
@@ -367,6 +427,36 @@
             "status": "candidate_requires_context"
           },
           {
+            "category": "personal_data_candidate",
+            "citation_url": "https://mylaw.my/legislation/akta-perlindungan-data-peribadi-pindaan-2024",
+            "citation_verified": false,
+            "framework": "PDPA_MALAYSIA",
+            "legally_reviewed": false,
+            "reason": "May be personal data relating to an identifiable individual (s. 4). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_data_candidate",
+            "citation_url": "https://www.pimlegal.com/2026/05/18/what-counts-as-sensitive-data-under-thai-law/",
+            "citation_verified": false,
+            "framework": "PDPA_THAILAND",
+            "legally_reviewed": false,
+            "reason": "May be information relating to an identifiable person (s. 6). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_information_candidate",
+            "citation_url": "https://www.legisquebec.gouv.qc.ca/en/document/cs/P-39.1",
+            "citation_verified": false,
+            "framework": "QUEBEC_LAW25",
+            "legally_reviewed": false,
+            "reason": "May be information concerning a natural person that allows them to be identified (s. 2). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
             "category": "phi_identifier_candidate",
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
@@ -391,7 +481,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 59,
         "entity": "PHONE",
         "internal_label": "CONFIDENTIAL",
@@ -487,6 +577,36 @@
             "status": "candidate_requires_context"
           },
           {
+            "category": "personal_data_candidate",
+            "citation_url": "https://mylaw.my/legislation/akta-perlindungan-data-peribadi-pindaan-2024",
+            "citation_verified": false,
+            "framework": "PDPA_MALAYSIA",
+            "legally_reviewed": false,
+            "reason": "May be personal data relating to an identifiable individual (s. 4). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_data_candidate",
+            "citation_url": "https://www.pimlegal.com/2026/05/18/what-counts-as-sensitive-data-under-thai-law/",
+            "citation_verified": false,
+            "framework": "PDPA_THAILAND",
+            "legally_reviewed": false,
+            "reason": "May be information relating to an identifiable person (s. 6). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_information_candidate",
+            "citation_url": "https://www.legisquebec.gouv.qc.ca/en/document/cs/P-39.1",
+            "citation_verified": false,
+            "framework": "QUEBEC_LAW25",
+            "legally_reviewed": false,
+            "reason": "May be information concerning a natural person that allows them to be identified (s. 2). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
             "category": "phi_identifier_candidate",
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
@@ -511,7 +631,7 @@
           "path": "text",
           "precision": "structural"
         },
-        "detector": "rules/0.4.0",
+        "detector": "rules/0.5.0",
         "end": 39,
         "entity": "US_SSN",
         "internal_label": "RESTRICTED",
@@ -617,6 +737,36 @@
             "status": "candidate_requires_context"
           },
           {
+            "category": "personal_data_candidate",
+            "citation_url": "https://mylaw.my/legislation/akta-perlindungan-data-peribadi-pindaan-2024",
+            "citation_verified": false,
+            "framework": "PDPA_MALAYSIA",
+            "legally_reviewed": false,
+            "reason": "May be personal data relating to an identifiable individual (s. 4). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_data_candidate",
+            "citation_url": "https://www.pimlegal.com/2026/05/18/what-counts-as-sensitive-data-under-thai-law/",
+            "citation_verified": false,
+            "framework": "PDPA_THAILAND",
+            "legally_reviewed": false,
+            "reason": "May be information relating to an identifiable person (s. 6). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
+            "category": "personal_information_candidate",
+            "citation_url": "https://www.legisquebec.gouv.qc.ca/en/document/cs/P-39.1",
+            "citation_verified": false,
+            "framework": "QUEBEC_LAW25",
+            "legally_reviewed": false,
+            "reason": "May be information concerning a natural person that allows them to be identified (s. 2). Requires linkage to an identifiable person and legal review.",
+            "reviewed_on": null,
+            "status": "candidate_requires_context"
+          },
+          {
             "category": "phi_identifier_candidate",
             "citation_url": "https://www.ecfr.gov/current/title-45/subtitle-A/subchapter-C/part-164/subpart-E/section-164.514",
             "citation_verified": false,
@@ -639,7 +789,7 @@
     "internal_label": "RESTRICTED",
     "model_reference": null,
     "notice": "Discovery aid only. Not a legal determination, anonymization result, or safe-to-share certificate. Raw detected values are omitted.",
-    "policy_version": "starter-multi-jurisdiction/0.3.0",
+    "policy_version": "starter-multi-jurisdiction/0.4.2",
     "schema_version": "1.2",
     "segment_count": 1,
     "status": "needs_review",

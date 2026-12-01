@@ -1,6 +1,6 @@
 # Runbook: the upload product's server (UI and API over https)
 
-For operators of `pii_app.server` (deploy/compose.upload.yaml, or uvicorn directly).
+For operators of `pii_app.server` (deploy/compose.yaml, or uvicorn directly).
 Plan: [docs/plans/2026-11-17-tls-ui-serving-plan.md](../plans/2026-11-17-tls-ui-serving-plan.md).
 
 Every refusal is a fixed code in a JSON body, `{"detail": "<code>"}`, never a value, a
@@ -20,7 +20,7 @@ The server reads its settings once, at startup, and stops on a bad one.
 | `api_keys_role_missing` | Some keys in `api-keys.json` have a role and some do not | Give every key a role (README "Named keys and roles") |
 | uvicorn: `No such file` for the certificate | `secrets/tls.crt` or `tls.key` is missing | Provide both, readable by uid 10001 |
 
-`docker compose -f compose.upload.yaml logs api` shows which.
+`docker compose logs api` (in deploy/) shows which.
 
 ## The browser shows an error instead of the app
 

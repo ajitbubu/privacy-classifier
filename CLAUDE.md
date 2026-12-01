@@ -63,8 +63,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - train/finetune.py: LoRA fine-tuning with gliner2's own trainer (`privacy-scan train --config`):
   writes an adapter and artifact.json; refuses evaluation data; scan with it via
   PII_MODEL_ADAPTER_PATH (the detector name carries the adapter's hash)
-- detectors/identifiers.py: country ID rules (format + checksum + nearby label; India
-  labels in English and Hindi)
+- detectors/identifiers.py: country ID checks (CHECKS) and the pack loader; the rules are YAML
+  packs in detectors/packs/, one per country (format, nearby label in English and the local
+  language, check name; gap T85), loaded at import, a broken pack fails loudly; labels also in
+  Hindi (India), French (Canada), Malay and Thai
 - detectors/sensitive.py: special/sensitive-category keyword detector (review-only)
 - detectors/dictionary.py: user-defined YAML dictionary (PII_DICTIONARY_PATH), and the custom
   data types people add in the UI (/v1/custom-types; a scan copies the definitions
@@ -276,17 +278,22 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   canvas's Original Design (DESIGN.md, web W81-W90: the design system's navy rail and cards,
   the canvas's section names and order, the 4-step new-scan wizard), and the Detection page
   (web W65); vitest + Playwright e2e
-- data/gold/rules/: the rules corpus, gold and baseline; data/gold/model/: names, addresses,
+- data/gold/rules/: the rules corpus, gold and baseline (20+ gold per identifier rule, gap T86);
+  data/gold/sensitive/: special categories in sentences about a person or only the topic (gap
+  T86); data/regulatory/coverage.yaml: each regulation's categories, their data types and
+  status (gap T85); data/gold/model/: names, addresses,
   dates, accounts..., to measure the model, and recorded results; data/benign/: no personal data,
   to measure false positives; config/: eval_gates.yaml and example label, training and verifier
   files; src/pii_app/eval/: the evaluation tools (python -m pii_app.eval.evaluate);
   tests/fixtures/: extraction fixtures;
   docs/eval/: recorded measurements (the Broad level: measured, not offered)
 - bench/ocr/: Tesseract vs PaddleOCR comparison
-- Dockerfile, deploy/: one image (CLI, API, worker, the built UI); compose (SQLite), Kubernetes
-  manifests (Postgres, egress allowlist) and a Helm chart (deploy/helm) for the scheduled
-  scanner; compose.upload.yaml for the upload product (UI + API over https, worker);
-  deploy/smoke.sh (both)
+- Dockerfile, deploy/: one image (CLI, API, worker, the built UI); deploy/compose.yaml is one
+  Compose project, privacy-classifier (gap T79): the app (migrate, api over https, worker) by
+  default, the scheduled scanner (profile scanner) and test databases (profiles test-db,
+  test-oracle), each part its own store; deploy/local-up.sh runs the app on this machine at
+  https://localhost:8443; Kubernetes manifests (Postgres, egress allowlist) and a Helm chart
+  (deploy/helm) for the scheduled scanner; deploy/smoke.sh
 - docs/specs/: the PRD (upload, scan control, redaction styles; each requirement has a
   build status), pii-engine-spec.md (the v1 engine plan, adopted through gap T21-T28) and
   README.md, the citation rules; docs/plans/: the requirements-gap plan
@@ -311,7 +318,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Transformed copy of a SQL source: privacy-scan transform --job job.yaml (job `transform:`)
 - Redacted copy of a folder: privacy-scan redact --source DIR --target DIR [--policy config/policy.example.yaml]
   (runbooks in docs/runbooks/)
-- Production UI + API (https): docker compose -f deploy/compose.upload.yaml up -d, or
+- Production UI + API (https): docker compose -f deploy/compose.yaml up -d (deploy/local-up.sh on
+  this machine), or
   uvicorn pii_app.server:create_app --factory (README "The web UI on a server")
 - Full local stack (API + worker + UI): scripts/start-local
   (needs PII_STORE_URL, PII_DATA_DIR, PII_STORAGE_KEY_FILE, PII_HMAC_KEYRING,
@@ -336,9 +344,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
-  (data/synthetic/ and artifacts/ are git-ignored)
+  (data/synthetic/ and artifacts/ are git-ignored); held-out dev split (gap T80b): add --dev
 - Fine-tune (needs the `train` extra and a local model): privacy-scan train --config config/train.example.yaml
   (format in src/pii_app/train/finetune.py); then PII_MODEL_ADAPTER_PATH=<output_dir>/final
+  (with dev_data, gap T83a: <output_dir>/best, the checkpoint with the lowest dev loss)
 - Verifier (needs the `train` extra and a local deberta-v3-small): privacy-scan train-verifier --config config/verifier.example.yaml
   (format in src/pii_app/train/verifier.py); then PII_VERIFIER_PATH=<output_dir>/final
 - Model accuracy (same env): python -m pii_app.eval.evaluate --provider [--benign] [--write]
@@ -349,6 +358,13 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_MODEL_PATH=... scripts/release-gate (fails on a regression or a limit passed before; records
   data/gold/model/results/release.json, commit it); python -m pii_app.eval.release_gate --check
   (no model; CI and deploy/smoke.sh) fails when detection, scoring, gates or corpora changed since
+- Adapters side by side (gap T80c; same env as the model; trains nothing): scripts/compare-adapters
+  NAME=ADAPTER[,ADAPTER...] --release ADAPTER (min and median seed; the proposed adoption rule);
+  every false positive and miss per document: python -m pii_app.eval.errors [--model-only] (gap T80a)
+- Regulatory coverage (no model; gap T85): python -m pii_app.eval.regulatory (what each framework's
+  categories map to and how far each is detected; tests/unit/test_regulatory_coverage.py holds it
+  clean). Special categories on linked/unlinked sentences (gap T86):
+  python -m pii_app.eval.sensitive_eval [--provider]
 - Score calibration per data type (same env as the model; measured, never applied):
   python -m pii_app.eval.calibrate [--write]  (docs/eval/calibration.json)
 - Span-level scores (gold JSONL, engine spec §6.3): privacy-scan eval [--gold FILE] [--format markdown]

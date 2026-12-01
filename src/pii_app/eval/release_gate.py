@@ -46,7 +46,8 @@ RECORD = MODEL_RESULTS / "release.json"
 # What the measures depend on: the detection core, the scoring, the gates and both corpora.
 # Extraction is left out: the corpora are plain text (gap T66).
 FINGERPRINTED = (
-    "src/pii_app/detectors/*.py", "src/pii_app/resolution/*.py", "src/pii_app/policy/policy.py",
+    "src/pii_app/detectors/*.py", "src/pii_app/detectors/packs/*.yaml",  # gap T85 slice
+    "src/pii_app/resolution/*.py", "src/pii_app/policy/policy.py",
     "src/pii_app/pipeline.py", "src/pii_app/audit/normalize.py", "src/pii_app/eval/evaluate.py",
     "config/eval_gates.yaml", "data/gold/model/gold.json", "data/gold/model/corpus/**/*",
     "data/benign/gold.json", "data/benign/corpus/**/*",

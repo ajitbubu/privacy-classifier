@@ -19,7 +19,7 @@ def test_a_source_with_its_schedule_counts_and_packs(env, tmp_path):  # noqa: F8
     assert view["assets_scanned"] == 1 and view["values"] >= 2
     assert view["risk"] == "high" and "GDPR" in view["packs"]
     assert view["schedule"] == {"interval_minutes": None, "hint": None, "watch": False,
-                                "full_rescan_every": 7}
+                                "full_rescan_every": 7, "at": None}  # web W93
     assert view["next_run_ms"] is None  # run once: nothing repeats it
 
 

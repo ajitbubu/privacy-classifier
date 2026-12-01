@@ -1,0 +1,12 @@
+# United Kingdom: country identifier rules (gap T85 slice; see README.md).
+description: 'United Kingdom'
+rules:
+  - entity: UK_NHS_NUMBER
+    pattern: '(?<![\w.-])\d{3}[ -]?\d{3}[ -]?\d{4}(?![\w-])'
+    labels: ['\bNHS\b']
+    check: nhs
+  - entity: UK_NATIONAL_INSURANCE_NUMBER
+    pattern: '(?<![A-Za-z0-9])[A-Z]{2} ?\d{2} ?\d{2} ?\d{2} ?[A-D](?![A-Za-z0-9])'
+    labels: ['national insurance|\bNINO?\b']
+    check: uk_ni
+    has_checksum: false

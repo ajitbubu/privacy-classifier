@@ -14,3 +14,8 @@ lora_r: 8
 lora_alpha: 16.0
 lora_dropout: 0.0
 seed: 1
+# gap T83a: check a held-out dev split (privacy-scan datagen --dev) every eval_steps steps,
+# keep the lowest dev loss (<output_dir>/best) and stop early; never gold data
+dev_data: []
+eval_steps: 250
+early_stopping_patience: 3

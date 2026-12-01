@@ -1,0 +1,12 @@
+# Brazil: country identifier rules (gap T85 slice; see README.md).
+description: 'Brazil'
+rules:
+  - entity: BR_CPF
+    pattern: '(?<![\w.-])\d{3}\.\d{3}\.\d{3}-\d{2}(?![\w-])'
+    labels: ['\bCPF\b']
+    check: cpf
+    standalone: true
+  - entity: BR_CPF
+    pattern: '(?<![\w.-])\d{11}(?![\w-])'
+    labels: ['\bCPF\b']
+    check: cpf

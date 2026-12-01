@@ -13,7 +13,7 @@ import { CONNECTORS, jobFile, NOT_AVAILABLE, queuedText, slug, Sources } from ".
 function source(id: string, extra: Partial<SourceView> = {}): SourceView {
   return { id, name: `src-${id}`, kind: "fs", created_ms: 1, status: "ok",
            latest_run: { status: "completed", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: null },
-           schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7 },
+           schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7, at: null },
            next_run_ms: null, assets_scanned: 12, values: 31, top_category: "pi", risk: "high", packs: ["GDPR", "HIPAA"],
            folder_source: false, scan_requested: false, saved_source: false, job_file: false,
            scheduler_running: false, schedule_on: null, ...extra };
@@ -34,10 +34,9 @@ async function connections() {
   return screen.findByRole("table", { name: "Connected sources" });
 }
 
-/** web W88: the connector catalog is in the Add Source drawer (step 1). */
+/** web W91: the connector catalog is on the page, below the connected sources. */
 async function catalog() {
-  if (screen.queryByRole("dialog", { name: "Choose a Connector" })) return;
-  await userEvent.setup().click(await screen.findByRole("button", { name: /Add Source/ }));
+  await screen.findByRole("region", { name: "Available Connectors" });
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -203,8 +202,9 @@ describe("Sources", () => {
     expect(urls).toEqual(["/api/v1/folders", "/api/v1/folders?path=%2Fsrv", "/api/v1/folders?path=%2Fsrv%2FFinance+Share"]);
     await user.click(within(panel).getByRole("button", { name: "Save Configuration" }));
     await vi.waitFor(() => expect(created).not.toBeNull());
-    expect(created).toMatchObject({ name: "finance-share", kind: "fs", scan_now: true,
-                                    interval_minutes: null,  // web W44: scanned once unless a schedule is chosen
+    // web W93: nothing is scanned unless the person asks: "Scan it once saved" starts unticked
+    expect(created).toMatchObject({ name: "finance-share", kind: "fs", scan_now: false,
+                                    interval_minutes: null, schedule: null,
                                     settings: { root: "/srv/Finance Share", auth_method: "server_account" } });
   });
 
@@ -403,7 +403,6 @@ describe("Sources", () => {
     await catalog();
     expect(await screen.findByRole("button", { name: "View job file for Folder or file share" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Set up Folder or file share" })).toBeNull();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Cancel" }));
     const table = await connections();
     expect(within(table).getByRole("button", { name: "Scan src-f now" }).hasAttribute("disabled")).toBe(true);
   });
@@ -490,8 +489,12 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect(sent[0]).toEqual({ kind: "sql", credentials: { password: "pw-not-real" },
       settings: { auth_method: "password", engine: "postgresql", host: "db.internal", port: 5432, database: "crm", username: "scanner", include: ["*"] } });
     await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
-    expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: true, interval_minutes: 1440,
-                                    credentials: { password: "pw-not-real" } });
+    // web W93: a new source has no schedule and is not scanned until the person asks
+    expect(dialog.textContent).toContain("Only when asked");
+    expect(within(dialog).getByText("Scan it once saved").closest("label")!
+      .querySelector('[role="checkbox"]')!.getAttribute("aria-checked")).toBe("false");
+    expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: false, interval_minutes: null,
+                                    schedule: null, credentials: { password: "pw-not-real" } });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -554,7 +557,8 @@ describe("Sources: connect with credentials (web W24)", () => {
     renderPage("admin");
     const user = userEvent.setup();
     // web W42: its catalog card offers Configure, as its row does
-    expect(await screen.findByRole("button", { name: "Configure crm-db" })).toBeTruthy();
+    const region = await screen.findByRole("region", { name: "Available Connectors" });
+    expect(await within(region).findByRole("button", { name: "Configure crm-db" })).toBeTruthy();
     const table = await connections();
     await user.click(await within(table).findByRole("button", { name: "Configure crm-db" }));
     const dialog = await screen.findByRole("dialog", { name: "crm-db configuration" });
@@ -566,7 +570,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     await user.clear(within(dialog).getByLabelText(/^Database name/));
     await user.type(within(dialog).getByLabelText(/^Database name/), "hr");
     await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
-    expect(change).toEqual({ credentials: null, interval_minutes: 60, settings: { auth_method: "password",
+    expect(change).toEqual({ credentials: null, interval_minutes: 60, schedule: null, settings: { auth_method: "password",
       engine: "mysql", host: "db.internal", port: 3306, database: "hr", username: "scanner", include: ["crm.*"] } });
   });
 
@@ -793,9 +797,9 @@ describe("queuedText", () => {
     expect(queuedText("mongo", "mongo")).toBe("Scan queued");
   });
 
-  // web W88: the canvas's page: connected sources first, the kinds of connector as tiles, and the
-  // catalog in the Add Source drawer, opened on a kind
-  it("lays out the canvas's Sources page and opens the catalog on a kind", async () => {
+  // web W88: connected sources first, the canvas's columns; web W91 (asked 2026-11-30): every
+  // connector on the page itself, full width, by kind and searchable; no catalog drawer
+  it("lays out the Sources page with the catalog on it, by kind and searchable", async () => {
     const user = userEvent.setup();
     mockFetch({ "GET /v1/sources": { sources: [source("p", { name: "payroll", kind: "sql" })] } });
     renderPage();
@@ -803,15 +807,68 @@ describe("queuedText", () => {
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
       ["Source", "Connector Type", "Status", "Files or Records", "Sensitive Found", "Last Scan", "Actions"]);
     expect(within(table).getAllByRole("row")[1].textContent).toContain("Database");
-    const types = screen.getByRole("heading", { name: `Connect Another Source · ${CONNECTORS.length} Connectors` }).closest("section")!;
-    await user.click(within(types).getByRole("button", { name: /^Database/ }));
-    const drawer = screen.getByRole("dialog", { name: "Choose a Connector" });
-    const cards = [...drawer.querySelectorAll<HTMLElement>(".src-cat-card")];
+    const region = screen.getByRole("region", { name: "Available Connectors" });
+    expect(region.querySelectorAll(".src-cat-card").length).toBe(CONNECTORS.length);
+    expect(region.closest("[role=dialog]")).toBeNull();
+    // Add Source takes you to the catalog's search, on the page; nothing opens over it
+    await user.click(screen.getAllByRole("button", { name: /Add Source/ })[0]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(within(region).getByRole("searchbox", { name: "Search connectors" }));
+    await user.click(within(region).getByRole("tab", { name: /^Database/ }));
+    const cards = [...region.querySelectorAll<HTMLElement>(".src-cat-card")];
     expect(cards.every((c) => c.textContent?.includes("Database"))).toBe(true);
     expect(cards.length).toBe(CONNECTORS.filter((c) => c.category === "Database").length);
-    await user.type(within(drawer).getByRole("searchbox", { name: "Search connectors" }), "mongo");
-    expect((within(drawer).getByRole("searchbox", { name: "Search connectors" }) as HTMLInputElement).value).toBe("mongo");
-    expect([...drawer.querySelectorAll(".src-cat-card h3")].map((h) => h.textContent)).toEqual(["MongoDB"]);
+    await user.type(within(region).getByRole("searchbox", { name: "Search connectors" }), "mongo");
+    expect([...region.querySelectorAll(".src-cat-card h3")].map((h) => h.textContent)).toEqual(["MongoDB"]);
   });
 });
 
+
+
+// web W93: a saved source's schedule, with a date and time, set from its row
+describe("Scan schedules", () => {
+  const at = { start: "2026-12-02T02:00", repeat: "days" as const, every: 1, days: null, tz: "America/New_York" };
+  const crm = (extra: Partial<SourceView> = {}) => source("x", {
+    name: "crm-db", kind: "sql", saved_source: true, schedule_on: true, next_run_ms: Date.UTC(2026, 11, 2, 7, 0),
+    schedule: { interval_minutes: null, hint: null, watch: false, full_rescan_every: null, at }, ...extra });
+
+  it("lists a dated schedule and the next scan, and an admin changes it", async () => {
+    let put: Record<string, unknown> | null = null;
+    mockFetch({
+      "GET /v1/sources": { sources: [crm()] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] },
+      "PUT /v1/saved-sources/crm-db/scan-schedule": (init: RequestInit) => {
+        const sent = body(init);
+        put = sent;
+        return { schedule: sent.schedule, interval_minutes: null, next_scan_ms: Date.UTC(2026, 11, 7, 7, 0) };
+      },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    const table = await connections();
+    const row = (await within(table).findByText("crm-db")).closest("tr")!;
+    expect(row.textContent).toContain("Every day at 02:00, from 2 Dec 2026");
+    expect(row.textContent).toContain("next ");
+    expect(within(row).getByRole("switch", { name: "Run crm-db on its schedule" })).toBeTruthy();
+    await user.click(within(row).getByRole("button", { name: "Schedule crm-db" }));
+    const dialog = await screen.findByRole("dialog", { name: "Schedule for crm-db" });
+    const scan = within(dialog).getByRole("group", { name: "Scan" });
+    await user.click(within(scan).getByRole("button"));
+    await user.click(within(scan).getByRole("option", { name: "Weekly, on chosen days" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Friday" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Schedule" }));
+    await vi.waitFor(() => expect(put).not.toBeNull());
+    expect(put).toEqual({ interval_minutes: null,
+                          schedule: { ...at, repeat: "weeks", days: [2, 4] } });  // 2 Dec 2026 is a Wednesday
+    expect(await screen.findByText(/Schedule saved for crm-db\. Next scan/)).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Schedule for crm-db" })).toBeNull();
+  });
+
+  it("offers Schedule to an admin only", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [crm()] }, "GET /v1/source-forms": FORMS,
+                "GET /v1/saved-sources": { saved_sources: [] } });
+    renderPage("reviewer");
+    const table = await connections();
+    await within(table).findByText("crm-db");
+    expect(within(table).queryByRole("button", { name: "Schedule crm-db" })).toBeNull();
+  });
+});

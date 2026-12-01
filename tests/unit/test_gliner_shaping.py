@@ -222,3 +222,20 @@ def test_a_broad_finding_the_model_is_surer_of_stays_beside_the_narrow_one():
     # a secret on another span is untouched
     found = detect("code 554, pin 7781", ("card_cvv", "554", 1.0), ("secret", "7781", 0.8))
     assert {entity for entity, *_ in found} == {"CARD_SECURITY_CODE", "SECRET"}
+
+
+# gap T81: an email address the model also reads as a date is an email, never a date;
+# synthetic addresses
+def test_a_date_holding_an_at_sign_is_dropped_and_the_email_kept():
+    text = "Email: sam.iyer@example.org, born 12/03/1990."
+    found = detect(text, ("email", "sam.iyer@example.org", 1.0),
+                   ("date", "sam.iyer@example.org", 0.83),
+                   ("date_of_birth", "iyer@example", 0.6), ("date_of_birth", "12/03/1990", 1.0))
+    assert [(entity, value) for entity, value, *_ in found] == [
+        ("DATE_OF_BIRTH", "12/03/1990"), ("EMAIL", "sam.iyer@example.org")]
+
+
+def test_a_date_without_an_at_sign_is_untouched():
+    found = detect("Seen on 2024-05-01 by ops42", ("date", "2024-05-01", 0.9),
+                   ("date", "ops42", 0.5))
+    assert [value for _, value, *_ in found] == ["2024-05-01", "ops42"]

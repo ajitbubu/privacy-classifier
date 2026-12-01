@@ -371,6 +371,9 @@ def test_unverified_citations_are_flagged():
     assert {f for f, (_, ok) in FRAMEWORKS.items() if not ok} == {
         "HIPAA", "DPDP_INDIA", "LGPD_BRAZIL", "PDPA_SINGAPORE",
         "PCI_DSS", "GLBA",  # gap T72: not yet checked to load the official text
+        # gap T95: candidates until the legal review of gap T70
+        "PDPA_MALAYSIA", "PDPA_THAILAND", "QUEBEC_LAW25", "US_STATE_PRIVACY", "COPPA",
+        "BIPA_ILLINOIS",
     }
 
 

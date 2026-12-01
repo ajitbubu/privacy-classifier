@@ -37,6 +37,11 @@ BENIGN = ROOT / "data" / "benign" / "corpus"
 RECORD = ROOT / "docs" / "eval" / "calibration.json"
 MIN_FINDINGS = 5
 STEPS = [round(step * 0.05, 2) for step in range(1, 20)]
+# gap T81 (training plan decision 3, the user, 2026-11-30: option A): in the US an SSN is also the taxpayer's
+# number, so the model's tax ID on an SSN is right; and India's PAN is its tax ID (lora-6's 20
+# "wrong" tax IDs in calibration were all PANs, none an SSN). One way only: a tax ID on another
+# national ID (Aadhaar, UAN) stays wrong, and a national ID on a tax ID stays wrong.
+ALSO_RIGHT = {("TAX_ID", "US_SSN"), ("TAX_ID", "IN_PAN")}  # (the model's entity, the gold label)
 
 
 def _cls(entity: str) -> str:
@@ -55,20 +60,20 @@ def model_findings(model: Any, documents: list[dict[str, Any]]
     for document in documents:
         text = document["text"]
         segment = Segment(id="s1", text=text, method="gold", anchor=Anchor(path="text"))
-        gold = [(s["start"], s["end"], _cls(s["label"])) for s in document["spans"]]
+        gold = [(s["start"], s["end"], _cls(s["label"]), s["label"]) for s in document["spans"]]
         held = {s["label"] for s in document["spans"]}
         for finding in model.detect(segment):
             if finding.score is None:
                 continue
             whole = PARTS.get(finding.entity)
             if whole and any(gs <= finding.start and finding.end <= ge and c == whole
-                             for gs, ge, c in gold):
+                             for gs, ge, c, _ in gold):
                 continue  # a part of a labelled whole value (evaluate.py)
             if held & set(MENTIONS.get(finding.entity, ())):
                 continue
             label = _cls(finding.entity)
-            right = any(c == label and finding.start < ge and gs < finding.end
-                        for gs, ge, c in gold)
+            right = any((c == label or (finding.entity, raw) in ALSO_RIGHT)
+                        and finding.start < ge and gs < finding.end for gs, ge, c, raw in gold)
             out.append((label, float(finding.score), right))
     return out
 
