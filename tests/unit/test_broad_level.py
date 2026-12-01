@@ -64,7 +64,9 @@ def test_the_recorded_measurement_still_holds():
     from pii_app.eval import broad as module
 
     result = module.corpus()
-    assert result["balanced"] == {"tp": 330, "fp": 0, "fn": 0}
-    assert result["broad"] == {"tp": 330, "fp": 17, "fn": 0}
+    # gap T86: re-measured after 260 identifier gold values joined the rules corpus
+    assert result["balanced"] == {"tp": 590, "fp": 0, "fn": 0}
+    assert result["broad"] == {"tp": 590, "fp": 33, "fn": 0}
     assert {entity: row["broad"]["fp"] for entity, row in result["changed"].items()} == {
-        "IN_AADHAAR": 3, "JP_MY_NUMBER": 9, "UK_NHS_NUMBER": 5}
+        "BR_CPF": 1, "CA_SIN": 5, "IN_AADHAAR": 7, "JP_MY_NUMBER": 11, "TAX_ID": 4,
+        "UK_NHS_NUMBER": 5}
