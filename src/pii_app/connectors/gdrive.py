@@ -62,17 +62,19 @@ def _b64(data: bytes) -> str:
 
 
 def signed_assertion(key: dict[str, Any], token_url: str, subject: str | None,
-                     now: int) -> str:
-    """The JWT a service account exchanges for an access token (RS256)."""
+                     now: int, *, scope: str = SCOPE,
+                     invalid: str = "gdrive_credentials_invalid") -> str:
+    """The JWT a service account exchanges for an access token (RS256), for the given scopes
+    (space-separated; gap T101: Firebase asks for its own)."""
     try:
         private = serialization.load_pem_private_key(str(key["private_key"]).encode(), None)
         if not isinstance(private, rsa.RSAPrivateKey):
             raise ValueError("not an RSA key")
         header = {"alg": "RS256", "typ": "JWT", "kid": str(key.get("private_key_id", ""))}
-        claims: dict[str, Any] = {"iss": str(key["client_email"]), "scope": SCOPE,
+        claims: dict[str, Any] = {"iss": str(key["client_email"]), "scope": scope,
                                   "aud": token_url, "iat": now, "exp": now + 3600}
     except (KeyError, ValueError, TypeError, UnsupportedAlgorithm):
-        raise SourceError("gdrive_credentials_invalid") from None
+        raise SourceError(invalid) from None
     if subject:
         claims["sub"] = subject
     unsigned = (_b64(json.dumps(header, separators=(",", ":")).encode()) + "."

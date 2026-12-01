@@ -171,6 +171,18 @@ def test_highspot(tmp_path):  # gap T100
             "include": _list(env.get("INCLUDE")) or ["*"]}, tmp_path, env.get("PLANTED_EMAIL"))
 
 
+def test_firebase(tmp_path):  # gap T101
+    env = _env("FIREBASE", ["PROJECT_ID", "CREDENTIALS_FILE"],
+               ["PARTS", "DATABASE_URL", "STORAGE_BUCKET", "PLANTED_EMAIL"])
+    parts = _list(env.get("PARTS")) or ["firestore", "users", "storage", "realtime_database"]
+    with _secrets({"credentials_secret": Path(env["CREDENTIALS_FILE"]).read_text()}, None) as refs:
+        _check("real-firebase", {
+            "kind": "firebase", "project_id": env["PROJECT_ID"], **refs,
+            **{part: part in parts for part in ("firestore", "users", "storage", "realtime_database")},
+            "database_url": env.get("DATABASE_URL"), "storage_bucket": env.get("STORAGE_BUCKET")},
+            tmp_path, env.get("PLANTED_EMAIL"))
+
+
 def test_sharepoint_online(tmp_path):
     env = _env("SHAREPOINT", ["TENANT_ID", "CLIENT_ID", "CLIENT_SECRET", "SITE_HOSTNAME"],
                ["SITE_PATH", "DRIVE", "FOLDER", "REFRESH_TOKEN_FILE", "PLANTED_EMAIL"])

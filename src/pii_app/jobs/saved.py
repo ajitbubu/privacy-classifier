@@ -41,7 +41,15 @@ from urllib.parse import quote, urlsplit
 import sqlalchemy as sa
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    create_model,
+    field_validator,
+    model_validator,
+)
 
 from ..audit.keys import KeyRing, SourceKey
 from ..connectors.base import memory_secret, secrets_in_memory
@@ -386,6 +394,58 @@ class HighspotSecret(_Form):
     """gap T100: the API secret beside the key."""
     client_secret: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("API secret"))
 
+def _firebase_url(value: str | None) -> str | None:
+    """gap T101: a Realtime Database URL on a Firebase database host, or none (the default)."""
+    from ..connectors.base import SourceError
+    from ..connectors.firebase import check_database_url
+
+    if value is None or not value.strip():
+        return None
+    value = _https_url(value)
+    try:
+        return check_database_url(value)
+    except SourceError:
+        raise ValueError("must be the database's firebaseio.com or firebasedatabase.app URL") from None
+
+
+class FirebaseForm(_Rows):
+    """gap T101: a project and the parts of it to scan, read as a service account."""
+    project_id: str = Field(pattern=r"^[a-z][a-z0-9-]{4,28}[a-z0-9]$", json_schema_extra=_meta(
+        "Project ID", bound=True, hint="Project settings, General"))
+    firestore: bool = Field(True, json_schema_extra=_meta("Cloud Firestore"))
+    users: bool = Field(True, json_schema_extra=_meta(
+        "Authentication users", hint="Password hashes are never read"))
+    storage: bool = Field(True, json_schema_extra=_meta("Cloud Storage files"))
+    realtime_database: bool = Field(True, json_schema_extra=_meta("Realtime Database"))
+    database: str = Field("(default)", pattern=r"^(\(default\)|[a-z][a-z0-9-]{3,62})$",
+                          json_schema_extra=_meta("Firestore database", hint="(default), or a named database's ID"))
+    database_url: str | None = Field(None, max_length=2048, json_schema_extra=_meta(
+        "Realtime Database URL", bound=True, host=True,
+        hint="Default: https://<project ID>-default-rtdb.firebaseio.com"))
+    storage_bucket: str | None = Field(None, pattern=r"^[a-z0-9][a-z0-9._-]{1,220}[a-z0-9]$",
+                                       json_schema_extra=_meta(
+        "Storage bucket", hint="Default: <project ID>.firebasestorage.app, then <project ID>.appspot.com"))
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta(
+        "Collections and keys", hint="Firestore collection IDs and Realtime Database top-level keys"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+    file_include: Patterns = Field(default_factory=lambda: ["**"], json_schema_extra=_meta("Files"))
+    file_exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude files"))
+
+    _database_url = field_validator("database_url")(_firebase_url)
+
+    @model_validator(mode="after")
+    def _a_part(self) -> "FirebaseForm":
+        if not (self.firestore or self.users or self.storage or self.realtime_database):
+            raise ValueError("choose at least one part to scan")
+        return self
+
+
+class FirebaseSecret(_Form):
+    """gap T101: the service account's JSON key."""
+    service_account_json: str = Field(min_length=2, max_length=16_384, json_schema_extra=_meta(
+        "Service account key", multiline=True, hint="The JSON key file's content"))
+
+
 
 class GoogleDriveForm(_Form):
     folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
@@ -449,6 +509,7 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "outreach": (OutreachForm, ClientSecret, "Outreach"),  # gap T98
     "slack": (SlackForm, BotToken, "Slack"),  # gap T99
     "highspot": (HighspotForm, HighspotSecret, "Highspot"),  # gap T100
+    "firebase": (FirebaseForm, FirebaseSecret, "Firebase"),  # gap T101
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
@@ -583,6 +644,14 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
             "scan: scans run as that user.",
             "Outreach replaces the session at every scan; the source keeps the newest one."),
         sign_in="outreach", scopes=OUTREACH_SCOPES),),
+    "firebase": (AuthMethod(  # gap T101
+        "service_account", "Service account · viewer roles", (), ("service_account_json",), (
+            "In the project's Google Cloud console (IAM and Admin, Service Accounts), create a "
+            "service account for the scanner and a JSON key for it.",
+            "Grant it viewer roles only, for the parts to scan: Cloud Datastore Viewer "
+            "(Firestore), Firebase Authentication Viewer (users), Storage Object Viewer (files) "
+            "and Firebase Realtime Database Viewer.",
+            "A part the project does not use is counted, not an error.")),),
     "highspot": (AuthMethod(  # gap T100
         "api_key", "API key · key and secret", ("api_url", "client_key"), ("client_secret",), (
             "Ask Highspot support to enable API access for your instance, if it is not.",
@@ -1069,6 +1138,11 @@ def _source(kind: str, form: dict[str, Any],
             source.pop("include")
         return source, {"client_secret_secret": credentials["client_secret"],
                         "refresh_token_secret": credentials["refresh_token"]}
+    if kind == "firebase":  # gap T101
+        return ({"kind": "firebase", **{k: form[k] for k in (
+                    "project_id", "database", "database_url", "storage_bucket", "firestore", "users",
+                    "storage", "realtime_database", "file_include", "file_exclude")}, **common},
+                {"credentials_secret": credentials["service_account_json"]})
     if kind == "highspot":  # gap T100
         return ({"kind": "highspot", "api_url": form["api_url"], "client_key": form["client_key"],
                  "include": form["include"], "exclude": form["exclude"]},
