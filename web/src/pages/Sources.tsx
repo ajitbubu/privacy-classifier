@@ -17,7 +17,7 @@
  * recorded; Scan Now asks that scheduler to run it, offered only while it is running. A source
  * added here has an on/off switch for its schedule (off: Scan Now still runs it).
  */
-import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
+import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, MessagesSquare, Plus, Server, Users, X } from "lucide-react";
 import { type ComponentType, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -44,7 +44,7 @@ const format = (n: number) => n.toLocaleString("en-US");
 
 type Group = "files" | "databases" | "cloud";
 /** web W42: the catalog's category chip. */
-export type Category = "Files" | "Database" | "Storage" | "Content" | "CRM" | "Email";
+export type Category = "Files" | "Database" | "Storage" | "Content" | "CRM" | "Email" | "Chat";
 export interface Connector {
   kind: string; name: string; examples: string; auth: string; template: string; group: Group;
   icon: ComponentType<{ "aria-hidden"?: boolean | "true" }>;
@@ -124,6 +124,24 @@ export const CONNECTORS: Connector[] = [
     examples: "One asset per object (Contact, Lead, custom objects); sampled, full or field names only",
     auth: "A Connected App with the client credentials flow, run as a read-only user",
     template: JOB("<org-name>", "  kind: salesforce\n  login_url: https://<my-domain>.my.salesforce.com\n  client_id: <consumer-key>\n  client_secret_secret: /run/secrets/<consumer-secret-file>") },
+  // gap T99
+  { kind: "slack", category: "Chat",
+    name: "Slack", group: "cloud", icon: MessagesSquare,
+    examples: "The channels your internal Slack app was added to: messages by month, and shared files",
+    auth: "Your own internal app's bot token, read scopes only (direct messages are never read)",
+    template: JOB("<workspace-name>", "  kind: slack\n  bot_token_secret: /run/secrets/<bot-token-file>\n  months: 12") },
+  // gap T98
+  { kind: "outreach", category: "CRM",
+    name: "Outreach", group: "databases", icon: Users,
+    examples: "One asset per record type (prospects, accounts, mailings, calls); sampled, full or attribute names only",
+    auth: "Sign in with Outreach in the panel: scans read as that person",
+    template: JOB("<org-name>", "  kind: outreach\n  client_id: <client-id>\n  client_secret_secret: /run/secrets/<client-secret-file>\n  refresh_token_secret: /run/secrets/<refresh-token-file>   # from a sign-in; used once: prefer the web UI\n  redirect_uri: https://<this-app>/oauth/callback") },
+  // gap T97
+  { kind: "hubspot", category: "CRM",
+    name: "HubSpot", group: "databases", icon: Users,
+    examples: "One asset per object (contacts, companies, deals, notes, custom objects); sampled, full or property names only",
+    auth: "A private app with read scopes only (its access token in a file)",
+    template: JOB("<account-name>", "  kind: hubspot\n  access_token_secret: /run/secrets/<access-token-file>") },
 ];
 
 // gap T64: every connector the catalog named is now built; the line shows only if one is not

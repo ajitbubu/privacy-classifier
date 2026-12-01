@@ -314,6 +314,98 @@ class SalesforceSource(_Strict):
         return self
 
 
+def _hubspot_default_include() -> list[str]:
+    from ..connectors.hubspot import DEFAULT_INCLUDE
+
+    return list(DEFAULT_INCLUDE)
+
+
+class HubSpotSource(_Strict):
+    """HubSpot CRM records via the CRM v3 API (connectors/hubspot.py; gap T97). The private
+    app's access token lives in a mounted secret file, never in the job file."""
+
+    kind: Literal["hubspot"]
+    access_token_secret: str
+    include: list[str] = Field(default_factory=_hubspot_default_include)  # object names
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    api_url: str = "https://api.hubapi.com"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "hubspot_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url must be https") from None
+        return self
+
+
+def _outreach_default_include() -> list[str]:
+    from ..connectors.outreach import RESOURCES
+
+    return list(RESOURCES)
+
+
+class OutreachSource(_Strict):
+    """Outreach records via the REST API v2 (connectors/outreach.py; gap T98), as the person
+    who signed in: their refresh token and the app's client secret live in secret files (a
+    saved source keeps them encrypted), never in the job file."""
+
+    kind: Literal["outreach"]
+    client_id: str = Field(min_length=1, max_length=255)
+    client_secret_secret: str
+    refresh_token_secret: str
+    redirect_uri: str = Field(max_length=2048)  # the callback URL the sign-in used
+    include: list[str] = Field(default_factory=_outreach_default_include)  # resource names
+    exclude: list[str] = Field(default_factory=list)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+    api_url: str = "https://api.outreach.io"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "outreach_endpoint_not_https")
+            check_endpoint(self.redirect_uri, "outreach_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url and redirect_uri must be https") from None
+        return self
+
+
+class SlackSource(_Strict):
+    """Slack channel messages and files via the Web API (connectors/slack.py; gap T99): the
+    channels the customer's own internal app was added to. Its bot token lives in a mounted
+    secret file, never in the job file."""
+
+    kind: Literal["slack"]
+    bot_token_secret: str
+    include: list[str] = Field(default_factory=lambda: ["*"])  # channel names
+    exclude: list[str] = Field(default_factory=list)
+    months: int = Field(default=12, ge=1, le=120)  # calendar months back, the current one included
+    files: bool = True
+    api_url: str = "https://slack.com/api"
+    files_url: str = "https://files.slack.com"
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.http import check_endpoint
+
+        try:
+            check_endpoint(self.api_url, "slack_endpoint_not_https")
+            check_endpoint(self.files_url, "slack_endpoint_not_https")
+        except SourceError:
+            raise ValueError("api_url and files_url must be https") from None
+        return self
+
+
 class GoogleDriveSource(_Strict):
     """Google Drive files via the Drive API (connectors/gdrive.py; gap T55). The service
     account's JSON key lives in a mounted secret file, never in the job file."""
@@ -434,7 +526,7 @@ class Job(_Strict):
     name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$")
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
-             | GoogleDriveSource | MongoSource) = Field(
+             | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -631,6 +723,30 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
             exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
             files=source.files, file_include=source.file_include,
             file_exclude=source.file_exclude, api_version=source.api_version, mask=mask)
+    if source.kind == "hubspot":  # gap T97
+        from ..connectors.hubspot import HubSpotConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return HubSpotConnector(
+            access_token_secret=source.access_token_secret, include=source.include,
+            exclude=source.exclude, mode=source.mode, sample_rows=source.sample_rows,
+            api_url=source.api_url, mask=mask)
+    if source.kind == "outreach":  # gap T98
+        from ..connectors.outreach import OutreachConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return OutreachConnector(
+            client_id=source.client_id, client_secret_secret=source.client_secret_secret,
+            refresh_token_secret=source.refresh_token_secret, redirect_uri=source.redirect_uri,
+            include=source.include, exclude=source.exclude, mode=source.mode,
+            sample_rows=source.sample_rows, api_url=source.api_url, mask=mask)
+    if source.kind == "slack":  # gap T99
+        from ..connectors.slack import SlackConnector
+
+        return SlackConnector(
+            bot_token_secret=source.bot_token_secret, include=source.include,
+            exclude=source.exclude, months=source.months, files=source.files,
+            api_url=source.api_url, files_url=source.files_url)
     if source.kind == "mongodb":  # gap T56
         from ..connectors.mongodb import MongoConnector
 

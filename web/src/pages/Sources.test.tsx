@@ -72,7 +72,15 @@ describe("Sources", () => {
     const salesforce = cards.find((c) => c.textContent?.includes("Salesforce"))!;
     expect(salesforce.textContent).toContain("CRM");
     expect(salesforce.textContent).toContain("Available");
-    const sql = cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
+    for (const [name, category] of [["Outreach", "CRM"], ["Slack", "Chat"]]) {  // gap T98, T99
+      const card = cards.find((c) => c.textContent?.includes(name))!;
+      expect(card.textContent).toContain(category);
+      expect(card.textContent).toContain("Available");
+    }
+    const hubspot = cards.find((c) => c.textContent?.includes("HubSpot"))!;  // gap T97
+    expect(hubspot.textContent).toContain("CRM");
+    expect(hubspot.textContent).toContain("Available");
+    const sql =cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
     expect(sql.textContent).toContain("payroll · Working");  // its one connection and its state
     expect(within(section).getByRole("button", { name: /SQL database/ })).toBeTruthy();
     expect(NOT_AVAILABLE).not.toContain("MySQL"); // gap T57
@@ -689,6 +697,44 @@ describe("Sources: connect with credentials (web W24)", () => {
     await user.click(within(dialog).getByRole("button", { name: "Test Connection" }));
     await within(dialog).findByText(/Connected\. Found 2 items/);
     expect(sent[1]).toMatchObject({ credentials: { client_secret: "secret-not-real", refresh_token: "grant:st-1" } });
+    vi.unstubAllGlobals();
+  }, 15000);
+
+  // gap T98: Outreach signs in the same way; its callback URL is this page's, never typed, and
+  // is kept with the settings (Outreach renews the session with it).
+  it("signs in to Outreach and keeps this page's callback URL", async () => {
+    const sent: Record<string, unknown>[] = [];
+    const outreach = {
+      kind: "outreach", label: "Outreach", credentials_optional: false,
+      fields: [
+        { ...FIELD, name: "client_id", label: "Client ID", type: "text", required: true, bound: true, section: "auth" },
+        { ...FIELD, name: "redirect_uri", label: "Callback URL", type: "text", required: true, section: "auth" },
+      ],
+      credentials: [{ ...FIELD, name: "client_secret", label: "Client secret", type: "secret", required: true },
+                    { ...FIELD, name: "refresh_token", label: "Signed-in session", type: "secret", obtained: true }],
+      methods: [{ id: "web_server", label: "OAuth 2.0 · sign in", fields: ["client_id", "redirect_uri"],
+                  credentials: ["client_secret", "refresh_token"], setup: ["Create an app."], sign_in: "outreach",
+                  scopes: ["prospects.read"] }] };
+    mockFetch({
+      "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+      "GET /v1/source-forms": { ...FORMS, kinds: [...FORMS.kinds, outreach] },
+      "POST /v1/oauth/sign-ins": (init: RequestInit) => { sent.push(body(init)); return { state: "st-9", authorize_url: "https://api.outreach.io/oauth/authorize?x" }; },
+      "GET /v1/oauth/sign-ins/st-9": { done: true, ok: true, username: "rep@example.com" },
+    });
+    const popup = { location: { href: "" }, close: vi.fn() };
+    vi.stubGlobal("open", vi.fn(() => popup));
+    renderPage("admin");
+    const user = userEvent.setup();
+    await catalog();
+    await user.click(await screen.findByRole("button", { name: "Set up Outreach" }));
+    const dialog = await screen.findByRole("dialog", { name: "Outreach configuration" });
+    expect(within(dialog).queryByLabelText(/^Callback URL/)).toBeNull();  // never typed
+    await user.type(within(dialog).getByLabelText(/^Client ID/), "app-id");
+    await user.type(within(dialog).getByLabelText(/^Client secret/), "secret-not-real");
+    await user.click(within(dialog).getByRole("button", { name: "Sign In with Outreach" }));
+    expect(await within(dialog).findByText(/Signed in as rep@example\.com/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(sent[0]).toMatchObject({ kind: "outreach", settings: {
+      client_id: "app-id", redirect_uri: `${window.location.origin}/oauth/callback` } });
     vi.unstubAllGlobals();
   }, 15000);
 

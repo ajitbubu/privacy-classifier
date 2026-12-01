@@ -21,7 +21,8 @@ returned. Errors are fixed codes.
 
 Providers: Salesforce (its org's My Domain) and Microsoft (the tenant's sign-in at
 login.microsoftonline.com, for SharePoint Online and OneDrive; delegated Graph permissions, the
-signed-in user's name from Graph's /me, which User.Read allows).
+signed-in user's name from Graph's /me, which User.Read allows), Google, and Outreach (gap T98:
+api.outreach.io; the name from the API root's meta.user, when it gives one).
 """
 
 import base64
@@ -60,7 +61,7 @@ class Provider:
     authorize: str
     token: str
     userinfo: str
-    user_keys: tuple[str, ...]  # where the user's name is in userinfo's answer
+    user_keys: tuple[str, ...]  # where the user's name is in userinfo's answer ("a.b": nested)
     prompt: str
     scope_on_token: bool  # the code exchange names the scopes again (Microsoft v2.0)
     extra: tuple[tuple[str, str], ...] = ()  # on the sign-in page's URL (Google: offline)
@@ -81,11 +82,15 @@ PROVIDERS = {
                        "https://oauth2.googleapis.com/token",
                        "https://openidconnect.googleapis.com/v1/userinfo", ("email",),
                        "consent select_account", False, (("access_type", "offline"),)),
+    # gap T98: no prompt parameter; the user's email is nested in the API root's meta
+    "outreach": Provider("/oauth/authorize", "/oauth/token", "/api/v2",
+                         ("meta.user.email",), "", False),
 }
 KIND_PROVIDER = {"salesforce": "salesforce", "sharepoint": "microsoft", "onedrive": "microsoft",
                  "m365mail": "microsoft",  # web W44
-                 "gdrive": "google"}
+                 "gdrive": "google", "outreach": "outreach"}
 GOOGLE_SIGN_IN = "https://accounts.google.com"
+OUTREACH_API = "https://api.outreach.io"  # gap T98: sign-in and API on one host
 MICROSOFT_AUTHORITY = "https://login.microsoftonline.com"
 
 
@@ -96,6 +101,8 @@ def sign_in_base(kind: str, form: dict[str, Any]) -> str:
         return f"{MICROSOFT_AUTHORITY}/{urllib.parse.quote(str(form.get('tenant_id', '')), safe='')}"
     if KIND_PROVIDER.get(kind) == "google":
         return GOOGLE_SIGN_IN
+    if KIND_PROVIDER.get(kind) == "outreach":
+        return OUTREACH_API
     return str(form.get("login_url", ""))
 
 
@@ -127,6 +134,13 @@ def check_redirect(uri: str) -> str:
             or parts.password or parts.path != CALLBACK_PATH or parts.query or parts.fragment):
         raise SignInError("oauth_redirect_invalid")
     return uri
+
+
+def _lookup(info: Any, key: str) -> Any:
+    """A value in a userinfo answer by its key, "a.b" for a nested one; None when absent."""
+    for part in key.split("."):
+        info = info.get(part) if isinstance(info, dict) else None
+    return info
 
 
 def _challenge(verifier: str) -> str:
@@ -175,7 +189,8 @@ class SignIns:
         query = urllib.parse.urlencode({
             "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
             "scope": " ".join(scopes), "state": state, "code_challenge": _challenge(verifier),
-            "code_challenge_method": "S256", "prompt": provider.prompt, **dict(provider.extra)})
+            "code_challenge_method": "S256", **({"prompt": provider.prompt} if provider.prompt else {}),
+            **dict(provider.extra)})
         return {"state": state, "authorize_url": f"{provider.url(base, provider.authorize)}?{query}"}
 
     def _mine(self, state: str, actor: str) -> _Pending:
@@ -266,7 +281,7 @@ class SignIns:
                 "Authorization": f"Bearer {access}", "Accept": "application/json"})
             try:
                 info = json.loads(http.send(ask))
-                name = next((info[k] for k in provider.user_keys if info.get(k)), None)
+                name = next((v for v in (_lookup(info, k) for k in provider.user_keys) if v), None)
                 username = str(name)[:320] if name else None
             except (HttpStatus, ValueError, AttributeError):
                 username = None  # signed in; only the name is unknown

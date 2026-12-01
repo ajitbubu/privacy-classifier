@@ -45,6 +45,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model
 
 from ..audit.keys import KeyRing, SourceKey
 from ..connectors.base import memory_secret, secrets_in_memory
+from ..connectors.outreach import SCOPES as OUTREACH_SCOPES
 from ..pipeline import Pipeline
 from ..settings import Settings
 from ..store.store import Store
@@ -307,6 +308,56 @@ class SalesforceForm(_Rows):
     _login = field_validator("login_url")(_https_url)
 
 
+class HubSpotForm(_Rows):
+    """gap T97: a HubSpot account's CRM records; the token names the account."""
+    include: Patterns | None = Field(None, json_schema_extra=_meta(
+        "Objects", hint="default: contacts, companies, deals, tickets, engagements and custom objects"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+
+class AccessToken(_Form):
+    """gap T97: a HubSpot private app's access token."""
+    access_token: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Access token"))
+
+
+def _callback_url(value: str) -> str:
+    """gap T98: this app's /oauth/callback page (https, or plain http on this machine)."""
+    from .oauth import SignInError, check_redirect
+
+    try:
+        return check_redirect(value.strip())
+    except SignInError:
+        raise ValueError("must be this app's callback URL") from None
+
+
+class OutreachForm(_Rows):
+    """gap T98: the Outreach app a person signs in with; scans read as that person."""
+    client_id: str = Field(min_length=1, max_length=255, json_schema_extra=_meta("Client ID", bound=True))
+    redirect_uri: str = Field(max_length=2048, json_schema_extra=_meta(
+        "Callback URL", hint="the callback URL below, as registered in the Outreach app"))
+    include: Patterns | None = Field(None, json_schema_extra=_meta(
+        "Records", hint="default: prospects, accounts, opportunities, mailings, calls, users"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+
+    _callback = field_validator("redirect_uri")(_callback_url)
+
+
+class SlackForm(_Form):
+    """gap T99: the channels the customer's internal Slack app was added to."""
+    include: Patterns = Field(default_factory=lambda: ["*"], json_schema_extra=_meta(
+        "Channels", hint="channel names; the app reads only channels it was added to"))
+    exclude: Patterns = Field(default_factory=list, json_schema_extra=_meta("Exclude"))
+    months: int = Field(12, ge=1, le=120, json_schema_extra=_meta(
+        "Months to read", hint="calendar months back, this one included"))
+    files: bool = Field(True, json_schema_extra=_meta(
+        "Files too", hint="Also scan the files shared in those channels"))
+
+
+class BotToken(_Form):
+    """gap T99: a Slack internal app's bot token (xoxb-...)."""
+    bot_token: str = Field(min_length=1, max_length=1024, json_schema_extra=_meta("Bot token"))
+
+
 class GoogleDriveForm(_Form):
     folder_id: str = Field("root", pattern=r"^[A-Za-z0-9_-]{1,200}$", json_schema_extra=_meta("Folder ID"))
     drive_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{1,200}$",
@@ -365,6 +416,9 @@ FORMS: dict[str, tuple[type[_Form], type[_Form] | None, str]] = {
     "spserver": (SharePointServerForm, PasswordOnly, "SharePoint Server (on-premises)"),  # gap T64
     "salesforce": (SalesforceForm, ConsumerSecret, "Salesforce"),
     "gdrive": (GoogleDriveForm, GoogleDriveSecrets, "Google Drive"),
+    "hubspot": (HubSpotForm, AccessToken, "HubSpot"),  # gap T97
+    "outreach": (OutreachForm, ClientSecret, "Outreach"),  # gap T98
+    "slack": (SlackForm, BotToken, "Slack"),  # gap T99
     "db2i": (Db2iForm, PasswordOnly, "DB2 for i"),
 }
 # S3 may run with the server's own credentials (its role, the default chain): none given.
@@ -490,6 +544,29 @@ METHODS: dict[str, tuple[AuthMethod, ...]] = {
                 "In the app's policies, keep refresh tokens valid until revoked, or scans stop "
                 "when the token expires."),
             sign_in="salesforce", scopes=("api", "refresh_token"))),
+    "outreach": (AuthMethod(  # gap T98
+        "web_server", "OAuth 2.0 · sign in", ("client_id", "redirect_uri"),
+        ("client_secret", "refresh_token"), (
+            "In Outreach's developer portal, create an app with the read scopes below, "
+            "and add the callback URL below to its redirect URIs.",
+            "Copy its client ID and secret, then sign in as a user who can see the records to "
+            "scan: scans run as that user.",
+            "Outreach replaces the session at every scan; the source keeps the newest one."),
+        sign_in="outreach", scopes=OUTREACH_SCOPES),),
+    "slack": (AuthMethod(  # gap T99
+        "internal_app", "Internal app · bot token", (), ("bot_token",), (
+            "At api.slack.com/apps, create an app in your own workspace and keep it internal: "
+            "do not distribute it (Slack limits distributed apps to one history call a minute).",
+            "Bot token scopes, read only: channels:read, channels:history, groups:read, "
+            "groups:history, files:read. Install it, and copy the bot token (xoxb-...).",
+            "Add the app to each channel to scan. Direct messages are never read.")),),
+    "hubspot": (AuthMethod(  # gap T97
+        "private_app", "Private app · access token", (), ("access_token",), (
+            "In HubSpot, create a private app (Settings, Integrations, Private Apps).",
+            "Give it read scopes only, for the objects to scan (contacts, companies, deals, "
+            "tickets and the engagements), and crm.schemas.custom.read with "
+            "crm.objects.custom.read for custom objects. No write scope.",
+            "Copy its access token. Objects it has no scope for are not listed.")),),
     "gdrive": (
         AuthMethod("service_account", "Service account · folders shared with it", (),
                    ("service_account_json",), (
@@ -948,6 +1025,22 @@ def _source(kind: str, form: dict[str, Any],
         if "refresh_token" in credentials:  # web W43c: signed in
             secret_fields["refresh_token_secret"] = credentials["refresh_token"]
         return source, secret_fields
+    if kind == "outreach":  # gap T98
+        source = {"kind": "outreach", "client_id": form["client_id"],
+                  "redirect_uri": form["redirect_uri"], **common}
+        if form["include"] is None:
+            source.pop("include")
+        return source, {"client_secret_secret": credentials["client_secret"],
+                        "refresh_token_secret": credentials["refresh_token"]}
+    if kind == "slack":  # gap T99
+        return ({"kind": "slack", "include": form["include"], "exclude": form["exclude"],
+                 "months": form["months"], "files": form["files"]},
+                {"bot_token_secret": credentials["bot_token"]})
+    if kind == "hubspot":  # gap T97
+        source = {"kind": "hubspot", **common}
+        if form["include"] is None:
+            source.pop("include")
+        return source, {"access_token_secret": credentials["access_token"]}
     if kind == "gdrive":
         source = {"kind": "gdrive", "folder_id": form["folder_id"], "drive_id": form["drive_id"],
                   "subject": form["subject"], **common}
