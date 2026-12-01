@@ -25,6 +25,7 @@ code and its tests, not from a deployed stack.
 | Scanning a HubSpot account, or `hubspot_*` codes | [hubspot.md](hubspot.md) |
 | Scanning an Outreach org, or `outreach_*` codes | [outreach.md](outreach.md) |
 | Scanning Slack channels, or `slack_*` codes | [slack.md](slack.md) |
+| Scanning a Highspot instance, or `highspot_*` codes | [highspot.md](highspot.md) |
 | Scanning Google Drive, or `gdrive_*` codes | [google-drive.md](google-drive.md) |
 | Scanning a user's OneDrive, or `onedrive_*` codes | [onedrive.md](onedrive.md) |
 | Scanning Microsoft 365 mailboxes, or `m365mail_*` codes | [m365-mail.md](m365-mail.md) |
