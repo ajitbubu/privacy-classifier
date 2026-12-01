@@ -35,6 +35,8 @@ Required variables are in bold; a test is skipped until all of them are set.
 |---|---|
 | Salesforce | **`PII_TEST_SALESFORCE_LOGIN_URL`** (My Domain, https), **`_CLIENT_ID`**, **`_CLIENT_SECRET`**; `_REFRESH_TOKEN_FILE` (signed in; else client credentials), `_INCLUDE` (object API names, comma-separated; default `Contact`), `_FILES=1` (Files too, gap T54b), `_PLANTED_EMAIL` |
 | HubSpot | **`PII_TEST_HUBSPOT_ACCESS_TOKEN`** (a private app's token, read scopes only); `_INCLUDE` (object names, comma-separated; default `contacts`), `_API_URL`, `_PLANTED_EMAIL` |
+| Outreach | **`PII_TEST_OUTREACH_CLIENT_ID`**, **`_CLIENT_SECRET`**, **`_REFRESH_TOKEN_FILE`** (from a sign-in; rewritten with each rotated token), **`_REDIRECT_URI`** (the callback URL the sign-in used); `_INCLUDE` (default `prospects`), `_API_URL`, `_PLANTED_EMAIL` |
+| Slack | **`PII_TEST_SLACK_BOT_TOKEN`** (an internal test app, added to a test channel); `_INCLUDE` (channel names; default all the app is in), `_MONTHS` (default 1), `_FILES` (default 1), `_PLANTED_EMAIL`. The current month is read again on the second run, by design |
 | SharePoint Online | **`PII_TEST_SHAREPOINT_TENANT_ID`**, **`_CLIENT_ID`**, **`_CLIENT_SECRET`**, **`_SITE_HOSTNAME`**; `_SITE_PATH` (e.g. `sites/T58`), `_DRIVE` (default `Documents`), `_FOLDER`, `_REFRESH_TOKEN_FILE`, `_PLANTED_EMAIL` |
 | OneDrive | **`PII_TEST_ONEDRIVE_TENANT_ID`**, **`_CLIENT_ID`**, **`_CLIENT_SECRET`**, **`_USER`**, **`_FOLDER`** (a test folder: required, so a whole drive is never read); `_REFRESH_TOKEN_FILE`, `_PLANTED_EMAIL` |
 | Microsoft 365 Mail | **`PII_TEST_M365MAIL_TENANT_ID`**, **`_CLIENT_ID`**, **`_CLIENT_SECRET`**, **`_MAILBOX`** (a test mailbox); `_SINCE_DAYS` (default 7), `_REFRESH_TOKEN_FILE`, `_PLANTED_EMAIL` |
@@ -56,6 +58,7 @@ pytest tests/integration/test_real_services.py -k s3   # one service
 
 The same checks also run against the local fakes on every `pytest`
 (`test_the_checks_against_the_fake_salesforce_org`, `..._fake_hubspot_account`,
+`..._fake_outreach_org`, `..._fake_slack_workspace`,
 `test_the_checks_against_a_mocked_s3_bucket`),
 so the real-service tests stay in step with the connectors.
 

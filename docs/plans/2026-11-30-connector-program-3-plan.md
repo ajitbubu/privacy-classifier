@@ -3,8 +3,10 @@
 Status: proposed 2026-11-30 (user request: "add HubSpot, Highspot, Outreach, Slack";
 product discovery, then a spec). The four are numbered SaaS-1..SaaS-4 here; each gets a gap ID
 in the requirements-gap plan when the user approves it. 2026-12-01, the user: "start with
-HubSpot connector": SaaS-1 is gap T97, built (docs/runbooks/hubspot.md). SaaS-2..4 not started;
-the decisions below still stand for them.
+HubSpot connector": SaaS-1 is gap T97, built (docs/runbooks/hubspot.md). Then "complete all
+connector then push": SaaS-2 Outreach is T98 and SaaS-3 Slack is T99, built (decisions 2 and 4 taken as
+recommended: Slack in scope, channels the app is added to, no DMs). SaaS-4 Highspot is not built: no
+API reference was found (E0 still open).
 
 Slack is out of scope in docs/specs/pii-engine-spec.md §1.2 ("SaaS connectors (Slack, ...)").
 Building it needs that line changed by a user decision first, as Salesforce and Google Drive
@@ -141,7 +143,7 @@ As the existing SaaS connectors (Salesforce T54, Drive T55, Microsoft 365 Mail T
   `permission_denied`, 429 retried, a paging link to another host refused.
 - **Later:** HubSpot files (File Manager) as documents.
 
-### SaaS-2 Outreach (`kind: outreach`)
+### SaaS-2 Outreach (`kind: outreach`), gap T98, built 2026-12-01
 
 - **Sign-in:** OAuth 2.0 authorization code with PKCE, a person signs in (as Salesforce's
   web W43c): a provider `outreach` in `jobs/oauth.py`; the refresh token kept with the source
@@ -158,7 +160,7 @@ As the existing SaaS connectors (Salesforce T54, Drive T55, Microsoft 365 Mail T
 - **Verify:** fake API and fake authorize/token endpoints: sign-in, refresh rotation kept,
   three modes, paging stays on the host, 429 retried.
 
-### SaaS-3 Slack (`kind: slack`), after the §1.2 decision
+### SaaS-3 Slack (`kind: slack`), gap T99, built 2026-12-01
 
 - **Sign-in:** the customer's own internal app (not distributed), its bot token from a
   secret. Scopes read-only: `channels:read`, `channels:history`, `groups:read`,

@@ -156,7 +156,8 @@ class SlackConnector:
                 closed = end <= now
                 yield AssetRef(
                     locator=f"channels/{channel_id}/{label}.jsonl", filename=f"{label}.jsonl",
-                    digest=f"slack:{label}:closed" if closed else f"slack:{label}:open:{now}",
+                    digest=(f"slack:{label}:closed" if closed  # the open month: read again every run
+                            else f"slack:{label}:open:{int(self.clock() * 1000)}"),
                     metadata={"kind": "messages", "channel": channel_id, "month": label,
                               "start": start, "end": end, "modified_ms": min(end, now) * 1000})
             if self.files:

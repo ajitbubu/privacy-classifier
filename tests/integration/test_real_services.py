@@ -20,8 +20,9 @@ every variable.
 import json
 import os
 import secrets
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -72,8 +73,9 @@ def _secrets(values: dict[str, str], token_file: str | None) -> Iterator[dict[st
 
 
 def _check(name: str, source: dict[str, Any], tmp_path: Path, planted: str | None,
-           *, record_assets: bool = False) -> None:
-    """Steps 1-4 of the module docstring for one source."""
+           *, record_assets: bool = False, rereads: Callable[[str], bool] | None = None) -> None:
+    """Steps 1-4 of the module docstring for one source. Records (record_assets: every asset
+    but Files/) or what rereads names (Slack's open month, gap T99) are read on every run."""
     ring = tmp_path / "ring.json"
     ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
     keyring = load_keyring(str(ring))
@@ -97,13 +99,13 @@ def _check(name: str, source: dict[str, Any], tmp_path: Path, planted: str | Non
         assert counts.get("failed", 0) == 0 and counts.get("scanned", 0) >= 1, counts
 
         source_id = store.ensure_source(name, source["kind"])
-        files = sum(1 for asset in store.assets_for_source(source_id)
-                    if not record_assets or asset.locator.startswith("Files/"))
+        reread = rereads or (lambda locator: record_assets and not locator.startswith("Files/"))
+        files = sum(1 for asset in store.assets_for_source(source_id) if not reread(asset.locator))
         second = run()
         assert second.status == "completed", second.summary.get("error")
         again = second.summary["assets"]
         assert again.get("skipped_unchanged", 0) == files, again  # unchanged files not read again
-        if not record_assets:
+        if not record_assets and rereads is None:
             assert again.get("scanned", 0) == 0, again
 
         if planted:
@@ -136,6 +138,29 @@ def test_hubspot(tmp_path):  # gap T97
             "mode": "sampled", "sample_rows": 50,
             **({"api_url": env["API_URL"]} if env.get("API_URL") else {})},
             tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
+
+
+def test_outreach(tmp_path):  # gap T98: signed in; the token file is updated as it rotates
+    env = _env("OUTREACH", ["CLIENT_ID", "CLIENT_SECRET", "REFRESH_TOKEN_FILE", "REDIRECT_URI"],
+               ["INCLUDE", "PLANTED_EMAIL", "API_URL"])
+    with _secrets({"client_secret_secret": env["CLIENT_SECRET"]}, env["REFRESH_TOKEN_FILE"]) as refs:
+        _check("real-outreach", {
+            "kind": "outreach", "client_id": env["CLIENT_ID"], "redirect_uri": env["REDIRECT_URI"],
+            **refs, "include": _list(env.get("INCLUDE")) or ["prospects"], "mode": "sampled",
+            "sample_rows": 50, **({"api_url": env["API_URL"]} if env.get("API_URL") else {})},
+            tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
+
+
+def test_slack(tmp_path):  # gap T99: the open month is read on every run
+    env = _env("SLACK", ["BOT_TOKEN"], ["INCLUDE", "MONTHS", "FILES", "PLANTED_EMAIL", "API_URL",
+                                         "FILES_URL"])
+    now = datetime.now(UTC).strftime("%Y-%m")
+    with _secrets({"bot_token_secret": env["BOT_TOKEN"]}, None) as refs:
+        _check("real-slack", {
+            "kind": "slack", **refs, "include": _list(env.get("INCLUDE")) or ["*"],
+            "months": int(env.get("MONTHS") or 1), "files": env.get("FILES", "1") == "1",
+            **{k.lower(): env[k] for k in ("API_URL", "FILES_URL") if env.get(k)}},
+            tmp_path, env.get("PLANTED_EMAIL"), rereads=lambda locator: locator.endswith(f"/{now}.jsonl"))
 
 
 def test_sharepoint_online(tmp_path):
@@ -231,6 +256,39 @@ def test_the_checks_against_the_fake_hubspot_account(tmp_path, monkeypatch):  # 
         test_hubspot(tmp_path)
     finally:
         portal.close()
+
+
+def test_the_checks_against_the_fake_outreach_org(tmp_path, monkeypatch):  # gap T98
+    from test_outreach_connector import CALLBACK, Org
+
+    org = Org()
+    try:
+        token = tmp_path / "refresh.token"
+        token.write_text("rt-1\n")
+        for name, value in {"CLIENT_ID": "app-id", "CLIENT_SECRET": "s3cret",
+                            "REFRESH_TOKEN_FILE": str(token), "REDIRECT_URI": CALLBACK,
+                            "API_URL": f"http://127.0.0.1:{org.port}", "INCLUDE": "prospects",
+                            "PLANTED_EMAIL": "person2@example.com"}.items():
+            monkeypatch.setenv(f"PII_TEST_OUTREACH_{name}", value)
+        test_outreach(tmp_path)
+        assert token.read_text().strip() == org.refresh  # the rotated token was kept
+    finally:
+        org.close()
+
+
+def test_the_checks_against_the_fake_slack_workspace(tmp_path, monkeypatch):  # gap T99
+    from test_slack_connector import TOKEN, Workspace
+
+    workspace = Workspace()
+    try:
+        base = f"http://127.0.0.1:{workspace.port}"
+        for name, value in {"BOT_TOKEN": TOKEN, "API_URL": f"{base}/api", "FILES_URL": base,
+                            "INCLUDE": "general", "MONTHS": "120",
+                            "PLANTED_EMAIL": "jan.person@example.com"}.items():
+            monkeypatch.setenv(f"PII_TEST_SLACK_{name}", value)
+        test_slack(tmp_path)
+    finally:
+        workspace.close()
 
 
 def test_the_checks_against_a_mocked_s3_bucket(tmp_path, monkeypatch):

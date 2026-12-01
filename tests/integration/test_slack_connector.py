@@ -155,7 +155,7 @@ def test_lists_months_of_member_channels_and_their_files(workspace):
         "channels/C001/2026-01.jsonl", "channels/C001/2026-02.jsonl", "channels/C001/2026-03.jsonl",
         "channels/C001/files/F001/notes.txt",
         "channels/G003/2026-02.jsonl", "channels/G003/2026-03.jsonl"]
-    assert refs[0].digest == "slack:2026-01:closed" and refs[2].digest == f"slack:2026-03:open:{NOW}"
+    assert refs[0].digest == "slack:2026-01:closed" and refs[2].digest == f"slack:2026-03:open:{NOW * 1000}"
     assert c.stats["channels_not_member"] == 1 and c.stats["channels"] == 2
     assert c.stats["files"] == 1  # intro.mp4: a type the extractors cannot read, not listed
     assert not any("general" in r.locator for r in refs)
