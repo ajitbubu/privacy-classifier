@@ -129,6 +129,39 @@ class Db2iSource(_Strict):
     driver_jar: str = "/opt/jtopen/jt400.jar"  # connectors/db2i.py DEFAULT_JAR
 
 
+def _sap_rfc_default_tables() -> list[str]:
+    from ..connectors.sap_rfc import DEFAULT_TABLES
+
+    return list(DEFAULT_TABLES)
+
+
+class SapRfcSource(_Strict):
+    """SAP ECC / S/4 ABAP tables through RFC_READ_TABLE over SAP's SOAP-RFC service
+    (connectors/sap_rfc.py; gap T105). The RFC user's password lives in a mounted secret file,
+    never in the job file."""
+
+    kind: Literal["sap_rfc"]
+    base_url: str  # the system's https ICM address: https://<host>:<port>
+    sap_client: str = Field(pattern=r"^[0-9]{3}$")
+    user: str = Field(min_length=1, max_length=40)
+    password_secret: str
+    tables: list[Annotated[str, Field(pattern=r"^[A-Z0-9_/]{1,30}$")]] = Field(
+        default_factory=_sap_rfc_default_tables, min_length=1, max_length=500)
+    mode: Literal["sampled", "full", "metadata_only"] = "sampled"
+    sample_rows: int = Field(default=1000, ge=1, le=100_000)
+
+    @model_validator(mode="after")
+    def _https(self) -> Self:
+        from ..connectors.base import SourceError
+        from ..connectors.sap_rfc import check_base_url
+
+        try:
+            check_base_url(self.base_url)
+        except SourceError:
+            raise ValueError("base_url must be https://<host>:<port>, with no path") from None
+        return self
+
+
 class S3Source(_Strict):
     """An S3 bucket or S3-compatible store (connectors/s3.py; `s3` extra)."""
 
@@ -689,7 +722,7 @@ class Job(_Strict):
     source: (FsSource | SqlSource | Db2iSource | S3Source | SftpSource | SharePointSource
              | OneDriveSource | M365MailSource | SharePointServerSource | SalesforceSource
              | GoogleDriveSource | MongoSource | HubSpotSource | OutreachSource | SlackSource | HighspotSource
-             | FirebaseSource | S4HanaSource | SuccessFactorsSource) = Field(
+             | FirebaseSource | S4HanaSource | SuccessFactorsSource | SapRfcSource) = Field(
                  discriminator="kind")
     alerts: list[Annotated[WebhookAlert | SyslogAlert | EmailAlert, Field(discriminator="kind")]] = (
         Field(default_factory=list))
@@ -818,6 +851,14 @@ def build_connector(job: Job, keyring: KeyRing | None = None) -> Any:
         return SqlConnector(source.url_secret, schemas=source.schemas, include=source.include,
                             exclude=source.exclude, mode=source.mode,
                             sample_rows=source.sample_rows, mask=mask)
+    if source.kind == "sap_rfc":  # gap T105
+        from ..connectors.sap_rfc import SapRfcConnector
+
+        mask = (lambda name: mask_locator(name, keyring.fingerprint)) if keyring else (lambda n: n)
+        return SapRfcConnector(
+            base_url=source.base_url, sap_client=source.sap_client, user=source.user,
+            password_secret=source.password_secret, tables=source.tables, mode=source.mode,
+            sample_rows=source.sample_rows, mask=mask)
     if source.kind == "db2i":  # gap T53
         from ..connectors.db2i import Db2iConnector
 

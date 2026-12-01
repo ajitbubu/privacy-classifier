@@ -216,6 +216,16 @@ def test_successfactors(tmp_path):  # gap T103: SAML bearer, or Basic with USERN
             "mode": "sampled", "sample_rows": 50}, tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
 
 
+def test_sap_rfc(tmp_path):  # gap T105
+    env = _env("SAP_RFC", ["BASE_URL", "CLIENT", "USER", "PASSWORD"], ["TABLES", "PLANTED_EMAIL"])
+    with _secrets({"password_secret": env["PASSWORD"]}, None) as refs:
+        _check("real-sap-rfc", {
+            "kind": "sap_rfc", "base_url": env["BASE_URL"], "sap_client": env["CLIENT"],
+            "user": env["USER"], **refs, "tables": _list(env.get("TABLES")) or ["KNA1"],
+            "mode": "sampled", "sample_rows": 50},
+            tmp_path, env.get("PLANTED_EMAIL"), record_assets=True)
+
+
 def test_sharepoint_online(tmp_path):
     env = _env("SHAREPOINT", ["TENANT_ID", "CLIENT_ID", "CLIENT_SECRET", "SITE_HOSTNAME"],
                ["SITE_PATH", "DRIVE", "FOLDER", "REFRESH_TOKEN_FILE", "PLANTED_EMAIL"])

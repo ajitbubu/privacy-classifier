@@ -21,6 +21,7 @@ code and its tests, not from a deployed stack.
 | `Store error:` (exit code 3) | [migration-failure.md](migration-failure.md) |
 | Setting up tokenize, giving someone the detokenize permission, an erasure request, or `vault_*` codes | [vault.md](vault.md) |
 | Scanning an IBM i system (DB2 for i), or `db2i_*` and `java_runtime_missing` codes | [db2-for-i.md](db2-for-i.md) |
+| Scanning SAP ECC / S/4 tables through RFC, or `sap_rfc_*` codes | [sap-rfc.md](sap-rfc.md) |
 | Scanning a Salesforce org, or `salesforce_*` codes | [salesforce.md](salesforce.md) |
 | Scanning a HubSpot account, or `hubspot_*` codes | [hubspot.md](hubspot.md) |
 | Scanning an Outreach org, or `outreach_*` codes | [outreach.md](outreach.md) |

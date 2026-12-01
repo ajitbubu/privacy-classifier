@@ -187,6 +187,13 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
     JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
     default; the image adds Java and the pinned jar only with EXTRAS ibmi
+  - sap_rfc.py (gap T105): SAP ECC / S/4 ABAP tables through RFC_READ_TABLE at the SOAP-RFC service
+    (/sap/bc/soap/rfc, https, Basic with an RFC user, sap-client); fields from DDIF_FIELDINFO_GET
+    (raw skipped and counted, strings and too-wide fields skipped); chunks of at most 512 characters,
+    each with the key, no delimiter (sliced by OFFSET/LENGTH), joined by key, never position; rows
+    changing between calls dropped and counted; sampled (ROWCOUNT, coverage N/N+) | full (ROWSKIPS
+    pages) | metadata_only; faults by RFC exception name, their text never kept; defusedxml, no DTD;
+    not yet run on a real system
   - mongodb.py (`mongodb` extra, pymongo; gap T56): one asset per collection (not system
     databases, system.* or views); sampled ($sample) | full | metadata_only (field paths);
     each document a JSON line through the JSONL extraction (field paths, never an id);
@@ -355,7 +362,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - Helm: helm lint deploy/helm/privacy-scan && python3 deploy/helm-check.py (must equal deploy/k8s);
   deploy/helm-check.sh (install, scan, upgrade, uninstall on a throwaway kind cluster)
 - Cloud connectors against real test accounts (gap T58; skipped unless set; docs/runbooks/real-service-tests.md):
-  PII_TEST_<SERVICE>_* (SALESFORCE, HUBSPOT, OUTREACH, SLACK, HIGHSPOT, FIREBASE, S4HANA, SUCCESSFACTORS, SHAREPOINT, ONEDRIVE, M365MAIL, GDRIVE, S3) pytest tests/integration/test_real_services.py -rs
+  PII_TEST_<SERVICE>_* (SALESFORCE, HUBSPOT, OUTREACH, SLACK, HIGHSPOT, FIREBASE, S4HANA, SUCCESSFACTORS, SAP_RFC, SHAREPOINT, ONEDRIVE, M365MAIL, GDRIVE, S3) pytest tests/integration/test_real_services.py -rs
 - MongoDB tests against a real server: PII_TEST_MONGODB_URL=mongodb://root:pw@127.0.0.1:27018/?authSource=admin
   pytest tests/integration/test_mongodb_connector.py (a disposable mongo:7 in Docker)
 - MySQL and MariaDB tests (gap T57; disposable mysql:8.4 and mariadb:11 in Docker):
@@ -446,7 +453,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   pages that fall back to a whole-page image; some layouts are refused (see TODOS.md)
 - Source connectors tested only against fakes (moto, a local paramiko server, a fake Graph
   for SharePoint Online, OneDrive and mail, a JDBC-shaped fake for DB2 for i, a fake Salesforce
-  org, a fake HubSpot account, a fake Outreach org, a fake Slack workspace, a fake Highspot instance, a fake Firebase project, a fake S/4HANA system, a fake SuccessFactors instance, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,
+  org, a fake HubSpot account, a fake Outreach org, a fake Slack workspace, a fake Highspot instance, a fake Firebase project, a fake S/4HANA system, a fake SuccessFactors instance, a fake SAP SOAP-RFC service, a fake Drive API, a fake SharePoint Server with real NTLM; real-account tests exist (T58,
   tests/integration/test_real_services.py) but run only with PII_TEST_<SERVICE>_* set);
   MongoDB, MySQL, MariaDB, Oracle and SQL Server run against real servers in Docker with
   PII_TEST_MONGODB_URL, PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL, PII_TEST_ORACLE_URL and
