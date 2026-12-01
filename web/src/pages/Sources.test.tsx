@@ -13,7 +13,7 @@ import { CONNECTORS, jobFile, NOT_AVAILABLE, queuedText, slug, Sources } from ".
 function source(id: string, extra: Partial<SourceView> = {}): SourceView {
   return { id, name: `src-${id}`, kind: "fs", created_ms: 1, status: "ok",
            latest_run: { status: "completed", error_code: null, started_ms: Date.now(), finished_ms: Date.now(), kind: null },
-           schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7 },
+           schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: 7, at: null },
            next_run_ms: null, assets_scanned: 12, values: 31, top_category: "pi", risk: "high", packs: ["GDPR", "HIPAA"],
            folder_source: false, scan_requested: false, saved_source: false, job_file: false,
            scheduler_running: false, schedule_on: null, ...extra };
@@ -195,7 +195,7 @@ describe("Sources", () => {
     await user.click(within(panel).getByRole("button", { name: "Save Configuration" }));
     await vi.waitFor(() => expect(created).not.toBeNull());
     expect(created).toMatchObject({ name: "finance-share", kind: "fs", scan_now: true,
-                                    interval_minutes: null,  // web W44: scanned once unless a schedule is chosen
+                                    interval_minutes: null, schedule: null,  // web W44: scanned once unless a schedule is chosen
                                     settings: { root: "/srv/Finance Share", auth_method: "server_account" } });
   });
 
@@ -480,8 +480,11 @@ describe("Sources: connect with credentials (web W24)", () => {
     expect(sent[0]).toEqual({ kind: "sql", credentials: { password: "pw-not-real" },
       settings: { auth_method: "password", engine: "postgresql", host: "db.internal", port: 5432, database: "crm", username: "scanner", include: ["*"] } });
     await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
-    expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: true, interval_minutes: 1440,
+    // web W93: a new source is scanned every day at 02:00 from tomorrow, in the person's time zone
+    expect(sent[1]).toMatchObject({ name: "crm-db", kind: "sql", scan_now: true, interval_minutes: null,
+                                    schedule: { repeat: "days", every: 1, days: null },
                                     credentials: { password: "pw-not-real" } });
+    expect((sent[1].schedule as { start: string }).start).toMatch(/^\d{4}-\d\d-\d\dT02:00$/);
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
@@ -557,7 +560,7 @@ describe("Sources: connect with credentials (web W24)", () => {
     await user.clear(within(dialog).getByLabelText(/^Database name/));
     await user.type(within(dialog).getByLabelText(/^Database name/), "hr");
     await user.click(within(dialog).getByRole("button", { name: "Save Configuration" }));
-    expect(change).toEqual({ credentials: null, interval_minutes: 60, settings: { auth_method: "password",
+    expect(change).toEqual({ credentials: null, interval_minutes: 60, schedule: null, settings: { auth_method: "password",
       engine: "mysql", host: "db.internal", port: 3306, database: "hr", username: "scanner", include: ["crm.*"] } });
   });
 
@@ -772,3 +775,52 @@ describe("queuedText", () => {
   });
 });
 
+
+
+// web W93: a saved source's schedule, with a date and time, set from its row
+describe("Scan schedules", () => {
+  const at = { start: "2026-12-02T02:00", repeat: "days" as const, every: 1, days: null, tz: "America/New_York" };
+  const crm = (extra: Partial<SourceView> = {}) => source("x", {
+    name: "crm-db", kind: "sql", saved_source: true, schedule_on: true, next_run_ms: Date.UTC(2026, 11, 2, 7, 0),
+    schedule: { interval_minutes: null, hint: null, watch: false, full_rescan_every: null, at }, ...extra });
+
+  it("lists a dated schedule and the next scan, and an admin changes it", async () => {
+    let put: Record<string, unknown> | null = null;
+    mockFetch({
+      "GET /v1/sources": { sources: [crm()] }, "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [] },
+      "PUT /v1/saved-sources/crm-db/scan-schedule": (init: RequestInit) => {
+        const sent = body(init);
+        put = sent;
+        return { schedule: sent.schedule, interval_minutes: null, next_scan_ms: Date.UTC(2026, 11, 7, 7, 0) };
+      },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    const table = await connections();
+    const row = (await within(table).findByText("crm-db")).closest("tr")!;
+    expect(row.textContent).toContain("Every day at 02:00, from 2 Dec 2026");
+    expect(row.textContent).toContain("next ");
+    expect(within(row).getByRole("switch", { name: "Run crm-db on its schedule" })).toBeTruthy();
+    await user.click(within(row).getByRole("button", { name: "Schedule crm-db" }));
+    const dialog = await screen.findByRole("dialog", { name: "Schedule for crm-db" });
+    const scan = within(dialog).getByRole("group", { name: "Scan" });
+    await user.click(within(scan).getByRole("button"));
+    await user.click(within(scan).getByRole("option", { name: "Weekly, on chosen days" }));
+    await user.click(within(dialog).getByRole("checkbox", { name: "Friday" }));
+    await user.click(within(dialog).getByRole("button", { name: "Save Schedule" }));
+    await vi.waitFor(() => expect(put).not.toBeNull());
+    expect(put).toEqual({ interval_minutes: null,
+                          schedule: { ...at, repeat: "weeks", days: [2, 4] } });  // 2 Dec 2026 is a Wednesday
+    expect(await screen.findByText(/Schedule saved for crm-db\. Next scan/)).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Schedule for crm-db" })).toBeNull();
+  });
+
+  it("offers Schedule to an admin only", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [crm()] }, "GET /v1/source-forms": FORMS,
+                "GET /v1/saved-sources": { saved_sources: [] } });
+    renderPage("reviewer");
+    const table = await connections();
+    await within(table).findByText("crm-db");
+    expect(within(table).queryByRole("button", { name: "Schedule crm-db" })).toBeNull();
+  });
+});

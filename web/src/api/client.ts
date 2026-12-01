@@ -6,8 +6,56 @@
  * for writes, plus the session's own CSRF value when signed in. Errors surface
  * the API's fixed code, never a message built from data.
  */
-import type { DetectionPreview,
-  Catalog, CustomType, CustomTypeEdit, FileDocument, FilePage, FindingDetail, FindingQuery, FindingScope, FindingsPage, FolderListing, Health, InventoryOwner, InventoryPage, InventoryQuery, InventorySystemPage, Limits, NewCustomType, NewReport, NewSavedSource, Overview, PatternTry, Policy, Notice, LookupRecord, LookupResult, Preview, QueuedSource, Receipt, RedactedLog, RedactedLogQuery, RedactionOverview, Redactions, ReportMeta, Results, SavedSource, Scan, ScanConfig, ScanFile, Session, SignInStarted, SignInStatus, SourceForms, SourceRun, SourceTestResult, SourceView, Style, StyleOptions,
+import type {
+  Catalog,
+  CustomType,
+  CustomTypeEdit,
+  DetectionPreview,
+  FileDocument,
+  FilePage,
+  FindingDetail,
+  FindingQuery,
+  FindingScope,
+  FindingsPage,
+  FolderListing,
+  Health,
+  InventoryOwner,
+  InventoryPage,
+  InventoryQuery,
+  InventorySystemPage,
+  Limits,
+  LookupRecord,
+  LookupResult,
+  NewCustomType,
+  NewReport,
+  NewSavedSource,
+  Notice,
+  Overview,
+  PatternTry,
+  Policy,
+  Preview,
+  QueuedSource,
+  Receipt,
+  RedactedLog,
+  RedactedLogQuery,
+  RedactionOverview,
+  Redactions,
+  ReportMeta,
+  Results,
+  SavedSource,
+  Scan,
+  ScanConfig,
+  ScanFile,
+  ScanScheduleSpec,
+  Session,
+  SignInStarted,
+  SignInStatus,
+  SourceForms,
+  SourceRun,
+  SourceTestResult,
+  SourceView,
+  Style,
+  StyleOptions,
 } from "./types";
 
 export const API_BASE = "/api";
@@ -108,7 +156,8 @@ export const api = {
   savedSources: () => request<{ saved_sources: SavedSource[] }>("GET", "/v1/saved-sources"),
   createSavedSource: (body: NewSavedSource) => request<SavedSource>("POST", "/v1/saved-sources", body),
   changeSavedSource: (name: string, body: { settings: Record<string, unknown>;
-                                            credentials: Record<string, string> | null; interval_minutes: number | null }) =>
+                                            credentials: Record<string, string> | null; interval_minutes: number | null;
+                                            schedule: ScanScheduleSpec | null }) =>
     request<SavedSource>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}`, body),
   // web W43c: signing in to a source in the browser
   startSignIn: (body: { kind: string; settings: Record<string, unknown>; credentials: Record<string, string> | null;
@@ -130,6 +179,10 @@ export const api = {
   // web W23: Scan Now for a job file's source; a saved source's schedule switch
   scanJobSource: (name: string) =>
     request<{ requested: boolean }>("POST", `/v1/sources/${encodeURIComponent(name)}/scan`),
+  // web W93: a saved source's schedule on its own; the reply says when it is next scanned
+  setScanSchedule: (name: string, change: { schedule: ScanScheduleSpec | null; interval_minutes: number | null }) =>
+    request<{ schedule: ScanScheduleSpec | null; interval_minutes: number | null; next_scan_ms: number | null }>(
+      "PUT", `/v1/saved-sources/${encodeURIComponent(name)}/scan-schedule`, change),
   setSavedSchedule: (name: string, on: boolean) =>
     request<{ on: boolean }>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}/schedule`, { on }),
   scanFolderSource: (name: string) =>

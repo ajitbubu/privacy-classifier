@@ -17,7 +17,7 @@ from urllib.parse import quote, unquote
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, Path, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
@@ -53,6 +53,7 @@ from ..jobs import saved as saved_sources
 from ..jobs.folders import FolderError, browse, check_folder
 from ..jobs.oauth import SignInError, SignIns, sign_in_base
 from ..jobs.report import write_scan_report
+from ..jobs.schedule import ScanSchedule
 from ..pipeline import Pipeline
 from ..policy.catalog import DATA_TYPES, PACK_LABELS, build_catalog, is_data_type
 from ..providers import (
@@ -66,7 +67,15 @@ from ..schema import Anchor, ScanError, ScanResult, Segment
 from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
-from ..store.store import OWNER_MAX, ApprovalStale, Store, StoreError, UploadedFile, UploadSession
+from ..store.store import (
+    OWNER_MAX,
+    ApprovalStale,
+    Store,
+    StoreError,
+    UploadedFile,
+    UploadSession,
+    scheduled_due_ms,
+)
 from ..transform.detection_preview import detection_preview
 from ..transform.document import file_document
 from ..transform.pages import page_view
@@ -726,23 +735,38 @@ class SourceTestBody(BaseModel):
     credentials: dict[str, Any] | None = None
 
 
-class SavedSourceBody(BaseModel):
+class _Scheduled(BaseModel):
+    """web W93: a dated schedule, or the older interval (from the last scan), not both."""
     model_config = ConfigDict(extra="forbid")
 
+    interval_minutes: int | None = Field(default=None, ge=15, le=10080)
+    schedule: ScanSchedule | None = None
+
+    @model_validator(mode="after")
+    def _one(self) -> "_Scheduled":
+        if self.schedule is not None and self.interval_minutes is not None:
+            raise ValueError("give a schedule or an interval, not both")
+        return self
+
+    def schedule_dict(self) -> dict[str, Any] | None:
+        return self.schedule.model_dump() if self.schedule is not None else None
+
+
+class SavedSourceBody(_Scheduled):
     name: SourceName
     kind: str = Field(max_length=20)
     settings: dict[str, Any]
     credentials: dict[str, Any] | None = None
-    interval_minutes: int | None = Field(default=None, ge=15, le=10080)
     scan_now: bool = False
 
 
-class SavedSourceChange(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
+class SavedSourceChange(_Scheduled):
     settings: dict[str, Any]
     credentials: dict[str, Any] | None = None  # None: keep the stored ones
-    interval_minutes: int | None = Field(default=None, ge=15, le=10080)
+
+
+class ScanScheduleChange(_Scheduled):
+    """web W93: Schedule on the Sources page: only the schedule changes."""
 
 
 class SavedSourceTest(BaseModel):
@@ -949,7 +973,8 @@ def create_saved_source(body: SavedSourceBody, request: Request,
                 if values else None)
         row = up.store.add_saved_source(
             body.name, body.kind, body.interval_minutes, actor, body.scan_now,
-            root=form["root"] if body.kind == "fs" else None, settings=form, credentials=blob)
+            root=form["root"] if body.kind == "fs" else None, settings=form, credentials=blob,
+            schedule=body.schedule_dict())
     except saved_sources.SavedSourceError as exc:
         raise _source_error(exc.code) from None
     except StoreError as exc:
@@ -1033,7 +1058,8 @@ def change_saved_source(name: str, body: SavedSourceChange, request: Request,
         raise _source_error(exc.code) from None
     up.store.update_saved_source(name, settings=form, interval_minutes=body.interval_minutes,
                                  actor=actor, credentials=blob, clear_credentials=clear,
-                                 root=form["root"] if kind == "fs" else None)
+                                 root=form["root"] if kind == "fs" else None,
+                                 schedule=body.schedule_dict())
     return _saved_view(next(r for r in up.store.saved_sources() if r["name"] == name))
 
 
@@ -1099,6 +1125,21 @@ def cancel_saved_source_scan(name: str, request: Request, actor: str = Depends(a
     if not up.store.cancel_source_request(name, actor):
         raise HTTPException(404, "not_queued")  # its run started meanwhile
     return Response(status_code=204)
+
+
+# web W93: a saved source's schedule on its own (an admin's, as its other settings are); the
+# reply says when it is next scanned
+@app.put("/v1/saved-sources/{name}/scan-schedule", response_model=None)
+def set_saved_scan_schedule(name: str, body: ScanScheduleChange, actor: str = Depends(authenticate),
+                            up: Uploads = Depends(uploads)) -> Any:
+    if not up.store.set_scan_schedule(name, schedule=body.schedule_dict(),
+                                      interval_minutes=body.interval_minutes, actor=actor):
+        raise _source_error("saved_source_not_found")
+    row = up.store.saved_source(name)
+    assert row is not None
+    started = up.store.latest_started_ms(name)
+    return {"schedule": row["schedule"], "interval_minutes": row["interval_minutes"],
+            "next_scan_ms": scheduled_due_ms(row, started)}
 
 
 class ScheduleSwitch(BaseModel):

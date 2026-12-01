@@ -14,7 +14,7 @@ from typing import Any
 
 from ..policy.catalog import PACK_LABELS, pack_entities
 from ..policy.policy import FRAMEWORKS
-from ..store.store import Store
+from ..store.store import Store, scheduled_due_ms
 from .overview import _risk, _top, category_of
 
 MINUTE_MS = 60_000
@@ -55,11 +55,19 @@ def list_sources(store: Store) -> dict[str, Any]:
                        else "ok"),
             "latest_run": None if run is None else {
                 key: run[key] for key in ("status", "error_code", "started_ms", "finished_ms", "kind")},
-            "schedule": {"interval_minutes": interval, "hint": schedule.get("schedule_hint"),
+            "schedule": {"interval_minutes": (saved[source["name"]]["interval_minutes"]
+                                              if this_saved else interval),
+                         "hint": schedule.get("schedule_hint"),
                          "watch": bool(schedule.get("watch")),
-                         "full_rescan_every": schedule.get("full_rescan_every")},
+                         "full_rescan_every": schedule.get("full_rescan_every"),
+                         # web W93: a saved source's dated schedule (jobs/schedule.py)
+                         "at": saved[source["name"]].get("schedule") if this_saved else None},
             # Only a job run by `serve` repeats; `run` once from cron or by hand has no next.
-            "next_run_ms": (run["started_ms"] + interval * MINUTE_MS
+            # web W93: a saved source's from its schedule (as the worker reckons it)
+            "next_run_ms": (scheduled_due_ms(saved[source["name"]],
+                                             run["started_ms"] if run is not None else None)
+                            if this_saved
+                            else run["started_ms"] + interval * MINUTE_MS
                             if run is not None and interval else None),
             # web W23: defined in a job file, listed read-only; Scan Now while its scheduler runs
             "job_file": job is not None,

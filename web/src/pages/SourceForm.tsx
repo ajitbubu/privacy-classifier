@@ -40,6 +40,7 @@ import { slug } from "./Sources";
 import { baseName, FolderPicker } from "./FolderPicker";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
+import { defaultSchedule, ScheduleEditor, scheduleBody, type ScheduleValue, scheduleValueOf } from "../components/ScheduleEditor";
 import { connectionCopy, errorCopy } from "../copy/errors";
 import { Button, Checkbox, Input, Select } from "../ds";
 import { formatDateTime } from "../format";
@@ -51,12 +52,6 @@ const PROVIDER_NAMES: Record<string, string> = { salesforce: "Salesforce", micro
 export type Refs = Record<string, { scheme: "env" | "file"; name: string }>;
 const SOURCE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;  // the API's (a job name)
 const HIDDEN = new Set(["host_key"]);  // SFTP: pinned by trusting the key Test Connection shows
-export const RESCAN_CHOICES = [
-  { value: "none", label: "Only when asked", minutes: null },
-  { value: "60", label: "Every hour", minutes: 60 },
-  { value: "1440", label: "Every day", minutes: 1440 },
-  { value: "10080", label: "Every week", minutes: 10080 },
-];
 /** Can be left empty: not required, and nothing filled in for it. */
 const optional = (field: SourceFormField) =>
   !field.required && (field.default === null || field.default === "" ||
@@ -170,9 +165,11 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
   const [name, setName] = useState(existing?.name ?? "");
   const [renamed, setRenamed] = useState(false);  // web W44: a folder names the connection until typed
   // web W44 (decided 2026-11-24): a new folder is scanned once unless a schedule is chosen, as the
-  // old Scan a Folder dialog did; other new sources are scanned daily
-  const [rescan, setRescan] = useState(String(existing?.interval_minutes
-    ?? (existing || form.kind === "fs" ? "none" : "1440")));
+  // old Scan a Folder dialog did; other new sources are scanned daily (web W93: at 02:00, from
+  // tomorrow, in the person's time zone)
+  const [schedule, setSchedule] = useState<ScheduleValue>(() => existing ? scheduleValueOf(existing)
+    : form.kind === "fs" ? { kind: "none" }
+    : { kind: "schedule", schedule: defaultSchedule(new Date(), Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC") });
   const [scanNow, setScanNow] = useState(true);
   const [result, setResult] = useState<SourceTestResult | null>(null);
   const [busy, setBusy] = useState<"test" | "save" | null>(null);
@@ -294,15 +291,14 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
   }
   async function save() {
     setBusy("save"); setError(null);
-    const interval = RESCAN_CHOICES.find((r) => r.value === rescan)?.minutes ?? null;
+    const when = scheduleBody(schedule);  // web W93
     try {
       if (existing) {
-        await api.changeSavedSource(existing.name, { settings: settings(), credentials: credentials(),
-                                                     interval_minutes: interval });
+        await api.changeSavedSource(existing.name, { settings: settings(), credentials: credentials(), ...when });
         announce(`${existing.name} saved.`);
       } else {
         await api.createSavedSource({ name: name.trim(), kind: form.kind, settings: settings(),
-                                      credentials: credentials(), interval_minutes: interval, scan_now: scanNow });
+                                      credentials: credentials(), ...when, scan_now: scanNow });
         announce(scanNow ? `${name.trim()} saved. Its first scan is queued.` : `${name.trim()} saved.`);
       }
       onSaved();
@@ -494,11 +490,7 @@ export function SourceDialog({ form, connector, existing, keyConfigured, refLimi
       {pinned && (
         <p className="cell-sub sf-pinned"><KeyRound aria-hidden="true" className="sf-icon" />Host key trusted: {String(values.host_key).split(" ")[0]}</p>
       )}
-      <div className="field">
-        <span id="sf-rescan" className="field-label">Scan again</span>
-        <Select size="lg" aria-labelledby="sf-rescan" value={rescan} onValueChange={setRescan}
-                options={RESCAN_CHOICES.map((r) => ({ value: r.value, label: r.label }))} />
-      </div>
+      <ScheduleEditor value={schedule} onChange={setSchedule} idPrefix="sf-sched" />
       {!existing && (
         <label className="approve-check">
           <Checkbox checked={scanNow} onCheckedChange={setScanNow} />

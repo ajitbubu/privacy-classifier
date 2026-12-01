@@ -17,13 +17,14 @@
  * recorded; Scan Now asks that scheduler to run it, offered only while it is running. A source
  * added here has an on/off switch for its schedule (off: Scan Now still runs it).
  */
-import { CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
+import { CalendarClock, CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type { SavedSource, SourceForm, SourceForms, SourceView } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
+import { describeSchedule, ScheduleEditor, scheduleBody, type ScheduleValue, scheduleValueOf } from "../components/ScheduleEditor";
 import { SourceDialog } from "./SourceForm";
 import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
@@ -308,6 +309,22 @@ export function Sources() {
       announce(`${copy.title} ${copy.fix}`);
     }
   }
+  // web W93: Schedule on a saved source's row: date, time, how often, which days
+  const [scheduling, setScheduling] = useState<{ source: SourceView; value: ScheduleValue } | null>(null);
+  async function saveSchedule() {
+    if (!scheduling) return;
+    const { source, value } = scheduling;
+    try {
+      const after = await api.setScanSchedule(source.name, scheduleBody(value));
+      setScheduling(null);
+      announce(after.next_scan_ms ? `Schedule saved for ${source.name}. Next scan ${formatDateTime(after.next_scan_ms)}.`
+        : `Schedule saved for ${source.name}. It is scanned only when asked.`);
+      refreshAll();
+    } catch (caught) {
+      const copy = errorCopy(codeOf(caught));
+      announce(`${copy.title} ${copy.fix}`);
+    }
+  }
   // web W23: the on/off switch for a saved source's schedule
   async function switchSchedule(s: SourceView, on: boolean) {
     try {
@@ -409,8 +426,13 @@ export function Sources() {
                           <TableCell className="src-scan-cell">
                             <span className="cell-stack">
                               <span>{s.latest_run ? formatDateTime(s.latest_run.started_ms) : "—"}</span>
-                              <span className="cell-sub">{s.schedule_on === false ? "Schedule off" : scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
-                              {s.saved_source && s.schedule.interval_minutes !== null && (
+                              <span className="cell-sub">{s.schedule_on === false ? "Schedule off"
+                                : s.schedule.at ? describeSchedule(s.schedule.at)  // web W93
+                                : scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
+                              {s.schedule_on !== false && s.saved_source && s.next_run_ms !== null && (
+                                <span className="cell-sub">next {formatDateTime(s.next_run_ms)}</span>
+                              )}
+                              {s.saved_source && (s.schedule.interval_minutes !== null || s.schedule.at) && (
                                 <label className="src-schedule-switch cell-sub">
                                   <Switch checked={s.schedule_on !== false} disabled={!admin}
                                           onCheckedChange={(on: boolean) => void switchSchedule(s, on)}
@@ -425,6 +447,13 @@ export function Sources() {
                               {(s.saved_source || s.folder_source || (s.job_file && s.scheduler_running)) && (
                                 <Button variant="outline" aria-label={`Scan ${s.name} now`}
                                         disabled={!admin || s.scan_requested} onClick={() => void scanNow(s)}>Scan Now</Button>
+                              )}
+                              {s.saved_source && admin && (
+                                <Button variant="outline" aria-label={`Schedule ${s.name}`}
+                                        onClick={() => setScheduling({ source: s, value: scheduleValueOf(
+                                          { schedule: s.schedule.at, interval_minutes: s.schedule.interval_minutes }) })}>
+                                  <CalendarClock aria-hidden="true" />Schedule
+                                </Button>
                               )}
                               {s.saved_source && admin && saved.some((x) => x.name === s.name) && (
                                 <Button variant="outline" aria-label={`Configure ${s.name}`} onClick={() => edit(s.name)}>Configure</Button>
@@ -552,6 +581,17 @@ export function Sources() {
           line (privacy-scan redact or transform).</p>
       </section>
 
+      {scheduling && (  // web W93
+        <AccessibleDialog open onClose={() => setScheduling(null)} title={`Schedule for ${scheduling.source.name}`}
+          description="When this source is scanned on its own. Scan Now still scans it at any time."
+          footer={<>
+            <Button variant="outline" data-autofocus onClick={() => setScheduling(null)}>Cancel</Button>
+            <Button variant="default" onClick={() => void saveSchedule()}>Save Schedule</Button>
+          </>}>
+          <ScheduleEditor value={scheduling.value} idPrefix="src-sched"
+                          onChange={(value) => setScheduling({ ...scheduling, value })} />
+        </AccessibleDialog>
+      )}
       {jobFor && <JobFileDrawer connector={jobFor.connector} sourceName={jobFor.sourceName} onClose={() => setJobFor(null)} />}
       {editing && (
         <SourceDialog form={editing.form} connector={editing.connector} existing={editing.existing}

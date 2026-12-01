@@ -44,6 +44,7 @@ from sqlalchemy import event
 
 from ..audit.keys import IDENTITY_COLUMNS
 from ..extract.core import UPLOAD_MAX_BYTES, UPLOAD_MAX_FILES
+from ..jobs.schedule import next_after
 from ..resolution.resolve import NEEDS_PERSON, _settled
 from ..schema import Fingerprint, StoredFinding
 
@@ -69,6 +70,34 @@ sources = sa.Table(
     sa.Column("kind", sa.String(50), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
 )
+
+def _stamped(before: dict[str, Any] | None, schedule: dict[str, Any] | None,
+             now: int) -> dict[str, Any] | None:
+    """web W93: a schedule with when it was saved: kept from before when it is unchanged, so
+    saving a source again does not move its next scan."""
+    if schedule is None:
+        return None
+    plain = {key: value for key, value in schedule.items() if key != "set_ms"}
+    if before is not None and {k: v for k, v in before.items() if k != "set_ms"} == plain:
+        return {**plain, "set_ms": before.get("set_ms", now)}
+    return {**plain, "set_ms": now}
+
+
+def scheduled_due_ms(row: dict[str, Any], last_started_ms: int | None) -> int | None:
+    """When a saved source is next due on its own (not asked for), or None. web W93: a schedule
+    gives the next scan after its last scan or attempt (or after it was saved, before any): a
+    past one is due now, so a scan missed while nothing ran happens once. Without one, the older
+    interval counts from the last scan (web W23). Switched off: never."""
+    if row["schedule_off_ms"] is not None:
+        return None
+    last = max(last_started_ms or 0, row["last_attempt_ms"] or 0)
+    schedule = row.get("schedule")
+    if schedule:
+        return next_after(schedule, max(last, int(schedule.get("set_ms") or row["created_ms"])))
+    if row["interval_minutes"] is None:
+        return None
+    return int(last or row["created_ms"]) + int(row["interval_minutes"]) * 60_000
+
 
 # web W92: a running run whose lease heartbeat is older than this has no worker behind it (the
 # worker's STALE_AFTER_MS and the scheduler's default PII_LEASE_STALE_SECONDS are both 120 s)
@@ -529,6 +558,8 @@ folder_sources = sa.Table(
     # web W23 (migration 0031): its schedule switched off (Scan Now still runs it)
     sa.Column("schedule_off_by", sa.String(200), nullable=True),
     sa.Column("schedule_off_ms", sa.BigInteger, nullable=True),
+    # web W93 (migration 0034): a scan schedule (jobs/schedule.py) with when it was saved
+    sa.Column("schedule", sa.JSON, nullable=True),
 )
 
 # web W23 (migration 0031): a source a job file defines, recorded by the scheduler that runs it
@@ -1726,7 +1757,8 @@ class Store:
     def add_saved_source(self, name: str, kind: str, interval_minutes: int | None, actor: str,
                          scan_now: bool, *, root: str | None = None,
                          settings: dict[str, Any] | None = None,
-                         credentials: bytes | None = None) -> dict[str, Any]:
+                         credentials: bytes | None = None,
+                         schedule: dict[str, Any] | None = None) -> dict[str, Any]:
         """A new saved source (web W24); source_name_taken when any source (from a job file
         too) already has the name. Recorded in source_events."""
         now = self.clock()
@@ -1735,6 +1767,7 @@ class Store:
                "credentials_set_by": actor if credentials is not None else None,
                "credentials_set_ms": now if credentials is not None else None,
                "interval_minutes": interval_minutes, "created_by": actor, "created_ms": now,
+               "schedule": _stamped(None, schedule, now),  # web W93
                "requested_by": actor if scan_now else None,
                "requested_ms": now if scan_now else None, "last_attempt_ms": None}
         try:
@@ -1752,7 +1785,8 @@ class Store:
     def update_saved_source(self, name: str, *, settings: dict[str, Any],
                             interval_minutes: int | None, actor: str,
                             credentials: bytes | None = None, root: str | None = None,
-                            clear_credentials: bool = False) -> bool:
+                            clear_credentials: bool = False,
+                            schedule: dict[str, Any] | None = None) -> bool:
         """web W24: new settings and schedule (and a folder source's folder); new credentials
         when given, else the stored ones are kept, unless clear_credentials (web W43b: every
         secret now named on the server, so none stored may be reused elsewhere later). False
@@ -1766,10 +1800,12 @@ class Store:
             values.update(credentials=credentials, credentials_set_by=actor,
                           credentials_set_ms=self.clock())
         with self.engine.begin() as conn:
-            kind = conn.execute(sa.select(folder_sources.c.kind)
-                                .where(folder_sources.c.name == name)).scalar()
-            if kind is None:
+            found = conn.execute(sa.select(folder_sources.c.kind, folder_sources.c.schedule)
+                                 .where(folder_sources.c.name == name)).first()
+            if found is None:
                 return False
+            kind = found.kind
+            values["schedule"] = _stamped(found.schedule, schedule, self.clock())  # web W93
             conn.execute(folder_sources.update().where(folder_sources.c.name == name)
                          .values(**values))
             self._source_event(conn, name, kind, "changed", None, actor)
@@ -1789,6 +1825,31 @@ class Store:
             conn.execute(folder_sources.update().where(folder_sources.c.name == name)
                          .values(credentials=credentials))
             self._source_event(conn, name, row.kind, "credentials_rotated", None, "worker")
+        return True
+
+    def latest_started_ms(self, name: str) -> int | None:
+        """web W93: when the source's latest full run started (a changes run is not a scan)."""
+        with self._read() as conn:
+            value = conn.execute(
+                sa.select(sa.func.max(runs.c.started_ms))
+                .join(sources, runs.c.source_id == sources.c.id)
+                .where(sources.c.name == name)
+                .where(runs.c.status.notin_(CHANGES_STATUSES))).scalar()
+        return int(value) if value is not None else None
+
+    def set_scan_schedule(self, name: str, *, schedule: dict[str, Any] | None,
+                          interval_minutes: int | None, actor: str) -> bool:
+        """web W93: a saved source's schedule on its own (Schedule on the Sources page): a
+        schedule, or the older interval, or neither. False when there is no such source."""
+        with self.engine.begin() as conn:
+            found = conn.execute(sa.select(folder_sources.c.kind, folder_sources.c.schedule)
+                                 .where(folder_sources.c.name == name)).first()
+            if found is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name).values(
+                schedule=_stamped(found.schedule, schedule, self.clock()),
+                interval_minutes=interval_minutes))
+            self._source_event(conn, name, found.kind, "schedule_changed", None, actor)
         return True
 
     def cancel_source_request(self, name: str, actor: str) -> bool:
@@ -2013,10 +2074,7 @@ class Store:
                 .group_by(sources.c.name)).all()) if rows else {}
 
         def due_ms(row: dict[str, Any]) -> int | None:
-            if row["interval_minutes"] is None or row["schedule_off_ms"] is not None:
-                return None  # web W23: no schedule, or switched off
-            last = max(started.get(row["name"]) or 0, row["last_attempt_ms"] or 0)
-            return int(last or row["created_ms"]) + int(row["interval_minutes"]) * 60_000
+            return scheduled_due_ms(row, started.get(row["name"]))  # web W23, W93
 
         requested = sorted((row for row in rows if row["requested_ms"] is not None),
                            key=lambda row: (row["requested_ms"], row["name"]))
