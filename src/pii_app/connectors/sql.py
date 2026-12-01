@@ -18,7 +18,11 @@ One asset per table (or view). Three modes:
                      T61) the estimate is ALL_TABLES.NUM_ROWS (the optimizer's
                      statistics) and random rows a DBMS_RANDOM filter keeps. On
                      SQL Server (gap T62) the estimate is sys.partitions' row count
-                     and random rows a RAND(CHECKSUM(NEWID())) filter keeps.
+                     and random rows a RAND(CHECKSUM(NEWID())) filter keeps. On SAP
+                     HANA (gap T104) the estimate is SYS.M_TABLES.RECORD_COUNT; a
+                     column table's random rows come from TABLESAMPLE SYSTEM, a row
+                     table's from a RAND() filter. Without the right to read M_TABLES
+                     a table is counted, as one with no estimate is.
   full               every row (still split into documents of MAX_CHARS).
   metadata_only      column names only, no values read. Name matches are kept
                      in the asset's metadata as name-based candidates with tier
@@ -34,9 +38,10 @@ Safety:
 - The connection is read-only where the engine allows it (SQLite query_only,
   PostgreSQL default_transaction_read_only, MySQL and MariaDB SET SESSION
   TRANSACTION READ ONLY, Oracle SET TRANSACTION READ ONLY at every transaction's
-  start) and statements time out on PostgreSQL, MySQL (max_execution_time,
-  reads only), MariaDB (max_statement_time) and Oracle (python-oracledb's
-  call_timeout, each round trip). SQL Server (gap T62) has no read-only session:
+  start, and so SAP HANA, gap T104) and statements time out on PostgreSQL, MySQL
+  (max_execution_time, reads only), MariaDB (max_statement_time), Oracle
+  (python-oracledb's call_timeout, each round trip) and SAP HANA (hdbcli's
+  communicationTimeout, each round trip). SQL Server (gap T62) has no read-only session:
   every commit is refused, so nothing the scanner runs is ever committed (a
   transaction ends rolled back), and pymssql's query timeout applies.
 - Binary columns (BLOB, BYTEA, VARBINARY...) are skipped and listed.
@@ -47,7 +52,12 @@ Safety:
   gap T57; a mysql:// or mariadb:// URL with no driver named uses it, never
   the GPL mysqlclient) and Oracle through python-oracledb in thin mode (the
   `oracle` extra, gap T61; no Oracle Client libraries) and SQL Server through
-  pymssql (the `mssql` extra, gap T62; LGPL, its wheels bundle FreeTDS).
+  pymssql (the `mssql` extra, gap T62; LGPL, its wheels bundle FreeTDS) and SAP
+  HANA through sqlalchemy-hana and hdbcli (the `hana` extra, gap T104; hdbcli is
+  under SAP's developer licence, not an open-source one).
+- SAP HANA's TLS (gap T104): encrypt=true and sslValidateCertificate=true unless
+  the URL says otherwise; hdbcli reads its property names in any case, so the
+  connector does too, and a URL naming one twice is refused.
 - SQL Server's TLS (gap T62): the URL's `encrypt` is verify (the default: the
   certificate checked against the system's authorities, or `tls_ca`, and its
   name), require (encrypted, not checked) or off. FreeTDS checks a certificate
@@ -83,6 +93,8 @@ EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
 MYSQL = ("mysql", "mariadb")  # SQLAlchemy's dialect names for MySQL and MariaDB (gap T57)
 ORACLE_OPTIONS = ("protocol", "ssl_server_dn_match")  # read here, never passed on (gap T61)
 MSSQL_OPTIONS = ("encrypt", "tls_ca")  # read here, never passed on (gap T62)
+# gap T104: hdbcli's properties the connector sets itself, in lower case (hdbcli ignores case)
+HANA_OPTIONS = ("encrypt", "sslvalidatecertificate", "connecttimeout", "communicationtimeout")
 LOGIN_TIMEOUT_S = 15
 _TDS_LOCK = threading.Lock()
 _TDS_SECTIONS: dict[str, str] = {}
@@ -127,7 +139,30 @@ def _random(dialect: str) -> Any:
         return sa.func.rand(sa.func.checksum(sa.func.newid()))
     if dialect == "oracle":
         return sa.literal_column("dbms_random.value")
+    if dialect == "hana":  # gap T104: a float per row in [0, 1)
+        return sa.func.rand()
     return sa.func.random()  # sqlite, postgresql
+
+
+def hana_args(url: sa.engine.URL) -> tuple[sa.engine.URL, dict[str, Any]]:
+    """gap T104: a SAP HANA URL without the options the connector sets, and hdbcli's connect
+    arguments for them: encrypted, the certificate checked, unless the URL turns either off;
+    a time limit on the login and on each round trip. SourceError: sql_url_invalid."""
+    given: dict[str, str] = {}
+    for key, value in url.query.items():
+        if key.lower() in HANA_OPTIONS:
+            if key.lower() in given or not isinstance(value, str):  # named twice
+                raise SourceError("sql_url_invalid")
+            given[key.lower()] = value.lower()
+    encrypt = given.get("encrypt", "true")
+    validate = given.get("sslvalidatecertificate", encrypt)
+    if (not url.host or encrypt not in ("true", "false") or validate not in ("true", "false")
+            or (encrypt, validate) == ("false", "true")):
+        raise SourceError("sql_url_invalid")
+    args: dict[str, Any] = {"encrypt": encrypt, "sslValidateCertificate": validate,
+                            "connectTimeout": str(LOGIN_TIMEOUT_S * 1000),
+                            "communicationTimeout": str(STATEMENT_TIMEOUT_MS)}
+    return url.difference_update_query([k for k in url.query if k.lower() in HANA_OPTIONS]), args
 
 
 def mysql_driver(url: sa.engine.URL) -> sa.engine.URL:
@@ -216,21 +251,22 @@ def oracle_dsn(url: sa.engine.URL) -> str:
     return str(params.get_connect_string())
 
 
-def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
-    """The catalogue's row estimate for a plain or materialised table; None when
-    there is none (a view, another engine, a table never analysed)."""
+def _estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
+    """The catalogue's row estimate for a plain or materialised table, None when
+    there is none (a view, another engine, a table never analysed); and whether
+    TABLESAMPLE can read a share of the table's pages."""
     if conn.dialect.name in MYSQL:  # gap T57: InnoDB's estimate, NULL for a view
         query = sa.text("SELECT table_rows FROM information_schema.tables "
                         "WHERE table_schema = COALESCE(:schema, DATABASE()) "
                         "AND table_name = :name AND table_type = 'BASE TABLE'")
         value = conn.execute(query, {"schema": table.schema, "name": table.name}).scalar()
-        return None if value is None else int(value)
+        return (None if value is None else int(value)), False
     if conn.dialect.name == "mssql":  # gap T62: the row count of the heap or clustered index
         name = conn.dialect.identifier_preparer.format_table(table)
         query = sa.text("SELECT SUM(p.rows) FROM sys.partitions p "
                         "WHERE p.object_id = OBJECT_ID(:name) AND p.index_id IN (0, 1)")
         value = conn.execute(query, {"name": name}).scalar()  # NULL for a view
-        return None if value is None else int(value)
+        return (None if value is None else int(value)), False
     if conn.dialect.name == "oracle":  # gap T61: the optimizer's statistics, none for a view
         denormalize = conn.dialect.denormalize_name
         query = sa.text("SELECT num_rows FROM all_tables WHERE table_name = :name AND owner = "
@@ -238,9 +274,11 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
         value = conn.execute(query, {
             "schema": denormalize(table.schema) if table.schema else None,
             "name": denormalize(table.name)}).scalar()
-        return None if value is None else int(value)
+        return (None if value is None else int(value)), False
+    if conn.dialect.name == "hana":  # gap T104
+        return _hana_estimate(conn, table)
     if conn.dialect.name != "postgresql":
-        return None
+        return None, False
     # The quoted name, as SQL would write it: to_regclass parses it, so a name
     # with quotes or dots is looked up, never executed.
     name = conn.dialect.identifier_preparer.format_table(table)
@@ -248,8 +286,28 @@ def _estimate(conn: sa.Connection, table: sa.Table) -> int | None:
                     "WHERE c.oid = to_regclass(:name)")
     row = conn.execute(query, {"name": name}).first()
     if row is None or row[1] not in ("r", "m") or row[0] is None or row[0] < 0:
-        return None
-    return int(row[0])
+        return None, False
+    return int(row[0]), True
+
+
+def _hana_estimate(conn: sa.Connection, table: sa.Table) -> tuple[int | None, bool]:
+    """gap T104: the record count HANA keeps for a table (summed over its partitions), and
+    whether it is a column table, the only kind TABLESAMPLE reads. None for a view, or when
+    the user may not read M_TABLES: the table is then counted exactly."""
+    denormalize = conn.dialect.denormalize_name
+    schema = table.schema or conn.dialect.default_schema_name  # sqlalchemy-hana: the user's
+    if schema is None:
+        return None, False
+    query = sa.text("SELECT SUM(record_count), MIN(is_column_table) FROM sys.m_tables "
+                    "WHERE schema_name = :schema AND table_name = :name")
+    try:
+        row = conn.execute(query, {"schema": denormalize(schema),
+                                   "name": denormalize(table.name)}).first()
+    except sa.exc.DBAPIError:  # a failed statement leaves a HANA transaction as it was
+        return None, False
+    if row is None or row[0] is None:
+        return None, False
+    return int(row[0]), row[1] == "TRUE"
 
 
 def _text(value: object) -> str:
@@ -329,6 +387,8 @@ class SqlConnector:
         elif parsed.get_backend_name() == "mssql":  # gap T62
             connect_args = mssql_args(parsed)
             parsed = parsed.difference_update_query(MSSQL_OPTIONS)
+        elif parsed.get_backend_name() == "hana":  # gap T104
+            parsed, connect_args = hana_args(parsed)
         elif parsed.get_backend_name() == "postgresql":
             # Startup options, not SET statements: a SET inside the first
             # transaction is undone when SQLAlchemy rolls that transaction back.
@@ -369,10 +429,11 @@ class SqlConnector:
             def _never_commit(conn: sa.Connection) -> None:
                 raise sa.exc.InvalidRequestError("the scanner never commits")
 
-        if dialect == "oracle":
-            # gap T61: Oracle has no read-only session, only read-only transactions, so
-            # each one starts read-only. The DBAPI cursor, not the Connection: a statement
-            # on the Connection here would begin another transaction.
+        if dialect in ("oracle", "hana"):
+            # gap T61, T104: Oracle has no read-only session, only read-only transactions, so
+            # each one starts read-only; SAP HANA's SET TRANSACTION is the same statement. The
+            # DBAPI cursor, not the Connection: a statement on the Connection here would begin
+            # another transaction.
             @sa.event.listens_for(engine, "begin")
             def _read_only_transaction(conn: sa.Connection) -> None:
                 cursor = conn.connection.cursor()
@@ -383,7 +444,7 @@ class SqlConnector:
 
         try:
             with engine.connect() as conn:
-                conn.execute(sa.select(sa.literal_column("1")))  # FROM DUAL on Oracle
+                conn.execute(sa.select(sa.literal_column("1")))  # FROM DUAL (DUMMY on HANA)
         except sa.exc.SQLAlchemyError:
             engine.dispose()
             raise SourceError("sql_connect_failed") from None  # message may hold the URL
@@ -474,7 +535,7 @@ class SqlConnector:
             return [], whole, {**extra, "rows_total": None}
         try:
             with self.engine().connect() as conn:
-                estimate = _estimate(conn, table) if self.mode == "sampled" else None
+                estimate, pages = _estimate(conn, table) if self.mode == "sampled" else (None, False)
                 estimated = estimate is not None and estimate > EXACT_COUNT_LIMIT
                 total: int
                 if estimate is not None and estimated:
@@ -485,7 +546,7 @@ class SqlConnector:
                 if to_read * len(textual) > MAX_CELLS:
                     # Refuse before reading: the rows would be held in memory.
                     raise ScanError("sql_table_too_large")
-                rows = self._rows(conn, table, textual, total, estimated)
+                rows = self._rows(conn, table, textual, total, estimated, pages)
         except sa.exc.SQLAlchemyError:
             raise AssetReadError("sql_read_failed") from None
 
@@ -506,31 +567,36 @@ class SqlConnector:
                            retention_rules=self.retention_rules, now_ms=self.now_ms)
 
     def _random_rows(self, table: sa.Table, columns: list[Any], total: int, estimated: bool,
-                     dialect: str) -> Any:
-        """A query for up to sample_rows random rows of `columns`."""
+                     dialect: str, pages: bool) -> Any:
+        """A query for up to sample_rows random rows of `columns`; `pages`: TABLESAMPLE can
+        read this table."""
         if not estimated:
             return sa.select(*columns).order_by(_random(dialect)).limit(self.sample_rows)
         share = min(1.0, self.sample_rows * SAMPLE_OVERDRAW / max(total, 1))
-        if dialect in MYSQL or dialect in ("oracle", "mssql"):
-            # gap T57, T61: no TABLESAMPLE. Keep a share of the rows as they are read, then
-            # sort only those: one pass over the table, no count(*) and no sort of every row.
+        if not pages:
+            # gap T57, T61, T62, T104: no TABLESAMPLE (or a HANA row table). Keep a share of the
+            # rows as they are read, then sort only those: one pass over the table, no count(*)
+            # and no sort of every row.
             return (sa.select(*columns).where(_random(dialect) < share)
                     .order_by(_random(dialect)).limit(self.sample_rows))
-        # Large PostgreSQL table: read a share of its pages instead of sorting
-        # every row. The share is small, so a sort of what it returns is cheap.
+        # Large PostgreSQL or HANA column table: read a share of its pages instead of
+        # sorting every row. The share is small, so a sort of what it returns is cheap.
         percent = 100.0 * share
-        sample = sa.tablesample(table, sa.func.system(percent))
+        # gap T104: on HANA a number written into the SQL, as its grammar shows it; computed
+        # here, never taken from input
+        size: Any = sa.literal_column(f"{max(percent, 1e-6):.6f}") if dialect == "hana" else percent
+        sample = sa.tablesample(table, sa.func.system(size))
         sampled = [sample.c[c.name] for c in columns]
         return sa.select(*sampled).order_by(_random(dialect)).limit(self.sample_rows)
 
     def _rows(self, conn: sa.Connection, table: sa.Table, textual: list[Any], total: int,
-              estimated: bool = False) -> list[tuple[Any, ...]]:
+              estimated: bool = False, pages: bool = False) -> list[tuple[Any, ...]]:
         if self.mode == "full" or (not estimated and total <= self.sample_rows):
             return [tuple(r) for r in conn.execute(sa.select(*textual))]
         pk = list(table.primary_key.columns)
         dialect = conn.dialect.name
         if not pk:
-            query = self._random_rows(table, textual, total, estimated, dialect)
+            query = self._random_rows(table, textual, total, estimated, dialect, pages)
             return [tuple(r) for r in conn.execute(query)]
         # Newest by primary key, then random rows not already taken (gap O2).
         width = len(textual)
@@ -539,7 +605,7 @@ class SqlConnector:
         newest = sa.select(*textual, *pk).order_by(*[c.desc() for c in pk]).limit(newest_count)
         for row in conn.execute(newest):
             picked[tuple(row[width:])] = tuple(row[:width])
-        extra = self._random_rows(table, [*textual, *pk], total, estimated, dialect)
+        extra = self._random_rows(table, [*textual, *pk], total, estimated, dialect, pages)
         for row in conn.execute(extra):
             if len(picked) >= self.sample_rows:
                 break

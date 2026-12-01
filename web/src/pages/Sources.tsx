@@ -58,6 +58,11 @@ export interface Connector {
   /** web W42: the category. How it signs in and what to set up first come with the server's
    *  form (web W43a). */
   category: Category;
+  /** gap T104: a card of its own for one setting of another kind's form (SAP HANA: the SQL form
+   *  with engine hana): its id, and the settings it fills in. A saved source with those settings
+   *  is this card's connection. */
+  id?: string;
+  preset?: Record<string, unknown>;
 }
 
 /** web W49: a connector's own logo where we have one, in place of a generic icon. Decorative:
@@ -80,13 +85,20 @@ export const CONNECTORS: Connector[] = [
     name: "SFTP", group: "files", icon: Server, examples: "A server's folders over SSH",
     auth: "A key or password file, and the server's pinned host key",
     template: JOB("<sftp-name>", "  kind: sftp\n  host: <host>\n  username: <user>\n  known_hosts_secret: /run/secrets/<known-hosts-file>\n  key_secret: /run/secrets/<private-key-file>\n  root: .") },
-  // gap T57, T61, T62: MySQL, MariaDB, Oracle and SQL Server through the same connector (the
-  // `mysql`, `oracle` and `mssql` extras)
+  // gap T57, T61, T62, T104: MySQL, MariaDB, Oracle, SQL Server and SAP HANA through the same
+  // connector (the `mysql`, `oracle`, `mssql` and `hana` extras). SAP HANA also has its own card
+  // with the SAP logo (below), the same form with its engine chosen.
   { kind: "sql", category: "Database",
     name: "SQL database", group: "databases", icon: Database,
     examples: "PostgreSQL, MySQL, MariaDB, Oracle or SQL Server: one asset per table; sampled, full or column names only",
     auth: "A read-only database user",
     template: JOB("<database-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds postgresql://, mysql://, oracle:// or mssql://...\n  include: [\"*\"]") },
+  // gap T104: SAP HANA's own card, the SQL form with engine hana (the user asked for it 2026-12-01)
+  { kind: "sql", id: "sql:hana", preset: { engine: "hana" }, category: "Database",
+    name: "SAP HANA", group: "databases", icon: logo(sapLogo),
+    examples: "SAP HANA or HANA Cloud tables: one asset per table; sampled, full or column names only",
+    auth: "A read-only database user (the `hana` extra: SAP's hdbcli driver)",
+    template: JOB("<hana-name>", "  kind: sql\n  url_secret: /run/secrets/<database-url-file>   # holds hana://user:password@host:30015\n  include: [\"*\"]") },
   { kind: "s3", category: "Storage",
     name: "Amazon S3 and compatible stores", group: "cloud", icon: logo(s3Logo),
     examples: "S3, MinIO, Ceph",
@@ -178,7 +190,16 @@ export const CONNECTORS: Connector[] = [
 // gap T64: every connector the catalog named is now built; the line shows only if one is not
 export const NOT_AVAILABLE: string[] = [];
 
-const KIND_NAMES = Object.fromEntries(CONNECTORS.map((c) => [c.kind, c.name]));
+const KIND_NAMES = Object.fromEntries(CONNECTORS.filter((c) => !c.preset).map((c) => [c.kind, c.name]));
+/** gap T104: a card's id: its own, or its kind's. */
+const cardId = (c: Connector) => c.id ?? c.kind;
+/** gap T104: the card a saved source belongs to: the card whose preset its settings match, else
+ *  its kind's card. */
+function connectorFor(kind: string, settings?: Record<string, unknown>): Connector | undefined {
+  return CONNECTORS.find((c) => c.kind === kind && c.preset
+    && Object.entries(c.preset).every(([key, value]) => settings?.[key] === value))
+    ?? CONNECTORS.find((c) => c.kind === kind && !c.preset);
+}
 /** web W88: the kinds of connector, in catalog order. */
 const CATEGORIES = [...new Set(CONNECTORS.map((c) => c.category))];
 
@@ -343,7 +364,7 @@ export function Sources() {
   function edit(name: string) {
     const existing = saved.find((x) => x.name === name);
     const form = existing && formFor(existing.kind);
-    const connector = existing && CONNECTORS.find((c) => c.kind === existing.kind);
+    const connector = existing && connectorFor(existing.kind, existing.settings);
     if (existing && form && connector) setEditing({ form, connector, existing });
   }
   const refreshAll = () => { void refresh(); loadSaved(); };
@@ -394,9 +415,12 @@ export function Sources() {
   const waiting = admin ? saved.filter((x) => !all.some((s) => s.name === x.name)) : [];
   const connections = all.length + waiting.length;
   /** web W42: a connector's connections, as its card's footer says them. */
-  const connectionsOf = (kind: string) => [
-    ...all.filter((s) => s.kind === kind).map((s) => ({ name: s.name, ...stateOf(s, going) })),
-    ...waiting.filter((x) => x.kind === kind)
+  const settingsOf = (name: string) => saved.find((x) => x.name === name)?.settings;
+  const onCard = (c: Connector, kind: string, name: string) =>
+    kind === c.kind && connectorFor(kind, settingsOf(name)) === c;  // gap T104
+  const connectionsOf = (c: Connector) => [
+    ...all.filter((s) => onCard(c, s.kind, s.name)).map((s) => ({ name: s.name, ...stateOf(s, going) })),
+    ...waiting.filter((x) => onCard(c, x.kind, x.name))
       .map((x) => ({ name: x.name, text: x.scan_requested ? queuedText(x.name, going) : "Not scanned yet", bad: false })),
   ];
 
@@ -455,7 +479,7 @@ export function Sources() {
                   <TableBody>
                     {list.map((s) => {
                       const problem = s.status === "failing" && s.latest_run?.error_code ? errorCopy(s.latest_run.error_code) : null;
-                      const connector = CONNECTORS.find((c) => c.kind === s.kind);
+                      const connector = connectorFor(s.kind, settingsOf(s.name));  // gap T104
                       return (
                         <TableRow key={s.id}>
                           <TableCell className="cell-first">
@@ -571,14 +595,14 @@ export function Sources() {
         <ul className="src-cat-grid">
           {/* Connected connectors first, each marked, with its connections named (web W42) */}
           {[...CONNECTORS].filter((c) => (!catalogCategory || c.category === catalogCategory)
-            && `${c.name} ${c.examples}`.toLowerCase().includes(catalogQuery.trim().toLowerCase())).sort((a, b) => Number(connectionsOf(b.kind).length > 0) - Number(connectionsOf(a.kind).length > 0))
+            && `${c.name} ${c.examples}`.toLowerCase().includes(catalogQuery.trim().toLowerCase())).sort((a, b) => Number(connectionsOf(b).length > 0) - Number(connectionsOf(a).length > 0))
             .map((c) => {
-            const mine = connectionsOf(c.kind);
+            const mine = connectionsOf(c);
             const one = mine.length === 1 ? mine[0] : null;
             const configurable = admin && one !== null && c.kind !== "fs" && saved.some((x) => x.name === one.name);
-            const shown = all.some((s) => s.kind === c.kind);  // in the My Connections table
+            const shown = all.some((s) => onCard(c, s.kind, s.name));  // in the My Connections table
             return (
-              <li key={c.kind} className={mine.length ? "card src-cat-card src-cat-card--connected" : "card src-cat-card"}>
+              <li key={cardId(c)} className={mine.length ? "card src-cat-card src-cat-card--connected" : "card src-cat-card"}>
                 <div className="src-cat-top">
                   <span className={`src-cat-icon src-cat-icon--${c.category.toLowerCase()}`} aria-hidden="true"><c.icon aria-hidden="true" /></span>
                   <span className="src-cat-chips">

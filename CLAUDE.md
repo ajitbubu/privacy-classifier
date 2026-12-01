@@ -179,7 +179,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     Oracle through python-oracledb thin (`oracle` extra; gap T61): sql.oracle_dsn builds the
     descriptor (SQLAlchemy drops protocol=tcps), each transaction SET TRANSACTION READ ONLY;
     SQL Server through pymssql (`mssql` extra; gap T62): encrypt=verify by default, via a private
-    FreeTDS config (sql.tds_section), and no commit ever (no read-only session)
+    FreeTDS config (sql.tds_section), and no commit ever (no read-only session);
+    SAP HANA through sqlalchemy-hana + hdbcli (`hana` extra, hdbcli under SAP's developer licence;
+    gap T104): sql.hana_args, encrypt + certificate check by default, each transaction SET
+    TRANSACTION READ ONLY, M_TABLES estimate, TABLESAMPLE on column tables only
     schema drift (columns added/dropped, a column's new entities) alerts via jobs.py
   - db2i.py (`ibmi` extra; gap T53): DB2 for i (IBM i) tables through JTOpen, the open-source
     JDBC driver, via JPype1; same output as sql.py (sql.rows_result); read-only, TLS by
@@ -321,7 +324,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ## Commands
 - Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle, mssql,
-  spserver)
+  spserver, hana)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .
@@ -359,6 +362,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_TEST_MYSQL_URL=mysql+pymysql://root:pw@127.0.0.1:33061/piitest
   PII_TEST_MARIADB_URL=mariadb+pymysql://root:pw@127.0.0.1:33062/piitest
   pytest tests/integration/test_sql_connector.py tests/integration/test_transform.py
+- SAP HANA tests (gap T104; skipped unless set; a test system, the `hana` extra installed):
+  PII_TEST_HANA_URL=hana://piitest:pw@hana.internal:30015?sslValidateCertificate=false
+  pytest tests/integration/test_hana_connector.py (docs/runbooks/sap-hana.md)
 - Integration tests (after provisioning the model):
   PII_NER_PROVIDER=gliner2 PII_MODEL_PATH=... pytest tests/integration/test_model_integration.py
 - Training data: privacy-scan datagen --n 5000 --hard-negative-ratio 0.25 --seed 1 --out data/synthetic/train.jsonl
@@ -444,7 +450,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   tests/integration/test_real_services.py) but run only with PII_TEST_<SERVICE>_* set);
   MongoDB, MySQL, MariaDB, Oracle and SQL Server run against real servers in Docker with
   PII_TEST_MONGODB_URL, PII_TEST_MYSQL_URL, PII_TEST_MARIADB_URL, PII_TEST_ORACLE_URL and
-  PII_TEST_MSSQL_URL
+  PII_TEST_MSSQL_URL; SAP HANA only against a fake dialect so far (PII_TEST_HANA_URL runs it
+  against a real one; none has been)
 - Legal review of the policy: versions and sign-offs are recorded (gap T70), but no sign-off
   exists yet: every mapping is a candidate without legal review (DPDP first, TODOS.md)
 

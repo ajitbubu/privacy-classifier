@@ -71,6 +71,14 @@ test (`PII_TEST_<SERVICE>_*`, skipped unless set).
   port 443.
 - **Testing.** Unit tests with fakes; `PII_TEST_HANA_URL` runs against a real HANA, skipped
   unless set.
+- **Built (decisions made while building, 2026-12-01).**
+  - A row table is sampled with a `RAND()` filter: TABLESAMPLE reads column tables only. Without
+    the right to read `M_TABLES`, a table is counted exactly.
+  - In the saved form the database field is the schema to read (HANA Cloud has no database name
+    to give, and a tenant has its own SQL port); the Schemas field adds more.
+  - The catalog has its own "SAP HANA" card with the SAP logo (the user asked for it,
+    2026-12-01). It opens the SQL form with engine hana. A saved source whose engine is hana is
+    that card's connection, not the "SQL database" card's (a card's `preset`, Sources.tsx).
 
 ## T105 ECC / S/4 tables through RFC over SOAP (`kind: sap_rfc`)
 
