@@ -5,6 +5,9 @@ Local-first document PII discovery and candidate regulatory classification.
 This is not a compliance certification or anonymization service.
 
 ## Current architecture
+How detection works end to end (rules vs model, merge, resolution, policy, redaction):
+docs/pii-detection.md. Keep it current when detectors, labels, merge, resolution or writers change.
+
 Two products share one detection core:
 - Upload scan + redaction: web UI -> API -> encrypted storage -> worker
   (scan, review, approve, redact, verify).

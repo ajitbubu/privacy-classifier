@@ -39,6 +39,9 @@ tests/
   fixtures/      synthetic extraction fixtures
 ```
 
+How detection, classification and redaction work (rules vs the model, which model does what):
+[docs/pii-detection.md](docs/pii-detection.md).
+
 ## Install
 
 Python 3.11–3.12.
