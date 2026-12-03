@@ -153,6 +153,14 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
   // web W32 (K19): a redaction job can start (again, with another style) whenever there are findings.
   const canRedact = filesPresent && totals.detected > 0 && !redacting && IDLE.has(scan.state) && scan.state !== "draft";
   const anyDownload = files.some((f) => f.downloadable);
+  // web W107: a finished run's files, the ones with a redacted copy, and why the rest have none
+  const finished = run?.state === "completed" || run?.state === "failed";
+  const runFiles = files.filter((f) => f.outcome !== "awaiting");
+  const redactedFiles = runFiles.filter((f) => f.outcome === "verified").length;
+  const left = runFiles.filter((f) => f.outcome === "failed" || f.outcome === "not_redacted");
+  const whyLeft = [...left.reduce((by, f) => by.set(f.outcome_reason ?? "not_redacted",
+    (by.get(f.outcome_reason ?? "not_redacted") ?? 0) + 1), new Map<string, number>())];
+  const plural = (n: number, word: string) => (n === 1 ? word : `${word}s`);
   const level = MODE_NAMES[scan.config.mode ?? "balanced"];
   const typeOf = (entity: string) => catalog?.data_types.find((t) => t.id === entity);
   const typeName = (entity: string) => typeOf(entity)?.name ?? entity;
@@ -270,6 +278,26 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
           <ShieldCheck aria-hidden="true" />
           <span style={{ flex: 1 }}><strong>Redacting… {run.files_done} of {run.files_total} files</strong>
             <span style={{ display: "block" }}>Downloads unlock when the run finishes.</span></span>
+        </div>
+      )}
+      {run && finished && (
+        // web W107: how the finished run ended, and why a file has no redacted copy
+        <div className={`banner ${left.length || run.state === "failed" ? "banner-warn" : "banner-info"}`}
+             role="status" aria-label="Redaction">
+          {left.length || run.state === "failed" ? <CircleAlert aria-hidden="true" /> : <ShieldCheck aria-hidden="true" />}
+          <span style={{ flex: 1 }}>
+            <strong>{run.state === "failed" ? "The redaction job stopped before it finished."
+              : left.length === 0 ? `Redaction complete: ${redactedFiles} of ${runFiles.length} ${plural(runFiles.length, "file")} redacted and checked.`
+              : redactedFiles === 0 ? "Redaction finished, but no file could be redacted, so there is nothing to download."
+              : `Redaction finished: ${redactedFiles} of ${runFiles.length} ${plural(runFiles.length, "file")} redacted. ${left.length} couldn't be:`}</strong>
+            {whyLeft.map(([reason, n]) => (
+              <span key={reason} style={{ display: "block" }}>
+                {n} {plural(n, "file")}: {reasonCopy(reason).text}. <span className="muted">{reasonCopy(reason).fix}</span></span>
+            ))}
+          </span>
+          {left.length > 0 && (
+            <Button variant="outline" size="sm" as={Link} to={`/scans/${scan.id}/results?tab=files`}>See Each File</Button>
+          )}
         </div>
       )}
       {partial && (

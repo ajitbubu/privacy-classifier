@@ -559,6 +559,28 @@ def test_docx_every_style_masks_across_runs_and_drops_unscanned_parts(style):
     verify_rescan(redacted, "a.docx")
 
 
+# Regression: a paragraph holding two values raised TypeError (the overlap check compared a
+# position with a Span), so a real document's contact line or table row failed as
+# redaction_failed and nothing was downloadable. Found by the person on 2026-12-03 (web W107).
+def test_docx_redacts_two_values_in_one_paragraph():
+    import io as _io
+
+    import docx
+
+    word = docx.Document()
+    word.add_paragraph(f"Contact: {EMAIL} or +91 98765 43210, both today")
+    buffer = _io.BytesIO()
+    word.save(buffer)
+    data = buffer.getvalue()
+    spans = spans_for(data, "a.docx", "label")
+    assert len({s.locus for s in spans}) == 1 and len(spans) >= 2  # both in the one paragraph
+    redacted = redact_docx(data, spans)
+    everything = _docx_text(redacted.data)
+    assert EMAIL not in everything and "98765" not in everything
+    assert "Contact: " in everything and "both today" in everything
+    verify_rescan(redacted, "a.docx")
+
+
 def test_docx_removal_inventory_lists_what_is_dropped():
     assert removal_inventory(DOCX_DOC, ".docx") == [
         "1 tracked change",

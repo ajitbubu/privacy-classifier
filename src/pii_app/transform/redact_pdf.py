@@ -25,10 +25,12 @@ extracted, which has no place on the page, so the writer places it again:
 
   page read as text (pdf_native)
       PDFium gives every character of the page a box. Its characters must be
-      the scan's characters, in the same order (spaces and line breaks aside);
-      otherwise the file is refused (source_map_mismatch). Positions are never
-      found by searching for a value. A span's characters are then covered,
-      line by line.
+      the scan's characters (spaces and line breaks aside; its line-end hyphen
+      is "-"), in the same order, or with whole blocks in another order where
+      each block matches one block on the other side and occurs once in each
+      reading (gap T106); otherwise the file is refused (source_map_mismatch).
+      Positions are never found by searching for a value. A span's characters
+      are then covered, line by line.
   page read with OCR (pdf_ocr)
       The page is rendered exactly as the scan rendered it and treated as an
       image (redact_image._cover): Tesseract's words must be the scan's words.
@@ -50,6 +52,7 @@ and is not found; a PDF whose text PDFium orders differently from the scan
 """
 
 import io
+import math
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -83,21 +86,83 @@ def _plain_text(text: str) -> str:
     return "".join(c for char in text for c in _plain(char))
 
 
-def _char_map(text: str, textpage: Any) -> dict[int, list[int]]:
-    """Scan text offset -> PDFium character indexes. The characters must be the scan's, in
-    order (spaces and line breaks aside), else the file is refused (source_map_mismatch)."""
+HYPHEN_MARK = "\x02"  # PDFium's reading of a hyphen that ends a line, one character (gap T106)
+HYPHEN_IN_RANGE = "\ufffe"  # the same hyphen in a page's whole text (get_text_range)
+
+
+def _unicode(textpage: Any, index: int) -> str:
+    """One PDFium character as the scan reads it: a line-end hyphen is "-" (gap T106)."""
     import pypdfium2.raw as pdfium_c
 
+    char = chr(pdfium_c.FPDFText_GetUnicode(textpage, index))
+    return "-" if char == HYPHEN_MARK else char
+
+
+def _read(text: str) -> str:
+    """A page's text as PDFium gives it, line-end hyphens as "-" (gap T106)."""
+    return text.replace(HYPHEN_MARK, "-").replace(HYPHEN_IN_RANGE, "-")
+
+
+def _occurrences(text: str, piece: str) -> int:
+    """How often a piece occurs in a text, overlaps counted."""
+    count, at = 0, text.find(piece)
+    while at != -1:
+        count, at = count + 1, text.find(piece, at + 1)
+    return count
+
+
+def _aligned(a: str, b: str) -> list[tuple[int, int]] | None:
+    """gap T106: (position in a, position in b) for every character of two readings of one
+    page, or None. The same characters in the same order align one to one. Two readings may
+    also order a block differently (a label drawn after its value but placed before it: the
+    scan reads in drawing order, PDFium by position): then the characters must still be
+    exactly the same, every block out of place must match exactly one block on the other
+    side, and its characters must occur only once in each reading (so which copy moved is
+    never a guess). Anything else: None. Nothing is searched for a value: the whole page is
+    aligned, block by block."""
+    from difflib import SequenceMatcher
+
+    if a == b:
+        return [(i, i) for i in range(len(a))]
+    if sorted(a) != sorted(b):
+        return None
+    pairs: list[tuple[int, int]] = []
+    ours_left: list[tuple[int, int]] = []
+    theirs_left: list[tuple[int, int]] = []
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            pairs += [(i1 + k, j1 + k) for k in range(i2 - i1)]
+            continue
+        if i2 > i1:
+            ours_left.append((i1, i2))
+        if j2 > j1:
+            theirs_left.append((j1, j2))
+    used: set[tuple[int, int]] = set()
+    for i1, i2 in ours_left:
+        same = [(j1, j2) for j1, j2 in theirs_left if b[j1:j2] == a[i1:i2]]
+        if (len(same) != 1 or same[0] in used or _occurrences(a, a[i1:i2]) != 1
+                or _occurrences(b, a[i1:i2]) != 1):
+            return None
+        used.add(same[0])
+        pairs += [(i1 + k, same[0][0] + k) for k in range(i2 - i1)]
+    return pairs if len(used) == len(theirs_left) else None
+
+
+def _char_map(text: str, textpage: Any) -> dict[int, list[int]]:
+    """Scan text offset -> PDFium character indexes. The characters must be the scan's
+    (spaces and line breaks aside), in order or with whole blocks moved (`_aligned`), else
+    the file is refused (source_map_mismatch). Positions are never found by searching."""
     from .redact import RedactionError
 
     ours = [(c, offset) for offset, char in enumerate(text) for c in _plain(char)]
     theirs = [(c, index) for index in range(textpage.count_chars())
-              for c in _plain(chr(pdfium_c.FPDFText_GetUnicode(textpage, index)))]
-    if [c for c, _ in ours] != [c for c, _ in theirs]:
+              for c in _plain(_unicode(textpage, index))]
+    pairs = _aligned("".join(c for c, _ in ours), "".join(c for c, _ in theirs))
+    if pairs is None:
         raise RedactionError("source_map_mismatch")
     at: dict[int, list[int]] = {}
-    for (_c, offset), (_c2, index) in zip(ours, theirs):
-        at.setdefault(offset, []).append(index)
+    for i, j in sorted(pairs):
+        at.setdefault(ours[i][1], []).append(theirs[j][1])
     return at
 
 
@@ -147,10 +212,28 @@ def _native_runs(text: str, spans: "list[Span]", at: dict[int, list[int]], textp
     return runs
 
 
+def _clear_of(box: tuple[int, int, int, int], kept: "Iterable[Run]",
+              size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """gap T106: a line's box padded, but the padding stops at a kept word beside it on the
+    line: at small sizes it reached the centre of a comma written right after a value, which
+    the check below then took for kept text under a box. A kept word whose centre is inside
+    the box itself is still refused there."""
+    left, top, right, bottom = _padded(box, size)
+    for _word, (x0, y0, x1, y1) in kept:
+        if not _same_line(box, (x0, y0, x1, y1)):
+            continue
+        middle = (x0 + x1) / 2
+        if middle >= box[2]:
+            right = max(box[2], min(right, int(x0)))
+        elif middle < box[0]:
+            left = min(box[0], max(left, math.ceil(x1)))
+    return left, top, right, bottom
+
+
 def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], textpage: Any,
-                  conv: Any, size: tuple[int, int]) -> list[Rect]:
-    """(pixel box, covered text) for each line of each span on a page read as text."""
-    import pypdfium2.raw as pdfium_c
+                  conv: Any, size: tuple[int, int], kept: "Iterable[Run]" = ()) -> list[Rect]:
+    """(pixel box, covered text) for each line of each span on a page read as text; the
+    padding stops at the kept words given (gap T106)."""
 
     from .redact import RedactionError
 
@@ -160,7 +243,7 @@ def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], text
         for index in sorted({i for offset in range(span.start, span.end) for i in at.get(offset, [])}):
             left, bottom, right, top = textpage.get_charbox(index, loose=True)
             if right <= left or top <= bottom:
-                if chr(pdfium_c.FPDFText_GetUnicode(textpage, index)).isspace():
+                if _unicode(textpage, index).isspace():
                     continue  # spaces may have no box; nothing of the value is there
                 # A visible character of the value with no box could not be covered:
                 # refuse rather than leave it showing (2026-11-16 /review of PR #2).
@@ -178,8 +261,8 @@ def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], text
         if not lines:
             raise RedactionError("position_unmapped")
         covered = text[span.start:span.end]
-        rects += [(_padded((int(line[0]), int(line[1]), int(line[2] + 1), int(line[3] + 1)),
-                           size), covered) for line in lines]
+        rects += [(_clear_of((int(line[0]), int(line[1]), int(line[2] + 1), int(line[3] + 1)),
+                             kept, size), covered) for line in lines]
     return rects
 
 
@@ -212,9 +295,9 @@ def _native_frame(page: Any, text: str,
                     raise  # its boxes cannot be placed: refused, as before
                 at = {}  # gap T69: a page without findings PDFium reads differently gets no layer
             conv = bitmap.get_posconv(page)
-            if spans:
-                rects = _native_rects(text, spans, at, textpage, conv, frame.size)
             runs = _native_runs(text, spans, at, textpage, conv)  # gap T69
+            if spans:
+                rects = _native_rects(text, spans, at, textpage, conv, frame.size, runs)
         finally:
             textpage.close()
     finally:
@@ -284,7 +367,7 @@ def _to_points(runs: list[Run], conv: Any) -> list[PointRun]:
 def _page_text(page: Any) -> str:
     textpage = page.get_textpage()
     try:
-        return str(textpage.get_text_range())
+        return _read(str(textpage.get_text_range()))
     finally:
         textpage.close()
 
@@ -315,7 +398,7 @@ def _vector_page(page: Any, text: str, spans: "list[Span]", frame: Image.Image, 
         in_removed = {offset for offset, indexes in at.items()
                       if indexes and all(owner[i] in removed for i in indexes)}
         runs = _native_runs(text, spans, at, textpage, conv, only=in_removed)
-        remaining = "".join(chr(pdfium_c.FPDFText_GetUnicode(textpage, i))
+        remaining = "".join(_unicode(textpage, i)
                             for i in range(textpage.count_chars()) if owner[i] not in removed)
     finally:
         textpage.close()
@@ -606,10 +689,12 @@ def _verify(output: bytes, boxes: dict[int, list[Rect]], sizes: dict[int, tuple[
         for index in range(len(copy)):
             page = copy[index]
             textpage = page.get_textpage()
-            read = _plain_text(textpage.get_text_range())
+            read = _plain_text(_read(textpage.get_text_range()))
             textpage.close()
             page.close()
-            if read != _plain_text(layers.get(index, "")):
+            # gap T106: the copy is read by position, the layer was written in the scan's
+            # order: the same characters, whole blocks at most moved (`_aligned`)
+            if _aligned(_plain_text(layers.get(index, "")), read) is None:
                 raise RedactionError("verification_failed")
         for index, rects in boxes.items():
             page = copy[index]

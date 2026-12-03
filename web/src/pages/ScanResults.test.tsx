@@ -211,6 +211,45 @@ describe("Scan Results", () => {
     expect(screen.getByText("Pause or stop the scan first.")).toBeTruthy();
   });
 
+  // web W107: a finished run says how it ended; a run whose files all failed was silent (no copy,
+  // no download, and Start Redaction Job again), so it looked as if nothing had happened
+  it("says when a finished redaction run could not redact any file", () => {
+    const failed = { outcome: "failed" as const, outcome_reason: "redaction_failed", downloadable: false };
+    show(results({
+      totals: counts(3, 0, 3),
+      files: results().files.map((f) => ({ ...f, ...failed, not_redacted: f.detected, awaiting: 0 })),
+      not_redacted_reasons: [{ reason: "redaction_failed", count: 3 }],
+      run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0, finished_ms: t0, files_done: 2, files_total: 2 } }));
+    const status = screen.getByRole("status", { name: "Redaction" });
+    expect(status.textContent).toContain("Redaction finished, but no file could be redacted, so there is nothing to download.");
+    expect(status.textContent).toContain("2 files: This file couldn't be redacted.");
+    expect(status.textContent).toContain("Open and re-save the file, then scan and approve again.");
+    expect(within(status).getByRole("link", { name: "See Each File" }).getAttribute("href")).toBe("/scans/s1/results?tab=files");
+    expect(screen.queryByRole("link", { name: /Download Redacted Files/ })).toBeNull();
+  });
+
+  it("says how many files a finished run redacted when only some could be", () => {
+    show(results({
+      totals: counts(3, 2, 1),
+      files: [
+        { ...results().files[0], outcome: "verified", outcome_reason: null, downloadable: true, redacted: 2, awaiting: 0 },
+        { ...results().files[1], outcome: "not_redacted", outcome_reason: "source_map_mismatch", not_redacted: 1, awaiting: 0 }],
+      run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0, finished_ms: t0, files_done: 2, files_total: 2 } }));
+    const status = screen.getByRole("status", { name: "Redaction" });
+    expect(status.textContent).toContain("Redaction finished: 1 of 2 files redacted. 1 couldn't be:");
+    expect(status.textContent).toContain("1 file: The file couldn't be mapped for redaction.");
+    expect(screen.getAllByRole("link", { name: /Download Redacted Files/ }).length).toBeGreaterThan(0);
+  });
+
+  it("says a run is complete when every file was redacted", () => {
+    show(results({
+      totals: counts(3, 3),
+      files: results().files.map((f) => ({ ...f, outcome: "verified" as const, downloadable: true, redacted: f.detected, awaiting: 0 })),
+      run: { id: "r1", state: "completed", approved_by: "alex", approved_ms: t0, finished_ms: t0, files_done: 2, files_total: 2 } }));
+    expect(screen.getByRole("status", { name: "Redaction" }).textContent)
+      .toContain("Redaction complete: 2 of 2 files redacted and checked.");
+  });
+
   it("confirms Delete Scan Files Now and keeps counts after deletion", async () => {
     const user = userEvent.setup();
     const fetchMock = mockFetch({ "DELETE /v1/upload-scans/s1/files": { ...SCAN, files_state: "deleted" } });
