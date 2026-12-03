@@ -6,7 +6,7 @@
  * which mirrors the writer). Never a value: the shapes are all the browser gets. Nothing is
  * stored, and nothing is redacted until a preview is approved after the scan.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { Catalog, DetectionCandidate, DetectionPreview } from "../api/types";
@@ -40,9 +40,14 @@ export function StyleSamplePage({ scanId, fileId, setup, catalog, onClose }: {
 }) {
   const [preview, setPreview] = useState<DetectionPreview | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // One request per file: the server runs one preview at a time (a second is scanner_busy), and
+  // React may run this effect twice (StrictMode), so a re-run waits on the same answer.
+  const asked = useRef<{ key: string; answer: Promise<DetectionPreview> } | null>(null);
   useEffect(() => {
+    const key = `${scanId}/${fileId}`;
+    if (asked.current?.key !== key) asked.current = { key, answer: api.detectionPreview(scanId, fileId) };
     let live = true;
-    api.detectionPreview(scanId, fileId).then((p) => { if (live) setPreview(p); }).catch((caught) => {
+    asked.current.answer.then((p) => { if (live) setPreview(p); }).catch((caught) => {
       if (!live) return;
       const copy = errorCopy(caught instanceof ApiError ? caught.code : "unexpected_error");
       setProblem(`${copy.title} ${copy.fix}`.trim());
