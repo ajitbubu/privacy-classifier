@@ -1659,3 +1659,14 @@ td.rs-type.cell-first { padding-left: 36px; }
 .action-menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none;
   border-radius: 6px; font: inherit; font-size: 14px; color: inherit; text-decoration: none; cursor: pointer; }
 .action-menu-item:hover, .action-menu-item:focus-visible { background: var(--muted, #f4f5f7); outline: none; }
+
+/* web W101 (canvas 06b): the Redacted Log's search, category dots and output */
+.log-search { position: relative; display: inline-flex; align-items: center; min-width: 260px; }
+.log-search > svg { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--muted-foreground); pointer-events: none; }
+.log-search input { padding-left: 36px; }
+.log-type { display: inline-flex; align-items: center; gap: 8px; }
+.log-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--cc, var(--cat-pi)); }
+.log-dot.cat-pi { --cc: var(--cat-pi); } .log-dot.cat-phi { --cc: var(--cat-phi); } .log-dot.cat-pfi { --cc: var(--cat-pfi); }
+.log-dot.cat-sens { --cc: var(--cat-sens); } .log-dot.cat-oid { --cc: var(--cat-oid); } .log-dot.cat-cred { --cc: var(--cat-cred); }
+.log-dot.cat-custom { --cc: var(--cat-custom); }
+.log-out { font-weight: 600; }

@@ -224,14 +224,14 @@ test("3. preview → approve → run → download", async ({ page }) => {
   // web W13 (PRD R5): What Was Redacted is the Redacted Log, a row per value: what the copy
   // holds, the value's shape, file and place, style and approver; never the value.
   await page.getByRole("tab", { name: /^Redacted Log/ }).click();  // web W12, W72: its own tab
-  const log = page.locator("section", { has: page.getByRole("heading", { name: "Redacted Log" }) });
+  const log = page.locator("section", { has: page.getByRole("heading", { name: "What Was Redacted" }) });  // web W101
   const email = log.getByRole("row", { name: /Email address.*\[EMAIL ADDRESS\].*XXXX\.XXXXXX@XXXXXXX\.XXX.*notes\.txt.*Label/ });
   await expect(email).toBeVisible();
-  await expect(email).toContainText("Approved by Priya N.");
+  await expect(email).toContainText("Priya N.");
   await expect(log).not.toContainText("Phone number");  // kept, so not in the log
   await expect(log).not.toContainText("Company helpline");  // the reviewer's reason is not in the log
   await noRawValues(page);
-  const logCsv = await log.getByRole("link", { name: /Export CSV/ }).getAttribute("href");
+  const logCsv = await log.getByRole("link", { name: /Export/ }).getAttribute("href");
   const logText = await (await page.request.get(logCsv!, { headers: { "X-PII-CSRF": "1" } })).text();
   expect(logText.split("\n")[0].trim()).toBe(
     "data_type,masked_output,shape,file,location,style,drawn,redacted_ms,approved_by");

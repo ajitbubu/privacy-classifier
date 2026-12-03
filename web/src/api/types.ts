@@ -256,6 +256,8 @@ export interface Results {
 export interface RedactedLogRow {
   id: string; entity: string; shape: string | null; masked_output: string | null;
   file_id: string; file: string; locus: string; style: Style | null;
+  /** web W101: the place in words ("Page 4"). */
+  place?: string;
   drawn: "text" | "boxes" | "removed"; redacted_ms: number | null; approved_by: string;
 }
 export interface RedactedLog {
@@ -263,7 +265,7 @@ export interface RedactedLog {
   run: { id: string; approved_by: string; approved_ms: number } | null;
   files_state: "present" | "deleting" | "deleted" | null;
 }
-export interface RedactedLogQuery { entity?: string; file_id?: string; style?: Style; offset?: number }
+export interface RedactedLogQuery { entity?: string; file_id?: string; style?: Style; q?: string; offset?: number }
 
 /** web W33 (K20): a detection in a file's text. Offsets are into its section's text. */
 export interface DocumentSpan {

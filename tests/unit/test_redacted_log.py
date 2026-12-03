@@ -73,6 +73,23 @@ def test_filters_and_pages(client):  # noqa: F811
     assert [r["file"] for r in everything["rows"]][0] == "a.txt"  # file order, then place
 
 
+# web W101 (canvas 06b): search by file or place, any case; a % or _ is a letter, not a wildcard;
+# each row says its place in words
+def test_search_by_file_or_place(client):  # noqa: F811
+    scan_id = scanned(client, [("a.txt", TXT), ("b_1.txt", f"Write to {EMAIL}\n".encode())])
+    redact(client, scan_id)
+    everything = log(client, scan_id).json()
+    in_b = log(client, scan_id, q="B_1").json()
+    assert {r["file"] for r in in_b["rows"]} == {"b_1.txt"} and in_b["total"] == 1
+    assert log(client, scan_id, q="%").json()["total"] == 0
+    assert log(client, scan_id, q="b_").json()["total"] == 1
+    assert log(client, scan_id, q="a_").json()["total"] == 0  # "_" is not any letter
+    assert log(client, scan_id, q="text").json()["total"] == everything["total"]  # the place
+    assert {r["place"] for r in everything["rows"]} == {"Text"}
+    exported = client.get(f"/v1/upload-scans/{scan_id}/redacted-log.csv", params={"q": "b_1"}, headers=NAMED)
+    assert len(list(csv.reader(io.StringIO(exported.text)))) == 2  # the header and the one row
+
+
 # web W13: only what was redacted; kept values and values awaiting approval are not rows
 def test_kept_and_unapproved_values_are_not_in_the_log(client):  # noqa: F811
     scan_id = scanned(client)
