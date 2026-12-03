@@ -1465,8 +1465,9 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
         entry[1][(span.start, span.end)] = span
     for paragraph, items in edits.values():
         ordered_items = sorted(items.items())
-        for (a, _b), (c, _d) in zip(ordered_items, ordered_items[1:]):
-            if c < _b:
+        # Each item is ((start, end), span): a span may not start before the last one ends.
+        for ((_a, b), _span), ((c, _d), _next) in zip(ordered_items, ordered_items[1:]):
+            if c < b:
                 raise RedactionError("overlapping_spans")
         runs = _docx_runs(paragraph)
         texts = [r.text for r in runs]
