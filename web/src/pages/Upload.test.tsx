@@ -216,6 +216,21 @@ describe("Upload", () => {
     expect(removeDraftFile).toHaveBeenCalledTimes(3);
   });
 
+  // web W106 (canvas 01): a file says what it is under its name, and its own time left
+  it("gives each file a second line and its own time left while it uploads", async () => {
+    const finish = heldUpload();
+    renderPage();
+    await add(file("notes.txt", 100));
+    const table = await screen.findByRole("table", { name: "Added files" });
+    const row = within(table).getByText("notes.txt").closest("tr")!;
+    expect(within(row).getByText("1 file")).toBeTruthy();
+    const start = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(start + 6_000);  // 40% sent in 6 s: 9 s to go
+    await waitFor(() => expect(within(row).getByText("40% · under a minute left")).toBeTruthy(), { timeout: 3000 });
+    vi.restoreAllMocks();
+    finish();
+  });
+
   // PRD U9: the person names the upload
   it("names the upload, and renames it once it exists", async () => {
     renderPage();

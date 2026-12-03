@@ -175,7 +175,10 @@ describe("Running Scans", () => {
     await act(async () => {
       await userEvent.setup().click(screen.getByRole("tab", { name: /Completed 1/ }));
     });
-    expect(screen.getByRole("table", { name: "Completed scans" })).toBeTruthy();
+    const table = screen.getByRole("table", { name: "Completed scans" });
+    // web W106 (canvas 05): nothing here can be paused or stopped, so no empty select column
+    expect(within(table).getAllByRole("columnheader")[0].textContent).toBe("Scan");
+    expect(within(table).queryByRole("checkbox")).toBeNull();
   });
 
   // PRD S8

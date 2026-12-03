@@ -1719,3 +1719,7 @@ td.rs-type.cell-first { padding-left: 36px; }
 .as-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border);
   border-radius: var(--radius-md); background: var(--card); }
 .as-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+
+/* web W106 (canvas 01): an added file's second line */
+.up-file { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.up-file-sub { font-size: 12px; }

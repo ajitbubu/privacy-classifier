@@ -459,6 +459,7 @@ export function RunningScans() {
   };
 
   const loading = !data || !runs.data;
+  const picking = !loading && actionable.length > 0;  // web W106: no empty select column
   return (
     <>
       <PageHeader title="Running Scans" meta="See every scan, how far it has got, and pause, resume or stop it."
@@ -548,14 +549,15 @@ export function RunningScans() {
             <Table aria-label={`${TABS.find((t) => t.id === tab)!.label} scans`}>
               <TableHeader>
                 <TableRow>
-                  <TableHead className="sc-pick">
-                    {actionable.length > 0 && (
+                  {/* web W106 (canvas 05): the select column only when a scan here can be selected */}
+                  {picking && (
+                    <TableHead className="sc-pick">
                       <Checkbox aria-label="Select every scan you can control"
                                 checked={chosen.length > 0 && chosen.length === actionable.length}
                                 indeterminate={chosen.length > 0 && chosen.length < actionable.length}
                                 onCheckedChange={(on: boolean) => setSelected(new Set(on ? actionable.map((r) => r.key) : []))} />
-                    )}
-                  </TableHead>
+                    </TableHead>
+                  )}
                   <TableHead className="cell-first">Scan</TableHead>
                   <TableHead>State</TableHead>
                   <TableHead>Progress</TableHead>
@@ -567,16 +569,18 @@ export function RunningScans() {
               </TableHeader>
               <TableBody>
                 {loading && (
-                  <TableRow><TableCell colSpan={8} className="cell-first"><span className="muted">Loading scans…</span></TableCell></TableRow>
+                  <TableRow><TableCell colSpan={picking ? 8 : 7} className="cell-first"><span className="muted">Loading scans…</span></TableCell></TableRow>
                 )}
                 {!loading && rows.map((row) => (
                   <TableRow key={row.key}>
-                    <TableCell className="sc-pick">
-                      {actionable.includes(row) && (
-                        <Checkbox aria-label={`Select ${row.name}`} checked={selected.has(row.key)}
-                                  onCheckedChange={(on: boolean) => pick(row.key, on)} />
-                      )}
-                    </TableCell>
+                    {picking && (
+                      <TableCell className="sc-pick">
+                        {actionable.includes(row) && (
+                          <Checkbox aria-label={`Select ${row.name}`} checked={selected.has(row.key)}
+                                    onCheckedChange={(on: boolean) => pick(row.key, on)} />
+                        )}
+                      </TableCell>
+                    )}
                     <TableCell className="cell-first">
                       <span className="cell-stack">
                         {row.link ? <Link className="scan-name" to={row.link}>{row.name}</Link>
