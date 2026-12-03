@@ -876,10 +876,6 @@ describe("queuedText", () => {
     const region = screen.getByRole("region", { name: "Available Connectors" });
     expect(region.querySelectorAll(".src-cat-card").length).toBe(CONNECTORS.length);
     expect(region.closest("[role=dialog]")).toBeNull();
-    // Add Source takes you to the catalog's search, on the page; nothing opens over it
-    await user.click(screen.getAllByRole("button", { name: /Add Source/ })[0]);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(within(region).getByRole("searchbox", { name: "Search connectors" }));
     await user.click(within(region).getByRole("tab", { name: /^Database/ }));
     const cards = [...region.querySelectorAll<HTMLElement>(".src-cat-card")];
     expect(cards.every((c) => c.textContent?.includes("Database"))).toBe(true);
@@ -1019,5 +1015,70 @@ describe("Source rows by state", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(button);
+  });
+});
+
+// web W105 (canvas 00c, 00d): Add Source opens Add a Source; a connector chosen there is step 2
+describe("Add a Source", () => {
+  it("lists every connector by kind, searchable, with what is connected, and opens one as step 2", async () => {
+    mockFetch({
+      "GET /v1/sources": { sources: [source("p", { name: "payroll", kind: "sql" })] },
+      "GET /v1/saved-sources": { saved_sources: [] }, "GET /v1/source-forms": FORMS,
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await connections();
+    await user.click(screen.getAllByRole("button", { name: /Add Source/ })[0]);
+    const step1 = await screen.findByRole("dialog", { name: "Add a Source" });
+    expect(step1.textContent).toContain("Step 1 of 2");
+    expect(within(step1).getByRole("list", { name: "Steps" }).textContent).toContain("2 · Connect and Schedule");
+    const search = within(step1).getByRole("searchbox", { name: "Search connectors" });
+    expect(document.activeElement).toBe(search);
+    expect(within(step1).getAllByRole("button", { name: /^Connect / })).toHaveLength(CONNECTORS.length);
+    // the SQL card has the payroll source; each kind under its own heading
+    const sql = within(step1).getByRole("button", { name: "Connect SQL database" }).closest("li")!;
+    expect(sql.textContent).toContain("1 connected");
+    expect(sql.textContent).toContain("A read-only database user");
+    expect(within(step1).getByRole("heading", { name: /Database · Tables and collections/ })).toBeTruthy();
+    await user.type(search, "mongo");
+    expect(within(step1).getAllByRole("button", { name: /^Connect / }).map((b) => b.getAttribute("aria-label")))
+      .toEqual(["Connect MongoDB"]);
+    await user.clear(search);
+    await user.type(search, "nothing like it");
+    expect(within(step1).getByRole("status").textContent).toContain("No connector matches");
+    await user.clear(search);
+    await user.click(within(step1).getByRole("button", { name: "Connect SQL database" }));
+    const step2 = await screen.findByRole("dialog", { name: "Connect SQL database" });
+    expect(screen.queryByRole("dialog", { name: "Add a Source" })).toBeNull();
+    expect(step2.textContent).toContain("Step 2 of 2");
+    expect(step2.textContent).toContain("Database · A read-only database user");
+    expect(within(step2).getByRole("listitem", { current: "step" }).textContent).toBe("2 · Connect and Schedule");
+    await user.click(within(step2).getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("dialog", { name: "Add a Source" })).toBeTruthy();
+    expect(screen.queryByRole("dialog", { name: "Connect SQL database" })).toBeNull();
+  });
+
+  it("gives anyone else the job file as step 2", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [] } });
+    renderPage("viewer");
+    const user = userEvent.setup();
+    await user.click((await screen.findAllByRole("button", { name: /Add Source/ }))[0]);
+    const step1 = await screen.findByRole("dialog", { name: "Add a Source" });
+    await user.click(within(step1).getByRole("button", { name: "View job file for MongoDB" }));
+    const step2 = await screen.findByRole("dialog", { name: "Add MongoDB With a Job File" });
+    expect(step2.textContent).toContain("Step 2 of 2");
+    await user.click(within(step2).getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("dialog", { name: "Add a Source" })).toBeTruthy();
+  });
+
+  it("is not step 2 when a connector is set up from the catalog on the page", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [] }, "GET /v1/saved-sources": { saved_sources: [] },
+                "GET /v1/source-forms": FORMS });
+    renderPage("admin");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Set up SQL database" }));
+    const panel = await screen.findByRole("dialog", { name: "SQL database configuration" });
+    expect(panel.textContent).not.toContain("Step 2 of 2");
+    expect(within(panel).queryByRole("button", { name: "Back" })).toBeNull();
   });
 });
