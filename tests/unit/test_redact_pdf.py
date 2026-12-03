@@ -4,6 +4,7 @@ scanned-page tests need the Tesseract binary."""
 
 import io
 import shutil
+import sys
 
 import pypdfium2 as pdfium
 import pytest
@@ -298,6 +299,23 @@ def test_a_line_end_hyphen_is_read_as_a_hyphen():
     assert EMAIL not in page_text(redacted.data)
 
 
+@pytest.mark.parametrize("font", [b"Helvetica", b"Times-Roman"])
+def test_a_comma_right_after_a_value_is_not_text_under_its_box(monkeypatch, font):
+    """gap T106: at body-text sizes a box's padding reached the centre of the comma written
+    right after a value, and the file was refused as kept text under a box. The padding now
+    stops at the kept word beside it; the comma stays, the value goes."""
+    monkeypatch.setattr(sys.modules[__name__], "FONT",
+                        b"<< /Type /Font /Subtype /Type1 /BaseFont /" + font + b" >>")
+    line = f"Contact {EMAIL}, phone {PHONE}, today"
+    data = build([f"BT /F1 10 Tf 40 720 Td 18 TL (Record) Tj T* ({line}) Tj ET".encode()])
+    spans = spans_for(data)
+    assert {"EMAIL", "PHONE"} <= {span.entity for span in spans}
+    redacted = WRITERS[".pdf"](data, spans)
+    text = page_text(redacted.data)
+    assert EMAIL not in text and "98765" not in text
+    assert text.count(",") == 2
+
+
 def test_a_box_that_was_not_drawn_fails_the_check(monkeypatch):
     from PIL import ImageDraw
 
@@ -372,7 +390,8 @@ def test_a_visible_character_with_no_box_refuses_the_file(monkeypatch):
         box = real(self, index, loose=loose)
         if not seen and chr(pdfium.raw.FPDFText_GetUnicode(self, index)) == "@":
             seen.append(index)
-            return (box[0], box[1], box[0], box[3])  # no width
+        if index in seen:  # the first "@" has no width, however often it is asked for
+            return (box[0], box[1], box[0], box[3])
         return box
 
     monkeypatch.setattr(pdfium.PdfTextPage, "get_charbox", flat_once)

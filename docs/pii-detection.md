@@ -349,7 +349,9 @@ saved policy can also set a decision and style per data type.
   Form XObjects and /ActualText fall back to whole-page images. The scan's text (pypdf) and the
   writer's (PDFium) must hold the same characters; a block PDFium orders elsewhere is placed only
   when it matches one block on the other side and occurs once in each reading, and PDFium's
-  line-end hyphen counts as "-" (gap T106). Some layouts are refused rather than half-redacted.
+  line-end hyphen counts as "-" (gap T106). A box's padding stops at kept text beside it on the
+  line, so a comma right after a value is not taken for text under the box (gap T106). Some
+  layouts are refused rather than half-redacted.
 - **Images** (`redact_image.py`). Black boxes cover the OCR word boxes, whatever the style.
   This uses Tesseract only. The text read again from the saved pixels must match the scan's
   keyed hash, or the file is refused.

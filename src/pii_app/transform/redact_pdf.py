@@ -52,6 +52,7 @@ and is not found; a PDF whose text PDFium orders differently from the scan
 """
 
 import io
+import math
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
@@ -208,9 +209,28 @@ def _native_runs(text: str, spans: "list[Span]", at: dict[int, list[int]], textp
     return runs
 
 
+def _clear_of(box: tuple[int, int, int, int], kept: "Iterable[Run]",
+              size: tuple[int, int]) -> tuple[int, int, int, int]:
+    """gap T106: a line's box padded, but the padding stops at a kept word beside it on the
+    line: at small sizes it reached the centre of a comma written right after a value, which
+    the check below then took for kept text under a box. A kept word whose centre is inside
+    the box itself is still refused there."""
+    left, top, right, bottom = _padded(box, size)
+    for _word, (x0, y0, x1, y1) in kept:
+        if not _same_line(box, (x0, y0, x1, y1)):
+            continue
+        middle = (x0 + x1) / 2
+        if middle >= box[2]:
+            right = max(box[2], min(right, int(x0)))
+        elif middle < box[0]:
+            left = min(box[0], max(left, math.ceil(x1)))
+    return left, top, right, bottom
+
+
 def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], textpage: Any,
-                  conv: Any, size: tuple[int, int]) -> list[Rect]:
-    """(pixel box, covered text) for each line of each span on a page read as text."""
+                  conv: Any, size: tuple[int, int], kept: "Iterable[Run]" = ()) -> list[Rect]:
+    """(pixel box, covered text) for each line of each span on a page read as text; the
+    padding stops at the kept words given (gap T106)."""
 
     from .redact import RedactionError
 
@@ -238,8 +258,8 @@ def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], text
         if not lines:
             raise RedactionError("position_unmapped")
         covered = text[span.start:span.end]
-        rects += [(_padded((int(line[0]), int(line[1]), int(line[2] + 1), int(line[3] + 1)),
-                           size), covered) for line in lines]
+        rects += [(_clear_of((int(line[0]), int(line[1]), int(line[2] + 1), int(line[3] + 1)),
+                             kept, size), covered) for line in lines]
     return rects
 
 
@@ -272,9 +292,9 @@ def _native_frame(page: Any, text: str,
                     raise  # its boxes cannot be placed: refused, as before
                 at = {}  # gap T69: a page without findings PDFium reads differently gets no layer
             conv = bitmap.get_posconv(page)
-            if spans:
-                rects = _native_rects(text, spans, at, textpage, conv, frame.size)
             runs = _native_runs(text, spans, at, textpage, conv)  # gap T69
+            if spans:
+                rects = _native_rects(text, spans, at, textpage, conv, frame.size, runs)
         finally:
             textpage.close()
     finally:
