@@ -271,7 +271,7 @@ test("4. style options: chosen in the redaction job, shown in Preview, written t
   await choose("Asterisk character", /^#/);
   await choose("Asterisk length", "Fixed (8 characters)");  // web K17, W9
   // The live examples follow the options (PRD X8).
-  const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
+  const compare = page.locator("section", { has: page.getByRole("heading", { name: "Compare All Styles" }) });
   await expect(compare.locator(".compare-row--on dd")).toHaveText(/^########(, ########)*$/);
   await shot(page, "12-style-options");
 
@@ -355,10 +355,8 @@ test("7. numbered labels: one value, one number, in every file", async ({ page }
   // web W32 (K19): redaction is its own job, started from the results
   await page.getByRole("link", { name: "Start Redaction Job" }).first().click();
   await expect(page.getByRole("heading", { name: "Redaction Style" })).toBeVisible();
-  const numbering = page.getByRole("group", { name: "Label numbering" });
-  await numbering.getByRole("button").first().click();
-  await numbering.getByRole("option", { name: "Number each value" }).click();
-  const compare = page.locator("section", { has: page.getByRole("heading", { name: "How Each Style Looks" }) });
+  await page.getByRole("switch", { name: "Number each label" }).click();  // web W102: a switch, as drawn
+  const compare = page.locator("section", { has: page.getByRole("heading", { name: "Compare All Styles" }) });
   await expect(compare.locator(".compare-row--on dd")).toContainText("[EMAIL ADDRESS 1]");
 
   await page.getByRole("button", { name: /Continue to Review/ }).first().click();

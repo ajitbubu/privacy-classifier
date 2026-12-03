@@ -30,7 +30,7 @@ const DONE = { id: "s1", name: "Q3", state: "completed", files_state: "present",
 // What detection found: the job offers styles for these types only.
 const FOUND = { by_type: ["PERSON", "PHONE", "EMAIL", "BANK_ACCOUNT"].map((entity) => (
   { entity, detected: 1, redacted: 0, not_redacted: 0, awaiting: 1 })) };
-/** The example sentence of one style in "How Each Style Looks". */
+/** The example sentence of one style in "Compare All Styles". */
 const example = (list: HTMLElement, style: string) =>
   within(list).getByText(style, { selector: "dt" }).parentElement!.querySelector("dd")!.textContent;
 const LIMITS = { styles: ["blackout", "asterisks", "label", "partial", "generalize"] };
@@ -42,7 +42,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
   it("offers Hash and Pseudonymize only when the server has their key", async () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": DONE, "GET /v1/limits": LIMITS });
     renderPage();
-    const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
+    const list = (await screen.findByRole("heading", { name: "Compare All Styles" })).closest("section")!;
     expect(example(list, "Generalize")).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
     expect(within(list).queryByText("Hash", { selector: "dt" })).toBeNull();
     expect(within(list).queryByText("Pseudonymize", { selector: "dt" })).toBeNull();
@@ -54,7 +54,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": DONE,
                 "GET /v1/limits": { styles: [...LIMITS.styles, "pseudonymize", "hash"] } });
     renderPage();
-    const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
+    const list = (await screen.findByRole("heading", { name: "Compare All Styles" })).closest("section")!;
     await waitFor(() => expect(screen.getAllByRole("radio")).toHaveLength(7));
     expect(example(list, "Hash")).toBe("5f1c9a20e7b3d846, 5f1c9a20e7b3d846, 5f1c9a20e7b3d846");
     expect(example(list, "Pseudonymize")).toMatch(/^\[PERSON 5F1C9A20E7B3\], \[PHONE NUMBER 5F1C9A20E7B3\]/);
@@ -64,7 +64,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
   it("previews every style and is the first step of the redaction job", async () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": DONE });
     renderPage();
-    const compare = await screen.findByRole("heading", { name: "How Each Style Looks" });
+    const compare = await screen.findByRole("heading", { name: "Compare All Styles" });
     const list = compare.closest("section")!;
     expect(example(list, "Label")).toBe("[PERSON], [PHONE NUMBER], [EMAIL ADDRESS]");
     expect(within(list).getByText(/\+\*\* \*\*\*\*\* \*····/)).toBeTruthy();  // web K1
@@ -79,7 +79,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": { ...DONE, config: {
       ...DONE.config, style: "asterisks", style_options: { asterisk_char: "#", asterisk_fixed: true } } } });
     renderPage();
-    const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
+    const list = (await screen.findByRole("heading", { name: "Compare All Styles" })).closest("section")!;
     expect((screen.getByRole("radio", { name: /Asterisks/ }) as HTMLInputElement).checked).toBe(true);
     expect(within(list).getByText("########, ########, ########")).toBeTruthy();
   });
@@ -89,7 +89,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
     mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/upload-scans/s1": { ...DONE, config: {
       ...DONE.config, style: "partial", style_options: { partial_names: true } } } });
     renderPage();
-    const list = (await screen.findByRole("heading", { name: "How Each Style Looks" })).closest("section")!;
+    const list = (await screen.findByRole("heading", { name: "Compare All Styles" })).closest("section")!;
     expect(example(list, "Partial Mask")).toMatch(/^·\*{4} ·\*{5}/);
     expect(screen.getByText(/this is\s+not anonymous/)).toBeTruthy();
   });
@@ -104,7 +104,7 @@ describe("Redaction Style (redaction job, step 1)", () => {
     renderPage();
     await user.click(await screen.findByRole("radio", { name: /Black Out/ }));
     await user.type(screen.getByRole("textbox", { name: "Label text for Phone number" }), "<TEL> ");
-    const list = screen.getByRole("heading", { name: "How Each Style Looks" }).closest("section")!;
+    const list = screen.getByRole("heading", { name: "Compare All Styles" }).closest("section")!;
     expect(example(list, "Label")).toBe("[PERSON], [TEL ], [EMAIL ADDRESS]");
     await user.click(screen.getAllByRole("button", { name: /Continue to Review/ })[0]);
     expect(await screen.findByText("Preview page")).toBeTruthy();
@@ -217,6 +217,23 @@ describe("Redaction Style (redaction job, step 1)", () => {
   });
 });
 
+// web W102 (the canvas's 03): Label Options as button groups and a switch, live in the examples
+describe("Label options", () => {
+  it("changes the brackets, case and numbering with buttons and a switch", async () => {
+    const user = userEvent.setup();
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/upload-scans/s1/results": FOUND, "GET /v1/limits": LIMITS,
+                "GET /v1/upload-scans/s1": DONE });
+    renderPage();
+    const brackets = await screen.findByRole("group", { name: "Brackets" });
+    await user.click(within(brackets).getByRole("button", { name: "< >" }));
+    expect(within(brackets).getByRole("button", { name: "< >" }).getAttribute("aria-pressed")).toBe("true");
+    await user.click(within(screen.getByRole("group", { name: "Label case" })).getByRole("button", { name: "Title Case" }));
+    await user.click(screen.getByRole("switch", { name: "Number each label" }));
+    const after = screen.getByRole("complementary", { name: "Live Example" }).querySelector("[aria-live]")!;
+    expect(after.textContent).toContain("<Email Address 1>");
+  });
+});
+
 // web W86 (the handoff's 4-step wizard): Redaction Style before the scan, then Start Scan
 describe("Choose Redaction Style (new scan, step 3)", () => {
   const DRAFT = { id: "s1", name: "Q3", state: "draft", files_state: "present", files_total: 2, config: {} };
@@ -245,6 +262,31 @@ describe("Choose Redaction Style (new scan, step 3)", () => {
     // Review of PR #9: a style never becomes a decision to redact
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/decisions/"))).toBe(false);
     await waitFor(() => expect(window.sessionStorage.getItem("pii-setup:s1")).toBeNull());
+  });
+
+  // web W102 (the canvas's 03): Preview on a Sample Page: the first file's first part as shapes,
+  // and as the chosen style writes it, for what the level and data types keep
+  it("previews the chosen style on a sample page before the scan", async () => {
+    const user = userEvent.setup();
+    saveSetup("s1", { ...defaultSetup(CATALOG), selected: ["EMAIL", "PHONE"], mode: "balanced", style: "label",
+                      overrides: { PHONE: "blackout" } });
+    const shapes = "Write to XXXX@XXXXXXX.XXX or +XX XXXXX";
+    const preview = { file_id: "f1", name: "notes.txt", place: null, more_places: false, read_from_image: false,
+      sections: [{ segment_id: "text", where: "Text", text: shapes }], page: null, unavailable_reason: null,
+      candidates: [
+        { segment_id: "text", start: 9, end: 25, entity: "EMAIL", type_name: "Email address", category: "pi",
+          source: "rules", score: null, validation: "", review: false, kept: { strict: true, balanced: true, broad: true }, rects: [] },
+        { segment_id: "text", start: 29, end: 38, entity: "PHONE", type_name: "Phone number", category: "pi",
+          source: "rules", score: null, validation: "", review: false, kept: { strict: true, balanced: true, broad: true }, rects: [] }] };
+    mockFetch({ "GET /v1/catalog": CATALOG, "GET /v1/limits": LIMITS,
+                "GET /v1/upload-scans/s1": { ...DRAFT, files: [{ id: "f1", size_bytes: 10 }] },
+                "POST /v1/upload-scans/s1/files/f1/detection-preview": preview });
+    renderStep();
+    await user.click(await screen.findByRole("button", { name: "Preview on a Sample Page" }));
+    const dialog = await screen.findByRole("dialog", { name: "Preview on a Sample Page" });
+    expect(await within(dialog).findByText(shapes)).toBeTruthy();
+    expect(within(dialog).getByText("Write to [EMAIL ADDRESS] or █████████")).toBeTruthy();
+    expect(dialog.textContent).toContain("2 values would be redacted here.");
   });
 
   it("opens the redaction job's own style page for a scan that has started", async () => {

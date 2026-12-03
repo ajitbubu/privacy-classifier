@@ -21,7 +21,7 @@
  * type are under Advanced, open when the scan's style or per-type styles live there.
  */
 import { ArrowDown, ArrowLeft, ArrowRight, Info, Play } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
@@ -29,8 +29,9 @@ import type { Catalog, Scan, Style, StyleOptions } from "../api/types";
 import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
 import { Steps } from "../components/Steps";
+import { StyleSamplePage } from "../components/StyleSamplePage";
 import { errorCopy } from "../copy/errors";
-import { Badge, Button, Input, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Badge, Button, Input, Select, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { CATEGORY_SHORT, clearSetup, loadSetup, packTypes, saveSetup, scanConfig, sentOptions, type Setup,
@@ -162,7 +163,7 @@ export function PreScanStyle() {
 
   return <StyleForm catalog={catalogData} setup={setup} starting={starting} problem={problem} scanId={id}
                     scanName={scan.data.name} canSave={can("reviewer")} styles={availableStyles(limits.data)}
-                    prescan={{ uploading }}
+                    prescan={{ uploading, sampleFileId: scan.data.files?.find((f) => f.size_bytes > 0)?.id }}
                     onChange={setSetup} onBack={() => navigate(`/scans/${id}/configure`)}
                     onStart={() => void start(setup)} />;
 }
@@ -172,11 +173,12 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
   catalog: Catalog; setup: Setup; starting: boolean; problem: string | null; styles?: Style[];
   scanId?: string; scanName?: string; canSave?: boolean;
   /** web W86: before the scan (the wizard's step 3), with the files still uploading */
-  prescan?: { uploading: number };
+  prescan?: { uploading: number; sampleFileId?: string };
   onChange: (next: Setup) => void; onBack: () => void; onStart: () => void;
 }) {
   const examples = exampleTypes(catalog.data_types, setup.selected);
   const [allRows, setAllRows] = useState(false);
+  const [sampling, setSampling] = useState(false);  // web W102
   const ordered = [...styles].sort((a, b) => (ORDER.indexOf(a) + 1 || 99) - (ORDER.indexOf(b) + 1 || 99));
   // web W72 (the canvas's Style Picker Card): the radio at the left, the name and what it does,
   // then an example box
@@ -298,24 +300,22 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
             {withOptions.includes("label") && (
             <fieldset>
               <legend>Label</legend>
-              <label>Brackets
-                <Select className="h44" size="lg" aria-label="Label brackets" value={options.label_brackets}
-                        onValueChange={(v: string) => setOption("label_brackets", v as StyleOptions["label_brackets"])}
-                        options={[{ value: "square", label: "[ ]" }, { value: "angle", label: "< >" },
-                                  { value: "curly", label: "{{ }}" }]} /></label>
-              <label>Case
-                <Select className="h44" size="lg" aria-label="Label case" value={options.label_case}
-                        onValueChange={(v: string) => setOption("label_case", v as StyleOptions["label_case"])}
-                        options={[{ value: "upper", label: "UPPER CASE" },
-                                  { value: "title", label: "Title Case" }]} /></label>
-              <label>Numbering
-                <Select className="h44" size="lg" aria-label="Label numbering"
-                        value={options.label_numbered ? "numbered" : "none"}
-                        onValueChange={(v: string) => setOption("label_numbered", v === "numbered")}
-                        options={[{ value: "none", label: "No numbers" },
-                                  { value: "numbered", label: "Number each value" }]} /></label>
-              <p className="muted">Numbered: the same value gets the same number everywhere in the
-                scan, so a reader can still follow who is who.</p>
+              {/* web W102 (the canvas's 03): button groups and a switch, as drawn */}
+              <Segmented label="Brackets" value={options.label_brackets}
+                         onChange={(v) => setOption("label_brackets", v as StyleOptions["label_brackets"])}
+                         options={[["square", "[ ]"], ["angle", "< >"], ["curly", "{{ }}"]]} />
+              <Segmented label="Label case" value={options.label_case}
+                         onChange={(v) => setOption("label_case", v as StyleOptions["label_case"])}
+                         options={[["upper", "UPPER CASE"], ["title", "Title Case"]]} />
+              <label className="style-switch">
+                <span className="cell-stack">
+                  <span className="cell-strong">Number each label</span>
+                  <span className="muted">The same value keeps the same number everywhere in the scan, for
+                    example [PERSON 1], [PERSON 2], so a reader can still follow who is who.</span>
+                </span>
+                <Switch checked={options.label_numbered} aria-label="Number each label"
+                        onCheckedChange={(on: boolean) => setOption("label_numbered", on)} />
+              </label>
             </fieldset>
             )}
             {withOptions.includes("partial") && (
@@ -416,7 +416,7 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
             <span className="ex live-box live-box--after" aria-live="polite">{sentence(setup.style)}</span>
           </div>
           <section aria-labelledby="compare-title" className="live-compare">
-            <h3 id="compare-title" className="live-label">How Each Style Looks</h3>
+            <h3 id="compare-title" className="live-label">Compare All Styles</h3>
             <dl className="compare">
               {styles.map((s) => (
                 <div key={s} className={s === setup.style ? "compare-row compare-row--on" : "compare-row"}>
@@ -443,9 +443,34 @@ export function StyleForm({ catalog, setup, starting, problem, onChange, onBack,
               uploading. The scan can start once {prescan.uploading === 1 ? "it has" : "they have"}.
             </span>
           )}
+          {/* web W102: the first uploaded file with these choices, before the scan */}
+          {prescan?.sampleFileId && (
+            <Button variant="outline" size="xl" onClick={() => setSampling(true)}>Preview on a Sample Page</Button>
+          )}
           {startButton}
         </div>
       </div>
+      {sampling && prescan?.sampleFileId && scanId && (
+        <StyleSamplePage scanId={scanId} fileId={prescan.sampleFileId} setup={setup} catalog={catalog}
+                         onClose={() => setSampling(false)} />
+      )}
     </>
+  );
+}
+
+/** web W102: one choice of a few, as a row of buttons (the canvas's 03 Label Options). */
+function Segmented({ label, value, options, onChange }: {
+  label: string; value: string; options: [string, string][]; onChange: (value: string) => void;
+}) {
+  const id = useId();  // an id never holds the label's spaces (aria-labelledby splits on them)
+  return (
+    <div className="seg-field">
+      <span className="seg-label" id={id}>{label}</span>
+      <div role="group" aria-labelledby={id} className="seg">
+        {options.map(([v, text]) => (
+          <button key={v} type="button" className="seg-btn" aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>
+        ))}
+      </div>
+    </div>
   );
 }

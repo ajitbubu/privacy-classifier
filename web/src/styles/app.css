@@ -1670,3 +1670,19 @@ td.rs-type.cell-first { padding-left: 36px; }
 .log-dot.cat-sens { --cc: var(--cat-sens); } .log-dot.cat-oid { --cc: var(--cat-oid); } .log-dot.cat-cred { --cc: var(--cat-cred); }
 .log-dot.cat-custom { --cc: var(--cat-custom); }
 .log-out { font-weight: 600; }
+
+/* web W102 (canvas 03): Label Options as button groups and a switch; the sample page */
+.seg-field { display: flex; flex-direction: column; gap: 6px; }
+.seg-label { font-weight: 600; font-size: 14px; }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.seg-btn { min-height: 40px; min-width: 52px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+.seg-btn[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.seg-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.style-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px;
+  border: 1px solid var(--border); border-radius: 12px; }
+.ssp-section { display: flex; flex-direction: column; gap: 8px; }
+.ssp-panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ssp-text { margin: 4px 0 0; padding: 12px; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--muted); font-size: 13px; }
+.ssp-text--after { border-color: var(--primary); background: var(--card); }
