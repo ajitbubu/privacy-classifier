@@ -348,7 +348,8 @@ saved policy can also set a decision and style per data type.
   back in as an invisible text layer, so the page stays searchable (gap T69). Rotated pages,
   Form XObjects and /ActualText fall back to whole-page images. The scan's text (pypdf) and the
   writer's (PDFium) must hold the same characters; a block PDFium orders elsewhere is placed only
-  when it matches one block on the other side and occurs once in each reading, and PDFium's
+  when it matches one block on the other side and occurs once in each reading (the copy's
+  read-back is held to the same rule), and PDFium's
   line-end hyphen counts as "-" (gap T106). A box's padding stops at kept text beside it on the
   line, so a comma right after a value is not taken for text under the box (gap T106). Some
   layouts are refused rather than half-redacted.

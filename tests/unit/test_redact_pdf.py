@@ -287,6 +287,26 @@ def test_a_reading_with_other_characters_or_an_ambiguous_move_is_still_refused(m
         assert error.value.code == "source_map_mismatch"
 
 
+def test_the_alignment_takes_unique_moved_blocks_only():
+    """gap T106: one rule for placing and for the read-back check."""
+    assert module._aligned("abcd", "abcd") == [(0, 0), (1, 1), (2, 2), (3, 3)]
+    assert sorted(module._aligned("Name:JoeEmail:x", "Email:xName:Joe")) == sorted(
+        [(i, i + 7) for i in range(8)] + [(8 + i, i) for i in range(7)])
+    for a, b in (("abcd", "abce"), ("abab", "baba"), ("xyabab", "abxyab"), ("abc", "ab")):
+        assert module._aligned(a, b) is None, (a, b)
+
+
+def test_the_read_back_takes_a_moved_block_but_nothing_else():
+    """gap T106: the copy is read by position, the layer was written in the scan's order."""
+    data = build([text_stream(["Name: Joe", "Email: x"])])
+    sizes = {0: (1, 1)}
+    module._verify(data, {}, sizes, None, {0: "Email: x Name: Joe"})
+    for layer in ("Name: Joe Email: xx", "Name: Joe Email:", "Name: Jo Email: xe"):
+        with pytest.raises(RedactionError) as error:
+            module._verify(data, {}, sizes, None, {0: layer})
+        assert error.value.code == "verification_failed"
+
+
 def test_a_line_end_hyphen_is_read_as_a_hyphen():
     """gap T106: PDFium reads a hyphen that ends a line as U+0002; the scan reads "-".
     Both the placing and the read-back check take it as "-"."""

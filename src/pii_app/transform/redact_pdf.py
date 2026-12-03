@@ -111,52 +111,55 @@ def _occurrences(text: str, piece: str) -> int:
     return count
 
 
-def _char_map(text: str, textpage: Any) -> dict[int, list[int]]:
-    """Scan text offset -> PDFium character indexes. The characters must be the scan's
-    (spaces and line breaks aside), else the file is refused (source_map_mismatch).
-
-    gap T106: the two readings may order a block differently (a label drawn after its value
-    but placed before it: the scan reads in drawing order, PDFium by position). Then the
-    characters must still be exactly the same, every block out of place must match exactly
-    one block on the other side, and its characters must occur only once in each reading (so
-    which copy moved is never a guess); anything else is refused. Positions are never found
-    by searching for a value: the whole page is aligned, block by block."""
+def _aligned(a: str, b: str) -> list[tuple[int, int]] | None:
+    """gap T106: (position in a, position in b) for every character of two readings of one
+    page, or None. The same characters in the same order align one to one. Two readings may
+    also order a block differently (a label drawn after its value but placed before it: the
+    scan reads in drawing order, PDFium by position): then the characters must still be
+    exactly the same, every block out of place must match exactly one block on the other
+    side, and its characters must occur only once in each reading (so which copy moved is
+    never a guess). Anything else: None. Nothing is searched for a value: the whole page is
+    aligned, block by block."""
     from difflib import SequenceMatcher
 
+    if a == b:
+        return [(i, i) for i in range(len(a))]
+    if sorted(a) != sorted(b):
+        return None
+    pairs: list[tuple[int, int]] = []
+    ours_left: list[tuple[int, int]] = []
+    theirs_left: list[tuple[int, int]] = []
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if tag == "equal":
+            pairs += [(i1 + k, j1 + k) for k in range(i2 - i1)]
+            continue
+        if i2 > i1:
+            ours_left.append((i1, i2))
+        if j2 > j1:
+            theirs_left.append((j1, j2))
+    used: set[tuple[int, int]] = set()
+    for i1, i2 in ours_left:
+        same = [(j1, j2) for j1, j2 in theirs_left if b[j1:j2] == a[i1:i2]]
+        if (len(same) != 1 or same[0] in used or _occurrences(a, a[i1:i2]) != 1
+                or _occurrences(b, a[i1:i2]) != 1):
+            return None
+        used.add(same[0])
+        pairs += [(i1 + k, same[0][0] + k) for k in range(i2 - i1)]
+    return pairs if len(used) == len(theirs_left) else None
+
+
+def _char_map(text: str, textpage: Any) -> dict[int, list[int]]:
+    """Scan text offset -> PDFium character indexes. The characters must be the scan's
+    (spaces and line breaks aside), in order or with whole blocks moved (`_aligned`), else
+    the file is refused (source_map_mismatch). Positions are never found by searching."""
     from .redact import RedactionError
 
     ours = [(c, offset) for offset, char in enumerate(text) for c in _plain(char)]
     theirs = [(c, index) for index in range(textpage.count_chars())
               for c in _plain(_unicode(textpage, index))]
-    a, b = [c for c, _ in ours], [c for c, _ in theirs]
-    pairs: list[tuple[int, int]] = []  # (position in ours, position in theirs)
-    if a == b:
-        pairs = [(i, i) for i in range(len(a))]
-    else:
-        if sorted(a) != sorted(b):
-            raise RedactionError("source_map_mismatch")
-        ours_left: list[tuple[int, int]] = []
-        theirs_left: list[tuple[int, int]] = []
-        for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
-            if tag == "equal":
-                pairs += [(i1 + k, j1 + k) for k in range(i2 - i1)]
-                continue
-            if i2 > i1:
-                ours_left.append((i1, i2))
-            if j2 > j1:
-                theirs_left.append((j1, j2))
-        used: set[tuple[int, int]] = set()
-        joined_a, joined_b = "".join(a), "".join(b)
-        for i1, i2 in ours_left:
-            piece = "".join(a[i1:i2])
-            same = [(j1, j2) for j1, j2 in theirs_left if b[j1:j2] == a[i1:i2]]
-            if (len(same) != 1 or same[0] in used or _occurrences(joined_a, piece) != 1
-                    or _occurrences(joined_b, piece) != 1):
-                raise RedactionError("source_map_mismatch")
-            used.add(same[0])
-            pairs += [(i1 + k, same[0][0] + k) for k in range(i2 - i1)]
-        if len(used) != len(theirs_left):
-            raise RedactionError("source_map_mismatch")
+    pairs = _aligned("".join(c for c, _ in ours), "".join(c for c, _ in theirs))
+    if pairs is None:
+        raise RedactionError("source_map_mismatch")
     at: dict[int, list[int]] = {}
     for i, j in sorted(pairs):
         at.setdefault(ours[i][1], []).append(theirs[j][1])
@@ -689,7 +692,9 @@ def _verify(output: bytes, boxes: dict[int, list[Rect]], sizes: dict[int, tuple[
             read = _plain_text(_read(textpage.get_text_range()))
             textpage.close()
             page.close()
-            if read != _plain_text(layers.get(index, "")):
+            # gap T106: the copy is read by position, the layer was written in the scan's
+            # order: the same characters, whole blocks at most moved (`_aligned`)
+            if _aligned(_plain_text(layers.get(index, "")), read) is None:
                 raise RedactionError("verification_failed")
         for index, rects in boxes.items():
             page = copy[index]
