@@ -569,9 +569,16 @@ export interface DetectionCandidate {
   segment_id: string; start: number; end: number; entity: string; type_name: string; category: string;
   source: "rules" | "model"; score: number | null; validation: string; review: boolean;
   kept: { strict: boolean; balanced: boolean; broad: boolean };
+  /** web W97: its boxes on the page (fractions); empty when not drawn there. */
+  rects: PageRect[];
 }
 export interface DetectionPreview {
   file_id: string; name: string; place: string | null; more_places: boolean; read_from_image: boolean;
-  sections: { segment_id: string; where: string; text: string }[];
-  candidates: DetectionCandidate[]; unavailable_reason: string | null;
+  /** `original`: web W97, a text format's original, only when a reviewer asked. */
+  sections: { segment_id: string; where: string; text: string; original?: string }[];
+  candidates: DetectionCandidate[];
+  /** web W97: a PDF's or image's first page as a picture (base64 JPEG), values painted out unless asked. */
+  page: { page: number; pages: number | null; method: string | null; before: string | null;
+          unavailable_reason: string | null } | null;
+  unavailable_reason: string | null;
 }

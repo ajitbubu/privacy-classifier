@@ -139,12 +139,12 @@ export function lineBoxes(rects: PageRect[]): PageRect[] {
   return out;
 }
 
-function pictureUrl(base64: string): string {
+export function pictureUrl(base64: string): string {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   return URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 }
 
-const place = (r: PageRect) => ({ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`,
+export const place = (r: PageRect) => ({ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`,
                                   width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` });
 
 const score = (d: PageDetection) => (d.score == null ? "" : ` ${Math.round(d.score * 100)}%`);

@@ -1949,10 +1949,13 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
 # on, as shapes, each candidate with the levels that keep it; Configure narrows it to the
 # person's choices. A draft only (a started scan has its results); a reviewer's (it runs the
 # model); one at a time, like /v1/scan. Nothing is stored; a detection failure is an error.
+# web W97: with a PDF's or image's first page as a picture, and `original` (Show Values), recorded.
 @app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/detection-preview", response_model=None)
-def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
+def post_detection_preview(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
                            actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
+    if original:  # web W97: the original is a named reviewer's
+        named_actor(actor)
     if scan["state"] != "draft":
         raise HTTPException(409, "scan_not_draft")
     file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
@@ -1962,8 +1965,16 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
         raise HTTPException(429, "scanner_busy")
     settings = request.app.state.settings
     try:
-        return detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
-                                 scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+        view = detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
+                                 scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
+                                 original, actor != SHARED_KEY_ACTOR)
+        # web W97 (K6): a page shown, or a text's original, is recorded (who and when, never it)
+        page = view.get("page")
+        if page and page["before"] is not None:
+            up.store.record_event(scan_id, "values_viewed" if original else "original_viewed", actor)
+        elif original and view["unavailable_reason"] is None:
+            up.store.record_event(scan_id, "original_viewed", actor)
+        return view
     except ScanError as exc:  # never zero candidates for a detector that failed
         raise HTTPException(422, exc.code) from None
     finally:

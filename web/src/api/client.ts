@@ -244,8 +244,10 @@ export const api = {
     request("PUT", `/v1/upload-scans/${id}/decisions/findings/${occurrence}`, body),
   // web W33 (K6, K20): shapes by default; the original (reviewer, recorded) on request
   // gap T74: one draft file's first place, detected at the Broad level, as shapes
-  detectionPreview: (id: string, fileId: string) =>
-    request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview`),
+  // web W97: `original`, a reviewer's Show Values / Show Original (recorded)
+  detectionPreview: (id: string, fileId: string, original = false) =>
+    request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview` +
+      (original ? "?original=true" : "")),
   fileDocument: (id: string, fileId: string, original = false, style?: Style) => {
     const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(style ? { style } : {}) });
     const qs = query.toString();

@@ -16,10 +16,20 @@ stored: the result exists only in the response.
 
 A place longer than MAX_PREVIEW_CHARS is refused, not cut. A model or detector failure is an
 error (ScanError), never zero candidates.
+
+web W97 (the design's Original File beside What We Detect): for a PDF or an image, the first
+page as a picture (transform/pages.render_page, in its own isolated child), every found value
+painted out on the server, and each candidate's boxes on it (`rects`, fractions of the page;
+empty for one not on the page, such as a form field). The picture is the original (K6): the
+route gives it to a named reviewer only and records the view. `original` (a reviewer's Show
+Values, web W95) leaves the values on the picture; for a text format it adds each section's
+original text (K20). A page that can't be drawn says why; the candidates stand without it.
 """
 
+import base64
 import logging
 import multiprocessing
+import re
 from typing import Any
 
 from ..audit.shape import shape_text
@@ -33,6 +43,8 @@ from ..resolution.resolve import NEEDS_PERSON
 from ..schema import Document, ScanError
 from ..settings import Settings
 from ..store.storage import EncryptedStorage, ObjectAccess, StorageError
+from ..store.store import canonical_position
+from . import pages
 from .preview import PREVIEW_POLL_SECONDS, PreviewLimits, place_of
 
 log = logging.getLogger(__name__)
@@ -66,7 +78,53 @@ PREVIEW_CHILD = _preview_child  # tests replace it
 
 def _unavailable(file: dict[str, Any], reason: str) -> dict[str, Any]:
     return {"file_id": file["id"], "name": file["display_name"], "place": None, "more_places": False,
-            "read_from_image": False, "sections": [], "candidates": [], "unavailable_reason": reason}
+            "read_from_image": False, "sections": [], "candidates": [], "page": None,
+            "unavailable_reason": reason}
+
+
+_PAGE = re.compile(r"^(?:pdf/page|image/frame)/(\d+)$")
+
+
+def _no_page(number: int, reason: str) -> dict[str, Any]:
+    return {"page": number, "pages": None, "method": None, "before": None, "unavailable_reason": reason}
+
+
+def _page(storage: EncryptedStorage, file: dict[str, Any], paths: dict[str, str],
+          candidates: list[dict[str, Any]], original: bool, named: bool,
+          limits: PreviewLimits) -> dict[str, Any] | None:
+    """web W97: the place's page as a picture with each candidate's boxes (see above); None
+    when the file is not a page format or the place is not a page. Sets each `rects`."""
+    if file["extension"] not in pages.PAGE_FORMATS:
+        return None
+    page_paths = [m for m in (_PAGE.match(path) for path in paths.values()) if m]
+    if not page_paths:
+        return None
+    number = int(page_paths[0].group(1))
+    locus = pages._locus(file["extension"], number)
+    if not named:  # the page is the original: a named reviewer's only
+        return _no_page(number, "named_actor_required")
+    placed: list[int] = []  # the candidates on this page, in the order sent
+    spans: list[pages.Placed] = []
+    for i, c in enumerate(candidates):
+        where, start, end = canonical_position(paths[c["segment_id"]], c["start"], c["end"])
+        if where == locus:
+            placed.append(i)
+            spans.append((start, end, False))
+    try:
+        status, result = run_isolated(
+            multiprocessing.get_context("spawn"), pages.PAGE_CHILD,
+            (storage.access(file["storage_key"]), file["extension"], number, spans, [], False, None,
+             limits.memory_mb, original),
+            limits.timeout_s, PREVIEW_POLL_SECONDS)
+    except StorageError:
+        status, result = "failed", "source_unavailable"
+    if status != "ok":
+        log.info("detection preview page failed")  # the code only
+        return _no_page(number, result if isinstance(result, str) else "source_unavailable")
+    for i, drawn in zip(placed, result["detections"], strict=True):
+        candidates[i]["rects"] = drawn["rects"]
+    return {"page": number, "pages": result["pages"], "method": result["method"],
+            "before": base64.b64encode(result["before"]).decode("ascii"), "unavailable_reason": None}
 
 
 def _strict_keeps(found: list[Any]) -> set[int]:
@@ -80,8 +138,10 @@ def _strict_keeps(found: list[Any]) -> set[int]:
 
 def detection_preview(storage: EncryptedStorage, pipeline: Pipeline, settings: Settings,
                       fingerprinter: Any, scan: dict[str, Any], file: dict[str, Any],
-                      limits: PreviewLimits | None = None) -> dict[str, Any]:
-    """The first place of one draft scan's file, detected at the Broad level (see above)."""
+                      limits: PreviewLimits | None = None, original: bool = False,
+                      named: bool = True) -> dict[str, Any]:
+    """The first place of one draft scan's file, detected at the Broad level (see above).
+    `named`: the caller is a named person, who may have the page (web W97)."""
     if scan["files_state"] != "present":
         return _unavailable(file, "files_deleted")
     if file["size_bytes"] > MAX_BYTES:
@@ -124,11 +184,17 @@ def detection_preview(storage: EncryptedStorage, pipeline: Pipeline, settings: S
             # gap T33: kept for a person to decide, as an upload scan's results show it
             "validation": f.validation, "review": f.validation in NEEDS_PERSON,
             "kept": {"strict": i in strict, "balanced": f.validation != BROAD_ONLY, "broad": True},
+            "rects": [],  # web W97: set when drawn on the page
         })
+    page = _page(storage, file, {s.id: s.anchor.path for s in segments}, candidates, original, named,
+                 limits)
     log.info("detection preview", extra={"scan_id": scan["id"], "candidates": len(candidates)})
     return {"file_id": file["id"], "name": file["display_name"], "place": place_of(segments[0].anchor.path).label,
             "more_places": len(set(places)) > 1 or len(document.segments) > len(segments),
             "read_from_image": any(s.method.endswith("_ocr") for s in segments),
             "sections": [{"segment_id": s.id, "where": place_of(s.anchor.path).where,
-                          "text": shape_text(s.text)} for s in segments],
-            "candidates": candidates, "unavailable_reason": None}
+                          "text": shape_text(s.text),
+                          # web W97 (K20): a text format's original, only when asked
+                          **({"original": s.text} if original and page is None else {})}
+                         for s in segments],
+            "candidates": candidates, "page": page, "unavailable_reason": None}
