@@ -1645,3 +1645,17 @@ td.rs-type.cell-first { padding-left: 36px; }
   margin-bottom: 8px; }
 .src-catalog-tools .dsg-input { max-width: 320px; }
 .src-catalog-tools .dsg-tabslist { flex-wrap: wrap; height: auto; }
+
+/* web W99: a row's "⋯" menu */
+.action-menu { position: relative; display: inline-flex; }
+.action-menu-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px;
+  border: 1px solid var(--border); border-radius: var(--radius-md, 8px); background: var(--card, #fff); color: inherit; cursor: pointer; }
+.action-menu-button:hover { background: var(--muted, #f4f5f7); }
+.action-menu-button:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: 2px; }
+.action-menu-button svg { width: 18px; height: 18px; }
+.action-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 180px; padding: 4px;
+  display: flex; flex-direction: column; background: var(--popover, #fff); border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px); box-shadow: 0 8px 24px rgb(15 23 42 / 0.12); }
+.action-menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none;
+  border-radius: 6px; font: inherit; font-size: 14px; color: inherit; text-decoration: none; cursor: pointer; }
+.action-menu-item:hover, .action-menu-item:focus-visible { background: var(--muted, #f4f5f7); outline: none; }

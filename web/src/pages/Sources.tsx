@@ -24,6 +24,7 @@ import { Link } from "react-router-dom";
 import { api, ApiError } from "../api/client";
 import type { SavedSource, SourceForm, SourceForms, SourceView } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
+import { ActionMenu, type MenuAction } from "../components/ActionMenu";
 import { describeSchedule, ScheduleEditor, scheduleBody, type ScheduleValue, scheduleValueOf } from "../components/ScheduleEditor";
 import { SourceDialog } from "./SourceForm";
 import { useAnnounce } from "../components/Announcer";
@@ -31,7 +32,7 @@ import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, Select, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
          TabsList, TabsTrigger } from "../ds";
-import { formatDateTime } from "../format";
+import { formatAgo, formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
@@ -309,23 +310,56 @@ function JobFileDrawer({ connector, sourceName, onClose }: {
 
 const codeOf = (caught: unknown) => (caught instanceof ApiError ? caught.code : "unexpected_error");
 
-function statusBadge(s: SourceView) {
-  if (s.status === "failing") return <Badge variant="destructive">Last run failed</Badge>;
-  if (s.status === "never_run") return <Badge variant="secondary">Not run yet</Badge>;
-  return <Badge variant="success">Working</Badge>;
+/** web W99 (canvas 00b): why a run failed, as the person fixing it sees it. A sign-in the source
+ *  refused needs Reconnect; a source that can't be reached needs a Retry once it's back. */
+export function problemOf(code: string | null | undefined): "signin" | "unreachable" | "other" {
+  if (!code) return "other";
+  if (code.endsWith("_auth_failed") || ["token_expired", "oauth_no_refresh_token", "oauth_grant_unusable",
+      "oauth_exchange_failed", "source_credentials_invalid", "source_credentials_missing"].includes(code)) return "signin";
+  if (code.endsWith("_unreachable") || code.endsWith("_connect_failed")
+      || ["connect_timeout", "login_timeout", "api_unreachable"].includes(code)) return "unreachable";
+  return "other";
 }
+
+type SourceStateKey = "scanning" | "queued" | "signin" | "unreachable" | "failed" | "never" | "connected";
+/** web W99 (canvas 00b): a source's state in words, scanning and queued first. */
+export function sourceState(s: SourceView, going?: string): { key: SourceStateKey; label: string;
+                                                              variant: string; bad: boolean } {
+  if (going === s.name) return { key: "scanning", label: "Scanning now", variant: "info", bad: false };
+  if (s.scan_requested) return { key: "queued", label: "Queued", variant: "secondary", bad: false };
+  if (s.status === "failing") {
+    const problem = problemOf(s.latest_run?.error_code);
+    return problem === "signin" ? { key: "signin", label: "Sign-in failed", variant: "destructive", bad: true }
+      : problem === "unreachable" ? { key: "unreachable", label: "Can't reach", variant: "destructive", bad: true }
+      : { key: "failed", label: "Last run failed", variant: "destructive", bad: true };
+  }
+  if (s.status === "never_run") return { key: "never", label: "Not scanned yet", variant: "secondary", bad: false };
+  return { key: "connected", label: "Connected", variant: "success", bad: false };
+}
+
+/** web W99 (canvas 00b "12,480 files"): what one of a source's assets is. */
+const ASSET_UNITS: Record<string, [string, string]> = {
+  fs: ["file", "files"], sftp: ["file", "files"], s3: ["file", "files"], sharepoint: ["file", "files"],
+  onedrive: ["file", "files"], spserver: ["file", "files"], gdrive: ["file", "files"], highspot: ["file", "files"],
+  sql: ["table", "tables"], db2i: ["table", "tables"], sap_rfc: ["table", "tables"],
+  salesforce: ["object", "objects"], hubspot: ["object", "objects"], outreach: ["object", "objects"],
+  s4hana: ["object", "objects"], successfactors: ["object", "objects"],
+  mongodb: ["collection", "collections"], m365mail: ["message", "messages"],
+};
+export const assetCount = (kind: string, n: number) => {
+  const [one, many] = ASSET_UNITS[kind] ?? ["item", "items"];
+  return `${format(n)} ${n === 1 ? one : many}`;
+};
 
 /** web W48: a queued scan says what it waits for: the worker scans one source at a time. */
 export function queuedText(name: string, going: string | undefined): string {
   return going && going !== name ? `Scan queued · waits for ${going} to finish` : "Scan queued";
 }
 
-/** web W42: a connection's state in a catalog card's footer. */
+/** web W42: a connection's state in a catalog card's footer (web W99: the row's words). */
 function stateOf(s: SourceView, going?: string): { text: string; bad: boolean } {
-  if (s.status === "failing") return { text: "Last run failed", bad: true };
-  if (s.scan_requested) return { text: queuedText(s.name, going), bad: false };
-  if (s.status === "never_run") return { text: "Not run yet", bad: false };
-  return { text: "Working", bad: false };
+  const state = sourceState(s, going);
+  return { text: state.key === "queued" ? queuedText(s.name, going) : state.label, bad: state.bad };
 }
 
 
@@ -486,6 +520,19 @@ export function Sources() {
                     {list.map((s) => {
                       const problem = s.status === "failing" && s.latest_run?.error_code ? errorCopy(s.latest_run.error_code) : null;
                       const connector = connectorFor(s.kind, settingsOf(s.name));  // gap T104
+                      const state = sourceState(s, going);  // web W99
+                      const editable = s.saved_source && admin && saved.some((x) => x.name === s.name);
+                      const scannable = !!(s.saved_source || s.folder_source || (s.job_file && s.scheduler_running));
+                      const more: MenuAction[] = [
+                        ...(scannable && admin && state.key === "signin" && editable
+                          ? [{ label: "Scan Now", onSelect: () => void scanNow(s) }] : []),
+                        ...(s.saved_source && admin ? [{ label: "Schedule", onSelect: () => setScheduling({ source: s,
+                          value: scheduleValueOf({ schedule: s.schedule.at, interval_minutes: s.schedule.interval_minutes }) }) }] : []),
+                        ...(editable && state.key !== "signin" ? [{ label: "Configure", onSelect: () => edit(s.name) }] : []),
+                        ...(connector && !s.folder_source && !s.saved_source
+                          ? [{ label: "View Job File", onSelect: () => setJobFor({ connector, sourceName: s.name }) }] : []),
+                        { label: "Findings", to: `/findings?scope=sources&source=${encodeURIComponent(s.id)}` },
+                      ];
                       return (
                         <TableRow key={s.id}>
                           <TableCell className="cell-first">
@@ -494,16 +541,20 @@ export function Sources() {
                           <TableCell className="src-type-col">{connector?.category ?? "—"}</TableCell>
                           <TableCell>
                             <span className="cell-stack src-status">
-                              {statusBadge(s)}
-                              {s.scan_requested && <Badge variant="outline">Scan requested</Badge>}
+                              <Badge variant={state.variant}>{state.label}</Badge>
                               {problem && <span className="src-problem">{problem.title} {problem.fix}</span>}
                             </span>
                           </TableCell>
-                          <TableCell className="num">{format(s.assets_scanned)}</TableCell>
+                          <TableCell className="num">{assetCount(s.kind, s.assets_scanned)}</TableCell>
                           <TableCell className="num cell-strong">{format(s.values)}</TableCell>
                           <TableCell className="src-scan-cell">
                             <span className="cell-stack">
-                              <span>{s.latest_run ? formatDateTime(s.latest_run.started_ms) : "—"}</span>
+                              {/* web W99: how long ago, the date and time on hover; scanning and queued in words */}
+                              <span>{state.key === "scanning" ? "Scanning now"
+                                : state.key === "queued" ? queuedText(s.name, going)
+                                : s.latest_run ? <time dateTime={new Date(s.latest_run.started_ms).toISOString()}
+                                                       title={formatDateTime(s.latest_run.started_ms)}>
+                                    {formatAgo(s.latest_run.started_ms)}</time> : "—"}</span>
                               <span className="cell-sub">{s.schedule_on === false ? "Schedule off"
                                 : s.schedule.at ? describeSchedule(s.schedule.at)  // web W93
                                 : scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
@@ -521,27 +572,18 @@ export function Sources() {
                             </span>
                           </TableCell>
                           <TableCell className="cell-last src-actions-cell">
+                            {/* web W99 (canvas 00b): one action for the state, the rest under "⋯" */}
                             <span className="src-actions">
-                              {(s.saved_source || s.folder_source || (s.job_file && s.scheduler_running)) && (
-                                <Button variant="outline" aria-label={`Scan ${s.name} now`}
-                                        disabled={!admin || s.scan_requested} onClick={() => void scanNow(s)}>Scan Now</Button>
-                              )}
-                              {s.saved_source && admin && (
-                                <Button variant="outline" aria-label={`Schedule ${s.name}`}
-                                        onClick={() => setScheduling({ source: s, value: scheduleValueOf(
-                                          { schedule: s.schedule.at, interval_minutes: s.schedule.interval_minutes }) })}>
-                                  <CalendarClock aria-hidden="true" />Schedule
-                                </Button>
-                              )}
-                              {s.saved_source && admin && saved.some((x) => x.name === s.name) && (
-                                <Button variant="outline" aria-label={`Configure ${s.name}`} onClick={() => edit(s.name)}>Configure</Button>
-                              )}
-                              {connector && !s.folder_source && !s.saved_source && (
-                                <Button variant="outline" aria-label={`View job file for ${s.name}`}
-                                        onClick={() => setJobFor({ connector, sourceName: s.name })}>View Job File</Button>
-                              )}
-                              <Button variant="outline" as={Link} to={`/findings?scope=sources&source=${encodeURIComponent(s.id)}`}
-                                      aria-label={`Findings in ${s.name}`}>Findings</Button>
+                              {state.key === "scanning" || state.key === "queued"
+                                ? <Button variant="outline" as={Link} to="/scans" aria-label={`View scan of ${s.name}`}>View Scan</Button>
+                                : state.key === "signin" && editable
+                                ? <Button variant="default" aria-label={`Reconnect ${s.name}`} onClick={() => edit(s.name)}>Reconnect</Button>
+                                : scannable && (state.bad
+                                  ? <Button variant="outline" aria-label={`Retry ${s.name}`} disabled={!admin}
+                                            onClick={() => void scanNow(s)}>Retry</Button>
+                                  : <Button variant="outline" aria-label={`Scan ${s.name} now`} disabled={!admin}
+                                            onClick={() => void scanNow(s)}>Scan Now</Button>)}
+                              <ActionMenu label={`More actions for ${s.name}`} actions={more} />
                             </span>
                           </TableCell>
                         </TableRow>

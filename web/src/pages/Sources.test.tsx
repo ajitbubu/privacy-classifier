@@ -8,7 +8,7 @@ import type { SourceView } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { SessionContext } from "../session/SessionGate";
 import { mockFetch } from "../test/mockApi";
-import { CONNECTORS, jobFile, NOT_AVAILABLE, queuedText, slug, Sources } from "./Sources";
+import { assetCount, CONNECTORS, jobFile, NOT_AVAILABLE, problemOf, queuedText, slug, Sources } from "./Sources";
 
 function source(id: string, extra: Partial<SourceView> = {}): SourceView {
   return { id, name: `src-${id}`, kind: "fs", created_ms: 1, status: "ok",
@@ -34,6 +34,12 @@ async function connections() {
   return screen.findByRole("table", { name: "Connected sources" });
 }
 
+/** web W99: a row's "⋯" menu, opened. */
+async function rowMenu(table: HTMLElement, name: string) {
+  await userEvent.setup().click(within(table).getByRole("button", { name: `More actions for ${name}` }));
+  return screen.getByRole("menu", { name: `More actions for ${name}` });
+}
+
 /** web W91: the connector catalog is on the page, below the connected sources. */
 async function catalog() {
   await screen.findByRole("region", { name: "Available Connectors" });
@@ -50,10 +56,10 @@ describe("Sources", () => {
     expect(await screen.findByRole("heading", { name: "Connected Sources · 2" })).toBeTruthy();
     const table = await connections();
     const [, ok, bad] = within(table).getAllByRole("row");
-    expect(ok.textContent).toContain("Working");
+    expect(ok.textContent).toContain("Connected");  // web W99: the canvas's words
     expect(ok.textContent).toContain("Every day");
-    expect(bad.textContent).toContain("Last run failed");
-    expect(within(ok).getByRole("link", { name: "Findings in src-a" }).getAttribute("href"))
+    expect(bad.textContent).toContain("Can't reach");
+    expect(within(await rowMenu(table, "src-a")).getByRole("menuitem", { name: "Findings" }).getAttribute("href"))
       .toBe("/findings?scope=sources&source=a");
     expect(screen.getByText("1 working normally. 1 needs you to fix a connection problem.")).toBeTruthy();
   });
@@ -82,7 +88,7 @@ describe("Sources", () => {
     expect(hubspot.textContent).toContain("CRM");
     expect(hubspot.textContent).toContain("Available");
     const sql =cards.find((c) => c.textContent?.includes("PostgreSQL"))!;
-    expect(sql.textContent).toContain("payroll · Working");  // its one connection and its state
+    expect(sql.textContent).toContain("payroll · Connected");  // its one connection and its state
     // gap T104: SAP HANA has its own card (the SAP logo), the SQL form with its engine chosen
     const hana = cards.find((c) => c.querySelector(".src-cat-name")?.textContent === "SAP HANA")!;
     expect(hana.textContent).toContain("Database");
@@ -119,7 +125,7 @@ describe("Sources", () => {
     expect(cards[2].textContent).not.toContain("Connected");
     expect(cards[2].textContent).toContain("Available");
     const named = within(cards[0]).getByRole("list", { name: "Connections to Folder or file share" });
-    expect(named.textContent).toContain("branch-share · Working");
+    expect(named.textContent).toContain("branch-share · Connected");
     expect(named.textContent).toContain("white-paper · Last run failed");
     await user.click(within(cards[0]).getByRole("button", { name: "View 2 connections" }));
     const table = screen.getByRole("table", { name: "Connected sources" });
@@ -163,7 +169,7 @@ describe("Sources", () => {
     await user.type(await screen.findByRole("searchbox", { name: "Search connected sources" }), "pay");
     const table = screen.getByRole("table", { name: "Connected sources" });
     expect(within(table).getAllByRole("row")).toHaveLength(2);
-    await user.click(within(table).getByRole("button", { name: "View job file for payroll" }));
+    await user.click(within(await rowMenu(table, "payroll")).getByRole("menuitem", { name: "View Job File" }));
     const drawer = screen.getByRole("dialog", { name: "Job File for payroll" });
     expect(within(drawer).getByLabelText("Job file for SQL database").textContent).toContain('name: "payroll"');
     expect(within(drawer).queryAllByRole("textbox")).toHaveLength(0);
@@ -328,10 +334,12 @@ describe("Sources", () => {
     const table = await connections();
     await user.click(within(table).getByRole("button", { name: "Scan src-f now" }));
     expect(asked).toBe(1);
-    expect(within(table).getByRole("button", { name: "Scan src-r now" }).hasAttribute("disabled")).toBe(true);
-    expect(within(table).getByText("Scan requested")).toBeTruthy();
-    expect(within(table).queryByRole("button", { name: "View job file for src-f" })).toBeNull();
-    expect(within(table).getByRole("button", { name: "View job file for src-j" })).toBeTruthy();
+    // web W99: a queued source offers View Scan, not a second Scan Now
+    expect(within(table).queryByRole("button", { name: "Scan src-r now" })).toBeNull();
+    expect(within(table).getByRole("link", { name: "View scan of src-r" }).getAttribute("href")).toBe("/scans");
+    expect(within(table).getByText("Queued")).toBeTruthy();
+    expect(within(await rowMenu(table, "src-f")).queryByRole("menuitem", { name: "View Job File" })).toBeNull();
+    expect(within(await rowMenu(table, "src-j")).getByRole("menuitem", { name: "View Job File" })).toBeTruthy();
     expect(table.textContent).toContain("added in this app");
   });
 
@@ -349,7 +357,7 @@ describe("Sources", () => {
     await userEvent.setup().click(within(table).getByRole("button", { name: "Scan src-j now" }));
     expect(asked).toBe(1);
     expect(within(table).queryByRole("button", { name: "Scan src-c now" })).toBeNull();
-    expect(within(table).getByRole("button", { name: "View job file for src-j" })).toBeTruthy();
+    expect(within(await rowMenu(table, "src-j")).getByRole("menuitem", { name: "View Job File" })).toBeTruthy();
     expect(within(table).queryByRole("switch", { name: "Run src-j on its schedule" })).toBeNull();
   });
 
@@ -614,7 +622,11 @@ describe("Sources: connect with credentials (web W24)", () => {
     const region = await screen.findByRole("region", { name: "Available Connectors" });
     expect(await within(region).findByRole("button", { name: "Configure crm-db" })).toBeTruthy();
     const table = await connections();
-    await user.click(await within(table).findByRole("button", { name: "Configure crm-db" }));
+    await within(table).findByText("crm-db");
+    await vi.waitFor(async () => {  // web W99: the row's menu, once the saved sources are in
+      await user.click(within(table).getByRole("button", { name: "More actions for crm-db" }));
+      await user.click(within(screen.getByRole("menu")).getByRole("menuitem", { name: "Configure" }));
+    });
     const dialog = await screen.findByRole("dialog", { name: "crm-db configuration" });
     expect(dialog.textContent).toContain("Saved by alex");
     expect(dialog.textContent).toContain("Leave blank to keep them.");
@@ -903,7 +915,7 @@ describe("Scan schedules", () => {
     expect(row.textContent).toContain("Every day at 02:00, from 2 Dec 2026");
     expect(row.textContent).toContain("next ");
     expect(within(row).getByRole("switch", { name: "Run crm-db on its schedule" })).toBeTruthy();
-    await user.click(within(row).getByRole("button", { name: "Schedule crm-db" }));
+    await user.click(within(await rowMenu(row, "crm-db")).getByRole("menuitem", { name: "Schedule" }));
     const dialog = await screen.findByRole("dialog", { name: "Schedule for crm-db" });
     const scan = within(dialog).getByRole("group", { name: "Scan" });
     await user.click(within(scan).getByRole("button"));
@@ -923,6 +935,89 @@ describe("Scan schedules", () => {
     renderPage("reviewer");
     const table = await connections();
     await within(table).findByText("crm-db");
-    expect(within(table).queryByRole("button", { name: "Schedule crm-db" })).toBeNull();
+    expect(within(await rowMenu(table, "crm-db")).queryByRole("menuitem", { name: "Schedule" })).toBeNull();
+  });
+});
+
+
+// web W99 (canvas 00b): each row says its state as the design does, and offers the one action
+// that state needs; the rest are under "⋯"
+describe("Source rows by state", () => {
+  const failed = (code: string) => ({ status: "failing" as const,
+    latest_run: { status: "failed", error_code: code, started_ms: Date.now() - 3 * 86_400_000, finished_ms: null, kind: null } });
+
+  it("names the problem: a sign-in refused or a source out of reach", () => {
+    expect(problemOf("salesforce_auth_failed")).toBe("signin");
+    expect(problemOf("token_expired")).toBe("signin");
+    expect(problemOf("s3_unreachable")).toBe("unreachable");
+    expect(problemOf("sql_connect_failed")).toBe("unreachable");
+    expect(problemOf("tables_refused")).toBe("other");
+    expect(problemOf(null)).toBe("other");
+  });
+
+  it("counts each source's assets in its own unit", () => {
+    expect(assetCount("fs", 12480)).toBe("12,480 files");
+    expect(assetCount("sql", 1)).toBe("1 table");
+    expect(assetCount("salesforce", 8)).toBe("8 objects");
+    expect(assetCount("m365mail", 2)).toBe("2 messages");
+    expect(assetCount("slack", 3)).toBe("3 items");
+  });
+
+  it("offers Reconnect for a refused sign-in, Retry for a source out of reach", async () => {
+    const saved = (name: string) => ({ name, kind: "sql", interval_minutes: null, created_by: "alex", created_ms: 1,
+      scan_requested: false, settings: {}, credentials: { set: true, set_by: "alex", set_ms: 1 } });
+    let asked = 0;
+    mockFetch({
+      "GET /v1/sources": { sources: [
+        source("s", { name: "crm-db", kind: "sql", saved_source: true, ...failed("sql_auth_failed") }),
+        source("u", { name: "share", folder_source: true, ...failed("source_unreachable") })] },
+      "GET /v1/source-forms": FORMS, "GET /v1/saved-sources": { saved_sources: [saved("crm-db")] },
+      "POST /v1/saved-sources/share/scan": () => { asked += 1; return { requested: true }; },
+    });
+    renderPage("admin");
+    const user = userEvent.setup();
+    const table = await connections();
+    const signin = (await within(table).findByText("crm-db")).closest("tr")!;
+    expect(signin.textContent).toContain("Sign-in failed");
+    expect(signin.textContent).toContain("3 days ago");
+    await user.click(await within(signin).findByRole("button", { name: "Reconnect crm-db" }));
+    expect(await screen.findByRole("dialog", { name: "crm-db configuration" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    const away = within(table).getByText("share").closest("tr")!;
+    expect(away.textContent).toContain("Can't reach");
+    await user.click(within(away).getByRole("button", { name: "Retry share" }));
+    expect(asked).toBe(1);
+  });
+
+  it("says Scanning now for the source being scanned, with View Scan", async () => {
+    mockFetch({
+      "GET /v1/sources": { sources: [source("g", { name: "share", folder_source: true })] },
+      "GET /v1/source-runs": { runs: [{ id: "r1", source: "share", status: "running" }], truncated: false },
+    });
+    renderPage("admin");
+    const table = await connections();
+    const row = (await within(table).findByText("share")).closest("tr")!;
+    await vi.waitFor(() => expect(row.textContent).toContain("Scanning now"));
+    expect(within(row).getByRole("link", { name: "View scan of share" }).getAttribute("href")).toBe("/scans");
+  });
+
+  it("moves through the ⋯ menu with the keyboard, and Escape returns to its button", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("a", { job_file: true })] } });
+    renderPage();
+    const user = userEvent.setup();
+    const table = await connections();
+    const button = within(table).getByRole("button", { name: "More actions for src-a" });
+    expect(button.getAttribute("aria-haspopup")).toBe("menu");
+    await user.click(button);
+    const items = within(screen.getByRole("menu")).getAllByRole("menuitem");
+    expect(items.map((i) => i.textContent)).toEqual(["View Job File", "Findings"]);
+    expect(document.activeElement).toBe(items[0]);
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(items[1]);
+    await user.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(items[0]);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(button);
   });
 });
