@@ -1973,10 +1973,11 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
 # web W40 (K6): one page of an image or PDF as it looks, detected values painted out and
 # placed, beside the page as the copy will hold it. The page shows text the scan did not
 # flag, so it is the original: a named reviewer or admin, recorded on the scan's timeline
-# (who and when, never the page).
+# (who and when, never the page). web W95 (K1 departure): `values=true`, a reviewer's Show
+# Values, leaves the found values on the page, recorded as values_viewed instead.
 @app.get("/v1/upload-scans/{scan_id}/files/{scan_file_id}/pages/{page}", response_model=None)
 def get_file_page(scan_id: str, scan_file_id: str, request: Request, page: int = Path(ge=1),
-                  style: str | None = None, actor: str = Depends(authenticate),
+                  style: str | None = None, values: bool = False, actor: str = Depends(authenticate),
                   up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
     chosen = _style(scan, style)
@@ -1989,9 +1990,10 @@ def get_file_page(scan_id: str, scan_file_id: str, request: Request, page: int =
         raise HTTPException(403, "role_required")
     settings = request.app.state.settings
     view = page_view(up.store, up.storage, scan, file, page,
-                     PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb), chosen)
+                     PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb), chosen,
+                     values)
     if view["unavailable_reason"] is None:  # only when a page was shown
-        up.store.record_event(scan_id, "original_viewed", actor)
+        up.store.record_event(scan_id, "values_viewed" if values else "original_viewed", actor)
     return view
 
 

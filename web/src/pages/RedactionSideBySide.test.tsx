@@ -186,6 +186,36 @@ describe("Redaction job, side by side", () => {
     expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
   });
 
+  // web W95 (K1 departure): Show Values asks for the page with its values, outlined and labelled
+  // above, never drawn over; Hide Values goes back to the masked page
+  it("shows the page's values only when a reviewer asks", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const page = { file_id: "f2", name: "form.pdf", page: 1, pages: 1, method: "pdf_native", width: 10, height: 10,
+      before: btoa("x"), after: btoa("x"), after_reason: null, unavailable_reason: null, unplaced: [],
+      detections: [{ ...SPANS[0], shape: "XXXX XXXXX", rects: [[0.1, 0.1, 0.5, 0.2]] }],
+      redactions: [{ entity: "PERSON", rects: [[0.1, 0.1, 0.5, 0.2]], occurrence_ids: ["o1"] }] };
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
+                                  "GET /v1/upload-scans/s1/files/f2/pages/1": page });
+    const scan = { ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] } as unknown as Scan;
+    const { container } = render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false}
+                                                       canSeeOriginal onSet={vi.fn()} />);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Person 94%, to redact" });
+    const asked = () => fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/pages/1"));
+    expect(asked().some((u) => u.includes("values=true"))).toBe(false);
+    expect(container.querySelector(".pv-shape")?.textContent).toBe("XXXX XXXXX");
+    await user.click(screen.getByRole("button", { name: "Show Values" }));
+    await waitFor(() => expect(asked().filter((u) => u.includes("values=true"))).toHaveLength(1));
+    await screen.findByRole("button", { name: "Hide Values" });
+    expect(container.querySelector(".pv-sheet--values")).toBeTruthy();
+    expect(container.querySelector(".pv-shape")).toBeNull();  // the value itself shows, outlined
+    expect(container.querySelector(".pv-label")?.textContent).toContain("94%");
+    expect(screen.getByText(/Values shown because you asked/)).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Hide Values" }));
+    await screen.findByRole("button", { name: "Show Values" });
+    expect(container.querySelector(".pv-sheet--values")).toBeNull();
+  });
+
   // web W45 (K6): in the redaction job too, a PDF's original is its page (W94: also after Show as Text)
   it("opens a PDF's page beside the copy when a reviewer shows the original", async () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));

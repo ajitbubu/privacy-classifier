@@ -323,6 +323,7 @@ scans = sa.Table(
 SCAN_EVENTS = ("started", "pause_requested", "paused", "resumed", "stop_requested", "stopped",
                "cancelled", "completed", "failed", "rescan", "rescan_remaining",
                "original_viewed",  # web W33 (K6, K20): who saw a file's original text, and when
+               "values_viewed",  # web W95: who saw a page with its found values, and when
                "redaction_style_set", "files_deleted",  # review of PR #9: who chose, who deleted
                "file_retried",  # web W16 (PRD P9): who scanned a failed file again
                # web W13 (PRD R5): who saw or downloaded the per-value Redacted Log

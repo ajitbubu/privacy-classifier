@@ -511,6 +511,7 @@ const EVENT_LABELS: Record<ScanEvent["action"], string> = {
   completed: "Scan finished", failed: "Scan failed", rescan: "Scanned again",
   rescan_remaining: "Scanning the remaining files",
   original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
+  values_viewed: "Page viewed with its values",  // web W95: who and when, never the page
   redaction_style_set: "Redaction style chosen", files_deleted: "Scan files deleted",
   file_retried: "A failed file scanned again",  // web W16 (PRD P9)
   redacted_log_viewed: "Redacted Log viewed",  // web W13: who and when

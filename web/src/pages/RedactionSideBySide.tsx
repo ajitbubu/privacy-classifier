@@ -306,7 +306,8 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       {showPage && (
         <div className="dv-panes">
           <DocumentPages key={`${fileId}:${firstPage}:${focus?.seq ?? 0}`} firstPage={firstPage} scanId={scan.id} fileId={fileId} style={style} version={version}
-                    selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage} />
+                    selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage}
+                    canShowValues />
           {detail()}
         </div>
       )}

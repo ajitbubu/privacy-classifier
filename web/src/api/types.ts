@@ -79,7 +79,7 @@ export interface Scan {
 /** PRD S7: one control action or outcome. actor is null when the scan itself changed state. */
 export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
-    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
+    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed" | "values_viewed"
     | "redaction_style_set" | "files_deleted" | "file_retried"
     | "redacted_log_viewed" | "redacted_log_exported"  // web W13
     | "auto_stopped";  // web W17 (PRD S6)

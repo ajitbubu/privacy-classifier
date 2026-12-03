@@ -15,8 +15,12 @@
  * is recorded by the API; it is fetched once when shown, never polled. In Detection Review only
  * after Show Original or Show the Page; in the redaction job a reviewer's PDF or image opens as its
  * page (web W94). Its pictures are kept in memory as blob: URLs and let go when the page changes.
+ *
+ * web W95 (K1 departure): where `canShowValues`, a reviewer's Show Values fetches the page again
+ * with its found values as the file has them (recorded by the API as values_viewed); each is
+ * outlined with its label above, not drawn over. Hide Values goes back to the masked page.
  */
-import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, EyeOff, Minus, Plus } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
@@ -149,7 +153,7 @@ const READ: Record<string, string> = {
 const ZOOMS = [1, 1.5, 2, 3];
 
 export function DocumentPages({ scanId, fileId, style, version, selection, onPick, onLoad, showAfter = true,
-                          firstPage = 1 }: {
+                          firstPage = 1, canShowValues = false }: {
   scanId: string; fileId: string; style?: Style; version?: number;
   selection: string | null; onPick: (occurrenceId: string) => void;
   /** The page's detections, for the detail panel and the decisions (null while loading). */
@@ -157,8 +161,11 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
   showAfter?: boolean;
   /** web W15: the page to open at (Preview's "Show in context"). */
   firstPage?: number;
+  /** web W95: offer Show Values (the redaction job's page view, a reviewer's). */
+  canShowValues?: boolean;
 }) {
   const [number, setNumber] = useState(firstPage);
+  const [values, setValues] = useState(false);
   const [page, setPage] = useState<FilePage | null>(null);
   const [urls, setUrls] = useState<{ before: string | null; after: string | null }>({ before: null, after: null });
   const [problem, setProblem] = useState<string | null>(null);
@@ -183,7 +190,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
     setPage(null);
     setProblem(null);
     onLoad?.(null);
-    api.filePage(scanId, fileId, number, style).then((loaded) => {
+    api.filePage(scanId, fileId, number, style, values).then((loaded) => {
       if (!live) return;
       const before = loaded.before ? pictureUrl(loaded.before) : null;
       const after = loaded.after ? pictureUrl(loaded.after) : null;
@@ -196,7 +203,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
     });
     return () => { live = false; made.forEach((u) => URL.revokeObjectURL(u)); };
     // Not onLoad: a new function each render must not fetch (and record a view) again.
-  }, [scanId, fileId, number, style, version]);
+  }, [scanId, fileId, number, style, version, values]);
 
   if (problem) return <p role="alert" className="inline-error">{problem}</p>;
   if (!page) return <p className="muted" aria-busy="true">Reading the page… a picture is read again with OCR, which can take a few seconds.</p>;
@@ -219,10 +226,14 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
               className={`pv-hit dv-cat-${d.category}` + (d.decision === "keep" ? " pv-hit--kept" : "")
                 + (d.needs_review ? " pv-hit--review" : "") + (on ? " dv-hit--on" : "")}
               onClick={() => onPick(d.occurrence_id)}>
-        {i === 0 && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
-        {i === 0 && <span className="pv-tag" aria-hidden="true">
+        {/* web W95: with the values shown, the label sits above the box, the value in it */}
+        {i === 0 && values && <span className="pv-label" aria-hidden="true">
+          <span className="pv-label-tag">{CATEGORY_SHORT[d.category as keyof typeof CATEGORY_SHORT] ?? d.category}</span>
+          {d.score != null && <span className="pv-label-score">{score(d).trim()}</span>}</span>}
+        {i === 0 && !values && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
+        {i === 0 && !values && <span className="pv-tag" aria-hidden="true">
           {CATEGORY_SHORT[d.category as keyof typeof CATEGORY_SHORT] ?? d.category}</span>}
-        {i === 0 && d.score != null && <span className="pv-score" aria-hidden="true">{score(d).trim()}</span>}
+        {i === 0 && !values && d.score != null && <span className="pv-score" aria-hidden="true">{score(d).trim()}</span>}
       </button>
     );
   }));
@@ -249,7 +260,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
                   aria-hidden={i > 0 || undefined} tabIndex={i > 0 ? -1 : undefined}
                   className={`pv-hit pv-hit--kept dv-cat-${d.category}` + (on ? " dv-hit--on" : "")}
                   onClick={() => onPick(d.occurrence_id)}>
-            {i === 0 && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
+            {i === 0 && !values && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
             {i === 0 && <span className="pv-tag pv-tag--kept" aria-hidden="true">Left as is</span>}
           </button>
         );
@@ -269,7 +280,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
   );
   const stage = (side: number, url: string, alt: string, boxes: ReactNode[]) => (
     <div className="pv-stage" ref={(el) => { stages.current[side] = el; }} onScroll={follow(side)}>
-      <div className="pv-sheet" style={{ width: `${zoom * 100}%` }}>
+      <div className={values ? "pv-sheet pv-sheet--values" : "pv-sheet"} style={{ width: `${zoom * 100}%` }}>
         <img src={url} alt={alt} />
         {boxes}
       </div>
@@ -291,6 +302,11 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
                   onClick={() => setZoom(ZOOMS[ZOOMS.indexOf(zoom) + 1])}><Plus aria-hidden="true" /></Button>
         </span>
         <span className="muted pv-count">{toMask} to redact · {kept.size} left as is</span>
+        {canShowValues && (values
+          ? <Button variant="outline" className="h44" onClick={() => setValues(false)}>
+              <EyeOff aria-hidden="true" />Hide Values</Button>
+          : <Button variant="outline" className="h44" onClick={() => setValues(true)}>
+              <Eye aria-hidden="true" />Show Values</Button>)}
       </div>
       <div className={showAfter ? "pv-panes" : "pv-panes pv-panes--one"}>
         <section className="card pv-pane" aria-labelledby="pv-before">
@@ -300,7 +316,9 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
           </div>
           {bar("Detection view")}
           {urls.before && stage(0, urls.before, `Page ${number}, with what was found marked`, found)}
-          <p className="muted pv-foot">Values are masked on this screen too, so no one sees the originals while reviewing.</p>
+          <p className="muted pv-foot">{values
+            ? "Values shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+            : "Values are masked on this screen too, so no one sees the originals while reviewing."}</p>
         </section>
         {showAfter && (
           <section className="card pv-pane" aria-labelledby="pv-after">
