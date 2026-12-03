@@ -557,6 +557,12 @@ a.dsg-btn:hover { text-decoration: none; }
   border-bottom: 1px solid var(--border); }
 .sbs-note { padding: 16px 20px 0; }
 .sbs-title { padding: 18px 20px 6px; }
+/* web W94: a run of lines with nothing found, folded into one row on both sides */
+.sbs-fold { padding: 4px 20px; background: var(--muted); font-size: 12px; color: var(--muted-foreground);
+  display: flex; align-items: center; min-height: 34px; }
+.sbs-fold-open { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
+  min-height: 26px; }
+.sbs-fold-show { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
 .sbs-line { padding: 0 20px; font-family: var(--font-mono); font-size: 13px; line-height: 1.9;
   white-space: pre-wrap; overflow-wrap: anywhere; min-height: calc(13px * 1.9); }
 .sbs-cover { display: flex; flex-direction: column; }

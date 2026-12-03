@@ -150,8 +150,9 @@ describe("Redaction job, side by side", () => {
     expect(screen.queryByRole("button", { name: /Show Original/ })).toBeNull();
     expect(within(detail).queryByRole("button", { name: /Redact|Keep/ })).toBeNull();
   });
-  // web W40 (K6): a reviewer can show a PDF's page, before and after; deciding from it works as before
-  it("shows a page before and after, with the detail and decisions beside it", async () => {
+  // web W40, W94 (K21 departure): a reviewer's PDF opens as its page, before and after; deciding
+  // from it works as before
+  it("opens a reviewer's PDF as its page, with the detail and decisions beside it", async () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
     const page = { file_id: "f2", name: "form.pdf", page: 1, pages: 1, method: "pdf_native", width: 10, height: 10,
       before: btoa("x"), after: btoa("x"), after_reason: null, unavailable_reason: null,
@@ -163,11 +164,9 @@ describe("Redaction job, side by side", () => {
     const scan = { ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] } as unknown as Scan;
     const onSet = vi.fn();
     render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false} canSeeOriginal onSet={onSet} />);
-    await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" });
-    await userEvent.click(screen.getByRole("button", { name: "Show the Page" }));
-    expect(await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).toBeTruthy();
+    await userEvent.click(await screen.findByRole("button", { name: "Person 94%, to redact" }));
     expect(screen.getByText(/PDF pages are written as images/)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Person 94%, to redact" }));
+    expect(screen.getByText(/recorded on the scan's activity/)).toBeTruthy();
     const detail = screen.getByRole("complementary");
     expect(within(detail).getByRole("heading", { name: "Person" })).toBeTruthy();
     expect(detail.textContent).toContain("A black box over it, whatever the style");
@@ -187,7 +186,7 @@ describe("Redaction job, side by side", () => {
     expect(screen.queryByRole("button", { name: "Show the Page" })).toBeNull();
   });
 
-  // web W45 (K6): in the redaction job too, a PDF's original is its page
+  // web W45 (K6): in the redaction job too, a PDF's original is its page (W94: also after Show as Text)
   it("opens a PDF's page beside the copy when a reviewer shows the original", async () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
     const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
@@ -196,8 +195,46 @@ describe("Redaction job, side by side", () => {
       detections: [], redactions: [] } });
     render(<RedactionSideBySide scan={{ ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] } as Scan}
                                 style="label" version={0} readOnly={false} canSeeOriginal onSet={vi.fn()} />);
-    await userEvent.setup().click(await screen.findByRole("button", { name: /Show Original/ }));
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/files/f2/pages/1"))).toBe(true));
+    const pageCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/files/f2/pages/1")).length;
+    await waitFor(() => expect(pageCalls()).toBe(1));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Show as Text" }));
+    await user.click(await screen.findByRole("button", { name: /Show Original/ }));
+    await waitFor(() => expect(pageCalls()).toBe(2));
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("original=true"))).toBe(false);
+  });
+
+  // web W94: the page opens by itself only for a reviewer; a viewer keeps the shapes
+  it("never asks for a page for a viewer", async () => {
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    render(<RedactionSideBySide scan={{ ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] } as Scan}
+                                style="label" version={0} readOnly canSeeOriginal={false} onSet={vi.fn()} />);
+    const redacted = (await screen.findByRole("heading", { name: "After · Exactly As It Will Be Written" })).closest("section")!;
+    expect(redacted.textContent).toContain("XXXX XXXX: [PERSON]");
+    expect(screen.queryByRole("button", { name: /Show the Page|Show as Text/ })).toBeNull();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/pages/"))).toBe(false);
+  });
+
+  // web W94: a long run of lines with nothing found folds into one row, and opens again on a click
+  it("folds the lines with nothing found, keeping two beside each detection", async () => {
+    const plain = Array.from({ length: 12 }, (_, n) => `XXXX ${n}`);
+    const text = [...plain, "XXXX XXXX: XXXX XXXXX", ...plain].join("\n");
+    const start = plain.join("\n").length + 1 + 11;
+    mockFetch({ "GET /v1/upload-scans/s1/files/f2/document": () => ({ ...doc(false), sections: [{
+      locus: "text", where: "Text", text, output: "text", spans: [{ ...SPANS[0], start, end: start + 10 }],
+      redactions: [{ ...REDACTIONS[0], start, end: start + 10 }] }] }) });
+    const scan = { ...SCAN, files: [{ id: "f2", name: "notes.txt", extension: ".txt", findings_count: 1 }] } as unknown as Scan;
+    render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false} canSeeOriginal onSet={vi.fn()} />);
+    const before = (await screen.findByRole("heading", { name: "Before · What We Found" })).closest("section")!;
+    const after = screen.getByRole("heading", { name: "After · Exactly As It Will Be Written" }).closest("section")!;
+    // 12 lines above: 10 fold, 2 stay; 12 below: 2 stay, 10 fold
+    expect(within(before).getAllByRole("button", { name: "10 lines, nothing found. Show them" })).toHaveLength(2);
+    expect(after.textContent).toContain("10 lines, nothing redacted");
+    expect(before.textContent).toContain("XXXX 10");
+    expect(before.textContent).not.toContain("XXXX 9");
+    expect(after.textContent).toContain("XXXX XXXX: [PERSON]");
+    await userEvent.click(within(before).getAllByRole("button", { name: "10 lines, nothing found. Show them" })[0]);
+    expect(before.textContent).toContain("XXXX 9");
+    expect(within(before).getAllByRole("button", { name: /lines, nothing found/ })).toHaveLength(1);
   });
 });

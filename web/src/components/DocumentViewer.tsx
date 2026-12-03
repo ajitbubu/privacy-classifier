@@ -11,10 +11,10 @@
  * DocumentPages (web W40, W45; K6): one page of an image or PDF as it looks. Before: what was
  * found, each detected value painted out by the server, with its shape and type drawn over the
  * spot. After: the page as the copy will hold it: a black box over each redacted value, whatever
- * the style (PRD X9). The page is the original, so it is shown only to a reviewer who asks, and
- * each fetch is recorded by the API; it is fetched once when shown, never polled, and only after
- * Show Original or Show the Page (the pages never load by default). Its pictures are kept in
- * memory as blob: URLs and let go when the page changes.
+ * the style (PRD X9). The page is the original, so it is shown only to a reviewer, and each fetch
+ * is recorded by the API; it is fetched once when shown, never polled. In Detection Review only
+ * after Show Original or Show the Page; in the redaction job a reviewer's PDF or image opens as its
+ * page (web W94). Its pictures are kept in memory as blob: URLs and let go when the page changes.
  */
 import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
@@ -26,7 +26,7 @@ import { errorCopy } from "../copy/errors";
 import { Button } from "../ds";
 
 export type DocRow = {
-  key: string; kind: "title" | "line"; left: ReactNode; right: ReactNode;
+  key: string; kind: "title" | "line" | "fold"; left: ReactNode; right: ReactNode;
   /** The right cell spans this many rows (from this one); the rows it covers set `covered`. */
   rightRows?: number; covered?: boolean;
 };

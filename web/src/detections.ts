@@ -43,6 +43,36 @@ export function lines<S>(all: { text: string; span: S | null }[]):
   return out;
 }
 
+/** web W94: which lines to show and which to fold. `hits[n]` says line n holds a detection. A run
+ *  of lines with none folds into one when at least `min` of its lines would be hidden; `context`
+ *  lines stay beside each detection. Ranges are [from, to), in order, covering every line. */
+export type Fold = { kind: "lines" | "fold"; from: number; to: number };
+export function folds(hits: boolean[], context = 2, min = 6): Fold[] {
+  const out: Fold[] = [];
+  const add = (kind: Fold["kind"], from: number, to: number) => {
+    if (to <= from) return;
+    const last = out[out.length - 1];
+    if (last && last.kind === kind && last.to === from) last.to = to;
+    else out.push({ kind, from, to });
+  };
+  for (let n = 0; n < hits.length;) {
+    if (hits[n]) { add("lines", n, n + 1); n += 1; continue; }
+    let end = n;
+    while (end < hits.length && !hits[end]) end += 1;
+    const before = n > 0 ? context : 0;  // lines after the detection above
+    const after = end < hits.length ? context : 0;  // lines before the detection below
+    if (end - n - before - after >= min) {
+      add("lines", n, n + before);
+      add("fold", n + before, end - after);
+      add("lines", end - after, end);
+    } else {
+      add("lines", n, end);
+    }
+    n = end;
+  }
+  return out;
+}
+
 /** "Model" or "Rules" (or both), from the detector names the scan recorded. */
 export function foundBy(detectors: string[]): string {
   const kinds = new Set(detectors.map((d) => (/^gliner2|model/i.test(d) ? "Model" : "Rules")));
