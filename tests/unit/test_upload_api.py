@@ -136,7 +136,7 @@ def test_scan_runs_and_reports_status(client):
     assert "alex.morgan" not in json.dumps(scan)
     listed = client.get("/v1/upload-scans", headers=AUTH).json()["scans"]
     assert [s["id"] for s in listed] == [scan_id]
-    assert listed[0]["progress"] == {"files_finished": 2, "findings": 1}
+    assert listed[0]["progress"] == {"files_finished": 2, "findings": 1, "percent": 100}
 
 
 def test_control_errors_are_codes(client):

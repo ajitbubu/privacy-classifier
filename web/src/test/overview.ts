@@ -30,7 +30,7 @@ export function overviewData(extra: Partial<OverviewData> = {}): OverviewData {
         unredacted: 3, top_category: "pfi", risk: "medium" },
     ],
     active_scans: { count: 1, scans: [{ id: "u2", name: "HR forms", state: "running",
-                                        files_finished: 1, files_total: 4 }] },
+                                        files_finished: 1, files_total: 4, percent: 37 }] },
     attention: [
       { kind: "awaiting_review", tone: "warning", count: 2, scans: 1, scan_id: "u1", scan_name: "Q3 records" },
       { kind: "source_failed", tone: "destructive", source_id: "s2", source_name: "crm-db",

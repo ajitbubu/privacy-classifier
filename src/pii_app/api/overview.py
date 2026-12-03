@@ -75,10 +75,11 @@ def overview(store: Store, now_ms: int, weeks: int,
     scans = scans[:MAX_SCANS]
     progress = store.scan_progress([s["id"] for s in scans])
     for scan in scans:
-        files_done = progress.get(scan["id"], {}).get("files_finished", 0)
-        if scan["state"] in IN_FLIGHT:
+        counts = progress.get(scan["id"], {})
+        if scan["state"] in IN_FLIGHT:  # web W98: the scan page's percent
             active.append({"id": scan["id"], "name": scan["name"], "state": scan["state"],
-                           "files_finished": files_done, "files_total": scan["files_total"]})
+                           "files_finished": counts.get("files_finished", 0),
+                           "files_total": scan["files_total"], "percent": counts.get("percent", 0)})
         if scan["state"] == "failed":
             failed_scans.append({"id": scan["id"], "name": scan["name"]})
         if scan["state"] == "draft":

@@ -557,6 +557,12 @@ a.dsg-btn:hover { text-decoration: none; }
   border-bottom: 1px solid var(--border); }
 .sbs-note { padding: 16px 20px 0; }
 .sbs-title { padding: 18px 20px 6px; }
+/* web W94: a run of lines with nothing found, folded into one row on both sides */
+.sbs-fold { padding: 4px 20px; background: var(--muted); font-size: 12px; color: var(--muted-foreground);
+  display: flex; align-items: center; min-height: 34px; }
+.sbs-fold-open { padding: 0; border: 0; background: none; font: inherit; color: inherit; cursor: pointer;
+  min-height: 26px; }
+.sbs-fold-show { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
 .sbs-line { padding: 0 20px; font-family: var(--font-mono); font-size: 13px; line-height: 1.9;
   white-space: pre-wrap; overflow-wrap: anywhere; min-height: calc(13px * 1.9); }
 .sbs-cover { display: flex; flex-direction: column; }
@@ -774,7 +780,6 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .pv-zoom { display: inline-flex; gap: 8px; }
 .pv-count { margin-left: auto; font-size: 13px; }
 .pv-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.pv-panes--one { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 900px) { .pv-panes { grid-template-columns: minmax(0, 1fr); } }
 .pv-pane { padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pv-pane-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -811,6 +816,15 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .pv-score { right: calc(2px + 3.2em); color: var(--dv-ink); background: var(--chip-overlay); }
 .pv-tag--kept { position: absolute; left: 100%; right: auto; margin-left: 4px; background: var(--card);
   color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
+/* web W96: Original File: a found value's shape in its place, nothing around it */
+.pv-orig { position: absolute; box-sizing: border-box; container-type: size; pointer-events: none; }
+.pv-orig .pv-shape { color: var(--foreground); }
+/* web W95: the values shown, so a box is only an outline and its label sits just above it */
+.pv-sheet--values .pv-hit:not(.pv-hit--box) { background: transparent; }
+.pv-label { position: absolute; left: -1.5px; bottom: 100%; margin-bottom: 2px; display: inline-flex; gap: 3px;
+  font-size: 11px; font-weight: 700; line-height: 1.3; white-space: nowrap; pointer-events: none; }
+.pv-label-tag { padding: 0 4px; border-radius: 3px; background: var(--dv-ink); color: var(--card); }
+.pv-label-score { padding: 0 4px; border-radius: 3px; color: var(--dv-ink); background: var(--chip-overlay); }
 
 /* Findings (canvas "AI Data Discovery", 04 Findings; web W25). */
 .mono { font-family: var(--font-mono); letter-spacing: .02em; }
@@ -1577,15 +1591,28 @@ td.rs-type.cell-first { padding-left: 36px; }
 .dp-section { margin: 0 0 8px; font-family: var(--font-mono, monospace); font-size: 13px; line-height: 1.8;
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .dp-mark { color: inherit; border-radius: 4px; padding: 0 2px; }
-.dp-mark.cat-pi { --cc: var(--cat-pi); --cc-tint: var(--cat-pi-tint); }
-.dp-mark.cat-phi { --cc: var(--cat-phi); --cc-tint: var(--cat-phi-tint); }
-.dp-mark.cat-pfi { --cc: var(--cat-pfi); --cc-tint: var(--cat-pfi-tint); }
-.dp-mark.cat-sens { --cc: var(--cat-sens); --cc-tint: var(--cat-sens-tint); }
-.dp-mark.cat-oid { --cc: var(--cat-oid); --cc-tint: var(--cat-oid-tint); }
-.dp-mark.cat-cred { --cc: var(--cat-cred); --cc-tint: var(--cat-cred-tint); }
+:is(.dp-mark, .dp-box).cat-pi { --cc: var(--cat-pi); --cc-tint: var(--cat-pi-tint); }
+:is(.dp-mark, .dp-box).cat-phi { --cc: var(--cat-phi); --cc-tint: var(--cat-phi-tint); }
+:is(.dp-mark, .dp-box).cat-pfi { --cc: var(--cat-pfi); --cc-tint: var(--cat-pfi-tint); }
+:is(.dp-mark, .dp-box).cat-sens { --cc: var(--cat-sens); --cc-tint: var(--cat-sens-tint); }
+:is(.dp-mark, .dp-box).cat-oid { --cc: var(--cat-oid); --cc-tint: var(--cat-oid-tint); }
+:is(.dp-mark, .dp-box).cat-cred { --cc: var(--cat-cred); --cc-tint: var(--cat-cred-tint); }
 .dp-mark--hit { background: var(--cc-tint, var(--accent)); box-shadow: inset 0 -2px 0 var(--cc, var(--primary)); }
 .dp-mark--low { background: transparent; outline: 1px dashed var(--warning); }
 .dp-mark--off { background: transparent; outline: 1px dashed var(--muted-foreground); }
+/* web W97: Original File beside What We Detect; each candidate's box on the page, by what the
+   choices do with it (detected in its category's colour, below the level dashed, type off dotted) */
+.dp-panes .dp-doc { border-radius: 0 0 12px 12px; max-height: 480px; }
+.dp-stage { max-height: min(70vh, 760px); }
+.dp-box { position: absolute; box-sizing: border-box; container-type: size; pointer-events: none;
+  border: 1.5px solid var(--cc, var(--primary)); border-radius: 3px; background: var(--cc-tint, var(--accent)); }
+.dp-box--low { border-style: dashed; border-color: var(--warning); background: transparent; }
+.dp-box--off { border-style: dotted; border-color: var(--muted-foreground); background: transparent; }
+.dp-box-tag { position: absolute; left: 100%; top: 50%; transform: translateY(-50%); margin-left: 3px; padding: 0 4px;
+  border-radius: 3px; font-size: clamp(8px, 55cqh, 12px); font-weight: 700; line-height: 1.3; white-space: nowrap;
+  background: var(--cc, var(--primary)); color: var(--card); }
+.dp-box--low .dp-box-tag { background: var(--card); color: var(--warning); box-shadow: inset 0 0 0 1px var(--warning); }
+.dp-box--off .dp-box-tag { background: var(--card); color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); }
 .dp-legend { margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 13px; }
 
 /* web W90: Configure's starting point as the canvas: pack dropdown, "or", saved policy dropdown */

@@ -244,8 +244,10 @@ export const api = {
     request("PUT", `/v1/upload-scans/${id}/decisions/findings/${occurrence}`, body),
   // web W33 (K6, K20): shapes by default; the original (reviewer, recorded) on request
   // gap T74: one draft file's first place, detected at the Broad level, as shapes
-  detectionPreview: (id: string, fileId: string) =>
-    request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview`),
+  // web W97: `original`, a reviewer's Show Values / Show Original (recorded)
+  detectionPreview: (id: string, fileId: string, original = false) =>
+    request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview` +
+      (original ? "?original=true" : "")),
   fileDocument: (id: string, fileId: string, original = false, style?: Style) => {
     const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(style ? { style } : {}) });
     const qs = query.toString();
@@ -255,10 +257,13 @@ export const api = {
       (qs ? `?${qs}` : ""));
   },
   // web W40 (K6): one page of an image or PDF, a reviewer's request, recorded by the API
-  filePage: (id: string, fileId: string, page: number, style?: Style) =>
-    request<FilePage>("GET",
+  // web W95: `values`, a reviewer's Show Values: the page with its found values (recorded)
+  filePage: (id: string, fileId: string, page: number, style?: Style, values = false) => {
+    const query = new URLSearchParams({ ...(style ? { style } : {}), ...(values ? { values: "true" } : {}) }).toString();
+    return request<FilePage>("GET",
       `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/pages/${page}` +
-      (style ? `?${new URLSearchParams({ style })}` : "")),
+      (query ? `?${query}` : ""));
+  },
   // web W32 (K19): the redaction job chooses the style after detection
   setRedactionStyle: (id: string, style: Style, style_options: StyleOptions,
                       type_styles: Record<string, Style> = {}) =>

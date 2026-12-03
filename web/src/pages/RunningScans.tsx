@@ -225,7 +225,7 @@ export function RunningScans() {
           .filter(Boolean).join(" · "),
         source: "upload", state: displayState(scan, workerOk, now),
         note: scan.state === "failed" && scan.error_code ? errorCopy(scan.error_code).title : null,
-        pct: scan.files_total ? Math.round((finished / scan.files_total) * 100) : 0,
+        pct: scan.progress?.percent ?? 0,  // web W98: as the scan's page reads
         findings: scan.state === "queued" || scan.state === "draft" ? null : scan.progress?.findings ?? 0,
         timeMain: done && scan.finished_ms ? formatDateTime(scan.finished_ms)
           : scan.state === "queued" ? (took ? timeLeft(scan, finished, now) : startsAfter(scan, scans))
@@ -410,6 +410,11 @@ export function RunningScans() {
               {stopLabel}
             </Button>
           )}
+          {scan.state === "draft" && (  // web W98: a scan set up but never started goes on from where it was
+            <Button variant="outline" as={Link} to={scanLink(scan)} aria-label={`Continue Setup: ${scan.name}`}>
+              Continue Setup
+            </Button>
+          )}
           {["completed", "stopped", "failed"].includes(scan.state) && (
             <Button variant="outline" as={Link} to={scanLink(scan)} aria-label={`View Results: ${scan.name}`}>
               View Results
@@ -485,7 +490,8 @@ export function RunningScans() {
           <TabsList variant="line" className="tabs44" aria-label="Scan lists">
             {TABS.map((t) => (
               <TabsTrigger key={t.id} active={tab === t.id} onSelect={() => chooseTab(t.id)}>
-                {t.label} <Badge variant={tab === t.id ? (t.id === "failed" ? "destructive" : "default") : "secondary"}>{counts[t.id]}</Badge>
+                {t.label}{" "}{/* web W98: no count until the lists have loaded (a "0" read as none) */}
+                {!loading && <Badge variant={tab === t.id ? (t.id === "failed" ? "destructive" : "default") : "secondary"}>{counts[t.id]}</Badge>}
               </TabsTrigger>
             ))}
           </TabsList>

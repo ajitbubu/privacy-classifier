@@ -37,6 +37,7 @@ import { PageHeader } from "../components/PageHeader";
 import { StopDialog } from "./RunningScans";
 
 const FINISHED = new Set(["done", "failed", "not_scanned"]);
+const READ = new Set(["done", "failed"]);  // web W98: not_scanned was never read
 const IN_FLIGHT = new Set(["extracting", "reading_image", "detecting"]);
 // web W16: formats whose pages may be scanned images, read with OCR
 const PAGED = new Set([".pdf", ".png", ".jpg", ".jpeg", ".tif", ".tiff"]);
@@ -55,21 +56,23 @@ export function fileProgress(f: ScanFile): { text: string; pct: number } | null 
 }
 const ACTIVE = new Set(["queued", "running", "pausing", "stopping"]);
 
-/** web W10 (PRD P1): percent of the bytes read. A finished file counts whole; the file in hand
+/** web W10, W98 (PRD P1): percent of the data read, from counts. By bytes, or by files when
+ *  every file is empty. 100 only when every file was read, so a scan whose stop left files
+ *  unscanned never reads "100%". The API's read_percent (store.py) is the same rule, for the
+ *  lists: keep the two alike. */
+export function progressPercent(filesRead: number, files: number, bytesRead: number, bytesTotal: number): number {
+  if (!bytesTotal) return files ? Math.floor((filesRead / files) * 100) : 0;
+  if (filesRead === files) return 100;
+  return Math.min(Math.floor((bytesRead / bytesTotal) * 100), 99);
+}
+
+/** web W10 (PRD P1): percent of the bytes read. A read file counts whole; the file in hand
  *  counts as far as the scan has got through it (its bytes, or its pages as a share of its
- *  size). Whole files are what Files Done counts, so the bar and the count can differ. Floored,
- *  so 100% means every file is finished. */
+ *  size); a file a stop left unscanned counts nothing. Whole files are what Files Done counts,
+ *  so the bar and the count can differ. */
 export function bytesPercent(files: ScanFile[]): number {
-  const total = files.reduce((n, f) => n + f.size_bytes, 0);
-  const finished = files.filter((f) => FINISHED.has(f.stage)).length;
-  if (!total) return files.length ? Math.floor((finished / files.length) * 100) : 0;
-  let done = 0;
-  for (const f of files) {
-    if (FINISHED.has(f.stage)) done += f.size_bytes;
-    else if (IN_FLIGHT.has(f.stage)) done += f.size_bytes * ((fileProgress(f)?.pct ?? 0) / 100);
-  }
-  const pct = Math.floor((done / total) * 100);
-  return finished === files.length ? 100 : Math.min(pct, 99);
+  const read = files.filter((f) => READ.has(f.stage)).length;
+  return progressPercent(read, files.length, bytesRead(files), files.reduce((n, f) => n + f.size_bytes, 0));
 }
 
 /** web W10: the stage filter's groups. */
@@ -148,10 +151,6 @@ export function ScanProgress() {
   // web W72: files a stop left unscanned were never read: they count neither in the percent nor as
   // scanned, so a stopped scan never reads "100%" or "40 of 40 files scanned".
   const read = finished.filter((f) => f.stage !== "not_scanned");
-  const allBytes = files.reduce((n, f) => n + f.size_bytes, 0);
-  const shownPct = notScanned === 0 ? pct
-    : Math.floor(((allBytes ? read.reduce((n, f) => n + f.size_bytes, 0) / allBytes
-                            : read.length / Math.max(1, files.length)) * 100));
   async function scanOthers() {
     setProblem(null);
     try {
@@ -274,15 +273,15 @@ export function ScanProgress() {
           <section aria-labelledby="prog-title" className="card sp-card">
             <h2 id="prog-title" className="sr-only">Progress</h2>
             <div className="sp-head">
-              <span className="sp-pct num">{shownPct}%</span>
+              <span className="sp-pct num">{pct}%</span>
               <span className="sp-count num"><strong>{read.length}</strong> of {scan.files_total} files scanned
-                <span className="muted"> · {formatBytes(bytesRead(files))} of {formatBytes(files.reduce((n, f) => n + f.size_bytes, 0))}</span></span>
+                <span className="muted"> · {formatBytes(Math.round(bytesRead(files)))} of {formatBytes(files.reduce((n, f) => n + f.size_bytes, 0))}</span></span>
               <span className={`sp-note sp-note--${scan.state}`}>{stateNote(scan, left, notScanned, perMinute)}</span>
             </div>
             <div className={`bar sp-bar sp-bar--${scan.state}`} role="progressbar"
-                 aria-label="Scan progress" aria-valuenow={shownPct} aria-valuemin={0} aria-valuemax={100}
-                 aria-valuetext={`${shownPct}% of the data read; ${read.length} of ${scan.files_total} files scanned`}>
-              <div style={{ width: `${shownPct}%` }} />
+                 aria-label="Scan progress" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}
+                 aria-valuetext={`${pct}% of the data read; ${read.length} of ${scan.files_total} files scanned`}>
+              <div style={{ width: `${pct}%` }} />
             </div>
             {/* web K2, K3 (PRD S2, S4): the file in hand is finished, so nothing is lost. */}
             {(scan.state === "pausing" || scan.state === "stopping") && (
@@ -495,7 +494,7 @@ export function ScanProgress() {
           <Button variant="default" onClick={() => { setPausing(false); void control("pause"); }}>Pause After This File</Button>
         </>} />
 
-      <StopDialog scan={stopping ? { ...scan, progress: { files_finished: finished.length, findings } } : null}
+      <StopDialog scan={stopping ? { ...scan, progress: { files_finished: finished.length, findings, percent: pct } } : null}
                   onClose={() => setStopping(false)}
                   onConfirm={() => { setStopping(false); void control("stop"); }}
                   currentFile={current?.name}
@@ -511,6 +510,7 @@ const EVENT_LABELS: Record<ScanEvent["action"], string> = {
   completed: "Scan finished", failed: "Scan failed", rescan: "Scanned again",
   rescan_remaining: "Scanning the remaining files",
   original_viewed: "Original text viewed",  // web W33 (K6): who and when, never the text
+  values_viewed: "Page viewed with its values",  // web W95: who and when, never the page
   redaction_style_set: "Redaction style chosen", files_deleted: "Scan files deleted",
   file_retried: "A failed file scanned again",  // web W16 (PRD P9)
   redacted_log_viewed: "Redacted Log viewed",  // web W13: who and when
@@ -564,10 +564,11 @@ function stateNote(scan: Scan, left: string, notScanned: number, perMinute: numb
   }
 }
 
-/** web W10 (PRD P1): bytes read so far, as bytesPercent counts them. */
+/** web W10, W98 (PRD P1): bytes read so far, as bytesPercent counts them: not the files a
+ *  stop left unscanned. */
 function bytesRead(files: ScanFile[]): number {
-  return files.reduce((n, f) => n + (FINISHED.has(f.stage) ? f.size_bytes
-    : IN_FLIGHT.has(f.stage) ? Math.round(f.size_bytes * ((fileProgress(f)?.pct ?? 0) / 100)) : 0), 0);
+  return files.reduce((n, f) => n + (READ.has(f.stage) ? f.size_bytes
+    : IN_FLIGHT.has(f.stage) ? f.size_bytes * ((fileProgress(f)?.pct ?? 0) / 100) : 0), 0);
 }
 
 function rank(f: ScanFile): number {

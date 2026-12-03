@@ -33,6 +33,7 @@ import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
 import { ScanStateBadge } from "../status/badges";
 import { PageHeader } from "../components/PageHeader";
+import { KIND_NAMES } from "./Sources";
 
 const format = (n: number) => n.toLocaleString("en-US");
 // web W83: the canvas's date range, as weeks of the chart (/v1/overview weeks=1..26)
@@ -44,11 +45,9 @@ const RISK: Record<Risk, { label: string; variant: "destructive" | "warning" | "
   medium: { label: "Medium", variant: "warning" },
   low: { label: "Low", variant: "secondary" },
 };
-const SOURCE_KINDS: Record<string, string> = {
-  upload: "Upload", fs: "File share", sql: "SQL database", db2i: "DB2 for i", s3: "Amazon S3",
-  sftp: "SFTP", sharepoint: "SharePoint", onedrive: "OneDrive", m365mail: "Microsoft 365 Mail",
-  spserver: "SharePoint Server",
-};
+// web W98: every connector's name, as the Sources page gives it (ten were listed here; the rest
+// showed their kind id)
+const SOURCE_KINDS: Record<string, string> = { upload: "Upload", ...KIND_NAMES };
 
 export function greeting(hour: number): string {
   return hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
@@ -83,10 +82,6 @@ export function attentionCopy(item: AttentionItem): { title: string; fix: string
                cta: "Review",
                to: `/findings?${item.items ? "" : "scope=sources&"}category=cred` };
   }
-}
-
-function percent(finished: number, total: number): number {
-  return total > 0 ? Math.round((finished / total) * 100) : 0;
 }
 
 export function Overview() {
@@ -259,7 +254,7 @@ export function Overview() {
           </div>
           {data && data.active_scans.count === 0 && <p className="page-lede">No scan is running, paused or queued.</p>}
           {data?.active_scans.scans.map((s) => {
-            const pct = percent(s.files_finished, s.files_total);
+            const pct = s.percent;  // web W98: as the scan's page reads
             return (
               <Link key={s.id} className="row-link ov-scan" to={`/scans/${s.id}`}>
                 <span className="cell-stack ov-scan-name">

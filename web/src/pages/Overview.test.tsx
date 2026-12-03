@@ -74,11 +74,23 @@ describe("Overview", () => {
       .toBe("/scans/u1/results");
   });
 
-  it("shows active scans with progress by files", async () => {
+  // web W98: every connector is named, not only the first ten
+  it("names each hotspot's source kind as the Sources page does", async () => {
+    mockFetch({ "GET /v1/overview": overviewData({ hotspots: [
+      { kind: "source", id: "s9", name: "crm", source_kind: "salesforce", unit: "values", unredacted: 4,
+        top_category: "pi", risk: "medium" }] }) });
+    renderPage();
+    const table = await screen.findByRole("table");
+    expect(within(table).getByText("Salesforce")).toBeTruthy();
+    expect(within(table).queryByText("salesforce")).toBeNull();
+  });
+
+  // web W98: the percent the scan's own page shows (bytes), not files finished of all
+  it("shows active scans with the scan page's progress", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
     const bar = await screen.findByRole("progressbar", { name: "HR forms progress" });
-    expect(bar.getAttribute("aria-valuenow")).toBe("25");
+    expect(bar.getAttribute("aria-valuenow")).toBe("37");
     expect(screen.getByRole("link", { name: "View All 1" }).getAttribute("href")).toBe("/scans");
   });
 

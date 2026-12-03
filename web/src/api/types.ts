@@ -71,15 +71,16 @@ export interface Scan {
   error_code: string | null; config: ScanConfig; files?: ScanFile[];
   /** PRD P3, P8: active scanning time so far and the start of the running segment, if any. */
   active_ms?: number; segment_started_ms?: number | null;
-  /** List view only: finished files and findings in them (only ever rise). */
-  progress?: { files_finished: number; findings: number };
+  /** List view only: finished files and findings in them (only ever rise), and the percent
+   *  the scan's own page shows (web W98). */
+  progress?: { files_finished: number; findings: number; percent: number };
   /** PRD S7, V7: the timeline, oldest first (the scan's own view only). */
   events?: ScanEvent[];
 }
 /** PRD S7: one control action or outcome. actor is null when the scan itself changed state. */
 export interface ScanEvent {
   action: "started" | "pause_requested" | "paused" | "resumed" | "stop_requested" | "stopped"
-    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed"
+    | "cancelled" | "completed" | "failed" | "rescan" | "rescan_remaining" | "original_viewed" | "values_viewed"
     | "redaction_style_set" | "files_deleted" | "file_retried"
     | "redacted_log_viewed" | "redacted_log_exported"  // web W13
     | "auto_stopped";  // web W17 (PRD S6)
@@ -357,7 +358,8 @@ export interface Overview {
               unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
               risk: Risk }[];
   active_scans: { count: number; scans: { id: string; name: string; state: ScanState;
-                                          files_finished: number; files_total: number }[] };
+                                          files_finished: number; files_total: number;
+                                          percent: number }[] };  // web W98
   attention: AttentionItem[];
   truncated: boolean;
 }
@@ -569,9 +571,16 @@ export interface DetectionCandidate {
   segment_id: string; start: number; end: number; entity: string; type_name: string; category: string;
   source: "rules" | "model"; score: number | null; validation: string; review: boolean;
   kept: { strict: boolean; balanced: boolean; broad: boolean };
+  /** web W97: its boxes on the page (fractions); empty when not drawn there. */
+  rects: PageRect[];
 }
 export interface DetectionPreview {
   file_id: string; name: string; place: string | null; more_places: boolean; read_from_image: boolean;
-  sections: { segment_id: string; where: string; text: string }[];
-  candidates: DetectionCandidate[]; unavailable_reason: string | null;
+  /** `original`: web W97, a text format's original, only when a reviewer asked. */
+  sections: { segment_id: string; where: string; text: string; original?: string }[];
+  candidates: DetectionCandidate[];
+  /** web W97: a PDF's or image's first page as a picture (base64 JPEG), values painted out unless asked. */
+  page: { page: number; pages: number | null; method: string | null; before: string | null;
+          unavailable_reason: string | null } | null;
+  unavailable_reason: string | null;
 }

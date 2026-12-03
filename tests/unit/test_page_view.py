@@ -134,11 +134,50 @@ def test_a_pdf_page_read_as_text(client):  # noqa: F811
     assert page_of(client, scan_id, 2).json()["unavailable_reason"] == "page_not_found"
 
 
+def inked(image: Image.Image, rect) -> bool:
+    """Some dark pixel inside the box: the value's own text is there."""
+    w, h = image.size
+    box = image.crop((int(rect[0] * w), int(rect[1] * h), int(rect[2] * w), int(rect[3] * h))).convert("L")
+    return box.getextrema()[0] < 100
+
+
+# web W95 (K1 departure): a reviewer who asks gets the page with its found values as the file
+# has them; the copy still blacks out what is redacted, and a kept value is left as it is
+def test_the_values_are_shown_only_when_asked_and_recorded(client):  # noqa: F811
+    pdf = build([text_stream([f"Email: {EMAIL}", f"Phone: {PHONE}"])])
+    scan_id = scanned(client, [("letter.pdf", pdf)])
+    masked = page_of(client, scan_id).json()
+    email = next(d for d in masked["detections"] if d["entity"] == "EMAIL")
+    assert not any(inked(picture(masked["before"]), rect) for rect in email["rects"])
+    assert ("values_viewed", "alex") not in events(client, scan_id)
+
+    response = page_of(client, scan_id, values="true")
+    body = response.json()
+    assert body["unavailable_reason"] is None, body
+    assert EMAIL not in response.text  # in the picture only, never as text
+    email = next(d for d in body["detections"] if d["entity"] == "EMAIL")
+    assert email["shape"] == "XXXX.XXXXXX@XXXXXXX.XXX"
+    before, after = picture(body["before"]), picture(body["after"])
+    for rect in email["rects"]:
+        assert inked(before, rect)  # the value as the file has it
+        assert dark(centre(after, rect))  # the copy's black box
+    assert ("values_viewed", "alex") in events(client, scan_id)
+
+    assert client.put(f"/v1/upload-scans/{scan_id}/decisions/types/EMAIL",
+                      json={"decision": "keep", "reason": "Shared inbox"},
+                      headers=NAMED).status_code == 200
+    kept = page_of(client, scan_id, values="true").json()
+    email = next(d for d in kept["detections"] if d["entity"] == "EMAIL")
+    assert all(inked(picture(kept["after"]), rect) for rect in email["rects"])  # left as it is
+
+
 # web W40, K6: the page is the original: reviewers and admins only, named
 def test_a_viewer_or_a_shared_key_cannot_see_the_page(client, monkeypatch):  # noqa: F811
     scan_id = scanned(client, [("letter.pdf", build([text_stream([f"Email: {EMAIL}"])]))])
     monkeypatch.setattr(api.app.state, "api_roles", {"alex": "viewer"})
     refused = page_of(client, scan_id)
+    assert (refused.status_code, refused.json()["detail"]) == (403, "role_required")
+    refused = page_of(client, scan_id, values="true")  # web W95: nor its values
     assert (refused.status_code, refused.json()["detail"]) == (403, "role_required")
     api.app.dependency_overrides[api.authenticate] = lambda: api.SHARED_KEY_ACTOR
     try:
@@ -147,6 +186,7 @@ def test_a_viewer_or_a_shared_key_cannot_see_the_page(client, monkeypatch):  # n
     finally:
         api.app.dependency_overrides.pop(api.authenticate)
     assert ("original_viewed", "alex") not in events(client, scan_id)
+    assert ("values_viewed", "alex") not in events(client, scan_id)
 
 
 # web W40: text formats keep the line-by-line view; nothing is recorded

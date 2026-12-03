@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentSpan } from "./api/types";
-import { confidence, foundBy, lines, pieces, why } from "./detections";
+import { confidence, folds, foundBy, lines, pieces, why } from "./detections";
 
 const span = (start: number, end: number, extra: Partial<DocumentSpan> = {}): DocumentSpan => ({
   occurrence_id: `o${start}`, start, end, entity: "EMAIL", type_name: "Email address", category: "pi",
@@ -51,5 +51,24 @@ describe("detection viewer helpers", () => {
     expect(confidence(0.936)).toBe("94%");
     expect(confidence(null)).toBeNull();
     expect(why("label_nearby")).toBe("Label nearby");
+  });
+});
+
+// web W94: long runs of lines with nothing found fold, two lines kept beside each detection
+describe("folds", () => {
+  const hits = (pattern: string) => Array.from(pattern, (c) => c === "#");
+  it("folds the run before, between and after detections, keeping two lines of context", () => {
+    expect(folds(hits("..........#..........#.........."))).toEqual([
+      { kind: "fold", from: 0, to: 8 }, { kind: "lines", from: 8, to: 13 },
+      { kind: "fold", from: 13, to: 19 }, { kind: "lines", from: 19, to: 24 },
+      { kind: "fold", from: 24, to: 32 }]);
+  });
+  it("leaves a short run as it is", () => {
+    expect(folds(hits("...#.......#..."))).toEqual([{ kind: "lines", from: 0, to: 15 }]);
+  });
+  it("folds a section with nothing found whole, and keeps a short one", () => {
+    expect(folds(hits(".........."))).toEqual([{ kind: "fold", from: 0, to: 10 }]);
+    expect(folds(hits("....."))).toEqual([{ kind: "lines", from: 0, to: 5 }]);
+    expect(folds([])).toEqual([]);
   });
 });

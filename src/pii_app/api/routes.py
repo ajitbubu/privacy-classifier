@@ -598,7 +598,7 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
     truncated = len(scans) > SCAN_LIST_LIMIT
     scans = scans[:SCAN_LIST_LIMIT]
     progress = up.store.scan_progress([scan["id"] for scan in scans])
-    empty = {"files_finished": 0, "findings": 0}
+    empty = {"files_finished": 0, "findings": 0, "percent": 0}
     return {"scans": [{**_scan_view(scan), "progress": progress.get(scan["id"], empty)}
                       for scan in scans],
             "truncated": truncated}
@@ -1949,10 +1949,13 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
 # on, as shapes, each candidate with the levels that keep it; Configure narrows it to the
 # person's choices. A draft only (a started scan has its results); a reviewer's (it runs the
 # model); one at a time, like /v1/scan. Nothing is stored; a detection failure is an error.
+# web W97: with a PDF's or image's first page as a picture, and `original` (Show Values), recorded.
 @app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/detection-preview", response_model=None)
-def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
+def post_detection_preview(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
                            actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
+    if original:  # web W97: the original is a named reviewer's
+        named_actor(actor)
     if scan["state"] != "draft":
         raise HTTPException(409, "scan_not_draft")
     file = next((f for f in up.store.list_scan_files(scan_id) if f["id"] == scan_file_id), None)
@@ -1962,8 +1965,16 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
         raise HTTPException(429, "scanner_busy")
     settings = request.app.state.settings
     try:
-        return detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
-                                 scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb))
+        view = detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
+                                 scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
+                                 original, actor != SHARED_KEY_ACTOR)
+        # web W97 (K6): a page shown, or a text's original, is recorded (who and when, never it)
+        page = view.get("page")
+        if page and page["before"] is not None:
+            up.store.record_event(scan_id, "values_viewed" if original else "original_viewed", actor)
+        elif original and view["unavailable_reason"] is None:
+            up.store.record_event(scan_id, "original_viewed", actor)
+        return view
     except ScanError as exc:  # never zero candidates for a detector that failed
         raise HTTPException(422, exc.code) from None
     finally:
@@ -1973,10 +1984,11 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request,
 # web W40 (K6): one page of an image or PDF as it looks, detected values painted out and
 # placed, beside the page as the copy will hold it. The page shows text the scan did not
 # flag, so it is the original: a named reviewer or admin, recorded on the scan's timeline
-# (who and when, never the page).
+# (who and when, never the page). web W95 (K1 departure): `values=true`, a reviewer's Show
+# Values, leaves the found values on the page, recorded as values_viewed instead.
 @app.get("/v1/upload-scans/{scan_id}/files/{scan_file_id}/pages/{page}", response_model=None)
 def get_file_page(scan_id: str, scan_file_id: str, request: Request, page: int = Path(ge=1),
-                  style: str | None = None, actor: str = Depends(authenticate),
+                  style: str | None = None, values: bool = False, actor: str = Depends(authenticate),
                   up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
     chosen = _style(scan, style)
@@ -1989,9 +2001,10 @@ def get_file_page(scan_id: str, scan_file_id: str, request: Request, page: int =
         raise HTTPException(403, "role_required")
     settings = request.app.state.settings
     view = page_view(up.store, up.storage, scan, file, page,
-                     PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb), chosen)
+                     PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb), chosen,
+                     values)
     if view["unavailable_reason"] is None:  # only when a page was shown
-        up.store.record_event(scan_id, "original_viewed", actor)
+        up.store.record_event(scan_id, "values_viewed" if values else "original_viewed", actor)
     return view
 
 

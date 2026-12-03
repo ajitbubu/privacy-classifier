@@ -21,6 +21,10 @@ that now reads differently is not shown (source_map_mismatch), never guessed at.
 The page shows all the text the scan did not flag, so it is the original (K6): reviewers
 and admins only, on request, built in an isolated child, never stored, and the view
 recorded without values (routes.get_file_page). Boxes are fractions of the page.
+
+web W95 (K1 departure, decided by the user 2026-12-03): `values`, a reviewer's Show Values,
+leaves the found values as the file has them, on both pictures (the copy still blacks out
+what it redacts). Only in the pictures: the JSON keeps shapes. Recorded as values_viewed.
 """
 
 import base64
@@ -216,9 +220,10 @@ def _painted(frame: Image.Image, boxes: list[list[Rect]]) -> None:
 
 def render_page(data: bytes, extension: str, page: int, spans: list[Placed],
                 redactions: list[tuple[int, int]],
-                check: tuple[bytes, str | None] | None) -> dict[str, Any]:
+                check: tuple[bytes, str | None] | None, values: bool = False) -> dict[str, Any]:
     """One page, in the child: both pictures, each detection's boxes and shape (never its
-    value), and what the writer redacts. Raises RedactionError or ScanError with a code."""
+    value as text), and what the writer redacts; the values painted out unless `values`
+    (web W95). Raises RedactionError or ScanError with a code."""
     locus = _locus(extension, page)
     if extension in IMAGE_FORMATS:
         count, before = _image_frame(data, extension, page)
@@ -238,9 +243,11 @@ def render_page(data: bytes, extension: str, page: int, spans: list[Placed],
             data, page, locus, spans, redactions, check)
     size = before.size
     shown = before.copy()
-    _painted(shown, boxes)  # every detected value, redacted or kept
+    if not values:  # web W95: a reviewer who asked sees them as the file has them
+        _painted(shown, boxes)  # every detected value, redacted or kept
     if after is not None:
-        _painted(after, [b for b, (_s, _e, kept) in zip(boxes, spans) if kept])
+        if not values:
+            _painted(after, [b for b, (_s, _e, kept) in zip(boxes, spans) if kept])
         black_out(after, (box for touched in red for box in touched))  # black wins
     return {
         "pages": count, "method": method, "width": size[0], "height": size[1],
@@ -255,12 +262,13 @@ def render_page(data: bytes, extension: str, page: int, spans: list[Placed],
 
 def _page_child(conn: Any, source: ObjectAccess, extension: str, page: int, spans: list[Placed],
                 redactions: list[tuple[int, int]], digests_known: bool, digest: str | None,
-                memory_mb: int) -> None:
+                memory_mb: int, values: bool = False) -> None:
     """Child process: one stored object (not the storage master key), one page."""
     set_memory_limit(memory_mb)
     try:
         check = (source.segment_check_key(), digest) if digests_known else None
-        conn.send(("ok", render_page(source.read_all(), extension, page, spans, redactions, check)))
+        conn.send(("ok", render_page(source.read_all(), extension, page, spans, redactions, check,
+                                         values)))
     except (RedactionError, ScanError) as exc:
         conn.send(("failed", exc.code))
     except (StorageError, MemoryError):
@@ -281,8 +289,9 @@ def _unavailable(file: dict[str, Any], page: int, reason: str) -> dict[str, Any]
 
 def page_view(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
               file: dict[str, Any], page: int, limits: PreviewLimits | None = None,
-              style: str | None = None) -> dict[str, Any]:
-    """`style`: the redaction job's default style, as file_document takes it (web W34)."""
+              style: str | None = None, values: bool = False) -> dict[str, Any]:
+    """`style`: the redaction job's default style, as file_document takes it (web W34).
+    `values`: the found values left as the file has them (web W95)."""
     extension = file["extension"]
     if scan["files_state"] != "present":
         return _unavailable(file, page, "files_deleted")
@@ -306,7 +315,7 @@ def page_view(store: Store, storage: EncryptedStorage, scan: dict[str, Any],
             (storage.access(file["storage_key"]), extension, page,
              [(s["start"], s["end"], s["decision"] != "redact") for s in found],
              [(m.start, m.end) for m in merged], digests is not None,
-             (digests or {}).get(locus), limits.memory_mb),
+             (digests or {}).get(locus), limits.memory_mb, values),
             limits.timeout_s, PREVIEW_POLL_SECONDS)
     except StorageError:
         status, result = "failed", "source_unavailable"

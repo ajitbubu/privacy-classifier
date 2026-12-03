@@ -10,7 +10,9 @@
  * while decisions change, so a decision does not record another view.
  *
  * web W40: an image or PDF can be shown as its pages instead (components/DocumentViewer.tsx), the
- * page as it looks before and after, for a reviewer who asks.
+ * page as it looks before and after. web W94 (K21 departure): a reviewer's opens as its pages
+ * (each recorded by the page route); Show as Text goes back to the shapes. In the text view, a
+ * long run of lines with nothing found folds into one row (detections.folds).
  *
  * web W15: `focus` (Preview's "Show in context", reviewers and admins only, K6) moves the view
  * to a file and selects a detection; for a page format it opens that page.
@@ -23,7 +25,7 @@ import type { DocumentSpan, FileDocument, FilePage, Scan, Style } from "../api/t
 import { DocumentPages, DocumentViewer, type DocRow, PAGE_EXTENSIONS } from "../components/DocumentViewer";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, lines, pieces, why } from "../detections";
+import { confidence, folds, foundBy, lines, pieces, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { CATEGORY_SHORT } from "../setup";
 import { STYLE_NAMES } from "../styleSamples";
@@ -54,8 +56,11 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
   const [selected, setSelected] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
   const [reason, setReason] = useState("");
-  // web W40: the page view, a reviewer's choice kept while moving between files
-  const [asPage, setAsPage] = useState(false);
+  // web W40: the page view, a reviewer's choice kept while moving between files; web W94: on
+  // until they choose the text (`pageable` below holds it to a reviewer's PDF or image)
+  const [asPage, setAsPage] = useState(true);
+  // web W94: the folded runs of lines opened again, by file, place and first line
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const [page, setPage] = useState<FilePage | null>(null);
   const [firstPage, setFirstPage] = useState(1);
   const top = useRef<HTMLElement>(null);
@@ -176,14 +181,29 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
     // Both sides split the same text, so they have the same lines.
     const right = lines(pieces(text, items));
     const removed = section.output === "removed";
-    return [{ key: `${section.locus}#title`, kind: "title" as const, left: title, right: title },
-      ...left.map((line, n): DocRow => ({
-        key: `${section.locus}#${n}`, kind: "line", left: originalLine(section.locus, line),
-        right: removed ? (n === 0 && <p className="rv-removed">Left out of the copy: form fields are not
-          carried into a redacted PDF, so none of these values is in it.</p>)
-          : redactedLine(section, right[n] ?? []),
-        rightRows: removed && n === 0 ? left.length : undefined, covered: removed && n > 0,
-      }))];
+    const lineRow = (n: number): DocRow => ({
+      key: `${section.locus}#${n}`, kind: "line", left: originalLine(section.locus, left[n]),
+      right: removed ? (n === 0 && <p className="rv-removed">Left out of the copy: form fields are not
+        carried into a redacted PDF, so none of these values is in it.</p>)
+        : redactedLine(section, right[n] ?? []),
+      rightRows: removed && n === 0 ? left.length : undefined, covered: removed && n > 0,
+    });
+    // web W94: a long run of lines with nothing found is one row until opened (not a form
+    // section left out of the copy: its note spans all its lines)
+    const hits = left.map((line, n) => line.some((p) => p.span) || (right[n] ?? []).some((p) => p.span));
+    const body = removed ? left.map((_, n) => lineRow(n)) : folds(hits).flatMap((part): DocRow[] => {
+      const key = `${fileId}:${section.locus}#${part.from}`;
+      const count = part.to - part.from;
+      if (part.kind === "lines" || opened.has(key)) {
+        return Array.from({ length: count }, (_, i) => lineRow(part.from + i));
+      }
+      return [{ key: `${section.locus}#fold${part.from}`, kind: "fold",
+        left: <button type="button" className="sbs-fold-open" aria-label={`${count} lines, nothing found. Show them`}
+                      onClick={() => setOpened((now) => new Set(now).add(key))}>
+                {count} lines, nothing found · <span className="sbs-fold-show">Show them</span></button>,
+        right: <span className="muted">{count} lines, nothing redacted</span> }];
+    });
+    return [{ key: `${section.locus}#title`, kind: "title" as const, left: title, right: title }, ...body];
   });
 
   const d = chosen?.span;
@@ -264,7 +284,7 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
               : <Button variant="outline" className="h44" onClick={() => setAsPage(true)}>
                   <FileImage aria-hidden="true" />Show the Page</Button>}
             <span className="muted">{showPage
-              ? "Shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+              ? "Shown to you as a reviewer, and recorded on the scan's activity (who and when, never the page). Show as Text for the text as shapes."
               : "See each page as it looks, before and after. The page is the original, so viewing it is recorded."}</span>
           </div>
         )}
@@ -286,7 +306,8 @@ export function RedactionSideBySide({ scan, style, version, readOnly, canSeeOrig
       {showPage && (
         <div className="dv-panes">
           <DocumentPages key={`${fileId}:${firstPage}:${focus?.seq ?? 0}`} firstPage={firstPage} scanId={scan.id} fileId={fileId} style={style} version={version}
-                    selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage} />
+                    selection={chosen?.span.occurrence_id ?? null} onPick={pick} onLoad={setPage}
+                    canShowValues />
           {detail()}
         </div>
       )}

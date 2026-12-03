@@ -75,3 +75,60 @@ def test_a_detector_failure_is_an_error_never_zero_candidates(client, monkeypatc
     monkeypatch.setattr(dp.Pipeline, "scan_document_split", broken)
     failed = client.post(url(scan_id, file_id), headers=NAMED)
     assert (failed.status_code, failed.json()["detail"]) == (422, "model_inference_failed")
+
+
+# web W97: the design's Original File beside What We Detect, before the scan. A page format's
+# first page comes back as a picture, its found values painted out on the server, each candidate
+# placed on it; the picture is the original (K6), so the view is recorded. `original=true` leaves
+# the values on it (web W95, values_viewed), and gives a text file's original text (K20).
+def test_a_pdf_preview_has_its_page_with_each_candidate_placed(client):  # noqa: F811
+    from test_file_document import events
+    from test_page_view import inked, picture
+    from test_redact_pdf import build, text_stream
+
+    scan_id, file_id = draft_with(client, "letter.pdf", build([text_stream([f"Email: {EMAIL}"])]))
+    response = client.post(url(scan_id, file_id), headers=NAMED)
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert EMAIL not in response.text  # in the picture only, painted out
+    page = view["page"]
+    assert (page["page"], page["pages"], page["method"], page["unavailable_reason"]) == (1, 1, "pdf_native", None)
+    email = next(c for c in view["candidates"] if c["entity"] == "EMAIL")
+    assert email["rects"] and all(0 <= v <= 1 for rect in email["rects"] for v in rect)
+    assert not any(inked(picture(page["before"]), rect) for rect in email["rects"])
+    assert ("original_viewed", "alex") in events(client, scan_id)
+    assert ("values_viewed", "alex") not in events(client, scan_id)
+
+    shown = client.post(url(scan_id, file_id), params={"original": "true"}, headers=NAMED).json()
+    email = next(c for c in shown["candidates"] if c["entity"] == "EMAIL")
+    assert all(inked(picture(shown["page"]["before"]), rect) for rect in email["rects"])
+    assert all("original" not in s for s in shown["sections"])  # the page shows it; no text
+    assert ("values_viewed", "alex") in events(client, scan_id)
+
+
+def test_a_text_preview_has_no_page_and_its_original_only_when_asked(client):  # noqa: F811
+    from test_file_document import events
+
+    scan_id, file_id = draft_with(client)
+    view = client.post(url(scan_id, file_id), headers=NAMED).json()
+    assert view["page"] is None and all("original" not in s for s in view["sections"])
+    assert all(c["rects"] == [] for c in view["candidates"])
+    assert ("original_viewed", "alex") not in events(client, scan_id)
+    shown = client.post(url(scan_id, file_id), params={"original": "true"}, headers=NAMED).json()
+    assert any(EMAIL in s["original"] for s in shown["sections"])
+    assert ("original_viewed", "alex") in events(client, scan_id)
+
+
+def test_a_shared_key_gets_no_page_and_no_original(client):  # noqa: F811
+    from test_redact_pdf import build, text_stream
+
+    scan_id, file_id = draft_with(client, "letter.pdf", build([text_stream([f"Email: {EMAIL}"])]))
+    api.app.dependency_overrides[api.authenticate] = lambda: api.SHARED_KEY_ACTOR
+    try:
+        view = client.post(url(scan_id, file_id), headers=NAMED).json()
+        assert view["candidates"] and view["page"]["unavailable_reason"] == "named_actor_required"
+        assert view["page"]["before"] is None
+        refused = client.post(url(scan_id, file_id), params={"original": "true"}, headers=NAMED)
+        assert (refused.status_code, refused.json()["detail"]) == (403, "named_actor_required")
+    finally:
+        api.app.dependency_overrides.pop(api.authenticate)

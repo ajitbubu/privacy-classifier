@@ -11,12 +11,20 @@
  * DocumentPages (web W40, W45; K6): one page of an image or PDF as it looks. Before: what was
  * found, each detected value painted out by the server, with its shape and type drawn over the
  * spot. After: the page as the copy will hold it: a black box over each redacted value, whatever
- * the style (PRD X9). The page is the original, so it is shown only to a reviewer who asks, and
- * each fetch is recorded by the API; it is fetched once when shown, never polled, and only after
- * Show Original or Show the Page (the pages never load by default). Its pictures are kept in
- * memory as blob: URLs and let go when the page changes.
+ * the style (PRD X9). The page is the original, so it is shown only to a reviewer, and each fetch
+ * is recorded by the API; it is fetched once when shown, never polled. In Detection Review only
+ * after Show Original or Show the Page; in the redaction job a reviewer's PDF or image opens as its
+ * page (web W94). Its pictures are kept in memory as blob: URLs and let go when the page changes.
+ *
+ * web W96: `panes="detection"` (Detection Review) shows the page twice, as the design's Detection
+ * Preview draws it: Original File (each detected value's shape in its place, or the page as the
+ * file has it after Show Values) beside What We Detect (each detection boxed with its type).
+ *
+ * web W95 (K1 departure): where `canShowValues`, a reviewer's Show Values fetches the page again
+ * with its found values as the file has them (recorded by the API as values_viewed); each is
+ * outlined with its label above, not drawn over. Hide Values goes back to the masked page.
  */
-import { ChevronLeft, ChevronRight, Minus, Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eye, EyeOff, Minus, Plus } from "lucide-react";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
@@ -26,7 +34,7 @@ import { errorCopy } from "../copy/errors";
 import { Button } from "../ds";
 
 export type DocRow = {
-  key: string; kind: "title" | "line"; left: ReactNode; right: ReactNode;
+  key: string; kind: "title" | "line" | "fold"; left: ReactNode; right: ReactNode;
   /** The right cell spans this many rows (from this one); the rows it covers set `covered`. */
   rightRows?: number; covered?: boolean;
 };
@@ -131,12 +139,12 @@ export function lineBoxes(rects: PageRect[]): PageRect[] {
   return out;
 }
 
-function pictureUrl(base64: string): string {
+export function pictureUrl(base64: string): string {
   const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
   return URL.createObjectURL(new Blob([bytes], { type: "image/jpeg" }));
 }
 
-const place = (r: PageRect) => ({ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`,
+export const place = (r: PageRect) => ({ left: `${r[0] * 100}%`, top: `${r[1] * 100}%`,
                                   width: `${(r[2] - r[0]) * 100}%`, height: `${(r[3] - r[1]) * 100}%` });
 
 const score = (d: PageDetection) => (d.score == null ? "" : ` ${Math.round(d.score * 100)}%`);
@@ -148,17 +156,21 @@ const READ: Record<string, string> = {
 };
 const ZOOMS = [1, 1.5, 2, 3];
 
-export function DocumentPages({ scanId, fileId, style, version, selection, onPick, onLoad, showAfter = true,
-                          firstPage = 1 }: {
+export function DocumentPages({ scanId, fileId, style, version, selection, onPick, onLoad, panes = "redaction",
+                          firstPage = 1, canShowValues = false }: {
   scanId: string; fileId: string; style?: Style; version?: number;
   selection: string | null; onPick: (occurrenceId: string) => void;
   /** The page's detections, for the detail panel and the decisions (null while loading). */
   onLoad?: (page: FilePage | null) => void;
-  showAfter?: boolean;
+  /** Before and After (the redaction job), or Original File and What We Detect (web W96). */
+  panes?: "redaction" | "detection";
   /** web W15: the page to open at (Preview's "Show in context"). */
   firstPage?: number;
+  /** web W95: offer Show Values (the redaction job's page view, a reviewer's). */
+  canShowValues?: boolean;
 }) {
   const [number, setNumber] = useState(firstPage);
+  const [values, setValues] = useState(false);
   const [page, setPage] = useState<FilePage | null>(null);
   const [urls, setUrls] = useState<{ before: string | null; after: string | null }>({ before: null, after: null });
   const [problem, setProblem] = useState<string | null>(null);
@@ -183,7 +195,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
     setPage(null);
     setProblem(null);
     onLoad?.(null);
-    api.filePage(scanId, fileId, number, style).then((loaded) => {
+    api.filePage(scanId, fileId, number, style, values).then((loaded) => {
       if (!live) return;
       const before = loaded.before ? pictureUrl(loaded.before) : null;
       const after = loaded.after ? pictureUrl(loaded.after) : null;
@@ -196,7 +208,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
     });
     return () => { live = false; made.forEach((u) => URL.revokeObjectURL(u)); };
     // Not onLoad: a new function each render must not fetch (and record a view) again.
-  }, [scanId, fileId, number, style, version]);
+  }, [scanId, fileId, number, style, version, values]);
 
   if (problem) return <p role="alert" className="inline-error">{problem}</p>;
   if (!page) return <p className="muted" aria-busy="true">Reading the page… a picture is read again with OCR, which can take a few seconds.</p>;
@@ -219,10 +231,14 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
               className={`pv-hit dv-cat-${d.category}` + (d.decision === "keep" ? " pv-hit--kept" : "")
                 + (d.needs_review ? " pv-hit--review" : "") + (on ? " dv-hit--on" : "")}
               onClick={() => onPick(d.occurrence_id)}>
-        {i === 0 && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
-        {i === 0 && <span className="pv-tag" aria-hidden="true">
+        {/* web W95: with the values shown, the label sits above the box, the value in it */}
+        {i === 0 && values && <span className="pv-label" aria-hidden="true">
+          <span className="pv-label-tag">{CATEGORY_SHORT[d.category as keyof typeof CATEGORY_SHORT] ?? d.category}</span>
+          {d.score != null && <span className="pv-label-score">{score(d).trim()}</span>}</span>}
+        {i === 0 && !values && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
+        {i === 0 && !values && <span className="pv-tag" aria-hidden="true">
           {CATEGORY_SHORT[d.category as keyof typeof CATEGORY_SHORT] ?? d.category}</span>}
-        {i === 0 && d.score != null && <span className="pv-score" aria-hidden="true">{score(d).trim()}</span>}
+        {i === 0 && !values && d.score != null && <span className="pv-score" aria-hidden="true">{score(d).trim()}</span>}
       </button>
     );
   }));
@@ -249,12 +265,19 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
                   aria-hidden={i > 0 || undefined} tabIndex={i > 0 ? -1 : undefined}
                   className={`pv-hit pv-hit--kept dv-cat-${d.category}` + (on ? " dv-hit--on" : "")}
                   onClick={() => onPick(d.occurrence_id)}>
-            {i === 0 && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
+            {i === 0 && !values && <span className="pv-shape" aria-hidden="true">{d.shape}</span>}
             {i === 0 && <span className="pv-tag pv-tag--kept" aria-hidden="true">Left as is</span>}
           </button>
         );
       })),
   ];
+
+  // web W96: Original File: each value's shape where the server painted it out; with the values
+  // shown, the page alone
+  const originalMarks = values ? [] : page.detections.flatMap((d) => lineBoxes(d.rects).slice(0, 1).map((r) => (
+    <span key={`o${d.occurrence_id}`} aria-hidden="true" className="pv-orig" style={place(r)}>
+      <span className="pv-shape">{d.shape}</span></span>)));
+  const review = page.detections.filter((d) => d.needs_review).length;
 
   const kind = (page.name.split(".").pop() ?? "").toUpperCase();
   const where = `${kind === "PDF" ? "PDF" : "Image"} · page ${number} of ${pages}`;
@@ -269,7 +292,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
   );
   const stage = (side: number, url: string, alt: string, boxes: ReactNode[]) => (
     <div className="pv-stage" ref={(el) => { stages.current[side] = el; }} onScroll={follow(side)}>
-      <div className="pv-sheet" style={{ width: `${zoom * 100}%` }}>
+      <div className={values ? "pv-sheet pv-sheet--values" : "pv-sheet"} style={{ width: `${zoom * 100}%` }}>
         <img src={url} alt={alt} />
         {boxes}
       </div>
@@ -290,9 +313,40 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
           <Button variant="outline" className="h44" aria-label="Zoom in" disabled={zoom >= ZOOMS[ZOOMS.length - 1]}
                   onClick={() => setZoom(ZOOMS[ZOOMS.indexOf(zoom) + 1])}><Plus aria-hidden="true" /></Button>
         </span>
-        <span className="muted pv-count">{toMask} to redact · {kept.size} left as is</span>
+        <span className="muted pv-count">{panes === "detection"
+          ? `${page.detections.length} found on this page${review ? ` · ${review} need review` : ""}`
+          : `${toMask} to redact · ${kept.size} left as is`}</span>
+        {canShowValues && (values
+          ? <Button variant="outline" className="h44" onClick={() => setValues(false)}>
+              <EyeOff aria-hidden="true" />Hide Values</Button>
+          : <Button variant="outline" className="h44" onClick={() => setValues(true)}>
+              <Eye aria-hidden="true" />Show Values</Button>)}
       </div>
-      <div className={showAfter ? "pv-panes" : "pv-panes pv-panes--one"}>
+      {panes === "detection" ? (
+      <div className="pv-panes">
+        <section className="card pv-pane" aria-labelledby="pv-original">
+          <div className="pv-pane-head">
+            <h3 id="pv-original" className="section-title">Original File</h3>
+          </div>
+          {bar("Original")}
+          {urls.before && stage(0, urls.before, `Page ${number} as the file has it`, originalMarks)}
+          <p className="muted pv-foot">{values
+            ? "Values shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+            : "Each found value is shown as its shape, so no one sees the originals while reviewing."}</p>
+        </section>
+        <section className="card pv-pane" aria-labelledby="pv-detect">
+          <div className="pv-pane-head">
+            <h3 id="pv-detect" className="section-title">What We Detect</h3>
+            <span className="pv-chip">{page.detections.length} found{review ? ` · ${review} need review` : ""}</span>
+          </div>
+          {bar("Detection view")}
+          {urls.before && stage(1, urls.before, `Page ${number}, with what was found marked`, found)}
+          <p className="muted pv-foot">Each box is a detection, its colour the category; a dashed box needs review
+            or is kept. Scores are the model's, not calibrated.</p>
+        </section>
+      </div>
+      ) : (
+      <div className="pv-panes">
         <section className="card pv-pane" aria-labelledby="pv-before">
           <div className="pv-pane-head">
             <h3 id="pv-before" className="section-title">Before · What We Found</h3>
@@ -300,26 +354,28 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
           </div>
           {bar("Detection view")}
           {urls.before && stage(0, urls.before, `Page ${number}, with what was found marked`, found)}
-          <p className="muted pv-foot">Values are masked on this screen too, so no one sees the originals while reviewing.</p>
+          <p className="muted pv-foot">{values
+            ? "Values shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+            : "Values are masked on this screen too, so no one sees the originals while reviewing."}</p>
         </section>
-        {showAfter && (
-          <section className="card pv-pane" aria-labelledby="pv-after">
-            <div className="pv-pane-head">
-              <h3 id="pv-after" className="section-title">After · Exactly As It Will Be Written</h3>
-              <span className="pv-chip pv-chip--info">Black boxes</span>
-            </div>
-            {bar("Redacted copy")}
-            {urls.after
-              ? stage(1, urls.after, `Page ${number} as the redacted copy will hold it`, written)
-              : <p role="status" className="muted">{errorCopy(page.after_reason ?? "page_unreadable").title}</p>}
-            <p className="muted pv-foot">
-              {page.method === "image_ocr"
-                ? "An image has no text to write a label into, so every redacted value is a black box, whatever the style. The covered pixels are replaced in the file itself."
-                : "PDF pages are written as images: every redacted value is a black box, whatever the style, and pictures on a page with text are left out. Masked text can't be copied, searched or recovered from the copy."}
-            </p>
-          </section>
-        )}
+        <section className="card pv-pane" aria-labelledby="pv-after">
+          <div className="pv-pane-head">
+            <h3 id="pv-after" className="section-title">After · Exactly As It Will Be Written</h3>
+            <span className="pv-chip pv-chip--info">Black boxes</span>
+          </div>
+          {bar("Redacted copy")}
+          {urls.after
+            ? stage(1, urls.after, `Page ${number} as the redacted copy will hold it`, written)
+            : <p role="status" className="muted">{errorCopy(page.after_reason ?? "page_unreadable").title}</p>}
+          <p className="muted pv-foot">
+            {page.method === "image_ocr"
+              ? "An image has no text to write a label into, so every redacted value is a black box, whatever the style. The covered pixels are replaced in the file itself."
+              // gap T71, T69 (web W98): pages stay vector; only a redacted line is a picture
+              : "The page keeps its own text where it can: a line holding a redacted value becomes a picture, with a black box whatever the style. Pictures on a page with text are left out. The rest of the copy can be searched; a redacted value can't be copied, searched or recovered."}
+          </p>
+        </section>
       </div>
+      )}
     </div>
   );
 }

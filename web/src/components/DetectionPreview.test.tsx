@@ -17,11 +17,13 @@ const VIEW: Preview = {
   sections: [{ segment_id: "s1", where: "Text", text: "XXXXX: XXXX.XXXXXX@XXXXXXX.XXX\nXXX XXXX XXXX XXXX" }],
   candidates: [
     { segment_id: "s1", start: 7, end: 30, entity: "EMAIL", type_name: "Email address", category: "pi",
-      source: "rules", score: null, validation: "format", review: false, kept: { strict: false, balanced: true, broad: true } },
+      source: "rules", score: null, validation: "format", review: false, kept: { strict: false, balanced: true, broad: true },
+      rects: [] },
     { segment_id: "s1", start: 35, end: 49, entity: "BANK_ACCOUNT", type_name: "Bank account number", category: "pfi",
-      source: "rules", score: null, validation: "broad", review: true, kept: { strict: false, balanced: false, broad: true } },
+      source: "rules", score: null, validation: "broad", review: true, kept: { strict: false, balanced: false, broad: true },
+      rects: [] },
   ],
-  unavailable_reason: null,
+  page: null, unavailable_reason: null,
 };
 
 function show(setup: Setup, extra: Partial<Parameters<typeof DetectionPreview>[0]> = {}) {
@@ -74,5 +76,65 @@ describe("Detection Preview (gap T74)", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Preview This File" }));
     expect(await screen.findByText(/too long to preview\. The scan reads it in full\./)).toBeTruthy();
     expect(screen.queryByText("Detected with these settings")).toBeNull();
+  });
+});
+
+// web W97: the design's Original File beside What We Detect
+describe("Detection Preview, original beside detected (web W97)", () => {
+  const setup = { ...defaultSetup(CATALOG), selected: ["EMAIL"], mode: "balanced" as const };
+
+  it("shows a text file's shapes beside what was detected, and its original when a reviewer asks", async () => {
+    const user = userEvent.setup();
+    let asked = 0;  // the first answer is the shapes, the second (Show Original) the original
+    const fetchMock = mockFetch({ "POST /v1/upload-scans/s1/files/f1/detection-preview": () => (
+      ++asked === 2
+        ? { ...VIEW, sections: VIEW.sections.map((x) => ({ ...x, original: "Email: alex.morgan@example.com\nacc 1234 5678 9012" })) }
+        : VIEW) });
+    render(<DetectionPreview scanId="s1" files={[{ id: "f1", name: "notes.txt" }]} setup={setup}
+                             onTurnOn={() => {}} onMode={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Preview This File" }));
+    const original = (await screen.findByRole("heading", { name: "Original File" })).closest("section")!;
+    const detected = screen.getByRole("heading", { name: "What We Detect" }).closest("section")!;
+    expect(original.textContent).toContain("XXXXX: XXXX.XXXXXX@XXXXXXX.XXX");
+    expect(original.querySelector("mark")).toBeNull();
+    expect(detected.querySelectorAll("mark")).toHaveLength(2);
+    await user.click(within(original).getByRole("button", { name: "Show Original" }));
+    expect(await within(original).findByText(/alex\.morgan@example\.com/)).toBeTruthy();
+    expect(within(original).getByText(/recorded on the scan's activity/)).toBeTruthy();
+    expect(detected.textContent).not.toContain("@example");  // What We Detect keeps the shapes
+    await user.click(within(original).getByRole("button", { name: "Hide Original" }));
+    expect(original.textContent).not.toContain("@example");
+    expect(fetchMock.mock.calls.map(([u]) => String(u))).toEqual([
+      "/api/v1/upload-scans/s1/files/f1/detection-preview",
+      "/api/v1/upload-scans/s1/files/f1/detection-preview?original=true"]);
+  });
+
+  it("shows a PDF's page twice: shapes in place, and each candidate boxed by what the choices do", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const user = userEvent.setup();
+    const page = { page: 1, pages: 3, method: "pdf_native", before: btoa("x"), unavailable_reason: null };
+    const pdf = { ...VIEW, name: "form.pdf", place: "Page 1", page,
+      candidates: VIEW.candidates.map((c, i) => ({ ...c, rects: [[0.1, 0.1 + i * 0.2, 0.5, 0.15 + i * 0.2]] as [number, number, number, number][] })) };
+    const fetchMock = mockFetch({ "POST /v1/upload-scans/s1/files/f1/detection-preview": pdf });
+    const { container } = render(<DetectionPreview scanId="s1" files={[{ id: "f1", name: "form.pdf" }]} setup={setup}
+                                                   onTurnOn={() => {}} onMode={() => {}} />);
+    await user.click(screen.getByRole("button", { name: "Preview This File" }));
+    const original = (await screen.findByRole("heading", { name: "Original File" })).closest("section")!;
+    const detected = screen.getByRole("heading", { name: "What We Detect" }).closest("section")!;
+    expect(within(original).getByRole("img")).toBeTruthy();
+    expect(within(original).getByText("Original")).toBeTruthy();
+    expect(within(detected).getByText("Detection view")).toBeTruthy();
+    expect(original.querySelectorAll(".pv-orig")).toHaveLength(2);
+    expect(original.textContent).toContain("Page 1 of 3");
+    // the email is detected; the bank account's type is off
+    expect(detected.querySelector(".dp-box--hit.cat-pi")).toBeTruthy();
+    expect(detected.querySelector(".dp-box--off")?.textContent).toContain("Off");
+    await user.click(screen.getByRole("button", { name: "Show Values" }));
+    await screen.findByRole("button", { name: "Hide Values" });
+    expect(container.querySelectorAll(".pv-orig")).toHaveLength(0);
+    expect(fetchMock.mock.calls.map(([u]) => String(u))[1]).toContain("original=true");
+    await user.click(screen.getByRole("button", { name: "Hide Values" }));
+    expect(original.querySelectorAll(".pv-orig")).toHaveLength(2);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

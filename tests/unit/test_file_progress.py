@@ -159,3 +159,41 @@ def test_a_reviewer_retries_a_failed_file_over_the_api(client, monkeypatch):  # 
     assert next(f for f in done.json()["files"] if f["id"] == broken["id"])["stage"] == "queued"
     again = client.post(url, headers=NAMED)
     assert (again.status_code, again.json()["detail"]) == (409, "file_not_failed")
+
+
+# web W98 (PRD P1): the lists show the percent the scan page shows: bytes read, the file in
+# hand as far as it has got, and never a file a stop left unscanned
+def test_read_percent_is_the_scan_pages_rule():
+    from pii_app.store.store import read_percent
+    assert read_percent(1, 2, 6000, 10000) == 60
+    assert read_percent(1, 2, 9999, 10000) == 99  # one file still to read: not 100
+    assert read_percent(2, 2, 10000, 10000) == 100
+    assert read_percent(1, 2, 0, 0) == 50  # empty files: by files
+    assert read_percent(0, 0, 0, 0) == 0
+    assert read_percent(1, 3, 2048, 6144) == 33  # two files a stop left unscanned
+
+
+def test_scan_progress_gives_the_percent_by_bytes(env):  # noqa: F811
+    import sqlalchemy as sa
+
+    from pii_app.store.store import scan_files
+    store, storage = env
+    scan_id = make_scan(store, storage, [EMAIL_TEXT, EMAIL_TEXT, EMAIL_TEXT])
+    first, second, third = store.list_scan_files(scan_id)
+    with store.engine.begin() as conn:
+        for row, size, values in (
+                (first, 2000, {"stage": "done"}),
+                (second, 8000, {"stage": "extracting", "progress_done": 4000,
+                                "progress_total": 8000, "progress_unit": "bytes"}),
+                (third, 0, {"stage": "queued"})):
+            conn.execute(sa.update(scan_files).where(scan_files.c.id == row["id"])
+                         .values(size_bytes=size, **values))
+    assert store.scan_progress([scan_id])[scan_id] == {
+        "files_finished": 1, "findings": 0, "percent": 60}  # (2000 + 4000) / 10000
+    with store.engine.begin() as conn:
+        conn.execute(sa.update(scan_files).where(scan_files.c.id == second["id"])
+                     .values(stage="not_scanned", progress_done=None, progress_total=None))
+        conn.execute(sa.update(scan_files).where(scan_files.c.id == third["id"])
+                     .values(stage="not_scanned"))
+    # a stop: two files never read count nothing, so not "100%"
+    assert store.scan_progress([scan_id])[scan_id]["percent"] == 20
