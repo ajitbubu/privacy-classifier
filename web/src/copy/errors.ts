@@ -95,6 +95,8 @@ const TABLE: Record<string, ErrorCopy> = {
   text_must_be_utf8: { title: "This text file isn't UTF-8.", fix: "Save it as UTF-8, then scan again." },
   binary_text_not_supported: { title: "This text file contains binary data.", fix: "Check the file type, then upload it again." },
   image_signature_mismatch: { title: "This image's contents don't match its file type.", fix: "Save it with the right extension." },
+  // web W108: a type read through an optional install (HEIC photos, Parquet, Avro, Outlook MSG)
+  format_extra_missing: { title: "Reading this file type needs an optional part that isn't installed.", fix: "Ask your administrator to install it, or save the file as another type (an iPhone photo as JPEG)." },
   // web W18 (PRD U3): the type is read from the content
   file_type_mismatch: { title: "This file's contents aren't what its extension says.", fix: "Save it with the right extension, then upload it again." },
   invalid_pptx: { title: "This PowerPoint file can't be opened.", fix: "Open it in PowerPoint, save a fresh copy, then scan again." },

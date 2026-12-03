@@ -161,6 +161,63 @@ def test_new_image_types_are_read_with_ocr(monkeypatch, name, fmt):
     assert error.value.code == "image_signature_mismatch"
 
 
+# web W108: iPhone photos (HEIC/HEIF) through the `heic` extra, scan only.
+# tests/fixtures/photo.heic: a 1200x300 image of invented text ("Name: Asha Rao", "Phone:
+# 555-123-4567") drawn with Pillow and saved as HEIC once with macOS sips.
+def test_a_heic_photo_is_read_with_ocr(monkeypatch):
+    pytest.importorskip("pi_heif")
+    data = (FIXTURES / "photo.heic").read_bytes()
+    monkeypatch.setattr(core, "ocr_image", lambda image, lang, engine: f"{image.size} Asha 555-123-4567")
+    for name in ("photo.heic", "PHOTO.heif"):
+        document = extract(data, name, ocr=True)
+        assert [s.text for s in document.segments] == ["(1200, 300) Asha 555-123-4567"]
+        assert document.segments[0].anchor.path == "image/frame/1"
+    with pytest.raises(ScanError) as error:
+        extract(data, "photo.jpg", ocr=True)
+    assert error.value.code == "image_signature_mismatch"
+
+
+# web W108: the real OCR engine reads the fixture's text
+def test_a_heic_photo_is_read_by_tesseract():
+    pytest.importorskip("pi_heif")
+    pytest.importorskip("pytesseract")
+    import shutil
+
+    if shutil.which("tesseract") is None:
+        pytest.skip("tesseract not installed")
+    document = extract((FIXTURES / "photo.heic").read_bytes(), "photo.heic", ocr=True)
+    text = "\n".join(s.text for s in document.segments)
+    assert "Asha Rao" in text and "555-123-4567" in text
+
+
+# web W108: without the extra a HEIC photo fails, never as zero findings
+def test_a_heic_photo_without_the_extra_fails(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pi_heif", None)  # import pi_heif raises ImportError
+    with pytest.raises(ScanError) as error:
+        extract((FIXTURES / "photo.heic").read_bytes(), "photo.heic", ocr=True)
+    assert error.value.code == "format_extra_missing"
+
+
+# web W108
+def test_heic_is_accepted_for_scanning_but_not_redacted():
+    from pii_app.transform.redact import WRITERS
+
+    assert {".heic", ".heif"} <= core.ALLOWED
+    assert not {".heic", ".heif"} & set(WRITERS)
+    head = (FIXTURES / "photo.heic").read_bytes()[:64]
+    check_signature(".heic", head)
+    check_signature(".heif", head)
+    with pytest.raises(ScanError) as error:
+        check_signature(".heic", b"\x89PNG\r\n\x1a\n" + b"\0" * 32)
+    assert error.value.code == "image_signature_mismatch"
+    with pytest.raises(ScanError) as error:  # a HEIC photo named as text
+        check_signature(".txt", head)
+    assert error.value.code == "file_type_mismatch"
+    check_signature(".txt", b"1234ftypheic is text that happens to read so")  # no size box: text
+
+
 # --- the type, from the content (PRD U3) -------------------------------------------------------
 
 @pytest.mark.parametrize("name, data, code", [

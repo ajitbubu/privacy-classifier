@@ -35,6 +35,11 @@ _OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 _ZIP = b"PK\x03\x04"
 
 
+# web W108: the ISO base media file's major brand of a HEIF image (HEVC-coded: iPhone photos)
+HEIF_BRANDS = {b"heic", b"heix", b"heim", b"heis", b"hevc", b"hevx", b"hevm", b"hevs", b"mif1",
+               b"msf1"}
+
+
 def _family(head: bytes) -> str | None:
     """The binary family the first bytes say, or None (text, or unknown)."""
     if head.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -47,6 +52,9 @@ def _family(head: bytes) -> str | None:
         return "gif"
     if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
         return "webp"
+    # web W108: a box size (big-endian, so it starts with zero bytes), "ftyp", the brand
+    if head[:2] == b"\0\0" and head[4:8] == b"ftyp" and head[8:12] in HEIF_BRANDS:
+        return "heif"
     if head.startswith((_ZIP, b"PK\x05\x06")):
         return "zip"
     if head.startswith(_OLE):
@@ -59,13 +67,13 @@ def _family(head: bytes) -> str | None:
 # What each extension must start with; None: a text format (no binary signature allowed).
 EXPECTED: dict[str, str | None] = {
     ".pdf": "pdf", ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".tif": "tiff",
-    ".tiff": "tiff", ".gif": "gif", ".bmp": "bmp", ".webp": "webp",
+    ".tiff": "tiff", ".gif": "gif", ".bmp": "bmp", ".webp": "webp", ".heic": "heif", ".heif": "heif",
     ".docx": "zip", ".xlsx": "zip", ".pptx": "zip", ".xls": "ole", ".msg": "ole",
     ".rtf": "rtf", ".parquet": "parquet", ".avro": "avro", ".zip": "zip",
     ".txt": None, ".md": None, ".log": None, ".csv": None, ".json": None, ".jsonl": None,
     ".xml": None, ".yaml": None, ".yml": None, ".eml": None, ".html": None, ".htm": None,
 }
-IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp"}
+IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp", ".heic", ".heif"}
 
 
 def _has(head: bytes, family: str) -> bool:

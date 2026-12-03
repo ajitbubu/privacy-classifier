@@ -63,6 +63,10 @@ dev = [
 postgres = [
     "psycopg[binary]>=3.2,<4",
 ]
+# iPhone photos (.heic/.heif), scan only (web W108): pi-heif decodes only (BSD-3; its wheels
+# bundle libheif and libde265, LGPL-3; HEVC is patent-pooled: legal review). Not in the default
+# image; without it a HEIC file fails as format_extra_missing.
+heic = ["pi-heif>=1.1,<2"]
 # Change watch for `privacy-scan serve` (jobs with `watch: true`)
 watch = ["watchdog>=4,<7"]
 s3 = [
@@ -158,7 +162,7 @@ python_version = "3.12"
 module = ["boto3.*", "botocore.*", "defusedxml.*", "olefile.*", "openpyxl.*", "paddleocr.*", "xlrd.*",
           "paramiko.*", "pyarrow.*", "pypdfium2.*", "pytesseract.*", "regex.*", "fastavro.*",
           "gliner2.*", "extract_msg.*", "watchdog.*", "peft.*", "transformers.*", "torch.*",
-          "jpype.*", "pymongo.*", "bson.*"]
+          "jpype.*", "pymongo.*", "bson.*", "pi_heif.*"]
 ignore_missing_imports = true
 
 # gap T50: `pytest --cov` fails under 85% (89% on 2026-11-19). Migrations run inside
