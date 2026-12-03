@@ -357,9 +357,11 @@ export interface Overview {
   hotspots: { kind: "upload" | "source"; id: string; name: string; source_kind: string;
               unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
               risk: Risk }[];
-  active_scans: { count: number; scans: { id: string; name: string; state: ScanState;
-                                          files_finished: number; files_total: number;
-                                          percent: number }[] };  // web W98
+  /** web W98: percent as the scan's page reads; web W100: a connected source's scan too (its
+   *  assets read of those listed; files_* are its assets). */
+  active_scans: { count: number; scans: { kind: "upload" | "source"; id: string; name: string; state: ScanState;
+                                          source_kind?: string; files_finished: number; files_total: number;
+                                          percent: number }[] };
   attention: AttentionItem[];
   truncated: boolean;
 }

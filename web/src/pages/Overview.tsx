@@ -11,7 +11,8 @@
  * Attention in four columns, the weekly chart beside the categories, risk hotspots beside the
  * active scans, then Policies in Use: the packs whose data types were found, as tiles. The
  * period is a select (4, 8 or 12 weeks). The canvas's sample hints this app does not record
- * (files this week, unique values, source runs in Active Scans, pack regions) are left out.
+ * (files this week, unique values, pack regions) are left out. web W100: Active Scans lists a
+ * connected source's scan too.
  *
  * web W83 (the handoff): the greeting above the title, the canvas's line under it, its date
  * range (7 days, 30 days, 8 weeks, 90 days: the weekly chart's buckets; the totals are all
@@ -33,7 +34,7 @@ import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
 import { ScanStateBadge } from "../status/badges";
 import { PageHeader } from "../components/PageHeader";
-import { KIND_NAMES } from "./Sources";
+import { assetCount, KIND_NAMES } from "./Sources";
 
 const format = (n: number) => n.toLocaleString("en-US");
 // web W83: the canvas's date range, as weeks of the chart (/v1/overview weeks=1..26)
@@ -256,10 +257,13 @@ export function Overview() {
           {data?.active_scans.scans.map((s) => {
             const pct = s.percent;  // web W98: as the scan's page reads
             return (
-              <Link key={s.id} className="row-link ov-scan" to={`/scans/${s.id}`}>
+              <Link key={s.id} className="row-link ov-scan" to={s.kind === "source" ? "/scans" : `/scans/${s.id}`}>
                 <span className="cell-stack ov-scan-name">
                   <span className="cell-strong">{s.name}</span>
-                  <span className="cell-sub">Upload · {plural(s.files_total, "file")}</span>
+                  {/* web W100: a connected source's scan, its kind and assets */}
+                  <span className="cell-sub">{s.kind === "source"
+                    ? `${SOURCE_KINDS[s.source_kind ?? ""] ?? s.source_kind}${s.files_total ? ` · ${assetCount(s.source_kind ?? "", s.files_total)}` : ""}`
+                    : `Upload · ${plural(s.files_total, "file")}`}</span>
                 </span>
                 <ScanStateBadge state={s.state} />
                 <span className="ov-progress">

@@ -138,8 +138,21 @@ def test_active_scans_and_failed_scans(env):  # noqa: F811
     queued = make_scan(store, storage, [EMAIL_TEXT])
     view = overview(store, NOW, 8)
     assert view["active_scans"] == {"count": 1, "scans": [
-        {"id": queued, "name": "Q3 records", "state": "queued", "files_finished": 0,
+        {"kind": "upload", "id": queued, "name": "Q3 records", "state": "queued", "files_finished": 0,
          "files_total": 1, "percent": 0}]}
+
+
+# web W100 (canvas 00a): a connected source's run going on, and one waiting, are active scans
+def test_a_sources_run_is_an_active_scan(env, tmp_path):  # noqa: F811
+    store, _ = env
+    source_id = scheduled(store, tmp_path)
+    run_id, lease = store.start_run(source_id, {}, {}, 60_000)
+    view = overview(store, NOW, 8)
+    [row] = [s for s in view["active_scans"]["scans"] if s["kind"] == "source"]
+    assert (row["id"], row["name"], row["state"], row["percent"]) == (run_id, "share", "running", 0)
+    assert view["active_scans"]["count"] == 1
+    store.finish_run(lease, "completed", {})
+    assert overview(store, NOW, 8)["active_scans"] == {"count": 0, "scans": []}
 
 
 def test_no_value_is_in_the_overview(env, tmp_path):  # noqa: F811
