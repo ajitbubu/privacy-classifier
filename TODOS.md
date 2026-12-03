@@ -363,3 +363,19 @@
     in tokens.css as the values and cite them by name.
   - **Depends on / blocked by:** after the 5 DPO demos (2026-12-13); nothing blocks it.
 
+
+## From /qa of feat/w99-design-gaps, 2026-12-03 (deferred lows; ISSUE-001 to 003 were fixed on the branch)
+
+- [ ] **"So far" copy after a scan has finished (P3, ISSUE-004).** Scan Progress on a completed scan says
+  "Findings so far 8", "Files failed 0 · see table" and Speed "— files / min"; the Scans list's Completed
+  tab has a "Findings So Far" column. Once a scan is done these read as "Findings", no pointer when 0
+  failed, and no speed tile (or the average).
+- [ ] **Add Source category tabs hide HR and Chat at the drawer's width (P3, ISSUE-005, web W105).** The
+  strip scrolls (overflow-x auto, arrow keys reach every tab) but nothing shows there is more than the cut
+  edge: a fade or wrapping the tabs.
+- [ ] **Overview's category caption (P3, ISSUE-006).** "Light bar is everything found" describes the track,
+  which is full width on every row, 0 / 0 included; the fill is the redacted share. Say "Bar fills with the
+  share redacted", or draw the found bar to scale.
+- [ ] **Configure shows Custom twice (P3, ISSUE-007).** The Custom group's empty state ("You haven't added
+  any custom data types yet" + Add Custom Data Type) sits right above a separate "Custom Data Types" card
+  saying the same thing.
