@@ -175,3 +175,25 @@ def test_paddle_reads_rendered_text(env):
                                font=ImageFont.load_default(size=48))
     text = ocr_image(image, "eng", engine)
     assert "+919876543210" in text.replace(" ", "")
+
+
+# gap T107: Tesseract reads small images (an ID card, about 500 pixels) gray and twice as large;
+# larger ones as before.
+def test_tesseract_reads_a_small_image_gray_and_twice_as_large(monkeypatch):
+    import pytesseract
+
+    from pii_app.extract.ocr import SMALL_EDGE, tesseract_input
+
+    small, factor = tesseract_input(Image.new("RGB", (510, 324), "white"))
+    assert (small.size, small.mode, factor) == ((1020, 648), "L", 2)
+    edge = Image.new("RGB", (SMALL_EDGE, 200), "white")
+    assert tesseract_input(edge)[0].size == edge.size and tesseract_input(edge)[1] == 1
+    portrait = Image.new("RGB", (300, SMALL_EDGE + 1), "white")  # the longer side counts
+    assert tesseract_input(portrait)[1] == 1
+
+    seen = []
+    monkeypatch.setattr(pytesseract, "image_to_string",
+                        lambda image, **kwargs: seen.append((image.size, image.mode)) or "")
+    TesseractOCR("eng")(Image.new("RGB", (510, 324), "white"))
+    TesseractOCR("eng")(Image.new("RGB", (1200, 900), "white"))
+    assert seen == [((1020, 648), "L"), ((1200, 900), "RGB")]

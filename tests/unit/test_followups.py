@@ -95,3 +95,38 @@ def test_a_claimed_scan_that_is_gone_gives_its_lease_back(tmp_path, monkeypatch)
         assert claimed is not None and claimed[0]["id"] == scan_id
     finally:
         store.close()
+
+
+# gap T108: a number that passes the card checksum but begins as no card network's numbers
+# do is a card only for a reviewer to confirm (an ID's document number: a licence's "DD"),
+# unless a card word is before it. Invented values.
+@pytest.mark.parametrize("text, validation", [
+    ("5 DD 1234567890128", "card_checksum_unknown_issuer_needs_review"),  # a licence's DD
+    ("Ref 7000 0000 0000 0005", "card_checksum_unknown_issuer_needs_review"),  # 7: petroleum
+    ("Card 1234567890128", "luhn_pass_not_issuance_verified"),  # a card word before it
+    ("Ref 4111 1111 1111 1111", "luhn_pass_not_issuance_verified"),  # Visa
+    ("Ref 5555 5555 5555 4444", "luhn_pass_not_issuance_verified"),  # Mastercard
+    ("Ref 3782 822463 10005", "luhn_pass_not_issuance_verified"),  # Amex
+    ("Ref 6521 1111 1111 1110", "luhn_pass_not_issuance_verified"),  # RuPay
+    ("Ref 8171 9999 2766 0000", "luhn_pass_not_issuance_verified"),  # UnionPay 81
+    ("Ref 9792 0000 0000 0003", "luhn_pass_not_issuance_verified"),  # Troy
+    ("Ref 1000 0000 0000 009", "luhn_pass_not_issuance_verified"),  # UATP, 15 digits
+])
+def test_a_checksum_pass_without_a_card_prefix_needs_review(text, validation):
+    from pii_app.detectors.detect import RuleDetector, luhn
+    from pii_app.schema import Anchor, Segment
+
+    number = text.split(" ", 2 if text.startswith("5 DD") else 1)[-1]
+    assert luhn(number)  # each number passes the card checksum
+    found = [d for d in RuleDetector().detect(Segment(id="s", text=text, method="text",
+                                                      anchor=Anchor(path="text")))
+             if d.entity == "PAYMENT_CARD"]
+    assert [d.validation for d in found] == [validation]
+
+
+def test_a_card_for_review_is_kept_until_a_person_decides_and_is_not_evidence():
+    from pii_app.detectors.merge import has_evidence
+    from pii_app.resolution.resolve import NEEDS_PERSON, UNKNOWN_ISSUER
+
+    assert UNKNOWN_ISSUER in NEEDS_PERSON
+    assert not has_evidence(UNKNOWN_ISSUER)  # never "confirmed by a checksum" (Strict)

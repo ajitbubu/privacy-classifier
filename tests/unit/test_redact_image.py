@@ -11,6 +11,7 @@ from test_worker import env  # noqa: F401  (fixture)
 
 from pii_app.audit.keys import KeyRing
 from pii_app.extract.core import extract
+from pii_app.extract.ocr import SMALL_EDGE
 from pii_app.pipeline import Pipeline
 from pii_app.settings import Settings
 from pii_app.store.store import UploadedFile, canonical_position
@@ -244,3 +245,48 @@ def test_text_read_differently_from_the_scan_refuses_the_file():
         with pytest.raises(RedactionError) as error:
             WRITERS[".png"](data, spans, expected=expected)
         assert error.value.code == "source_map_mismatch"
+
+
+# --- gap T107: small images are read gray and twice as large --------------------------------
+
+def small_card(lines=LINES) -> Image.Image:
+    """An ID-card-sized image (under SMALL_EDGE on its longer side) with small type."""
+    image = Image.new("RGB", (620, 30 + 26 * len(lines)), (236, 230, 214))
+    draw, font = ImageDraw.Draw(image), ImageFont.load_default(size=15)
+    for index, line in enumerate(lines):
+        draw.text((14, 12 + index * 26), line, fill=(25, 25, 30), font=font)
+    return image
+
+
+def test_a_small_image_is_redacted_with_the_scans_own_reading():
+    """gap T107: the scan reads the enlarged image; the writer finds the same words on it and
+    draws each box on the original's pixels, so the value is gone and the rest is kept."""
+    image = small_card()
+    assert max(image.size) < SMALL_EDGE
+    data = encoded(image)
+    spans = spans_for(data, "a.png")
+    assert {"EMAIL", "PHONE"} <= {span.entity for span in spans}
+    redacted = WRITERS[".png"](data, spans)
+    text = read(redacted.data, "a.png")
+    assert EMAIL not in text and "98765" not in text
+    assert "Employee record" in text
+    with Image.open(io.BytesIO(redacted.data)) as out:
+        assert out.size == image.size
+
+
+def test_word_boxes_from_an_enlarged_image_come_back_to_the_original(monkeypatch):
+    """gap T107: a box read on the image made twice as large is halved, rounded outwards."""
+    import pytesseract
+
+    seen = {}
+
+    def fake(image, **kwargs):
+        seen["size"], seen["mode"] = image.size, image.mode
+        return {"text": ["Email:", ""], "left": [21, 0], "top": [9, 0],
+                "width": [41, 0], "height": [19, 0]}
+
+    monkeypatch.setattr(pytesseract, "image_to_data", fake)
+    assert module._words(Image.new("RGB", (500, 300), "white"), "eng") == [("Email:", (10, 4, 31, 14))]
+    assert seen == {"size": (1000, 600), "mode": "L"}
+    assert module._words(Image.new("RGB", (1200, 300), "white"), "eng") == [("Email:", (21, 9, 62, 28))]
+    assert seen == {"size": (1200, 300), "mode": "RGB"}  # a large image as before

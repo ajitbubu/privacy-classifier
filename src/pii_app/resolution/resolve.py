@@ -35,8 +35,12 @@ BY_ADJUDICATOR = "model_candidate_accepted_by_adjudicator"  # gap T49
 # web W35: a model span labelled as a number (a card, an account) with no digit in it. Not
 # settled by any step here (repetition, policy...): a person decides, as for REVIEW.
 NO_DIGITS = "model_candidate_no_digits_needs_review"
+# gap T108: a number that passes the card checksum but begins as no card network's numbers
+# do, with no card word before it (an ID's document number, an account): maybe a card, never
+# settled here; a person decides, as for NO_DIGITS.
+UNKNOWN_ISSUER = "card_checksum_unknown_issuer_needs_review"  # no evidence word (merge._EVIDENCE)
 # Validation codes whose findings are kept until a reviewer decides (store._resolve).
-NEEDS_PERSON = frozenset({REVIEW, NO_DIGITS})
+NEEDS_PERSON = frozenset({REVIEW, NO_DIGITS, UNKNOWN_ISSUER})
 
 CONTEXT_WORDS = 10      # either side of the span
 CONTEXT_CHARS = 200     # and no further than this
