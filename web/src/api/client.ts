@@ -245,9 +245,12 @@ export const api = {
   // web W33 (K6, K20): shapes by default; the original (reviewer, recorded) on request
   // gap T74: one draft file's first place, detected at the Broad level, as shapes
   // web W97: `original`, a reviewer's Show Values / Show Original (recorded)
-  detectionPreview: (id: string, fileId: string, original = false) =>
-    request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview` +
-      (original ? "?original=true" : "")),
+  /** web W103: `place`, the part of the file (0: its first). */
+  detectionPreview: (id: string, fileId: string, original = false, place = 0) => {
+    const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(place ? { place: String(place) } : {}) }).toString();
+    return request<DetectionPreview>("POST", `/v1/upload-scans/${encodeURIComponent(id)}/files/${encodeURIComponent(fileId)}/detection-preview` +
+      (query ? `?${query}` : ""));
+  },
   fileDocument: (id: string, fileId: string, original = false, style?: Style) => {
     const query = new URLSearchParams({ ...(original ? { original: "true" } : {}), ...(style ? { style } : {}) });
     const qs = query.toString();

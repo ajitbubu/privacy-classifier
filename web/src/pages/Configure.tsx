@@ -434,7 +434,13 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
           ? <>The same {files} {files === 1 ? "file" : "files"}; nothing is uploaded again. The new findings replace these
               results, and a decision carries over where the same finding is found again. The redaction style stays as it is.</>
           : <>Choose what sensitive data to look for in your {files} {files === 1 ? "file" : "files"}.</>}
-        actions={startButton}>
+        actions={again ? startButton : (
+          // web W106 (canvas 02): Back beside Continue in the header too
+          <div className="header-actions">
+            <Button variant="outline" size="xl" onClick={onBack}>Back</Button>
+            {startButton}
+          </div>
+        )}>
         {again && !again.allowed && (
           <p className="muted" style={{ margin: 0 }}>Only the person who started this scan, or an administrator, can scan it again.</p>
         )}
@@ -549,11 +555,14 @@ export function ConfigureForm({ catalog, setup, files, undo, onChange, onBack, o
               <label key={c.id}>
                 <input type="radio" name="confidence" className="sr-only" value={c.id}
                        checked={setup.mode === c.id} onChange={() => set({ mode: c.id })} />
-                {c.label}{c.recommended && " (recommended)"}
+                {c.label}
               </label>
             ))}
           </div>
-          <p className="muted cf-hint" id="conf-hint">{CONFIDENCE.find((c) => c.id === setup.mode)!.description}</p>
+          <p className="muted cf-hint" id="conf-hint">
+            {/* web W106 (canvas 02): "Recommended." leads the recommended level's hint, not its label */}
+            {CONFIDENCE.find((c) => c.id === setup.mode)!.recommended ? "Recommended. " : ""}
+            {CONFIDENCE.find((c) => c.id === setup.mode)!.description}</p>
         </div>
       </div>
 

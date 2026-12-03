@@ -77,7 +77,7 @@ def overview(store: Store, now_ms: int, weeks: int,
     for scan in scans:
         counts = progress.get(scan["id"], {})
         if scan["state"] in IN_FLIGHT:  # web W98: the scan page's percent
-            active.append({"id": scan["id"], "name": scan["name"], "state": scan["state"],
+            active.append({"kind": "upload", "id": scan["id"], "name": scan["name"], "state": scan["state"],
                            "files_finished": counts.get("files_finished", 0),
                            "files_total": scan["files_total"], "percent": counts.get("percent", 0)})
         if scan["state"] == "failed":
@@ -177,6 +177,7 @@ def overview(store: Store, now_ms: int, weeks: int,
         attention.append({"kind": "secrets", "tone": "warning", **secrets})
 
     hotspots.sort(key=lambda h: (RANK[h["risk"]], -h["unredacted"], h["name"]))
+    active.extend(_active_sources(store, now_ms))
     return {
         "generated_ms": now_ms,
         "weeks": [{"start_ms": week_start + i * WEEK_MS, "found": found_by_week[i],
@@ -194,3 +195,27 @@ def overview(store: Store, now_ms: int, weeks: int,
         "attention": attention,
         "truncated": truncated,
     }
+
+
+def _active_sources(store: Store, now_ms: int) -> list[dict[str, Any]]:
+    """web W100 (the canvas's 00a Active Scans): a connected source being scanned, paused or
+    waiting for the worker is an active scan too. Its progress is its assets read of those
+    listed (never 100 until the run ends). Names and kinds only, no locator."""
+    live, _ = store.source_runs(now_ms + 1)  # started after now: only those still going
+    out: list[dict[str, Any]] = []
+    for run in live:
+        if run["status"] not in ("running", "paused", "resumed"):
+            continue
+        total, done = run["assets_total"] or 0, run["assets_done"] or 0
+        state = ("paused" if run["status"] == "paused" else "queued" if run["status"] == "resumed"
+                 else {"pause": "pausing", "stop": "stopping"}.get(run["control"] or "", "running"))
+        out.append({"kind": "source", "id": run["id"], "name": run["source"], "source_kind": run["kind"],
+                    "state": state, "files_finished": done, "files_total": total,
+                    "percent": min(done * 100 // total, 99) if total else 0})
+    going = {run["name"] for run in out}
+    for queued in store.queued_sources():
+        if queued["source"] not in going:
+            out.append({"kind": "source", "id": f"queued:{queued['source']}", "name": queued["source"],
+                        "source_kind": queued["kind"], "state": "queued", "files_finished": 0,
+                        "files_total": 0, "percent": 0})
+    return out

@@ -28,7 +28,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
   /** Drawer only: "Step 1 of 2" above the title. */
   eyebrow?: string;
   /** Drawer only: each step's label, and which is current, shown under the description. */
-  steps?: { label: string; current: boolean }[];
+  steps?: { label: string; current: boolean; done?: boolean }[];
   /** A decorative tile before the title (web W42: the connector's icon; web W72: a dialog's). */
   icon?: ReactNode;
 }) {
@@ -93,7 +93,7 @@ export function AccessibleDialog({ open, onClose, title, description, children, 
             <ol className="ad-steps" aria-label="Steps">
               {steps.map((step) => (
                 <li key={step.label} aria-current={step.current ? "step" : undefined}
-                    className={step.current ? "ad-step ad-step--on" : "ad-step"}>{step.label}</li>
+                    className={step.current || step.done ? "ad-step ad-step--on" : "ad-step"}>{step.label}</li>
               ))}
             </ol>
           )}

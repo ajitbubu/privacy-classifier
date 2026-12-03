@@ -269,6 +269,7 @@ a { color: var(--link); }
 .types-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .types-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .search-box { position: relative; display: flex; align-items: center; flex: 1 1 240px; min-width: 0; }
+.types-tools .seg { flex: none; }  /* QA: the toolbar does not wrap; the group never shrinks into two rows */
 .search-box > svg { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--muted-foreground); }
 .search-box > input { padding-left: 36px; min-height: 44px; width: 100%; }
 .count-badge { display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px;
@@ -612,6 +613,11 @@ a.dsg-btn:hover { text-decoration: none; }
   color: inherit; }
 .dv-hit--labels { color: var(--dv-ink); font-weight: 600; }
 .dv-hit--review { border: 1.5px dashed var(--review-ink); }
+/* web W104: a detection's category tag, and a record's field names and an email's header block */
+.dv-tag { margin-left: 4px; padding: 0 4px; border-radius: 3px; background: var(--dv-ink); color: var(--card);
+  font-family: var(--font-sans); font-size: 10px; font-weight: 600; line-height: 1.5; vertical-align: 1px; }
+.dv-key { display: inline-block; min-width: 18ch; color: var(--muted-foreground); }
+.sbs-headers { background: var(--muted); }
 .dv-hit--on { box-shadow: 0 0 0 2px var(--ring), 0 0 0 4px color-mix(in oklch, var(--ring) 22%, transparent); }
 .dv-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .dv-conf { font-family: var(--font-sans, Inter, sans-serif); font-size: 11px; }
@@ -780,6 +786,18 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .pv-zoom { display: inline-flex; gap: 8px; }
 .pv-count { margin-left: auto; font-size: 13px; }
 .pv-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+/* web W104: the page strip beside the panes */
+.pv-body { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: start; }
+.pv-thumbs { display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow-y: auto; padding: 2px; }
+.pv-thumb { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0;
+  background: none; font: inherit; font-size: 12px; color: var(--muted-foreground); cursor: pointer; min-height: 44px; }
+.pv-thumb-sheet { position: relative; width: 52px; height: 68px; border: 1px solid var(--line-strong);
+  border-radius: 4px; background: var(--card); }
+.pv-thumb[aria-current="page"] { color: var(--foreground); font-weight: 600; }
+.pv-thumb[aria-current="page"] .pv-thumb-sheet { border: 2px solid var(--primary); }
+.pv-thumb:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pv-thumb-count { position: absolute; top: 4px; right: 4px; min-width: 18px; padding: 0 4px; border-radius: 9px;
+  background: var(--primary); color: var(--primary-foreground); font-size: 10px; line-height: 18px; text-align: center; }
 @media (max-width: 900px) { .pv-panes { grid-template-columns: minmax(0, 1fr); } }
 .pv-pane { padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pv-pane-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1645,3 +1663,65 @@ td.rs-type.cell-first { padding-left: 36px; }
   margin-bottom: 8px; }
 .src-catalog-tools .dsg-input { max-width: 320px; }
 .src-catalog-tools .dsg-tabslist { flex-wrap: wrap; height: auto; }
+
+/* web W99: a row's "⋯" menu */
+.action-menu { position: relative; display: inline-flex; }
+.action-menu-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px;
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: inherit; cursor: pointer; }
+.action-menu-button:hover { background: var(--muted); }
+.action-menu-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.action-menu-button svg { width: 18px; height: 18px; }
+.action-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 180px; padding: 4px;
+  display: flex; flex-direction: column; background: var(--popover); border: 1px solid var(--border);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lg); }
+.action-menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none;
+  border-radius: 6px; font: inherit; font-size: 14px; color: inherit; text-decoration: none; cursor: pointer; }
+.action-menu-item:hover, .action-menu-item:focus-visible { background: var(--muted); outline: none; }
+
+/* web W101 (canvas 06b): the Redacted Log's search, category dots and output */
+.log-search { position: relative; display: inline-flex; align-items: center; min-width: 260px; }
+.log-search > svg { position: absolute; left: 12px; width: 16px; height: 16px; color: var(--muted-foreground); pointer-events: none; }
+.log-search input { padding-left: 36px; }
+.log-type { display: inline-flex; align-items: center; gap: 8px; }
+.log-dot { width: 8px; height: 8px; border-radius: 999px; flex: none; background: var(--cc, var(--cat-pi)); }
+.log-dot.cat-pi { --cc: var(--cat-pi); } .log-dot.cat-phi { --cc: var(--cat-phi); } .log-dot.cat-pfi { --cc: var(--cat-pfi); }
+.log-dot.cat-sens { --cc: var(--cat-sens); } .log-dot.cat-oid { --cc: var(--cat-oid); } .log-dot.cat-cred { --cc: var(--cat-cred); }
+.log-dot.cat-custom { --cc: var(--cat-custom); }
+.log-out { font-weight: 600; }
+
+/* web W102 (canvas 03): Label Options as button groups and a switch; the sample page */
+.seg-field { display: flex; flex-direction: column; gap: 6px; }
+.seg-label { font-weight: 600; font-size: 14px; }
+.seg-group { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.seg-btn { min-height: 40px; min-width: 52px; padding: 0 14px; border: 1px solid var(--border); border-radius: 999px;
+  background: var(--card); color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+.seg-btn[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--primary-foreground); }
+.seg-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.style-switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 16px;
+  border: 1px solid var(--border); border-radius: 12px; }
+.style-opts .style-switch { flex-direction: row; }  /* `.style-opts label` stacks; the switch stays beside its text */
+.ssp-section { display: flex; flex-direction: column; gap: 8px; }
+.ssp-panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
+.ssp-text { margin: 4px 0 0; padding: 12px; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--muted); font-size: 13px; }
+.ssp-text--after { border-color: var(--primary); background: var(--card); }
+
+/* web W103 (canvas 02): the preview's zoom */
+.dp-stage .pv-sheet { min-width: 0; margin: 0 auto; }
+.dp-zoom { display: inline-flex; align-items: center; gap: 4px; align-self: flex-end; }
+.dp-zoom .num { min-width: 44px; text-align: center; font-size: 13px; }
+
+/* web W105 (canvas 00c): Add a Source, step 1: connectors by kind, a row each */
+.as-kinds { flex: none; min-height: 44px; overflow-x: auto; overflow-y: hidden; }
+.as-foot-note { flex: 1 1 0; min-width: 0; }
+.as-group { display: flex; flex-direction: column; gap: 8px; }
+.as-group-title { margin: 8px 0 0; font-size: 14px; font-weight: 400; color: var(--muted-foreground); }
+.as-group-title strong { color: var(--foreground); font-weight: 600; }
+.as-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.as-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: var(--radius-md); background: var(--card); }
+.as-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; }
+
+/* web W106 (canvas 01): an added file's second line */
+.up-file { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.up-file-sub { font-size: 12px; }

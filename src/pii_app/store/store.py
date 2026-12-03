@@ -3791,11 +3791,13 @@ class Store:
 
     def redacted_values(self, scan_id: str, run_id: str, approval_id: str, *,
                         entity: str | None = None, scan_file_id: str | None = None,
-                        style: str | None = None, offset: int = 0,
+                        style: str | None = None, text: str | None = None, offset: int = 0,
                         limit: int | None = None) -> tuple[list[dict[str, Any]], int]:
         """web W13 (PRD R5, X10): one row per current finding the run redacted: approved
         Redact by its approval, in a file whose copy was verified. Shape, place and style
-        only, never a value; in file order, then place. Returns (rows, total)."""
+        only, never a value; in file order, then place. Returns (rows, total).
+        web W101: `text` narrows to a file name or place holding it (any case); a file name
+        and a place are never a value."""
         item = ((approval_items.c.occurrence_id == occurrences.c.id)
                 & (approval_items.c.approval_id == approval_id))
         done = ((redaction_files.c.scan_file_id == occurrences.c.scan_file_id)
@@ -3810,6 +3812,10 @@ class Store:
             where.append(occurrences.c.scan_file_id == scan_file_id)
         if style is not None:
             where.append(approval_items.c.style == style)
+        if text:
+            like = "%" + re.sub(r"([\\%_])", r"\\\1", text.lower()) + "%"
+            where.append(sa.or_(sa.func.lower(scan_files.c.display_name).like(like, escape="\\"),
+                                sa.func.lower(occurrences.c.locus).like(like, escape="\\")))
 
         def joined(query: Any) -> Any:
             return (query.select_from(occurrences)

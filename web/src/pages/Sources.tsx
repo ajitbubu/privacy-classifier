@@ -17,13 +17,14 @@
  * recorded; Scan Now asks that scheduler to run it, offered only while it is running. A source
  * added here has an on/off switch for its schedule (off: Scan Now still runs it).
  */
-import { CalendarClock, CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
+import { CalendarClock, ChevronLeft, CircleCheck, Copy, Database, Download, Folder, FolderOpen, Lock, Plus, Server, X } from "lucide-react";
 import { type ComponentType, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type { SavedSource, SourceForm, SourceForms, SourceView } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
+import { ActionMenu, type MenuAction } from "../components/ActionMenu";
 import { describeSchedule, ScheduleEditor, scheduleBody, type ScheduleValue, scheduleValueOf } from "../components/ScheduleEditor";
 import { SourceDialog } from "./SourceForm";
 import { useAnnounce } from "../components/Announcer";
@@ -31,7 +32,7 @@ import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Input, Select, Switch, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
          TabsList, TabsTrigger } from "../ds";
-import { formatDateTime } from "../format";
+import { formatAgo, formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { scheduleText } from "./RunningScans";
@@ -209,6 +210,71 @@ function connectorFor(kind: string, settings?: Record<string, unknown>): Connect
 /** web W88: the kinds of connector, in catalog order. */
 const CATEGORIES = [...new Set(CONNECTORS.map((c) => c.category))];
 
+/** web W105 (canvas 00c, 00d): Add a Source's two steps, the first done once a connector is chosen. */
+export const ADD_STEPS = (step: 1 | 2) => [
+  { label: "1 · Choose a Connector", current: step === 1, done: step > 1 },
+  { label: "2 · Connect and Schedule", current: step === 2 },
+];
+
+/** web W105: what each kind of connector reaches, under its heading in Add a Source. */
+const CATEGORY_LINES: Record<Category, string> = {
+  Files: "Folders and file servers", Database: "Tables and collections", Storage: "Buckets and containers",
+  Content: "Sites, drives and shared folders", CRM: "Records in business apps", Email: "Mailboxes",
+  Chat: "Channels and messages", HR: "People records",
+};
+
+/** web W105 (canvas 00c): Add a Source, step 1: every connector by kind, searchable, each with how it
+ *  signs in and how many of its sources are connected. Choosing one opens its form as step 2 (an
+ *  administrator's), or its job file. The catalog on the page stays (web W91). */
+function AddSourceDrawer({ admin, countOf, onPick, onClose }: {
+  admin: boolean; countOf: (c: Connector) => number; onPick: (c: Connector) => void; onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<Category | null>(null);
+  const words = query.trim().toLowerCase();
+  const shown = CONNECTORS.filter((c) => (!category || c.category === category)
+    && `${c.name} ${c.examples} ${c.category}`.toLowerCase().includes(words));
+  return (
+    <AccessibleDialog open drawer onClose={onClose} eyebrow="Step 1 of 2" title="Add a Source"
+      description="Choose the system your data lives in." steps={ADD_STEPS(1)}
+      footer={<>
+        <span className="muted as-foot-note">Can't find your system? If it can export to a folder, {KIND_NAMES.fs ?? "a folder"} scans that.</span>
+        <Button variant="outline" onClick={onClose}>Cancel</Button>
+      </>}>
+      <Input type="search" aria-label="Search connectors" placeholder={`Search ${CONNECTORS.length} connectors`}
+             value={query} data-autofocus onChange={(e: { target: { value: string } }) => setQuery(e.target.value)} />
+      <TabsList variant="line" className="tabs44 as-kinds" aria-label="Kind of connector">
+        <TabsTrigger active={category === null} onSelect={() => setCategory(null)}>All · {CONNECTORS.length}</TabsTrigger>
+        {CATEGORIES.map((c) => (
+          <TabsTrigger key={c} active={category === c} onSelect={() => setCategory(c)}>
+            {c} · {CONNECTORS.filter((x) => x.category === c).length}</TabsTrigger>
+        ))}
+      </TabsList>
+      {shown.length === 0 && <p role="status" className="muted">No connector matches "{query.trim()}".</p>}
+      {CATEGORIES.filter((c) => shown.some((x) => x.category === c)).map((c) => (
+        <section key={c} className="as-group" aria-labelledby={`as-${c}`}>
+          <h3 id={`as-${c}`} className="as-group-title"><strong>{c}</strong> · {CATEGORY_LINES[c]}</h3>
+          <ul className="as-list">
+            {shown.filter((x) => x.category === c).map((x) => {
+              const count = countOf(x);
+              return (
+                <li key={cardId(x)} className="as-row">
+                  <span className={`src-cat-icon src-cat-icon--${x.category.toLowerCase()}`} aria-hidden="true"><x.icon aria-hidden="true" /></span>
+                  <span className="as-text"><span className="cell-strong">{x.name}</span>
+                    <span className="cell-sub">{x.examples} · {x.auth}</span></span>
+                  {count > 0 && <Badge variant="success">{count} connected</Badge>}
+                  <Button variant="outline" aria-label={admin ? `Connect ${x.name}` : `View job file for ${x.name}`}
+                          onClick={() => onPick(x)}>{admin ? "Connect" : "View Job File"}</Button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      ))}
+    </AccessibleDialog>
+  );
+}
+
 /** "Finance Share" -> "finance-share": the job file's name. */
 export const slug = (name: string) =>
   name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "source";
@@ -237,8 +303,10 @@ function JobFile({ text, label }: { text: string; label: string }) {
 
 /** The job file that connects a source, for whoever adds it on the server: anyone not an
  *  administrator, or an administrator who would rather (web W24). */
-function JobFileDrawer({ connector, sourceName, onClose }: {
+function JobFileDrawer({ connector, sourceName, onClose, onBack }: {
   connector: Connector; sourceName?: string; onClose: () => void;
+  /** web W105: opened from Add a Source's step 1. */
+  onBack?: () => void;
 }) {
   const announce = useAnnounce();
   const [name, setName] = useState(sourceName ?? connector.name);
@@ -262,13 +330,13 @@ function JobFileDrawer({ connector, sourceName, onClose }: {
   }
   return (
     <AccessibleDialog open drawer onClose={onClose} icon={<connector.icon aria-hidden="true" />}
-      eyebrow={`${connector.category} connector`}
+      eyebrow={onBack ? "Step 2 of 2" : `${connector.category} connector`} steps={onBack ? ADD_STEPS(2) : undefined}
       title={existing ? `Job File for ${sourceName}` : `Add ${connector.name} With a Job File`}
       description={existing ? "A template for this kind of source. The file the server runs is the one your admin saved."
         : "Give this file to your server admin to add the source."}
       footer={
         <>
-          <span />
+          {onBack ? <Button variant="ghost" onClick={onBack}><ChevronLeft aria-hidden="true" />Back</Button> : <span />}
           <span className="ad-foot-actions">
             <Button variant="outline" onClick={() => void copy()}><Copy aria-hidden="true" />Copy Job File</Button>
             <Button variant="default" data-autofocus onClick={download}><Download aria-hidden="true" />Download .yaml</Button>
@@ -309,23 +377,56 @@ function JobFileDrawer({ connector, sourceName, onClose }: {
 
 const codeOf = (caught: unknown) => (caught instanceof ApiError ? caught.code : "unexpected_error");
 
-function statusBadge(s: SourceView) {
-  if (s.status === "failing") return <Badge variant="destructive">Last run failed</Badge>;
-  if (s.status === "never_run") return <Badge variant="secondary">Not run yet</Badge>;
-  return <Badge variant="success">Working</Badge>;
+/** web W99 (canvas 00b): why a run failed, as the person fixing it sees it. A sign-in the source
+ *  refused needs Reconnect; a source that can't be reached needs a Retry once it's back. */
+export function problemOf(code: string | null | undefined): "signin" | "unreachable" | "other" {
+  if (!code) return "other";
+  if (code.endsWith("_auth_failed") || ["token_expired", "oauth_no_refresh_token", "oauth_grant_unusable",
+      "oauth_exchange_failed", "source_credentials_invalid", "source_credentials_missing"].includes(code)) return "signin";
+  if (code.endsWith("_unreachable") || code.endsWith("_connect_failed")
+      || ["connect_timeout", "login_timeout", "api_unreachable"].includes(code)) return "unreachable";
+  return "other";
 }
+
+type SourceStateKey = "scanning" | "queued" | "signin" | "unreachable" | "failed" | "never" | "connected";
+/** web W99 (canvas 00b): a source's state in words, scanning and queued first. */
+export function sourceState(s: SourceView, going?: string): { key: SourceStateKey; label: string;
+                                                              variant: string; bad: boolean } {
+  if (going === s.name) return { key: "scanning", label: "Scanning now", variant: "info", bad: false };
+  if (s.scan_requested) return { key: "queued", label: "Queued", variant: "secondary", bad: false };
+  if (s.status === "failing") {
+    const problem = problemOf(s.latest_run?.error_code);
+    return problem === "signin" ? { key: "signin", label: "Sign-in failed", variant: "destructive", bad: true }
+      : problem === "unreachable" ? { key: "unreachable", label: "Can't reach", variant: "destructive", bad: true }
+      : { key: "failed", label: "Last run failed", variant: "destructive", bad: true };
+  }
+  if (s.status === "never_run") return { key: "never", label: "Not scanned yet", variant: "secondary", bad: false };
+  return { key: "connected", label: "Connected", variant: "success", bad: false };
+}
+
+/** web W99 (canvas 00b "12,480 files"): what one of a source's assets is. */
+const ASSET_UNITS: Record<string, [string, string]> = {
+  fs: ["file", "files"], sftp: ["file", "files"], s3: ["file", "files"], sharepoint: ["file", "files"],
+  onedrive: ["file", "files"], spserver: ["file", "files"], gdrive: ["file", "files"], highspot: ["file", "files"],
+  sql: ["table", "tables"], db2i: ["table", "tables"], sap_rfc: ["table", "tables"],
+  salesforce: ["object", "objects"], hubspot: ["object", "objects"], outreach: ["object", "objects"],
+  s4hana: ["object", "objects"], successfactors: ["object", "objects"],
+  mongodb: ["collection", "collections"], m365mail: ["message", "messages"],
+};
+export const assetCount = (kind: string, n: number) => {
+  const [one, many] = ASSET_UNITS[kind] ?? ["item", "items"];
+  return `${format(n)} ${n === 1 ? one : many}`;
+};
 
 /** web W48: a queued scan says what it waits for: the worker scans one source at a time. */
 export function queuedText(name: string, going: string | undefined): string {
   return going && going !== name ? `Scan queued · waits for ${going} to finish` : "Scan queued";
 }
 
-/** web W42: a connection's state in a catalog card's footer. */
+/** web W42: a connection's state in a catalog card's footer (web W99: the row's words). */
 function stateOf(s: SourceView, going?: string): { text: string; bad: boolean } {
-  if (s.status === "failing") return { text: "Last run failed", bad: true };
-  if (s.scan_requested) return { text: queuedText(s.name, going), bad: false };
-  if (s.status === "never_run") return { text: "Not run yet", bad: false };
-  return { text: "Working", bad: false };
+  const state = sourceState(s, going);
+  return { text: state.key === "queued" ? queuedText(s.name, going) : state.label, bad: state.bad };
 }
 
 
@@ -336,23 +437,18 @@ export function Sources() {
   const announce = useAnnounce();
   const can = useCan();
   const admin = can("admin");
-  // web W91 (asked 2026-11-30): the catalog is on the page, full width; Add Source takes you to it
-  // and a connector's set-up or configuration opens in the side panel
+  // web W91 (asked 2026-11-30): the catalog is on the page, full width, and a connector's set-up or
+  // configuration opens in the side panel; web W105: Add Source opens Add a Source over the page
   const [catalogCategory, setCatalogCategory] = useState<string | null>(null);
   const [catalogQuery, setCatalogQuery] = useState("");
-  const catalogSearch = useRef<HTMLInputElement>(null);
   const tableRef = useRef<HTMLElement>(null);
-  const openCatalog = (category: string | null) => {
-    setCatalogCategory(category);
-    setCatalogQuery("");
-    catalogSearch.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-    catalogSearch.current?.focus({ preventScroll: true });
-  };
-  const [jobFor, setJobFor] = useState<{ connector: Connector; sourceName?: string } | null>(null);
+  const [jobFor, setJobFor] = useState<{ connector: Connector; sourceName?: string; back?: boolean } | null>(null);
+  // web W105 (canvas 00c): Add Source opens Add a Source; a connector chosen there is its step 2
+  const [adding, setAdding] = useState(false);
   // web W24: an admin's forms and saved sources
   const [forms, setForms] = useState<SourceForms | null>(null);
   const [saved, setSaved] = useState<SavedSource[]>([]);
-  const [editing, setEditing] = useState<{ form: SourceForm; connector: Connector; existing?: SavedSource } | null>(null);
+  const [editing, setEditing] = useState<{ form: SourceForm; connector: Connector; existing?: SavedSource; back?: boolean } | null>(null);
   const loadSaved = () => { if (admin) api.savedSources().then((r) => setSaved(r.saved_sources)).catch(() => setSaved([])); };
   useEffect(() => {
     if (!admin) return;
@@ -362,10 +458,10 @@ export function Sources() {
   const formFor = (kind: string) => forms?.kinds.find((f) => f.kind === kind);
   /** An admin sets a source up with its form (web W44: a folder too, the picker in its panel);
    *  anyone else, or an admin without the forms, gets the job file. */
-  function setUp(c: Connector) {
+  function setUp(c: Connector, back = false) {
     const form = formFor(c.kind);
-    if (admin && form) setEditing({ form, connector: c });
-    else setJobFor({ connector: c });
+    if (admin && form) setEditing({ form, connector: c, back });
+    else setJobFor({ connector: c, back });
   }
   function edit(name: string) {
     const existing = saved.find((x) => x.name === name);
@@ -435,7 +531,7 @@ export function Sources() {
       {/* web W88 (the canvas's Sources): connected sources first, then the connectors; web W91: the
           catalog is on the page (it was cramped in a drawer), a connector's form in the side panel. */}
       <PageHeader title="Sources" meta="Connect the places your files and records live, so you can scan them for sensitive data."
-        actions={<Button variant="default" size="xl" onClick={() => openCatalog(null)}><Plus aria-hidden="true" />Add Source</Button>} />
+        actions={<Button variant="default" size="xl" onClick={() => setAdding(true)}><Plus aria-hidden="true" />Add Source</Button>} />
 
       {error && !data && <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>}
 
@@ -465,7 +561,7 @@ export function Sources() {
               </p>
             )}
             {all.length === 0 && data && (
-              <p className="section-pad-x"><Button variant="outline" onClick={() => openCatalog(null)}>Add Source</Button></p>
+              <p className="section-pad-x"><Button variant="outline" onClick={() => setAdding(true)}>Add Source</Button></p>
             )}
             {all.length > 0 && list.length === 0 && <p className="cell-sub section-pad-x">No source matches “{query.trim()}”.</p>}
             {list.length > 0 && (
@@ -486,6 +582,19 @@ export function Sources() {
                     {list.map((s) => {
                       const problem = s.status === "failing" && s.latest_run?.error_code ? errorCopy(s.latest_run.error_code) : null;
                       const connector = connectorFor(s.kind, settingsOf(s.name));  // gap T104
+                      const state = sourceState(s, going);  // web W99
+                      const editable = s.saved_source && admin && saved.some((x) => x.name === s.name);
+                      const scannable = !!(s.saved_source || s.folder_source || (s.job_file && s.scheduler_running));
+                      const more: MenuAction[] = [
+                        ...(scannable && admin && state.key === "signin" && editable
+                          ? [{ label: "Scan Now", onSelect: () => void scanNow(s) }] : []),
+                        ...(s.saved_source && admin ? [{ label: "Schedule", onSelect: () => setScheduling({ source: s,
+                          value: scheduleValueOf({ schedule: s.schedule.at, interval_minutes: s.schedule.interval_minutes }) }) }] : []),
+                        ...(editable && state.key !== "signin" ? [{ label: "Configure", onSelect: () => edit(s.name) }] : []),
+                        ...(connector && !s.folder_source && !s.saved_source
+                          ? [{ label: "View Job File", onSelect: () => setJobFor({ connector, sourceName: s.name }) }] : []),
+                        { label: "Findings", to: `/findings?scope=sources&source=${encodeURIComponent(s.id)}` },
+                      ];
                       return (
                         <TableRow key={s.id}>
                           <TableCell className="cell-first">
@@ -494,16 +603,20 @@ export function Sources() {
                           <TableCell className="src-type-col">{connector?.category ?? "—"}</TableCell>
                           <TableCell>
                             <span className="cell-stack src-status">
-                              {statusBadge(s)}
-                              {s.scan_requested && <Badge variant="outline">Scan requested</Badge>}
+                              <Badge variant={state.variant}>{state.label}</Badge>
                               {problem && <span className="src-problem">{problem.title} {problem.fix}</span>}
                             </span>
                           </TableCell>
-                          <TableCell className="num">{format(s.assets_scanned)}</TableCell>
+                          <TableCell className="num">{assetCount(s.kind, s.assets_scanned)}</TableCell>
                           <TableCell className="num cell-strong">{format(s.values)}</TableCell>
                           <TableCell className="src-scan-cell">
                             <span className="cell-stack">
-                              <span>{s.latest_run ? formatDateTime(s.latest_run.started_ms) : "—"}</span>
+                              {/* web W99: how long ago, the date and time on hover; scanning and queued in words */}
+                              <span>{state.key === "scanning" ? "Scanning now"
+                                : state.key === "queued" ? queuedText(s.name, going)
+                                : s.latest_run ? <time dateTime={new Date(s.latest_run.started_ms).toISOString()}
+                                                       title={formatDateTime(s.latest_run.started_ms)}>
+                                    {formatAgo(s.latest_run.started_ms)}</time> : "—"}</span>
                               <span className="cell-sub">{s.schedule_on === false ? "Schedule off"
                                 : s.schedule.at ? describeSchedule(s.schedule.at)  // web W93
                                 : scheduleText(s.schedule)} · {s.saved_source || s.folder_source ? "added in this app" : "from job file"}</span>
@@ -521,27 +634,18 @@ export function Sources() {
                             </span>
                           </TableCell>
                           <TableCell className="cell-last src-actions-cell">
+                            {/* web W99 (canvas 00b): one action for the state, the rest under "⋯" */}
                             <span className="src-actions">
-                              {(s.saved_source || s.folder_source || (s.job_file && s.scheduler_running)) && (
-                                <Button variant="outline" aria-label={`Scan ${s.name} now`}
-                                        disabled={!admin || s.scan_requested} onClick={() => void scanNow(s)}>Scan Now</Button>
-                              )}
-                              {s.saved_source && admin && (
-                                <Button variant="outline" aria-label={`Schedule ${s.name}`}
-                                        onClick={() => setScheduling({ source: s, value: scheduleValueOf(
-                                          { schedule: s.schedule.at, interval_minutes: s.schedule.interval_minutes }) })}>
-                                  <CalendarClock aria-hidden="true" />Schedule
-                                </Button>
-                              )}
-                              {s.saved_source && admin && saved.some((x) => x.name === s.name) && (
-                                <Button variant="outline" aria-label={`Configure ${s.name}`} onClick={() => edit(s.name)}>Configure</Button>
-                              )}
-                              {connector && !s.folder_source && !s.saved_source && (
-                                <Button variant="outline" aria-label={`View job file for ${s.name}`}
-                                        onClick={() => setJobFor({ connector, sourceName: s.name })}>View Job File</Button>
-                              )}
-                              <Button variant="outline" as={Link} to={`/findings?scope=sources&source=${encodeURIComponent(s.id)}`}
-                                      aria-label={`Findings in ${s.name}`}>Findings</Button>
+                              {state.key === "scanning" || state.key === "queued"
+                                ? <Button variant="outline" as={Link} to="/scans" aria-label={`View scan of ${s.name}`}>View Scan</Button>
+                                : state.key === "signin" && editable
+                                ? <Button variant="default" aria-label={`Reconnect ${s.name}`} onClick={() => edit(s.name)}>Reconnect</Button>
+                                : scannable && (state.bad
+                                  ? <Button variant="outline" aria-label={`Retry ${s.name}`} disabled={!admin}
+                                            onClick={() => void scanNow(s)}>Retry</Button>
+                                  : <Button variant="outline" aria-label={`Scan ${s.name} now`} disabled={!admin}
+                                            onClick={() => void scanNow(s)}>Scan Now</Button>)}
+                              <ActionMenu label={`More actions for ${s.name}`} actions={more} />
                             </span>
                           </TableCell>
                         </TableRow>
@@ -588,7 +692,7 @@ export function Sources() {
           </p>
         </div>
         <div className="src-catalog-tools">
-          <Input ref={catalogSearch} type="search" aria-label="Search connectors" placeholder="Search connectors" value={catalogQuery}
+          <Input type="search" aria-label="Search connectors" placeholder="Search connectors" value={catalogQuery}
                  onChange={(e: { target: { value: string } }) => setCatalogQuery(e.target.value)} />
           <TabsList variant="line" className="tabs44" aria-label="Kind of connector">
             <TabsTrigger active={catalogCategory === null} onSelect={() => setCatalogCategory(null)}>All {CONNECTORS.length}</TabsTrigger>
@@ -670,15 +774,19 @@ export function Sources() {
                           onChange={(value) => setScheduling({ ...scheduling, value })} />
         </AccessibleDialog>
       )}
-      {jobFor && <JobFileDrawer connector={jobFor.connector} sourceName={jobFor.sourceName} onClose={() => setJobFor(null)} />}
+      {adding && <AddSourceDrawer admin={admin} countOf={(c) => connectionsOf(c).length} onClose={() => setAdding(false)}
+                                  onPick={(c) => { setAdding(false); setUp(c, true); }} />}
+      {jobFor && <JobFileDrawer connector={jobFor.connector} sourceName={jobFor.sourceName} onClose={() => setJobFor(null)}
+                                onBack={jobFor.back ? () => { setJobFor(null); setAdding(true); } : undefined} />}
       {editing && (
         <SourceDialog form={editing.form} connector={editing.connector} existing={editing.existing}
                       keyConfigured={forms?.key_configured ?? false} refLimits={forms?.secret_refs}
                       onClose={() => setEditing(null)} onSaved={refreshAll}
+                      onBack={editing.back ? () => { setEditing(null); setAdding(true); } : undefined}
                       onJobFile={editing.existing ? undefined : () => {
                         const connector = editing.connector;
                         setEditing(null);
-                        setJobFor({ connector });
+                        setJobFor({ connector, back: editing.back });
                       }} />
       )}
     </>

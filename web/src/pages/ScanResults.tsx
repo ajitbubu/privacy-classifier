@@ -640,7 +640,7 @@ export function ResultsView({ scan, results, catalog, onChanged }: {
       </div>}
 
       {tab === "redacted" && <div role="tabpanel" id="panel-redacted" aria-labelledby="tab-redacted" className="tab-panel">
-      {can("reviewer") ? <RedactedLog scanId={scan.id} results={results} typeName={typeName} /> : <>
+      {can("reviewer") ? <RedactedLog scanId={scan.id} results={results} typeName={typeName} categoryOf={categoryOf} /> : <>
       <RoleBanner need="reviewer" what="The per-value Redacted Log" />
       {log.length === 0 && <p className="card section-pad muted" style={{ margin: 0 }}>Nothing is redacted yet: a redaction job's results appear here once it finishes.</p>}
       {log.length > 0 && (

@@ -17,8 +17,8 @@
  * file has it on the Original side (recorded by the API); a text format's Show Original gives its
  * text there. Hiding keeps what was fetched, so showing it again records nothing new.
  */
-import { Eye, EyeOff } from "lucide-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { Eye, EyeOff, ZoomIn, ZoomOut } from "lucide-react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { api, ApiError } from "../api/client";
 import type { DetectionCandidate, DetectionPreview as Preview, ScanFile } from "../api/types";
@@ -33,7 +33,8 @@ const UNAVAILABLE: Record<string, string> = {
   file_too_large_to_preview: "This file is too large to preview. The scan reads it in full.",
   source_unavailable: "This file couldn't be read for a preview.",
   nothing_to_preview: "No text was found in this file's first part.",
-  place_too_long_to_preview: "This file's first part is too long to preview. The scan reads it in full.",
+  place_too_long_to_preview: "This part of the file is too long to preview. The scan reads it in full.",
+  place_not_found: "That part of the file wasn't found.",
 };
 
 /** What the person's choices do with one candidate. */
@@ -71,6 +72,8 @@ export function DetectionPreview({ scanId, files, setup, onTurnOn, onMode }: {
   onTurnOn: (entity: string) => void; onMode: (mode: Mode) => void;
 }) {
   const [fileId, setFileId] = useState(files[0]?.id ?? "");
+  const [placeIndex, setPlaceIndex] = useState(0);  // web W103: the page or part shown
+  const [zoom, setZoom] = useState(100);  // web W103: the page's zoom, in percent
   const [view, setView] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -80,11 +83,12 @@ export function DetectionPreview({ scanId, files, setup, onTurnOn, onMode }: {
   const masked = useBlob(view?.page?.before);
   const unmasked = useBlob(showing ? withOriginal?.page?.before : null);
 
-  async function ask(original: boolean) {
+  async function ask(original: boolean, at = placeIndex, file = fileId) {
+    if (!file) return;
     setBusy(true);
     setProblem(null);
     try {
-      const answer = await api.detectionPreview(scanId, fileId, original);
+      const answer = await api.detectionPreview(scanId, file, original, at);
       if (original) { setWithOriginal(answer); setShowing(true); }
       else { setView(answer); setWithOriginal(null); setShowing(false); }
     } catch (caught) {
@@ -95,6 +99,15 @@ export function DetectionPreview({ scanId, files, setup, onTurnOn, onMode }: {
     }
   }
   const run = () => ask(false);
+  // web W103 (the canvas's 02 shows a result straight away): the first file is previewed when the
+  // page opens, once; another file or part is previewed when picked
+  const asked = useRef(false);
+  useEffect(() => {
+    if (asked.current || !fileId) return;
+    asked.current = true;
+    void ask(false);
+  }, [fileId]);  // eslint-disable-line react-hooks/exhaustive-deps
+  const pickPlace = (at: number) => { setPlaceIndex(at); setWithOriginal(null); setShowing(false); void ask(false, at); };
   const show = () => (withOriginal ? setShowing(true) : void ask(true));
 
   const results = (view?.candidates ?? []).map((c) => ({ c, result: resultOf(c, setup) }));
@@ -109,8 +122,14 @@ export function DetectionPreview({ scanId, files, setup, onTurnOn, onMode }: {
       </div>
       <div className="dp-pick">
         <Select size="lg" aria-label="Sample file" value={fileId}
-                onValueChange={(v: string) => { setFileId(v); setView(null); setWithOriginal(null); setShowing(false); }}
+                onValueChange={(v: string) => { setFileId(v); setPlaceIndex(0); setView(null); setWithOriginal(null);
+                                                setShowing(false); void ask(false, 0, v); }}
                 options={files.map((f) => ({ value: f.id, label: f.name }))} />
+        {view && view.places.length > 1 && (
+          <Select size="lg" aria-label="Part of the file" value={String(placeIndex)}
+                  onValueChange={(v: string) => pickPlace(Number(v))}
+                  options={view.places.map((label, i) => ({ value: String(i), label }))} />
+        )}
         <Button variant="outline" disabled={!fileId || busy} onClick={() => void run()}>
           <Eye aria-hidden="true" />{busy ? "Previewing…" : view ? "Preview Again" : "Preview This File"}
         </Button>
@@ -129,7 +148,7 @@ export function DetectionPreview({ scanId, files, setup, onTurnOn, onMode }: {
             {view.more_places ? ". Only this part is shown; the scan reads the whole file." : "."} Finding none
             here doesn't mean the file holds no personal data.</p>
           <Panes view={view} results={results} busy={busy} masked={masked} unmasked={unmasked}
-                 original={showing ? withOriginal : null}
+                 original={showing ? withOriginal : null} zoom={zoom} onZoom={setZoom}
                  onShow={show} onHide={() => setShowing(false)} />
           <p className="dp-legend muted">
             <span className="dp-mark dp-mark--hit cat-pi">Detected</span> colour is the category ·
@@ -178,10 +197,12 @@ export function DetectionPreview({ scanId, files, setup, onTurnOn, onMode }: {
 }
 
 /** web W97: Original File beside What We Detect, as the page (a PDF or image) or as text. */
-function Panes({ view, results, busy, masked, unmasked, original, onShow, onHide }: {
+function Panes({ view, results, busy, masked, unmasked, original, onShow, onHide, zoom = 100, onZoom }: {
   view: Preview; results: { c: DetectionCandidate; result: Result }[]; busy: boolean;
   masked: string | null; unmasked: string | null; original: Preview | null;
   onShow: () => void; onHide: () => void;
+  /** web W103: the pages' zoom, in percent, and its control */
+  zoom?: number; onZoom?: (zoom: number) => void;
 }) {
   const page = view.page;
   const asPage = !!page && !!masked;
@@ -198,7 +219,7 @@ function Panes({ view, results, busy, masked, unmasked, original, onShow, onHide
     </div>
   );
   const sheet = (url: string, alt: string, marks: ReactNode[]) => (
-    <div className="pv-stage dp-stage"><div className="pv-sheet"><img src={url} alt={alt} />{marks}</div></div>
+    <div className="pv-stage dp-stage"><div className="pv-sheet" style={{ width: `${zoom}%` }}><img src={url} alt={alt} />{marks}</div></div>
   );
   const shapes = shown ? [] : results.flatMap(({ c }, i) => lineBoxes(c.rects).slice(0, 1).map((r) => (
     <span key={i} aria-hidden="true" className="pv-orig" style={place(r)}>
@@ -214,6 +235,15 @@ function Panes({ view, results, busy, masked, unmasked, original, onShow, onHide
       {page?.unavailable_reason && (
         <p role="status" className="muted" style={{ margin: 0 }}>The page couldn't be drawn
           ({errorCopy(page.unavailable_reason).title.replace(/\.$/, "").toLowerCase()}), so it is shown as text.</p>
+      )}
+      {asPage && onZoom && (  // web W103: the canvas's zoom
+        <div className="dp-zoom" role="group" aria-label="Zoom">
+          <Button variant="ghost" size="icon" aria-label="Zoom out" disabled={zoom <= 50}
+                  onClick={() => onZoom(zoom - 25)}><ZoomOut aria-hidden="true" /></Button>
+          <span className="num" aria-live="polite">{zoom}%</span>
+          <Button variant="ghost" size="icon" aria-label="Zoom in" disabled={zoom >= 200}
+                  onClick={() => onZoom(zoom + 25)}><ZoomIn aria-hidden="true" /></Button>
+        </div>
       )}
       <div className="pv-panes dp-panes">
         <section className="card pv-pane" aria-labelledby="dp-orig">

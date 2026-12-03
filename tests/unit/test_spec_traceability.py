@@ -189,6 +189,6 @@ def test_the_check_rejects_unknown_and_unprefixed_citations():
     assert LEGACY.search("# (eng D7) re-read") and LEGACY.search('"""T5 (writers)')
     assert LEGACY.search("design 3B") and LEGACY.search("plan T10")
     # web W1: the design completion plan's decisions and tasks resolve; unknown ones do not.
-    assert _resolves("web", "K1") and _resolves("web", "W30") and not _resolves("web", "W99")
+    assert _resolves("web", "K1") and _resolves("web", "W30") and not _resolves("web", "W9999")
     assert not LEGACY.search('sheet["D4"] = "x"') and not LEGACY.search("an S3 bucket")
     assert not LEGACY.search(GROUP.sub(" ", "# ui eng D4, D13 and design 1A / gap RG1"))

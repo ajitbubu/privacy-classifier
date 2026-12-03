@@ -9,6 +9,7 @@ import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
+import { pageList } from "./RedactedLog";
 import { masked, ResultsView } from "./ScanResults";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -255,17 +256,20 @@ describe("Scan Results", () => {
         row({}), row({ id: "o2", file: "scan.png", file_id: "b", locus: "image/text", drawn: "boxes", masked_output: null }),
         row({ id: "o3", style: "hash", masked_output: null })]) });
       show(done(), SCAN, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=redacted&entity=EMAIL" });
-      const log = (await screen.findByRole("heading", { name: "Redacted Log" })).closest("section")!;
+      // web W101 (canvas 06b): What Was Redacted; the copy's text with "was <shape>" under it
+      const log = (await screen.findByRole("heading", { name: "What Was Redacted" })).closest("section")!;
       const rows = await within(log).findAllByRole("row");
+      expect(within(log).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
+        ["Data Type", "Masked Preview", "File and Location", "Style Used", "Time", "Approved By"]);
       expect(rows[1].textContent).toContain("[EMAIL ADDRESS]");
-      expect(rows[1].textContent).toContain("XXXX.XXXXXX@XXXXXXX.XXX");
+      expect(rows[1].textContent).toContain("was XXXX.XXXXXX@XXXXXXX.XXX");
       expect(rows[1].textContent).toContain("a.txttext");
-      expect(rows[1].textContent).toContain("Approved by alex");
+      expect(rows[1].textContent).toContain("alex");
       expect(rows[2].textContent).toContain("Black box");
       expect(rows[3].textContent).toContain("Not shown for this style");
       expect(log.textContent).toContain("Filtered by Email address.");  // R9: opened filtered
       expect(String(fetchMock.mock.calls[0][0])).toContain("entity=EMAIL");
-      expect(within(log).getByRole("link", { name: /Export CSV/ }).getAttribute("href"))
+      expect(within(log).getByRole("link", { name: /Export/ }).getAttribute("href"))
         .toBe("/api/v1/upload-scans/s1/redacted-log.csv?entity=EMAIL");
       expect(log.textContent).toContain("Showing 1–3 of 3 redacted values");
     });
@@ -274,10 +278,33 @@ describe("Scan Results", () => {
       const user = userEvent.setup();
       const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/redacted-log": page([row({})], 120) });
       show(done(), SCAN, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=redacted" });
-      await screen.findByText("Page 1 of 3");
+      // web W101: numbered pages
+      expect((await screen.findByRole("button", { name: "Page 1" })).getAttribute("aria-current")).toBe("page");
       await user.click(screen.getByRole("button", { name: "Next page" }));
-      await screen.findByText("Page 2 of 3");
+      await vi.waitFor(() => expect(screen.getByRole("button", { name: "Page 2" }).getAttribute("aria-current")).toBe("page"));
       expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("offset=50");
+      await user.click(screen.getByRole("button", { name: "Page 3" }));
+      await vi.waitFor(() => expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("offset=100"));
+    });
+
+    // web W101 (canvas 06b): search by file or location, sent once typing pauses, in the export too
+    it("searches by file or location", async () => {
+      const user = userEvent.setup();
+      const fetchMock = mockFetch({ "GET /v1/upload-scans/s1/redacted-log": page([row({ place: "Page 4" })]) });
+      show(done(), SCAN, vi.fn(), { role: "reviewer", path: "/scans/s1/results?tab=redacted" });
+      const box = await screen.findByRole("searchbox", { name: "Search by file or location" });
+      expect((await screen.findAllByRole("row"))[1].textContent).toContain("Page 4");
+      await user.type(box, "a.txt");
+      await vi.waitFor(() => expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("q=a.txt"));
+      expect(screen.getByRole("link", { name: /Export/ }).getAttribute("href")).toContain("q=a.txt");
+      expect(screen.getByText(/Filtered by “a.txt”/)).toBeTruthy();
+    });
+
+    it("numbers pages with a gap where some are skipped", () => {
+      expect(pageList(1, 5)).toEqual([1, 2, 3, 4, 5]);
+      expect(pageList(1, 2150)).toEqual([1, 2, 3, 4, "…", 2150]);
+      expect(pageList(50, 2150)).toEqual([1, "…", 49, 50, 51, "…", 2150]);
+      expect(pageList(2150, 2150)).toEqual([1, "…", 2147, 2148, 2149, 2150]);
     });
 
     it("says why when the API refuses the log", async () => {

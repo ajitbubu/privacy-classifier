@@ -194,20 +194,20 @@ export function Upload() {
       <section aria-labelledby="where-title" className="card section-pad">
         <div className="section-head">
           <h2 id="where-title" className="section-title">Where is the data?</h2>
-          <p className="muted section-lede">A scan looks at one place at a time.</p>
+          <p className="muted section-lede">A scan looks at one place at a time. You can run another scan for a different place afterwards.</p>
         </div>
         <div role="group" aria-labelledby="where-title" className="where-cards">
           <button type="button" className="where-card" aria-pressed={mode === "upload"} onClick={() => setMode("upload")}>
             <CloudUpload aria-hidden="true" /><b>Upload Files</b>
-            <span className="muted">Documents, spreadsheets, email and images from your computer.</span>
+            <span className="muted">PDF, Word, Excel, CSV, email, images and ZIP files from your computer.</span>
           </button>
           <button type="button" className="where-card" aria-pressed={mode === "source"} onClick={() => setMode("source")}>
             <Database aria-hidden="true" /><b>A Connected Source</b>
-            <span className="muted">A database, app or storage you have already connected.</span>
+            <span className="muted">A database, business app, file storage or mailbox you have already connected: PostgreSQL, Salesforce, Amazon S3, Microsoft 365 and more.</span>
           </button>
           <Link className="where-card where-card--link" to="/sources">
             <Plus aria-hidden="true" /><b>Connect a New Source</b>
-            <span className="muted">Add a connector, then come back here to choose what to scan.</span>
+            <span className="muted">Not listed yet? Add a database, app or storage in Sources, then come back to scan it.</span>
           </Link>
         </div>
       </section>
@@ -305,7 +305,7 @@ export function Upload() {
               </TableHeader>
               <TableBody>
                 {rowsOf(items).map((row) => row.kind === "file"
-                  ? <FileRow key={row.item.key} item={row.item} limits={limits}
+                  ? <FileRow key={row.item.key} item={row.item} limits={limits} now={now}
                              onRemove={(keys) => void remove(keys)} onRetry={uploads.retry} />
                   : <FolderRow key={`folder-${row.name}`} name={row.name} items={row.items} now={now}
                                onRemove={(keys) => void remove(keys)} onRetry={uploads.retry} />)}
@@ -348,7 +348,7 @@ export function Upload() {
 
 interface RowProps { onRemove: (keys: number[]) => void; onRetry: (keys: number[]) => void }
 
-function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; limits: Limits }) {
+function FileRow({ item, limits, now, onRemove, onRetry }: RowProps & { item: Item; limits: Limits; now: number }) {
   const note = capabilityNote(item, limits);
   const uploading = item.status === "uploading" || item.status === "pending";
   return (
@@ -356,7 +356,9 @@ function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; l
       <TableCell style={{ paddingLeft: 20 }}>
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className={`file-icon file-icon--${kindOf(item.ext)}`}><FileIcon aria-hidden="true" /></span>
-          <span style={{ fontWeight: 500 }}>{item.name}</span>
+          {/* web W106 (canvas 01): a second line saying what the row is */}
+          <span className="up-file"><span style={{ fontWeight: 500 }}>{item.name}</span>
+            <span className="muted up-file-sub">{item.ext === ".zip" ? "Archive" : "1 file"}</span></span>
         </div>
       </TableCell>
       <TableCell>{typeName(item.ext)}</TableCell>
@@ -366,7 +368,7 @@ function FileRow({ item, limits, onRemove, onRetry }: RowProps & { item: Item; l
         {note && <span className="muted" style={{ display: "block", fontSize: 12, marginTop: 4 }}>{note}</span>}
       </TableCell>
       <TableCell style={{ minWidth: 220, whiteSpace: "normal" }}>
-        <UploadCell item={item} />
+        <UploadCell item={item} now={now} />
       </TableCell>
       <TableCell style={{ textAlign: "right", paddingRight: 16 }}>
         <div style={{ display: "inline-flex", gap: 4 }}>
@@ -474,12 +476,14 @@ function NotAddedPanel({ files, onDismiss }: { files: { key: number; name: strin
 }
 
 /** web W72 (the canvas's File Row with Stage): a badge with its figure, a thin bar under them. */
-function UploadCell({ item }: { item: Item }) {
+function UploadCell({ item, now }: { item: Item; now: number }) {
+  // web W106 (canvas 01 "62% · 2 min left"): each file's own time left while it uploads
+  const left = item.status === "uploading" ? timeLeft([item], now) : null;
   const copy = item.status === "error" ? errorCopy(item.code ?? "upload_interrupted") : null;
   const [variant, label, figure] =
     item.status === "done" ? ["success", "Uploaded", "100%"]
     : item.status === "pending" ? ["secondary", "Waiting", ""]
-    : item.status === "uploading" ? ["info", "Uploading", `${item.pct}%`]
+    : item.status === "uploading" ? ["info", "Uploading", `${item.pct}%${left ? ` · ${left}` : ""}`]
     : ["destructive", "Upload failed", item.pct > 0 ? `Stopped at ${item.pct}%` : ""];
   return (
     <div className="up-cell">

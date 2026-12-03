@@ -25,7 +25,8 @@ import { DocumentPages, DocumentViewer, type DocRow, PAGE_EXTENSIONS, type Strip
 import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, TabsList, TabsTrigger } from "../ds";
-import { confidence, foundBy, lines, pieces, why } from "../detections";
+import { CATEGORY_SHORT } from "../categories";
+import { confidence, fieldName, folds, foundBy, layoutOf, lines, pieces, why } from "../detections";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner, useCan } from "../session/SessionGate";
 import { typing } from "../shell/CommandPalette";
@@ -65,6 +66,8 @@ export function DetectionReview() {
     () => (fileId ? api.fileDocument(id, fileId, original) : Promise.resolve(null)), null,
     [id, fileId, original]);
   const [selected, setSelected] = useState<string | null>(null);
+  // web W104: the folded runs of lines opened again, by file, place and first line (as W94's)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const [asPage, setAsPage] = useState(true);  // web W40; W96: a reviewer's page format opens as its pages
   const [page, setPage] = useState<FilePage | null>(null);
   // Review of PR #9: when the original can't be had (refused, offline), go back to the
@@ -135,11 +138,13 @@ export function DetectionReview() {
     const className = `dv-hit dv-cat-${span.category}` +
       (span.needs_review ? " dv-hit--review" : "") + (isOn(span, locus) ? " dv-hit--on" : "");
     if (!piece.first) return <span key={index} className={className}>{piece.text}</span>;
+    // web W104 (the canvas's File Viewer): each detection carries its category's short tag
+    const tag = CATEGORY_SHORT[span.category as keyof typeof CATEGORY_SHORT] ?? span.category;
     return (
       <button key={index} type="button" onClick={() => pick(span)} aria-pressed={isOn(span, locus)}
               aria-label={`${span.type_name}${span.needs_review ? ", needs review" : ""}, ` +
                           `${order.indexOf(span.occurrence_id) + 1} of ${order.length}`}
-              className={className}>{piece.text}</button>
+              className={className}>{piece.text}<span className="dv-tag" aria-hidden="true">{tag}</span></button>
     );
   };
   const marks: StripMark[] = [];
@@ -147,19 +152,55 @@ export function DetectionReview() {
   for (const section of data?.sections ?? []) {
     const title = <span className="dv-section-title">{section.where}</span>;
     rows.push({ key: `${section.locus}#title`, kind: "title", left: title, right: title });
-    lines(pieces(section.text, section.spans)).forEach((line, n) => {
+    const all = lines(pieces(section.text, section.spans));
+    const layout = layoutOf(section.locus);
+    const lineRow = (n: number) => {
+      const line = all[n];
       for (const piece of line) {
         if (piece.span && piece.first) marks.push({ key: piece.span.occurrence_id, at: rows.length,
           category: piece.span.category, on: isOn(piece.span, section.locus) });
       }
-      // web W96: the same line, unmarked, on the Original File side
-      rows.push({ key: `${section.locus}#${n}`, kind: "line", left: line.map((piece) => piece.text).join(""),
-                  right: line.map((piece, index) => fragment(section.locus, index, piece)) });
-    });
+      const text = line.map((piece) => piece.text).join("");
+      const marked = line.map((piece, index) => fragment(section.locus, index, piece));
+      // web W104: a field's or header's name set apart from its value, on both sides
+      const name = layout === "text" ? 0 : fieldName(line[0]);
+      if (name === 0) {
+        // web W96: the same line, unmarked, on the Original File side
+        rows.push({ key: `${section.locus}#${n}`, kind: "line", left: text, right: marked,
+                    tone: layout === "text" ? undefined : layout });
+        return;
+      }
+      const key = <span className="dv-key">{text.slice(0, name)}</span>;
+      rows.push({ key: `${section.locus}#${n}`, kind: "line", tone: layout as "fields" | "headers",
+                  left: <>{key}{text.slice(name)}</>,
+                  right: <>{key}{line[0].text.slice(name)}{marked.slice(1)}</> });
+    };
+    // web W104: a long run of lines with nothing found is one row until opened (W94's folding);
+    // a detection's line is never folded, so the strip, j and k still reach every one
+    for (const part of folds(all.map((line) => line.some((p) => p.span)))) {
+      const key = `${fileId}:${original}:${section.locus}#${part.from}`;
+      const count = part.to - part.from;
+      if (part.kind === "lines" || opened.has(key)) {
+        for (let n = part.from; n < part.to; n += 1) lineRow(n);
+        continue;
+      }
+      const open = () => setOpened((now) => new Set(now).add(key));
+      rows.push({ key: `${section.locus}#fold${part.from}`, kind: "fold",
+        left: <button type="button" className="sbs-fold-open" aria-label={`${count} lines, nothing found. Show them`}
+                      onClick={open}>
+                {count} lines, nothing found · <span className="sbs-fold-show">Show them</span></button>,
+        right: <span className="muted">{count} lines, nothing found</span> });
+    }
   }
   for (const mark of marks) mark.at /= Math.max(rows.length, 1);
 
   const pages = can("reviewer") && !!file && PAGE_EXTENSIONS.includes(file.extension);
+  // web W104: how many detections each page holds, for the page strip (from the shapes' text)
+  const pageCounts: Record<number, number> = {};
+  for (const section of data?.sections ?? []) {
+    const n = Number(/(?:^|\/)(?:page|frame)\/(\d+)/.exec(section.locus)?.[1]);
+    if (n) pageCounts[n] = (pageCounts[n] ?? 0) + section.spans.length;
+  }
   const count = `${spans.length} ${spans.length === 1 ? "detection" : "detections"}` + (review > 0 ? ` · ${review} needs review` : "");
 
   return (
@@ -216,7 +257,8 @@ export function DetectionReview() {
           {showPage && (
             <div className="dv-panes">
               <DocumentPages key={fileId} scanId={id} fileId={fileId} panes="detection" canShowValues
-                             selection={selected} onPick={setSelected} onLoad={setPage} />
+                             selection={selected} onPick={setSelected} onLoad={setPage}
+                             pageCounts={pageCounts} />
             </div>
           )}
 

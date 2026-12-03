@@ -256,6 +256,8 @@ export interface Results {
 export interface RedactedLogRow {
   id: string; entity: string; shape: string | null; masked_output: string | null;
   file_id: string; file: string; locus: string; style: Style | null;
+  /** web W101: the place in words ("Page 4"). */
+  place?: string;
   drawn: "text" | "boxes" | "removed"; redacted_ms: number | null; approved_by: string;
 }
 export interface RedactedLog {
@@ -263,7 +265,7 @@ export interface RedactedLog {
   run: { id: string; approved_by: string; approved_ms: number } | null;
   files_state: "present" | "deleting" | "deleted" | null;
 }
-export interface RedactedLogQuery { entity?: string; file_id?: string; style?: Style; offset?: number }
+export interface RedactedLogQuery { entity?: string; file_id?: string; style?: Style; q?: string; offset?: number }
 
 /** web W33 (K20): a detection in a file's text. Offsets are into its section's text. */
 export interface DocumentSpan {
@@ -357,9 +359,11 @@ export interface Overview {
   hotspots: { kind: "upload" | "source"; id: string; name: string; source_kind: string;
               unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
               risk: Risk }[];
-  active_scans: { count: number; scans: { id: string; name: string; state: ScanState;
-                                          files_finished: number; files_total: number;
-                                          percent: number }[] };  // web W98
+  /** web W98: percent as the scan's page reads; web W100: a connected source's scan too (its
+   *  assets read of those listed; files_* are its assets). */
+  active_scans: { count: number; scans: { kind: "upload" | "source"; id: string; name: string; state: ScanState;
+                                          source_kind?: string; files_finished: number; files_total: number;
+                                          percent: number }[] };
   attention: AttentionItem[];
   truncated: boolean;
 }
@@ -576,6 +580,8 @@ export interface DetectionCandidate {
 }
 export interface DetectionPreview {
   file_id: string; name: string; place: string | null; more_places: boolean; read_from_image: boolean;
+  /** web W103: the parts a person can pick (pages, sheets...), and which this is */
+  places: string[]; place_index: number;
   /** `original`: web W97, a text format's original, only when a reviewer asked. */
   sections: { segment_id: string; where: string; text: string; original?: string }[];
   candidates: DetectionCandidate[];

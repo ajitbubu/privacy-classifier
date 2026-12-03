@@ -132,3 +132,20 @@ def test_a_shared_key_gets_no_page_and_no_original(client):  # noqa: F811
         assert (refused.status_code, refused.json()["detail"]) == (403, "named_actor_required")
     finally:
         api.app.dependency_overrides.pop(api.authenticate)
+
+
+# web W103 (the canvas's 02 page picker): every page of the file can be previewed, one at a time
+def test_another_page_is_previewed_when_picked(client):  # noqa: F811
+    from test_redact_pdf import build, text_stream
+
+    pdf = build([text_stream(["Nothing here"]), text_stream([f"Email: {EMAIL}"])])
+    scan_id, file_id = draft_with(client, "two.pdf", pdf)
+    first = client.post(url(scan_id, file_id), headers=NAMED).json()
+    assert (first["places"], first["place_index"]) == (["Page 1", "Page 2"], 0)
+    assert not any(c["entity"] == "EMAIL" for c in first["candidates"])
+    second = client.post(url(scan_id, file_id), params={"place": 1}, headers=NAMED).json()
+    assert (second["place"], second["place_index"], second["page"]["page"]) == ("Page 2", 1, 2)
+    assert any(c["entity"] == "EMAIL" for c in second["candidates"])
+    assert EMAIL not in json.dumps(second)
+    gone = client.post(url(scan_id, file_id), params={"place": 5}, headers=NAMED).json()
+    assert gone["unavailable_reason"] == "place_not_found" and gone["candidates"] == []

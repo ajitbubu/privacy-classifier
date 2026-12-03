@@ -1712,6 +1712,7 @@ def _reviewer(request: Request, actor: str) -> None:
 _LogEntity = Query(default=None, max_length=100)
 _LogFile = Query(default=None, max_length=36)
 _LogStyle = Query(default=None, max_length=20)
+_LogText = Query(default=None, max_length=200)  # web W101: a file name or place
 
 
 # web W13 (PRD R5, R9, X10): the Redacted Log, one row per redacted value (shape, place,
@@ -1720,12 +1721,13 @@ _LogStyle = Query(default=None, max_length=20)
 @app.get("/v1/upload-scans/{scan_id}/redacted-log", response_model=None)
 def get_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEntity,
                      file_id: str | None = _LogFile, style: str | None = _LogStyle,
+                     q: str | None = _LogText,
                      offset: int = Query(default=0, ge=0),
                      limit: int = Query(default=50, ge=1, le=200),
                      actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     _reviewer(request, actor)
-    log = redacted_log(up.store, scan_id, entity=entity, file_id=file_id, style=style,
+    log = redacted_log(up.store, scan_id, entity=entity, file_id=file_id, style=style, q=q,
                        offset=offset, limit=limit)
     if offset == 0:  # paging through the same view is not a new view
         up.store.record_event(scan_id, "redacted_log_viewed", actor)
@@ -1735,11 +1737,12 @@ def get_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEn
 @app.get("/v1/upload-scans/{scan_id}/redacted-log.csv", response_model=None)
 def download_redacted_log(scan_id: str, request: Request, entity: str | None = _LogEntity,
                           file_id: str | None = _LogFile, style: str | None = _LogStyle,
+                          q: str | None = _LogText,
                           actor: str = Depends(authenticate),
                           up: Uploads = Depends(uploads)) -> Any:
     _scan(up, scan_id)
     _reviewer(request, actor)
-    body = log_csv(up.store, scan_id, entity=entity, file_id=file_id, style=style)
+    body = log_csv(up.store, scan_id, entity=entity, file_id=file_id, style=style, q=q)
     up.store.record_event(scan_id, "redacted_log_exported", actor)
     return Response(body, media_type="text/csv; charset=utf-8",
                     headers=_attachment(f"redacted-log-{scan_id[:8]}.csv"))
@@ -1952,6 +1955,7 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
 # web W97: with a PDF's or image's first page as a picture, and `original` (Show Values), recorded.
 @app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/detection-preview", response_model=None)
 def post_detection_preview(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
+                           place: int = Query(default=0, ge=0, le=10_000),  # web W103
                            actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
     if original:  # web W97: the original is a named reviewer's
@@ -1967,7 +1971,7 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request, or
     try:
         view = detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
                                  scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
-                                 original, actor != SHARED_KEY_ACTOR)
+                                 original, actor != SHARED_KEY_ACTOR, place)
         # web W97 (K6): a page shown, or a text's original, is recorded (who and when, never it)
         page = view.get("page")
         if page and page["before"] is not None:

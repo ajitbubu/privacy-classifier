@@ -32,3 +32,15 @@ export function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot > 0 ? name.slice(dot).toLowerCase() : "";
 }
+
+/** web W99 (canvas 00b "3 days ago"): how long ago, in words; a month or more is the date. */
+export function formatAgo(ms: number, now = Date.now()): string {
+  const minutes = Math.floor(Math.max(0, now - ms) / 60_000);
+  if (minutes < 1) return "Just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.floor(hours / 24);
+  if (days < 30) return days === 1 ? "Yesterday" : `${days} days ago`;
+  return formatDate(ms);
+}

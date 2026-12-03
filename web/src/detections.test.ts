@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DocumentSpan } from "./api/types";
-import { confidence, folds, foundBy, lines, pieces, why } from "./detections";
+import { confidence, fieldName, folds, foundBy, layoutOf, lines, pieces, why } from "./detections";
 
 const span = (start: number, end: number, extra: Partial<DocumentSpan> = {}): DocumentSpan => ({
   occurrence_id: `o${start}`, start, end, entity: "EMAIL", type_name: "Email address", category: "pi",
@@ -70,5 +70,28 @@ describe("folds", () => {
     expect(folds(hits(".........."))).toEqual([{ kind: "fold", from: 0, to: 10 }]);
     expect(folds(hits("....."))).toEqual([{ kind: "lines", from: 0, to: 5 }]);
     expect(folds([])).toEqual([]);
+  });
+});
+
+// web W104: a record's, a row's or an email's headers' lines have their names set apart
+describe("layoutOf and fieldName", () => {
+  it("lays out rows, records and headers by their place", () => {
+    expect(layoutOf("csv/row/2")).toBe("fields");
+    expect(layoutOf("xlsx/sheet/1/row/4")).toBe("fields");
+    expect(layoutOf("json/customers/0")).toBe("fields");
+    expect(layoutOf("zip/3/jsonl/7")).toBe("fields");
+    expect(layoutOf("eml/headers")).toBe("headers");
+    expect(layoutOf("msg/headers")).toBe("headers");
+    expect(layoutOf("eml/body/1")).toBe("text");
+    expect(layoutOf("pdf/page/1")).toBe("text");
+    expect(layoutOf("text")).toBe("text");
+  });
+
+  it("finds a line's leading name, never inside a detection", () => {
+    expect(fieldName({ text: "email: x@y.z", span: null })).toBe("email: ".length);
+    expect(fieldName({ text: "email: ", span: null })).toBe(7);
+    expect(fieldName({ text: "Asha Verma", span: { start: 0 } })).toBe(0);
+    expect(fieldName({ text: "no name here", span: null })).toBe(0);
+    expect(fieldName(undefined)).toBe(0);
   });
 });

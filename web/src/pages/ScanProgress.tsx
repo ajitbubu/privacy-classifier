@@ -203,7 +203,10 @@ export function ScanProgress() {
   const elapsedMs = activeMs(scan, now);
   const perMinute = filesPerMinute(scan, finished.length, now);
   const left = timeLeft(scan, finished.length, now);
-  const sorted = [...files].sort((a, b) => rank(a) - rank(b) || (b.finished_ms ?? 0) - (a.finished_ms ?? 0)
+  // web W106 (canvas 04): what is being read, the next file up, then the finished ones newest first,
+  // then the rest of the queue
+  const next = files.filter((f) => f.stage === "queued").sort((a, b) => a.ordinal - b.ordinal)[0];
+  const sorted = [...files].sort((a, b) => rank(a, next) - rank(b, next) || (b.finished_ms ?? 0) - (a.finished_ms ?? 0)
                                            || a.ordinal - b.ordinal);
   // web W10: filter the files table by type and stage
   const types = [...new Set(files.map(typeOf))].sort();
@@ -309,6 +312,9 @@ export function ScanProgress() {
                       {notScannedFiles.length > 5 ? ` and ${notScannedFiles.length - 5} more` : ""}</span>
                   )}
                 </span>
+                {/* web W106 (canvas 04d): the summary's own way to the results */}
+                <Button variant="default" as={Link} to={`/scans/${id}/results`}
+                        aria-label="View partial results from the summary">View Partial Results</Button>
               </div>
             )}
           </section>
@@ -321,7 +327,8 @@ export function ScanProgress() {
             <StatCard label="Files Failed" value={failed} tone="red" icon={<TriangleAlert aria-hidden="true" />}
                       hint={<span className="kpi-hint">see table</span>} />
             <StatCard label="Speed" value={perMinute ? Math.round(perMinute) : "—"} tone="green" icon={<Gauge aria-hidden="true" />}
-                      hint={<span className="kpi-hint">files / min{scan.state === "paused" ? " · paused" : ""}</span>} />
+                      hint={<span className="kpi-hint">files / min{scan.state === "paused" ? " · paused"
+                        : scan.state === "pausing" ? " · pausing" : ""}</span>} />
           </section>
 
           {/* web W72: the canvas's Time Block */}
@@ -571,8 +578,8 @@ function bytesRead(files: ScanFile[]): number {
     : IN_FLIGHT.has(f.stage) ? f.size_bytes * ((fileProgress(f)?.pct ?? 0) / 100) : 0), 0);
 }
 
-function rank(f: ScanFile): number {
-  return IN_FLIGHT.has(f.stage) ? 0 : FINISHED.has(f.stage) ? 1 : 2;
+function rank(f: ScanFile, next?: ScanFile): number {
+  return IN_FLIGHT.has(f.stage) ? 0 : f === next ? 1 : FINISHED.has(f.stage) ? 2 : 3;
 }
 
 /** web W84: the canvas's line under the title, by state. */

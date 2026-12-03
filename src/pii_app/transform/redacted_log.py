@@ -25,7 +25,7 @@ import io
 from typing import Any
 
 from ..store.store import Store
-from .preview import section_output
+from .preview import place_of, section_output
 from .redact import RedactionError, mask, style_options
 from .redact_image import IMAGE_FORMATS
 from .spreadsheet import csv_cell
@@ -51,8 +51,8 @@ def masked_output(shape: str | None, entity: str, style: str | None, options: An
 
 
 def redacted_log(store: Store, scan_id: str, *, entity: str | None = None,
-                 file_id: str | None = None, style: str | None = None, offset: int = 0,
-                 limit: int | None = None) -> dict[str, Any]:
+                 file_id: str | None = None, style: str | None = None, q: str | None = None,
+                 offset: int = 0, limit: int | None = None) -> dict[str, Any]:
     """One page of the log, with the total that matches the filters. Empty before a run,
     and once the scan's files (and with them its findings) are deleted."""
     scan = store.get_scan(scan_id)
@@ -66,7 +66,7 @@ def redacted_log(store: Store, scan_id: str, *, entity: str | None = None,
     except RedactionError:  # options saved by an older version: no output, never a guess
         options = None
     rows, total = store.redacted_values(scan_id, run["id"], run["approval_id"], entity=entity,
-                                        scan_file_id=file_id, style=style, offset=offset,
+                                        scan_file_id=file_id, style=style, text=q, offset=offset,
                                         limit=limit)
     out = []
     for r in rows:
@@ -77,6 +77,7 @@ def redacted_log(store: Store, scan_id: str, *, entity: str | None = None,
                                             r["label_number"])
                               if options is not None and drawn == "text" else None),
             "file_id": r["scan_file_id"], "file": r["display_name"], "locus": r["locus"],
+            "place": place_of(r["locus"]).where,  # web W101: "Page 4", in words
             "style": r["style"], "drawn": drawn, "redacted_ms": r["finished_ms"],
             "approved_by": run["approved_by"],
         })

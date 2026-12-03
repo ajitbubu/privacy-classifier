@@ -94,6 +94,20 @@ describe("Overview", () => {
     expect(screen.getByRole("link", { name: "View All 1" }).getAttribute("href")).toBe("/scans");
   });
 
+  // web W100 (canvas 00a): a connected source's scan is listed with its kind and assets
+  it("lists a source's scan among the active scans", async () => {
+    mockFetch({ "GET /v1/overview": overviewData({ active_scans: { count: 2, scans: [
+      { kind: "upload", id: "u2", name: "HR forms", state: "running", files_finished: 1, files_total: 4, percent: 37 },
+      { kind: "source", id: "r1", name: "claims-archive", source_kind: "s3", state: "paused",
+        files_finished: 3, files_total: 10, percent: 30 }] } }) });
+    renderPage();
+    const bar = await screen.findByRole("progressbar", { name: "claims-archive progress" });
+    expect(bar.getAttribute("aria-valuenow")).toBe("30");
+    const link = bar.closest("a")!;
+    expect(link.getAttribute("href")).toBe("/scans");
+    expect(link.textContent).toContain("Amazon S3 and compatible stores · 10 files");
+  });
+
   // web K12, W72: Policies in Use is the packs the API sends whose data types were found
   it("shows the packs in use as tiles, each with its share of upload items redacted", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });

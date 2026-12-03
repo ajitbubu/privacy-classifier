@@ -179,6 +179,21 @@ describe("Scan in Progress", () => {
     expect(screen.getByText("· 2.0 KB of 6.0 KB")).toBeTruthy();
     expect(stat("Files Done")).toBe("1");
     expect(screen.getByRole("link", { name: "View Partial Results" }).getAttribute("href")).toBe("/scans/s1/results");
+    // web W106 (canvas 04d): the summary has its own way to the results
+    const summary = screen.getByText(/^1 of 3 files scanned/).closest(".sp-stopped")!;
+    expect(within(summary as HTMLElement).getByRole("link", { name: /View Partial Results/i })
+      .getAttribute("href")).toBe("/scans/s1/results");
+  });
+
+  // web W106 (canvas 04): the file being read, the next one up, finished files newest first, the rest
+  it("lists what is being read, then the next file, then finished files newest first", async () => {
+    renderPage(scan("pausing", [file(0, "done"), file(1, "done"), file(2, "extracting"), file(3, "queued"),
+                                file(4, "queued"), file(5, "failed")]));
+    const table = await screen.findByRole("table");
+    const names = within(table).getAllByRole("row").slice(1).map((r) => r.querySelector("td")?.textContent ?? "");
+    expect(names.map((n) => n.match(/file-\d/)?.[0])).toEqual(
+      ["file-2", "file-3", "file-5", "file-1", "file-0", "file-4"]);
+    expect(screen.getByText("files / min · pausing")).toBeTruthy();
   });
 
   it("scans only the files a stop left unscanned", async () => {
