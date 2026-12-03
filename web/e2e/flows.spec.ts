@@ -33,8 +33,7 @@ test("1. upload → configure → start detection", async ({ page }) => {
   // web W53 (redesign R5), W72: every built-in data type to start; the packs on the page, none chosen
   await expect(page.getByRole("status").filter({ hasText: "Every built-in data type" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Regulation pack" })).toContainText("Everything");  // web W90: a dropdown
-  // gap T74: the Detection Preview on one file, as shapes, before the scan
-  await page.getByRole("button", { name: "Preview This File" }).click();
+  // gap T74: the Detection Preview on one file, as shapes, before the scan (web W103: shown on open)
   await expect(page.getByText("Detected with these settings")).toBeVisible();
   await expect(page.getByRole("table", { name: "Detection Preview findings" })).toContainText("Email address");
   await noRawValues(page);
