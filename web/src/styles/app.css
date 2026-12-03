@@ -612,6 +612,11 @@ a.dsg-btn:hover { text-decoration: none; }
   color: inherit; }
 .dv-hit--labels { color: var(--dv-ink); font-weight: 600; }
 .dv-hit--review { border: 1.5px dashed var(--review-ink); }
+/* web W104: a detection's category tag, and a record's field names and an email's header block */
+.dv-tag { margin-left: 4px; padding: 0 4px; border-radius: 3px; background: var(--dv-ink); color: var(--card);
+  font-family: var(--font-sans); font-size: 10px; font-weight: 600; line-height: 1.5; vertical-align: 1px; }
+.dv-key { display: inline-block; min-width: 18ch; color: var(--muted-foreground); }
+.sbs-headers { background: var(--muted); }
 .dv-hit--on { box-shadow: 0 0 0 2px var(--ring), 0 0 0 4px color-mix(in oklch, var(--ring) 22%, transparent); }
 .dv-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .dv-conf { font-family: var(--font-sans, Inter, sans-serif); font-size: 11px; }
@@ -780,6 +785,18 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .pv-zoom { display: inline-flex; gap: 8px; }
 .pv-count { margin-left: auto; font-size: 13px; }
 .pv-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+/* web W104: the page strip beside the panes */
+.pv-body { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: start; }
+.pv-thumbs { display: flex; flex-direction: column; gap: 8px; max-height: 70vh; overflow-y: auto; padding: 2px; }
+.pv-thumb { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0;
+  background: none; font: inherit; font-size: 12px; color: var(--muted-foreground); cursor: pointer; min-height: 44px; }
+.pv-thumb-sheet { position: relative; width: 52px; height: 68px; border: 1px solid var(--line-strong);
+  border-radius: 4px; background: var(--card); }
+.pv-thumb[aria-current="page"] { color: var(--foreground); font-weight: 600; }
+.pv-thumb[aria-current="page"] .pv-thumb-sheet { border: 2px solid var(--primary); }
+.pv-thumb:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pv-thumb-count { position: absolute; top: 4px; right: 4px; min-width: 18px; padding: 0 4px; border-radius: 9px;
+  background: var(--primary); color: var(--primary-foreground); font-size: 10px; line-height: 18px; text-align: center; }
 @media (max-width: 900px) { .pv-panes { grid-template-columns: minmax(0, 1fr); } }
 .pv-pane { padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pv-pane-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -1649,16 +1666,16 @@ td.rs-type.cell-first { padding-left: 36px; }
 /* web W99: a row's "⋯" menu */
 .action-menu { position: relative; display: inline-flex; }
 .action-menu-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px;
-  border: 1px solid var(--border); border-radius: var(--radius-md, 8px); background: var(--card, #fff); color: inherit; cursor: pointer; }
-.action-menu-button:hover { background: var(--muted, #f4f5f7); }
-.action-menu-button:focus-visible { outline: 2px solid var(--ring, #2563eb); outline-offset: 2px; }
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--card); color: inherit; cursor: pointer; }
+.action-menu-button:hover { background: var(--muted); }
+.action-menu-button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .action-menu-button svg { width: 18px; height: 18px; }
 .action-menu-list { position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 180px; padding: 4px;
-  display: flex; flex-direction: column; background: var(--popover, #fff); border: 1px solid var(--border);
-  border-radius: var(--radius-md, 8px); box-shadow: 0 8px 24px rgb(15 23 42 / 0.12); }
+  display: flex; flex-direction: column; background: var(--popover); border: 1px solid var(--border);
+  border-radius: var(--radius-md); box-shadow: var(--shadow-lg); }
 .action-menu-item { display: block; width: 100%; text-align: left; padding: 8px 10px; border: 0; background: none;
   border-radius: 6px; font: inherit; font-size: 14px; color: inherit; text-decoration: none; cursor: pointer; }
-.action-menu-item:hover, .action-menu-item:focus-visible { background: var(--muted, #f4f5f7); outline: none; }
+.action-menu-item:hover, .action-menu-item:focus-visible { background: var(--muted); outline: none; }
 
 /* web W101 (canvas 06b): the Redacted Log's search, category dots and output */
 .log-search { position: relative; display: inline-flex; align-items: center; min-width: 260px; }

@@ -37,6 +37,8 @@ export type DocRow = {
   key: string; kind: "title" | "line" | "fold"; left: ReactNode; right: ReactNode;
   /** The right cell spans this many rows (from this one); the rows it covers set `covered`. */
   rightRows?: number; covered?: boolean;
+  /** web W104: a line of a record's fields or an email's headers (detections.layoutOf). */
+  tone?: "fields" | "headers";
 };
 
 type Column = { id: string; title: string; sub: ReactNode; action?: ReactNode; note?: ReactNode };
@@ -90,14 +92,14 @@ export function DocumentViewer({ level = "h2", left, right, rows, cover, selecti
         {head(left)}
         {cover ? <div className="sbs-cover" style={at(`${FIRST} / span ${Math.max(rows.length, 1)}`)}>{cover}</div>
           : rows.map((row, index) => (
-            <div key={row.key} className={`sbs-cell sbs-${row.kind}`} style={at(String(FIRST + index))}>{row.left}</div>
+            <div key={row.key} className={`sbs-cell sbs-${row.kind}${row.tone ? ` sbs-${row.tone}` : ""}`} style={at(String(FIRST + index))}>{row.left}</div>
           ))}
       </section>
       {right && (
         <section aria-labelledby={right.id} className="sbs-col sbs-col--right">
           {head(right)}
           {rows.map((row, index) => row.covered ? null : (
-            <div key={row.key} className={`sbs-cell sbs-${row.kind}`}
+            <div key={row.key} className={`sbs-cell sbs-${row.kind}${row.tone ? ` sbs-${row.tone}` : ""}`}
                  style={at(row.rightRows ? `${FIRST + index} / span ${row.rightRows}` : String(FIRST + index))}>{row.right}</div>
           ))}
         </section>
@@ -157,7 +159,7 @@ const READ: Record<string, string> = {
 const ZOOMS = [1, 1.5, 2, 3];
 
 export function DocumentPages({ scanId, fileId, style, version, selection, onPick, onLoad, panes = "redaction",
-                          firstPage = 1, canShowValues = false }: {
+                          firstPage = 1, canShowValues = false, pageCounts }: {
   scanId: string; fileId: string; style?: Style; version?: number;
   selection: string | null; onPick: (occurrenceId: string) => void;
   /** The page's detections, for the detail panel and the decisions (null while loading). */
@@ -168,6 +170,8 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
   firstPage?: number;
   /** web W95: offer Show Values (the redaction job's page view, a reviewer's). */
   canShowValues?: boolean;
+  /** web W104: detections per page number, from the text the API sent (shapes), for the page strip. */
+  pageCounts?: Record<number, number>;
 }) {
   const [number, setNumber] = useState(firstPage);
   const [values, setValues] = useState(false);
@@ -322,6 +326,25 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
           : <Button variant="outline" className="h44" onClick={() => setValues(true)}>
               <Eye aria-hidden="true" />Show Values</Button>)}
       </div>
+      <div className={pages > 1 ? "pv-body" : undefined}>
+      {pages > 1 && (
+        // web W104 (the canvas's File Viewer thumbnails, K6 departure): a tile per page with its
+        // page number and what was found there, not a picture: each picture of a page is the
+        // original, and fetching one per tile would show (and record) pages nobody opened.
+        <nav className="pv-thumbs" aria-label="Pages">
+          {Array.from({ length: pages }, (_, i) => i + 1).map((n) => {
+            const count = pageCounts?.[n];
+            return (
+              <button key={n} type="button" className="pv-thumb" aria-current={n === number ? "page" : undefined}
+                      aria-label={`Page ${n}${count == null ? "" : `, ${count} found`}`}
+                      onClick={() => setNumber(n)}>
+                <span className="pv-thumb-sheet" aria-hidden="true">{count ? <span className="pv-thumb-count">{count}</span> : null}</span>
+                <span className="num" aria-hidden="true">{n}</span>
+              </button>
+            );
+          })}
+        </nav>
+      )}
       {panes === "detection" ? (
       <div className="pv-panes">
         <section className="card pv-pane" aria-labelledby="pv-original">
@@ -376,6 +399,7 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
         </section>
       </div>
       )}
+      </div>
     </div>
   );
 }

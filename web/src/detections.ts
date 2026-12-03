@@ -73,6 +73,25 @@ export function folds(hits: boolean[], context = 2, min = 6): Fold[] {
   return out;
 }
 
+/** web W104 (the canvas's File Viewer: a spreadsheet's cells, an email's header block, a record's
+ *  fields): how a section's lines are laid out. The scan reads a row, a record or a header block
+ *  as "name: value" lines, and the viewer keeps those lines (offsets stay the server's); "fields"
+ *  and "headers" only set each line's name apart. A ZIP member's own place decides. */
+export type Layout = "fields" | "headers" | "text";
+const FIELD_KINDS = new Set(["csv", "xlsx", "xls", "parquet", "json", "jsonl", "yaml", "xml", "avro", "cobol"]);
+export function layoutOf(locus: string): Layout {
+  const parts = locus.split("/");
+  while (parts[0] === "zip" && /^\d+$/.test(parts[1] ?? "")) parts.splice(0, 2);
+  if ((parts[0] === "eml" || parts[0] === "msg") && parts[1] === "headers") return "headers";
+  return FIELD_KINDS.has(parts[0]) ? "fields" : "text";
+}
+
+/** web W104: the length of a line's leading "name: " (0 when it has none or starts with a detection). */
+export function fieldName(first: { text: string; span: unknown } | undefined): number {
+  if (!first || first.span) return 0;
+  return /^[^:\n]{1,80}: /.exec(first.text)?.[0].length ?? 0;
+}
+
 /** "Model" or "Rules" (or both), from the detector names the scan recorded. */
 export function foundBy(detectors: string[]): string {
   const kinds = new Set(detectors.map((d) => (/^gliner2|model/i.test(d) ? "Model" : "Rules")));

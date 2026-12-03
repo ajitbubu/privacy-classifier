@@ -431,6 +431,11 @@ test("8b. a long file in the viewer, whole", async ({ page }) => {
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await page.getByRole("button", { name: /Show Original/ }).click();
   const viewer = page.getByRole("region", { name: "What We Detect", exact: true });
+  await expect(viewer).toContainText("Line 140: call");  // the original, before opening its folds
+  // web W104: the runs with nothing found are folded (0-117, 123-137, 143-150); open each
+  const fold = page.getByRole("button", { name: /lines, nothing found\. Show them/ });
+  await expect(fold).toHaveCount(3);
+  while (await fold.count() > 0) await fold.first().click();
   await expect(viewer).toContainText("Line 149: short line");
   expect(await page.evaluate(() => [...document.querySelectorAll(".sbs-col")].flatMap((column) => {
     // web W96: two columns; each line checked against the next one in its own column

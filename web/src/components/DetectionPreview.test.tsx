@@ -139,7 +139,7 @@ describe("Detection Preview, original beside detected (web W97)", () => {
                                                    onTurnOn={() => {}} onMode={() => {}} />);
     const original = (await screen.findByRole("heading", { name: "Original File" })).closest("section")!;
     const detected = screen.getByRole("heading", { name: "What We Detect" }).closest("section")!;
-    expect(within(original).getByRole("img")).toBeTruthy();
+    expect(await within(original).findByRole("img")).toBeTruthy();  // W103: the panes are drawn before the preview arrives
     expect(within(original).getByText("Original")).toBeTruthy();
     expect(within(detected).getByText("Detection view")).toBeTruthy();
     expect(original.querySelectorAll(".pv-orig")).toHaveLength(2);
