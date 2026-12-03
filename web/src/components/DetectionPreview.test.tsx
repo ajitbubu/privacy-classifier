@@ -23,7 +23,7 @@ const VIEW: Preview = {
       source: "rules", score: null, validation: "broad", review: true, kept: { strict: false, balanced: false, broad: true },
       rects: [] },
   ],
-  page: null, unavailable_reason: null,
+  page: null, unavailable_reason: null, places: ["Text"], place_index: 0,
 };
 
 function show(setup: Setup, extra: Partial<Parameters<typeof DetectionPreview>[0]> = {}) {
@@ -48,8 +48,7 @@ describe("Detection Preview (gap T74)", () => {
     const onMode = vi.fn();
     const setup = { ...defaultSetup(CATALOG), selected: ["EMAIL"], mode: "balanced" as const };
     const { fetchMock, rerender } = show(setup, { onTurnOn, onMode });
-    expect(fetchMock).not.toHaveBeenCalled();  // it runs the model: only on request
-    await user.click(screen.getByRole("button", { name: "Preview This File" }));
+    // web W103: the first file is previewed when the page opens (the canvas shows a result)
     const counts = await screen.findByText("Detected with these settings");
     expect(counts.closest("dl")!.textContent).toBe(
       "Detected with these settings1Found, but below your confidence level0Not looked for: data type is off1");
@@ -73,9 +72,30 @@ describe("Detection Preview (gap T74)", () => {
                                                                          unavailable_reason: "place_too_long_to_preview" } });
     render(<DetectionPreview scanId="s1" files={[{ id: "f1", name: "notes.txt" }]} setup={defaultSetup(CATALOG)}
                              onTurnOn={() => {}} onMode={() => {}} />);
-    await userEvent.setup().click(screen.getByRole("button", { name: "Preview This File" }));
     expect(await screen.findByText(/too long to preview\. The scan reads it in full\./)).toBeTruthy();
     expect(screen.queryByText("Detected with these settings")).toBeNull();
+  });
+});
+
+// web W103 (the canvas's 02): another page of the file, picked; the page zooms
+describe("Detection Preview, pages and zoom (web W103)", () => {
+  it("previews the page picked, and zooms the page", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const user = userEvent.setup();
+    const pdf = (at: number) => ({ ...VIEW, name: "form.pdf", place: `Page ${at + 1}`, places: ["Page 1", "Page 2", "Page 3"],
+      place_index: at, page: { page: at + 1, pages: 3, method: "pdf_native", before: btoa("x"), unavailable_reason: null } });
+    const fetchMock = mockFetch({ "POST /v1/upload-scans/s1/files/f1/detection-preview":
+      () => pdf(fetchMock.mock.calls.length > 1 ? 1 : 0) });
+    const { container } = render(<DetectionPreview scanId="s1" files={[{ id: "f1", name: "form.pdf" }]}
+      setup={{ ...defaultSetup(CATALOG), selected: ["EMAIL"] }} onTurnOn={() => {}} onMode={() => {}} />);
+    const part = await screen.findByRole("group", { name: "Part of the file" });
+    await user.click(within(part).getByRole("button"));
+    await user.click(within(part).getByRole("option", { name: "Page 2" }));
+    expect(await screen.findAllByText(/Page 2 of 3/)).toBeTruthy();
+    expect(String(fetchMock.mock.calls.at(-1)![0])).toContain("place=1");
+    await user.click(screen.getByRole("button", { name: "Zoom in" }));
+    expect(screen.getByRole("group", { name: "Zoom" }).textContent).toContain("125%");
+    expect((container.querySelector(".dp-stage .pv-sheet") as HTMLElement).style.width).toBe("125%");
   });
 });
 
@@ -92,7 +112,6 @@ describe("Detection Preview, original beside detected (web W97)", () => {
         : VIEW) });
     render(<DetectionPreview scanId="s1" files={[{ id: "f1", name: "notes.txt" }]} setup={setup}
                              onTurnOn={() => {}} onMode={() => {}} />);
-    await user.click(screen.getByRole("button", { name: "Preview This File" }));
     const original = (await screen.findByRole("heading", { name: "Original File" })).closest("section")!;
     const detected = screen.getByRole("heading", { name: "What We Detect" }).closest("section")!;
     expect(original.textContent).toContain("XXXXX: XXXX.XXXXXX@XXXXXXX.XXX");
@@ -118,7 +137,6 @@ describe("Detection Preview, original beside detected (web W97)", () => {
     const fetchMock = mockFetch({ "POST /v1/upload-scans/s1/files/f1/detection-preview": pdf });
     const { container } = render(<DetectionPreview scanId="s1" files={[{ id: "f1", name: "form.pdf" }]} setup={setup}
                                                    onTurnOn={() => {}} onMode={() => {}} />);
-    await user.click(screen.getByRole("button", { name: "Preview This File" }));
     const original = (await screen.findByRole("heading", { name: "Original File" })).closest("section")!;
     const detected = screen.getByRole("heading", { name: "What We Detect" }).closest("section")!;
     expect(within(original).getByRole("img")).toBeTruthy();

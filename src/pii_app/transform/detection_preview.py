@@ -50,6 +50,7 @@ from .preview import PREVIEW_POLL_SECONDS, PreviewLimits, place_of
 log = logging.getLogger(__name__)
 
 MAX_PREVIEW_CHARS = 100_000
+MAX_PLACES = 200  # web W103: places offered in the picker
 
 
 def _preview_child(conn: Any, source: ObjectAccess, extension: str, settings: Settings,
@@ -78,6 +79,7 @@ PREVIEW_CHILD = _preview_child  # tests replace it
 
 def _unavailable(file: dict[str, Any], reason: str) -> dict[str, Any]:
     return {"file_id": file["id"], "name": file["display_name"], "place": None, "more_places": False,
+            "places": [], "place_index": 0,
             "read_from_image": False, "sections": [], "candidates": [], "page": None,
             "unavailable_reason": reason}
 
@@ -139,9 +141,11 @@ def _strict_keeps(found: list[Any]) -> set[int]:
 def detection_preview(storage: EncryptedStorage, pipeline: Pipeline, settings: Settings,
                       fingerprinter: Any, scan: dict[str, Any], file: dict[str, Any],
                       limits: PreviewLimits | None = None, original: bool = False,
-                      named: bool = True) -> dict[str, Any]:
-    """The first place of one draft scan's file, detected at the Broad level (see above).
-    `named`: the caller is a named person, who may have the page (web W97)."""
+                      named: bool = True, place_index: int = 0) -> dict[str, Any]:
+    """One place of one draft scan's file (the first by default), detected at the Broad level
+    (see above). `named`: the caller is a named person, who may have the page (web W97).
+    web W103 (the canvas's 02 page picker): `place_index` picks another place of the file's
+    first document (its pages, sheets or parts, in order, listed as `places`)."""
     if scan["files_state"] != "present":
         return _unavailable(file, "files_deleted")
     if file["size_bytes"] > MAX_BYTES:
@@ -163,8 +167,12 @@ def detection_preview(storage: EncryptedStorage, pipeline: Pipeline, settings: S
     places = [place_of(s.anchor.path).key for s in document.segments]
     if not places:
         return _unavailable(file, "nothing_to_preview")
-    first = places[0]
+    keys = list(dict.fromkeys(places))  # each place once, in document order
+    if place_index >= len(keys):
+        return _unavailable(file, "place_not_found")
+    first = keys[place_index]
     segments = [s for s, key in zip(document.segments, places, strict=True) if key == first]
+    labels = {key: place_of(s.anchor.path).label for s, key in zip(document.segments, places, strict=True)}
     if sum(len(s.text) for s in segments) > MAX_PREVIEW_CHARS:
         return _unavailable(file, "place_too_long_to_preview")
     place = Document(segments=segments)
@@ -191,6 +199,8 @@ def detection_preview(storage: EncryptedStorage, pipeline: Pipeline, settings: S
     log.info("detection preview", extra={"scan_id": scan["id"], "candidates": len(candidates)})
     return {"file_id": file["id"], "name": file["display_name"], "place": place_of(segments[0].anchor.path).label,
             "more_places": len(set(places)) > 1 or len(document.segments) > len(segments),
+            # web W103: the places a person can pick, and which this is
+            "places": [labels[key] for key in keys[:MAX_PLACES]], "place_index": place_index,
             "read_from_image": any(s.method.endswith("_ocr") for s in segments),
             "sections": [{"segment_id": s.id, "where": place_of(s.anchor.path).where,
                           "text": shape_text(s.text),

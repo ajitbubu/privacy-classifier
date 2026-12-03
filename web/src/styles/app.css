@@ -1686,3 +1686,8 @@ td.rs-type.cell-first { padding-left: 36px; }
 .ssp-text { margin: 4px 0 0; padding: 12px; white-space: pre-wrap; word-break: break-word; max-height: 360px; overflow: auto;
   border: 1px solid var(--border); border-radius: 10px; background: var(--muted); font-size: 13px; }
 .ssp-text--after { border-color: var(--primary); background: var(--card); }
+
+/* web W103 (canvas 02): the preview's zoom */
+.dp-stage .pv-sheet { min-width: 0; margin: 0 auto; }
+.dp-zoom { display: inline-flex; align-items: center; gap: 4px; align-self: flex-end; }
+.dp-zoom .num { min-width: 44px; text-align: center; font-size: 13px; }

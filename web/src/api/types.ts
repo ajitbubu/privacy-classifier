@@ -580,6 +580,8 @@ export interface DetectionCandidate {
 }
 export interface DetectionPreview {
   file_id: string; name: string; place: string | null; more_places: boolean; read_from_image: boolean;
+  /** web W103: the parts a person can pick (pages, sheets...), and which this is */
+  places: string[]; place_index: number;
   /** `original`: web W97, a text format's original, only when a reviewer asked. */
   sections: { segment_id: string; where: string; text: string; original?: string }[];
   candidates: DetectionCandidate[];

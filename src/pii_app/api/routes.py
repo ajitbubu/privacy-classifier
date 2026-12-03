@@ -1955,6 +1955,7 @@ def get_file_document(scan_id: str, scan_file_id: str, request: Request, origina
 # web W97: with a PDF's or image's first page as a picture, and `original` (Show Values), recorded.
 @app.post("/v1/upload-scans/{scan_id}/files/{scan_file_id}/detection-preview", response_model=None)
 def post_detection_preview(scan_id: str, scan_file_id: str, request: Request, original: bool = False,
+                           place: int = Query(default=0, ge=0, le=10_000),  # web W103
                            actor: str = Depends(authenticate), up: Uploads = Depends(uploads)) -> Any:
     scan = _scan(up, scan_id)
     if original:  # web W97: the original is a named reviewer's
@@ -1970,7 +1971,7 @@ def post_detection_preview(scan_id: str, scan_file_id: str, request: Request, or
     try:
         view = detection_preview(up.storage, request.app.state.pipeline, settings, up.keyring.fingerprint,
                                  scan, file, PreviewLimits(settings.file_timeout_seconds, settings.file_memory_mb),
-                                 original, actor != SHARED_KEY_ACTOR)
+                                 original, actor != SHARED_KEY_ACTOR, place)
         # web W97 (K6): a page shown, or a text's original, is recorded (who and when, never it)
         page = view.get("page")
         if page and page["before"] is not None:
