@@ -385,18 +385,19 @@ async function level(a: Locator, b: Locator) {
   expect(Math.abs(one!.y - two!.y)).toBeLessThan(2);
 }
 
-// web W33, W54 (K6, K20; redesign E1): the detection viewer, one column, shapes first, the
-// original on a reviewer's request (recorded); j and k step through the detections
+// web W33, W54, W96 (K6, K20; redesign E1): the detection viewer, Original File beside What We
+// Detect, shapes first, the original on a reviewer's request (recorded); j and k step through
 test("8. review detections in the document viewer", async ({ page }) => {
   await uploadAndConfigure(page, [file("notes.txt", SAMPLE_TXT)]);
   await startScan(page);
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Detection Review" })).toBeVisible();
-  const viewer = page.getByRole("region", { name: "Detections", exact: true });
+  const viewer = page.getByRole("region", { name: "What We Detect", exact: true });
+  const original = page.getByRole("region", { name: "Original File", exact: true });
   const email = viewer.getByRole("button", { name: /^Email address, \d+ of \d+$/ });
   await expect(email).toBeVisible();
-  await expect(page.getByRole("region", { name: "Original", exact: true })).toHaveCount(0);  // one column
+  await expect(original.locator("button.dv-hit")).toHaveCount(0);  // web W96: the text, unmarked
   await expect(page.locator(".dv-strip .dv-mark").first()).toBeAttached();
   await noRawValues(page);
   await shot(page, "16-detections");
@@ -412,7 +413,8 @@ test("8. review detections in the document viewer", async ({ page }) => {
 
   await page.getByRole("button", { name: /Show Original/ }).click();
   await expect(viewer).toContainText("alex.morgan@example.com");
-  await expect(viewer).toContainText("recorded on the scan's activity");
+  await expect(original).toContainText("alex.morgan@example.com");
+  await expect(original).toContainText("recorded on the scan's activity");
   await shot(page, "17-detections-original");
 });
 
@@ -430,16 +432,17 @@ test("8b. a long file in the viewer, whole", async ({ page }) => {
   await page.getByRole("link", { name: "View Results" }).click();
   await page.getByRole("link", { name: "Review Detections", exact: true }).click();
   await page.getByRole("button", { name: /Show Original/ }).click();
-  const viewer = page.getByRole("region", { name: "Detections", exact: true });
+  const viewer = page.getByRole("region", { name: "What We Detect", exact: true });
   await expect(viewer).toContainText("Line 149: short line");
-  expect(await page.evaluate(() => {
-    const cells = [...document.querySelectorAll<HTMLElement>(".sbs-col .sbs-line")];
+  expect(await page.evaluate(() => [...document.querySelectorAll(".sbs-col")].flatMap((column) => {
+    // web W96: two columns; each line checked against the next one in its own column
+    const cells = [...column.querySelectorAll<HTMLElement>(".sbs-line")];
     return cells.flatMap((cell, i) => {
       const next = cells[i + 1];
       return [...(cell.scrollHeight > cell.clientHeight + 1 ? [`clipped ${i}`] : []),
               ...(next && next.getBoundingClientRect().top < cell.getBoundingClientRect().bottom - 1 ? [`overlap ${i}`] : [])];
     });
-  })).toEqual([]);
+  }))).toEqual([]);
   expect(await viewer.locator(".sbs-line").count()).toBe(151);  // 150 lines and the empty one after the last newline
   await page.getByRole("table").getByRole("button", { name: "Phone number" }).click();
   const phone = viewer.getByRole("button", { name: /^Phone number/ });
