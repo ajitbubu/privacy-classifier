@@ -601,6 +601,36 @@ def model_docs(seed: int = 20261117) -> list[tuple[str, str, list[tuple[str, str
             ("POLITICAL_OPINION", party), ("SEX_LIFE_OR_ORIENTATION", orientation),
             ("CITIZENSHIP_IMMIGRATION_STATUS", status), ("CRIMINAL_RECORD", offence),
             ("ALIAS", alias)]))
+    # gap T109: licences as OCR reads a photo of one, in the two layouts of the public specimen
+    # cards (field numbers, labels beside values), their damage written here by hand: labels
+    # misread or lost, marks from the background. Invented values; appended, so the documents
+    # above are unchanged.
+    for index in range(5):
+        first, last = r.choice(MODEL_FIRST).upper(), r.choice(MODEL_LAST).upper()
+        sep = "/" if index % 2 == 0 else "-"
+
+        def card_day(year_from: int, year_to: int) -> str:
+            return f"{r.randint(1, 12):02d}{sep}{r.randint(1, 28):02d}{sep}{r.randint(year_from, year_to)}"
+
+        dob, issued, expires = card_day(1950, 2005), card_day(2019, 2025), card_day(2026, 2032)
+        number = r.choice([digits_of(8), f"{r.choice('KLMNP')}{digits_of(4)} {digits_of(5)} {digits_of(5)}",
+                           f"{r.choice('KLMNP')}{digits_of(7)}", f"{digits_of(3)} {digits_of(3)} {digits_of(3)}"])
+        sex = r.choice("FM")
+        street = f"{r.randint(10, 9999)} {r.choice(['NORTH ', 'WEST ', ''])}{r.choice(STREETS).upper()}"
+        home = f"{street}\nSPRINGFIELD, IL 627{r.randint(10, 99)}-{r.randint(1000, 9999)}"
+        if index % 2 == 0:  # the field numbers of a US licence (4d, 4a, 1, 2, 8, 3)
+            body = (f"ILLINOIS \u00b0.\nSEDAN. \u00b0. {number}\nClass D Ly \u2018 5\n"
+                    f"4aiss {issued} \u201c4b Exp {expires}\n\n1 {last} Sooo A A\n2 {first} he P|\n"
+                    f"8 {home}\n\n15Sexi6Hgt 17Wgt isEyes 3DOB\n{sex} 5'-04\" 125 Ib BRO {dob}\n\n"
+                    f"| \\\n9a End NONE\n")
+        else:  # labels beside the values
+            body = (f"ILLINOIS 23Mvc\nAUTO DRIVER LICENSE\n\u2018vege o. {number} ciass D\n"
+                    f"=>\u201d vos {dob}\n\niss {issued} exp {expires}\n{last} m\u201d \u00a2\n"
+                    f"{first}\n\n{home}\n\nGENDER {sex} PE 5-06\" eves BRN .\u2014\n")
+        docs.append((f"card{index:02d}.txt", body, [
+            ("DRIVERS_LICENSE", number), ("LAST_NAME", last), ("FIRST_NAME", first),
+            ("DATE_OF_BIRTH", dob), ("PRIVATE_DATE", issued), ("PRIVATE_DATE", expires),
+            ("ADDRESS", home), ("GENDER", sex)]))
     return docs
 
 

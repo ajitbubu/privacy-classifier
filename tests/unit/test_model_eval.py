@@ -111,8 +111,8 @@ def test_rules_only_is_refused_not_recorded_as_a_model(monkeypatch, tmp_path):
 def test_model_corpus_covers_the_labels_beyond_names_addresses_dates_and_accounts():
     families = {re.sub(r"\d+\.txt$", "", name) for name in GOLD}
     assert families == {"intake", "letter", "chat", "identity", "payment", "access", "health",
-                        "case"}
-    assert len(GOLD) == 55
+                        "case", "card"}  # gap T109: licences as OCR reads them
+    assert len(GOLD) == 60
     entities = {e for items in GOLD.values() for e, _ in items}
     assert entities >= {
         "FIRST_NAME", "LAST_NAME", "NATIONAL_ORIGIN", "LOCATION", "GOVERNMENT_ID", "PASSPORT",

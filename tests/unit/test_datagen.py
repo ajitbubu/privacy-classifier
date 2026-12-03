@@ -43,7 +43,8 @@ def test_every_span_is_exactly_the_value_it_labels():
         for span in sorted(document["spans"], key=lambda s: (s["start"], -s["end"])):
             value = text[span["start"]:span["end"]]
             assert 0 <= span["start"] < span["end"] <= len(text)
-            assert value == value.strip() and "\n" not in value
+            assert value == value.strip()
+            assert "\n" not in value or span["label"] == "address"  # gap T109: a card's two lines
             labels.add(span["label"])
             if span["label"] in ADDRESS_PARTS:  # a part lies inside one whole address
                 assert any(start <= span["start"] and span["end"] <= end for start, end in whole)
@@ -62,7 +63,7 @@ def test_every_span_is_exactly_the_value_it_labels():
         for card in _values(document, "card_number"):
             assert datagen._luhn(card.replace(" ", ""))
         for address in _values(document, "address"):
-            assert any(street in address for street in datagen.STREETS)
+            assert any(street.upper() in address.upper() for street in datagen.STREETS)
     assert labels <= set(_GLINER_ALL)  # the model's own label names
     assert labels == {"person", "email", "phone_number", "address", "date_of_birth", "date",
                       "account_number", "card_number", "passport_number", "username",
@@ -237,7 +238,9 @@ def _pool_values(pools: datagen.Pools) -> set[str]:
     values: set[str] = set()
     for field in dataclasses.fields(pools):
         value = getattr(pools, field.name)
-        values |= set(value[:1] if isinstance(value, tuple) else value)  # a city, not its codes
+        if isinstance(value, tuple):
+            value = value[:1]  # a city, not its codes
+        values |= {item[0] if isinstance(item, tuple) else item for item in value}
     return values
 
 
@@ -278,13 +281,13 @@ def test_the_dev_split_is_marked_and_draws_only_dev_values():
         for span in d["spans"]:
             value = d["text"][span["start"]:span["end"]]
             assert value and value == value.strip()
-            if span["label"] == "first_name":
-                assert value in datagen.DEV.first
+            if span["label"] == "first_name":  # a card prints names in capitals (gap T109)
+                assert value in {name.upper() for name in datagen.DEV.first} | set(datagen.DEV.first)
             if span["label"] == "last_name":
-                assert value in datagen.DEV.last
+                assert value in {name.upper() for name in datagen.DEV.last} | set(datagen.DEV.last)
             if span["label"] == "city":
                 assert value in {datagen.DEV.city_in[0], datagen.DEV.city_us[0],
-                                 datagen.DEV.city_uk[0]}
+                                 datagen.DEV.city_uk[0], *(c for c, _, _ in datagen.DEV.card_places)}
     train_texts = "\n".join(d["text"] for d in DOCS)
     assert not any(_word(name).search(train_texts) for name in datagen.DEV.first)
 
@@ -369,3 +372,83 @@ def test_family_weights(monkeypatch):
     monkeypatch.setitem(datagen.WEIGHTS, "intake", 20.0)
     families = [d["meta"]["family"] for d in datagen.generate(400, 0.0, 2)]
     assert "chat" not in families and families.count("intake") > 200
+
+
+# --- Identity cards as OCR reads them (gap T109) --------------------------------------------
+
+def _cards(family, count=200, seed=5):
+    v = datagen.Values(__import__("random").Random(seed))
+    return [family(v)[1] for _ in range(count)]
+
+
+# gap T109: a licence names its number, both names, birth date, the two dates and an address
+# over two lines; values exact, each a whole word, labels often damaged or lost
+def test_a_licence_as_ocr_reads_it():
+    import re
+
+    lost = 0
+    for doc in _cards(datagen._us_licence):
+        text = doc.text
+        labels = [s["label"] for s in doc.spans]
+        for label in ("drivers_license_number", "first_name", "last_name", "date_of_birth",
+                      "address", "street_address", "city", "state_or_region", "postal_code",
+                      "gender"):
+            assert labels.count(label) == 1, label
+        assert labels.count("date") == 2
+        for span in doc.spans:  # the model takes whole words: no value starts or ends inside one
+            assert not re.match(r"\w", text[span["start"] - 1:span["start"]] or " "), span
+            assert not re.match(r"\w", text[span["end"]:span["end"] + 1] or " "), span
+        address = next(text[s["start"]:s["end"]] for s in doc.spans if s["label"] == "address")
+        assert address.count("\n") == 1
+        lost += not re.search(r"(?i)\bDOB\b", text)
+    assert 20 < lost < 180  # some cards keep the label, some lose it
+
+
+# gap T109
+def test_identity_cards_and_passports_label_their_number_by_kind():
+    docs = _cards(datagen._id_document)
+    kinds = {"passport_number" if "PASSPORT" in d.text else "national_id_number" for d in docs}
+    assert kinds == {"passport_number", "national_id_number"}
+    for d in docs:
+        labels = [s["label"] for s in d.spans]
+        assert {"first_name", "last_name", "date_of_birth", "nationality", "gender"} <= set(labels)
+        assert ("passport_number" in labels) == ("PASSPORT" in d.text)
+
+
+# gap T109: a card's back has no person on it
+def test_a_card_back_is_a_negative():
+    assert all(not d.spans for d in _cards(datagen._card_back, 30))
+    assert datagen._card_back in datagen.NEGATIVE_FAMILIES
+
+
+# gap T109: the card places are not the evaluation corpora's, the OCR bench's or the specimens'
+def test_card_places_are_in_no_evaluation_document():
+    bench = (Path(__file__).resolve().parents[2] / "bench" / "ocr" / "small_images.py").read_text()
+    texts = [path.read_text(encoding="utf-8").upper()
+             for folder in (DATA / "gold" / "rules" / "corpus", DATA / "gold" / "model" / "corpus",
+                            DATA / "benign" / "corpus") for path in folder.iterdir()]
+    for city, _, _ in datagen.CARD_PLACES + datagen.DEV.card_places:
+        assert not _word(city).search(bench) and city not in ("NEW CASTLE", "TRENTON")
+        assert not any(_word(city).search(text) for text in texts), city
+
+
+# gap T109: `datagen --weights` changes some families' shares for one file
+def test_weights_for_one_file(tmp_path, monkeypatch, capsys):
+    import sys
+
+    from pii_app.cli import main
+
+    with pytest.raises(ValueError, match="unknown families"):
+        list(datagen.generate(5, weights={"no_such": 1.0}))
+    with pytest.raises(ValueError, match="never negative"):
+        list(datagen.generate(5, weights={"chat": -1.0}))
+    families = [d["meta"]["family"] for d in datagen.generate(
+        300, 0.0, 2, weights={"chat": 0.0, "us_licence": 30.0})]
+    assert "chat" not in families and families.count("us_licence") > 100
+    assert datagen.WEIGHTS["chat"] == 1.0  # the defaults are unchanged
+    out = tmp_path / "t.jsonl"
+    monkeypatch.setattr(sys, "argv", ["privacy-scan", "datagen", "--n", "40", "--out", str(out),
+                                      "--weights", "bank_letter=0, us_licence=20"])
+    main()
+    counts = json.loads(capsys.readouterr().out)
+    assert "bank_letter" not in counts["families"] and counts["families"]["us_licence"] > 10

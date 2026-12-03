@@ -89,6 +89,176 @@
    "asha_rao59"
   ]
  ],
+ "card00.txt": [
+  [
+   "ADDRESS",
+   "1226 NORTH STATION ROAD\nSPRINGFIELD, IL 62770-3109"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "06/16/1958"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "69394861"
+  ],
+  [
+   "FIRST_NAME",
+   "OMAR"
+  ],
+  [
+   "GENDER",
+   "M"
+  ],
+  [
+   "LAST_NAME",
+   "MOSS"
+  ],
+  [
+   "PRIVATE_DATE",
+   "01/23/2022"
+  ],
+  [
+   "PRIVATE_DATE",
+   "11/11/2030"
+  ]
+ ],
+ "card01.txt": [
+  [
+   "ADDRESS",
+   "7876 WEST ELM STREET\nSPRINGFIELD, IL 62715-7725"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "11-28-1980"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "746 552 986"
+  ],
+  [
+   "FIRST_NAME",
+   "YUKI"
+  ],
+  [
+   "GENDER",
+   "F"
+  ],
+  [
+   "LAST_NAME",
+   "NOVAK"
+  ],
+  [
+   "PRIVATE_DATE",
+   "06-28-2023"
+  ],
+  [
+   "PRIVATE_DATE",
+   "08-18-2031"
+  ]
+ ],
+ "card02.txt": [
+  [
+   "ADDRESS",
+   "9090 HILL CRESCENT\nSPRINGFIELD, IL 62785-5479"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "11/19/1966"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "N3235 34539 73759"
+  ],
+  [
+   "FIRST_NAME",
+   "KAVYA"
+  ],
+  [
+   "GENDER",
+   "M"
+  ],
+  [
+   "LAST_NAME",
+   "LINDQVIST"
+  ],
+  [
+   "PRIVATE_DATE",
+   "06/05/2032"
+  ],
+  [
+   "PRIVATE_DATE",
+   "10/02/2021"
+  ]
+ ],
+ "card03.txt": [
+  [
+   "ADDRESS",
+   "633 LAKE VIEW ROAD\nSPRINGFIELD, IL 62773-4704"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "09-07-1988"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "M2978 83249 64889"
+  ],
+  [
+   "FIRST_NAME",
+   "SAM"
+  ],
+  [
+   "GENDER",
+   "F"
+  ],
+  [
+   "LAST_NAME",
+   "DAS"
+  ],
+  [
+   "PRIVATE_DATE",
+   "04-21-2019"
+  ],
+  [
+   "PRIVATE_DATE",
+   "06-17-2030"
+  ]
+ ],
+ "card04.txt": [
+  [
+   "ADDRESS",
+   "219 STATION ROAD\nSPRINGFIELD, IL 62734-4115"
+  ],
+  [
+   "DATE_OF_BIRTH",
+   "05/11/1974"
+  ],
+  [
+   "DRIVERS_LICENSE",
+   "79496645"
+  ],
+  [
+   "FIRST_NAME",
+   "ASHA"
+  ],
+  [
+   "GENDER",
+   "M"
+  ],
+  [
+   "LAST_NAME",
+   "PARK"
+  ],
+  [
+   "PRIVATE_DATE",
+   "05/18/2028"
+  ],
+  [
+   "PRIVATE_DATE",
+   "07/05/2024"
+  ]
+ ],
  "case00.txt": [
   [
    "ALIAS",
