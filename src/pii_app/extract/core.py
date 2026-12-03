@@ -30,6 +30,7 @@ ALLOWED = {
     ".parquet", ".avro", ".msg",  # need the `columnar` / `msg` extras (gap T19b)
     ".pptx", ".html", ".htm", ".rtf", ".xls", ".bmp", ".gif", ".webp",  # web W18 (PRD U2)
     ".zip",  # web W19 (PRD U7): read member by member (extract_documents, extract_stream)
+    ".heic", ".heif",  # web W108: iPhone photos, scan only; need the `heic` extra
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -777,7 +778,11 @@ def extract(
                 ".bmp": "BMP",  # web W18
                 ".gif": "GIF",
                 ".webp": "WEBP",
+                ".heic": "HEIF",  # web W108
+                ".heif": "HEIF",
             }
+            if suffix in (".heic", ".heif"):
+                _heif_opener()
 
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -810,6 +815,16 @@ def extract(
         raise ScanError("no_text_extracted")
 
     return Document(segments=segments, warnings=notes, skipped=skipped)
+
+
+def _heif_opener() -> None:
+    """web W108: HEIC/HEIF images open through pi-heif (the `heic` extra); without it the file
+    fails as format_extra_missing, never as zero findings."""
+    try:
+        import pi_heif
+    except ImportError:
+        raise ScanError("format_extra_missing") from None
+    pi_heif.register_heif_opener()
 
 
 def _line_chunks(text: str, size: int, overlap: int) -> Iterator[tuple[int, str]]:
