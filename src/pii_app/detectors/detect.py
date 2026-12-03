@@ -753,12 +753,29 @@ def _dates_are_not_emails(results: list[Detection], text: str) -> list[Detection
             if not (d.entity in DATE_ENTITIES and "@" in text[d.start:d.end])]
 
 
+# gap T109: on a licence the model (lora-10) gave a given name as a first name and, on the same
+# span, as a middle name. A middle name on exactly the span of a first or last name the model is
+# at least as sure of is dropped; where it is surer of the middle name, both stay.
+GIVEN_OR_FAMILY = frozenset({"FIRST_NAME", "LAST_NAME"})
+
+
+def _middle_names_not_repeated(results: list[Detection]) -> list[Detection]:
+    names: dict[tuple[int, int], float] = {}
+    for d in results:
+        if d.entity in GIVEN_OR_FAMILY:
+            names[(d.start, d.end)] = max(names.get((d.start, d.end), -1.0), d.score or 0.0)
+    return [d for d in results
+            if not (d.entity == "MIDDLE_NAME"
+                    and names.get((d.start, d.end), -1.0) >= (d.score or 0.0))]
+
+
 class GLiNER2Detector:
     # 2.2.0: number-type spans without a digit need review (web W35); 2.3.0: a criminal record's
     # leading article is not part of it (gap T68); 2.4.0: nor a tax ID's label (gap T76);
     # 2.5.0: a name is not read as a special category, a card expiry as a date or a security
-    # code as a secret (gap T77); 2.6.0: a span holding "@" is not a date (gap T81)
-    name = "gliner2/2.6.0"
+    # code as a secret (gap T77); 2.6.0: a span holding "@" is not a date (gap T81); 2.7.0: a
+    # middle name is not the first or last name's span again (gap T109)
+    name = "gliner2/2.7.0"
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
@@ -904,4 +921,5 @@ class GLiNER2Detector:
                    if narrow.get((item.start, item.end, item.entity), -1.0) < (item.score or 0.0)]
         results = _names_are_not_categories(results)  # gap T77
         results = _dates_are_not_emails(results, segment.text)  # gap T81
+        results = _middle_names_not_repeated(results)  # gap T109
         return _needs_digits(_compose_addresses(results, segment.text), segment.text)

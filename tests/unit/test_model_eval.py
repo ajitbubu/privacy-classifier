@@ -274,6 +274,24 @@ def test_a_part_of_a_labelled_value_is_not_a_false_positive():
     assert plain["metrics"]["FIRST_NAME"]["fp"] > letters
 
 
+# gap T109: a ZIP+4 postcode inside a labelled address is a part, though its normalized value
+# drops the hyphen the address keeps
+def test_a_zip_plus_four_inside_an_address_is_a_part():
+    class ZipModel:
+        name = "zip-model/1"
+
+        def detect(self, segment: Segment) -> list[Detection]:
+            return [Detection(segment_id=segment.id, start=m.start(), end=m.end(), score=0.9,
+                              entity="POSTAL_CODE", detector=self.name)
+                    for m in re.finditer(r"\b\d{5}-\d{4}\b", segment.text)]
+
+    pipeline = Pipeline(model_detector=ZipModel(), model_revision="test")
+    result = evaluate.evaluate(pipeline, detectors={ZipModel.name}, classes=evaluate.CLASSES,
+                               parts=evaluate.PARTS, **evaluate.MODEL)
+    assert "POSTAL_CODE" not in result["metrics"] or result["metrics"]["POSTAL_CODE"]["fp"] == 0
+    assert evaluate._squash("62773-4704") in evaluate._squash("633 Lake View Road, IL 62773-4704")
+
+
 # gap T36
 def test_a_keyword_mention_of_a_labelled_category_is_not_a_false_positive():
     rules = Pipeline()

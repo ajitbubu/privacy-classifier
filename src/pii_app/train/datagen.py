@@ -534,7 +534,10 @@ def _card_and_password(v: Values) -> tuple[str, Doc]:
 OCR_SWAPS = {"O": "0", "0": "O", "I": "l", "l": "I", "S": "5", "B": "8", "D": "O", "E": "F",
              "s": "5", "o": "c", "e": "c", "i": "1"}
 OCR_JUNK = ["|", "\\", "=>\u201d", "\u2018", "\u2014", "ee", "Sooo A A", "he P|", ";", "ff", "~~",
-            "*", "[&", "NX SJ", "ip", ":", "-_\u2014", "a fo}", "Sy) ae", "\u00b0.", "y >"]
+            "*", "[&", "NX SJ", "ip", ":", "-_\u2014", "a fo}", "Sy) ae", "\u00b0.", "y >",
+            # a stray lower-case letter, as OCR reads a mark beside a name (lora-10 took one for a
+            # first name or a gender)
+            "n\u201d \u00a2", "a'", "w\u201d", "r \u00a2", "e", "u\u201d", "s \u00a2", "v'"]
 
 
 # What OCR made of a label it lost, by label (the specimens: "DOB" read "vos", "DL No." "SEDAN. \u00b0.")

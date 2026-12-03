@@ -369,7 +369,7 @@ def test_family_weights(monkeypatch):
     assert set(datagen.WEIGHTS) == {f.__name__.lstrip("_")
                                    for f in datagen.PERSON_FAMILIES + datagen.NEGATIVE_FAMILIES}
     monkeypatch.setitem(datagen.WEIGHTS, "chat", 0.0)
-    monkeypatch.setitem(datagen.WEIGHTS, "intake", 20.0)
+    monkeypatch.setitem(datagen.WEIGHTS, "intake", 40.0)  # gap T109: more families since
     families = [d["meta"]["family"] for d in datagen.generate(400, 0.0, 2)]
     assert "chat" not in families and families.count("intake") > 200
 
