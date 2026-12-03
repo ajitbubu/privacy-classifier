@@ -466,7 +466,7 @@ function Segmented({ label, value, options, onChange }: {
   return (
     <div className="seg-field">
       <span className="seg-label" id={id}>{label}</span>
-      <div role="group" aria-labelledby={id} className="seg">
+      <div role="group" aria-labelledby={id} className="seg-group">
         {options.map(([v, text]) => (
           <button key={v} type="button" className="seg-btn" aria-pressed={value === v} onClick={() => onChange(v)}>{text}</button>
         ))}
