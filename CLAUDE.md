@@ -39,7 +39,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
   COMP-3, binary, OCCURS; REDEFINES (every layout that decodes is scanned) and one OCCURS
   DEPENDING ON table at the record's end (rdw/bdw only); files over 10 MB read record by record
-- extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only)
+- extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only);
+  an image under 1000 px is read gray and 2x, the text and redaction's word boxes alike (gap T107)
 - detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
   joins a street and the city/region/postcode after it into one ADDRESS, asks for a plain
   `date` label, drops a criminal record's leading article (gap T68), and keeps one finding per span

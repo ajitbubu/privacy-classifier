@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from ..resolution.resolve import BY_CONTEXT, NO_DIGITS, REVIEW, context_adjustment
+from ..resolution.resolve import BY_CONTEXT, NO_DIGITS, REVIEW, UNKNOWN_ISSUER, context_adjustment
 from ..schema import Detection, ScanError, Segment
 from .identifiers import ID_RULES, ca_dl_provinces, label_before, us_dl_states
 from .model_labels import ModelLabel, default_labels, labels_hash
@@ -192,10 +192,24 @@ def dob_ages(value: str, today: date) -> list[int]:
 BROAD_ONLY = "broad_unlabelled_number_review"
 
 
+# gap T108: how card numbers begin (ISO/IEC 7812 issuer numbers in use): Mir 2200-2204,
+# Mastercard 2221-2720 and 51-55, Amex 34/37, Diners 30/36/38/39, JCB 3528-3589, Visa 4,
+# Maestro 50/56-69, Discover 6011/644-649/65, UnionPay 62/81, RuPay 60/65/81/82/508/353/356,
+# Troy 9792, and UATP (airline cards) 1 with 15 digits. Other numbers that pass the card
+# checksum (an ID's document number, an account) are not taken for a card without a card word.
+_CARD_PREFIX = re.compile(r"[2-6]|8[12]|9792")
+
+
+def card_prefix(number: str) -> bool:
+    """gap T108: the number begins as a card network's numbers do (spaces and dashes aside)."""
+    digits = re.sub(r"[ -]", "", number)
+    return _CARD_PREFIX.match(digits) is not None or (digits[:1] == "1" and len(digits) == 15)
+
+
 class RuleDetector:
     # gap T41 (ABA routing), gap T52b (isbn13), gap T87 (Canada), gap T89 (Malaysia, Thailand):
-    # a new name rescans assets
-    name = "rules/0.5.0"
+    # gap T108 (a card number's issuer prefix): a new name rescans assets
+    name = "rules/0.6.0"
 
     def __init__(self, today: date | None = None, broad: bool = False):
         self.today = today  # fixed date for tests; defaults to the scan date
@@ -382,12 +396,17 @@ class RuleDetector:
             if isbn13(match.group()) and re.search(
                     r"(?i)\bISBN(?:-13)?\s*:?\s*$", text[max(0, match.start() - 20):match.start()]):
                 continue  # gap T52b: a labelled ISBN-13 (978/979, its own check digit)
-            if luhn(match.group()):
-                add(match, "PAYMENT_CARD", "luhn_pass_not_issuance_verified")
-            elif re.search(
+            labelled = re.search(
                 r"(?i)\b(card|credit|debit|pan)\b",
                 text[max(0, match.start() - 40):match.start()],
-            ):
+            )
+            if luhn(match.group()):
+                # gap T108: begins as a card network's numbers do, or a card word is before it
+                if labelled or card_prefix(match.group()):
+                    add(match, "PAYMENT_CARD", "luhn_pass_not_issuance_verified")
+                else:
+                    add(match, "PAYMENT_CARD", UNKNOWN_ISSUER)
+            elif labelled:
                 add(match, "PAYMENT_CARD", "luhn_failed_review_possible_ocr")
 
         for match in re.finditer(

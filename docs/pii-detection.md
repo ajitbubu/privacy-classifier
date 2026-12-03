@@ -81,7 +81,7 @@ that label as a prior (`resolution/columns.py`).
 | **GLiNER2 PII**: `fastino/gliner2-privacy-filter-PII-multi` (Apache 2.0) | Named-entity spans: names, addresses, places, identifiers without a fixed format, and special categories (zero-shot) | The only detection model (engine spec §1) | `PII_MODEL_PATH`, a local directory; optional SHA-256 manifest `PII_MODEL_MANIFEST` |
 | **LoRA adapter lora-6**, fine-tuned here with `privacy-scan train` | Improves GLiNER2 on our data types: identifiers by kind, tax IDs, licences (gaps T67, T68, T77) | Released; the Docker app loads `gliner2-lora-6` | `PII_MODEL_ADAPTER_PATH`; its weights' hash is part of the detector name |
 | **Verifier**: `microsoft/deberta-v3-small`, fine-tuned with `privacy-scan train-verifier` | A second opinion on model findings in the review band only. It scores 0 to 1: 0.70 or more accepts, 0.30 or less drops. | Optional and **not configured** in the app now | `PII_VERIFIER_PATH` |
-| **Tesseract** (default) or **PaddleOCR** (`PII_OCR_ENGINE=paddle`, local models) | Reading text from images and scanned pages; Tesseract also gives the word boxes that image redaction covers | Tesseract on | system binary / `PII_OCR_*` |
+| **Tesseract** (default) or **PaddleOCR** (`PII_OCR_ENGINE=paddle`, local models) | Reading text from images and scanned pages; Tesseract also gives the word boxes that image redaction covers. An image under 1000 pixels on its longer side (an ID card) is read gray and twice as large, for the text and the boxes alike (gap T107) | Tesseract on | system binary / `PII_OCR_*` |
 | External adjudicator | A slot after the verifier (gap T49) | **Off, none ships** | `PII_EXTERNAL_ADJUDICATOR` |
 
 Only `providers.py` and `settings.py` choose models, both from environment variables.
@@ -114,7 +114,7 @@ match has no evidence.
 | Data | Entities | Evidence |
 |---|---|---|
 | Contact | EMAIL, PHONE | Format; phone numbers in North American, international and Indian forms, stronger with a label |
-| Payment | PAYMENT_CARD, CARD_EXPIRY, CARD_SECURITY_CODE | Luhn (a failed Luhn is review, "possible OCR"); expiry and CVV need their label |
+| Payment | PAYMENT_CARD, CARD_EXPIRY, CARD_SECURITY_CODE | Luhn (a failed Luhn is review, "possible OCR"); a Luhn pass that begins as no card network's numbers do, with no card word before it (an ID's document number), waits for a reviewer (gap T108); expiry and CVV need their label |
 | US SSN | US_SSN | Structure plus label (`ssn`, `social security...`) |
 | Network | IP_ADDRESS, SUBNET_MASK, ONLINE_IDENTIFIER (MAC addresses) | Format; netmask needs a label; some MAC forms need a "MAC" label |
 | Location | PRECISE_GEOLOCATION, ADDRESS (US military address form) | Coordinates with four or more decimals plus a label |

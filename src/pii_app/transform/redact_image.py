@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any, cast
 from PIL import Image, ImageDraw
 
 from ..extract.core import _DEVANAGARI_DIGITS, extract
+from ..extract.ocr import tesseract_input
 from ..schema import ScanError
 from ..settings import load_settings
 from ..store.storage import segment_digest
@@ -56,13 +57,18 @@ _LOCUS = re.compile(r"^image/frame/(\d+)$")
 
 def _words(image: Image.Image, lang: str) -> list[tuple[str, tuple[int, int, int, int]]]:
     """(text, box) of each word Tesseract reads, in reading order. The text gets
-    the same digit normalization as extraction's."""
+    the same digit normalization as extraction's. gap T107: Tesseract is given the same
+    image as when the scan read the text (tesseract_input); a box read on an enlarged
+    image is brought back to the original's pixels, rounded outwards."""
     import pytesseract
 
-    data = pytesseract.image_to_data(image.convert("RGB"), lang=lang, timeout=30,
+    prepared, factor = tesseract_input(image)
+    data = pytesseract.image_to_data(prepared, lang=lang, timeout=30,
                                      output_type=pytesseract.Output.DICT)
     return [
-        (text.translate(_DEVANAGARI_DIGITS), (left, top, left + width, top + height))
+        (text.translate(_DEVANAGARI_DIGITS),
+         (left // factor, top // factor, -(-(left + width) // factor),
+          -(-(top + height) // factor)))
         for text, left, top, width, height in zip(
             data["text"], data["left"], data["top"], data["width"], data["height"])
         if text.strip()
