@@ -25,10 +25,12 @@ extracted, which has no place on the page, so the writer places it again:
 
   page read as text (pdf_native)
       PDFium gives every character of the page a box. Its characters must be
-      the scan's characters, in the same order (spaces and line breaks aside);
-      otherwise the file is refused (source_map_mismatch). Positions are never
-      found by searching for a value. A span's characters are then covered,
-      line by line.
+      the scan's characters (spaces and line breaks aside; its line-end hyphen
+      is "-"), in the same order, or with whole blocks in another order where
+      each block matches one block on the other side and occurs once in each
+      reading (gap T106); otherwise the file is refused (source_map_mismatch).
+      Positions are never found by searching for a value. A span's characters
+      are then covered, line by line.
   page read with OCR (pdf_ocr)
       The page is rendered exactly as the scan rendered it and treated as an
       image (redact_image._cover): Tesseract's words must be the scan's words.
@@ -83,21 +85,80 @@ def _plain_text(text: str) -> str:
     return "".join(c for char in text for c in _plain(char))
 
 
-def _char_map(text: str, textpage: Any) -> dict[int, list[int]]:
-    """Scan text offset -> PDFium character indexes. The characters must be the scan's, in
-    order (spaces and line breaks aside), else the file is refused (source_map_mismatch)."""
+HYPHEN_MARK = "\x02"  # PDFium's reading of a hyphen that ends a line, one character (gap T106)
+HYPHEN_IN_RANGE = "\ufffe"  # the same hyphen in a page's whole text (get_text_range)
+
+
+def _unicode(textpage: Any, index: int) -> str:
+    """One PDFium character as the scan reads it: a line-end hyphen is "-" (gap T106)."""
     import pypdfium2.raw as pdfium_c
+
+    char = chr(pdfium_c.FPDFText_GetUnicode(textpage, index))
+    return "-" if char == HYPHEN_MARK else char
+
+
+def _read(text: str) -> str:
+    """A page's text as PDFium gives it, line-end hyphens as "-" (gap T106)."""
+    return text.replace(HYPHEN_MARK, "-").replace(HYPHEN_IN_RANGE, "-")
+
+
+def _occurrences(text: str, piece: str) -> int:
+    """How often a piece occurs in a text, overlaps counted."""
+    count, at = 0, text.find(piece)
+    while at != -1:
+        count, at = count + 1, text.find(piece, at + 1)
+    return count
+
+
+def _char_map(text: str, textpage: Any) -> dict[int, list[int]]:
+    """Scan text offset -> PDFium character indexes. The characters must be the scan's
+    (spaces and line breaks aside), else the file is refused (source_map_mismatch).
+
+    gap T106: the two readings may order a block differently (a label drawn after its value
+    but placed before it: the scan reads in drawing order, PDFium by position). Then the
+    characters must still be exactly the same, every block out of place must match exactly
+    one block on the other side, and its characters must occur only once in each reading (so
+    which copy moved is never a guess); anything else is refused. Positions are never found
+    by searching for a value: the whole page is aligned, block by block."""
+    from difflib import SequenceMatcher
 
     from .redact import RedactionError
 
     ours = [(c, offset) for offset, char in enumerate(text) for c in _plain(char)]
     theirs = [(c, index) for index in range(textpage.count_chars())
-              for c in _plain(chr(pdfium_c.FPDFText_GetUnicode(textpage, index)))]
-    if [c for c, _ in ours] != [c for c, _ in theirs]:
-        raise RedactionError("source_map_mismatch")
+              for c in _plain(_unicode(textpage, index))]
+    a, b = [c for c, _ in ours], [c for c, _ in theirs]
+    pairs: list[tuple[int, int]] = []  # (position in ours, position in theirs)
+    if a == b:
+        pairs = [(i, i) for i in range(len(a))]
+    else:
+        if sorted(a) != sorted(b):
+            raise RedactionError("source_map_mismatch")
+        ours_left: list[tuple[int, int]] = []
+        theirs_left: list[tuple[int, int]] = []
+        for tag, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+            if tag == "equal":
+                pairs += [(i1 + k, j1 + k) for k in range(i2 - i1)]
+                continue
+            if i2 > i1:
+                ours_left.append((i1, i2))
+            if j2 > j1:
+                theirs_left.append((j1, j2))
+        used: set[tuple[int, int]] = set()
+        joined_a, joined_b = "".join(a), "".join(b)
+        for i1, i2 in ours_left:
+            piece = "".join(a[i1:i2])
+            same = [(j1, j2) for j1, j2 in theirs_left if b[j1:j2] == a[i1:i2]]
+            if (len(same) != 1 or same[0] in used or _occurrences(joined_a, piece) != 1
+                    or _occurrences(joined_b, piece) != 1):
+                raise RedactionError("source_map_mismatch")
+            used.add(same[0])
+            pairs += [(i1 + k, same[0][0] + k) for k in range(i2 - i1)]
+        if len(used) != len(theirs_left):
+            raise RedactionError("source_map_mismatch")
     at: dict[int, list[int]] = {}
-    for (_c, offset), (_c2, index) in zip(ours, theirs):
-        at.setdefault(offset, []).append(index)
+    for i, j in sorted(pairs):
+        at.setdefault(ours[i][1], []).append(theirs[j][1])
     return at
 
 
@@ -150,7 +211,6 @@ def _native_runs(text: str, spans: "list[Span]", at: dict[int, list[int]], textp
 def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], textpage: Any,
                   conv: Any, size: tuple[int, int]) -> list[Rect]:
     """(pixel box, covered text) for each line of each span on a page read as text."""
-    import pypdfium2.raw as pdfium_c
 
     from .redact import RedactionError
 
@@ -160,7 +220,7 @@ def _native_rects(text: str, spans: "list[Span]", at: dict[int, list[int]], text
         for index in sorted({i for offset in range(span.start, span.end) for i in at.get(offset, [])}):
             left, bottom, right, top = textpage.get_charbox(index, loose=True)
             if right <= left or top <= bottom:
-                if chr(pdfium_c.FPDFText_GetUnicode(textpage, index)).isspace():
+                if _unicode(textpage, index).isspace():
                     continue  # spaces may have no box; nothing of the value is there
                 # A visible character of the value with no box could not be covered:
                 # refuse rather than leave it showing (2026-11-16 /review of PR #2).
@@ -284,7 +344,7 @@ def _to_points(runs: list[Run], conv: Any) -> list[PointRun]:
 def _page_text(page: Any) -> str:
     textpage = page.get_textpage()
     try:
-        return str(textpage.get_text_range())
+        return _read(str(textpage.get_text_range()))
     finally:
         textpage.close()
 
@@ -315,7 +375,7 @@ def _vector_page(page: Any, text: str, spans: "list[Span]", frame: Image.Image, 
         in_removed = {offset for offset, indexes in at.items()
                       if indexes and all(owner[i] in removed for i in indexes)}
         runs = _native_runs(text, spans, at, textpage, conv, only=in_removed)
-        remaining = "".join(chr(pdfium_c.FPDFText_GetUnicode(textpage, i))
+        remaining = "".join(_unicode(textpage, i)
                             for i in range(textpage.count_chars()) if owner[i] not in removed)
     finally:
         textpage.close()
@@ -606,7 +666,7 @@ def _verify(output: bytes, boxes: dict[int, list[Rect]], sizes: dict[int, tuple[
         for index in range(len(copy)):
             page = copy[index]
             textpage = page.get_textpage()
-            read = _plain_text(textpage.get_text_range())
+            read = _plain_text(_read(textpage.get_text_range()))
             textpage.close()
             page.close()
             if read != _plain_text(layers.get(index, "")):

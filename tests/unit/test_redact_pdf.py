@@ -236,6 +236,68 @@ def test_a_page_pdfium_reads_differently_from_the_scan_is_refused(monkeypatch):
     assert error.value.code == "source_map_mismatch"
 
 
+def moved_label_stream() -> bytes:
+    """A value drawn before its label but placed after it: the scan (pypdf) reads in drawing
+    order, PDFium by position, so the two readings order the line differently."""
+    return (b"BT /F1 14 Tf 72 720 Td (Employee record for Alex Morgan) Tj ET "
+            b"BT /F1 14 Tf 140 700 Td (" + EMAIL.encode() + b" ) Tj ET "
+            b"BT /F1 14 Tf 72 700 Td (Email:) Tj ET "
+            b"BT /F1 14 Tf 72 680 Td (Notes: none) Tj ET")
+
+
+def test_a_block_pdfium_reads_in_another_order_is_placed(monkeypatch):
+    """gap T106: the same characters, one whole block in another place: each block is placed
+    where PDFium has it, and the value is gone from the copy."""
+    data = build([moved_label_stream()])
+    document = extract(data, "a.pdf", ocr=False)
+    ours = [c for ch in document.segments[0].text for c in module._plain(ch)]
+    theirs = [c for c in module._plain_text(page_text(data))]
+    assert ours != theirs and sorted(ours) == sorted(theirs)  # the case: same text, moved
+    spans = spans_for(data)
+    assert "EMAIL" in {span.entity for span in spans}
+    redacted = WRITERS[".pdf"](data, spans)
+    assert EMAIL not in page_text(redacted.data)
+    assert "Email:" in page_text(redacted.data)
+    assert EMAIL.encode() not in redacted.data
+
+
+def test_a_reading_with_other_characters_or_an_ambiguous_move_is_still_refused(monkeypatch):
+    """gap T106: only whole blocks that match exactly one block on the other side move;
+    a different character, or a block that could go to two places, is refused."""
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def count_chars(self):
+            return len(self.text)
+
+    def mapped(ours, theirs):
+        return module._char_map(ours, Page(theirs))
+
+    import pypdfium2.raw as pdfium_c
+
+    monkeypatch.setattr(pdfium_c, "FPDFText_GetUnicode", lambda page, index: ord(page.text[index]))
+    assert mapped("ab cd", "cd ab") == {0: [3], 1: [4], 3: [0], 4: [1]}
+    for ours, theirs in (("ab cd", "ab ce"),       # another character
+                         ("xy ab ab", "ab xy ab"),  # the same block twice: which one moved?
+                         ("ab cd", "abc")):        # a character missing
+        with pytest.raises(RedactionError) as error:
+            mapped(ours, theirs)
+        assert error.value.code == "source_map_mismatch"
+
+
+def test_a_line_end_hyphen_is_read_as_a_hyphen():
+    """gap T106: PDFium reads a hyphen that ends a line as U+0002; the scan reads "-".
+    Both the placing and the read-back check take it as "-"."""
+    lines = ["Notes: call back as a follow-", f"up with {EMAIL} today"]
+    data = build([text_stream(lines)])
+    assert module.HYPHEN_IN_RANGE in page_text(data)  # the case: PDFium's own marker
+    spans = spans_for(data)
+    assert "EMAIL" in {span.entity for span in spans}
+    redacted = WRITERS[".pdf"](data, spans)
+    assert EMAIL not in page_text(redacted.data)
+
+
 def test_a_box_that_was_not_drawn_fails_the_check(monkeypatch):
     from PIL import ImageDraw
 
