@@ -1,16 +1,19 @@
 /**
- * Detection Review (web W33, W54; redesign E1; K6, K19, K20): one file's detections on its own
- * text. Detection only: nothing is redacted here (K19).
+ * Detection Review (web W33, W54, W96; redesign E1; K6, K19, K20): one file's detections on its
+ * own text. Detection only: nothing is redacted here (K19).
  *
- * The document viewer (components/DocumentViewer.tsx) fills the main column with the text as
- * the API sends it: shapes unless a reviewer asks for the original, each such request recorded on
- * the scan's timeline (who and when, never the text), so viewers never see it. Each detection is
- * its shape with a category underline; the strip at the right edge marks where they are; j and k
+ * web W96 (the design's Detection Preview): two columns, Original File beside What We Detect,
+ * line for line (components/DocumentViewer.tsx), with the text as the API sends it: shapes
+ * unless a reviewer asks for the original, each such request recorded on the scan's timeline
+ * (who and when, never the text), so viewers never see it. In What We Detect each detection is its
+ * shape with a category underline; the strip at the right edge marks where they are; j and k
  * step to the next and previous one (not while typing); the inspector shows the selected one, its
  * score labelled uncalibrated (CLAUDE.md). Show Original is a button, never a single key.
  *
- * web W40, W45: an image's or PDF's original is its pages (DocumentPages), shown only when a
- * reviewer asks (Show Original), never by default; each page shown is recorded.
+ * web W40, W45, W96: an image's or PDF's original is its pages (DocumentPages, Original File
+ * beside What We Detect). A reviewer's opens as its pages, each page shown recorded; Show as
+ * Text goes back to the text; Show Values (web W95) shows the page with its values, recorded.
+ * Viewers keep the text as shapes.
  */
 import { ArrowLeft, Eye, EyeOff, Info, TextQuote } from "lucide-react";
 import { useEffect, useState } from "react";
@@ -62,7 +65,7 @@ export function DetectionReview() {
     () => (fileId ? api.fileDocument(id, fileId, original) : Promise.resolve(null)), null,
     [id, fileId, original]);
   const [selected, setSelected] = useState<string | null>(null);
-  const [asPage, setAsPage] = useState(false);  // web W40
+  const [asPage, setAsPage] = useState(true);  // web W40; W96: a reviewer's page format opens as its pages
   const [page, setPage] = useState<FilePage | null>(null);
   // Review of PR #9: when the original can't be had (refused, offline), go back to the
   // shapes and say why, so neither pane nor the toggle disappears.
@@ -143,14 +146,15 @@ export function DetectionReview() {
   const rows: DocRow[] = [];
   for (const section of data?.sections ?? []) {
     const title = <span className="dv-section-title">{section.where}</span>;
-    rows.push({ key: `${section.locus}#title`, kind: "title", left: title, right: null });
+    rows.push({ key: `${section.locus}#title`, kind: "title", left: title, right: title });
     lines(pieces(section.text, section.spans)).forEach((line, n) => {
       for (const piece of line) {
         if (piece.span && piece.first) marks.push({ key: piece.span.occurrence_id, at: rows.length,
           category: piece.span.category, on: isOn(piece.span, section.locus) });
       }
-      rows.push({ key: `${section.locus}#${n}`, kind: "line", right: null,
-                  left: line.map((piece, index) => fragment(section.locus, index, piece)) });
+      // web W96: the same line, unmarked, on the Original File side
+      rows.push({ key: `${section.locus}#${n}`, kind: "line", left: line.map((piece) => piece.text).join(""),
+                  right: line.map((piece, index) => fragment(section.locus, index, piece)) });
     });
   }
   for (const mark of marks) mark.at /= Math.max(rows.length, 1);
@@ -193,7 +197,7 @@ export function DetectionReview() {
           {review > 0 && <li><span aria-hidden="true" className="dv-swatch dv-swatch--review" />Needs review</li>}
         </ul>
         {pages && (
-          // web W45: an image's or PDF's original is its pages, only on request
+          // web W45, W96: an image's or PDF's original is its pages, a reviewer's by default
           <div className="pv-toggle">
             {showPage
               ? <Button variant="outline" className="h44" onClick={() => setAsPage(false)}>
@@ -201,7 +205,7 @@ export function DetectionReview() {
               : <Button variant="outline" className="h44" onClick={() => { setOriginal(false); setAsPage(true); }}>
                   <Eye aria-hidden="true" />Show Original</Button>}
             <span className="muted">{showPage
-              ? "Shown because you asked, as a reviewer, and recorded on the scan's activity (who and when, never the page)."
+              ? "Shown to you as a reviewer, and recorded on the scan's activity (who and when, never the page). Show as Text for the text as shapes."
               : "The original is each page as it looks. Viewing it is recorded."}</span>
           </div>
         )}
@@ -211,7 +215,7 @@ export function DetectionReview() {
         <div className="dr-main">
           {showPage && (
             <div className="dv-panes">
-              <DocumentPages key={fileId} scanId={id} fileId={fileId} showAfter={false}
+              <DocumentPages key={fileId} scanId={id} fileId={fileId} panes="detection" canShowValues
                              selection={selected} onPick={setSelected} onLoad={setPage} />
             </div>
           )}
@@ -229,8 +233,8 @@ export function DetectionReview() {
           {data && !data.unavailable_reason && (
             <DocumentViewer selection={selected} rows={rows} marks={marks} onMark={setSelected}
               left={{
-                id: "dv-doc", title: "Detections",
-                sub: shown ? "The original, as read from the file" : "The text as shapes, each detection underlined",
+                id: "dv-orig", title: "Original File",
+                sub: shown ? "As read from the file" : "The text as shapes until you show it",
                 action: can("reviewer") && !pages && (
                   <Button variant="outline" onClick={() => { setOriginalProblem(null); setOriginal(!original); }}>
                     {original ? <><EyeOff aria-hidden="true" />Hide Original</> : <><Eye aria-hidden="true" />Show Original</>}
@@ -243,6 +247,10 @@ export function DetectionReview() {
                       activity (who and when, never the text). Nothing here is stored.</span>
                   </p>
                 ) : <RoleBanner need="reviewer" what="Showing the original text" />,
+              }}
+              right={{
+                id: "dv-doc", title: "What We Detect",
+                sub: "Each detection underlined, its colour the category",
               }} />
           )}
           </>}

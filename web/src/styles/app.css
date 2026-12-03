@@ -780,7 +780,6 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .pv-zoom { display: inline-flex; gap: 8px; }
 .pv-count { margin-left: auto; font-size: 13px; }
 .pv-panes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.pv-panes--one { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 900px) { .pv-panes { grid-template-columns: minmax(0, 1fr); } }
 .pv-pane { padding: 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .pv-pane-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
@@ -817,6 +816,9 @@ th.num, td.num { text-align: right; white-space: nowrap; }
 .pv-score { right: calc(2px + 3.2em); color: var(--dv-ink); background: var(--chip-overlay); }
 .pv-tag--kept { position: absolute; left: 100%; right: auto; margin-left: 4px; background: var(--card);
   color: var(--muted-foreground); box-shadow: inset 0 0 0 1px var(--border); font-weight: 600; }
+/* web W96: Original File: a found value's shape in its place, nothing around it */
+.pv-orig { position: absolute; box-sizing: border-box; container-type: size; pointer-events: none; }
+.pv-orig .pv-shape { color: var(--foreground); }
 /* web W95: the values shown, so a box is only an outline and its label sits just above it */
 .pv-sheet--values .pv-hit:not(.pv-hit--box) { background: transparent; }
 .pv-label { position: absolute; left: -1.5px; bottom: 100%; margin-bottom: 2px; display: inline-flex; gap: 3px;

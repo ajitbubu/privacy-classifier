@@ -40,18 +40,21 @@ const routes = () => mockFetch({
   "GET /v1/upload-scans/s1/files/f2/document": () => doc(false),
 });
 
-const viewer = async () => (await screen.findByRole("heading", { name: "Detections" })).closest("section")!;
+const viewer = async () => (await screen.findByRole("heading", { name: "What We Detect" })).closest("section")!;
 
-// web W33 (K20), W54 (redesign E1): one column, the text as shapes
+// web W33 (K20), W54 (redesign E1), W96: Original File beside What We Detect, the text as shapes
 describe("Detection Review", () => {
-  it("opens the first file with detections, as shapes in one column, the original never in the page", async () => {
+  it("opens the first file with detections, as shapes beside what was detected, the original never in the page", async () => {
     const fetchMock = routes();
     renderPage();
     const text = await viewer();
     expect(text.textContent).toContain("XXXX XXXX: XXXX XXXXX");
     expect(within(text).getByRole("button", { name: "Person, 1 of 2" }).className).toContain("dv-cat-pi");
     expect(within(text).getByRole("button", { name: "Payment card number, needs review, 2 of 2" })).toBeTruthy();
-    expect(screen.queryByRole("heading", { name: "Original" })).toBeNull();  // one column (the redesign eng review chose it)
+    // web W96: the same lines on the Original File side, with nothing marked
+    const original = screen.getByRole("heading", { name: "Original File" }).closest("section")!;
+    expect(original.textContent).toContain("XXXX XXXX: XXXX XXXXX");
+    expect(within(original).queryByRole("button", { name: /Person|Payment/ })).toBeNull();
     expect(document.body.textContent).not.toContain("Asha");
     expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/document")))
       .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
@@ -75,7 +78,9 @@ describe("Detection Review", () => {
     await user.click(screen.getByRole("button", { name: /Show Original/ }));
     const text = await viewer();
     await waitFor(() => expect(text.textContent).toContain("Full name: Asha Verma"));
-    expect(text.textContent).toContain("recorded on the scan's activity");
+    const original = screen.getByRole("heading", { name: "Original File" }).closest("section")!;
+    expect(original.textContent).toContain("Full name: Asha Verma");
+    expect(original.textContent).toContain("recorded on the scan's activity");
     expect(fetchMock.mock.calls.filter(([u]) => String(u).includes("original=true"))).toHaveLength(1);
   });
 
@@ -205,7 +210,7 @@ describe("Detection Review", () => {
         initialEntries={["/scans/s1/detections?file=f2%2Fdocument%3Foriginal%3Dtrue%23"]}><Routes>
       <Route path="/scans/:id/detections" element={<DetectionReview />} />
     </Routes></MemoryRouter></AsRole>);
-    await screen.findByRole("heading", { name: "Detections" });
+    await screen.findByRole("heading", { name: "What We Detect" });
     expect(fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes("/files/")))
       .toEqual(["/api/v1/upload-scans/s1/files/f2/document"]);
   });
@@ -236,7 +241,7 @@ describe("Detection Review", () => {
     await user.click(await screen.findByRole("button", { name: /Show Original/ }));
     expect((await screen.findByRole("alert")).textContent).toContain("The original couldn't be shown");
     expect(await screen.findByRole("button", { name: /Show Original/ })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Detections" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What We Detect" })).toBeTruthy();
   });
 
   // web K6, K18: viewers never see the original
@@ -256,8 +261,9 @@ describe("Detection Review", () => {
     expect((await screen.findByRole("status")).textContent).toContain("can't be shown as text yet");
   });
 
-  // web W40 (K6): a reviewer can show an image as its page; the table follows the page
-  it("shows an image as its page only after a reviewer asks for the original", async () => {
+  // web W40 (K6), W96: a reviewer's image opens as its page, Original File beside What We Detect;
+  // the table follows the page
+  it("opens a reviewer's image as its page, the original beside what was detected", async () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
     const scan = { ...SCAN, files: [{ id: "f3", name: "scan.png", extension: ".png", findings_count: 1 }] };
     const page = { file_id: "f3", name: "scan.png", page: 1, pages: 1, method: "image_ocr", width: 10, height: 10,
@@ -271,11 +277,10 @@ describe("Detection Review", () => {
       "GET /v1/upload-scans/s1/files/f3/pages/1": page,
     });
     renderPage();
-    await screen.findByRole("status");
     const pageCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/pages/"));
-    expect(pageCalls()).toHaveLength(0);  // never without asking
-    await userEvent.click(screen.getByRole("button", { name: /Show Original/ }));
     expect(await screen.findByRole("button", { name: "Person 94%, to redact" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Original File" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What We Detect" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /After/ })).toBeNull();  // detection only (K19)
     expect(within(screen.getByRole("table")).getByText("Page 1 · read from the picture")).toBeTruthy();
     expect(pageCalls()).toHaveLength(1);
@@ -293,8 +298,9 @@ describe("Detection Review", () => {
     expect(screen.queryByRole("button", { name: /Show Original/ })).toBeNull();
   });
 
-  // web W45 (K6): a PDF's original is its page, opened on request through the page route
-  it("opens a PDF's page, not its text, when a reviewer shows the original", async () => {
+  // web W45 (K6), W96: a PDF's original is its page, through the page route: a reviewer's opens
+  // as it; after Show as Text, Show Original opens it again
+  it("opens a PDF's page, not its text, for a reviewer", async () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
     const scan = { ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] };
     const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": scan,
@@ -303,10 +309,25 @@ describe("Detection Review", () => {
       before: btoa("x"), after: btoa("x"), after_reason: null, unplaced: [], unavailable_reason: null,
       detections: [], redactions: [] } });
     renderPage();
-    await userEvent.setup().click(await screen.findByRole("button", { name: /Show Original/ }));
-    await waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/files/f2/pages/1"))).toBe(true));
+    const pageCalls = () => fetchMock.mock.calls.filter(([u]) => String(u).includes("/files/f2/pages/1")).length;
+    await waitFor(() => expect(pageCalls()).toBe(1));
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Show as Text" }));
+    expect(await screen.findByRole("heading", { name: "What We Detect" })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: /Show Original/ }));
+    await waitFor(() => expect(pageCalls()).toBe(2));
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("original=true"))).toBe(false);
-    expect(screen.getByRole("button", { name: "Show as Text" })).toBeTruthy();
+  });
+
+  // web W96: a viewer's PDF stays text as shapes, both columns; no page is asked for
+  it("never asks for a viewer's page", async () => {
+    const scan = { ...SCAN, files: [{ id: "f2", name: "form.pdf", extension: ".pdf", findings_count: 2 }] };
+    const fetchMock = mockFetch({ "GET /v1/upload-scans/s1": scan,
+      "GET /v1/upload-scans/s1/files/f2/document": () => doc(false) });
+    renderPage("viewer");
+    expect((await viewer()).textContent).toContain("XXXX XXXX: XXXX XXXXX");
+    expect(screen.getByRole("heading", { name: "Original File" })).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/pages/"))).toBe(false);
   });
 
   it("still shows a text file's original text", async () => {
