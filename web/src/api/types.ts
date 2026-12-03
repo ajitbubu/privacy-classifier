@@ -71,8 +71,9 @@ export interface Scan {
   error_code: string | null; config: ScanConfig; files?: ScanFile[];
   /** PRD P3, P8: active scanning time so far and the start of the running segment, if any. */
   active_ms?: number; segment_started_ms?: number | null;
-  /** List view only: finished files and findings in them (only ever rise). */
-  progress?: { files_finished: number; findings: number };
+  /** List view only: finished files and findings in them (only ever rise), and the percent
+   *  the scan's own page shows (web W98). */
+  progress?: { files_finished: number; findings: number; percent: number };
   /** PRD S7, V7: the timeline, oldest first (the scan's own view only). */
   events?: ScanEvent[];
 }
@@ -357,7 +358,8 @@ export interface Overview {
               unit: "items" | "values"; unredacted: number; top_category: OverviewCategory | null;
               risk: Risk }[];
   active_scans: { count: number; scans: { id: string; name: string; state: ScanState;
-                                          files_finished: number; files_total: number }[] };
+                                          files_finished: number; files_total: number;
+                                          percent: number }[] };  // web W98
   attention: AttentionItem[];
   truncated: boolean;
 }

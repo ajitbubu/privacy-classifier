@@ -139,7 +139,7 @@ def test_active_scans_and_failed_scans(env):  # noqa: F811
     view = overview(store, NOW, 8)
     assert view["active_scans"] == {"count": 1, "scans": [
         {"id": queued, "name": "Q3 records", "state": "queued", "files_finished": 0,
-         "files_total": 1}]}
+         "files_total": 1, "percent": 0}]}
 
 
 def test_no_value_is_in_the_overview(env, tmp_path):  # noqa: F811

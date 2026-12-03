@@ -196,7 +196,7 @@ export const CONNECTORS: Connector[] = [
 // gap T64: every connector the catalog named is now built; the line shows only if one is not
 export const NOT_AVAILABLE: string[] = [];
 
-const KIND_NAMES = Object.fromEntries(CONNECTORS.filter((c) => !c.preset).map((c) => [c.kind, c.name]));
+export const KIND_NAMES: Record<string, string> = Object.fromEntries(CONNECTORS.filter((c) => !c.preset).map((c) => [c.kind, c.name]));
 /** gap T104: a card's id: its own, or its kind's. */
 const cardId = (c: Connector) => c.id ?? c.kind;
 /** gap T104: the card a saved source belongs to: the card whose preset its settings match, else

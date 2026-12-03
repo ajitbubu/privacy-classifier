@@ -370,7 +370,8 @@ export function DocumentPages({ scanId, fileId, style, version, selection, onPic
           <p className="muted pv-foot">
             {page.method === "image_ocr"
               ? "An image has no text to write a label into, so every redacted value is a black box, whatever the style. The covered pixels are replaced in the file itself."
-              : "PDF pages are written as images: every redacted value is a black box, whatever the style, and pictures on a page with text are left out. Masked text can't be copied, searched or recovered from the copy."}
+              // gap T71, T69 (web W98): pages stay vector; only a redacted line is a picture
+              : "The page keeps its own text where it can: a line holding a redacted value becomes a picture, with a black box whatever the style. Pictures on a page with text are left out. The rest of the copy can be searched; a redacted value can't be copied, searched or recovered."}
           </p>
         </section>
       </div>

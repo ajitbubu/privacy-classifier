@@ -17,7 +17,7 @@ function scan(id: string, state: Scan["state"], extra: Partial<Scan> = {}): Scan
   return { id, name: `Scan ${id}`, state, control: null, created_by: "alex", created_ms: now - 60_000,
            started_ms: now - 50_000, finished_ms: null, expires_ms: now + 1e9, files_total: 4,
            files_state: "present", error_code: null, config: {},
-           progress: { files_finished: 1, findings: 12 }, ...extra };
+           progress: { files_finished: 1, findings: 12, percent: 25 }, ...extra };
 }
 
 // web W41: the page also lists source runs; none unless a test gives some.
@@ -52,6 +52,29 @@ describe("Running Scans", () => {
     expect(within(table).getAllByText("12")).toHaveLength(2);
     expect(within(table).getByRole("link", { name: "Scan a" }).getAttribute("href")).toBe("/scans/a");
     expect(within(table).queryByText("Scan d")).toBeNull();  // cancelled draft is gone
+  });
+
+  // web W98: the percent is the scan page's (bytes), from the API, not files finished of all
+  it("shows the percent the scan's own page shows", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("a", "running", {
+                  progress: { files_finished: 1, findings: 0, percent: 62 } })] },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect(within(table).getByRole("progressbar", { name: "Scan a progress" })
+      .getAttribute("aria-valuenow")).toBe("62");
+  });
+
+  // web W98: a draft goes on to its setup; the tabs carry no count until the lists load
+  it("offers Continue Setup on a draft, and no tab counts while loading", async () => {
+    mockFetch({ "GET /v1/upload-scans": { scans: [scan("d", "draft", { started_ms: null, progress: undefined })] },
+                "GET /v1/health": HEALTH_OK });
+    renderPage();
+    expect(screen.getByRole("tab", { name: "Active" })).toBeTruthy();  // loading: no "0"
+    const table = await screen.findByRole("table", { name: "Active scans" });
+    expect(within(table).getByRole("link", { name: "Continue Setup: Scan d" }).getAttribute("href"))
+      .toBe("/scans/d/configure");
+    expect(screen.getByRole("tab", { name: /Active 1/ })).toBeTruthy();
   });
 
   // web W84: the canvas's lede, no number cards (another design's), and a queued scan's place
@@ -355,7 +378,7 @@ describe("Running Scans", () => {
     const user = userEvent.setup();
     const t = (id: string, startedAgo: number, finished: number) => scan(id, "running", {
       created_ms: now - startedAgo, started_ms: now - 600_000, segment_started_ms: now - 600_000, active_ms: 0,
-      files_total: 10, progress: { files_finished: finished, findings: 0 } });
+      files_total: 10, progress: { files_finished: finished, findings: 0, percent: finished * 10 } });
     mockFetch({ "GET /v1/upload-scans": { scans: [t("slow", 1000, 1), t("fast", 5000, 9), t("new", 500, 0)] },
                 "GET /v1/health": HEALTH_OK });
     renderPage();

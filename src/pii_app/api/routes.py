@@ -598,7 +598,7 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
     truncated = len(scans) > SCAN_LIST_LIMIT
     scans = scans[:SCAN_LIST_LIMIT]
     progress = up.store.scan_progress([scan["id"] for scan in scans])
-    empty = {"files_finished": 0, "findings": 0}
+    empty = {"files_finished": 0, "findings": 0, "percent": 0}
     return {"scans": [{**_scan_view(scan), "progress": progress.get(scan["id"], empty)}
                       for scan in scans],
             "truncated": truncated}

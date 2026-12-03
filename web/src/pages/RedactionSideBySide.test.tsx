@@ -165,7 +165,7 @@ describe("Redaction job, side by side", () => {
     const onSet = vi.fn();
     render(<RedactionSideBySide scan={scan} style="label" version={0} readOnly={false} canSeeOriginal onSet={onSet} />);
     await userEvent.click(await screen.findByRole("button", { name: "Person 94%, to redact" }));
-    expect(screen.getByText(/PDF pages are written as images/)).toBeTruthy();
+    expect(screen.getByText(/The page keeps its own text where it can/)).toBeTruthy();  // web W98
     expect(screen.getByText(/recorded on the scan's activity/)).toBeTruthy();
     const detail = screen.getByRole("complementary");
     expect(within(detail).getByRole("heading", { name: "Person" })).toBeTruthy();

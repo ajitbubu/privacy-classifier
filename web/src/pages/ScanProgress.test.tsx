@@ -175,6 +175,8 @@ describe("Scan in Progress", () => {
     expect(screen.getByText("This scan was stopped. 1 of 3 files scanned. Results for those files are ready to review.")).toBeTruthy();
     // web W72: files the stop left unread count neither in the percent nor as done
     expect(screen.getByRole("progressbar", { name: "Scan progress" }).getAttribute("aria-valuenow")).toBe("33");
+    // web W98: nor in the bytes read (they once counted whole: "6.0 KB of 6.0 KB")
+    expect(screen.getByText("· 2.0 KB of 6.0 KB")).toBeTruthy();
     expect(stat("Files Done")).toBe("1");
     expect(screen.getByRole("link", { name: "View Partial Results" }).getAttribute("href")).toBe("/scans/s1/results");
   });
@@ -288,6 +290,8 @@ describe("Stop while paused", () => {
     const pages = { ...file(2, "reading_image"), extension: ".pdf", size_bytes: 1000, progress_done: 1,
                     progress_total: 4, progress_unit: "pages" as const };
     expect(bytesPercent([pages])).toBe(25);
+    // web W98: a file a stop left unscanned was never read
+    expect(bytesPercent([file(0, "done"), file(1, "not_scanned")])).toBe(50);
   });
 
   // web W10: each file's type, and filters by type and stage

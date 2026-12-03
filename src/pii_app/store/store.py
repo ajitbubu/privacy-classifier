@@ -798,6 +798,24 @@ _CHUNK_ANCHOR = re.compile(r"^(?P<locus>.+/chars)/(?P<start>\d+)-(?P<end>\d+)$")
 STOPPED_REASON = {"code": "scan_stopped", "locus": None, "detail": None}
 # States in which a worker holds the scan (web K3 adds stopping).
 IN_FLIGHT = ("running", "pausing", "stopping")
+FILE_IN_FLIGHT = ("extracting", "reading_image", "detecting")
+
+
+def _half_up(x: float) -> int:
+    """Rounds as JavaScript's Math.round does (halves up), not as round() does."""
+    return int(x + 0.5) if x >= 0 else -int(-x + 0.5)
+
+
+def read_percent(files_read: int, files: int, bytes_read: float, bytes_total: int) -> int:
+    """web W10, W98 (PRD P1): percent of the data read, as the scan page counts it
+    (web/src/pages/ScanProgress.tsx progressPercent, kept the same): by bytes, or by files
+    when every file is empty; 100 only when every file was read, so a stopped scan's
+    unscanned files keep it under."""
+    if not bytes_total:
+        return files_read * 100 // files if files else 0
+    if files_read == files:
+        return 100
+    return min(int(bytes_read * 100 // bytes_total), 99)
 # The control flag of a stop by the system (the retention sweep): the worker ends the file
 # in hand at once rather than finishing it, as it does for a person's stop (web K23).
 STOP_NOW = "stop_now"
@@ -2729,20 +2747,44 @@ class Store:
     def scan_progress(self, scan_ids: list[str]) -> dict[str, dict[str, int]]:
         """Per scan: files finished (done, failed or not scanned) and findings in
         finished files, in one grouped query. Counts only ever rise while a scan
-        runs (ui design 3A): an in-flight file adds nothing until it is done."""
+        runs (ui design 3A): an in-flight file adds nothing until it is done.
+        web W98: also the percent the scan's own page shows (read_percent), so a scan
+        reads the same in every list."""
         if not scan_ids:
             return {}
         finished = scan_files.c.stage.in_(("done", "failed", "not_scanned"))
+        read = scan_files.c.stage.in_(("done", "failed"))
         with self._read() as conn:
             rows: Any = conn.execute(
                 sa.select(scan_files.c.scan_id,
                           sa.func.sum(sa.case((finished, 1), else_=0)),
                           sa.func.sum(sa.case((scan_files.c.stage == "done",
-                                               scan_files.c.findings_count), else_=0)))
+                                               scan_files.c.findings_count), else_=0)),
+                          sa.func.count(),
+                          sa.func.sum(sa.case((read, 1), else_=0)),
+                          sa.func.sum(scan_files.c.size_bytes),
+                          sa.func.sum(sa.case((read, scan_files.c.size_bytes), else_=0)))
                 .where(scan_files.c.scan_id.in_(scan_ids))
                 .group_by(scan_files.c.scan_id)).all()
-        return {str(scan_id): {"files_finished": int(done or 0), "findings": int(found or 0)}
-                for scan_id, done, found in rows}
+            # the file in hand, as far as it has got (one at a time per scan)
+            moving: Any = conn.execute(
+                sa.select(scan_files.c.scan_id, scan_files.c.size_bytes,
+                          scan_files.c.progress_done, scan_files.c.progress_total)
+                .where(scan_files.c.scan_id.in_(scan_ids),
+                       scan_files.c.stage.in_(FILE_IN_FLIGHT))).all()
+        partial: dict[str, float] = {}
+        for scan_id, size, done, total in moving:
+            if total and done is not None:
+                share = min(done, total) / total
+                partial[str(scan_id)] = partial.get(str(scan_id), 0.0) + size * _half_up(share * 100) / 100
+        out: dict[str, dict[str, int]] = {}
+        for scan_id, done, found, files, files_read, size_all, size_read in rows:
+            bytes_read = int(size_read or 0) + partial.get(str(scan_id), 0.0)
+            out[str(scan_id)] = {
+                "files_finished": int(done or 0), "findings": int(found or 0),
+                "percent": read_percent(int(files_read or 0), int(files or 0), bytes_read,
+                                        int(size_all or 0))}
+        return out
 
     def list_scan_files(self, scan_id: str) -> list[dict[str, Any]]:
         with self._read() as conn:
