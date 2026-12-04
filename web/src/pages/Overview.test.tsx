@@ -27,7 +27,8 @@ describe("Overview", () => {
     expect(kpis.textContent).toContain("75%");  // 9 of 12 upload items
     expect(kpis.textContent).toContain("1 needs attention");
     expect(kpis.textContent).toMatch(/Files Scanned5In uploads, all time/);  // web W83
-    expect(screen.getByText("Total: 9 of 12 redacted. 3 still need action.")).toBeTruthy();
+    // web W111: the category card counts upload items by default, redacted share under it
+    expect(screen.getByText(/9 of 12 redacted\./)).toBeTruthy();
   });
 
   it("greets the signed-in person by name, not the canvas's sample name", async () => {
@@ -143,8 +144,8 @@ describe("Overview", () => {
     const kpis = await screen.findByRole("region", { name: "Key numbers" });
     expect(kpis.querySelectorAll(".dsg-statcard .dsg-statcard-icon svg")).toHaveLength(4);
     expect(document.querySelector("details")).toBeNull();
-    for (const name of ["Found and Redacted, by Week", "Sensitive Data by Category", "Risk Hotspots",
-                        "Active Scans", "Policies in Use"]) {
+    for (const name of ["Data Sources", "Data Objects", "Sensitive Data by Category", "Discovery Coverage",
+                        "Found and Redacted, by Week", "Risk Hotspots", "Active Scans", "Policies in Use"]) {
       expect(screen.getByRole("heading", { name })).toBeTruthy();
     }
   });

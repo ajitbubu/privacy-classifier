@@ -37,6 +37,11 @@ export function overviewData(extra: Partial<OverviewData> = {}): OverviewData {
         error_code: null },
     ],
     truncated: false,
+    source_families: [{ id: "relational", count: 1 }, { id: "file_storage", count: 1 }],
+    objects: { total: 45, from_sources: 40, upload_files: 5,
+               shapes: [{ id: "structured", count: 30 }, { id: "semi_structured", count: 5 },
+                        { id: "unstructured", count: 10 }] },
+    discovery: { total: 45, read_in_full: 36, sampled: 4, partly_read: 3, not_read: 2 },
     ...extra,
   };
 }

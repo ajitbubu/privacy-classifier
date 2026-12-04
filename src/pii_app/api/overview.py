@@ -50,6 +50,8 @@ def _top(counts: Counter[str]) -> str | None:
 # web W26 (PRD V4): one aggregate endpoint replacing the mock
 def overview(store: Store, now_ms: int, weeks: int,
              max_hotspots: int | None = MAX_HOTSPOTS) -> dict[str, Any]:
+    from .dashboard import estate, shape_of_file  # web W111; inventory imports this module
+
     packs = {fw: set(pack_entities(fw)) for fw in PACK_LABELS if fw in FRAMEWORKS}
     week_start = now_ms - weeks * WEEK_MS
     found_by_week, redacted_by_week = [0] * weeks, [0] * weeks
@@ -69,6 +71,8 @@ def overview(store: Store, now_ms: int, weeks: int,
     secrets = {"items": 0, "values": 0}
     hotspots: list[dict[str, Any]] = []
     active: list[dict[str, Any]] = []
+    upload_shapes: Counter[str] = Counter()  # web W111: the counted scans' files
+    upload_reads: Counter[str] = Counter()
 
     scans = store.list_scans(limit=MAX_SCANS + 1)
     truncated = len(scans) > MAX_SCANS
@@ -89,6 +93,9 @@ def overview(store: Store, now_ms: int, weeks: int,
         except StoreError:  # deleted between the list and this read
             continue
         totals["files"] += view["coverage"]["scanned"] + view["coverage"]["partial"]
+        for f in view["files"]:
+            upload_shapes[shape_of_file(f.get("extension") or f["name"])] += 1
+            upload_reads[f["coverage"] or "not_scanned"] += 1
         for key, total_key in (("detected", "found"), ("redacted", "redacted"),
                                ("not_redacted", "not_redacted"), ("awaiting", "awaiting")):
             totals[total_key] += view["totals"][key]
@@ -194,6 +201,7 @@ def overview(store: Store, now_ms: int, weeks: int,
         "active_scans": {"count": len(active), "scans": active[:MAX_ACTIVE]},
         "attention": attention,
         "truncated": truncated,
+        **estate(store, sources, upload_shapes, upload_reads),  # web W111
     }
 
 

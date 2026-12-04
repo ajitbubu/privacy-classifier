@@ -228,22 +228,30 @@ def objects_of(store: Store, source_id: str, source_kind: str, run_id: str | Non
 def summary_of(store: Store, source_id: str, source_kind: str,
                run_id: str | None) -> dict[str, Counter[str]]:
     """A source's shapes and object types with their object counts, cached the same way.
-    Built in one pass without keeping the object rows."""
+    Built in one pass without keeping the object rows. web W111: also its objects by coverage
+    class (a mailbox by its worst-read message), for the Overview's Discovery Coverage."""
     with _lock:
         cached = _summaries.get(source_id)
         if cached is not None and cached[0] == run_id:
             return cached[1]
     shapes: Counter[str] = Counter()
     types: Counter[str] = Counter()
+    coverage: Counter[str] = Counter()
     if source_kind == "m365mail":
-        boxes = {mailbox_of(r["locator"]) for r in store.inventory_assets(source_id)}
+        boxes: dict[str, int] = {}
+        for r in store.inventory_assets(source_id):
+            rank = COVERAGE_ORDER.index(coverage_class(r["coverage"]))
+            box = mailbox_of(r["locator"])
+            boxes[box] = min(boxes.get(box, rank), rank)
         shapes["semi_structured"], types["mailbox"] = len(boxes), len(boxes)
+        coverage.update(COVERAGE_ORDER[rank] for rank in boxes.values())
     else:
         for r in store.inventory_assets(source_id):
             object_type, shape = derive(r["locator"], r["asset_metadata"] or {}, source_kind)
             shapes[shape] += 1
             types[object_type] += 1
-    built = {"shape": +shapes, "object_type": +types}
+            coverage[coverage_class(r["coverage"])] += 1
+    built = {"shape": +shapes, "object_type": +types, "coverage": +coverage}
     with _lock:
         _summaries[source_id] = (run_id, built)
     return built

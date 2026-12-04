@@ -366,7 +366,18 @@ export interface Overview {
                                           percent: number }[] };
   attention: AttentionItem[];
   truncated: boolean;
+  /** web W111: connected sources by family, families in use only (dashboard.FAMILIES). */
+  source_families: { id: SourceFamily; count: number }[];
+  /** web W111: the inventory's objects (a mailbox is one) and the counted uploads' files. */
+  objects: { total: number; from_sources: number; upload_files: number;
+             shapes: { id: ObjectShape; count: number }[] };
+  /** web W111: objects by how their latest read went; sampled is never "in full". */
+  discovery: { total: number; read_in_full: number; sampled: number; partly_read: number; not_read: number };
 }
+
+export type SourceFamily = "relational" | "file_storage" | "enterprise_apps" | "email_chat" | "non_relational"
+  | "mainframe_legacy" | "other";
+export type ObjectShape = "structured" | "semi_structured" | "unstructured" | "mixed" | "unknown";
 
 /** web W25: findings across uploads (items) or across sources (values); never mixed (K15). */
 export type FindingScope = "uploads" | "sources";
