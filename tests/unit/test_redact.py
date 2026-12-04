@@ -224,9 +224,9 @@ def test_json_refuses_positions_it_cannot_map():
 
 
 def test_registry_lists_wave_two_types():
-    assert redactable_extensions() == [".csv", ".docx", ".eml", ".jpeg", ".jpg", ".json", ".log",
-                                       ".md", ".pdf", ".png", ".tif", ".tiff", ".txt", ".xlsx",
-                                       ".xml"]  # gap T42: .md
+    assert redactable_extensions() == [".csv", ".docx", ".eml", ".heic", ".heif", ".jpeg", ".jpg",
+                                       ".json", ".log", ".md", ".pdf", ".png", ".tif", ".tiff",
+                                       ".txt", ".xlsx", ".xml"]  # gap T42: .md; web W110: HEIC
 
 
 XML_DOC = (b'<?xml version="1.0" encoding="UTF-8"?>\n'

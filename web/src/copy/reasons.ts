@@ -18,7 +18,10 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   kept_needs_review: { text: "Kept: needs review, and nobody chose Redact",
                        fix: "Open Preview, choose Redact for the ones that are personal data, and approve again." },
   format_not_supported: { text: "Redaction for this file type isn't available yet",
-                          fix: "Convert the file to TXT or CSV and scan it again." },
+                          fix: "The file was scanned. Save it as a type that gets a redacted copy (an image as PNG or JPEG, a document as DOCX or PDF) and scan it again." },
+  // web W110: a HEIC photo's copy is one JPEG
+  image_sequence_not_supported: { text: "This photo holds more than one image, and its copy can hold only one",
+                                  fix: "Save the image you need as a JPEG and scan it again." },
   file_not_fully_scanned: { text: "Part of the file wasn't scanned",
                             fix: "Fix what was skipped (see the file's coverage), then scan again." },
   file_too_large_to_redact: { text: "Redacted copies aren't made of files this large yet",

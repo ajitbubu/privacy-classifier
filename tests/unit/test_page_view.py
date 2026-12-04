@@ -6,6 +6,7 @@ import base64
 import io
 import json
 import shutil
+from pathlib import Path
 
 import pytest
 from PIL import Image
@@ -17,6 +18,7 @@ from test_redact_pdf import build, text_stream
 import pii_app.api.routes as api
 from pii_app.audit.keys import KeyRing
 from pii_app.pipeline import Pipeline
+from pii_app.schema import ScanError
 from pii_app.settings import Settings
 from pii_app.transform import pages as module
 from pii_app.transform.redact import RedactionError
@@ -197,6 +199,53 @@ def test_a_text_file_has_no_page(client):  # noqa: F811
     assert ("original_viewed", "alex") not in events(client, scan_id)
     assert client.get(f"/v1/upload-scans/{scan_id}/files/{file_id(client, scan_id)}/pages/0",
                       headers=NAMED).status_code == 422
+
+
+# web W109: an image scanned without a redacted copy (WebP here; BMP and GIF alike) is
+# shown as its page for review: its detections placed and painted out, no "after" picture
+# and nothing listed as redacted, since no copy is written
+@needs_tesseract
+def test_a_scan_only_image_is_shown_as_its_page_without_a_copy(client, ocr_on):  # noqa: F811
+    scan_id = scanned_with_ocr(client, [("record.webp", encoded(page(), "WEBP", lossless=True))])
+    body = page_of(client, scan_id).json()
+    assert body["unavailable_reason"] is None
+    assert (body["pages"], body["method"]) == (1, "image_ocr")
+    assert (body["after"], body["after_reason"], body["redactions"]) == (
+        None, "format_not_supported", [])
+    for raw in (EMAIL, "alex.morgan", "98765"):
+        assert raw not in json.dumps(body)
+    email = next(d for d in body["detections"] if d["entity"] == "EMAIL")
+    before = picture(body["before"])
+    for rect in email["rects"]:
+        assert light(centre(before, rect))  # painted out on the server
+    assert ("original_viewed", "alex") in events(client, scan_id)
+
+
+# web W109, W110: an iPhone photo is shown as its page (the `heic` extra), its copy as the
+# JPEG writer draws it
+@needs_tesseract
+def test_a_heic_photo_is_shown_as_its_page(client, ocr_on):  # noqa: F811
+    pytest.importorskip("pi_heif")
+    data = (Path(__file__).parent.parent / "fixtures" / "photo.heic").read_bytes()
+    scan_id = scanned_with_ocr(client, [("IMG_0001.heic", data)])
+    body = page_of(client, scan_id).json()
+    assert body["unavailable_reason"] is None and body["after_reason"] is None
+    phone = next(d for d in body["detections"] if d["entity"] == "PHONE")
+    assert phone["rects"] and "555-123-4567" not in json.dumps(body)
+    before, after = picture(body["before"]), picture(body["after"])
+    assert all(light(centre(before, rect)) for rect in phone["rects"])
+    assert all(dark(centre(after, rect)) for rect in phone["rects"])
+
+
+# web W109: without the extra a HEIC page fails with its reason, never an empty page
+def test_a_heic_page_without_the_extra_is_a_reason(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "pi_heif", None)
+    data = (Path(__file__).parent.parent / "fixtures" / "photo.heic").read_bytes()
+    with pytest.raises(ScanError) as error:
+        module.render_page(data, ".heic", 1, [], [], None)
+    assert error.value.code == "format_extra_missing"
 
 
 # web W40: a page that reads differently now is not shown, never guessed at

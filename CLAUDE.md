@@ -39,7 +39,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   `copybooks:`; record_format fixed, rdw (RECFM=V) or bdw (RECFM=VB)); PIC X/9, S, V,
   COMP-3, binary, OCCURS; REDEFINES (every layout that decodes is scanned) and one OCCURS
   DEPENDING ON table at the record's end (rdw/bdw only); files over 10 MB read record by record
-- extract/core.py reads HEIC/HEIF photos through pi-heif (`heic` extra; web W108), scan only
+- extract/core.py reads HEIC/HEIF photos through pi-heif (`heic` extra; web W108); their redacted
+  copy is a JPEG named for it (redact_image.WRITTEN_AS, copy_name; web W110)
 - extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only);
   an image under 1000 px is read gray and 2x, the text and redaction's word boxes alike (gap T107)
 - detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
@@ -150,7 +151,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly), plus
   generalize, and hash and pseudonymize (HMAC with the key in PII_PSEUDONYM_KEY_FILE;
   /v1/limits lists them only when it is set; pseudonymous, not anonymous)
-- transform/redact_image.py: PNG/JPEG/TIFF writer: black boxes over OCR word boxes, checked on
+- transform/redact_image.py: PNG/JPEG/TIFF writer (HEIC/HEIF written as JPEG, web W110): black boxes over OCR word boxes, checked on
   the saved pixels (Tesseract only); the text read again must match the keyed hash the
   scan recorded (scan_files.segment_digests), or the file is refused
 - transform/redact_pdf.py: PDF writer: boxes placed from PDFium character boxes that must match

@@ -4,6 +4,7 @@ invented values."""
 
 import io
 import shutil
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont
@@ -208,6 +209,71 @@ def test_an_image_is_scanned_approved_redacted_and_verified(env):  # noqa: F811
     assert (output["status"], output["reason_code"]) == ("verified", "image_styles_as_black_boxes")
     text = read(storage.read_all(output["output_key"]), "scan.png")
     assert EMAIL not in text and "98765" not in text and "Notes: none" in text
+
+
+HEIC = Path(__file__).resolve().parents[1] / "fixtures" / "photo.heic"  # web W108's fixture
+
+
+# web W110: an iPhone photo's copy is a JPEG (no HEIC encoder is shipped), its values boxed,
+# checked against the scan's text and read back as a JPEG
+def test_a_heic_photo_is_written_as_a_jpeg():
+    pytest.importorskip("pi_heif")
+    data = HEIC.read_bytes()
+    spans = spans_for(data, "a.heic")
+    assert "PHONE" in {span.entity for span in spans}
+    out = WRITERS[".heic"](data, spans, expected=(CHECK_KEY, digests_for(data, "a.heic")))
+    assert out.data[:3] == b"\xff\xd8\xff"  # JPEG
+    with Image.open(io.BytesIO(out.data)) as image:
+        assert image.format == "JPEG" and not image.info.get("exif")
+    text = read(out.data, "a.jpg")
+    assert "555-123-4567" not in text and "Asha" in text
+    assert removal_inventory(data, ".heic") == IMAGE_REMOVALS
+
+
+# web W110: a photo holding more than one image can't be one JPEG: refused, never cut
+def test_a_heic_holding_more_than_one_image_is_refused(monkeypatch):
+    pytest.importorskip("pi_heif")
+    data = HEIC.read_bytes()
+    spans = spans_for(data, "a.heic")
+    from pi_heif.as_plugin import HeifImageFile
+
+    monkeypatch.setattr(HeifImageFile, "n_frames", 2)  # the photo again as a second image
+    monkeypatch.setattr(HeifImageFile, "seek", lambda self, index: None)
+    with pytest.raises(RedactionError) as error:
+        WRITERS[".heic"](data, [s for s in spans if s.locus == "image/frame/1"])
+    assert error.value.code == "image_sequence_not_supported"
+
+
+# web W110: a HEIC photo uploaded, scanned, approved, redacted and verified as a JPEG, the
+# download named for its type
+def test_a_heic_upload_gets_a_verified_jpeg_copy(env):  # noqa: F811
+    pytest.importorskip("pi_heif")
+    from pii_app.transform.redaction_service import _member_names
+
+    store, storage = env
+    scan_id = store.create_draft_scan("Photos", "alex", retention_days=7)
+    with storage.writer(scan_id) as writer:
+        writer.write(HEIC.read_bytes())
+    store.add_scan_file(scan_id, UploadedFile(
+        display_name="IMG_1022.heic", extension=".heic", size_bytes=writer.result.size_bytes,
+        content_sha256=writer.result.sha256, storage_key=writer.result.storage_key))
+    store.queue_scan(scan_id, {"pack": "DPDP_INDIA"}, "cfg")
+    ScanWorker(store, storage, Pipeline(), KeyRing("k1", {"k1": b"k" * 32}),
+               Settings(provider="none", ocr=True, file_timeout_seconds=60),
+               poll_seconds=0.1).run_once()
+    [file] = store.list_scan_files(scan_id)
+    assert file["stage"] == "done" and file["findings_count"] >= 1
+    assert file["segment_digests"]  # recorded at scan time, as for any image (BOXED)
+
+    service = RedactionService(store, storage, Pipeline(), poll_seconds=0.05)
+    service.approve(scan_id, "alex", "blackout", store.snapshot_hashes(scan_id, "blackout"),
+                    {file["id"]: file["removals"]})
+    service.run_once()
+    [output] = service.outputs(scan_id)["files"]
+    assert output["status"] == "verified", output["reason_code"]
+    assert "555-123-4567" not in read(storage.read_all(output["output_key"]), "copy.jpg")
+    name, _chunks = service.open_output(scan_id, file["id"])
+    assert name == "IMG_1022.jpg" == _member_names([output])[0]
 
 
 # --- the scan's own text, checked by its keyed hash ---------------------------------------
