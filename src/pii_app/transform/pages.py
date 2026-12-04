@@ -38,7 +38,7 @@ from typing import Any
 from PIL import Image, ImageDraw
 
 from ..audit.shape import shape_text
-from ..extract.core import MAX_BYTES, MAX_PIXELS, ocr_image
+from ..extract.core import MAX_BYTES, MAX_PIXELS, _heif_opener, ocr_image
 from ..extract.isolation import run_isolated, set_memory_limit
 from ..schema import ScanError
 from ..settings import load_settings
@@ -52,7 +52,11 @@ from .redact_pdf import SCALE, _char_map, _native_frame, _native_rects
 
 log = logging.getLogger(__name__)
 
-PAGE_FORMATS = frozenset(IMAGE_FORMATS) | {".pdf"}
+# web W109: the images that are scanned but have no redacted copy (web W18, W108) are shown
+# as pages too, for review; their "after" picture is None (format_not_supported).
+VIEW_IMAGES = {**IMAGE_FORMATS, ".bmp": "BMP", ".gif": "GIF", ".webp": "WEBP",
+               ".heic": "HEIF", ".heif": "HEIF"}
+PAGE_FORMATS = frozenset(VIEW_IMAGES) | {".pdf"}
 DISPLAY_MAX = 1600  # the longest side of a page image sent to the browser, in pixels
 PAINT = (255, 255, 255)  # what a detected value is painted out with on screen
 
@@ -61,7 +65,7 @@ Placed = tuple[int, int, bool]
 
 
 def _locus(extension: str, page: int) -> str:
-    return f"image/frame/{page}" if extension in IMAGE_FORMATS else f"pdf/page/{page}"
+    return f"image/frame/{page}" if extension in VIEW_IMAGES else f"pdf/page/{page}"
 
 
 def _read_as_scanned(check: tuple[bytes, str | None] | None, locus: str, text: str) -> bool:
@@ -79,10 +83,12 @@ def _span(locus: str, start: int, end: int) -> Span:
 
 def _image_frame(data: bytes, extension: str, page: int) -> tuple[int, Image.Image]:
     """(frames in the file, this frame as pixels), as the image writer reads it."""
+    if VIEW_IMAGES[extension] == "HEIF":
+        _heif_opener()  # web W108: format_extra_missing without the `heic` extra
     with warnings.catch_warnings():
         warnings.simplefilter("error", Image.DecompressionBombWarning)
         with Image.open(io.BytesIO(data)) as image:
-            if image.format != IMAGE_FORMATS[extension]:
+            if image.format != VIEW_IMAGES[extension]:
                 raise RedactionError("image_unreadable")
             count = getattr(image, "n_frames", 1)
             if page > count:
@@ -225,7 +231,9 @@ def render_page(data: bytes, extension: str, page: int, spans: list[Placed],
     value as text), and what the writer redacts; the values painted out unless `values`
     (web W95). Raises RedactionError or ScanError with a code."""
     locus = _locus(extension, page)
-    if extension in IMAGE_FORMATS:
+    if extension in VIEW_IMAGES:
+        if extension not in IMAGE_FORMATS:
+            redactions = []  # web W109: no copy is written, so nothing is redacted in one
         count, before = _image_frame(data, extension, page)
         text = ""
         boxes: list[list[Rect]] = [[] for _ in spans]
@@ -234,10 +242,12 @@ def render_page(data: bytes, extension: str, page: int, spans: list[Placed],
             text, placed, red = _ocr_placed(before, locus, spans, redactions, check,
                                             load_settings().ocr_lang)
             boxes = _aligned(spans, text, placed)
-        copy = before.copy()
-        black_out(copy, (box for touched in red for box in touched))
-        after: Image.Image | None = copy
-        method, why = "image_ocr", None
+        after: Image.Image | None = None
+        method = "image_ocr"
+        why: str | None = "format_not_supported"  # web W109: no redacted copy
+        if extension in IMAGE_FORMATS:
+            after, why = before.copy(), None
+            black_out(after, (box for touched in red for box in touched))
     else:
         count, method, before, after, why, text, boxes, red = _pdf_page(
             data, page, locus, spans, redactions, check)
