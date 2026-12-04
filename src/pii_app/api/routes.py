@@ -111,7 +111,15 @@ from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from . import inventory_export
 from .findings import export_csv, finding_detail, list_findings
-from .inventory import GROUPS, OBJECT_GROUPS, SHAPES, Filters, inventory, system_objects
+from .inventory import (
+    GROUPS,
+    OBJECT_GROUPS,
+    SHAPES,
+    Filters,
+    inventory,
+    scan_objects,
+    system_objects,
+)
 from .overview import overview as build_overview
 from .redaction_overview import redaction_overview
 from .reports import ReportError, build_report
@@ -2263,6 +2271,16 @@ def get_inventory_system(name: str, request: Request,
     view = system_objects(store, name, filters, group, value if group else None, offset,
                           is_admin=actor_role(request, actor) in ("admin", None),
                           keyring=getattr(request.app.state, "keyring", None))
+    if view is None:
+        raise HTTPException(404, "source_not_found")
+    return view
+
+
+# web W113: Choose Data's object list for one scan of a source (names masked, never a value)
+@app.get("/v1/inventory/sources/{name}/objects", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_scan_objects(name: str, store: Store = Depends(job_store)) -> Any:
+    view = scan_objects(store, name)
     if view is None:
         raise HTTPException(404, "source_not_found")
     return view

@@ -206,3 +206,19 @@ def test_the_migration_adds_the_column(tmp_path):
     store_mod.migrate(db_url)
     columns = {c["name"] for c in sa.inspect(sa.create_engine(db_url)).get_columns("folder_sources")}
     assert "request_options" in columns
+
+
+# Choose Data's list: the objects the source listed last, masked as runs record them; none to
+# choose before a first read, and a mail source is chosen by mailbox in its settings instead.
+def test_the_objects_a_scan_can_choose_from(monkeypatch, tmp_path, share):  # noqa: F811
+    with _client(monkeypatch, tmp_path) as client:
+        client.post("/v1/folder-sources", headers=as_("admin"), json={"name": "s", "path": str(share)})
+        listed = client.get("/v1/inventory/sources/s/objects", headers=as_("viewer")).json()
+        assert listed == {"objects": [], "total": 0, "choosable": False, "reason": None}
+        folders(api.app.state.uploads.store).run_once()
+        listed = client.get("/v1/inventory/sources/s/objects", headers=as_("viewer")).json()
+        assert [o["name"] for o in listed["objects"]] == ["HR/staff.txt", "notes.txt", "people.csv"]
+        assert listed["choosable"] is True and listed["total"] == 3
+        assert {o["rows"] for o in listed["objects"]} == {None}  # files: no row count
+        assert client.get("/v1/inventory/sources/nope/objects",
+                          headers=as_("viewer")).status_code == 404

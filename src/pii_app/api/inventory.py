@@ -426,6 +426,29 @@ def inventory(store: Store, filters: Filters, group: str | None = None) -> dict[
 
 # --- one system's objects ---------------------------------------------------------------
 
+CHOOSABLE_MAX = 1000  # jobs.ScanOptions.objects
+
+
+def scan_objects(store: Store, name: str) -> dict[str, Any] | None:
+    """web W113: what a Scan Now may choose from: the objects the source listed last, by masked
+    name (as a run records them), with their kind and, for a table read before, its row count.
+    Mail is chosen by mailbox in the source's settings, not here; a source listing more than
+    CHOOSABLE_MAX objects is read whole. None for an unknown name."""
+    system = next((r for r in _system_rows(store) if r["name"] == name), None)
+    if system is None:
+        return None
+    rows = store.inventory_assets(system["source_id"]) if system["source_id"] else []
+    reason = ("mail" if system["kind"] == "m365mail"
+              else "too_many" if len(rows) > CHOOSABLE_MAX else None)
+    objects = [] if reason else [
+        {"name": r["locator"], "object_type": derive(r["locator"], r["asset_metadata"] or {},
+                                                     system["kind"])[0],
+         "rows": (r["asset_metadata"] or {}).get("rows_total")}
+        for r in rows]
+    return {"objects": objects, "total": len(rows), "choosable": reason is None and bool(rows),
+            "reason": reason}
+
+
 def _mailbox_labels(saved: dict[str, Any] | None, keyring: KeyRing | None) -> dict[str, str]:
     """For admins: masked mailbox tag -> the configured address of a saved mail source, by
     recomputing the connector's keyed tag (connectors/base.mask_locator). Read time only;

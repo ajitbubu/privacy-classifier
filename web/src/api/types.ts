@@ -460,6 +460,17 @@ export interface SourceView {
   schedule_on: boolean | null;
 }
 
+/** web W113: one Scan Now's choices (jobs.ScanOptions): only these objects, read even when
+ *  unchanged, attached files on or off, only these data types. Left out: the source's own. */
+export interface ScanChoices {
+  objects?: string[]; full_read?: boolean; files?: boolean; data_types?: string[];
+}
+/** web W113: what a scan of a source may choose from (masked names; rows for a table read before). */
+export interface ScanObjects {
+  objects: { name: string; object_type: string; rows: number | null }[]; total: number;
+  choosable: boolean; reason: "mail" | "too_many" | null;
+}
+
 /** web W24: one field of a connector's form, as GET /v1/source-forms describes it. */
 export interface SourceFormField {
   name: string; label: string; type: "text" | "number" | "select" | "list" | "bool" | "secret";

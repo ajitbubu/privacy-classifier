@@ -47,6 +47,8 @@ import type {
   Scan,
   ScanConfig,
   ScanFile,
+  ScanChoices,
+  ScanObjects,
   ScanScheduleSpec,
   Session,
   SignInStarted,
@@ -170,8 +172,9 @@ export const api = {
     request<SignInStatus>("GET", `/v1/oauth/sign-ins/${encodeURIComponent(state)}`),
   testSavedSource: (name: string, body: { settings: Record<string, unknown> | null; credentials: Record<string, string> | null }) =>
     request<SourceTestResult>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/test`, body),
-  scanSavedSource: (name: string) =>
-    request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
+  // web W113: choices for this scan only (none: the source's own settings)
+  scanSavedSource: (name: string, choices?: ScanChoices) =>
+    request<{ requested: boolean }>("POST", `/v1/saved-sources/${encodeURIComponent(name)}/scan`, choices),
   // web W92: take a saved source out of the queue before its run starts
   cancelSavedSourceScan: (name: string) =>
     request<void>("DELETE", `/v1/saved-sources/${encodeURIComponent(name)}/scan`),
@@ -186,8 +189,11 @@ export const api = {
       "PUT", `/v1/saved-sources/${encodeURIComponent(name)}/scan-schedule`, change),
   setSavedSchedule: (name: string, on: boolean) =>
     request<{ on: boolean }>("PUT", `/v1/saved-sources/${encodeURIComponent(name)}/schedule`, { on }),
-  scanFolderSource: (name: string) =>
-    request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`),
+  scanFolderSource: (name: string, choices?: ScanChoices) =>
+    request<{ requested: boolean }>("POST", `/v1/folder-sources/${encodeURIComponent(name)}/scan`, choices),
+  // web W113: what one scan of a source may choose from
+  scanObjects: (name: string) =>
+    request<ScanObjects>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}/objects`),
   // web W25
   findings: (query: FindingQuery) => request<FindingsPage>("GET", `/v1/findings?${findingParams(query)}`),
   finding: (scope: FindingScope, id: string) =>

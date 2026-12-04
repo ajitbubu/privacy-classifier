@@ -133,7 +133,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   name patterns for names only; settings.source_hosts, saved.host_allowed); Test Connection
   (jobs.probe_source, SFTP host keys confirmed, never trusted on first use); each kind's sign-in
   methods (saved.METHODS, web W43a: the panel is built around them; settings `auth_method`);
-  SavedScans runs them in the worker; store table folder_sources (migration 0023) and source_events
+  SavedScans runs them in the worker; store table folder_sources (migration 0023) and source_events;
+  a Scan Now may carry choices for that scan only (web W113: jobs.ScanOptions, request_options, migration
+  0035): objects not chosen keep their last read, other data types' findings are carried forward
 - extract/isolation.py: child process with time/memory limits for untrusted parsing
 - transform/results.py: results totals (detected = redacted + not redacted + awaiting)
   A finding that needs review starts as Keep (store._resolve, provenance
