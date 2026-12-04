@@ -318,6 +318,38 @@ describe("Detection Review", () => {
     expect(document.body.textContent).not.toContain("Asha");
   });
 
+  // web W109: a HEIC photo opens as its page too; the header counts the file's detections, never 0,
+  // where nothing lists them
+  it("opens a reviewer's HEIC photo as its page", async () => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:p"), revokeObjectURL: vi.fn() }));
+    const scan = { ...SCAN, files: [{ id: "f4", name: "IMG_1.heic", extension: ".heic", findings_count: 1 }] };
+    mockFetch({
+      "GET /v1/upload-scans/s1": scan,
+      "GET /v1/upload-scans/s1/files/f4/document": { ...doc(false), file_id: "f4", sections: [],
+                                                      unavailable_reason: "format_not_viewable" },
+      "GET /v1/upload-scans/s1/files/f4/pages/1": { file_id: "f4", name: "IMG_1.heic", page: 1, pages: 1,
+        method: "image_ocr", width: 10, height: 10, before: btoa("x"), after: btoa("x"),
+        after_reason: null, unplaced: [], unavailable_reason: null, redactions: [],
+        detections: [{ ...SPANS[0], where: "Page 1 · read from the picture", shape: "XXXX XXXXX",
+                       rects: [[0.1, 0.1, 0.5, 0.2]] }] },
+    });
+    renderPage();
+    expect(await screen.findByRole("button", { name: "Person 94%, to redact" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "What We Detect" })).toBeTruthy();
+    expect(document.querySelector(".dv-count")?.textContent).toBe("1 detection");
+  });
+
+  it("counts a file's detections in the header when its text can't be shown", async () => {
+    mockFetch({
+      "GET /v1/upload-scans/s1": { ...SCAN, files: [{ id: "f4", name: "IMG_1.heic", extension: ".heic", findings_count: 8 }] },
+      "GET /v1/upload-scans/s1/files/f4/document": { ...doc(false), file_id: "f4", sections: [],
+                                                      unavailable_reason: "format_not_viewable" },
+    });
+    renderPage("viewer");
+    await screen.findByRole("status");
+    expect(document.querySelector(".dv-count")?.textContent).toBe("8 detections");
+  });
+
   it("offers a viewer no page", async () => {
     mockFetch({
       "GET /v1/upload-scans/s1": { ...SCAN, files: [{ id: "f3", name: "scan.png", extension: ".png", findings_count: 1 }] },

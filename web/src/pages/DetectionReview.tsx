@@ -201,7 +201,11 @@ export function DetectionReview() {
     const n = Number(/(?:^|\/)(?:page|frame)\/(\d+)/.exec(section.locus)?.[1]);
     if (n) pageCounts[n] = (pageCounts[n] ?? 0) + section.spans.length;
   }
-  const count = `${spans.length} ${spans.length === 1 ? "detection" : "detections"}` + (review > 0 ? ` · ${review} needs review` : "");
+  // web W109: while nothing lists the detections (the file can't be shown, or its page is still
+  // loading), the header gives the file's own count, never 0
+  const listed = !!shownPage || (!showPage && !!data && !data.unavailable_reason);
+  const total = listed ? spans.length : (file?.findings_count ?? 0);
+  const count = `${total} ${total === 1 ? "detection" : "detections"}` + (listed && review > 0 ? ` · ${review} needs review` : "");
 
   return (
     <>

@@ -123,7 +123,9 @@ export function DocumentViewer({ level = "h2", left, right, rows, cover, selecti
   );
 }
 
-export const PAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf"];
+// web W109: also the images scanned without a redacted copy (BMP, GIF, WebP) and HEIC photos (W110)
+export const PAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf",
+  ".bmp", ".gif", ".webp", ".heic", ".heif"];
 
 /** Word boxes on one line become one box, as the PDF writer joins a line's characters. */
 export function lineBoxes(rects: PageRect[]): PageRect[] {

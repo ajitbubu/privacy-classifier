@@ -54,7 +54,7 @@ from .redact import (
     verify_csv_stream,
     verify_plain_stream,
 )
-from .redact_image import IMAGE_FORMATS
+from .redact_image import IMAGE_FORMATS, copy_extension, copy_name
 from .vault import TokenBatch, Vault, VaultError
 
 log = logging.getLogger(__name__)
@@ -376,7 +376,9 @@ class RedactionService:
         key = out.result.storage_key
         del redacted.data
         masked = Masked(redacted.placed, approved_values(file["items"]), collect=True)
-        status, reason = self._verify_stored(scan_id, key, file["extension"], masked, keep_claim)
+        # web W110: the copy is re-scanned as the type it is written as
+        status, reason = self._verify_stored(scan_id, key, copy_extension(file["extension"]),
+                                             masked, keep_claim)
         if status != "verified":
             self.storage.delete(key)
             _note_residuals(file, masked)
@@ -442,7 +444,8 @@ class RedactionService:
             self.storage.delete(state["key"])
             return "failed", "redaction_failed", None
         if status == "ok":
-            status, payload = self._verify_stored(scan_id, state["key"], file["extension"],
+            status, payload = self._verify_stored(scan_id, state["key"],
+                                                  copy_extension(file["extension"]),
                                                   state["masked"], keep_claim)
             if status == "verified":
                 refused = self._accepted(scan_id, state["key"], batch)
@@ -587,6 +590,7 @@ def _member_names(files: list[dict[str, Any]]) -> list[str]:
     names, seen = [], set()
     for file in files:
         base = file["display_name"].replace("\\", "/").rsplit("/", 1)[-1].strip() or "file"
+        base = copy_name(base)  # web W110: IMG_1.heic's copy is IMG_1.jpg
         name, n = base, 1
         while name in seen:
             n += 1
