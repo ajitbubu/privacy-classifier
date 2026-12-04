@@ -767,6 +767,33 @@ def load_job(path: str) -> Job:
     return job
 
 
+class ScanOptions(_Strict):
+    """web W113: choices for one requested scan of a saved source, from Choose Data and Configure
+    Detection. Each narrows or widens only that run; the source's saved settings are unchanged.
+
+    - objects: of what the source lists, read only these (masked locators, as the Data Inventory
+      names them). The others are left as their last read recorded them (as an unchanged file is
+      skipped), never taken to be gone.
+    - full_read: read every listed object again, changed or not (the opposite of "only what changed").
+    - files: a source with attached files (Salesforce, Slack) reads them, or not, this time.
+    - data_types: look only for these. Findings of other types the last read held are carried
+      forward (store.record_asset looked_for), never marked not found.
+    """
+
+    objects: list[Annotated[str, Field(min_length=1, max_length=1000)]] | None = Field(
+        default=None, min_length=1, max_length=1000)
+    full_read: bool = False
+    files: bool | None = None
+    data_types: list[Annotated[str, Field(min_length=1, max_length=100)]] | None = Field(
+        default=None, min_length=1, max_length=500)
+
+    def applied_to(self, job: "Job") -> "Job":
+        """The job as this scan runs it: only `files` changes a setting, where the kind has one."""
+        if self.files is None or "files" not in type(job.source).model_fields:
+            return job
+        return job.model_copy(update={"source": job.source.model_copy(update={"files": self.files})})
+
+
 @dataclass(frozen=True)
 class RunnerConfig:
     heartbeat_seconds: float = 15.0
@@ -1085,6 +1112,7 @@ def run_job(
     connector: Any = None,
     only: set[str] | None = None,
     started_by: str | None = None,
+    options: ScanOptions | None = None,
 ) -> RunOutcome:
     """One run of a job. With `only` (source-relative paths from a change
     watch), a changes run: just those files are read. It lists nothing else,
@@ -1098,6 +1126,10 @@ def run_job(
             rules = load_rules(job.retention_rules_ref)
         except RetentionConfigError as exc:
             raise JobConfigError(exc.code, exc.fields) from None
+    if options is not None:  # web W113
+        job = options.applied_to(job)
+    chosen = set(options.objects) if options is not None and options.objects else None
+    looked_for = set(options.data_types) if options is not None and options.data_types else None
     connector = connector or build_connector(job, keyring)
     sinks = [build_sink(alert) for alert in job.alerts]
     include_paths = any(alert.include_paths for alert in job.alerts)
@@ -1122,6 +1154,9 @@ def run_job(
     completed_before = store.count_runs(source_id, ("completed", "partial"))
     full_rescan = (only is None
                    and completed_before % job.full_rescan_every == job.full_rescan_every - 1)
+    if options is not None and options.full_read and only is None:
+        full_rescan = True  # web W113: "only what changed" switched off for this scan
+    chosen_options = options.model_dump(exclude_defaults=True) if options is not None else None
 
     run_id, lease = store.start_run(
         source_id, job.model_dump(mode="json"), versions,
@@ -1174,9 +1209,11 @@ def run_job(
                     status, reason = ending
                     early: dict[str, Any] = {"assets": dict(counts), "failures": dict(failures),
                                              "reason": reason}
+                    if chosen_options:  # web W113: a resumed run keeps them
+                        early["scan_options"] = chosen_options
                     store.finish_run(lease, status, early)
                     if reason == "uploads_first":  # asked for again: it goes on after them
-                        store.request_after_uploads(job.name, started_by)
+                        store.request_after_uploads(job.name, started_by, chosen_options or None)
                     log.info("run ended early", extra={"run_id": run_id, "status": status})
                     return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, status, early)
             locator = mask_locator(ref.locator, keyring.fingerprint)
@@ -1184,6 +1221,7 @@ def run_job(
                 outcome = _scan_asset(
                     store, lease, connector, pipeline, keyring, settings, ref, locator,
                     config_hash, full_rescan, rules, now_ms,
+                    read=chosen is None or locator in chosen, looked_for=looked_for,
                 )
             except SourceError as exc:
                 # The source went away mid-run (connection lost, mount gone): end
@@ -1221,6 +1259,8 @@ def run_job(
             "connector": getattr(connector, "stats", {}),
             "full_rescan": full_rescan,
         }
+        if chosen_options:
+            summary["scan_options"] = chosen_options
         if rules:
             summary["retention"] = {"assets_exceeding": over_retention}
         if drifted or new_tables:
@@ -1407,8 +1447,14 @@ def _created(previous: Any, connector: Any, ref: AssetRef, rules: Any) -> dict[s
 
 def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, keyring: KeyRing,
                 settings: Settings, ref: AssetRef, locator: str, config_hash: str,
-                full_rescan: bool, rules: Any = None, now_ms: int = 0) -> dict[str, Any]:
+                full_rescan: bool, rules: Any = None, now_ms: int = 0, *, read: bool = True,
+                looked_for: set[str] | None = None) -> dict[str, Any]:
+    """web W113: read=False, an object this scan was not asked to read: left as its last read
+    recorded it (a new one is not recorded at all); looked_for, the data types this read keeps
+    (the rest, already held, are carried forward by record_asset)."""
     previous = store.asset_state(lease.source_id, locator)
+    if not read and previous is None:
+        return {"result": "skipped_not_chosen"}
     unchanged = (
         previous is not None
         and previous.asset_digest == ref.digest
@@ -1420,15 +1466,18 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
 
     # databases change in place (gap O1); a file they list is skipped when unchanged (gap T54b)
     resample = getattr(connector, "resample", False) and reads_rows(connector, ref)
-    if unchanged and not full_rescan and not holds_child_age and not resample:
+    if not read or (unchanged and not full_rescan and not holds_child_age and not resample):
         metadata = _with_retention({**ref.metadata, **_created(previous, connector, ref, rules)},
                                    rules, _held_entities(store, previous), now_ms,
                                    complete_read(previous.coverage))
         store.record_asset(lease, AssetRecord(
-            locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
+            # not read: its last read's digest and settings stay, so a change is still read later
+            locator=locator, asset_digest=ref.digest if read else previous.asset_digest,
+            scan_config_hash=config_hash if read else previous.scan_config_hash,
             coverage=previous.coverage, tier=previous.tier, metadata=metadata,
         ), None)
-        return {"result": "skipped_unchanged", "retention": metadata.get("retention", [])}
+        return {"result": "skipped_unchanged" if read else "skipped_not_chosen",
+                "retention": metadata.get("retention", [])}
 
     coverage, metadata = "full", ref.metadata
     try:
@@ -1467,10 +1516,13 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
         log.info("asset failed", extra={"code": code})
         return {"result": "failed", "failure": code}
 
+    if looked_for is not None:  # web W113: only the chosen types are kept from this read
+        stored = [item for item in stored if item.entity in looked_for]
+    narrowed = looked_for is not None and previous is not None
     tier = tier_for(item.internal_label for item in stored)
     if tier == "UNDETERMINED" and metadata.get("name_based_candidates"):
         tier = "NAME_BASED_CANDIDATE"
-    if not complete_read(coverage) and previous is not None and previous.tier in TIER_ORDER \
+    if (not complete_read(coverage) or narrowed) and previous is not None and previous.tier in TIER_ORDER \
             and TIER_ORDER.index(previous.tier) < TIER_ORDER.index(tier):
         # A partial read (a sample) that missed earlier findings proves nothing:
         # they stay, as unverified, and so does the tier they set.
@@ -1479,7 +1531,7 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
     if "column_names" in metadata:  # a database table
         columns = _column_entities(stored, metadata,
                                    lambda name: mask_locator(name, keyring.fingerprint))
-        if previous is not None and not complete_read(coverage) \
+        if previous is not None and (not complete_read(coverage) or narrowed) \
                 and not previous.coverage.startswith("failed"):
             for column, kept in previous.asset_metadata.get("column_entities", {}).items():
                 if column in metadata["column_names"]:  # a sample: keep what earlier reads saw
@@ -1488,13 +1540,16 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
         drift = _schema_drift(previous, metadata)
     entities = {item.entity for item in stored}
     complete = complete_read(coverage)
-    if rules and not complete and previous is not None:
+    if rules and (not complete or narrowed) and previous is not None:
         entities |= _held_entities(store, previous)  # as the tier: a sample proves no absence
     metadata = _with_retention(metadata, rules, entities, now_ms, complete)
+    # web W113: a read for some data types is not a read for all: the next whole scan reads it again
+    recorded_hash = config_hash if looked_for is None else hashlib.sha256(
+        f"{config_hash}:some_types".encode()).hexdigest()
     result = store.record_asset(lease, AssetRecord(
-        locator=locator, asset_digest=ref.digest, scan_config_hash=config_hash,
+        locator=locator, asset_digest=ref.digest, scan_config_hash=recorded_hash,
         coverage=coverage, tier=tier, metadata=metadata,
-    ), stored)
+    ), stored, looked_for=looked_for)
     new_keys = result["new_keys"]
     new, seen = [], set()
     for item in stored:

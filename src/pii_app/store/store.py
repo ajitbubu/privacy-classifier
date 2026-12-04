@@ -561,6 +561,8 @@ folder_sources = sa.Table(
     sa.Column("schedule_off_ms", sa.BigInteger, nullable=True),
     # web W93 (migration 0034): a scan schedule (jobs/schedule.py) with when it was saved
     sa.Column("schedule", sa.JSON, nullable=True),
+    # web W113 (migration 0035): choices for the requested scan only (jobs.ScanOptions)
+    sa.Column("request_options", sa.JSON, nullable=True),
 )
 
 # web W23 (migration 0031): a source a job file defines, recorded by the scheduler that runs it
@@ -1051,7 +1053,7 @@ class Store:
         now = self.clock()
         with self.engine.begin() as conn:
             row = conn.execute(sa.select(runs.c.status, runs.c.control, runs.c.started_by,
-                                         runs.c.source_id, sources.c.name)
+                                         runs.c.source_id, sources.c.name, runs.c.summary)
                                .join(sources, runs.c.source_id == sources.c.id)
                                .where(runs.c.id == run_id)).one_or_none()
             if row is None:
@@ -1097,8 +1099,10 @@ class Store:
                                     .where(folder_sources.c.name == row.name)).scalar()
                 if kind is None:
                     raise ValueError("run_not_resumable")
+                # web W113: a resumed run keeps the paused run's choices for that scan
+                options = (row.summary or {}).get("scan_options") if isinstance(row.summary, dict) else None
                 conn.execute(folder_sources.update().where(folder_sources.c.name == row.name)
-                             .values(requested_by=actor, requested_ms=now))
+                             .values(requested_by=actor, requested_ms=now, request_options=options))
                 self._source_event(conn, row.name, kind, "scan_resumed", None, actor)
                 conn.execute(runs.update().where(runs.c.id == run_id).where(runs.c.status == "paused")
                              .values(status="resumed", control="resume", control_by=actor,
@@ -1106,17 +1110,19 @@ class Store:
                 return "resumed"
             raise ValueError("run_not_controllable")
 
-    def request_after_uploads(self, name: str, started_by: str | None) -> bool:
+    def request_after_uploads(self, name: str, started_by: str | None,
+                              options: dict[str, Any] | None = None) -> bool:
         """web W41: a saved source's run that gave way to an upload is asked for again, for
         whoever asked for it first; the worker records it. False for a source run from the
-        command line (it goes on at its next scheduled run)."""
+        command line (it goes on at its next scheduled run). web W113: with the run's choices."""
         with self.engine.begin() as conn:
             kind = conn.execute(sa.select(folder_sources.c.kind)
                                 .where(folder_sources.c.name == name)).scalar()
             if kind is None:
                 return False
             conn.execute(folder_sources.update().where(folder_sources.c.name == name)
-                         .values(requested_by=started_by, requested_ms=self.clock()))
+                         .values(requested_by=started_by, requested_ms=self.clock(),
+                                 request_options=options))
             self._source_event(conn, name, kind, "gave_way_to_uploads", None, "worker")
         return True
 
@@ -1191,17 +1197,32 @@ class Store:
         asset: AssetRecord,
         stored: list[StoredFinding] | None,
         events: list[tuple[str, dict[str, Any]]] | None = None,
+        looked_for: set[str] | None = None,
     ) -> dict[str, Any]:
         """Persist one asset's outcome in one fenced transaction: the asset row,
         its findings (upserted by identity; retired-key rows rewritten to the
         active key), and any alert events. stored=None means the asset was not
         re-read (skipped or failed): its existing findings are carried forward.
+        web W113: looked_for is the data types this read looked for (None: all). A finding of
+        another type that the asset's last read held is carried forward, never taken as gone.
         Returns {"asset_id", "new_finding_ids", "new_keys"}; new_keys holds the
         (structural_path, entity, digest) of each newly inserted finding."""
         now_run = lease.run_id
         with self.engine.begin() as conn:
             self._fence(conn, lease)
+            held_run = None
+            if stored is not None and looked_for is not None:
+                held_run = conn.execute(
+                    sa.select(assets.c.id, assets.c.last_scanned_run_id)
+                    .where(assets.c.source_id == lease.source_id)
+                    .where(assets.c.locator == asset.locator)).first()
             asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
+            if held_run is not None and held_run.last_scanned_run_id is not None:
+                conn.execute(findings.update()
+                             .where(findings.c.asset_id == held_run.id)
+                             .where(findings.c.last_seen_run_id == held_run.last_scanned_run_id)
+                             .where(findings.c.entity.notin_(sorted(looked_for or ())))
+                             .values(last_seen_run_id=now_run))
 
             # The batched path, as uploads use it: one row per value with the highest score
             # of its occurrences (gap T48), and validation refreshed on every read.
@@ -1882,7 +1903,8 @@ class Store:
                 return False
             done = conn.execute(folder_sources.update().where(folder_sources.c.name == name)
                                 .where(folder_sources.c.requested_ms.is_not(None))
-                                .values(requested_by=None, requested_ms=None)).rowcount
+                                .values(requested_by=None, requested_ms=None,
+                                        request_options=None)).rowcount
             if done:
                 self._source_event(conn, name, kind, "scan_cancelled", None, actor)
             return bool(done)
@@ -1922,15 +1944,18 @@ class Store:
                                .where(folder_sources.c.name == name)).first()
         return dict(row._mapping) if row else None
 
-    def request_folder_scan(self, name: str, actor: str) -> bool:
-        """Run Now. False when there is no such saved source."""
+    def request_folder_scan(self, name: str, actor: str,
+                            options: dict[str, Any] | None = None) -> bool:
+        """Run Now. False when there is no such saved source. web W113: options are choices for
+        this scan only (jobs.ScanOptions as JSON); None, the source's own settings."""
         with self.engine.begin() as conn:
             kind = conn.execute(sa.select(folder_sources.c.kind)
                                 .where(folder_sources.c.name == name)).scalar()
             if kind is None:
                 return False
             conn.execute(folder_sources.update().where(folder_sources.c.name == name)
-                         .values(requested_by=actor, requested_ms=self.clock()))
+                         .values(requested_by=actor, requested_ms=self.clock(),
+                                 request_options=options))
             self._source_event(conn, name, kind, "scan_requested", None, actor)
         return True
 
@@ -2109,9 +2134,11 @@ class Store:
                     .where(folder_sources.c.last_attempt_ms.is_(None)
                            if row["last_attempt_ms"] is None
                            else folder_sources.c.last_attempt_ms == row["last_attempt_ms"])
-                    .values(requested_ms=None, requested_by=None, last_attempt_ms=now)).rowcount
-            if won:
-                return {**row, "last_attempt_ms": now}
+                    .values(requested_ms=None, requested_by=None, request_options=None,
+                            last_attempt_ms=now)).rowcount
+            if won:  # web W113: a due run never carries a request's choices
+                return {**row, "last_attempt_ms": now,
+                        "request_options": row["request_options"] if row["requested_ms"] else None}
         return None
 
     def new_findings(self, run_id: str) -> list[Any]:

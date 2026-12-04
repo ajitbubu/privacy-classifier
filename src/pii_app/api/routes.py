@@ -15,7 +15,18 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, unquote
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Path, Query, Request, UploadFile
+from fastapi import (
+    Body,
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
@@ -52,6 +63,7 @@ from ..extract.core import (
 )
 from ..jobs import saved as saved_sources
 from ..jobs.folders import FolderError, browse, check_folder
+from ..jobs.jobs import ScanOptions
 from ..jobs.oauth import SignInError, SignIns, sign_in_base
 from ..jobs.report import write_scan_report
 from ..jobs.schedule import ScanSchedule
@@ -663,10 +675,20 @@ def create_folder_source(body: FolderSourceBody, request: Request,
         raise
 
 
+def _scan_choices(body: ScanOptions | None) -> dict[str, Any] | None:
+    """web W113: a Scan Now's choices for that scan, checked before they are queued."""
+    if body is None:
+        return None
+    if body.data_types and not all(is_data_type(entity) for entity in body.data_types):
+        raise HTTPException(422, "unknown_data_type")
+    return body.model_dump(exclude_defaults=True) or None
+
+
 @app.post("/v1/folder-sources/{name}/scan", status_code=202, response_model=None)
 def scan_folder_source(name: str, actor: str = Depends(authenticate),
-                       up: Uploads = Depends(uploads)) -> Any:
-    if not up.store.request_folder_scan(name, actor):
+                       up: Uploads = Depends(uploads),
+                       body: ScanOptions | None = Body(default=None)) -> Any:
+    if not up.store.request_folder_scan(name, actor, _scan_choices(body)):
         raise HTTPException(404, "folder_source_not_found")
     return {"requested": True}
 
@@ -1105,8 +1127,9 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
 
 @app.post("/v1/saved-sources/{name}/scan", status_code=202, response_model=None)
 def scan_saved_source(name: str, actor: str = Depends(authenticate),
-                      up: Uploads = Depends(uploads)) -> Any:
-    if not up.store.request_folder_scan(name, actor):
+                      up: Uploads = Depends(uploads),
+                      body: ScanOptions | None = Body(default=None)) -> Any:
+    if not up.store.request_folder_scan(name, actor, _scan_choices(body)):
         raise _source_error("saved_source_not_found")
     return {"requested": True}
 
