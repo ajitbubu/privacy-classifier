@@ -23,7 +23,7 @@
  * Sources by type, Data Objects by shape, Sensitive Data by Category with an Uploads / Connected
  * Sources tab in place of the old uploads-only card, Discovery Coverage); components/EstateCards.
  */
-import { Database, EyeOff, FileText, Plus, Search, TriangleAlert } from "lucide-react";
+import { Database, EyeOff, FileText, Plus, Search, TriangleAlert, UserSearch } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -94,7 +94,8 @@ export function Overview() {
   const [weeks, setWeeks] = useState("8");
   const { data, error } = usePoll(() => api.overview(Number(weeks)), 30_000, [weeks]);
   const actor = useSession().session?.actor;
-  const canRun = useCan()("reviewer");
+  const can = useCan();
+  const canRun = can("reviewer");
   const uploads = data?.uploads;
   const bars = (data?.weeks ?? []).map((w, i) => ({ label: `W${i + 1}`, found: w.found, redacted: w.redacted }));
 
@@ -107,6 +108,8 @@ export function Overview() {
           <Select size="lg" value={weeks} aria-label="Date range"
                   options={PERIODS}
                   onValueChange={(value: string) => setWeeks(value)} />
+          {/* web W112: the person flow starts here for an admin */}
+          {can("admin") && <Button variant="outline" as={Link} to="/lookup"><UserSearch aria-hidden="true" />Find a Person</Button>}
           {canRun ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (

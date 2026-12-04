@@ -1,36 +1,44 @@
 /**
- * Person lookup (web W56, redesign E3, R6): where a person's identifier was found in scheduled
- * sources and in upload scans still holding their files, to answer a request about their data
- * (GDPR Art. 15 and 17, DPDP, CCPA). Admins only, as the API (POST /v1/lookup, named sign-in;
- * every lookup recorded: who, data type, how many).
+ * Person lookup (web W56, redesign E3, R6; web W112: the person's "person basis flow"): one data
+ * subject, found by several of their identifiers at once (an e-mail, a phone number, a national ID),
+ * to answer a request about their data (GDPR Art. 15 and 17, DPDP, CCPA). Admins only, as the API
+ * (POST /v1/lookup/person, named sign-in; each identifier recorded: who, data type, how many).
  *
- * The value is typed, sent in the request body only and cleared from the field after every
+ * Three steps on one page: identify the person, see where their data is (by place: a source's table,
+ * file or message, or an upload's file, with the identifiers found there), then act (review a
+ * source's findings, or review and redact an upload's file). A place's other data types are listed
+ * apart and called the place's: a table holds many people.
+ *
+ * The values are typed, sent in the request body only and cleared from every field after every
  * outcome (matches, none, or an error); autocomplete off, never in the address or the browser's
- * storage, never shown back. Sources and uploads are answered apart (web K15: a source counts
- * values, an upload counts places in a file). No match is not absence: the value may be in
- * something not read, or not detected, and sources or upload scans awaiting a rescan cannot be
- * compared (they are named). A deleted upload is never searched.
+ * storage, never shown back. Sources and uploads are counted apart (web K15). No match is not
+ * absence: the value may be in something not read, or not detected, and sources or upload scans
+ * awaiting a rescan cannot be compared (they are named).
  */
-import { Search } from "lucide-react";
+import { Plus, Search, X } from "lucide-react";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { LookupMatch, LookupResult } from "../api/types";
+import type { PersonPlaceSource, PersonPlaceUpload, PersonResult } from "../api/types";
 import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
-import { Button, Input, Select } from "../ds";
+import { Badge, Button, Input, Select } from "../ds";
 import { formatDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { RoleBanner } from "../session/SessionGate";
 
-const STATUS: Record<LookupMatch["status"], string> = {
+const MAX_IDENTIFIERS = 10;  // audit/person.MAX_IDENTIFIERS
+
+const STATUS: Record<PersonPlaceSource["status"], string> = {
   current: "Found in the latest run", unverified: "Not read in the latest run",
   not_detected: "Not found in the latest run", asset_not_listed: "No longer listed",
 };
 
-/** Found now (current, not marked a false positive) first; the rest after, with their status. */
-const held = (m: LookupMatch) => m.status === "current" && !m.suppressed;
+/** Held now: an upload's file, or a source place found in its latest read and not marked a false
+ *  positive. These come first and are what the summary counts. */
+const held = (p: PersonPlaceSource | PersonPlaceUpload) =>
+  p.kind === "upload" || (p.status === "current" && !p.suppressed);
 
 function problemOf(caught: unknown): string {
   const code = caught instanceof ApiError ? caught.code : "unexpected_error";
@@ -39,13 +47,15 @@ function problemOf(caught: unknown): string {
   return `${copy.title} ${copy.fix}`.trim();
 }
 
+interface Row { key: number; entity: string; value: string }
+
 export function Lookup() {
   const catalog = usePoll(api.catalog, null);
   const history = usePoll(api.lookups, null);
-  const [entity, setEntity] = useState("");
-  const [value, setValue] = useState("");
+  const [rows, setRows] = useState<Row[]>([{ key: 0, entity: "", value: "" }]);
+  const nextKey = useRef(1);
   const [pending, setPending] = useState(false);
-  const [result, setResult] = useState<LookupResult | null>(null);
+  const [result, setResult] = useState<PersonResult | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const live = useRef(true);
   // Set on every mount: StrictMode mounts twice, and an answer after leaving the page is dropped.
@@ -53,17 +63,20 @@ export function Lookup() {
 
   const types = [...(catalog.data?.data_types ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const typeName = (id: string) => types.find((t) => t.id === id)?.name ?? id;
+  const ready = rows.every((r) => r.entity && r.value.trim());
+  const set = (key: number, change: Partial<Row>) =>
+    setRows((all) => all.map((r) => (r.key === key ? { ...r, ...change } : r)));
 
   async function search(event: FormEvent) {
     event.preventDefault();
-    if (pending || !entity || !value.trim()) return;
+    if (pending || !ready) return;
     setPending(true);
     setProblem(null);
     setResult(null);
-    const sent = value;
-    setValue("");  // cleared on every outcome: the value lives only in this request
+    const sent = rows.map((r) => ({ entity: r.entity, value: r.value }));
+    setRows((all) => all.map((r) => ({ ...r, value: "" })));  // cleared on every outcome
     try {
-      const answer = await api.lookup(entity, sent);
+      const answer = await api.lookupPerson(sent);
       if (live.current) setResult(answer);
     } catch (caught) {
       if (live.current) setProblem(problemOf(caught));
@@ -75,12 +88,9 @@ export function Lookup() {
     }
   }
 
-  const found = (result?.matches ?? []).filter(held);
-  const others = (result?.matches ?? []).filter((m) => !held(m));
-  const sources = new Set(found.map((m) => m.source));
-  const uploads = result?.uploads ?? [];
-  const uploadScans = new Set(uploads.map((u) => u.scan_id));
-  const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const places = result ? [...result.places.filter(held), ...result.places.filter((p) => !held(p))] : [];
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const s = result?.summary;
 
   return (
     <>
@@ -89,92 +99,112 @@ export function Lookup() {
       <RoleBanner need="admin" what="Looking up a person's data" />
 
       <section aria-labelledby="lookup-title" className="card section-pad">
-        <h2 id="lookup-title" className="section-title">Look Up a Value</h2>
-        <form className="lookup-form" onSubmit={(e) => void search(e)} autoComplete="off">
-          <label className="lookup-field">Data type
-            <Select className="h44" size="lg" aria-label="Data type" value={entity} placeholder="Choose a data type"
-                    onValueChange={(v: string) => setEntity(v)}
-                    options={types.map((t) => ({ value: t.id, label: t.name }))} />
-          </label>
-          <label className="lookup-field lookup-field--value">Value
-            <Input className="h44" aria-label="Value" value={value} autoComplete="off" spellCheck={false}
-                   autoCorrect="off" autoCapitalize="off" maxLength={500}
-                   onChange={(e: { target: { value: string } }) => setValue(e.target.value)} />
-          </label>
-          <Button type="submit" variant="default" className="h44" disabled={pending || !entity || !value.trim()}>
-            <Search aria-hidden="true" />{pending ? "Searching…" : "Search"}
-          </Button>
+        <h2 id="lookup-title" className="section-title">1 · Identify the Person</h2>
+        <p className="muted lookup-note">Add each identifier you have for them: an e-mail, a phone number, an ID
+          number. More identifiers find more of their data.</p>
+        <form className="person-form" onSubmit={(e) => void search(e)} autoComplete="off">
+          {rows.map((r, i) => (
+            <div key={r.key} className="lookup-form person-row">
+              <label className="lookup-field">Data type
+                <Select className="h44" size="lg" aria-label={`Data type ${i + 1}`} value={r.entity}
+                        placeholder="Choose a data type" onValueChange={(v: string) => set(r.key, { entity: v })}
+                        options={types.map((t) => ({ value: t.id, label: t.name }))} />
+              </label>
+              <label className="lookup-field lookup-field--value">Value
+                <Input className="h44" aria-label={`Value ${i + 1}`} value={r.value} autoComplete="off"
+                       spellCheck={false} autoCorrect="off" autoCapitalize="off" maxLength={500}
+                       onChange={(e: { target: { value: string } }) => set(r.key, { value: e.target.value })} />
+              </label>
+              {rows.length > 1 && (
+                <Button type="button" variant="ghost" className="h44" aria-label={`Remove identifier ${i + 1}`}
+                        onClick={() => setRows((all) => all.filter((x) => x.key !== r.key))}><X aria-hidden="true" /></Button>
+              )}
+            </div>
+          ))}
+          <div className="person-actions">
+            <Button type="button" variant="outline" className="h44" disabled={rows.length >= MAX_IDENTIFIERS}
+                    onClick={() => setRows((all) => [...all, { key: nextKey.current++, entity: "", value: "" }])}>
+              <Plus aria-hidden="true" />Add Identifier
+            </Button>
+            <Button type="submit" variant="default" className="h44" disabled={pending || !ready}>
+              <Search aria-hidden="true" />{pending ? "Searching…" : "Find This Person"}
+            </Button>
+          </div>
         </form>
         <p className="muted lookup-note">Searches scheduled sources and upload scans still holding their files.
-          The value is sent once and cleared; it is never stored, logged or shown back.</p>
+          Each value is sent once and cleared; it is never stored, logged or shown back. Up to {MAX_IDENTIFIERS} identifiers.</p>
       </section>
 
       {problem && <p role="alert" className="inline-error">{problem}</p>}
 
-      {result && (
-        <section aria-labelledby="where-title" className="card section-pad" aria-live="polite">
-          <h2 id="where-title" className="section-title">Where It Was Found</h2>
-          <p className="lookup-summary">
-            {found.length > 0
-              ? `${typeName(result.entity)}: found in ${found.length} ${found.length === 1 ? "place" : "places"} in ${sources.size} ${sources.size === 1 ? "source" : "sources"}.`
-              : `${typeName(result.entity)}: no match in scheduled sources.`}
-          </p>
-          {found.length === 0 && uploads.length === 0 && (
-            <p className="muted">No match does not mean it isn't held: it may be in something that wasn't read,
-              or wasn't detected.</p>
-          )}
-          {result.matches.length > 0 && (
+      {result && s && (
+        <section aria-labelledby="where-title" className="card section-pad person-where" aria-live="polite">
+          <h2 id="where-title" className="section-title">2 · Where Their Data Is</h2>
+          <dl className="es-figures">
+            <div><dt>Sources</dt><dd className="num">{s.sources}</dd></div>
+            <div><dt>Places in Sources</dt><dd className="num">{s.source_places}</dd></div>
+            <div><dt>Upload Files</dt><dd className="num">{s.upload_files}</dd></div>
+            <div><dt>Data Types There</dt><dd className="num">{s.data_types.length}</dd></div>
+          </dl>
+          <ul className="person-ids" aria-label="Each identifier">
+            {result.identifiers.map((id, i) => (
+              <li key={i}><strong>{typeName(id.entity)}</strong>: {id.sources || id.upload_files
+                ? `${plural(id.sources, "place")} in sources, ${plural(id.upload_files, "upload file")}`
+                : "no match"}</li>
+            ))}
+          </ul>
+          {places.length === 0 ? (
+            <p className="muted">No match does not mean their data isn't held: it may be in something that wasn't
+              read, or wasn't detected.</p>
+          ) : (
             <div className="dv-table">
               <table>
-                <thead><tr><th scope="col">Source</th><th scope="col">Place</th><th scope="col">Status</th></tr></thead>
+                <thead><tr><th scope="col">Where</th><th scope="col">Place</th><th scope="col">Their identifiers</th>
+                  <th scope="col">Also in this place</th><th scope="col">Status</th><th scope="col">Next</th></tr></thead>
                 <tbody>
-                  {[...found, ...others].map((m) => (
-                    <tr key={m.finding_id}>
-                      <td>{m.source}</td>
-                      <td className="muted">{m.locator}{m.structural_path ? ` · ${m.structural_path}` : ""}</td>
-                      <td>{STATUS[m.status]}{m.suppressed ? " · marked a false positive" : ""}</td>
+                  {places.map((p) => (
+                    <tr key={p.kind === "source" ? `s:${p.asset_id}` : `u:${p.file_id}`}>
+                      <td><span className="cell-stack"><span className="cell-strong">{p.kind === "source" ? p.source : p.scan}</span>
+                        <span className="cell-sub">{p.kind === "source" ? "Connected source" : "Upload scan"}</span></span></td>
+                      <td className="muted">{p.kind === "source" ? p.locator : `${p.file} · ${plural(p.places, "place")}`}</td>
+                      <td><span className="person-chips">{p.matched.map((e) => <Badge key={e} variant="accent">{typeName(e)}</Badge>)}</span></td>
+                      <td className="muted">{p.also_found.length ? p.also_found.map(typeName).join(", ") : "Nothing else"}</td>
+                      <td>{p.kind === "source" ? `${STATUS[p.status]}${p.suppressed ? " · marked a false positive" : ""}` : "In the scan's results"}</td>
+                      <td>{p.kind === "source"
+                        ? <Link to={`/findings?scope=sources&source=${encodeURIComponent(p.source)}`}>Review Findings</Link>
+                        : <Link to={`/scans/${p.scan_id}/detections?file=${encodeURIComponent(p.file_id)}`}>Review and Redact</Link>}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
+          <p className="muted lookup-note">"Also in this place" lists the other data types the place holds. A table or
+            shared file holds many people's data, so they may not be this person's.</p>
           {result.awaiting_rescan.length > 0 && (
             <p role="status" className="banner banner-info">
               Not compared yet, awaiting a rescan: {result.awaiting_rescan.join(", ")}. A match there can't be
               ruled out until they run again.
             </p>
           )}
-
-          <h3 className="section-title lookup-subtitle">In Upload Scans</h3>
-          <p className="lookup-summary">
-            {uploads.length > 0
-              ? `Found in ${plural(uploads.length, "file", "files")} in ${plural(uploadScans.size, "upload scan", "upload scans")} still holding their files.`
-              : "No match in upload scans still holding their files."}
-          </p>
-          {uploads.length > 0 && (
-            <div className="dv-table">
-              <table>
-                <thead><tr><th scope="col">Scan</th><th scope="col">File</th>
-                  <th scope="col" className="num">Places</th></tr></thead>
-                <tbody>
-                  {uploads.map((u) => (
-                    <tr key={u.file_id}>
-                      <td>{u.scan}</td>
-                      <td><Link to={`/scans/${u.scan_id}/detections?file=${encodeURIComponent(u.file_id)}`}>{u.file}</Link></td>
-                      <td className="num">{u.places}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
           {result.uploads_awaiting_rescan.length > 0 && (
             <p role="status" className="banner banner-info">
-              Not compared yet, scanned under older rules: {result.uploads_awaiting_rescan.map((s) => s.scan).join(", ")}.
+              Not compared yet, scanned under older rules: {result.uploads_awaiting_rescan.map((u) => u.scan).join(", ")}.
               Scan them again to compare.
             </p>
           )}
+        </section>
+      )}
+
+      {result && places.length > 0 && (
+        <section aria-labelledby="next-title" className="card section-pad">
+          <h2 id="next-title" className="section-title">3 · Act on the Request</h2>
+          <ul className="person-next">
+            <li><strong>Access request:</strong> the places above are where their identifiers were found. Open each
+              to see what is held there.</li>
+            <li><strong>Erasure or correction:</strong> an upload's file can be redacted from Review and Redact. A
+              connected source is never changed by a scan: its owner changes the record, and the next scan shows it gone.</li>
+          </ul>
         </section>
       )}
 

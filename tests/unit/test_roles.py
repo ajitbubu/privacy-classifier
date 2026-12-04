@@ -122,7 +122,7 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
     """A new write route lands here (admin only) until someone lists it."""
     admin_only = {(m, p) for m, p in routes() if api.required_role(m, p) == "admin"}
     assert admin_only == {
-        ("GET", "/v1/lookups"), ("POST", "/v1/lookup"),
+        ("GET", "/v1/lookups"), ("POST", "/v1/lookup"), ("POST", "/v1/lookup/person"),
         ("POST", "/v1/policies"), ("DELETE", "/v1/policies/{policy_id}"),
         ("POST", "/v1/custom-types"), ("DELETE", "/v1/custom-types/{custom_type_id}"),
         # web W50, W51: editing both in place, and trying a pattern before saving it

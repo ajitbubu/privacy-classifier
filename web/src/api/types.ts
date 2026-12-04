@@ -216,6 +216,22 @@ export interface LookupResult {
   entity: string; matches: LookupMatch[]; awaiting_rescan: string[];
   uploads: LookupUpload[]; uploads_awaiting_rescan: { scan_id: string; scan: string }[];
 }
+/** web W112: one person by several identifiers, answered by place. also_found: the other data types
+ *  the place holds (the place's, not proven this person's). */
+export interface PersonPlaceSource {
+  kind: "source"; source: string; asset_id: string; locator: string; coverage: string; matched: string[];
+  finding_ids: string[]; status: LookupMatch["status"]; suppressed: boolean; also_found: string[];
+}
+export interface PersonPlaceUpload {
+  kind: "upload"; scan_id: string; scan: string; file_id: string; file: string; matched: string[];
+  places: number; also_found: string[];
+}
+export interface PersonResult {
+  identifiers: { entity: string; sources: number; upload_files: number }[];
+  places: (PersonPlaceSource | PersonPlaceUpload)[];
+  summary: { sources: number; source_places: number; upload_scans: number; upload_files: number; data_types: string[] };
+  awaiting_rescan: string[]; uploads_awaiting_rescan: { scan_id: string; scan: string }[];
+}
 export interface LookupRecord { actor: string; entity: string; matches: number; looked_up_ms: number }
 
 export interface OutcomeCounts { detected: number; redacted: number; not_redacted: number; awaiting: number }

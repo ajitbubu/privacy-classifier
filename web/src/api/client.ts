@@ -25,6 +25,7 @@ import type {
   InventorySystemPage,
   Limits,
   LookupRecord,
+  PersonResult,
   LookupResult,
   NewCustomType,
   NewReport,
@@ -291,6 +292,9 @@ export const api = {
   // web W56: admins; the value goes in the body only, never the address; each lookup is recorded
   lookup: (entity: string, value: string) => request<LookupResult>("POST", "/v1/lookup", { entity, value }),
   lookups: () => request<{ lookups: LookupRecord[] }>("GET", "/v1/lookups?limit=20"),
+  // web W112: one person by several identifiers; values in the body only, as lookup
+  lookupPerson: (identifiers: { entity: string; value: string }[]) =>
+    request<PersonResult>("POST", "/v1/lookup/person", { identifiers }),
   // web W55: a reviewer's; each fetch is recorded by the API (receipt_viewed)
   receipt: (id: string, fileId: string) => request<Receipt>(
     "GET", `/v1/upload-scans/${encodeURIComponent(id)}/redactions/files/${encodeURIComponent(fileId)}/receipt`),

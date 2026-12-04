@@ -34,6 +34,7 @@ from ..audit.keys import (
     load_source_key,
 )
 from ..audit.lookup import lookup, sources_awaiting_rescan, upload_matches, uploads_awaiting_rescan
+from ..audit.person import MAX_IDENTIFIERS, person_lookup
 from ..connectors.base import mask_locator
 from ..detectors.dictionary import CUSTOM_ENTITY, DictionaryError, custom_detector
 from ..extract.core import (
@@ -2323,6 +2324,34 @@ def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_acto
             "awaiting_rescan": sources_awaiting_rescan(store, body.entity),
             "uploads": uploads,
             "uploads_awaiting_rescan": uploads_awaiting_rescan(store, body.entity)}
+
+
+class PersonIdentifier(BaseModel):
+    entity: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=500)
+
+
+class PersonLookup(BaseModel):
+    identifiers: list[PersonIdentifier] = Field(min_length=1, max_length=MAX_IDENTIFIERS)
+
+
+@app.post("/v1/lookup/person", response_model=None)
+def lookup_person(body: PersonLookup, request: Request, actor: str = Depends(named_actor),
+                  store: Store = Depends(job_store)) -> Any:
+    """web W112: one person found by several identifiers, answered by place (audit/person.py).
+    As /v1/lookup: admins with their own sign-in, values fingerprinted in memory and never
+    stored, logged or returned; each identifier recorded (who, data type, matches) before the
+    answer leaves."""
+    keyring = request.app.state.keyring
+    if keyring is None:
+        raise HTTPException(503, "hmac_key_unavailable")
+    try:
+        answer, audit = person_lookup(store, keyring, [(i.entity, i.value) for i in body.identifiers])
+    except ScanError:
+        raise HTTPException(422, "unknown_data_type") from None
+    for entity, matches in audit:
+        store.record_lookup(actor, entity, matches)
+    return answer
 
 
 @app.get("/v1/lookups", dependencies=[Depends(named_actor)], response_model=None)

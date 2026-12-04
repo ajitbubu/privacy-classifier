@@ -150,6 +150,16 @@ describe("Overview", () => {
     }
   });
 
+  // web W112: the person flow starts from the Overview, for an admin only (as the lookup API)
+  it("offers Find a Person to an admin only", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    await screen.findByRole("region", { name: "Data Sources" });
+    expect(screen.queryByRole("link", { name: "Find a Person" })).toBeNull();
+    render(<AsRole role="admin"><MemoryRouter><Overview /></MemoryRouter></AsRole>);
+    expect((await screen.findByRole("link", { name: "Find a Person" })).getAttribute("href")).toBe("/lookup");
+  });
+
   it("words every kind of attention item", () => {
     expect(attentionCopy({ kind: "secrets", tone: "warning", items: 2, values: 1 }).fix)
       .toBe("2 items in uploads not redacted, 1 value in connected sources. Review them and rotate them.");

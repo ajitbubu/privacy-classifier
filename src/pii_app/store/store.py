@@ -2198,6 +2198,37 @@ class Store:
                 .order_by(scans.c.created_ms.desc(), scans.c.id, scan_files.c.ordinal)
             ).all())
 
+    def assets_entities(self, asset_ids: list[str]) -> dict[str, set[str]]:
+        """web W112: the data types each asset's latest read found, not suppressed. Types only."""
+        out: dict[str, set[str]] = {a: set() for a in asset_ids}
+        if not asset_ids:
+            return out
+        with self._read() as conn:
+            for asset_id, entity in conn.execute(
+                    sa.select(assets.c.id, findings.c.entity).distinct()
+                    .join(assets, findings.c.asset_id == assets.c.id)
+                    .where(assets.c.id.in_(asset_ids))
+                    .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                    .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))).all():
+                out[str(asset_id)].add(str(entity))
+        return out
+
+    def file_entities(self, file_ids: list[str]) -> dict[str, set[str]]:
+        """web W112: the data types an upload file's current results hold. Types only."""
+        out: dict[str, set[str]] = {f: set() for f in file_ids}
+        if not file_ids:
+            return out
+        with self._read() as conn:
+            for file_id, entity in conn.execute(
+                    sa.select(scan_files.c.id, findings.c.entity).distinct()
+                    .select_from(occurrences)
+                    .join(scan_files, (occurrences.c.scan_file_id == scan_files.c.id)
+                          & (occurrences.c.run_id == scan_files.c.run_id))
+                    .join(findings, occurrences.c.finding_id == findings.c.id)
+                    .where(scan_files.c.id.in_(file_ids))).all():
+                out[str(file_id)].add(str(entity))
+        return out
+
     def uploads_awaiting_rescan(self, entity: str, normalization_version: str) -> list[Any]:
         """Upload scans still holding files whose current findings of this entity were
         fingerprinted under other normalization rules: they cannot be compared until scanned

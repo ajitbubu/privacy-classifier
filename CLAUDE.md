@@ -280,6 +280,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - audit/lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
   in scheduled sources and, apart, in upload scans still holding their files, matched by its fingerprint; the value is never stored, logged or returned; sources
   not yet rescanned after a normalization change are named (awaiting_rescan)
+- audit/person.py (web W112): one person by several identifiers (POST /v1/lookup/person), answered
+  by place; a place's other data types listed apart; no stored profile, each identifier audited
+- api/dashboard.py (web W111): the Overview's estate cards: sources by family (FAMILIES), objects by
+  the inventory's shapes, how far they were read
 - jobs/discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
 - jobs/alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424
