@@ -192,7 +192,7 @@ const TABLE: Record<string, ErrorCopy> = {
   page_not_found: { title: "The file has no page with that number.", fix: "Go back to the first page." },
   page_unreadable: { title: "This page couldn't be drawn.", fix: "Its findings are still in the tables below." },
   image_unreadable: { title: "This image couldn't be read.", fix: "Its findings are still in the tables below." },
-  // web W109: an image scanned without a redacted copy (BMP, GIF, WebP, HEIC) has no "after" page
+  // web W109: an image scanned without a redacted copy (BMP, GIF, WebP) has no "after" page
   format_not_supported: { title: "This file type is scanned, but no redacted copy of it is written.",
                           fix: "Save it as PNG or JPEG and scan it again for a redacted copy." },
   source_map_mismatch: { title: "The page reads differently now than when it was scanned.",

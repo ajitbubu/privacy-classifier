@@ -200,12 +200,14 @@ def test_a_heic_photo_without_the_extra_fails(monkeypatch):
     assert error.value.code == "format_extra_missing"
 
 
-# web W108
-def test_heic_is_accepted_for_scanning_but_not_redacted():
+# web W108; W110: redacted too, the copy a JPEG (redact_image.WRITTEN_AS)
+def test_heic_is_accepted_for_scanning_and_redacted_as_a_jpeg():
     from pii_app.transform.redact import WRITERS
+    from pii_app.transform.redact_image import WRITTEN_AS
 
     assert {".heic", ".heif"} <= core.ALLOWED
-    assert not {".heic", ".heif"} & set(WRITERS)
+    assert {".heic", ".heif"} <= set(WRITERS)
+    assert WRITTEN_AS == {".heic": ".jpg", ".heif": ".jpg"}
     head = (FIXTURES / "photo.heic").read_bytes()[:64]
     check_signature(".heic", head)
     check_signature(".heif", head)

@@ -201,7 +201,7 @@ def test_a_text_file_has_no_page(client):  # noqa: F811
                       headers=NAMED).status_code == 422
 
 
-# web W109: an image scanned without a redacted copy (WebP here; BMP, GIF, HEIC alike) is
+# web W109: an image scanned without a redacted copy (WebP here; BMP and GIF alike) is
 # shown as its page for review: its detections placed and painted out, no "after" picture
 # and nothing listed as redacted, since no copy is written
 @needs_tesseract
@@ -221,18 +221,20 @@ def test_a_scan_only_image_is_shown_as_its_page_without_a_copy(client, ocr_on): 
     assert ("original_viewed", "alex") in events(client, scan_id)
 
 
-# web W109, W108: an iPhone photo is shown as its page (the `heic` extra)
+# web W109, W110: an iPhone photo is shown as its page (the `heic` extra), its copy as the
+# JPEG writer draws it
 @needs_tesseract
 def test_a_heic_photo_is_shown_as_its_page(client, ocr_on):  # noqa: F811
     pytest.importorskip("pi_heif")
     data = (Path(__file__).parent.parent / "fixtures" / "photo.heic").read_bytes()
     scan_id = scanned_with_ocr(client, [("IMG_0001.heic", data)])
     body = page_of(client, scan_id).json()
-    assert body["unavailable_reason"] is None
-    assert body["after"] is None and body["after_reason"] == "format_not_supported"
+    assert body["unavailable_reason"] is None and body["after_reason"] is None
     phone = next(d for d in body["detections"] if d["entity"] == "PHONE")
     assert phone["rects"] and "555-123-4567" not in json.dumps(body)
-    assert all(light(centre(picture(body["before"]), rect)) for rect in phone["rects"])
+    before, after = picture(body["before"]), picture(body["after"])
+    assert all(light(centre(before, rect)) for rect in phone["rects"])
+    assert all(dark(centre(after, rect)) for rect in phone["rects"])
 
 
 # web W109: without the extra a HEIC page fails with its reason, never an empty page

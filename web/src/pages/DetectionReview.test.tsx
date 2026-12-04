@@ -328,8 +328,8 @@ describe("Detection Review", () => {
       "GET /v1/upload-scans/s1/files/f4/document": { ...doc(false), file_id: "f4", sections: [],
                                                       unavailable_reason: "format_not_viewable" },
       "GET /v1/upload-scans/s1/files/f4/pages/1": { file_id: "f4", name: "IMG_1.heic", page: 1, pages: 1,
-        method: "image_ocr", width: 10, height: 10, before: btoa("x"), after: null,
-        after_reason: "format_not_supported", unplaced: [], unavailable_reason: null, redactions: [],
+        method: "image_ocr", width: 10, height: 10, before: btoa("x"), after: btoa("x"),
+        after_reason: null, unplaced: [], unavailable_reason: null, redactions: [],
         detections: [{ ...SPANS[0], where: "Page 1 · read from the picture", shape: "XXXX XXXXX",
                        rects: [[0.1, 0.1, 0.5, 0.2]] }] },
     });

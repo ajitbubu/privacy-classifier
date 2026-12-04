@@ -294,6 +294,17 @@ def test_member_names_are_flat_and_unique():
     assert _member_names(files) == ["a.txt", "a (2).txt", "b", "b (2)", "file"]
 
 
+# web W110: a HEIC/HEIF photo's copy is a JPEG, and is named for it
+def test_a_photo_written_as_another_type_is_named_for_it():
+    from pii_app.transform.redact_image import copy_extension, copy_name
+
+    files = [{"display_name": n} for n in ("IMG_1.heic", "IMG_1.HEIF", "IMG_1.jpg", "a.png")]
+    assert _member_names(files) == ["IMG_1.jpg", "IMG_1 (2).jpg", "IMG_1 (3).jpg", "a.png"]
+    assert [copy_name(n) for n in ("x.heic", "heic", ".heic", "v1.heic/notes")] == [
+        "x.jpg", "heic", ".heic", "v1.heic/notes"]
+    assert (copy_extension(".heic"), copy_extension(".png")) == (".jpg", ".png")
+
+
 def test_partly_scanned_email_is_redacted_when_only_attachments_were_skipped(env):  # noqa: F811
     from test_redact import EML_DOC
 

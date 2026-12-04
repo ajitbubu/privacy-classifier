@@ -54,8 +54,7 @@ log = logging.getLogger(__name__)
 
 # web W109: the images that are scanned but have no redacted copy (web W18, W108) are shown
 # as pages too, for review; their "after" picture is None (format_not_supported).
-VIEW_IMAGES = {**IMAGE_FORMATS, ".bmp": "BMP", ".gif": "GIF", ".webp": "WEBP",
-               ".heic": "HEIF", ".heif": "HEIF"}
+VIEW_IMAGES = {**IMAGE_FORMATS, ".bmp": "BMP", ".gif": "GIF", ".webp": "WEBP"}
 PAGE_FORMATS = frozenset(VIEW_IMAGES) | {".pdf"}
 DISPLAY_MAX = 1600  # the longest side of a page image sent to the browser, in pixels
 PAINT = (255, 255, 255)  # what a detected value is painted out with on screen
