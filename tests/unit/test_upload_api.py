@@ -478,7 +478,7 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/upload-scans/s/files/f/pages/{page}"),  # web W40
     ("GET", "/v1/catalog"), ("GET", "/v1/limits"), ("POST", "/v1/scans"),
     ("PUT", "/v1/findings/x/suppression"), ("DELETE", "/v1/findings/x/suppression"),
-    ("GET", "/v1/sources/share/suppressions"), ("POST", "/v1/lookup"),
+    ("GET", "/v1/sources/share/suppressions"), ("POST", "/v1/lookup"), ("POST", "/v1/lookup/person"),
     ("POST", "/v1/detokenize"), ("POST", "/v1/vault/erase"),  # gap T26c
     ("GET", "/v1/lookups"), ("GET", "/v1/session"), ("DELETE", "/v1/session"),
     ("GET", "/v1/policies"), ("POST", "/v1/policies"), ("DELETE", "/v1/policies/p"),
@@ -503,6 +503,7 @@ ROUTES_NEEDING_A_KEY = [
     ("PUT", "/v1/saved-sources/n/schedule"), ("POST", "/v1/sources/n/scan"),  # web W23
     ("PUT", "/v1/sources/n/owner"),  # web W61
     ("GET", "/v1/inventory"), ("GET", "/v1/inventory/sources/n"), ("GET", "/v1/inventory/export"),  # web W62
+    ("GET", "/v1/inventory/sources/n/objects"),  # web W113
 ]
 # Signing in is the one route that takes no key header or cookie: the key is its body.
 PUBLIC_ROUTES = [("POST", "/v1/session")]

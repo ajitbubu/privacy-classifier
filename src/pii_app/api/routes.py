@@ -15,7 +15,18 @@ from dataclasses import dataclass
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, unquote
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Path, Query, Request, UploadFile
+from fastapi import (
+    Body,
+    Depends,
+    FastAPI,
+    File,
+    Header,
+    HTTPException,
+    Path,
+    Query,
+    Request,
+    UploadFile,
+)
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from starlette.concurrency import run_in_threadpool
@@ -34,6 +45,7 @@ from ..audit.keys import (
     load_source_key,
 )
 from ..audit.lookup import lookup, sources_awaiting_rescan, upload_matches, uploads_awaiting_rescan
+from ..audit.person import MAX_IDENTIFIERS, person_lookup
 from ..connectors.base import mask_locator
 from ..detectors.dictionary import CUSTOM_ENTITY, DictionaryError, custom_detector
 from ..extract.core import (
@@ -51,6 +63,7 @@ from ..extract.core import (
 )
 from ..jobs import saved as saved_sources
 from ..jobs.folders import FolderError, browse, check_folder
+from ..jobs.jobs import ScanOptions
 from ..jobs.oauth import SignInError, SignIns, sign_in_base
 from ..jobs.report import write_scan_report
 from ..jobs.schedule import ScanSchedule
@@ -98,7 +111,15 @@ from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from . import inventory_export
 from .findings import export_csv, finding_detail, list_findings
-from .inventory import GROUPS, OBJECT_GROUPS, SHAPES, Filters, inventory, system_objects
+from .inventory import (
+    GROUPS,
+    OBJECT_GROUPS,
+    SHAPES,
+    Filters,
+    inventory,
+    scan_objects,
+    system_objects,
+)
 from .overview import overview as build_overview
 from .redaction_overview import redaction_overview
 from .reports import ReportError, build_report
@@ -662,10 +683,20 @@ def create_folder_source(body: FolderSourceBody, request: Request,
         raise
 
 
+def _scan_choices(body: ScanOptions | None) -> dict[str, Any] | None:
+    """web W113: a Scan Now's choices for that scan, checked before they are queued."""
+    if body is None:
+        return None
+    if body.data_types and not all(is_data_type(entity) for entity in body.data_types):
+        raise HTTPException(422, "unknown_data_type")
+    return body.model_dump(exclude_defaults=True) or None
+
+
 @app.post("/v1/folder-sources/{name}/scan", status_code=202, response_model=None)
 def scan_folder_source(name: str, actor: str = Depends(authenticate),
-                       up: Uploads = Depends(uploads)) -> Any:
-    if not up.store.request_folder_scan(name, actor):
+                       up: Uploads = Depends(uploads),
+                       body: ScanOptions | None = Body(default=None)) -> Any:
+    if not up.store.request_folder_scan(name, actor, _scan_choices(body)):
         raise HTTPException(404, "folder_source_not_found")
     return {"requested": True}
 
@@ -1104,8 +1135,9 @@ def test_saved_source(name: str, body: SavedSourceTest, request: Request,
 
 @app.post("/v1/saved-sources/{name}/scan", status_code=202, response_model=None)
 def scan_saved_source(name: str, actor: str = Depends(authenticate),
-                      up: Uploads = Depends(uploads)) -> Any:
-    if not up.store.request_folder_scan(name, actor):
+                      up: Uploads = Depends(uploads),
+                      body: ScanOptions | None = Body(default=None)) -> Any:
+    if not up.store.request_folder_scan(name, actor, _scan_choices(body)):
         raise _source_error("saved_source_not_found")
     return {"requested": True}
 
@@ -2244,6 +2276,16 @@ def get_inventory_system(name: str, request: Request,
     return view
 
 
+# web W113: Choose Data's object list for one scan of a source (names masked, never a value)
+@app.get("/v1/inventory/sources/{name}/objects", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_scan_objects(name: str, store: Store = Depends(job_store)) -> Any:
+    view = scan_objects(store, name)
+    if view is None:
+        raise HTTPException(404, "source_not_found")
+    return view
+
+
 @app.get("/v1/inventory/export", response_model=None)
 def get_inventory_export(request: Request, format: Literal["csv", "xlsx"] = "csv",
                          level: Literal["systems", "objects"] = "systems",
@@ -2323,6 +2365,34 @@ def lookup_value(body: Lookup, request: Request, actor: str = Depends(named_acto
             "awaiting_rescan": sources_awaiting_rescan(store, body.entity),
             "uploads": uploads,
             "uploads_awaiting_rescan": uploads_awaiting_rescan(store, body.entity)}
+
+
+class PersonIdentifier(BaseModel):
+    entity: str = Field(min_length=1, max_length=100)
+    value: str = Field(min_length=1, max_length=500)
+
+
+class PersonLookup(BaseModel):
+    identifiers: list[PersonIdentifier] = Field(min_length=1, max_length=MAX_IDENTIFIERS)
+
+
+@app.post("/v1/lookup/person", response_model=None)
+def lookup_person(body: PersonLookup, request: Request, actor: str = Depends(named_actor),
+                  store: Store = Depends(job_store)) -> Any:
+    """web W112: one person found by several identifiers, answered by place (audit/person.py).
+    As /v1/lookup: admins with their own sign-in, values fingerprinted in memory and never
+    stored, logged or returned; each identifier recorded (who, data type, matches) before the
+    answer leaves."""
+    keyring = request.app.state.keyring
+    if keyring is None:
+        raise HTTPException(503, "hmac_key_unavailable")
+    try:
+        answer, audit = person_lookup(store, keyring, [(i.entity, i.value) for i in body.identifiers])
+    except ScanError:
+        raise HTTPException(422, "unknown_data_type") from None
+    for entity, matches in audit:
+        store.record_lookup(actor, entity, matches)
+    return answer
 
 
 @app.get("/v1/lookups", dependencies=[Depends(named_actor)], response_model=None)

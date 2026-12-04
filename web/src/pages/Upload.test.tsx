@@ -154,7 +154,9 @@ describe("Upload", () => {
     await user.click(within(where).getByRole("button", { name: /^A Connected Source/ }));
     expect(await screen.findByRole("heading", { name: "Pick a Connected Source" })).toBeTruthy();
     expect(screen.queryByText("Browse Files")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Continue to Configure/ })).toBeNull();
+    // web W113: in the header and the footer, off until a source is picked
+    const continues = screen.getAllByRole("button", { name: /Continue to Configure/ }) as HTMLButtonElement[];
+    expect(continues.map((b) => b.disabled)).toEqual([true, true]);
   });
 
   // web W80: the Sentinel F1's Summary, real rows only (no estimated time)

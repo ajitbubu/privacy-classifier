@@ -58,7 +58,15 @@ from ..pipeline import Pipeline
 from ..settings import Settings
 from ..store.store import Store
 from .folders import FolderError, check_folder, folder_job
-from .jobs import Job, JobConfigError, RunnerConfig, build_connector, probe_source, run_job
+from .jobs import (
+    Job,
+    JobConfigError,
+    RunnerConfig,
+    ScanOptions,
+    build_connector,
+    probe_source,
+    run_job,
+)
 
 log = logging.getLogger(__name__)
 
@@ -1527,6 +1535,17 @@ def test_draft(kind: str, form: dict[str, Any], credentials: dict[str, str],
 
 # --- the worker's step -----------------------------------------------------------------
 
+def _options(raw: Any) -> ScanOptions | None:
+    """web W113: a request's stored choices. Ones that no longer read refuse the run
+    (scan_options_invalid), never run with the source's whole settings instead."""
+    if raw is None:
+        return None
+    try:
+        return ScanOptions.model_validate(raw)
+    except ValidationError:
+        raise JobConfigError("scan_options_invalid") from None
+
+
 class SavedScans:
     """The upload worker's saved-source step (folder sources since gap T59, every kind
     since web W24): claim one requested or due source and run it. The worker calls it only
@@ -1574,18 +1593,19 @@ class SavedScans:
         beat = threading.Thread(target=self._beat, args=(stop,), daemon=True)
         beat.start()
         try:
+            options = _options(source.get("request_options"))  # web W113: this scan's choices
             if source["kind"] == "fs" and not source["settings"]:
                 # gap T59's folder source: checked again (a link now, or PII_SCAN_ROOTS changed)
                 check_folder(source["root"], self.settings.scan_roots)
                 run_job(folder_job(source), store=self.store, pipeline=self._pipeline(),
                         keyring=self.keyring, settings=self.settings, config=self._config(),
-                        started_by=source.get("requested_by"))
+                        started_by=source.get("requested_by"), options=options)
             else:
                 with prepared(source, self.source_key, self.settings,  # web W43d
                               keep_rotated(self.store, self.source_key, source)) as job:
                     run_job(job, store=self.store, pipeline=self._pipeline(),
                             keyring=self.keyring, settings=self.settings, config=self._config(),
-                            started_by=source.get("requested_by"))
+                            started_by=source.get("requested_by"), options=options)
         except (FolderError, JobConfigError, SavedSourceError) as exc:
             log.warning("saved source not run", extra={"code": exc.code})
             self.store.record_source_event(source["name"], source["kind"], "run_refused",

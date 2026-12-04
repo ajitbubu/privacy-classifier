@@ -134,7 +134,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   name patterns for names only; settings.source_hosts, saved.host_allowed); Test Connection
   (jobs.probe_source, SFTP host keys confirmed, never trusted on first use); each kind's sign-in
   methods (saved.METHODS, web W43a: the panel is built around them; settings `auth_method`);
-  SavedScans runs them in the worker; store table folder_sources (migration 0023) and source_events
+  SavedScans runs them in the worker; store table folder_sources (migration 0023) and source_events;
+  a Scan Now may carry choices for that scan only (web W113: jobs.ScanOptions, request_options, migration
+  0035): objects not chosen keep their last read, other data types' findings are carried forward
 - extract/isolation.py: child process with time/memory limits for untrusted parsing
 - transform/results.py: results totals (detected = redacted + not redacted + awaiting)
   A finding that needs review starts as Keep (store._resolve, provenance
@@ -281,6 +283,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - audit/lookup.py: data-subject lookup (POST /v1/lookup): where a given value was found,
   in scheduled sources and, apart, in upload scans still holding their files, matched by its fingerprint; the value is never stored, logged or returned; sources
   not yet rescanned after a normalization change are named (awaiting_rescan)
+- audit/person.py (web W112): one person by several identifiers (POST /v1/lookup/person), answered
+  by place; a place's other data types listed apart; no stored profile, each identifier audited
+- api/dashboard.py (web W111): the Overview's estate cards: sources by family (FAMILIES), objects by
+  the inventory's shapes, how far they were read
 - jobs/discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
 - jobs/alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424

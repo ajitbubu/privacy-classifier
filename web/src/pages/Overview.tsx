@@ -18,15 +18,20 @@
  * range (7 days, 30 days, 8 weeks, 90 days: the weekly chart's buckets; the totals are all
  * time, and say so), Files Scanned back in the tiles, the awaiting card opening the redaction
  * preview, Risk Hotspots' All Sources, and each pack's region.
+ *
+ * web W111 (the user's dashboard picture): four estate cards under the attention list (Data
+ * Sources by type, Data Objects by shape, Sensitive Data by Category with an Uploads / Connected
+ * Sources tab in place of the old uploads-only card, Discovery Coverage); components/EstateCards.
  */
-import { Database, EyeOff, FileText, Plus, Search, TriangleAlert } from "lucide-react";
+import { Database, EyeOff, FileText, Plus, Search, TriangleAlert, UserSearch } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api } from "../api/client";
 import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types";
-import { CATEGORY_LABELS, CATEGORY_SHORT } from "../categories";
-import { CountTile, redactedShare } from "../components/CountTile";
+import { CATEGORY_SHORT } from "../categories";
+import { redactedShare } from "../components/CountTile";
+import { EstateCards } from "../components/EstateCards";
 import { niceMax, WeeklyBarChart, WeeklyLegend } from "../components/WeeklyBarChart";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
@@ -89,10 +94,10 @@ export function Overview() {
   const [weeks, setWeeks] = useState("8");
   const { data, error } = usePoll(() => api.overview(Number(weeks)), 30_000, [weeks]);
   const actor = useSession().session?.actor;
-  const canRun = useCan()("reviewer");
+  const can = useCan();
+  const canRun = can("reviewer");
   const uploads = data?.uploads;
   const bars = (data?.weeks ?? []).map((w, i) => ({ label: `W${i + 1}`, found: w.found, redacted: w.redacted }));
-  const open = uploads ? uploads.found - uploads.redacted : 0;
 
   return (
     <>
@@ -103,6 +108,8 @@ export function Overview() {
           <Select size="lg" value={weeks} aria-label="Date range"
                   options={PERIODS}
                   onValueChange={(value: string) => setWeeks(value)} />
+          {/* web W112: the person flow starts here for an admin */}
+          {can("admin") && <Button variant="outline" as={Link} to="/lookup"><UserSearch aria-hidden="true" />Find a Person</Button>}
           {canRun ? (
             <Button variant="default" as={Link} to="/scans/new"><Plus aria-hidden="true" />New Scan</Button>
           ) : (
@@ -166,6 +173,9 @@ export function Overview() {
         </section>
       )}
 
+      {/* web W111: sources by type, objects by shape, data by category, how far it was read */}
+      {data && <EstateCards data={data} />}
+
       <div className="ov-row">
         <section aria-labelledby="trend-title" className="card section-pad ov-wide">
           <div className="section-bar">
@@ -177,21 +187,6 @@ export function Overview() {
           </div>
           {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
         </section>
-        <section aria-labelledby="cat-title" className="card section-pad ov-cats ov-narrow">
-          <div>
-            <h2 id="cat-title" className="section-title">Sensitive Data by Category</h2>
-            <p className="page-lede">Items in uploads. Light bar is everything found; solid bar is what's redacted.</p>
-          </div>
-          {data?.categories.map((c) => (
-            <CountTile key={c.id} label={CATEGORY_LABELS[c.id]} category={c.id} found={c.found} redacted={c.redacted} />
-          ))}
-          {uploads && (
-            <p className="num ov-total">
-              Total: {format(uploads.redacted)} of {format(uploads.found)} redacted. {format(open)} still need action.
-            </p>
-          )}
-        </section>
-
       </div>
 
       <div className="ov-row">

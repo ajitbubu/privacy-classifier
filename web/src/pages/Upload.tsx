@@ -114,6 +114,8 @@ export function Upload() {
   const [dragging, setDragging] = useState(false);  // web W72: the drop area's drag-over state
   const [problem, setProblem] = useState<string | null>(null);
   const canRun = useCan()("reviewer");
+  // web W113: in source mode the header's Continue to Configure is the source mode's own
+  const [sourceNext, setSourceNext] = useState<{ enabled: boolean; go: () => void } | null>(null);
 
   // Files dropped before the limits arrive wait here instead of being lost.
   const early = useRef<File[]>([]);
@@ -187,6 +189,8 @@ export function Upload() {
         meta="Pick where the data is: files you upload, or a database, app or storage you have connected."
         actions={mode === "upload" ? <Button variant="default" size="xl" disabled={!canContinue} onClick={() => void goNext()}>
           Continue to Configure<ArrowRight aria-hidden="true" />
+        </Button> : sourceNext ? <Button variant="default" size="xl" disabled={!sourceNext.enabled} onClick={sourceNext.go}>
+          Continue to Configure<ArrowRight aria-hidden="true" />
         </Button> : undefined} />
 
       <Steps current={1} />
@@ -213,7 +217,7 @@ export function Upload() {
         </div>
       </section>
 
-      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} /> : <>
+      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} onNext={setSourceNext} /> : <>
       {limitsError && <p role="alert" className="inline-error">
         <CircleAlert aria-hidden="true" />{errorCopy(limitsError.code).title}</p>}
 

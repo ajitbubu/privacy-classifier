@@ -18,6 +18,7 @@ import { RedactionPreview } from "./pages/RedactionPreview";
 import { PreScanStyle, RedactionStyle } from "./pages/RedactionStyle";
 import { Reports } from "./pages/Reports";
 import { Sources } from "./pages/Sources";
+import { SourceScan } from "./pages/SourceScan";
 import { ScanProgress } from "./pages/ScanProgress";
 import { ScanResults } from "./pages/ScanResults";
 import { RunningScans } from "./pages/RunningScans";
@@ -40,6 +41,7 @@ export const ROUTES = {
   lookup: "/lookup",  // web W56 (redesign E3): admins
   runningScans: "/scans",
   upload: "/scans/new",
+  sourceScan: "/scans/new/source",  // web W113: a source scan's Configure and Scan steps
   configure: "/scans/:id/configure",
   style: "/scans/:id/redaction",  // web W32 (K19): the redaction job, after detection
   progress: "/scans/:id",
@@ -71,6 +73,7 @@ export function App() {
           <Route path={ROUTES.lookup} element={<Lookup />} />
           <Route path={ROUTES.runningScans} element={<RunningScans />} />
           <Route path={ROUTES.upload} element={<Upload />} />
+          <Route path={ROUTES.sourceScan} element={<SourceScan />} />
           <Route path={ROUTES.configure} element={<Configure />} />
           <Route path={ROUTES.style} element={<RedactionStyle />} />
           <Route path="/scans/:id/style" element={<PreScanStyle />} />  {/* web W86: the wizard's step 3 */}

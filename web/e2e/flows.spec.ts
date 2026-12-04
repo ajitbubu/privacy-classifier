@@ -593,21 +593,22 @@ test("10b. person lookup: an upload found, no value kept, the lookup recorded", 
   await page.goto("/lookup");
   await expect(page.getByRole("heading", { name: "Person Lookup", level: 1 })).toBeVisible();
   await expect(page.getByText(/Searches scheduled sources and upload scans still holding their files/)).toBeVisible();
-  const type = page.getByRole("group", { name: "Data type" });
+  // web W112: one person by their identifiers, answered by place
+  const type = page.getByRole("group", { name: "Data type 1" });
   await type.getByRole("button").first().click();
   await type.getByRole("option", { name: "Email address" }).click();
-  const field = page.getByRole("textbox", { name: "Value" });
+  const field = page.getByRole("textbox", { name: "Value 1" });
   await expect(field).toHaveAttribute("autocomplete", "off");
   await field.fill(value);
-  const sent = page.waitForRequest((r) => r.url().endsWith("/v1/lookup") && r.method() === "POST");
-  await page.getByRole("main").getByRole("button", { name: "Search", exact: true }).click();
+  const sent = page.waitForRequest((r) => r.url().endsWith("/v1/lookup/person") && r.method() === "POST");
+  await page.getByRole("button", { name: "Find This Person" }).click();
   const request = await sent;
   expect(request.url()).not.toContain("example");
-  expect(request.postDataJSON()).toEqual({ entity: "EMAIL", value });
-  const where = page.getByRole("region", { name: "Where It Was Found" });
-  await expect(where).toContainText("Email address:");
-  await expect(where).toContainText("Found in 1 file in 1 upload scan still holding their files.");
-  await expect(where.getByRole("link", { name: "person.txt" })).toHaveAttribute(
+  expect(request.postDataJSON()).toEqual({ identifiers: [{ entity: "EMAIL", value }] });
+  const where = page.getByRole("region", { name: "2 · Where Their Data Is" });
+  await expect(where.getByRole("list", { name: "Each identifier" })).toContainText("Email address: 0 places in sources, 1 upload file");
+  await expect(where.getByRole("row", { name: /person\.txt/ })).toContainText("Upload scan");
+  await expect(where.getByRole("link", { name: "Review and Redact" })).toHaveAttribute(
     "href", new RegExp(`^/scans/${scanId}/detections\\?file=`));
   await expect(field).toHaveValue("");
   expect(await page.content()).not.toContain(value);

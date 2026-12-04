@@ -216,6 +216,22 @@ export interface LookupResult {
   entity: string; matches: LookupMatch[]; awaiting_rescan: string[];
   uploads: LookupUpload[]; uploads_awaiting_rescan: { scan_id: string; scan: string }[];
 }
+/** web W112: one person by several identifiers, answered by place. also_found: the other data types
+ *  the place holds (the place's, not proven this person's). */
+export interface PersonPlaceSource {
+  kind: "source"; source: string; asset_id: string; locator: string; coverage: string; matched: string[];
+  finding_ids: string[]; status: LookupMatch["status"]; suppressed: boolean; also_found: string[];
+}
+export interface PersonPlaceUpload {
+  kind: "upload"; scan_id: string; scan: string; file_id: string; file: string; matched: string[];
+  places: number; also_found: string[];
+}
+export interface PersonResult {
+  identifiers: { entity: string; sources: number; upload_files: number }[];
+  places: (PersonPlaceSource | PersonPlaceUpload)[];
+  summary: { sources: number; source_places: number; upload_scans: number; upload_files: number; data_types: string[] };
+  awaiting_rescan: string[]; uploads_awaiting_rescan: { scan_id: string; scan: string }[];
+}
 export interface LookupRecord { actor: string; entity: string; matches: number; looked_up_ms: number }
 
 export interface OutcomeCounts { detected: number; redacted: number; not_redacted: number; awaiting: number }
@@ -366,7 +382,18 @@ export interface Overview {
                                           percent: number }[] };
   attention: AttentionItem[];
   truncated: boolean;
+  /** web W111: connected sources by family, families in use only (dashboard.FAMILIES). */
+  source_families: { id: SourceFamily; count: number }[];
+  /** web W111: the inventory's objects (a mailbox is one) and the counted uploads' files. */
+  objects: { total: number; from_sources: number; upload_files: number;
+             shapes: { id: ObjectShape; count: number }[] };
+  /** web W111: objects by how their latest read went; sampled is never "in full". */
+  discovery: { total: number; read_in_full: number; sampled: number; partly_read: number; not_read: number };
 }
+
+export type SourceFamily = "relational" | "file_storage" | "enterprise_apps" | "email_chat" | "non_relational"
+  | "mainframe_legacy" | "other";
+export type ObjectShape = "structured" | "semi_structured" | "unstructured" | "mixed" | "unknown";
 
 /** web W25: findings across uploads (items) or across sources (values); never mixed (K15). */
 export type FindingScope = "uploads" | "sources";
@@ -431,6 +458,17 @@ export interface SourceView {
   job_file: boolean; scheduler_running: boolean;
   /** web W23: a saved source's schedule switch; null for a job file's (the file's). */
   schedule_on: boolean | null;
+}
+
+/** web W113: one Scan Now's choices (jobs.ScanOptions): only these objects, read even when
+ *  unchanged, attached files on or off, only these data types. Left out: the source's own. */
+export interface ScanChoices {
+  objects?: string[]; full_read?: boolean; files?: boolean; data_types?: string[];
+}
+/** web W113: what a scan of a source may choose from (masked names; rows for a table read before). */
+export interface ScanObjects {
+  objects: { name: string; object_type: string; rows: number | null }[]; total: number;
+  choosable: boolean; reason: "mail" | "too_many" | null;
 }
 
 /** web W24: one field of a connector's form, as GET /v1/source-forms describes it. */

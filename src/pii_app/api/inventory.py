@@ -228,22 +228,30 @@ def objects_of(store: Store, source_id: str, source_kind: str, run_id: str | Non
 def summary_of(store: Store, source_id: str, source_kind: str,
                run_id: str | None) -> dict[str, Counter[str]]:
     """A source's shapes and object types with their object counts, cached the same way.
-    Built in one pass without keeping the object rows."""
+    Built in one pass without keeping the object rows. web W111: also its objects by coverage
+    class (a mailbox by its worst-read message), for the Overview's Discovery Coverage."""
     with _lock:
         cached = _summaries.get(source_id)
         if cached is not None and cached[0] == run_id:
             return cached[1]
     shapes: Counter[str] = Counter()
     types: Counter[str] = Counter()
+    coverage: Counter[str] = Counter()
     if source_kind == "m365mail":
-        boxes = {mailbox_of(r["locator"]) for r in store.inventory_assets(source_id)}
+        boxes: dict[str, int] = {}
+        for r in store.inventory_assets(source_id):
+            rank = COVERAGE_ORDER.index(coverage_class(r["coverage"]))
+            box = mailbox_of(r["locator"])
+            boxes[box] = min(boxes.get(box, rank), rank)
         shapes["semi_structured"], types["mailbox"] = len(boxes), len(boxes)
+        coverage.update(COVERAGE_ORDER[rank] for rank in boxes.values())
     else:
         for r in store.inventory_assets(source_id):
             object_type, shape = derive(r["locator"], r["asset_metadata"] or {}, source_kind)
             shapes[shape] += 1
             types[object_type] += 1
-    built = {"shape": +shapes, "object_type": +types}
+            coverage[coverage_class(r["coverage"])] += 1
+    built = {"shape": +shapes, "object_type": +types, "coverage": +coverage}
     with _lock:
         _summaries[source_id] = (run_id, built)
     return built
@@ -417,6 +425,29 @@ def inventory(store: Store, filters: Filters, group: str | None = None) -> dict[
 
 
 # --- one system's objects ---------------------------------------------------------------
+
+CHOOSABLE_MAX = 1000  # jobs.ScanOptions.objects
+
+
+def scan_objects(store: Store, name: str) -> dict[str, Any] | None:
+    """web W113: what a Scan Now may choose from: the objects the source listed last, by masked
+    name (as a run records them), with their kind and, for a table read before, its row count.
+    Mail is chosen by mailbox in the source's settings, not here; a source listing more than
+    CHOOSABLE_MAX objects is read whole. None for an unknown name."""
+    system = next((r for r in _system_rows(store) if r["name"] == name), None)
+    if system is None:
+        return None
+    rows = store.inventory_assets(system["source_id"]) if system["source_id"] else []
+    reason = ("mail" if system["kind"] == "m365mail"
+              else "too_many" if len(rows) > CHOOSABLE_MAX else None)
+    objects = [] if reason else [
+        {"name": r["locator"], "object_type": derive(r["locator"], r["asset_metadata"] or {},
+                                                     system["kind"])[0],
+         "rows": (r["asset_metadata"] or {}).get("rows_total")}
+        for r in rows]
+    return {"objects": objects, "total": len(rows), "choosable": reason is None and bool(rows),
+            "reason": reason}
+
 
 def _mailbox_labels(saved: dict[str, Any] | None, keyring: KeyRing | None) -> dict[str, str]:
     """For admins: masked mailbox tag -> the configured address of a saved mail source, by
