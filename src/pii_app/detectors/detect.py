@@ -17,7 +17,14 @@ from datetime import date
 from pathlib import Path
 from typing import Protocol
 
-from ..resolution.resolve import BY_CONTEXT, NO_DIGITS, REVIEW, UNKNOWN_ISSUER, context_adjustment
+from ..resolution.resolve import (
+    BY_CONTEXT,
+    LICENCE_LAYOUT,
+    NO_DIGITS,
+    REVIEW,
+    UNKNOWN_ISSUER,
+    context_adjustment,
+)
 from ..schema import Detection, ScanError, Segment
 from .identifiers import ID_RULES, ca_dl_provinces, label_before, us_dl_states
 from .model_labels import ModelLabel, default_labels, labels_hash
@@ -769,13 +776,62 @@ def _middle_names_not_repeated(results: list[Detection]) -> list[Detection]:
                     and names.get((d.start, d.end), -1.0) >= (d.score or 0.0))]
 
 
+# gap T110 (the user, 2026-12-03: "Licence layout rule"): the model reads a surname that is
+# also a word ("SAMPLE" on the specimen licences) as the word, and loses a surname with OCR marks
+# after it ("OKAFOR m\u201d \u00a2"). On a text where the model found a licence number and a date of
+# birth, the capitals at the start of the line above a given name that begins its line (after
+# field number 2, if any; field 1 stripped from the surname's line) are a last name, for review
+# only (LICENCE_LAYOUT, never accepted on its own). Card words are never a surname; a span the
+# model already gave as something else is left as it is.
+LICENCE_NUMBERS = frozenset({"DRIVERS_LICENSE", "LICENSE_NUMBER"})
+CARD_WORDS = frozenset({
+    "DL", "DLN", "LIC", "NO", "DOB", "ISS", "EXP", "CLASS", "SEX", "HGT", "WGT", "EYES", "HAIR",
+    "END", "RESTR", "NONE", "USA", "DRIVER", "DRIVERS", "DRIVER'S", "LICENSE", "LICENCE", "ID",
+    "CARD", "REAL", "DD", "AUTO", "IDENTIFICATION", "STATE", "DEPARTMENT", "MOTOR", "VEHICLES",
+    "GENDER", "DONOR", "VETERAN"})
+_GIVEN_START = re.compile(r"(?:2[,.]?)?[ \t]*")
+_SURNAME = re.compile(r"[ \t]*(?:1[,.]?[ \t]*)?([A-Z][A-Z'-]+(?:[ \t]+[A-Z][A-Z'-]+)*)")
+_CAPITALS = re.compile(r"[A-Z][A-Z'-]+")
+
+
+def _licence_surnames(results: list[Detection], text: str, segment_id: str,
+                      detector: str) -> list[Detection]:
+    entities = {d.entity for d in results}
+    if "DATE_OF_BIRTH" not in entities or not entities & LICENCE_NUMBERS:
+        return results
+    added: list[Detection] = []
+    for given in (d for d in results if d.entity == "FIRST_NAME"):
+        line_start = text.rfind("\n", 0, given.start) + 1
+        if not _GIVEN_START.fullmatch(text, line_start, given.start):
+            continue
+        above_end = len(text[:line_start].rstrip())
+        above_start = text.rfind("\n", 0, above_end) + 1
+        match = _SURNAME.match(text, above_start, above_end)
+        if match is None:
+            continue
+        kept = []  # the leading words that are not card words
+        for word in _CAPITALS.finditer(text, match.start(1), match.end(1)):
+            if word.group() in CARD_WORDS:
+                break
+            kept.append(word)
+        if not kept:
+            continue
+        start, end = kept[0].start(), kept[-1].end()
+        if any(d.start < end and start < d.end for d in results + added):
+            continue  # the model gave it already (as a name or as something else)
+        added.append(Detection(segment_id=segment_id, start=start, end=end, entity="LAST_NAME",
+                               detector=detector, validation=LICENCE_LAYOUT))
+    return results + added
+
+
 class GLiNER2Detector:
     # 2.2.0: number-type spans without a digit need review (web W35); 2.3.0: a criminal record's
     # leading article is not part of it (gap T68); 2.4.0: nor a tax ID's label (gap T76);
     # 2.5.0: a name is not read as a special category, a card expiry as a date or a security
     # code as a secret (gap T77); 2.6.0: a span holding "@" is not a date (gap T81); 2.7.0: a
-    # middle name is not the first or last name's span again (gap T109)
-    name = "gliner2/2.7.0"
+    # middle name is not the first or last name's span again (gap T109); 2.8.0: a licence's
+    # surname from its layout, for review (gap T110)
+    name = "gliner2/2.8.0"
     labels: tuple[ModelLabel, ...] = DEFAULT_GLINER_LABELS
 
     def __init__(self, model_path: str, labels: tuple[ModelLabel, ...] | None = None,
@@ -922,4 +978,5 @@ class GLiNER2Detector:
         results = _names_are_not_categories(results)  # gap T77
         results = _dates_are_not_emails(results, segment.text)  # gap T81
         results = _middle_names_not_repeated(results)  # gap T109
+        results = _licence_surnames(results, segment.text, segment.id, self.name)  # gap T110
         return _needs_digits(_compose_addresses(results, segment.text), segment.text)

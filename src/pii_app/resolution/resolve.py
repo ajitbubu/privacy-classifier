@@ -39,8 +39,11 @@ NO_DIGITS = "model_candidate_no_digits_needs_review"
 # do, with no card word before it (an ID's document number, an account): maybe a card, never
 # settled here; a person decides, as for NO_DIGITS.
 UNKNOWN_ISSUER = "card_checksum_unknown_issuer_needs_review"  # no evidence word (merge._EVIDENCE)
+# gap T110: a licence's surname taken from where it is printed (the line above the given name,
+# or field 1 before field 2), not from the model's own reading of it: a person decides.
+LICENCE_LAYOUT = "model_candidate_licence_layout_needs_review"
 # Validation codes whose findings are kept until a reviewer decides (store._resolve).
-NEEDS_PERSON = frozenset({REVIEW, NO_DIGITS, UNKNOWN_ISSUER})
+NEEDS_PERSON = frozenset({REVIEW, NO_DIGITS, UNKNOWN_ISSUER, LICENCE_LAYOUT})
 
 CONTEXT_WORDS = 10      # either side of the span
 CONTEXT_CHARS = 200     # and no further than this

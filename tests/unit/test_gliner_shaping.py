@@ -254,3 +254,52 @@ def test_a_middle_name_the_model_is_surer_of_or_elsewhere_stays():
                    ("middle_name", "Ann Lee", 0.9))
     assert [(entity, value) for entity, value, *_ in found] == [
         ("FIRST_NAME", "Lee"), ("MIDDLE_NAME", "Ann Lee"), ("MIDDLE_NAME", "Lee")]
+
+
+# gap T110 (the user, 2026-12-03: "Licence layout rule"): on a licence the surname is where it is
+# printed, for review. Synthetic card text in the two layouts of the public specimen licences.
+NJ_CARD = ("NEW JERSEY\nDL X1234 56789 01234 CLASS D\nvos 03-14-1975\n"
+           "iss 01-05-2022 exp 01-12-2026\nOKAFOR m\u201d \u00a2\nNORA\n\n12 MILL ROAD\n")
+AAMVA_CARD = ("SEDAN. \u00b0. 87654321\nClass D\n\n1 SAMPLERS Sooo A A\n2 JANICE he P|\n"
+              "15Sex16Hgt 3DOB\nF 5'-04\" 04/30/1970\n")
+CARD_HITS = {NJ_CARD: [("drivers_license_number", "X1234 56789 01234", 1.0),
+                       ("date_of_birth", "03-14-1975", 1.0), ("first_name", "NORA", 1.0)],
+             AAMVA_CARD: [("drivers_license_number", "87654321", 1.0),
+                          ("date_of_birth", "04/30/1970", 1.0), ("first_name", "JANICE", 1.0)]}
+
+
+def _surnames(found):
+    return [(value, score, validation) for entity, value, score, validation in found
+            if entity == "LAST_NAME"]
+
+
+@pytest.mark.parametrize("text, surname", [(NJ_CARD, "OKAFOR"), (AAMVA_CARD, "SAMPLERS")])
+def test_a_licence_surname_is_taken_from_where_it_is_printed_for_review(text, surname):
+    from pii_app.resolution.resolve import LICENCE_LAYOUT, NEEDS_PERSON
+
+    assert _surnames(detect(text, *CARD_HITS[text])) == [(surname, None, LICENCE_LAYOUT)]
+    assert LICENCE_LAYOUT in NEEDS_PERSON  # kept until a person decides, never settled alone
+
+
+def test_no_licence_surname_without_a_licence_number_and_a_birth_date():
+    hits = [h for h in CARD_HITS[NJ_CARD] if h[0] != "drivers_license_number"]
+    assert _surnames(detect(NJ_CARD, *hits)) == []
+    hits = [h for h in CARD_HITS[NJ_CARD] if h[0] != "date_of_birth"]
+    assert _surnames(detect(NJ_CARD, *hits)) == []
+
+
+def test_card_words_and_names_after_a_label_are_never_a_licence_surname():
+    hits = CARD_HITS[NJ_CARD]
+    above = NJ_CARD.replace("OKAFOR m\u201d \u00a2\n", "CLASS D NONE\n")
+    assert _surnames(detect(above, *hits)) == []
+    labelled = NJ_CARD.replace("\nNORA\n", "\nFirst name: NORA\n")
+    assert _surnames(detect(labelled, *hits)) == []
+    lower = NJ_CARD.replace("OKAFOR", "Okafor")  # not printed in capitals
+    assert _surnames(detect(lower, *hits)) == []
+
+
+def test_a_surname_the_model_found_is_not_added_again():
+    found = detect(NJ_CARD, *CARD_HITS[NJ_CARD], ("last_name", "OKAFOR", 0.9))
+    assert _surnames(found) == [("OKAFOR", 0.9, "model_candidate")]
+    found = detect(NJ_CARD, *CARD_HITS[NJ_CARD], ("city", "OKAFOR", 0.9))
+    assert _surnames(found) == []

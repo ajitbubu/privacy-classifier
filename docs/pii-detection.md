@@ -48,7 +48,7 @@ Every upload and every scheduled source goes through the same loop,
    1. RuleDetector           (rules/0.5.0)        always on
    2. SensitiveTermDetector                       always on, review-only
    3. dictionary detector    (PII_DICTIONARY_PATH, custom types)   when configured
-   4. GLiNER2Detector        (gliner2/2.7.0+labels@...+adapter@...) when PII_NER_PROVIDER=gliner2
+   4. GLiNER2Detector        (gliner2/2.8.0+labels@...+adapter@...) when PII_NER_PROVIDER=gliner2
         |
         v
  merge (detectors/merge.py)        one finding where a model and a rule finding overlap
@@ -100,7 +100,9 @@ How the model is called (`GLiNER2Detector.detect`):
   - a span typed as a number but holding no digit goes to review;
   - a name is never read as a special category;
   - a span holding "@" is never a date;
-  - a middle name on exactly a first or last name's span is dropped (the same name twice).
+  - a middle name on exactly a first or last name's span is dropped (the same name twice);
+  - on a licence (a licence number and a date of birth found), the capitals on the line above a
+    given name, or in field 1 before field 2, are a last name for review (`LICENCE_LAYOUT`).
 
 ## What the rules find
 
