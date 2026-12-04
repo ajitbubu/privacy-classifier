@@ -1,12 +1,18 @@
 {
- "accepted": null,
+ "accepted": {
+  "blocking": [],
+  "reason": "gap T109: lora-11 seed 1 adopted (the user, 2026-12-03). The model corpus gained five licence documents; the gap 0.04 is within its 0.05 limit, and lora-6 measures 0.62 on the same corpus.",
+  "regressions": [
+   "per_source_f1_max_gap: 0.00 -> 0.04"
+  ]
+ },
  "benign_documents_flagged": 0,
  "benign_false_positives": 0,
  "documents": {
   "benign": 30,
-  "model": 55
+  "model": 60
  },
- "fingerprint": "587bf7dce274651224bdf7ee6208b732bdf031ed2e655771c9ccec2405538856",
+ "fingerprint": "ec12da0deb4ff1976b89803f2af8347cd10daa32d672dfb8e2f667841788ebcf",
  "gates": {
   "benign_doc_flag_rate_max": {
    "limit": 0.1,
@@ -16,12 +22,12 @@
   "per_source_f1_max_gap": {
    "limit": 0.05,
    "passed": true,
-   "value": 0.0
+   "value": 0.037
   },
   "precision_all_min": {
    "limit": 0.85,
    "passed": true,
-   "value": 1.0
+   "value": 0.9919
   },
   "recall_high_risk_min": {
    "limit": 0.95,
@@ -35,6 +41,6 @@
   "precision_all_min",
   "recall_high_risk_min"
  ],
- "model_reference": "gliner2/2.6.0+labels@870c496fa77a+adapter@6ad8aab0ae12@unpinned",
+ "model_reference": "gliner2/2.7.0+labels@870c496fa77a+adapter@0578061181c7@unpinned",
  "recorded": "2026-12-03"
 }

@@ -155,3 +155,20 @@ references read as accounts at score 1.0 (lora-6: 8), and 10 GSTINs read as nati
 new bank letters and statements taught many more labelled accounts; nothing in the data shows a
 number of the same shape labelled as an invoice or a reference. Not adopted.
 
+
+## Identity cards: lora-10 and lora-11 (2026-12-03, gap T109)
+
+lora-6's recipe with identity cards as OCR reads them (requirements-gap plan T109). Scored by
+`scripts/compare-adapters` against lora-6 on the model corpus with five licence documents added
+(60), calibration with the broad national ID counted right on country national IDs (the user):
+
+| Adapter | Model alone tp/fp/fn | Calibration | Gates | Specimens |
+|---|---|---|---|---|
+| lora-6 (released before) | 340 / 16 / 30 | 719/743 (0.97) | fail (licence documents) | 10 / 18 |
+| lora-10 seeds 1-3 | 362-364 / 7-17 / 6-8 | 0.88-0.94 | seed 2 passes | 16 / 18 |
+| lora-11 seed 1 | 366 / 3 / 4 | 697/702 (0.99) | pass | 16 / 18 |
+| lora-11 seed 2 | 363 / 9 / 7 | 741/776 (0.95) | fail: family gap 0.16 | 15 / 18 |
+| lora-11 seed 3 | 369 / 2 / 1 | 641/681 (0.94) | pass | 15 / 18 |
+
+lora-11 seed 1 adopted by the user's decision although seed 2 fails a gate: the seeds still
+vary on licence numbers (seed 2 reads them as national IDs).
