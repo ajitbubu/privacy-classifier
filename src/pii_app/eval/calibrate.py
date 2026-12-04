@@ -42,6 +42,12 @@ STEPS = [round(step * 0.05, 2) for step in range(1, 20)]
 # "wrong" tax IDs in calibration were all PANs, none an SSN). One way only: a tax ID on another
 # national ID (Aadhaar, UAN) stays wrong, and a national ID on a tax ID stays wrong.
 ALSO_RIGHT = {("TAX_ID", "US_SSN"), ("TAX_ID", "IN_PAN")}  # (the model's entity, the gold label)
+# gap T109 (the user, 2026-12-03: "count it right"): the model's broad national ID on a country's
+# national identity or health number is right. One way only, as above: a specific type is never
+# taken from the broad one, and a national ID on a tax ID (or a business's GSTIN) stays wrong.
+ALSO_RIGHT |= {("GOVERNMENT_ID", label) for label in (
+    "UK_NATIONAL_INSURANCE_NUMBER", "UK_NHS_NUMBER", "SG_NRIC", "MY_NRIC", "CA_SIN",
+    "TH_NATIONAL_ID", "BR_CPF", "CA_HEALTH_CARD")}
 
 
 def _cls(entity: str) -> str:

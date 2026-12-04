@@ -239,3 +239,18 @@ def test_a_date_without_an_at_sign_is_untouched():
     found = detect("Seen on 2024-05-01 by ops42", ("date", "2024-05-01", 0.9),
                    ("date", "ops42", 0.5))
     assert [value for _, value, *_ in found] == ["2024-05-01", "ops42"]
+
+
+# gap T109: a given name the model also gives as a middle name, on the same span, is one name
+def test_a_middle_name_on_a_first_or_last_names_span_is_dropped():
+    found = detect("1 NOVAK\n2 YUKI\n", ("first_name", "YUKI", 1.0), ("middle_name", "YUKI", 0.9),
+                   ("last_name", "NOVAK", 0.8), ("middle_name", "NOVAK", 0.8))
+    assert [(entity, value) for entity, value, *_ in found] == [
+        ("FIRST_NAME", "YUKI"), ("LAST_NAME", "NOVAK")]
+
+
+def test_a_middle_name_the_model_is_surer_of_or_elsewhere_stays():
+    found = detect("Ann Lee Park", ("first_name", "Lee", 0.5), ("middle_name", "Lee", 0.9),
+                   ("middle_name", "Ann Lee", 0.9))
+    assert [(entity, value) for entity, value, *_ in found] == [
+        ("FIRST_NAME", "Lee"), ("MIDDLE_NAME", "Ann Lee"), ("MIDDLE_NAME", "Lee")]

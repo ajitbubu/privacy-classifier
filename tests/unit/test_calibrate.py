@@ -85,3 +85,25 @@ def test_a_tax_id_on_an_ssn_is_right_one_way_only():
     assert model_findings(TaxIdModel(), [doc("IN_PAN")]) == [("TAX_ID", 0.9, True)]
     assert model_findings(TaxIdModel(), [doc("IN_AADHAAR")]) == [("TAX_ID", 0.9, False)]
     assert model_findings(TaxIdModel(), [doc("GOVERNMENT_ID")]) == [("TAX_ID", 0.9, False)]
+
+
+class NationalIdModel:
+    name = "fake-model/1"
+
+    def detect(self, segment):
+        return [Detection(segment_id=segment.id, start=0, end=11, entity="GOVERNMENT_ID",
+                          detector=self.name, score=0.9)]
+
+
+# gap T109 (the user, 2026-12-03): the broad national ID on a country's national identity or
+# health number is right; on a tax ID or a GSTIN it stays wrong, and a tax ID on one stays wrong
+@pytest.mark.parametrize("label, right", [
+    ("UK_NATIONAL_INSURANCE_NUMBER", True), ("UK_NHS_NUMBER", True), ("SG_NRIC", True),
+    ("MY_NRIC", True), ("CA_SIN", True), ("TH_NATIONAL_ID", True), ("BR_CPF", True),
+    ("CA_HEALTH_CARD", True), ("TAX_ID", False), ("IN_GSTIN", False)])
+def test_a_national_id_on_a_countrys_number_is_right_one_way_only(label, right):
+    doc = {"doc_id": label, "source_type": "t", "text": "AB123456C x",
+           "spans": [{"start": 0, "end": 11, "label": label}]}
+    assert model_findings(NationalIdModel(), [doc]) == [("NATIONAL_ID", 0.9, right)]  # its class
+    if label == "SG_NRIC":
+        assert model_findings(TaxIdModel(), [doc]) == [("TAX_ID", 0.9, False)]

@@ -17,7 +17,7 @@ and [docs/specs/README.md](specs/README.md) (the PRD and citation rules).
 | Structured identifiers: email, phone, cards, SSN, IBAN, national IDs, IPs, MACs, dates of birth, labelled account numbers | **Rules**: regex patterns plus checksums or a nearby label | `detectors/detect.py` (`RuleDetector`), `detectors/identifiers.py` and `detectors/packs/*.yaml` |
 | Mentions of sensitive topics (health, religion, politics, sexuality, biometrics...) | **Keyword rules**, always review-only | `detectors/sensitive.py` |
 | Your own data types (employee codes, customer numbers...) | **User dictionary** and the custom types added in the UI | `detectors/dictionary.py` |
-| Names, addresses, places and free-text identifiers; special categories in context | **The model**: GLiNER2 PII with the released LoRA adapter (lora-6) | `detectors/detect.py` (`GLiNER2Detector`), `detectors/model_labels.py` |
+| Names, addresses, places and free-text identifiers; special categories in context | **The model**: GLiNER2 PII with the released LoRA adapter (lora-11) | `detectors/detect.py` (`GLiNER2Detector`), `detectors/model_labels.py` |
 | Borderline model findings | Context words, repetition, column prior, then the **verifier model** if configured, then the policy | `resolution/resolve.py`, `resolution/verifier.py` |
 | Text in images and scanned PDFs | **OCR**: Tesseract by default, PaddleOCR optional | `extract/ocr.py` |
 | Which regulation a finding may fall under | **Policy table**: entity, then traits, then candidate framework categories. No model is involved. | `policy/policy.py` |
@@ -48,7 +48,7 @@ Every upload and every scheduled source goes through the same loop,
    1. RuleDetector           (rules/0.5.0)        always on
    2. SensitiveTermDetector                       always on, review-only
    3. dictionary detector    (PII_DICTIONARY_PATH, custom types)   when configured
-   4. GLiNER2Detector        (gliner2/2.6.0+labels@...+adapter@...) when PII_NER_PROVIDER=gliner2
+   4. GLiNER2Detector        (gliner2/2.7.0+labels@...+adapter@...) when PII_NER_PROVIDER=gliner2
         |
         v
  merge (detectors/merge.py)        one finding where a model and a rule finding overlap
@@ -79,7 +79,7 @@ that label as a prior (`resolution/columns.py`).
 | Model | Used for | Status | Loaded from |
 |---|---|---|---|
 | **GLiNER2 PII**: `fastino/gliner2-privacy-filter-PII-multi` (Apache 2.0) | Named-entity spans: names, addresses, places, identifiers without a fixed format, and special categories (zero-shot) | The only detection model (engine spec §1) | `PII_MODEL_PATH`, a local directory; optional SHA-256 manifest `PII_MODEL_MANIFEST` |
-| **LoRA adapter lora-6**, fine-tuned here with `privacy-scan train` | Improves GLiNER2 on our data types: identifiers by kind, tax IDs, licences (gaps T67, T68, T77) | Released; the Docker app loads `gliner2-lora-6` | `PII_MODEL_ADAPTER_PATH`; its weights' hash is part of the detector name |
+| **LoRA adapter lora-11**, fine-tuned here with `privacy-scan train` | Improves GLiNER2 on our data types: identifiers by kind, tax IDs, licences, identity cards as OCR reads them (gaps T67, T68, T77, T109) | Released; the Docker app loads `gliner2-lora-11` | `PII_MODEL_ADAPTER_PATH`; its weights' hash is part of the detector name |
 | **Verifier**: `microsoft/deberta-v3-small`, fine-tuned with `privacy-scan train-verifier` | A second opinion on model findings in the review band only. It scores 0 to 1: 0.70 or more accepts, 0.30 or less drops. | Optional and **not configured** in the app now | `PII_VERIFIER_PATH` |
 | **Tesseract** (default) or **PaddleOCR** (`PII_OCR_ENGINE=paddle`, local models) | Reading text from images and scanned pages; Tesseract also gives the word boxes that image redaction covers. An image under 1000 pixels on its longer side (an ID card) is read gray and twice as large, for the text and the boxes alike (gap T107) | Tesseract on | system binary / `PII_OCR_*` |
 | External adjudicator | A slot after the verifier (gap T49) | **Off, none ships** | `PII_EXTERNAL_ADJUDICATOR` |
@@ -99,7 +99,8 @@ How the model is called (`GLiNER2Detector.detect`):
   - a criminal record's leading article and a tax ID's label are trimmed off;
   - a span typed as a number but holding no digit goes to review;
   - a name is never read as a special category;
-  - a span holding "@" is never a date.
+  - a span holding "@" is never a date;
+  - a middle name on exactly a first or last name's span is dropped (the same name twice).
 
 ## What the rules find
 

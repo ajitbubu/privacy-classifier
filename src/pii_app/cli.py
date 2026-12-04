@@ -139,6 +139,8 @@ def ops_main(argv: list[str]) -> None:
     datagen.add_argument("--out", type=Path, required=True)
     datagen.add_argument("--dev", action="store_true",  # gap T80b
                          help="the held-out dev split: values training never uses")
+    datagen.add_argument("--weights", default="",  # gap T109
+                         help="families whose share differs, e.g. bank_letter=0,us_licence=3")
     # gap T28c
     train = sub.add_parser(
         "train", help="fine-tune the local model with LoRA (needs the train extra)")
@@ -207,8 +209,10 @@ def ops_main(argv: list[str]) -> None:
         if args.command == "datagen":
             from .train import datagen as generator
 
+            weights = {name.strip(): float(share) for name, _, share in
+                       (item.partition("=") for item in args.weights.split(",") if item.strip())}
             print(json.dumps(generator.write(args.out, args.n, args.hard_negative_ratio,
-                                             args.seed, "dev" if args.dev else "train")))
+                                             args.seed, "dev" if args.dev else "train", weights)))
             return
 
         if args.command == "train":
