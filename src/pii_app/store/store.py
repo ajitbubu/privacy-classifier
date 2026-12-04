@@ -1671,6 +1671,20 @@ class Store:
         with self._read() as conn:
             return [dict(r._mapping) for r in conn.execute(query).all()]
 
+    def inventory_upload_files(self) -> list[dict[str, Any]]:
+        """web W114: every file of the upload scans past their draft, newest scan first: masked
+        name, extension, size, coverage and findings count, with its scan's id and name. Names
+        and counts only; the Data Inventory lists them apart from the sources (web K15)."""
+        query = (sa.select(scan_files.c.id, scan_files.c.display_name, scan_files.c.extension,
+                           scan_files.c.size_bytes, scan_files.c.stage, scan_files.c.coverage,
+                           scan_files.c.findings_count, scan_files.c.finished_ms,
+                           scans.c.id.label("scan_id"), scans.c.name.label("scan_name"))
+                 .join(scans, scans.c.id == scan_files.c.scan_id)
+                 .where(scans.c.state != "draft")
+                 .order_by(scans.c.created_ms.desc(), scan_files.c.ordinal))
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(query).all()]
+
     def inventory_assets(self, source_id: str) -> list[dict[str, Any]]:
         """One source's listed assets: id, masked locator, coverage, metadata and when its latest
         read finished. Identity and counts only; never a value."""

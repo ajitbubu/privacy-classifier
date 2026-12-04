@@ -9,6 +9,7 @@ import { Findings } from "./pages/Findings";
 import { Detection } from "./pages/Detection";
 import { Inventory } from "./pages/Inventory";
 import { InventorySystem } from "./pages/InventorySystem";
+import { InventoryUploads } from "./pages/InventoryUploads";
 import { Lookup } from "./pages/Lookup";
 import { Overview } from "./pages/Overview";
 import { Policies } from "./pages/Policies";
@@ -33,6 +34,7 @@ export const ROUTES = {
   detection: "/detection",  // web W65: the Detection page
   inventory: "/inventory",  // web W63
   inventorySystem: "/inventory/sources/:name",  // web W63: one system's objects
+  inventoryUploads: "/inventory/uploads",  // web W114: the uploaded files as one place
   findings: "/findings",  // web W25
   reports: "/reports",  // web W21
   redaction: "/redaction",  // web W28
@@ -65,6 +67,7 @@ export function App() {
           <Route path={ROUTES.detection} element={<Detection />} />
           <Route path={ROUTES.inventory} element={<Inventory />} />
           <Route path={ROUTES.inventorySystem} element={<InventorySystem />} />
+          <Route path={ROUTES.inventoryUploads} element={<InventoryUploads />} />
           <Route path={ROUTES.findings} element={<Findings />} />
           <Route path={ROUTES.reports} element={<Reports />} />
           <Route path={ROUTES.redaction} element={<Redaction />} />

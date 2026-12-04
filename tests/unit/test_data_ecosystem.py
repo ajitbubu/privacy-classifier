@@ -1,0 +1,120 @@
+"""web W114: the Data Inventory as the Data Ecosystem design: a system's family, the shape most
+of its objects have and its size (the sizes its connector recorded, never guessed for a table);
+an object's size and records; every object across the systems (the Data Objects tab); and the
+uploaded files as a place of their own, never added into the systems' counts (web K15).
+Invented values only."""
+
+import pytest
+from test_inventory import fresh_caches, labelled, record, run, store  # noqa: F401  (fixtures)
+from test_inventory_api import KEYS, client  # noqa: F401  (fixture)
+from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
+
+from pii_app.api import inventory as inv
+
+
+def systems(db):
+    return {r["name"]: r for r in inv.inventory(db, inv.Filters())["systems"]}
+
+
+def test_a_system_carries_its_family_shape_and_recorded_size(store):  # noqa: F811
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("a.pdf", metadata={"size_bytes": 1_000}), [labelled("d1")]),
+                       (record("b.docx", metadata={"size_bytes": 500}), []),
+                       (record("c.csv"), [])])  # no size recorded: left out, never guessed
+    db = store.ensure_source("hr", "sql")
+    run(store, db, [(record("people", metadata={"kind": "table", "rows_total": 1200}), [])])
+    store.add_saved_source("crm", "salesforce", None, "admin", False, settings={})
+    rows = systems(store)
+    assert (rows["share"]["family"], rows["share"]["shape"]) == ("file_storage", "unstructured")
+    assert (rows["share"]["size_bytes"], rows["share"]["sized"]) == (1_500, 2)
+    assert (rows["hr"]["family"], rows["hr"]["shape"]) == ("relational", "structured")
+    assert (rows["hr"]["size_bytes"], rows["hr"]["sized"]) == (None, 0)  # a table has no size
+    assert (rows["crm"]["family"], rows["crm"]["shape"], rows["crm"]["size_bytes"]) == (
+        "enterprise_apps", None, None)  # not scanned yet
+
+    view = inv.system_objects(store, "hr", inv.Filters())
+    assert view["system"]["shape"] == "structured"
+    [table] = view["objects"]
+    assert (table["records"], table["size_bytes"]) == (1200, None)
+    files = {o["name"]: o for o in inv.system_objects(store, "share", inv.Filters())["objects"]}
+    assert (files["a.pdf"]["size_bytes"], files["a.pdf"]["records"]) == (1_000, None)
+    assert files["c.csv"]["size_bytes"] is None
+
+
+def test_a_mailbox_size_is_its_messages_and_odd_values_are_not_sizes(store):  # noqa: F811
+    mail = store.ensure_source("mail", "m365mail")
+    run(store, mail, [(record("[EMAIL#ab12cd34]/m1", metadata={"size_bytes": 300}), []),
+                      (record("[EMAIL#ab12cd34]/m2", metadata={"size_bytes": 200}), []),
+                      (record("[EMAIL#ab12cd34]/m3", metadata={"size_bytes": "big"}), []),
+                      (record("[EMAIL#ab12cd34]/m4", metadata={"size_bytes": True}), [])])
+    [box] = inv.system_objects(store, "mail", inv.Filters())["objects"]
+    assert box["size_bytes"] == 500
+    assert (systems(store)["mail"]["size_bytes"], systems(store)["mail"]["sized"]) == (500, 2)
+
+
+def test_every_object_across_the_systems_by_system_then_name(store):  # noqa: F811
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("b.csv", "failed:read_error"), []),
+                       (record("a.pdf", metadata={"size_bytes": 10}), [labelled("d1")])])
+    hr = store.ensure_source("hr", "sql")
+    run(store, hr, [(record("people", "sampled:10/100", {"kind": "table", "rows_total": 100}), [])])
+    store.add_saved_source("crm", "salesforce", None, "admin", False, settings={})
+    page = inv.all_objects(store)
+    assert [(o["system"], o["name"]) for o in page["objects"]] == [
+        ("hr", "people"), ("share", "a.pdf"), ("share", "b.csv")]
+    assert page["total"] == 3 and page["page"] == 10
+    people, pdf, csv = page["objects"]
+    assert (people["records"], people["coverage"]["worst"], people["kind"]) == (100, "sampled", "sql")
+    assert (pdf["size_bytes"], pdf["shape"], pdf["coverage"]["worst"]) == (10, "unstructured", "complete")
+    assert csv["coverage"]["worst"] == "failed"
+    assert "types" not in pdf and "risk" not in pdf  # names and reads only; findings on a system's page
+    assert [o["name"] for o in inv.all_objects(store, q="A.P")["objects"]] == ["a.pdf"]
+    assert [o["name"] for o in inv.all_objects(store, q="hr")["objects"]] == ["people"]  # by system
+    second = inv.all_objects(store, offset=2, limit=10)
+    assert [o["name"] for o in second["objects"]] == ["b.csv"] and second["total"] == 3
+
+
+def test_uploaded_files_are_their_own_place_never_added_to_the_systems(env):  # noqa: F811
+    db, storage = env
+    draft = db.create_draft_scan("not started", "alex", retention_days=7)
+    scan_id = make_scan(db, storage, [EMAIL_TEXT, b"nothing sensitive here\n"])
+    assert make_worker(db, storage).run_once() is True
+    db.ensure_source("share", "fs")
+    view = inv.upload_files(db)
+    assert view["summary"] == {"files": 2, "scans": 1,
+                               "size_bytes": len(EMAIL_TEXT) + len(b"nothing sensitive here\n"),
+                               "findings": 1, "shape": "unstructured",
+                               "coverage": {"scanned": 2, "partial": 0, "not_scanned": 0, "failed": 0}}
+    first, second = view["files"]
+    assert (first["name"], first["scan_id"], first["findings"], first["coverage"]) == (
+        "file-0.txt", scan_id, 1, "scanned")
+    assert second["findings"] == 0 and first["scan_name"] == "Q3 records"
+    assert draft not in {f["scan_id"] for f in view["files"]}  # a draft is not uploaded yet
+    assert [f["name"] for f in inv.upload_files(db, q="-1")["files"]] == ["file-1.txt"]
+    assert inv.upload_files(db, offset=1, limit=10)["total"] == 2
+    assert inv.inventory(db, inv.Filters())["estate"]["objects"] == 0  # never in the systems
+
+
+def test_a_file_still_in_its_scan_counts_as_not_scanned_and_has_no_findings_yet(env):  # noqa: F811
+    db, storage = env
+    make_scan(db, storage, [EMAIL_TEXT])  # queued, not run
+    view = inv.upload_files(db)
+    assert view["summary"]["coverage"]["not_scanned"] == 1 and view["summary"]["findings"] == 0
+    assert view["files"][0]["findings"] is None
+
+
+@pytest.mark.parametrize("path", ["/v1/inventory/objects?limit=7", "/v1/inventory/sources/share?limit=1000"])
+def test_page_sizes_are_the_offered_ones(client, path):  # noqa: F811
+    response = client.get(path, headers={"X-API-Key": KEYS["viewer"]})
+    assert (response.status_code, response.json()["detail"]) == (422, "inventory_unknown_limit")
+
+
+def test_the_routes_page_any_role_and_say_when_uploads_are_off(client):  # noqa: F811
+    headers = {"X-API-Key": KEYS["viewer"]}
+    body = client.get("/v1/inventory/objects?limit=25&q=x", headers=headers).json()
+    assert body == {"objects": [], "total": 0, "offset": 0, "page": 25}
+    system = client.get("/v1/inventory/sources/share?limit=10", headers=headers).json()
+    assert system["page"] == 10 and system["system"]["family"] == "file_storage"
+    off = client.get("/v1/inventory/uploads", headers=headers)  # no data directory here
+    assert (off.status_code, off.json()["detail"]) == (503, "upload_scans_not_configured")
+    assert client.get("/v1/inventory/objects").status_code == 401

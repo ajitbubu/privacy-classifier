@@ -113,12 +113,15 @@ from . import inventory_export
 from .findings import export_csv, finding_detail, list_findings
 from .inventory import (
     GROUPS,
+    LIMITS,
     OBJECT_GROUPS,
     SHAPES,
     Filters,
+    all_objects,
     inventory,
     scan_objects,
     system_objects,
+    upload_files,
 )
 from .overview import overview as build_overview
 from .redaction_overview import redaction_overview
@@ -2262,18 +2265,43 @@ def get_inventory_system(name: str, request: Request,
                          regulation: str | None = None, q: str = Query(default="", max_length=200),
                          group: str | None = None, value: str | None = Query(default=None, max_length=200),
                          offset: int = Query(default=0, ge=0),
+                         limit: int = Query(default=200),
                          actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Any:
-    """One system's objects, worst first, in pages. Admins (and keys without a role) see a
-    saved mail source's configured mailbox addresses instead of their masked tags."""
+    """One system's objects, worst first, in pages (web W114: of `limit` rows). Admins (and keys
+    without a role) see a saved mail source's configured mailbox addresses instead of their
+    masked tags."""
     filters = _inventory_filters(type_, None, shape, object_type, regulation, q, False, False,
                                  group, OBJECT_GROUPS)
     view = system_objects(store, name, filters, group, value if group else None, offset,
+                          limit=_inventory_limit(limit),
                           is_admin=actor_role(request, actor) in ("admin", None),
                           keyring=getattr(request.app.state, "keyring", None))
     if view is None:
         raise HTTPException(404, "source_not_found")
     return view
+
+
+def _inventory_limit(limit: int) -> int:
+    if limit not in LIMITS:
+        raise HTTPException(422, "inventory_unknown_limit")
+    return limit
+
+
+# web W114: the Data Objects tab, every object of the scanned systems (masked names, no value)
+@app.get("/v1/inventory/objects", dependencies=[Depends(authenticate)], response_model=None)
+def get_inventory_objects(q: str = Query(default="", max_length=200),
+                          offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          store: Store = Depends(job_store)) -> Any:
+    return all_objects(store, q.strip(), offset, _inventory_limit(limit))
+
+
+# web W114: the uploaded files, a place of their own beside the sources (web K15)
+@app.get("/v1/inventory/uploads", dependencies=[Depends(authenticate)], response_model=None)
+def get_inventory_uploads(q: str = Query(default="", max_length=200),
+                          offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          up: Uploads = Depends(uploads)) -> Any:
+    return upload_files(up.store, q.strip(), offset, _inventory_limit(limit))
 
 
 # web W113: Choose Data's object list for one scan of a source (names masked, never a value)

@@ -574,6 +574,9 @@ export interface InventorySystem {
   risk: InventoryRisk | null; types: InventoryType[]; needs_action: number; regulations: string[];
   owner: InventoryOwner | null; coverage: InventoryCoverage | null; objects: number;
   newest_ms: number | null; oldest_ms: number | null;
+  /** web W114: its family, the shape most of its objects have, and the sizes its connector
+   *  recorded (null when none did: a table's size is never guessed), from `sized` objects */
+  family: SourceFamily; shape: string | null; size_bytes: number | null; sized: number;
 }
 export interface InventoryGroups {
   by: string; overlap: boolean; items: { id: string; count: number; systems?: string[] }[];
@@ -596,6 +599,25 @@ export interface InventoryObject {
   key: string; name: string; object_type: string; shape: string; risk: InventoryRisk;
   types: InventoryType[]; needs_action: number; regulations: string[]; coverage: InventoryCoverage;
   newest_ms: number | null; oldest_ms: number | null; messages: number | null;
+  size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
+}
+/** web W114: the Data Objects tab, every object of the scanned systems (no findings here) */
+export interface InventoryAnyObject {
+  system: string; kind: string; key: string; name: string; object_type: string; shape: string;
+  size_bytes: number | null; records: number | null; coverage: InventoryCoverage;
+  newest_ms: number | null; messages: number | null;
+}
+export interface InventoryObjectsPage { objects: InventoryAnyObject[]; total: number; offset: number; page: number }
+/** web W114: the uploaded files, a place of their own; findings are items (web K15) */
+export type UploadCoverage = "scanned" | "partial" | "not_scanned" | "failed";
+export interface InventoryUploadFile {
+  file_id: string; scan_id: string; scan_name: string; name: string; shape: string;
+  size_bytes: number; coverage: UploadCoverage; findings: number | null; scanned_ms: number | null;
+}
+export interface InventoryUploadsPage {
+  summary: { files: number; scans: number; size_bytes: number; findings: number; shape: string | null;
+             coverage: Record<UploadCoverage, number> };
+  files: InventoryUploadFile[]; total: number; offset: number; page: number;
 }
 export interface InventorySystemPage {
   system: InventorySystem; objects: InventoryObject[]; total: number; offset: number; page: number;
@@ -605,6 +627,8 @@ export interface InventoryQuery {
   type?: string[]; kind?: string; shape?: string; object_type?: string; regulation?: string;
   q?: string; high_risk?: boolean; not_fully_read?: boolean; group?: string; value?: string;
   offset?: number;
+  limit?: number;  // web W114: rows per page
+  tab?: "objects";  // web W114: the list's Data Objects tab (the page's own; the API ignores it)
 }
 
 /** gap T74: Detection Preview before the scan: one file's first place as shapes, each

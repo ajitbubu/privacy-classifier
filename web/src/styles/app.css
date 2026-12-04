@@ -1234,9 +1234,6 @@ td .cell-sub { display: block; font-size: 12px; }
 .lookup-subtitle { margin: 20px 0 0; font-size: 15px; }
 
 /* --- web W63: the Data Inventory ----------------------------------------------------------- */
-.inv-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
-.inv-filters-wrap { margin-bottom: 8px; }
-.inv-filters-toggle { display: none; }
 .inv-typefilter { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .inv-typechip { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 10px;
   border: 1px solid var(--border); border-radius: 999px; background: var(--accent); color: inherit;
@@ -1285,17 +1282,10 @@ td .cell-sub { display: block; font-size: 12px; }
 .inv-skeleton-row { height: 36px; margin: 6px 0; border-radius: var(--app-radius); background: var(--muted); }
 .inv-footnote { margin-top: 16px; }
 /* two classes: `td .cell-sub { display: block }` would otherwise win */
-.inv-table .inv-fold { display: none; }
-.inv-table .inv-kind { display: flex; }
 /* web W64: the table's layout follows its own width (container queries), not the window's, so
    the sidebar's 232 px no longer cuts off the Owner column at 800 px (2026-11-29 layout check).
-   Under 900 px of table: coverage and last scanned fold into the first column (design DD17);
-   under 680 px: each row is a two-line item and nothing scrolls sideways. */
+   Under 680 px: each row is a two-line item and nothing scrolls sideways. */
 .inv-table { container-type: inline-size; }
-@container (max-width: 899px) {
-  .inv-table .inv-col-wide { display: none; }  /* two classes: beats the stacked `td` rule below */
-  .inv-table .inv-fold { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-}
 @container (max-width: 679px) {
   .inv-table table, .inv-table thead, .inv-table tbody, .inv-table tr, .inv-table td { display: block; width: 100%; }
   .inv-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -1304,10 +1294,8 @@ td .cell-sub { display: block; font-size: 12px; }
   .inv-table td.num { display: inline-block; width: auto; margin-right: 12px; }
   .inv-object { max-width: 100%; }
 }
-/* below 768 px of window: filters behind a toggle; the owner edit is on the system page */
+/* below 768 px of window: the owner edit is on the system page */
 @media (max-width: 767px) {
-  .inv-counts { grid-template-columns: minmax(0, 1fr); }
-  .inv-filters-toggle { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; }
   .inv-owner--list .inv-owner-edit { display: none; }
   .inv-group-btn, .inv-more, .inv-typechip { min-height: 44px; }
 }
@@ -1575,20 +1563,6 @@ td.rs-type.cell-first { padding-left: 36px; }
 .fd-bd-bar > span { display: block; height: 100%; }
 .fd-log { padding: 20px 0 8px; display: flex; flex-direction: column; gap: 12px; }
 
-/* web W76: the Data Inventory : the systems, and beside them the chosen one's detail */
-.inv-split { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(320px, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 1280px) { .inv-split { grid-template-columns: minmax(0, 1fr); } }
-.inv-row--picked td { background: color-mix(in srgb, var(--primary) 7%, var(--card)); }
-.inv-pick { margin-top: 6px; min-height: 32px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--border);
-  background: var(--card); color: var(--muted-foreground); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-.inv-pick[aria-pressed="true"] { border-color: var(--primary); color: var(--accent-foreground); box-shadow: inset 0 0 0 1px var(--primary); }
-.inv-panel { padding: 16px; display: flex; flex-direction: column; gap: 12px; position: sticky; top: 80px; }
-.inv-panel-figs { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
-.inv-panel-figs > div { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--app-radius); }
-.inv-panel-figs dt { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted-foreground); }
-.inv-panel-figs dd { margin: 0; font-size: 20px; font-weight: 700; }
-.inv-panel-sub { margin: 0; font-size: 13px; font-weight: 600; }
-@media (max-width: 1280px) { .inv-panel { position: static; } }
 /* web W78: Scan in Progress's "Found so far", a card per category */
 .sp-sofar { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
 .sp-sofar li { padding: 12px 14px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; box-shadow: none; }
@@ -1837,3 +1811,45 @@ td.rs-type.cell-first { padding-left: 36px; }
 .person-ids { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 20px; font-size: 14px; }
 .person-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .person-next { margin: 12px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+
+/* --- web W114: the Data Inventory as the Data Ecosystem design ------------------------------ */
+.inv-eco { padding: 4px 20px 16px; display: flex; flex-direction: column; gap: 12px; }
+.inv-tabs .dsg-badge { margin-left: 6px; }
+.inv-eco-head { display: flex; flex-direction: column; gap: 4px; }
+.inv-eco-head .section-lede { margin: 0; }
+.inv-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 10px 12px; border-radius: var(--app-radius) var(--app-radius) 0 0; background: var(--muted); }
+.inv-toolbar form { flex: 0 1 360px; min-width: 0; }
+.inv-toolbar .dsg-searchfield { width: 100%; }
+.inv-toolbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inv-eco .inv-filters { padding: 0 12px 4px; }
+.inv-eco .inv-table { box-shadow: var(--ring-hairline); border-radius: 0 0 var(--app-radius) var(--app-radius);
+  padding: 0; }
+/* the table sits under the search bar, as one panel (the title above it is for screen readers) */
+.inv-toolbar + .inv-table, .inv-toolbar + .inv-objects:not(.inv-objects--titled) { margin-top: -12px; }
+.inv-eco .inv-table th { white-space: nowrap; }
+.inv-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px;
+  border: 1px solid var(--border); border-radius: 999px; background: var(--card); color: inherit; font: inherit;
+  font-size: 13px; font-weight: 500; cursor: pointer; }
+.inv-toggle[aria-pressed="true"] { border-color: var(--primary); background: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--primary); }
+.inv-toggle:focus-visible, .inv-page:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.inv-connector { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 6px;
+  background: var(--accent); color: var(--accent-foreground); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.inv-connector svg, .inv-connector img { width: 14px; height: 14px; }
+.inv-row--uploads td { background: color-mix(in srgb, var(--muted) 60%, var(--card)); }
+.inv-pager { padding-top: 4px; }
+.inv-pager-right { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.inv-rows { display: inline-flex; align-items: center; gap: 8px; }
+.inv-rows .dsg-select-trigger { min-width: 72px; }
+.inv-page { min-width: 36px; height: 36px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--card); color: inherit; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.inv-page[aria-current="page"] { border-color: var(--primary); background: var(--accent); color: var(--accent-foreground); }
+.inv-page-gap { min-width: 24px; text-align: center; color: var(--muted-foreground); }
+.inv-title { display: inline-flex; align-items: center; gap: 12px; }
+.inv-back { flex: none; }
+.inv-object-more { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 20px;
+  padding: 4px 0; }
+.inv-object-more dt { font-size: 12px; font-weight: 600; color: var(--muted-foreground); }
+.inv-object-more dd { margin: 4px 0 0; }
+.inv-row--more td { background: color-mix(in srgb, var(--muted) 50%, var(--card)); }

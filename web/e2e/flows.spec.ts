@@ -619,8 +619,9 @@ test("10b. person lookup: an upload found, no value kept, the lookup recorded", 
 });
 
 // web W63: the Data Inventory end to end: a folder scanned in place (invented files), its
-// system with risk and owner, its objects, Back to the same view, the export (no value in it),
-// and no sideways scroll on a phone.
+// system with findings and owner, its objects, Back to the same view, the export (no value in
+// it), and no sideways scroll on a phone. web W114: as the Data Ecosystem design, with the Data
+// Objects tab and the uploaded files' own page.
 test("11. data inventory: a folder's system, its objects, back, export", async ({ page }) => {
   const { mkdtempSync, realpathSync, writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
@@ -636,11 +637,12 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
 
   await page.goto("/inventory");
   await expect(page.getByRole("heading", { name: "Data Inventory", level: 1 })).toBeVisible();
-  const row = page.getByRole("table", { name: "Systems" }).getByRole("row", { name: /e2e-share/ });
+  const row = page.getByRole("table", { name: "Data sources" }).getByRole("row", { name: /e2e-share/ });
   await expect(async () => {  // the worker scans it when idle; Refresh, never a poll
     await page.getByRole("button", { name: /Refresh/ }).click();
-    await expect(row.getByText("Medium")).toBeVisible({ timeout: 2_000 });
+    await expect(row.getByRole("link", { name: /findings need action/ })).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
+  await expect(row).toContainText("File Storage & Content");
   await noRawValues(page);
   await shot(page, "27-inventory");
 
@@ -661,6 +663,14 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   await expect(page).toHaveURL(/\/inventory\?type=EMAIL$/);
   await expect(page.getByText(/Filtered by Email address/)).toBeVisible();
 
+  await page.goto("/inventory");  // web W114: every object, by source
+  await page.getByRole("tab", { name: /Data Objects/ }).click();
+  await expect(page.getByRole("table", { name: "Data objects" })).toContainText("people.csv");
+  await noRawValues(page);
+  await shot(page, "28b-inventory-objects");
+  await page.goto("/inventory/uploads");
+  await expect(page.getByRole("heading", { name: /Uploaded files/, level: 1 })).toBeVisible();
+
   const exported = await page.request.get("/api/v1/inventory/export?format=csv&level=objects",
                                           { headers: { "X-PII-CSRF": "1" } });
   const text = await exported.text();
@@ -669,7 +679,7 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   for (const raw of RAW_VALUES) expect(text).not.toContain(raw);
 
   await page.setViewportSize({ width: 375, height: 812 });
-  for (const path of ["/inventory", "/inventory/sources/e2e-share"]) {
+  for (const path of ["/inventory", "/inventory/sources/e2e-share", "/inventory/uploads"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(375);

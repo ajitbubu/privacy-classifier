@@ -5,13 +5,16 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../ds";
 import type {
-  InventoryCoverageClass, InventoryObject, InventoryPage, InventorySystem as System, InventorySystemPage,
+  InventoryAnyObject, InventoryCoverageClass, InventoryObject, InventoryPage, InventorySystem as System,
+  InventorySystemPage, InventoryUploadsPage, SourceView,
 } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { mockFetch } from "../test/mockApi";
 import { AsRole } from "../test/asRole";
 import { Inventory } from "./Inventory";
 import { InventorySystem } from "./InventorySystem";
+import { InventoryUploads } from "./InventoryUploads";
+import { pageNumbers } from "./inventoryParts";
 
 const NOW = Date.now();
 const DAY = 86_400_000;
@@ -24,7 +27,8 @@ function system(name: string, extra: Partial<System> = {}): System {
            run: { status: "completed", finished_ms: NOW, error_code: null }, risk: "CONFIDENTIAL",
            types: [{ entity: "EMAIL", name: "Email address", category: "pi", unverified: false, from_column_names: false }],
            needs_action: 3, regulations: ["GDPR"], owner: null, coverage: coverage("complete"), objects: 4,
-           newest_ms: NOW - DAY, oldest_ms: NOW - 2 * DAY, ...extra };
+           newest_ms: NOW - DAY, oldest_ms: NOW - 2 * DAY, family: "relational", shape: "structured",
+           size_bytes: null, sized: 0, ...extra };
 }
 
 function page(systems: System[], extra: Partial<InventoryPage> = {}): InventoryPage {
@@ -40,9 +44,12 @@ function page(systems: System[], extra: Partial<InventoryPage> = {}): InventoryP
 
 const ESTATE = [
   system("HR Postgres", { risk: "RESTRICTED" }),
-  system("Finance share", { kind: "fs", risk: "none_found", types: [], needs_action: 0, newest_ms: NOW - 40 * DAY }),
+  system("Finance share", { kind: "fs", risk: "none_found", types: [], needs_action: 0, newest_ms: NOW - 40 * DAY,
+                            family: "file_storage", shape: "unstructured", size_bytes: 1_536, sized: 3,
+                            coverage: coverage("failed", { counts: { failed: 1, partial: 0, metadata_only: 0, sampled: 0, complete: 3 } }) }),
   system("New CRM", { source_id: null, kind: "salesforce", state: "not_scanned_yet", risk: null, types: [],
-                      needs_action: 0, coverage: null, objects: 0, newest_ms: null, oldest_ms: null }),
+                      needs_action: 0, coverage: null, objects: 0, newest_ms: null, oldest_ms: null,
+                      family: "enterprise_apps", shape: null }),
 ];
 
 function renderAt(path: string, role: "viewer" | "reviewer" | "admin" = "admin") {
@@ -51,49 +58,87 @@ function renderAt(path: string, role: "viewer" | "reviewer" | "admin" = "admin")
       <Routes>
         <Route path="/inventory" element={<Inventory />} />
         <Route path="/inventory/sources/:name" element={<InventorySystem />} />
+        <Route path="/inventory/uploads" element={<InventoryUploads />} />
       </Routes>
     </AnnouncerProvider></MemoryRouter></AsRole>);
 }
 
 afterEach(() => vi.unstubAllGlobals());
 
-// web W63 (docs/designs/data-inventory.md)
+const calls = (fetchMock: ReturnType<typeof mockFetch>, path: string) =>
+  fetchMock.mock.calls.map((c) => String(c[0])).filter((u) => u.split("?")[0] === `/api${path}`);
+
+const UPLOADS: InventoryUploadsPage = {
+  summary: { files: 12, scans: 2, size_bytes: 2_048, findings: 7, shape: "unstructured",
+             coverage: { scanned: 11, partial: 0, not_scanned: 1, failed: 0 } },
+  files: [{ file_id: "f1", scan_id: "s1", scan_name: "Q3 records", name: "claims.pdf", shape: "unstructured",
+            size_bytes: 1_024, coverage: "scanned", findings: 4, scanned_ms: NOW - DAY },
+          { file_id: "f2", scan_id: "s1", scan_name: "Q3 records", name: "notes.txt", shape: "unstructured",
+            size_bytes: 1_024, coverage: "not_scanned", findings: null, scanned_ms: null }],
+  total: 2, offset: 0, page: 10,
+};
+
+function anyObject(name: string, extra: Partial<InventoryAnyObject> = {}): InventoryAnyObject {
+  return { system: "HR Postgres", kind: "sql", key: name, name, object_type: "table", shape: "structured",
+           size_bytes: null, records: 1_200, coverage: coverage("complete"), newest_ms: NOW, messages: null, ...extra };
+}
+
+// web W63 (docs/designs/data-inventory.md), laid out as the Data Ecosystem design (web W114)
 describe("Inventory", () => {
-  it("lists systems with their kind, risk, owner and a link to their findings; none found is never a risk", async () => {
+  it("lists sources with the design's measured columns and a link to their findings", async () => {
     mockFetch({ "GET /v1/inventory": page(ESTATE) });
     renderAt("/inventory");
-    const table = await screen.findByRole("table", { name: "Systems" });
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Data Source", "Category", "Connector", "Data Object Category", "Data Objects", "Confidential Findings",
+      "Discovery Coverage", "Total Size", "Owner"]);
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => within(r).getAllByRole("link")[0].textContent)).toEqual(["HR Postgres", "Finance share", "New CRM"]);
-    expect(within(rows[0]).getByText("High")).toBeTruthy();
+    expect(rows[0].textContent).toContain("Relational Database");
     expect(within(rows[0]).getByText("SQL database")).toBeTruthy();
     expect(within(rows[0]).getByRole("link", { name: /3 findings need action/ }).getAttribute("href"))
       .toBe("/findings?scope=sources&status=needs_action&source=id-HR%20Postgres");
-    expect(within(rows[1]).getByText("None found")).toBeTruthy();
-    expect(within(table).queryByText("Low")).toBeNull();
-    // design DD12: old reads marked (twice in jsdom: the 768-1199 px folded copy is CSS-hidden)
-    expect(within(rows[1]).getAllByText("40 days ago").length).toBeGreaterThan(0);
+    expect(rows[0].textContent).toContain("100%1 of 1 table");
+    expect(rows[1].textContent).toContain("File Storage & Content");
+    expect(rows[1].textContent).toContain("Unstructured");
+    expect(rows[1].textContent).toContain("75%3 of 4 files");  // a failed read is not discovered
+    expect(rows[1].textContent).toContain("1.5 KB");
+    expect(rows[1].textContent).toContain("3 of 4 sized");  // a size recorded for some objects only
+    expect(rows[0].textContent).toContain("—");  // a table's size is never guessed
     expect(within(rows[2]).getByText("Not scanned yet")).toBeTruthy();
-    const summary = screen.getByRole("region", { name: "Summary" });
-    expect(summary.textContent).toContain("High risk1");
+    expect(within(table).queryByText("Low")).toBeNull();
+    const tabs = screen.getByRole("tablist", { name: "Data Inventory" });
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Data Sources 3", "Data Objects —"]);
   });
 
-  it("keeps filters in the address and names the chosen types joined by or", async () => {
+  it("keeps filters in the address behind Filters and names the chosen types joined by or", async () => {
     const fetchMock = mockFetch({ "GET /v1/inventory": page([ESTATE[0]]) });
     renderAt("/inventory?type=EMAIL&type=PHONE");
-    await screen.findByRole("table", { name: "Systems" });
-    expect(String(fetchMock.mock.calls[0][0])).toBe("/api/v1/inventory?type=EMAIL&type=PHONE");
+    await screen.findByRole("table", { name: "Data sources" });
+    expect(calls(fetchMock, "/v1/inventory")[0]).toBe("/api/v1/inventory?type=EMAIL&type=PHONE");
     expect(screen.getByText(/Filtered by Email address or Phone number/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Filters (2)" }).getAttribute("aria-expanded")).toBe("true");
     await userEvent.click(screen.getByRole("button", { name: "Remove Phone number from the filter" }));
-    await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)![0])).toBe("/api/v1/inventory?type=EMAIL"));
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory").at(-1)).toBe("/api/v1/inventory?type=EMAIL"));
     await userEvent.click(screen.getByRole("button", { name: /High risk/ }));
-    await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)![0])).toBe("/api/v1/inventory?type=EMAIL&high_risk=true"));
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory").at(-1)).toBe("/api/v1/inventory?type=EMAIL&high_risk=true"));
+  });
+
+  it("opens Filters on demand and searches by name", async () => {
+    const fetchMock = mockFetch({ "GET /v1/inventory": page([ESTATE[0]]) });
+    renderAt("/inventory");
+    await screen.findByRole("table", { name: "Data sources" });
+    expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Filters" }));
+    expect(screen.getByRole("group", { name: "Filters" })).toBeTruthy();
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search data sources" }), "hr{Enter}");
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory").at(-1)).toBe("/api/v1/inventory?q=hr"));
   });
 
   it("says nothing is connected without calling the estate clean, with the right next step per role", async () => {
     mockFetch({ "GET /v1/inventory": page([]) });
     const { unmount } = renderAt("/inventory", "admin");
-    expect(await screen.findByText("No systems connected yet")).toBeTruthy();
+    expect(await screen.findByText("No sources connected yet")).toBeTruthy();
     expect(screen.getByText("Nothing here doesn't mean you hold no personal data.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Add a Source" }).getAttribute("href")).toBe("/sources");
     unmount();
@@ -108,7 +153,7 @@ describe("Inventory", () => {
     const alert = await screen.findByRole("alert");
     fail = false;
     await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
-    expect(await screen.findByText("No systems match these filters")).toBeTruthy();
+    expect(await screen.findByText("No sources match these filters")).toBeTruthy();
   });
 
   it("lets an admin set an owner inline and waits for the server; others see who to ask", async () => {
@@ -147,11 +192,11 @@ describe("Inventory", () => {
       { id: "structured", count: 2, systems: ["HR Postgres", "Finance share"] },
       { id: "unstructured", count: 1, systems: ["Finance share"] }] } }) });
     renderAt("/inventory?group=shape");
-    expect(await screen.findByText("A system can count under several, so groups don't add up.")).toBeTruthy();
-    const button = screen.getByRole("button", { name: "structured: 2 systems" });
+    expect(await screen.findByText("A source can count under several, so groups don't add up.")).toBeTruthy();
+    const button = screen.getByRole("button", { name: "structured: 2 sources" });
     expect(button.getAttribute("aria-expanded")).toBe("false");
     await userEvent.click(button);
-    expect(await screen.findByRole("table", { name: "Systems: Structured" })).toBeTruthy();
+    expect(await screen.findByRole("table", { name: "Sources: Structured" })).toBeTruthy();
   });
 
   it("names what the export holds and fetches it with the filters", async () => {
@@ -160,12 +205,76 @@ describe("Inventory", () => {
       "GET /v1/inventory/export": () => new Response("x", { status: 200 }),
     });
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
-    renderAt("/inventory?type=EMAIL");
+    renderAt("/inventory?type=EMAIL&offset=10&limit=25");
     await userEvent.click(await screen.findByText("Export 1 system (filtered)"));
     await userEvent.click(screen.getByRole("button", { name: /XLSX/ }));
-    await waitFor(() => expect(fetchMock.mock.calls.some((c) => String(c[0]).includes("/v1/inventory/export"))).toBe(true));
-    const url = String(fetchMock.mock.calls.find((c) => String(c[0]).includes("/export"))![0]);
-    expect(url).toBe("/api/v1/inventory/export?type=EMAIL&format=xlsx&level=systems");
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory/export")).toHaveLength(1));
+    expect(calls(fetchMock, "/v1/inventory/export")[0]).toBe("/api/v1/inventory/export?type=EMAIL&format=xlsx&level=systems");
+  });
+
+  // web W114, web K15: the uploaded files are a row of their own, never among the sources
+  it("lists the uploaded files first as their own row, not counted among the sources", async () => {
+    mockFetch({ "GET /v1/inventory": page(ESTATE.slice(0, 2)), "GET /v1/inventory/uploads": UPLOADS });
+    renderAt("/inventory");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    const first = (await within(table).findAllByRole("row"))[1];
+    await waitFor(() => expect(within(first).getByRole("link", { name: "Uploaded files" }).getAttribute("href")).toBe("/inventory/uploads"));
+    expect(first.textContent).toContain("Counted apart from the sources");
+    expect(first.textContent).toContain("91%11 of 12 files");
+    expect(first.textContent).toContain("2.0 KB");
+    expect(screen.getByRole("tab", { name: /Data Sources/ }).textContent).toBe("Data Sources 2");
+    expect(screen.getByText("Showing 1–2 of 2 sources")).toBeTruthy();
+  });
+
+  it("leaves the uploaded files out of a filtered list", async () => {
+    mockFetch({ "GET /v1/inventory": page([ESTATE[0]]), "GET /v1/inventory/uploads": UPLOADS });
+    renderAt("/inventory?kind=sql");
+    await screen.findByRole("table", { name: "Data sources" });
+    await waitFor(() => expect(screen.queryByRole("link", { name: "Uploaded files" })).toBeNull());
+  });
+
+  it("pages the sources, keeps the page in the address, and changes rows per page", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => system(`db-${String(i).padStart(2, "0")}`));
+    const fetchMock = mockFetch({ "GET /v1/inventory": page(many) });
+    renderAt("/inventory");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    expect(within(table).getAllByRole("row")).toHaveLength(11);
+    expect(screen.getByText("Showing 1–10 of 12 sources")).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(await screen.findByText("Showing 11–12 of 12 sources")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Page 2" }).getAttribute("aria-current")).toBe("page");
+    expect(calls(fetchMock, "/v1/inventory")).toHaveLength(1);  // paging asks nothing new
+  });
+
+  it("offers the first, last and nearby pages", () => {
+    expect(pageNumbers(1, 7)).toEqual([1, 2, null, 7]);
+    expect(pageNumbers(4, 7)).toEqual([1, null, 3, 4, 5, null, 7]);
+    expect(pageNumbers(1, 1)).toEqual([1]);
+  });
+
+  it("lists every object on the Data Objects tab, by source, searchable and in pages", async () => {
+    const fetchMock = mockFetch({
+      "GET /v1/inventory": page([ESTATE[0]]),
+      "GET /v1/inventory/objects": { objects: [anyObject("hr.people"),
+        anyObject("in/claims.pdf", { system: "Finance share", kind: "fs", object_type: "file", shape: "unstructured",
+                                     size_bytes: 2_048, records: null, coverage: coverage("sampled") })],
+        total: 459, offset: 0, page: 10 },
+    });
+    renderAt("/inventory");
+    const tab = await screen.findByRole("tab", { name: /Data Objects/ });
+    await waitFor(() => expect(tab.textContent).toBe("Data Objects 459"));
+    await userEvent.click(tab);
+    const table = await screen.findByRole("table", { name: "Data objects" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByRole("link", { name: "HR Postgres" }).getAttribute("href")).toBe("/inventory/sources/HR%20Postgres");
+    expect(rows[0].textContent).toContain("1,200");
+    expect(rows[0].textContent).toContain("Scanned");  // read is a fact, never a success colour
+    expect(rows[1].textContent).toContain("2.0 KB");
+    expect(rows[1].textContent).toContain("Sampled");
+    expect(screen.getByText("Showing 1–2 of 459 objects")).toBeTruthy();
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search data objects" }), "claims{Enter}");
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory/objects").at(-1))
+      .toBe("/api/v1/inventory/objects?q=claims&offset=0&limit=10"));
   });
 });
 
@@ -173,36 +282,20 @@ function object(name: string, extra: Partial<InventoryObject> = {}): InventoryOb
   return { key: name, name, object_type: "table", shape: "structured", risk: "CONFIDENTIAL",
            types: [{ entity: "EMAIL", name: "Email address", category: "pi", unverified: false, from_column_names: false }],
            needs_action: 1, regulations: [], coverage: coverage("complete"), newest_ms: NOW, oldest_ms: NOW,
-           messages: null, ...extra };
+           messages: null, size_bytes: null, records: 1_200, ...extra };
 }
 
 function systemPage(objects: InventoryObject[], extra: Partial<InventorySystemPage> = {}): InventorySystemPage {
   return { system: system("HR Postgres", { owner: { owner: "HR Ops team", set_by: "asha", set_ms: NOW } }),
-           objects, total: objects.length, offset: 0, page: 200, groups: null, ...extra };
+           objects, total: objects.length, offset: 0, page: 10, groups: null, ...extra };
 }
 
-// web W76 (the canvas's S3 Data Inventory): the chosen system's objects beside the list
-describe("Data Inventory detail panel", () => {
-  it("shows the first scanned system's objects with personal data, and another on Details", async () => {
-    const user = userEvent.setup();
-    mockFetch({
-      "GET /v1/inventory": page(ESTATE.slice(0, 2)),
-      "GET /v1/inventory/sources/HR%20Postgres": systemPage([object("hr.people", { types: [
-        { entity: "EMAIL", name: "Email address", category: "pi", unverified: false, from_column_names: false }] })]),
-      "GET /v1/inventory/sources/Finance%20share": systemPage([]),
-    });
-    renderAt("/inventory");
-    const panel = await screen.findByRole("complementary", { name: "HR Postgres" });
-    expect(await within(panel).findByRole("table", { name: "Objects in HR Postgres with personal data" })).toBeTruthy();
-    expect(panel.textContent).toContain("hr.people");
-    await user.click(screen.getByRole("button", { name: "Show Finance share's objects" }));
-    const other = await screen.findByRole("complementary", { name: "Finance share" });
-    expect(await within(other).findByText(/No data type found in what was read/)).toBeTruthy();
-  });
-});
+const SOURCE = { name: "HR Postgres", kind: "sql", saved_source: true, folder_source: false, job_file: false,
+                 scheduler_running: false, schedule_on: true,
+                 schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: null, at: null } } as unknown as SourceView;
 
 describe("InventorySystem", () => {
-  it("shows the system's owner and regulations and its objects, marking types the latest read could not check", async () => {
+  it("shows the system's owner and regulations and its objects; a row's menu opens its data types", async () => {
     mockFetch({ "GET /v1/inventory/sources/HR%20Postgres": systemPage([
       object("hr.people", { risk: "RESTRICTED", types: [
         { entity: "US_SSN", name: "US SSN", category: "pi", unverified: true, from_column_names: false },
@@ -214,27 +307,58 @@ describe("InventorySystem", () => {
     ]) });
     renderAt("/inventory/sources/HR%20Postgres");
     const table = await screen.findByRole("table", { name: "Objects in HR Postgres" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Data Object", "Size", "Records", "Discovery Status", "Scheduler", "More"]);
     expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toContain("Data Inventory");  // web W70
     expect(screen.getByText("HR Ops team")).toBeTruthy();
     expect(screen.getByText(/Candidate regulations: GDPR/)).toBeTruthy();
+    expect(within(table).getByText("Column names only")).toBeTruthy();
+    expect(within(table).getAllByText("1,200")).toHaveLength(2);
+    expect(document.activeElement?.textContent).toBe("HR Postgres");  // design DD18
+    await userEvent.click(within(table).getByRole("button", { name: "More about hr.people" }));
     const more = within(table).getByRole("button", { name: /All 4 data types/ });
     expect(more.getAttribute("aria-label")).toContain("US SSN (not seen in the latest read)");
     expect(more.getAttribute("aria-label")).toContain("Person (from column names)");
-    expect(within(table).getAllByText("Column names only").length).toBeGreaterThan(0);
-    expect(document.activeElement?.textContent).toBe("HR Postgres");  // design DD18
+    expect(within(table).getByText("High")).toBeTruthy();
+  });
+
+  it("shows the design's four figures, the schedule and Run Discovery for an administrator", async () => {
+    mockFetch({
+      "GET /v1/inventory/sources/HR%20Postgres": systemPage([object("hr.people")], {
+        system: system("HR Postgres", { kind: "fs", family: "file_storage", shape: "unstructured", objects: 4,
+                                        size_bytes: 1_536, sized: 4, needs_action: 7,
+                                        coverage: coverage("failed", { counts: { failed: 1, partial: 0, metadata_only: 0, sampled: 1, complete: 2 } }) }) }),
+      "GET /v1/sources": { sources: [SOURCE] },
+    });
+    const { unmount } = renderAt("/inventory/sources/HR%20Postgres");
+    const figures = await screen.findByRole("region", { name: "Key numbers" });
+    expect(figures.textContent).toContain("Data Objects4");
+    expect(figures.textContent).toContain("Total Size1.5 KB");
+    expect(figures.textContent).toContain("Confidential Findings7");
+    expect(figures.textContent).toContain("Discovery Coverage3 of 4");
+    expect(screen.getByText("Unstructured")).toBeTruthy();
+    expect((await screen.findByRole("link", { name: /Run Discovery/ })).getAttribute("href")).toBe("/scans/new?source=HR%20Postgres");
+    expect(await screen.findByText("Every day")).toBeTruthy();
+    expect(screen.getByText("Download Report")).toBeTruthy();
+    unmount();
+    renderAt("/inventory/sources/HR%20Postgres", "viewer");
+    await screen.findByRole("region", { name: "Key numbers" });
+    expect(screen.queryByRole("link", { name: /Run Discovery/ })).toBeNull();
   });
 
   it("says it is preparing a large system, then pages and announces where it is", async () => {
-    const objects = Array.from({ length: 200 }, (_, i) => object(`t${i}`));
+    const objects = Array.from({ length: 10 }, (_, i) => object(`t${i}`));
     const fetchMock = mockFetch({ "GET /v1/inventory/sources/HR%20Postgres": systemPage(objects, { total: 450 }) });
     render(
       <AsRole role="viewer"><MemoryRouter initialEntries={[{ pathname: "/inventory/sources/HR%20Postgres", state: { objects: 450 } }]}>
         <AnnouncerProvider><Routes><Route path="/inventory/sources/:name" element={<InventorySystem />} /></Routes></AnnouncerProvider>
       </MemoryRouter></AsRole>);
     expect(screen.getByText("Preparing 450 objects…")).toBeTruthy();
-    expect(await screen.findByText("Showing 1–200 of 450 objects")).toBeTruthy();
+    expect(await screen.findByText("Showing 1–10 of 450 objects")).toBeTruthy();
+    expect(calls(fetchMock, "/v1/inventory/sources/HR%20Postgres")[0]).toBe("/api/v1/inventory/sources/HR%20Postgres?limit=10");
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
-    await waitFor(() => expect(String(fetchMock.mock.calls.at(-1)![0])).toBe("/api/v1/inventory/sources/HR%20Postgres?offset=200"));
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory/sources/HR%20Postgres").at(-1))
+      .toBe("/api/v1/inventory/sources/HR%20Postgres?offset=10&limit=10"));
   });
 
   it("explains an unknown system, one not scanned yet, and an empty latest listing", async () => {
@@ -253,11 +377,36 @@ describe("InventorySystem", () => {
 
   it("rolls mail up into mailboxes with their message counts", async () => {
     mockFetch({ "GET /v1/inventory/sources/HR%20Postgres": systemPage([
-      object("[EMAIL#ab12cd34]", { object_type: "mailbox", shape: "semi_structured", messages: 300,
+      object("[EMAIL#ab12cd34]", { object_type: "mailbox", shape: "semi_structured", messages: 300, records: null,
                                    coverage: coverage("failed", { counts: { failed: 2, partial: 5, metadata_only: 0, sampled: 0, complete: 293 } }) })]) });
     renderAt("/inventory/sources/HR%20Postgres");
     expect(await screen.findByText(/Mailbox · Semi-structured · 300 messages/)).toBeTruthy();
-    expect(screen.getAllByText("2 failed, 5 partly read of 300").length).toBeGreaterThan(0);
+    await userEvent.click(screen.getByRole("button", { name: "More about [EMAIL#ab12cd34]" }));
+    expect(screen.getByText("2 failed, 5 partly read of 300")).toBeTruthy();
+  });
+});
+
+// web W114, web K15: the uploaded files as one place, their findings items in files
+describe("InventoryUploads", () => {
+  it("shows the files with their scan, size, findings and status, and searches them", async () => {
+    const fetchMock = mockFetch({ "GET /v1/inventory/uploads": UPLOADS });
+    renderAt("/inventory/uploads");
+    const table = await screen.findByRole("table", { name: "Uploaded files" });
+    const figures = screen.getByRole("region", { name: "Key numbers" });
+    expect(figures.textContent).toContain("Data Objects12");
+    expect(figures.textContent).toContain("Findings7");
+    expect(figures.textContent).toContain("Discovery Coverage11 of 12");
+    expect(figures.textContent).toContain("counted apart from the sources");
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByRole("link", { name: "claims.pdf" }).getAttribute("href")).toBe("/scans/s1/results");
+    expect(rows[0].textContent).toContain("Q3 records");
+    expect(rows[0].textContent).toContain("Scanned");
+    expect(rows[1].textContent).toContain("Not scanned");
+    expect(rows[1].textContent).toContain("Not scheduled");
+    expect(screen.getByRole("link", { name: /Upload Files/ }).getAttribute("href")).toBe("/scans/new");
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search data objects" }), "claims{Enter}");
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory/uploads").at(-1))
+      .toBe("/api/v1/inventory/uploads?q=claims&offset=0&limit=10"));
   });
 });
 

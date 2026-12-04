@@ -19,10 +19,12 @@ import type {
   FindingsPage,
   FolderListing,
   Health,
+  InventoryObjectsPage,
   InventoryOwner,
   InventoryPage,
   InventoryQuery,
   InventorySystemPage,
+  InventoryUploadsPage,
   Limits,
   LookupRecord,
   PersonResult,
@@ -207,6 +209,11 @@ export const api = {
   // web W63: the Data Inventory
   inventory: (query: InventoryQuery) =>
     request<InventoryPage>("GET", `/v1/inventory?${inventoryParams(query)}`),
+  // web W114: every object of the scanned systems, and the uploaded files
+  inventoryObjects: (query: { q?: string; offset?: number; limit?: number }) =>
+    request<InventoryObjectsPage>("GET", `/v1/inventory/objects?${inventoryParams(query)}`),
+  inventoryUploads: (query: { q?: string; offset?: number; limit?: number }) =>
+    request<InventoryUploadsPage>("GET", `/v1/inventory/uploads?${inventoryParams(query)}`),
   inventorySystem: (name: string, query: InventoryQuery) =>
     request<InventorySystemPage>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}?${inventoryParams(query)}`),
   setSourceOwner: (name: string, owner: string) =>

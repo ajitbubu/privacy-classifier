@@ -7,20 +7,23 @@
  * a risk badge; badges come only from status/badges.tsx; types seen only in an earlier read or
  * suggested by column names are marked as such; the export says what it holds.
  */
-import { Download, Pencil, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Pencil, X } from "lucide-react";
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
 import { api, ApiError, downloadInventory, inventoryParams } from "../api/client";
 import type {
-  InventoryCoverage, InventoryOwner, InventoryQuery, InventoryRisk, InventoryType,
+  InventoryCoverage, InventoryCoverageClass, InventoryOwner, InventoryQuery, InventoryRisk, InventoryType,
+  SourceFamily, SourceView,
 } from "../api/types";
 import { useAnnounce } from "../components/Announcer";
+import { describeSchedule } from "../components/ScheduleEditor";
 import { errorCopy } from "../copy/errors";
 import { Button, Select } from "../ds";
-import { formatShortDateTime } from "../format";
+import { formatBytes, formatShortDateTime } from "../format";
 import { type BadgeSpec, COVERAGE, INVENTORY, StatusBadge, TIER } from "../status/badges";
 import { CoverageTexture } from "../status/CoverageTexture";
+import { scheduleText } from "./RunningScans";
 import { CONNECTORS } from "./Sources";
 
 export const SHAPE_LABEL: Record<string, string> = {
@@ -56,9 +59,11 @@ export function useInventoryQuery(): [InventoryQuery, (patch: Partial<InventoryQ
     object_type: get("object_type"), regulation: get("regulation"), q: get("q"),
     high_risk: params.get("high_risk") === "true", not_fully_read: params.get("not_fully_read") === "true",
     group: get("group"), value: get("value"), offset: Number(params.get("offset") ?? 0) || undefined,
+    limit: LIMITS.includes(Number(params.get("limit"))) ? Number(params.get("limit")) : undefined,
+    tab: params.get("tab") === "objects" ? "objects" : undefined,
   };
   const update = (patch: Partial<InventoryQuery>) => {
-    const next = { ...query, ...("offset" in patch ? {} : { offset: undefined }), ...patch };
+    const next = { ...query, ...("offset" in patch && !("limit" in patch) ? {} : { offset: undefined }), ...patch };
     setParams(new URLSearchParams(inventoryParams(next)));
   };
   return [query, update, inventoryParams(query)];
@@ -239,9 +244,11 @@ export function TypeFilter({ present, chosen, onChange }: {
 
 /** "Export N systems" (or objects): a menu of XLSX and CSV, fetched so it can say "Preparing…"
  *  and show a failure. Admins are told their file carries mailbox addresses. */
-export function ExportMenu({ query, count, noun, level, system, mailNote }: {
+export function ExportMenu({ query, count, noun, level, system, mailNote, label }: {
   query: InventoryQuery; count: number; noun: string; level: "systems" | "objects";
   system?: string; mailNote: boolean;
+  /** web W114: the design's "Download Report", the same export */
+  label?: string;
 }) {
   const announce = useAnnounce();
   const [busy, setBusy] = useState(false);
@@ -268,9 +275,9 @@ export function ExportMenu({ query, count, noun, level, system, mailNote }: {
   return (
     <div className="inv-export">
       <details className="inv-export-menu">
-        <summary className="dsg-btn dsg-btn--outline" aria-busy={busy}>
+        <summary className={`dsg-btn ${label ? "dsg-btn--default" : "dsg-btn--outline"}`} aria-busy={busy}>
           <Download aria-hidden="true" />
-          {busy ? "Preparing…" : `Export ${counted(count, noun)}${filtered ? " (filtered)" : ""}`}
+          {busy ? "Preparing…" : label ?? `Export ${counted(count, noun)}${filtered ? " (filtered)" : ""}`}
         </summary>
         <div className="inv-export-items">
           <button type="button" disabled={busy} onClick={() => void run("xlsx")}>XLSX (systems, objects, notes)</button>
@@ -285,3 +292,117 @@ export function ExportMenu({ query, count, noun, level, system, mailNote }: {
 
 export const showing = (offset: number, shown: number, total: number) =>
   `Showing ${format(total ? offset + 1 : 0)}–${format(offset + shown)} of ${format(total)}`;
+
+
+// --- web W114: the Data Ecosystem design's pieces ------------------------------------------
+
+/** Rows per page the inventory offers (inventory.LIMITS on the server, but 200). */
+export const LIMITS = [10, 25, 50, 100];
+export const DEFAULT_LIMIT = 10;
+
+/** A source's family, one source at a time (the Overview's card names them in the plural). */
+export const FAMILY_LABEL: Record<SourceFamily, string> = {
+  relational: "Relational Database", file_storage: "File Storage & Content",
+  enterprise_apps: "Enterprise & SaaS Apps", email_chat: "Email & Chat",
+  non_relational: "Non-Relational Store", mainframe_legacy: "Mainframe & Legacy", other: "Other",
+};
+
+/** What a source's objects are called, for "4 of 6 tables". */
+export function objectNoun(kind: string, family: SourceFamily): string {
+  if (kind === "m365mail") return "mailbox";
+  if (kind === "mongodb") return "collection";
+  if (family === "relational" || kind === "db2i") return "table";
+  if (family === "file_storage") return "file";
+  return "object";
+}
+const nouns = (n: number, noun: string) => (n === 1 ? noun : noun === "mailbox" ? "mailboxes" : `${noun}s`);
+
+/** A size the connector recorded, or a dash: a table's size is never guessed. */
+export const sizeText = (bytes: number | null) => (bytes == null ? "—" : formatBytes(bytes));
+
+/** Discovered = read in full or sampled as set up; partly read, column names only and failed
+ *  reads are not. */
+export function discovered(coverage: InventoryCoverage): { read: number; total: number } {
+  const total = Object.values(coverage.counts).reduce((a, b) => a + b, 0);
+  return { read: coverage.counts.complete + coverage.counts.sampled, total };
+}
+export function percent(part: number, total: number): string {
+  if (!total) return "0%";
+  const pct = Math.floor((part * 100) / total);  // never rounded up to 100% with one left
+  return part > 0 && pct === 0 ? "<1%" : `${pct}%`;
+}
+
+/** Discovery Coverage: the share discovered, then "4 of 6 tables". */
+export function CoverageShare({ coverage, noun }: { coverage: InventoryCoverage | null; noun: string }) {
+  if (!coverage) return <span className="cell-sub">—</span>;
+  if (coverage.worst === "none_listed") return <StatusBadge spec={INVENTORY.none_listed} />;
+  const { read, total } = discovered(coverage);
+  return (
+    <span className="cell-stack">
+      <span className="cell-strong num">{percent(read, total)}</span>
+      <span className="cell-sub">{format(read)} of {format(total)} {nouns(total, noun)}</span>
+    </span>
+  );
+}
+
+/** One object's latest read as a status. Never success-coloured: being read is a fact, not a
+ *  clean bill (ui design 2A), so the design's green "Discovered" is the app's "Scanned". */
+export function DiscoveryStatus({ worst }: { worst: InventoryCoverageClass | "none_listed" }) {
+  const spec = worst === "complete" ? COVERAGE.scanned : worst === "sampled" ? INVENTORY.sampled
+    : worst === "metadata_only" ? INVENTORY.column_names_only : worst === "failed" ? COVERAGE.failed
+    : worst === "none_listed" ? INVENTORY.none_listed : COVERAGE.partial;
+  return <StatusBadge spec={spec} />;
+}
+
+/** When a source runs, as the Sources page says it. */
+export function scheduleOf(source: SourceView | undefined): string {
+  if (!source) return "—";
+  if (source.schedule_on === false) return "Schedule off";
+  if (source.schedule.at) return describeSchedule(source.schedule.at);
+  // added in this app with no schedule: it runs when someone asks (Scan Now)
+  if ((source.saved_source || source.folder_source) && source.schedule.interval_minutes == null) return "Not scheduled";
+  return scheduleText(source.schedule);
+}
+
+/** Page numbers to offer: the first, the last, and the current one with its neighbours. */
+export function pageNumbers(current: number, count: number): (number | null)[] {
+  const wanted = new Set([1, count, current - 1, current, current + 1].filter((n) => n >= 1 && n <= count));
+  const out: (number | null)[] = [];
+  let last = 0;
+  for (const n of [...wanted].sort((a, b) => a - b)) {
+    if (n - last > 1) out.push(null);
+    out.push(n);
+    last = n;
+  }
+  return out;
+}
+
+/** "Showing 1–10 of 71", rows per page, and the pages. */
+export function Pager({ offset, shown, total, limit, onOffset, onLimit, noun }: {
+  offset: number; shown: number; total: number; limit: number; noun: string;
+  onOffset: (offset: number) => void; onLimit: (limit: number) => void;
+}) {
+  const count = Math.max(1, Math.ceil(total / limit));
+  const current = Math.floor(offset / limit) + 1;
+  return (
+    <div className="fd-pages inv-pager">
+      <p className="num cell-sub">{showing(offset, shown, total)} {noun}</p>
+      <div className="inv-pager-right">
+        <label className="inv-rows"><span className="cell-sub">Rows per page</span>
+          <Select aria-label="Rows per page" value={String(limit)}
+                  options={LIMITS.map((n) => ({ value: String(n), label: String(n) }))}
+                  onValueChange={(v: string) => onLimit(Number(v))} /></label>
+        <nav className="fd-page-btns" aria-label="Pagination">
+          <Button variant="ghost" size="icon" aria-label="Previous page" disabled={current <= 1}
+                  onClick={() => onOffset((current - 2) * limit)}><ChevronLeft aria-hidden="true" /></Button>
+          {pageNumbers(current, count).map((n, i) => n === null
+            ? <span key={`gap${i}`} className="inv-page-gap" aria-hidden="true">…</span>
+            : <button key={n} type="button" className="inv-page" aria-current={n === current ? "page" : undefined}
+                      aria-label={`Page ${n}`} onClick={() => onOffset((n - 1) * limit)}>{n}</button>)}
+          <Button variant="ghost" size="icon" aria-label="Next page" disabled={current >= count}
+                  onClick={() => onOffset(current * limit)}><ChevronRight aria-hidden="true" /></Button>
+        </nav>
+      </div>
+    </div>
+  );
+}

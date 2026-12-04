@@ -300,7 +300,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   table, risk and "Needs action" from the findings still standing (unverified kept on incomplete
   reads, suppressed left out; never "low" for none found), "Column names only" and "Sampled"
   states, per-source caches keyed on the newest finished run; CSV/XLSX export with its caveats;
-  an owner per source (store source_owners, migration 0033, admin only)
+  an owner per source (store source_owners, migration 0033, admin only); laid out as the Data Ecosystem design (web W114):
+  Data Sources and Data Objects tabs (GET /v1/inventory/objects), a source's family, shape and
+  recorded size, and the uploaded files as their own row and page (GET /v1/inventory/uploads,
+  never added into the sources, web K15)
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 
