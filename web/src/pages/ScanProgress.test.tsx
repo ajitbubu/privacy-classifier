@@ -395,7 +395,7 @@ describe("Stop while paused", () => {
   it("names an SVG as a drawing and says why one couldn't be read", () => {
     expect(typeOf({ extension: ".SVG" })).toBe("Drawing");
     expect(errorCopy("svg_invalid").title).toBe("This SVG drawing can't be read.");
-    expect(reasonCopy("embedded_image_not_scanned").text).toBe("A picture inside the drawing isn't scanned");
+    expect(reasonCopy("embedded_image_not_scanned").text).toBe("A picture inside the file isn't scanned");
   });
 
   // web W125: a DICOM file is a medical image

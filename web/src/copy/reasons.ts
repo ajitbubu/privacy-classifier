@@ -95,9 +95,10 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // web W18: a deck's embedded objects (a chart's workbook) are listed, not scanned
   embedded_object_not_scanned: { text: "An embedded object (a chart's data) isn't scanned",
                                  fix: "Scan the original file it came from." },
-  // web W123: an SVG's embedded pictures are counted, not read
-  embedded_image_not_scanned: { text: "A picture inside the drawing isn't scanned",
-                                fix: "Scan the picture on its own as a PNG or JPEG." },
+  // web W123, W124: a picture inside a drawing, Word or PowerPoint file that wasn't read (a
+  // DOCX copy removes every picture, so it never leaves in a copy)
+  embedded_image_not_scanned: { text: "A picture inside the file isn't scanned",
+                                fix: "Turn on text recognition, or save the picture as a PNG or JPEG and scan it on its own." },
   // web W125: a DICOM image's pixels not read for burned-in text (the file's coverage says why)
   dicom_pixels_not_read: { text: "The image's pixels weren't read for burned-in text",
                            fix: "Turn on text recognition, or export the image uncompressed in grayscale or RGB, then scan again." },

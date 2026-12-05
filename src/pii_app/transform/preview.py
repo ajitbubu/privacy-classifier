@@ -126,6 +126,8 @@ def section_output(extension: str, locus: str) -> str:
     whatever the style; its form fields are not drawn at all, "removed"."""
     if extension == ".pdf":
         return "removed" if locus.endswith("/form") else "boxes"
+    if extension == ".docx" and locus.startswith("docx/media/"):
+        return "removed"  # web W124: the copy drops every picture
     return "text"
 
 
@@ -178,6 +180,10 @@ def _place(parts: list[str]) -> Place:
         part = ("read from the picture" if kind in ("image", "dicom")
                 else "form fields" if rest[2:] == ["form"] else "page text")
         return Place(f"page/{n}", f"Page {n}", f"Page {n} · {part}", (n,))
+    if kind in ("docx", "pptx") and len(rest) == 2 and rest[0] == "media" and rest[1].isdigit():
+        n = int(rest[1])  # web W124
+        # after the text (a deck's slides too), before other parts
+        return Place(f"picture/{n}", f"Picture {n}", f"Picture {n} · read from the picture", (10**9, n))
     if kind == "pptx" and len(rest) >= 2 and rest[0] == "slide" and rest[1].isdigit():
         n = int(rest[1])
         return Place(f"slide/{n}", f"Slide {n}", f"Slide {n}" + (" · notes" if "notes" in rest else ""), (n,))

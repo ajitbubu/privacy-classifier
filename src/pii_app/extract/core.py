@@ -511,6 +511,16 @@ def extract(
     skipped: list[Skip] = []  # parts not read: Partly Scanned (ui eng D25)
     char_count = 0
 
+    def read_pictures(kind: str) -> None:
+        """web W124: each picture a Word or PowerPoint file stores, read with OCR."""
+        from .pictures import pictures
+
+        for locus, picture, why in pictures(data, kind, ocr, MAX_PIXELS):
+            if picture is None:
+                skipped.append(Skip(code="embedded_image_not_scanned", locus=locus, detail=why))
+            else:
+                add(ocr_image(picture, ocr_lang, ocr_engine), "image_ocr", locus)
+
     def add(
         text: str,
         method: str,
@@ -727,8 +737,9 @@ def extract(
             if embedded:
                 skipped.append(Skip(code="embedded_object_not_scanned", locus="pptx/embeddings",
                                     detail=str(embedded)))
-            notes.append("PowerPoint: the text of every slide and its notes is scanned; pictures, "
-                          "charts' data and embedded objects are not.")
+            read_pictures("pptx")  # web W124
+            notes.append("PowerPoint: the text of every slide and its notes is scanned, and its "
+                          "pictures are read with OCR; charts' data and embedded objects are not.")
 
         elif suffix in (".html", ".htm"):  # web W18
             from .formats import html_text
@@ -787,9 +798,10 @@ def extract(
             word = WordDocument(io.BytesIO(data))
             for path, paragraph in docx_paragraphs(word):
                 add(paragraph.text, "docx", path)
+            read_pictures("docx")  # web W124
 
             notes.append(
-                "DOCX images, text boxes, comments, footnotes, tracked changes, "
+                "DOCX pictures are read with OCR. Text boxes, comments, footnotes, tracked changes, "
                 "metadata, and some drawing content are not comprehensively analyzed. "
                 "Linked headers or merged cells can produce duplicate findings."
             )

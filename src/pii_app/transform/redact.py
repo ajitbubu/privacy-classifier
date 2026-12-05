@@ -48,6 +48,7 @@ import ipaddress
 import json
 import re
 import unicodedata
+import zipfile
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import partial
@@ -1442,10 +1443,19 @@ def _docx_segments(data: bytes) -> dict[str, str]:
 
 def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
     from ..extract.core import docx_paragraphs
+    from ..extract.pictures import media_entries
 
-    ordered = _check(list(spans))
+    every = _check(list(spans))
+    # web W124: a finding in a picture is redacted by the picture's removal (the copy drops
+    # every picture, ui eng D15); checked on the saved bytes below.
+    ordered = [span for span in every if not span.locus.startswith("docx/media/")]
     source = _docx_segments(data)
-    word = _docx_open(data)
+    word = _docx_open(data)  # validated: a zip within the limits
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        media = dict(media_entries(archive, "docx"))
+    removed = {span.locus for span in every if span.locus.startswith("docx/media/")}
+    if not removed <= media.keys():
+        raise RedactionError("position_unmapped")
     paragraphs = list(docx_paragraphs(word))
     if {path: p.text for path, p in paragraphs if p.text.strip()} != source:
         raise RedactionError("source_map_mismatch")
@@ -1533,7 +1543,10 @@ def redact_docx(data: bytes, spans: Iterable[Span]) -> Redacted:
         placed += [(path, a, b, s.style) for (a, b), (_k, s) in zip(positions, items)]
     if _docx_segments(output) != expected:
         raise RedactionError("verification_failed")
-    return Redacted(data=output, masked=len(ordered), removals=docx_removals(data),
+    with zipfile.ZipFile(io.BytesIO(output)) as archive:
+        if {media[locus] for locus in removed} & set(archive.namelist()):
+            raise RedactionError("verification_failed")  # web W124: a picture still in the copy
+    return Redacted(data=output, masked=len(every), removals=docx_removals(data),
                     placed=placed)
 
 
@@ -1583,6 +1596,8 @@ def unscanned_kept(extension: str, data: bytes, loci: Iterable[str]) -> bool:
     loci = list(loci)
     if not loci:
         return False
+    if extension == ".docx":  # web W124: the copy removes every picture, read or not
+        return any(not locus.startswith("docx/media/") for locus in loci)
     if extension != ".eml":
         return True
     from ..extract.structured import StructureError, eml_message, eml_walk
@@ -1596,6 +1611,9 @@ def unscanned_kept(extension: str, data: bytes, loci: Iterable[str]) -> bool:
         if _eml_attachment_writer(name, payload) is not None}
     for locus in loci:
         parts = locus.split("/")
+        if parts[:2] == ["eml", "attachment"] and parts[3:5] == ["docx", "media"] \
+                and parts[2].isdigit() and int(parts[2]) in kept:
+            continue  # web W124: an attached DOCX's copy removes its pictures too
         if parts[:2] != ["eml", "attachment"] or len(parts) < 3 or not parts[2].isdigit() \
                 or int(parts[2]) in kept:
             return True

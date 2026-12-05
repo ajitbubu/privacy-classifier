@@ -44,6 +44,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   copy is a JPEG named for it (redact_image.WRITTEN_AS, copy_name; web W110)
 - extract/dicom.py (web W125; `dicom` extra: pydicom): DICOM header text elements as "Keyword: value"
   lines and burned-in text read with OCR from uncompressed frames; pixels not read are recorded; scan only
+- extract/pictures.py (web W124): pictures inside DOCX and PPTX (word/media, ppt/media) read with OCR,
+  one segment each (<kind>/media/<n>), those not read listed with why; the DOCX copy removes every picture
 - extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only);
   an image under 1000 px is read gray and 2x, the text and redaction's word boxes alike (gap T107)
 - detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
