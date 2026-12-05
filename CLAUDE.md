@@ -47,7 +47,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   files refused; RTF named .doc read as RTF; scan only
 - extract/ppt.py (web W127; `ppt` extra: olefile): PowerPoint 97-2003 text of live slides only (Current
   User -> edits' persist directories), deck order, notes, comments, footers; pictures counted as not read;
-  pre-97 and encrypted decks refused; scan only; checked against built decks only so far
+  pre-97 and encrypted decks refused; PP97_DUALSTORAGE read; scan only; checked against Apache
+  POI's 147 test decks; master slides' text not read (nor in .pptx)
 - extract/dicom.py (web W125; `dicom` extra: pydicom): DICOM header text elements as "Keyword: value"
   lines and burned-in text read with OCR from uncompressed frames; pixels not read are recorded; scan only
 - extract/pictures.py (web W124): pictures inside DOCX and PPTX (word/media, ppt/media) read with OCR,

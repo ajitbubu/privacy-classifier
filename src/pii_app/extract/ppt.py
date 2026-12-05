@@ -4,9 +4,12 @@ The binary format ([MS-PPT]) is a run of records in the "PowerPoint Document" st
 by appending: the "Current User" stream points to the latest edit (a UserEditAtom), each edit
 to the one before it and to its persist directory (object id -> offset), the newest entry for
 an id winning. So text is read from the live objects only, never from a slide's older copy
-still in the file. The document's slide list gives the slides in deck order; each slide's
-text is its outline text (in the slide list) and the text in its drawing (text boxes,
-tables), the outline placed where the drawing refers to it; then its comments; its notes
+still in the file. An edit pointing back into the chain (seen in real decks) is repaired from
+the edit just before the earliest record placed, only if one is there, as Apache POI does. A
+deck saved as PowerPoint 95 & 97-2003 is read from its 97 form (the PP97_DUALSTORAGE storage).
+The document's slide list gives the slides in deck order; each slide's text is its outline text
+(in the slide list) and the text in its drawing (text boxes, tables), the outline placed where
+the drawing refers to it; then its comments (in its ___PPT10 binary tag); its notes
 come from the notes slide its SlideAtom names. Footers and headers set for one slide are
 that slide's text; set for the whole deck, their own place. 8-bit text atoms hold Latin-1
 (the low byte of each character), the others UTF-16.
@@ -27,6 +30,7 @@ DOCUMENT, SLIDE, SLIDE_ATOM, NOTES = 0x03E8, 0x03EE, 0x03EF, 0x03F0
 PERSIST_ATOM, SLIDE_LIST = 0x03F3, 0x0FF0
 TEXT_CHARS, TEXT_BYTES, OUTLINE_REF = 0x0FA0, 0x0FA8, 0x0F9E
 HEADERS_FOOTERS, CSTRING, COMMENT = 0x0FD9, 0x0FBA, 0x2EE0
+PROG_BINARY_TAG, BINARY_TAG_DATA = 0x138A, 0x138B
 USER_EDIT, PERSIST_DIRECTORY, CURRENT_USER = 0x0FF5, 0x1772, 0x0FF6
 PLAIN, ENCRYPTED = 0xE391C05F, 0xF3D1C4DF  # CurrentUserAtom.headerToken
 MAX_DEPTH = 32
@@ -81,19 +85,28 @@ def _streams(data: bytes) -> tuple[bytes, bytes, bytes]:
         ole = olefile.OleFileIO(data)
     except Exception:
         raise ScanError("ppt_invalid") from None
+    def read(name: str) -> bytes:
+        if ole.get_type(name) != olefile.STGTY_STREAM:
+            raise ScanError("ppt_invalid")  # a storage where a stream belongs
+        return bytes(ole.openstream(name).read())
+
     try:
-        if not ole.exists("PowerPoint Document") or not ole.exists("Current User"):
+        # A deck saved as "PowerPoint 95 & 97-2003" keeps its 97 form in this storage, a
+        # PowerPoint 95 one at the top
+        top = "PP97_DUALSTORAGE/" if ole.exists("PP97_DUALSTORAGE/PowerPoint Document") else ""
+        if not ole.exists(top + "PowerPoint Document") or not ole.exists(top + "Current User"):
             # PowerPoint 4 and 95 wrote another layout
             raise ScanError("ppt_version_not_supported" if ole.exists("PP40") else "ppt_invalid")
-        pictures = ole.openstream("Pictures").read() if ole.exists("Pictures") else b""
-        return (ole.openstream("PowerPoint Document").read(), ole.openstream("Current User").read(),
-                pictures)
+        pictures = read(top + "Pictures") if ole.exists(top + "Pictures") else b""
+        return read(top + "PowerPoint Document"), read(top + "Current User"), pictures
     finally:
         ole.close()
 
 
 def _persist_directory(stream: bytes, current: bytes) -> tuple[dict[int, int], int]:
     """(object id -> offset, the newest edit wins; the document's id)."""
+    if len(current) >= 4 and _u32(current, 0) + 4 == len(current):
+        raise ScanError("ppt_version_not_supported")  # PowerPoint 95: a user name, no CurrentUserAtom
     atom = _Record(current, 0)
     if atom.type != CURRENT_USER or atom.end - atom.start < 20:
         raise ScanError("ppt_invalid")
@@ -106,6 +119,7 @@ def _persist_directory(stream: bytes, current: bytes) -> tuple[dict[int, int], i
     if file_version != 0x03F4 or major != 3:
         raise ScanError("ppt_version_not_supported")
     offsets: dict[int, int] = {}
+    known: set[int] = set()  # every record the chain placed: edits, directories, objects
     document = None
     seen: set[int] = set()
     while True:
@@ -122,6 +136,7 @@ def _persist_directory(stream: bytes, current: bytes) -> tuple[dict[int, int], i
         directory = _Record(stream, _u32(stream, edit.start + 12))
         if directory.type != PERSIST_DIRECTORY:
             raise ScanError("ppt_invalid")
+        known |= {edit_at, directory.start - 8}
         at = directory.start
         while at < directory.end:
             entry = _u32(stream, at)
@@ -129,11 +144,29 @@ def _persist_directory(stream: bytes, current: bytes) -> tuple[dict[int, int], i
             if at + 4 + 4 * count > directory.end:
                 raise ScanError("ppt_invalid")
             for index in range(count):
-                offsets.setdefault(first + index, _u32(stream, at + 4 + 4 * index))
+                offset = _u32(stream, at + 4 + 4 * index)
+                offsets.setdefault(first + index, offset)
+                known.add(offset)
             at += 4 + 4 * count
         edit_at = _u32(stream, edit.start + 8)  # offsetLastEdit
+        if edit_at in seen:
+            # An edit pointing back into the chain, seen in real decks: each save's edit is
+            # written just before the next save's first record, so the one before is there,
+            # taken only if it is an edit (as Apache POI repairs it). An older edit can only
+            # add objects, never replace a newer one's.
+            edit_at = min(known) - 36
+            if edit_at in seen or not _is_edit(stream, edit_at):
+                raise ScanError("ppt_invalid")
         if edit_at == 0:
             return offsets, document
+
+
+def _is_edit(stream: bytes, at: int) -> bool:
+    """A UserEditAtom's header at `at` (28 bytes, or 32 with encryptSessionPersistIdRef)."""
+    if at < 0 or at + 8 > len(stream):
+        return False
+    version_instance, kind, length = struct.unpack_from("<HHI", stream, at)
+    return version_instance == 0 and kind == USER_EDIT and length in (28, 32)
 
 
 def _object(stream: bytes, offsets: dict[int, int], ref: int, kind: int) -> _Record:
@@ -186,6 +219,14 @@ def _walk(stream: bytes, record: _Record, outline: list[str], used: set[int], de
             for item in _children(stream, child):
                 if item.type == CSTRING and item.instance in (1, 2):  # header, footer
                     yield "text", _text(stream, item)
+        elif child.type == PROG_BINARY_TAG and child.container:
+            # The comments sit in PowerPoint's own ___PPT10 tag, in a data blob that is an atom
+            # holding records; another add-in's tag may hold anything, so it is left alone
+            items = list(_children(stream, child))
+            name = next((_text(stream, i) for i in items if i.type == CSTRING and i.instance == 0), "")
+            for blob in (i for i in items if i.type == BINARY_TAG_DATA and name == "___PPT10"):
+                blob.container = True
+                yield from _walk(stream, blob, outline, used, depth + 1)
         elif child.type == COMMENT and child.container:
             for item in _children(stream, child):
                 if item.type == CSTRING and item.instance in (0, 1):  # author, comment

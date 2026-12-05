@@ -47,10 +47,15 @@ def _streams(data: bytes) -> tuple[bytes, bytes, int]:
         ole = olefile.OleFileIO(data)
     except Exception:
         raise ScanError("doc_invalid") from None
+    def read(name: str) -> bytes:
+        if ole.get_type(name) != olefile.STGTY_STREAM:
+            raise ScanError("doc_invalid")  # a storage where a stream belongs
+        return bytes(ole.openstream(name).read())
+
     try:
         if not ole.exists("WordDocument"):
             raise ScanError("doc_invalid")  # another Office file (a workbook, a message) named .doc
-        word = ole.openstream("WordDocument").read()
+        word = read("WordDocument")
         if len(word) < 34:
             raise ScanError("doc_invalid")
         ident, version = struct.unpack_from("<HH", word, 0)
@@ -64,7 +69,7 @@ def _streams(data: bytes) -> tuple[bytes, bytes, int]:
         name = "1Table" if flags & 0x0200 else "0Table"  # fWhichTblStm
         if not ole.exists(name):
             raise ScanError("doc_invalid")
-        return word, ole.openstream(name).read(), flags
+        return word, read(name), flags
     finally:
         ole.close()
 

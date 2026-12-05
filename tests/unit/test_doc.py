@@ -121,6 +121,7 @@ def test_rtf_word_saved_with_the_doc_name_is_read_as_rtf():
     (word_doc({"body": "x\r"}, table="0Table"), "doc_invalid"),  # the FIB names 1Table
     (word_doc({"body": "Ravi Kumar\r"}, short_by=3), "doc_invalid"),  # pieces short of the text
     (compound_file({"Workbook": bytes(4096)}), "doc_invalid"),  # a workbook named .doc
+    (compound_file({"WordDocument": {"Text": b"x"}}), "doc_invalid"),  # a storage where the stream belongs
 ])
 def test_files_that_cannot_be_read_fail_with_their_own_code_never_fewer_words(data, code):
     with pytest.raises(ScanError) as error:
