@@ -77,6 +77,7 @@ EXPECTED: dict[str, str | None] = {
     ".xml": None, ".yaml": None, ".yml": None, ".eml": None, ".html": None, ".htm": None,
     ".svg": None,  # web W123: XML text
     ".dcm": "dicom",  # web W125: "DICM" after the 128-byte preamble
+    ".ppt": "ole",  # web W127: PowerPoint 97-2003
     ".doc": "ole",  # web W126: Word 97-2003 (or RTF Word saved with the .doc name, see check_signature)
 }
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp", ".heic", ".heif"}

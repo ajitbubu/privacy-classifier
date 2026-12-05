@@ -42,13 +42,14 @@ const TYPE_NAMES: Record<string, string> = {
   ".svg": "Drawing (SVG)",  // web W123
   ".dcm": "Medical image (DICOM)",  // web W125
   ".doc": "Word 97-2003 document",  // web W126
+  ".ppt": "PowerPoint 97-2003 deck",  // web W127
 };
 const typeName = (ext: string) => TYPE_NAMES[ext] ?? (ext ? ext.slice(1).toUpperCase() : "Unknown");
 /** web W72: the canvas tints a file's icon by its kind. */
 const KINDS: Record<string, string> = {
   ".pdf": "pdf", ".xlsx": "sheet", ".xls": "sheet", ".csv": "sheet", ".parquet": "sheet", ".avro": "sheet",
   ".png": "image", ".jpg": "image", ".jpeg": "image", ".tif": "image", ".tiff": "image", ".bmp": "image",
-  ".gif": "image", ".webp": "image", ".heic": "image", ".heif": "image", ".svg": "image", ".dcm": "image", ".zip": "archive", ".docx": "doc", ".doc": "doc", ".pptx": "doc", ".rtf": "doc",
+  ".gif": "image", ".webp": "image", ".heic": "image", ".heif": "image", ".svg": "image", ".dcm": "image", ".zip": "archive", ".docx": "doc", ".doc": "doc", ".pptx": "doc", ".ppt": "doc", ".rtf": "doc",
   ".eml": "mail", ".msg": "mail",
 };
 const kindOf = (ext: string) => KINDS[ext] ?? "text";

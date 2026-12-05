@@ -404,4 +404,12 @@ describe("Stop while paused", () => {
     expect(errorCopy("dicom_invalid").title).toBe("This DICOM file can't be read.");
     expect(reasonCopy("dicom_pixels_not_read").text).toBe("The image's pixels weren't read for burned-in text");
   });
+  // web W126, W127: Word and PowerPoint 97-2003 files, and why their pictures weren't read
+  it("names .doc and .ppt files and says their pictures weren't scanned", () => {
+    expect(typeOf({ extension: ".doc" })).toBe("Word");
+    expect(typeOf({ extension: ".ppt" })).toBe("Presentation");
+    expect(errorCopy("encrypted_ppt_not_supported").title).toBe("Password-protected PowerPoint decks aren't scanned.");
+    expect(reasonCopy("ppt_pictures_not_read").text).toBe("Pictures in the PowerPoint deck weren't scanned");
+    expect(reasonCopy("doc_pictures_not_read").text).toBe("Pictures in the Word document weren't scanned");
+  });
 });

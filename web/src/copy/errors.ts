@@ -100,6 +100,10 @@ const TABLE: Record<string, ErrorCopy> = {
   // web W18 (PRD U3): the type is read from the content
   file_type_mismatch: { title: "This file's contents aren't what its extension says.", fix: "Save it with the right extension, then upload it again." },
   // web W123: an SVG must parse, have an <svg> root and carry no DTD
+  // web W127: PowerPoint 97-2003 decks
+  ppt_invalid: { title: "This PowerPoint deck can't be read.", fix: "Open it in PowerPoint, save a fresh copy (as .pptx if you can), then scan again." },
+  ppt_version_not_supported: { title: "Decks from PowerPoint 95 and earlier aren't scanned.", fix: "Open it in PowerPoint and save it as .pptx, then scan again." },
+  encrypted_ppt_not_supported: { title: "Password-protected PowerPoint decks aren't scanned.", fix: "Save a copy without the password." },
   // web W126: Word 97-2003 documents
   doc_invalid: { title: "This Word document can't be read.", fix: "Open it in Word, save a fresh copy (as .docx if you can), then scan again." },
   doc_version_not_supported: { title: "Word 6 and Word 95 documents aren't scanned.", fix: "Open it in Word and save it as .docx, then scan again." },

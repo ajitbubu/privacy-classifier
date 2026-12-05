@@ -34,6 +34,7 @@ ALLOWED = {
     ".svg",  # web W123: a drawing's words, scan only
     ".dcm",  # web W125: DICOM, scan only; needs the `dicom` extra
     ".doc",  # web W126 (PRD U2): Word 97-2003, scan only; needs the `doc` extra
+    ".ppt",  # web W127 (PRD U2): PowerPoint 97-2003, scan only; needs the `ppt` extra
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -741,6 +742,19 @@ def extract(
             read_pictures("pptx")  # web W124
             notes.append("PowerPoint: the text of every slide and its notes is scanned, and its "
                           "pictures are read with OCR; charts' data and embedded objects are not.")
+
+        elif suffix == ".ppt":  # web W127 (PRD U2)
+            from . import ppt
+
+            ppt_texts, pictures_not_read = ppt.read(data)
+            for path, slide_number, ppt_text in ppt_texts:
+                add(ppt_text, "ppt", path, slide_number)
+            if pictures_not_read:
+                skipped.append(Skip(code="ppt_pictures_not_read", locus="ppt/pictures",
+                                    detail=str(pictures_not_read)))
+            notes.append("PowerPoint 97-2003: the text of every slide (text boxes, tables, headers "
+                         "and footers), its comments and its notes is scanned; pictures, charts' "
+                         "data and embedded objects are not.")
 
         elif suffix in (".html", ".htm"):  # web W18
             from .formats import html_text

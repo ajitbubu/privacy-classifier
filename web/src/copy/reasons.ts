@@ -99,6 +99,9 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // DOCX copy removes every picture, so it never leaves in a copy)
   embedded_image_not_scanned: { text: "A picture inside the file isn't scanned",
                                 fix: "Turn on text recognition, or save the picture as a PNG or JPEG and scan it on its own." },
+  // web W127: pictures in a PowerPoint 97-2003 deck aren't read (the .ppt reader reads text only)
+  ppt_pictures_not_read: { text: "Pictures in the PowerPoint deck weren't scanned",
+                           fix: "Save it as .pptx in PowerPoint (pictures there are read with text recognition), then scan again." },
   // web W126: pictures in a Word 97-2003 document aren't read (the .doc reader reads text only)
   doc_pictures_not_read: { text: "Pictures in the Word document weren't scanned",
                            fix: "Save it as .docx in Word (pictures there are read with text recognition), then scan again." },

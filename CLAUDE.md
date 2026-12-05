@@ -45,6 +45,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - extract/doc.py (web W126; `doc` extra: olefile): Word 97-2003 text through the FIB and piece table,
   every story by paragraph (doc/<story>/<n>); pictures counted as not read; Word 6/95 and encrypted
   files refused; RTF named .doc read as RTF; scan only
+- extract/ppt.py (web W127; `ppt` extra: olefile): PowerPoint 97-2003 text of live slides only (Current
+  User -> edits' persist directories), deck order, notes, comments, footers; pictures counted as not read;
+  pre-97 and encrypted decks refused; scan only; checked against built decks only so far
 - extract/dicom.py (web W125; `dicom` extra: pydicom): DICOM header text elements as "Keyword: value"
   lines and burned-in text read with OCR from uncompressed frames; pixels not read are recorded; scan only
 - extract/pictures.py (web W124): pictures inside DOCX and PPTX (word/media, ppt/media) read with OCR,
@@ -367,7 +370,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ## Commands
 - Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle, mssql,
-  spserver, hana, heic, dicom, doc)
+  spserver, hana, heic, dicom, doc, ppt)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .

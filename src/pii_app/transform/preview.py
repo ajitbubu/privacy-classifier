@@ -190,9 +190,12 @@ def _place(parts: list[str]) -> Place:
         n = int(rest[1])  # web W124
         # after the text (a deck's slides too), before other parts
         return Place(f"picture/{n}", f"Picture {n}", f"Picture {n} · read from the picture", (10**9, n))
-    if kind == "pptx" and len(rest) >= 2 and rest[0] == "slide" and rest[1].isdigit():
-        n = int(rest[1])
-        return Place(f"slide/{n}", f"Slide {n}", f"Slide {n}" + (" · notes" if "notes" in rest else ""), (n,))
+    if kind in ("pptx", "ppt") and len(rest) >= 2 and rest[0] == "slide" and rest[1].isdigit():
+        n = int(rest[1])  # web W127: a .ppt's slides as a .pptx's, its comments too
+        part = " · notes" if "notes" in rest else " · comments" if "comments" in rest else ""
+        return Place(f"slide/{n}", f"Slide {n}", f"Slide {n}{part}", (n,))
+    if kind == "ppt" and rest[:1] == ["footers"]:  # web W127: the whole deck's footers, after its slides
+        return Place("footers", "Footers", "Footers", (10**9 - 1,))
     if kind in ("xlsx", "xls") and len(rest) == 4 and rest[0] == "sheet" and rest[2] == "row" \
             and rest[1].isdigit() and rest[3].isdigit():
         sheet, row = int(rest[1]), int(rest[3])

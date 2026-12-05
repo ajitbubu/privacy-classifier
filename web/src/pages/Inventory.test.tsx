@@ -675,4 +675,9 @@ describe("fileKind", () => {
     expect(fileKind("letters/OLD.DOC")).toEqual({ tag: "DOC", words: "Word document" });
     expect(fileKind("letters/new.docx")).toEqual(fileKind("letters/OLD.DOC"));
   });
+  // web W127: and a PowerPoint 97-2003 deck a PowerPoint deck, as a .pptx is
+  it("names .ppt and .pptx alike", () => {
+    expect(fileKind("decks/Q3.PPT")).toEqual({ tag: "PPT", words: "PowerPoint deck" });
+    expect(fileKind("decks/q4.pptx")).toEqual(fileKind("decks/Q3.PPT"));
+  });
 });
