@@ -12,10 +12,14 @@
  * Data Objects: every object by discovery status (cards that filter), source and type, each with
  * its findings; a name opens its data types (ElementsDialog).
  *
+ * Applications (web W119): groups of sources an administrator names, with the organization and
+ * department each serves (InventoryApplications); the Ownership columns show a source's
+ * application, hosting and residency, and More Filters narrows by them.
+ *
  * Uploaded files are a row of their own (InventoryUploads), never counted among the sources nor
- * added into a source's numbers (web K15). The design's data element counts, ids, applications,
- * departments, hosting, residency and "configured" counts have no definition or data behind them
- * yet, so they are left out. Counts, data types and masked names only; never a value.
+ * added into a source's numbers (web K15). The design's data element counts, ids and "configured"
+ * counts have no definition or data behind them yet, so they are left out. Counts, data types and
+ * masked names only; never a value.
  *
  * The view lives in the address (tab, filters, columns, page), so Back and a pasted link keep it.
  * It loads when opened and on Refresh; it never polls (the data changes when a scan finishes).
@@ -39,6 +43,7 @@ import { formatShortDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { INVENTORY, StatusBadge } from "../status/badges";
+import { ApplicationCell, ApplicationsTab, HOSTING_LABEL, HOSTINGS, HostingCell } from "./InventoryApplications";
 import { ElementsDialog } from "./InventoryElements";
 import {
   capital, counted, DEFAULT_LIMIT, discovered, DiscoveryStatus, ExportMenu, FAMILY_LABEL, GROUP_LABEL, HEALTH_LABEL,
@@ -54,6 +59,10 @@ let lastOpened: string | null = null;
 type Columns = "discovery" | "ownership" | "all";
 const COLUMN_LABEL: Record<Columns, string> = { discovery: "Discovery", ownership: "Ownership", all: "All Columns" };
 const HEALTHS: SourceHealth[] = ["attention", "partly", "discovered", "not_scanned", "nothing_listed"];
+/** Every filter of the Data Sources tab unset (web W119 adds the business context). */
+const NO_FILTERS = { type: [], kind: undefined, q: undefined, high_risk: false, not_fully_read: false,
+                     group: undefined, value: undefined, family: undefined, health: undefined,
+                     application: undefined, organization: undefined, department: undefined, hosting: undefined };
 
 export function findingsLink(sourceId: string | null) {
   return sourceId ? `/findings?scope=sources&status=needs_action&source=${encodeURIComponent(sourceId)}` : null;
@@ -144,7 +153,12 @@ function UploadsRow({ uploads, columns }: { uploads: InventoryUploadsPage["summa
         </TableCell>
         <TableCell data-label="Size" className="num">{sizeText(uploads.size_bytes)}</TableCell>
       </>}
-      {columns !== "discovery" && <><TableCell data-label="Owner"><span className="cell-sub">—</span></TableCell><TableCell data-label="Last Scan"><span className="cell-sub">—</span></TableCell></>}
+      {columns !== "discovery" && <>
+        <TableCell data-label="Owner"><span className="cell-sub">—</span></TableCell>
+        <TableCell data-label="Application"><span className="cell-sub">Never in an application</span></TableCell>
+        <TableCell data-label="Hosting"><span className="cell-sub">This app's storage</span></TableCell>
+        <TableCell data-label="Last Scan"><span className="cell-sub">—</span></TableCell>
+      </>}
       <TableCell className="cell-last">
         <Button as={Link} to="/inventory/uploads" variant="outline" size="icon" aria-label="Open the uploaded files">
           <List aria-hidden="true" /></Button>
@@ -173,7 +187,8 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
               <TableHead>Discovery Coverage</TableHead>
               <TableHead className="num">Size</TableHead>
             </>}
-            {ownership && <><TableHead>Owner</TableHead><TableHead>Last Scan</TableHead></>}
+            {ownership && <><TableHead>Owner</TableHead><TableHead>Application</TableHead><TableHead>Hosting</TableHead>
+              <TableHead>Last Scan</TableHead></>}
             <TableHead className="cell-last">Actions</TableHead>
           </TableRow>
         </TableHeader>
@@ -211,6 +226,8 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
                     <OwnerCell system={row.name} owner={row.owner} canEdit={canEdit} className="inv-owner--list"
                                onSaved={(owner) => onOwner(row.name, owner)} />
                   </TableCell>
+                  <TableCell data-label="Application"><ApplicationCell row={row} /></TableCell>
+                  <TableCell data-label="Hosting"><HostingCell row={row} /></TableCell>
                   <TableCell data-label="Last Scan"><LastScanned ms={row.newest_ms} /></TableCell>
                 </>}
                 <TableCell className="cell-last">
@@ -399,14 +416,15 @@ export function Inventory() {
   const [query, update] = useInventoryQuery();
   const canEdit = useCan()("admin");
   const announce = useAnnounce();
-  const tab = query.tab === "objects" ? "objects" : "sources";
+  const tab = query.tab ?? "sources";
   const limit = query.limit ?? DEFAULT_LIMIT;
   const offset = query.offset ?? 0;
   const columns: Columns = query.view ?? "discovery";
   // the systems list is paged and narrowed by family and state here: its own request ignores them
   const listQuery = { ...query, tab: undefined, offset: undefined, limit: undefined, status: undefined,
                       system: undefined, family: undefined, health: undefined, view: undefined,
-                      ...(tab === "objects" ? { q: undefined, object_type: undefined } : {}) };
+                      ...(tab === "objects" ? { q: undefined, object_type: undefined } : {}),
+                      ...(tab === "applications" ? NO_FILTERS : {}) };
   const listKey = JSON.stringify(listQuery);
   const { data, error, refresh } = usePoll(() => api.inventory(listQuery), null, [listKey]);
   // web K15: the uploaded files' own row, and the Data Objects tab's count; neither is added in
@@ -416,7 +434,10 @@ export function Inventory() {
   const [view, setView] = useState<InventoryPage | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(() => Boolean(query.type?.length || query.kind || query.group
-                                                               || query.high_risk || query.not_fully_read));
+                                                               || query.high_risk || query.not_fully_read
+                                                               || query.application || query.organization
+                                                               || query.department || query.hosting));
+  const apps = usePoll(api.applications, null, []);  // web W119: More Filters' choices
   const [q, setQ] = useState(query.q ?? "");
   useEffect(() => { if (data) setView(data); }, [data]);
   useEffect(() => { setQ(query.q ?? ""); }, [query.q]);
@@ -429,15 +450,18 @@ export function Inventory() {
 
   async function onRefresh() {
     setRefreshing(true);
-    await Promise.all([refresh(), uploads.refresh(), objectsCount.refresh(), sources.refresh()]);
+    await Promise.all([refresh(), uploads.refresh(), objectsCount.refresh(), sources.refresh(), apps.refresh()]);
     setRefreshing(false);
     announce("Inventory refreshed.");
   }
   function setOwner(name: string, owner: InventoryOwner) {
     setView((v) => v && { ...v, systems: v.systems.map((s) => (s.name === name ? { ...s, owner } : s)) });
   }
-  const clear = () => update({ type: [], kind: undefined, q: undefined, high_risk: false, not_fully_read: false,
-                               group: undefined, value: undefined, family: undefined, health: undefined });
+  const clear = () => update(NO_FILTERS);
+  function openApplication(id: string) {  // web W119: an application's sources
+    update({ ...NO_FILTERS, tab: undefined, application: id });
+    setFiltersOpen(true);
+  }
 
   const chosen = query.type ?? [];
   const shown = useMemo(() => (view?.systems ?? [])
@@ -451,7 +475,11 @@ export function Inventory() {
   const showUploads = Boolean(upload && upload.files > 0 && !filtered && offset === 0 && tab === "sources");
   const page = shown.slice(offset, offset + limit);
   const activeFilters = chosen.length + (query.kind ? 1 : 0) + (query.high_risk ? 1 : 0)
-    + (query.not_fully_read ? 1 : 0) + (query.group ? 1 : 0);
+    + (query.not_fully_read ? 1 : 0) + (query.group ? 1 : 0) + (query.application ? 1 : 0)
+    + (query.organization ? 1 : 0) + (query.department ? 1 : 0) + (query.hosting ? 1 : 0);
+  const appList = apps.data?.applications ?? [];
+  const distinct = (key: "organization" | "department") =>
+    [...new Set(appList.map((a) => a[key]).filter((v): v is string => Boolean(v)))].sort();
   const sourceList = sources.data?.sources ?? [];
   const objectsTotal = objectsCount.data?.total;
 
@@ -475,12 +503,19 @@ export function Inventory() {
           <TabsTrigger active={tab === "objects"} onSelect={() => update({ tab: "objects", q: undefined, family: undefined, health: undefined })}>
             Data Objects <Badge variant="secondary">{objectsTotal != null ? format(objectsTotal) : "—"}</Badge>
           </TabsTrigger>
+          <TabsTrigger active={tab === "applications"} onSelect={() => update({ ...NO_FILTERS, tab: "applications", status: undefined, system: undefined, object_type: undefined })}>
+            Applications <Badge variant="secondary">{apps.data ? format(appList.length) : "—"}</Badge>
+          </TabsTrigger>
         </TabsList>
       </PageHeader>
 
       {tab === "sources" && view && <SourceFigures rows={shown} />}
       {tab === "objects" && view && (
         <ObjectsTab query={query} update={update} systems={view.systems} limit={limit} />
+      )}
+      {tab === "applications" && view && (
+        <ApplicationsTab systems={view.systems} canEdit={canEdit} onOpen={openApplication}
+                         onChanged={() => void Promise.all([refresh(), apps.refresh()])} />
       )}
 
       {tab === "sources" && (
@@ -534,6 +569,27 @@ export function Inventory() {
                       options={[{ value: "", label: "No grouping" },
                                 ...Object.entries(GROUP_LABEL).map(([value, label]) => ({ value, label: `Group by ${label.toLowerCase()}` }))]}
                       onValueChange={(v: string) => update({ group: v || undefined, value: undefined })} />
+              <Select size="lg" value={query.application ?? ""} aria-label="Application"
+                      options={[{ value: "", label: "Any application" }, { value: "none", label: "No application" },
+                                ...appList.map((a) => ({ value: a.id, label: a.name }))]}
+                      onValueChange={(v: string) => update({ application: v || undefined })} />
+              {distinct("organization").length > 0 && (
+                <Select size="lg" value={query.organization ?? ""} aria-label="Organization"
+                        options={[{ value: "", label: "Any organization" },
+                                  ...distinct("organization").map((o) => ({ value: o, label: o }))]}
+                        onValueChange={(v: string) => update({ organization: v || undefined })} />
+              )}
+              {distinct("department").length > 0 && (
+                <Select size="lg" value={query.department ?? ""} aria-label="Department"
+                        options={[{ value: "", label: "Any department" },
+                                  ...distinct("department").map((d) => ({ value: d, label: d }))]}
+                        onValueChange={(v: string) => update({ department: v || undefined })} />
+              )}
+              <Select size="lg" value={query.hosting ?? ""} aria-label="Hosting"
+                      options={[{ value: "", label: "Any hosting" },
+                                ...HOSTINGS.map((h) => ({ value: h, label: HOSTING_LABEL[h] })),
+                                { value: "not_set", label: "Hosting not set" }]}
+                      onValueChange={(v: string) => update({ hosting: (v || undefined) as typeof query.hosting })} />
               <button type="button" className="inv-toggle" aria-pressed={Boolean(query.high_risk)}
                       onClick={() => update({ high_risk: !query.high_risk })}>
                 High risk <span className="num">{view ? format(view.counts.high_risk) : "—"}</span>

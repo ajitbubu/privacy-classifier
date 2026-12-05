@@ -584,7 +584,22 @@ export interface InventorySystem {
   /** web W114: its family, the shape most of its objects have, and the sizes its connector
    *  recorded (null when none did: a table's size is never guessed), from `sized` objects */
   family: SourceFamily; shape: string | null; size_bytes: number | null; sized: number;
+  /** web W119: the application an admin put it in, where it is hosted (an admin's value, else
+   *  one its connector makes certain: hosting_derived) and where its data resides */
+  application: { id: string; name: string; organization: string | null; department: string | null } | null;
+  hosting: Hosting | null; hosting_derived: boolean; residency: string | null;
 }
+/** web W119: where a source is hosted (store.HOSTINGS) */
+export type Hosting = "on_prem" | "cloud" | "this_computer";
+/** web W119: a group of sources an admin names, with the organization and department it serves */
+export interface Application {
+  id: string; name: string; organization: string | null; department: string | null; owner: string | null;
+  sources: number;
+}
+export interface ApplicationBody {
+  name: string; organization: string | null; department: string | null; owner: string | null;
+}
+export interface SourceContext { application_id: string | null; hosting: Hosting | null; residency: string | null }
 export interface InventoryGroups {
   by: string; overlap: boolean; items: { id: string; count: number; systems?: string[] }[];
 }
@@ -643,11 +658,13 @@ export interface InventoryQuery {
   q?: string; high_risk?: boolean; not_fully_read?: boolean; group?: string; value?: string;
   offset?: number;
   limit?: number;  // web W114: rows per page
-  tab?: "objects";  // web W114: the list's Data Objects tab (the page's own; the API ignores it)
+  tab?: "objects" | "applications";  // web W114, W119: the list's tab (the page's own; the API ignores it)
   status?: InventoryStatus;  // web W115: one discovery status
   system?: string;  // web W115: the Data Objects tab's source
   family?: string; health?: string;  // web W115: the Data Sources tab's own filters (the page's)
   view?: "ownership" | "all";  // web W115: the Data Sources tab's columns (the page's)
+  /** web W119: an application id or "none", an organization, a department, a hosting or "not_set" */
+  application?: string; organization?: string; department?: string; hosting?: Hosting | "not_set";
 }
 
 /** gap T74: Detection Preview before the scan: one file's first place as shapes, each

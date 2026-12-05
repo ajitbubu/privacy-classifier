@@ -31,6 +31,14 @@ FAMILIES: dict[str, str] = {
     "m365mail": "email_chat", "slack": "email_chat",
     "db2i": "mainframe_legacy",
 }
+# web W119: hosting that the connector alone makes certain (a SaaS API is cloud; SharePoint Server
+# is on-premises). Every other kind (a database, a folder, S3-compatible stores, SAP) can be
+# either, so it stays "Not set" until an admin says.
+DERIVED_HOSTING: dict[str, str] = {
+    **{k: "cloud" for k in ("sharepoint", "onedrive", "m365mail", "gdrive", "salesforce", "hubspot",
+                            "outreach", "slack", "highspot", "firebase", "successfactors")},
+    "spserver": "on_prem",
+}
 FAMILY_ORDER = ("relational", "file_storage", "enterprise_apps", "email_chat", "non_relational",
                 "mainframe_legacy", "other")
 SHAPE_ORDER = ("structured", "semi_structured", "unstructured", "mixed", "unknown")

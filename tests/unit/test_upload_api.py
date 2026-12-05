@@ -502,6 +502,8 @@ ROUTES_NEEDING_A_KEY = [
     ("DELETE", "/v1/saved-sources/n"), ("GET", "/v1/saved-sources/n/events"),
     ("PUT", "/v1/saved-sources/n/schedule"), ("POST", "/v1/sources/n/scan"),  # web W23
     ("PUT", "/v1/sources/n/owner"),  # web W61
+    ("GET", "/v1/applications"), ("POST", "/v1/applications"),  # web W119
+    ("PUT", "/v1/applications/a"), ("DELETE", "/v1/applications/a"), ("PUT", "/v1/sources/n/context"),
     ("GET", "/v1/inventory"), ("GET", "/v1/inventory/sources/n"), ("GET", "/v1/inventory/export"),  # web W62
     ("GET", "/v1/inventory/sources/n/objects"),  # web W113
     ("GET", "/v1/inventory/objects"), ("GET", "/v1/inventory/uploads"),  # web W114
@@ -521,7 +523,7 @@ def test_the_route_list_covers_every_v1_route():
     """A new route must be added to ROUTES_NEEDING_A_KEY (or this fails)."""
     names = {"{scan_id}": "s", "{scan_file_id}": "f", "{entity}": "EMAIL", "{occurrence_id}": "o",
              "{finding_id}": "x", "{scope}": "uploads", "{source}": "share", "{policy_id}": "p", "{custom_type_id}": "c", "{report_id}": "r",
-             "{name}": "n", "{upload_id}": "u"}
+             "{name}": "n", "{upload_id}": "u", "{application_id}": "a"}
     routes = set()
     for route in api.app.routes:
         if not route.path.startswith("/v1/"):

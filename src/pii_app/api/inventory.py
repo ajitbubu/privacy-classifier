@@ -325,6 +325,27 @@ class Filters:
     q: str = ""
     high_risk: bool = False
     not_fully_read: bool = False
+    # web W119: business context; application is an id or "none", hosting a value or "not_set"
+    application: str | None = None
+    organization: str | None = None
+    department: str | None = None
+    hosting: str | None = None
+
+
+def _context_view(name: str, kind: str, contexts: dict[str, dict[str, Any]],
+                  apps: dict[str, dict[str, Any]]) -> dict[str, Any]:
+    """web W119: a source's application (with its organization and department), hosting (an
+    admin's value, else one its connector makes certain, marked derived) and residency."""
+    from .dashboard import DERIVED_HOSTING  # dashboard imports this module
+
+    context = contexts.get(name) or {}
+    app = apps.get(context.get("application_id") or "")
+    hosting = context.get("hosting")
+    return {"application": None if app is None else
+            {k: app[k] for k in ("id", "name", "organization", "department")},
+            "hosting": hosting or DERIVED_HOSTING.get(kind),
+            "hosting_derived": hosting is None and kind in DERIVED_HOSTING,
+            "residency": context.get("residency")}
 
 
 def _owner_view(owner: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -345,6 +366,8 @@ def _system_rows(store: Store) -> list[dict[str, Any]]:
         classes[row["source_id"]][row["coverage_class"]] += row["count"]
         times[row["source_id"]] += [t for t in (row["newest_ms"], row["oldest_ms"]) if t]
     owners = store.source_owners()
+    contexts = store.source_contexts()
+    apps = {a["id"]: a for a in store.applications()}
     saved = {s["name"]: s for s in store.saved_sources()}
     deleted = store.deleted_sources()
     runs = store.latest_finished_runs()
@@ -361,6 +384,7 @@ def _system_rows(store: Store) -> list[dict[str, Any]]:
             "run": {k: latest.get(k) for k in ("status", "finished_ms", "error_code")} if latest else None,
             "risk": held.risk, "types": held.types(), "needs_action": held.needs_action,
             "regulations": held.regulations(), "owner": _owner_view(owners.get(name)),
+            **_context_view(name, source["kind"], contexts, apps),
             "coverage": _coverage_view(classes[sid], []),
             "objects": sum(classes[sid].values()),
             "newest_ms": max(times[sid], default=None), "oldest_ms": min(times[sid], default=None),
@@ -373,6 +397,7 @@ def _system_rows(store: Store) -> list[dict[str, Any]]:
                         "state": "not_scanned_yet", "deleted_ms": None, "run_state": None,
                         "run": None, "risk": None, "types": [], "needs_action": 0,
                         "regulations": [], "owner": _owner_view(owners.get(name)),
+                        **_context_view(name, item["kind"], contexts, apps),
                         "coverage": None, "objects": 0, "newest_ms": None, "oldest_ms": None,
                         "_standing": Standing(), "_run_id": None})
     return out
@@ -465,7 +490,8 @@ def inventory(store: Store, filters: Filters, group: str | None = None) -> dict[
                 and (filters.object_type is None
                      or filters.object_type in summary.get("object_type", {}))
                 and (filters.regulation is None or filters.regulation in row["regulations"])
-                and (not filters.q or filters.q.lower() in row["name"].lower()))
+                and (not filters.q or filters.q.lower() in row["name"].lower())
+                and in_context(row, filters))
 
     matching = [r for r in rows if keep(r)]
     counts = {"systems": len(matching),
@@ -491,6 +517,21 @@ def inventory(store: Store, filters: Filters, group: str | None = None) -> dict[
             "range": {"newest_ms": max(scanned, default=None), "oldest_ms": min(scanned, default=None)},
             "types_present": [{"entity": e, "name": type_name(e)} for e in present],
             "filters": {"types": filters.types}}
+
+
+def in_context(row: dict[str, Any], filters: Filters) -> bool:
+    """web W119: a system under the business-context filters (all must hold). Application
+    "none" keeps the systems in no application; hosting "not_set" those with none."""
+    app = row.get("application") or {}
+    if filters.application == "none" and app:
+        return False
+    if filters.application not in (None, "none") and app.get("id") != filters.application:
+        return False
+    if filters.organization is not None and app.get("organization") != filters.organization:
+        return False
+    if filters.department is not None and app.get("department") != filters.department:
+        return False
+    return filters.hosting is None or (row.get("hosting") or "not_set") == filters.hosting
 
 
 # --- one system's objects ---------------------------------------------------------------
@@ -575,7 +616,8 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
                 and (filters.shape is None or row["shape"] == filters.shape)
                 and (filters.object_type is None or row["object_type"] == filters.object_type)
                 and (filters.regulation is None or filters.regulation in row["regulations"])
-                and (not filters.q or filters.q.lower() in row["name"].lower()))
+                and (not filters.q or filters.q.lower() in row["name"].lower())
+                and in_context(row, filters))
 
     matching = [r for r in rows if keep(r)]
     statuses = _status_counts(matching)

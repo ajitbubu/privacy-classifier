@@ -61,11 +61,14 @@ export function useInventoryQuery(): [InventoryQuery, (patch: Partial<InventoryQ
     high_risk: params.get("high_risk") === "true", not_fully_read: params.get("not_fully_read") === "true",
     group: get("group"), value: get("value"), offset: Number(params.get("offset") ?? 0) || undefined,
     limit: LIMITS.includes(Number(params.get("limit"))) ? Number(params.get("limit")) : undefined,
-    tab: params.get("tab") === "objects" ? "objects" : undefined,
+    tab: params.get("tab") === "objects" || params.get("tab") === "applications" ? params.get("tab") as "objects" | "applications" : undefined,
     // web W115
     status: (STATUSES as string[]).includes(params.get("status") ?? "") ? params.get("status") as InventoryStatus : undefined,
     system: get("system"), family: get("family"), health: get("health"),
     view: params.get("view") === "ownership" || params.get("view") === "all" ? params.get("view") as "ownership" | "all" : undefined,
+    // web W119: the API refuses an unknown application or hosting (inventory_unknown_*)
+    application: get("application"), organization: get("organization"), department: get("department"),
+    hosting: get("hosting") as InventoryQuery["hosting"],
   };
   const update = (patch: Partial<InventoryQuery>) => {
     const next = { ...query, ...("offset" in patch && !("limit" in patch) ? {} : { offset: undefined }), ...patch };
@@ -76,7 +79,7 @@ export function useInventoryQuery(): [InventoryQuery, (patch: Partial<InventoryQ
 
 export const isFiltered = (q: InventoryQuery) =>
   Boolean(q.type?.length || q.kind || q.shape || q.object_type || q.regulation || q.q
-          || q.high_risk || q.not_fully_read);
+          || q.high_risk || q.not_fully_read || q.application || q.organization || q.department || q.hosting);
 
 /** Up to three type names (risk tier, then most findings), then "+N" opening the rest. */
 export function TypeChips({ types }: { types: InventoryType[] }) {

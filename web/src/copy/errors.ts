@@ -208,6 +208,14 @@ const TABLE: Record<string, ErrorCopy> = {
   file_too_large_to_view: { title: "This file is too large to show here.", fix: "Its findings are in the tables below." },
   // web W63: the Data Inventory
   owner_invalid: { title: "An owner needs 1 to 200 characters.", fix: "Type a name, team or role." },
+  // web W119: applications and a source's business context
+  application_invalid: { title: "An application needs a name of 1 to 200 characters.", fix: "Type its name; the other fields are optional." },
+  application_name_taken: { title: "An application with this name already exists.", fix: "Choose another name, or edit that application." },
+  application_not_found: { title: "That application was deleted.", fix: "Reload the page to see the current applications." },
+  hosting_invalid: { title: "That hosting isn't one this app knows.", fix: "Choose On premises, Cloud / SaaS or This computer." },
+  residency_invalid: { title: "Data residency can be up to 100 characters.", fix: "Shorten it, for example India or EU (Frankfurt)." },
+  inventory_unknown_application: { title: "This link names an application that no longer exists.", fix: "Select Clear Filters." },
+  inventory_unknown_hosting: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_kind: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_shape: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },

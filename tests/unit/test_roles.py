@@ -144,6 +144,9 @@ def test_every_write_a_reviewer_cannot_make_is_one_of_these():
         ("POST", "/v1/oauth/sign-ins"), ("POST", "/v1/oauth/sign-ins/{state}/finish"),
         ("GET", "/v1/oauth/sign-ins/{state}"),
         ("PUT", "/v1/sources/{name}/owner"),  # web W61: a source's owner, an admin's
+        # web W119: applications and a source's business context, an admin's
+        ("POST", "/v1/applications"), ("PUT", "/v1/applications/{application_id}"),
+        ("DELETE", "/v1/applications/{application_id}"), ("PUT", "/v1/sources/{name}/context"),
     }
 
 

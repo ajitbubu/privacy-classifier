@@ -30,7 +30,7 @@ function system(name: string, extra: Partial<System> = {}): System {
            types: [{ entity: "EMAIL", name: "Email address", category: "pi", count: 3, unverified: false, from_column_names: false }],
            needs_action: 3, regulations: ["GDPR"], owner: null, coverage: coverage("complete"), objects: 4,
            newest_ms: NOW - DAY, oldest_ms: NOW - 2 * DAY, family: "relational", shape: "structured",
-           size_bytes: null, sized: 0, ...extra };
+           size_bytes: null, sized: 0, application: null, hosting: null, hosting_derived: false, residency: null, ...extra };
 }
 
 function page(systems: System[], extra: Partial<InventoryPage> = {}): InventoryPage {
@@ -118,7 +118,7 @@ describe("Inventory", () => {
     expect(figures.textContent).toContain("Discovery Coverage80%4 of 5 objects discovered");
     expect(figures.textContent).toContain("Need Attention2");
     const tabs = screen.getByRole("tablist", { name: "Data Ecosystem" });
-    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Data Sources 3", "Data Objects —"]);
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Data Sources 3", "Data Objects —", "Applications —"]);
   });
 
   it("keeps filters in the address behind Filters and names the chosen types joined by or", async () => {
@@ -328,7 +328,7 @@ describe("Inventory", () => {
     expect(calls(fetchMock, "/v1/inventory")[0]).toBe("/api/v1/inventory?");  // narrowed here, not asked again
     await userEvent.click(screen.getByRole("button", { name: "Ownership" }));
     expect(within(await screen.findByRole("table", { name: "Data sources" })).getAllByRole("columnheader").map((h) => h.textContent))
-      .toEqual(["Data Source", "Status", "Owner", "Last Scan", "Actions"]);
+      .toEqual(["Data Source", "Status", "Owner", "Application", "Hosting", "Last Scan", "Actions"]);
   });
 });
 
@@ -497,6 +497,136 @@ describe("CoverageCell", () => {
 });
 
 // data-display check (2026-12-04): sizes past a terabyte, figures that fit a tile rounded down,
+// web W119: applications (groups of sources) and a source's business context
+const APPS = { applications: [
+  { id: "app-1", name: "Payroll", organization: "Acme India", department: "HR", owner: "HR Ops team", sources: 1 },
+  { id: "app-2", name: "Claims", organization: "Acme India", department: "Finance", owner: null, sources: 0 },
+] };
+const PAYROLL = { id: "app-1", name: "Payroll", organization: "Acme India", department: "HR" };
+
+describe("Applications and business context", () => {
+  it("lists each application with its sources and their findings, and the sources in none", async () => {
+    mockFetch({ "GET /v1/inventory": page([system("HR Postgres", { application: PAYROLL, needs_action: 5 }), ESTATE[1]]),
+                "GET /v1/applications": APPS });
+    renderAt("/inventory?tab=applications");
+    const table = await screen.findByRole("table", { name: "Applications" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
+      "Application", "Organization", "Department", "Owner", "Data Sources", "Data Objects", "Confidential", "Actions"]);
+    const rows = within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").slice(0, 7).map((c) => c.textContent));
+    expect(rows).toEqual([["Payroll", "Acme India", "HR", "HR Ops team", "1", "4", "5"],
+                          ["Claims", "Acme India", "Finance", "No owner", "0", "0", "0"],
+                          ["No application", "—", "—", "—", "1", "4", "0"]]);
+    expect(within(screen.getByRole("tablist", { name: "Data Ecosystem" })).getAllByRole("tab")[2].textContent).toBe("Applications 2");
+    await userEvent.click(within(table).getByRole("button", { name: "Payroll: open its 1 source" }));
+    await screen.findByRole("table", { name: "Data sources" });
+    expect(screen.getByRole("group", { name: "Application" }).textContent).toContain("Payroll");  // the filter shows it
+    expect(screen.getByRole("button", { name: "More Filters (1)" })).toBeTruthy();
+  });
+
+  it("lets an admin add, edit and delete an application; others only read", async () => {
+    let apps = APPS.applications.slice(0, 1);
+    const fetchMock = mockFetch({
+      "GET /v1/inventory": page([ESTATE[0]]),
+      "GET /v1/applications": () => ({ applications: apps }),
+      "POST /v1/applications": (init: RequestInit) => {
+        const body = JSON.parse(String(init.body));
+        apps = [...apps, { id: "app-9", ...body, sources: 0 }];
+        return { id: "app-9", ...body };
+      },
+      "PUT /v1/applications/app-1": () => new Response(JSON.stringify({ detail: "application_name_taken" }), { status: 409 }),
+      "DELETE /v1/applications/app-1": () => { apps = apps.slice(1); return new Response(null, { status: 204 }); },
+    });
+    const { unmount } = renderAt("/inventory?tab=applications");
+    await screen.findByRole("table", { name: "Applications" });
+    await userEvent.click(screen.getByRole("button", { name: "Add Application" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add Application" });
+    await userEvent.type(within(dialog).getByLabelText("Name"), "  Customer Portal ");
+    await userEvent.type(within(dialog).getByLabelText("Department (optional)"), "Support");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Add Application" }));
+    await screen.findByRole("button", { name: "Customer Portal: open its 0 sources" });
+    const post = fetchMock.mock.calls.find((c) => (c[1] as RequestInit)?.method === "POST")!;
+    expect(JSON.parse(String((post[1] as RequestInit).body))).toEqual(
+      { name: "Customer Portal", organization: null, department: "Support", owner: null });
+
+    await userEvent.click(screen.getByRole("button", { name: "Edit Payroll" }));
+    const edit = await screen.findByRole("dialog", { name: "Edit Payroll" });
+    await userEvent.click(within(edit).getByRole("button", { name: "Save Application" }));
+    expect((await within(edit).findByRole("alert")).textContent).toContain("An application with this name already exists.");
+    await userEvent.click(within(edit).getByRole("button", { name: "Cancel" }));
+
+    await userEvent.click(screen.getByRole("button", { name: "Delete Payroll" }));
+    const confirm = await screen.findByRole("dialog", { name: "Delete Payroll?" });
+    expect(confirm.textContent).toContain("Its 1 source is left without an application.");
+    await userEvent.click(within(confirm).getByRole("button", { name: "Delete Application" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /^Payroll:/ })).toBeNull());
+    unmount();
+    renderAt("/inventory?tab=applications", "reviewer");
+    await screen.findByRole("table", { name: "Applications" });
+    expect(screen.queryByRole("button", { name: "Add Application" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Edit / })).toBeNull();
+  });
+
+  it("says how to start when there are no applications, per role", async () => {
+    mockFetch({ "GET /v1/inventory": page([ESTATE[0]]), "GET /v1/applications": { applications: [] } });
+    renderAt("/inventory?tab=applications", "viewer");
+    expect(await screen.findByText("No applications yet")).toBeTruthy();
+    expect(screen.getByText("Ask an admin to add one.")).toBeTruthy();
+  });
+
+  it("shows a source's application, hosting and residency, and filters by them", async () => {
+    const fetchMock = mockFetch({
+      "GET /v1/inventory": page([
+        system("HR Postgres", { application: PAYROLL, hosting: "on_prem", residency: "India" }),
+        system("CRM", { kind: "salesforce", hosting: "cloud", hosting_derived: true })]),
+      "GET /v1/applications": APPS,
+    });
+    renderAt("/inventory?view=ownership&application=app-1&hosting=on_prem");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    const [crm, hr] = within(table).getAllByRole("row").slice(1);  // tied on findings: by name
+    expect(within(hr).getAllByRole("cell")[3].textContent).toBe("PayrollAcme India · HR");
+    expect(within(hr).getAllByRole("cell")[4].textContent).toBe("On premisesResides in India");
+    expect(within(crm).getAllByRole("cell")[3].textContent).toBe("No application");
+    expect(within(crm).getAllByRole("cell")[4].textContent).toBe("Cloud / SaaSFrom its connector");
+    expect(calls(fetchMock, "/v1/inventory")[0]).toBe("/api/v1/inventory?application=app-1&hosting=on_prem");
+    expect(screen.getByRole("button", { name: "More Filters (2)" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Organization" })).toBeTruthy();  // offered: an application names one
+    await userEvent.click(screen.getByRole("button", { name: "Clear Filters" }));
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory").at(-1)).toBe("/api/v1/inventory?"));
+  });
+
+  it("lets an admin set a source's business context from its page", async () => {
+    let saved: unknown = null;
+    mockFetch({
+      "GET /v1/inventory/sources/HR%20Postgres": () => systemPage([object("hr.people")], saved ? {
+        system: system("HR Postgres", { application: PAYROLL, hosting: "on_prem", residency: "India" }) } : {}),
+      "GET /v1/applications": APPS,
+      "PUT /v1/sources/HR%20Postgres/context": (init: RequestInit) => {
+        saved = JSON.parse(String(init.body));
+        return { source: "HR Postgres", ...(saved as object), set_by: "asha", set_ms: NOW };
+      },
+    });
+    const { unmount } = renderAt("/inventory/sources/HR%20Postgres");
+    expect((await screen.findByText("Application")).parentElement!.textContent).toBe("ApplicationNone");
+    expect(screen.getByText("Hosting").parentElement!.textContent).toBe("HostingNot set");
+    await userEvent.click(screen.getByRole("button", { name: "Edit Context" }));
+    const dialog = await screen.findByRole("dialog", { name: "Business context of HR Postgres" });
+    await userEvent.click(within(within(dialog).getByRole("group", { name: "Application" })).getByRole("button"));
+    await userEvent.click(await screen.findByRole("option", { name: "Payroll" }));
+    await userEvent.click(within(within(dialog).getByRole("group", { name: "Hosting" })).getByRole("button"));
+    await userEvent.click(await screen.findByRole("option", { name: "On premises" }));
+    await userEvent.type(within(dialog).getByLabelText("Data residency (optional)"), "India");
+    await userEvent.click(within(dialog).getByRole("button", { name: "Save Context" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(saved).toEqual({ application_id: "app-1", hosting: "on_prem", residency: "India" });
+    expect((await screen.findByText("Payroll")).parentElement!.textContent).toBe("ApplicationPayroll (Acme India · HR)");
+    expect(screen.getByText("Data residency").parentElement!.textContent).toContain("India");
+    unmount();
+    renderAt("/inventory/sources/HR%20Postgres", "viewer");
+    await screen.findByText("Data residency");
+    expect(screen.queryByRole("button", { name: "Edit Context" })).toBeNull();
+  });
+});
+
 // and a phone card that keeps each value's column name
 describe("Data display", () => {
   it("says terabytes, and rounds a tile's figure down, never up", () => {
@@ -511,6 +641,6 @@ describe("Data display", () => {
     const table = await screen.findByRole("table", { name: "Data sources" });
     const [row] = within(table).getAllByRole("row").slice(1);
     const labels = within(row).getAllByRole("cell").map((c) => c.getAttribute("data-label"));
-    expect(labels).toEqual([null, "Status", "Data Objects", "Confidential", "Discovery Coverage", "Size", "Owner", "Last Scan", null]);
+    expect(labels).toEqual([null, "Status", "Data Objects", "Confidential", "Discovery Coverage", "Size", "Owner", "Application", "Hosting", "Last Scan", null]);
   });
 });

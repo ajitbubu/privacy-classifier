@@ -8,10 +8,10 @@ import secrets
 import shutil
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, unquote
 
@@ -81,7 +81,9 @@ from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import (
+    HOSTINGS,
     OWNER_MAX,
+    RESIDENCY_MAX,
     ApprovalStale,
     Store,
     StoreError,
@@ -2218,6 +2220,77 @@ def set_source_owner(name: str, body: SourceOwner, actor: str = Depends(named_ac
             "set_ms": row["set_ms"]}
 
 
+# --- applications and a source's business context (web W119) ----------------------------
+# Any role reads applications; an admin writes them and a source's context (writes not in
+# REVIEWER_WRITES), with a named key (who and when are kept, each change a source event). The
+# texts are shown and exported, never logged.
+
+class ApplicationBody(BaseModel):
+    name: str = Field(min_length=1, max_length=OWNER_MAX)
+    organization: str | None = Field(default=None, max_length=OWNER_MAX)
+    department: str | None = Field(default=None, max_length=OWNER_MAX)
+    owner: str | None = Field(default=None, max_length=OWNER_MAX)
+
+
+class SourceContextBody(BaseModel):
+    application_id: str | None = Field(default=None, max_length=36)
+    hosting: Literal["on_prem", "cloud", "this_computer"] | None = None
+    residency: str | None = Field(default=None, max_length=RESIDENCY_MAX)
+
+
+def _application_error(exc: StoreError) -> HTTPException:
+    status = {"application_not_found": 404, "application_name_taken": 409}.get(exc.code, 422)
+    return HTTPException(status, exc.code)
+
+
+@app.get("/v1/applications", dependencies=[Depends(authenticate)], response_model=None)
+def get_applications(store: Store = Depends(job_store)) -> Any:
+    """Every application with how many sources it holds."""
+    held = Counter(c["application_id"] for c in store.source_contexts().values() if c["application_id"])
+    return {"applications": [{k: a[k] for k in ("id", "name", "organization", "department", "owner")}
+                             | {"sources": held[a["id"]]} for a in store.applications()]}
+
+
+@app.post("/v1/applications", status_code=201, response_model=None)
+def create_application(body: ApplicationBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        return store.save_application(None, body.name, body.organization, body.department,
+                                      body.owner, actor)
+    except StoreError as exc:
+        raise _application_error(exc) from None
+
+
+@app.put("/v1/applications/{application_id}", response_model=None)
+def change_application(application_id: str, body: ApplicationBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        return store.save_application(application_id, body.name, body.organization,
+                                      body.department, body.owner, actor)
+    except StoreError as exc:
+        raise _application_error(exc) from None
+
+
+@app.delete("/v1/applications/{application_id}", status_code=204, response_model=None)
+def remove_application(application_id: str, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Response:
+    if not store.delete_application(application_id, actor):
+        raise HTTPException(404, "application_not_found")
+    return Response(status_code=204)
+
+
+@app.put("/v1/sources/{name}/context", response_model=None)
+def set_source_context(name: str, body: SourceContextBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        row = store.set_source_context(name, body.application_id, body.hosting, body.residency, actor)
+    except StoreError as exc:
+        status = {"source_not_found": 404, "application_not_found": 404}.get(exc.code, 422)
+        raise HTTPException(status, exc.code) from None
+    return {"source": row["name"], "application_id": row["application_id"], "hosting": row["hosting"],
+            "residency": row["residency"], "set_by": row["set_by"], "set_ms": row["set_ms"]}
+
+
 # --- the Data Inventory (web W62) ------------------------------------------------------
 # Any signed-in role reads it, as the Findings page; counts, data types and masked locators
 # only. Unknown filter values are refused (422), never read as "nothing matches".
@@ -2253,10 +2326,26 @@ def get_inventory(type_: list[str] = Query(default=[], alias="type", max_length=
                   object_type: str | None = None, regulation: str | None = None,
                   q: str = Query(default="", max_length=200), high_risk: bool = False,
                   not_fully_read: bool = False, group: str | None = None,
+                  application: str | None = Query(default=None, max_length=36),
+                  organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                  department: str | None = Query(default=None, max_length=OWNER_MAX),
+                  hosting: str | None = None,
                   store: Store = Depends(job_store)) -> Any:
     filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
                                  not_fully_read, group, GROUPS)
-    return inventory(store, filters, group)
+    return inventory(store, _with_context(store, filters, application, organization, department,
+                                          hosting), group)
+
+
+def _with_context(store: Store, filters: Filters, application: str | None, organization: str | None,
+                  department: str | None, hosting: str | None) -> Filters:
+    """web W119: the business-context filters, refused when unknown (never "nothing matches")."""
+    if application not in (None, "none") and application not in {a["id"] for a in store.applications()}:
+        raise HTTPException(422, "inventory_unknown_application")
+    if hosting is not None and hosting not in (*HOSTINGS, "not_set"):
+        raise HTTPException(422, "inventory_unknown_hosting")
+    return replace(filters, application=application, organization=organization or None,
+                   department=department or None, hosting=hosting)
 
 
 @app.get("/v1/inventory/sources/{name}", response_model=None)
@@ -2336,13 +2425,18 @@ def get_inventory_export(request: Request, format: Literal["csv", "xlsx"] = "csv
                          kind: str | None = None, shape: str | None = None,
                          object_type: str | None = None, regulation: str | None = None,
                          q: str = Query(default="", max_length=200), high_risk: bool = False,
-                         not_fully_read: bool = False, actor: str = Depends(authenticate),
+                         not_fully_read: bool = False,
+                         application: str | None = Query(default=None, max_length=36),
+                         organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                         department: str | None = Query(default=None, max_length=OWNER_MAX),
+                         hosting: str | None = None, actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Response:
     """The inventory as CSV (one level) or XLSX (Systems, Objects, About), with the page's
     filters; from a system page, `system` limits it to that system's objects. Admins' files
     carry configured mailbox addresses, as their page does."""
-    filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
-                                 not_fully_read, None, GROUPS)
+    filters = _with_context(store, _inventory_filters(type_, kind, shape, object_type, regulation, q,
+                                                      high_risk, not_fully_read, None, GROUPS),
+                            application, organization, department, hosting)
     if system is not None and system_objects(store, system, Filters(), limit=0) is None:
         raise HTTPException(404, "source_not_found")
     admin = actor_role(request, actor) in ("admin", None)

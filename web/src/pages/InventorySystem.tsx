@@ -8,8 +8,10 @@
  * status, in pages: records, size, findings needing action with their categories, discovery
  * status and the last scan. A name or the eye opens its data types (ElementsDialog).
  *
- * The design's ids, applications, departments, hosting, residency, "configured" counts, job ids
- * and Add Tables have no definition or data behind them yet, so they are left out.
+ * The facts also say its application (with the organization and department it serves), hosting and
+ * residency (web W119); an administrator edits them (ContextDialog). The design's ids,
+ * "configured" counts, job ids and Add Tables have no definition or data behind them yet, so they
+ * are left out.
  * Masked names and counts only; never a value. The first open of a large system waits on its
  * request ("Preparing N objects…"), never polls.
  */
@@ -30,6 +32,7 @@ import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { INVENTORY, StatusBadge } from "../status/badges";
 import { Confidential, ConnectorChip, groupLabel, runnable } from "./Inventory";
+import { ContextDialog, HOSTING_LABEL } from "./InventoryApplications";
 import { ElementsDialog } from "./InventoryElements";
 import {
   capital, CategoryCounts, counted, CoverageCell, DEFAULT_LIMIT, discovered, DiscoveryStatus, ExportMenu,
@@ -78,6 +81,8 @@ export function InventorySystem() {
   const sources = usePoll(api.sources, null, []);  // the schedule, and whether it can run now
   const [view, setView] = useState<InventorySystemPage | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);  // web W119
+  const contextButton = useRef<HTMLButtonElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(() => Boolean(query.type?.length || query.group));
   const [opened, setOpened] = useState<InventoryObject | null>(null);
   const [q, setQ] = useState(query.q ?? "");
@@ -100,6 +105,12 @@ export function InventorySystem() {
   }
   function setOwner(owner: InventoryOwner) {
     setView((v) => v && { ...v, system: { ...v.system, owner } });
+  }
+  async function contextSaved() {  // web W119: the page reads the saved context back
+    setContextOpen(false);
+    await refresh();
+    announce(`Business context of ${name} saved.`);
+    requestAnimationFrame(() => contextButton.current?.focus());
   }
 
   const notFound = error instanceof ApiError && error.status === 404;
@@ -168,6 +179,16 @@ export function InventorySystem() {
             <div><dt>Owner</dt><dd><OwnerCell system={name} owner={system.owner} canEdit={canEdit} onSaved={setOwner} /></dd></div>
             <div><dt>Schedule</dt><dd>{schedule}{canEdit && source && <> · <Link to="/sources">Set Schedule</Link></>}</dd></div>
             <div><dt>Last discovery</dt><dd>{system.newest_ms ? formatShortDateTime(system.newest_ms) : "Not yet"}</dd></div>
+            <div><dt>Application</dt><dd>{system.application ? <>
+              {system.application.name}
+              {(system.application.organization || system.application.department) && (
+                <span className="cell-sub"> ({[system.application.organization, system.application.department].filter(Boolean).join(" · ")})</span>
+              )}</> : "None"}</dd></div>
+            <div><dt>Hosting</dt><dd>{system.hosting ? HOSTING_LABEL[system.hosting] : "Not set"}
+              {system.hosting_derived && <span className="cell-sub"> (from its connector)</span>}</dd></div>
+            <div><dt>Data residency</dt><dd>{system.residency ?? "Not set"}
+              {canEdit && <> · <button ref={contextButton} type="button" className="inv-link"
+                                       onClick={() => setContextOpen(true)}>Edit Context</button></>}</dd></div>
             <div><dt>Candidate regulations</dt><dd>{system.regulations.length ? system.regulations.join(", ") : "None"}
               <span className="cell-sub"> (without legal review)</span></dd></div>
             {system.state === "no_longer_scanned" && system.deleted_ms != null && (
@@ -326,6 +347,10 @@ export function InventorySystem() {
       )}
       {opened && <ElementsDialog object={opened} system={name} sourceId={system?.source_id ?? null}
                                  onClose={() => setOpened(null)} />}
+      {contextOpen && system && (
+        <ContextDialog system={system} onSaved={() => void contextSaved()}
+                       onClose={() => { setContextOpen(false); requestAnimationFrame(() => contextButton.current?.focus()); }} />
+      )}
       <p className="cell-sub inv-footnote">Candidate regulations are candidates without legal review. Zero findings never means an object holds no personal data.</p>
     </>
   );

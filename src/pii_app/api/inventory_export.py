@@ -42,7 +42,8 @@ NOTES = (
 )
 SYSTEM_COLUMNS = ["system", "kind", "state", "no_longer_scanned_since", "scanning", "risk",
                   "data_types", "not_seen_in_latest_read", "from_column_names", "needs_action",
-                  "owner", "owner_set_by", "coverage", "objects", "newest_read", "oldest_read",
+                  "owner", "owner_set_by", "application", "organization", "department", "hosting",
+                  "residency", "coverage", "objects", "newest_read", "oldest_read",
                   "candidate_regulations"]
 OBJECT_COLUMNS = ["system", "object", "object_type", "shape", "risk", "data_types",
                   "not_seen_in_latest_read", "from_column_names", "needs_action", "coverage",
@@ -73,12 +74,20 @@ def _coverage(view: dict[str, Any] | None) -> str:
     return COVERAGE_WORDS[worst]
 
 
+HOSTING_WORDS = {"on_prem": "On-premises", "cloud": "Cloud / SaaS", "this_computer": "This computer"}
+
+
 def _system_row(row: dict[str, Any]) -> list[Any]:
     owner = row["owner"] or {}
+    app = row.get("application") or {}  # web W119
+    hosting = HOSTING_WORDS.get(row.get("hosting") or "", "")
     return [row["name"], row["kind"], STATE_WORDS[row["state"]], _when(row["deleted_ms"]),
             "yes" if row["run_state"] == "scanning" else "", RISK_WORDS.get(row["risk"], ""),
             _types(row, None), _types(row, "unverified"), _types(row, "from_column_names"),
             row["needs_action"], owner.get("owner", ""), owner.get("set_by", ""),
+            app.get("name") or "", app.get("organization") or "", app.get("department") or "",
+            f"{hosting} (from its connector)" if hosting and row.get("hosting_derived") else hosting,
+            row.get("residency") or "",
             _coverage(row["coverage"]), row["objects"], _when(row["newest_ms"]),
             _when(row["oldest_ms"]), "; ".join(row["regulations"])]
 

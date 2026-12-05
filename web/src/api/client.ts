@@ -7,6 +7,8 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
+  Application,
+  ApplicationBody,
   Catalog,
   CustomType,
   CustomTypeEdit,
@@ -49,6 +51,7 @@ import type {
   SavedSource,
   Scan,
   ScanConfig,
+  SourceContext,
   ScanFile,
   ScanChoices,
   ScanObjects,
@@ -220,6 +223,15 @@ export const api = {
     request<InventorySystemPage>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}?${inventoryParams(query)}`),
   setSourceOwner: (name: string, owner: string) =>
     request<InventoryOwner & { source: string }>("PUT", `/v1/sources/${encodeURIComponent(name)}/owner`, { owner }),
+  // web W119: applications (groups of sources) and a source's business context
+  applications: () => request<{ applications: Application[] }>("GET", "/v1/applications"),
+  createApplication: (body: ApplicationBody) => request<Application>("POST", "/v1/applications", body),
+  updateApplication: (id: string, body: ApplicationBody) =>
+    request<Application>("PUT", `/v1/applications/${encodeURIComponent(id)}`, body),
+  deleteApplication: (id: string) => request<null>("DELETE", `/v1/applications/${encodeURIComponent(id)}`),
+  setSourceContext: (name: string, body: SourceContext) =>
+    request<SourceContext & { source: string; set_by: string; set_ms: number }>(
+      "PUT", `/v1/sources/${encodeURIComponent(name)}/context`, body),
   limits: () => request<Limits>("GET", "/v1/limits"),
   // truncated: the API lists the newest 200 scans only.
   listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),

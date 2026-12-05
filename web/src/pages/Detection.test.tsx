@@ -20,7 +20,7 @@ function system(name: string, extra: Partial<InventorySystem> = {}): InventorySy
            coverage: { worst: "complete", counts: { ...COUNTS, failed: 0, partial: 0, metadata_only: 0, sampled: 0 },
                        sample: null, not_fully_read: false },
            objects: 10, newest_ms: 1, oldest_ms: 1, family: "relational", shape: "structured",
-           size_bytes: null, sized: 0, ...extra };
+           size_bytes: null, sized: 0, application: null, hosting: null, hosting_derived: false, residency: null, ...extra };
 }
 
 function estate(extra: Partial<InventoryEstate> = {}): InventoryEstate {

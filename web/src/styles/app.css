@@ -1912,6 +1912,9 @@ td.rs-type.cell-first { padding-left: 36px; }
   background: var(--muted); font-size: 13px; }
 .inv-facts > div { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .inv-facts dt { color: var(--muted-foreground); }
+/* web W119: the application and business-context dialogs */
+.app-form { display: grid; gap: 14px; }
+.app-form .inline-error { margin: 0; }
 .inv-facts dd { margin: 0; font-weight: 600; }
 .inv-objname { display: inline-flex; align-items: center; gap: 10px; }
 .inv-filetag { flex: none; display: inline-grid; place-items: center; width: 36px; height: 36px; border-radius: 8px;

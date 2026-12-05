@@ -603,6 +603,32 @@ source_owners = sa.Table(
 )
 OWNER_MAX = 200
 
+# web W119 (migration 0036): business context. An application is a named group of sources with
+# its organization, department and owner; a source belongs to at most one, and has its hosting
+# and data residency. Free text, shown and exported, never logged; each change a source event
+# (an application's under kind "application").
+applications = sa.Table(
+    "applications", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("name", sa.String(200), nullable=False, unique=True),
+    sa.Column("organization", sa.String(200), nullable=True),
+    sa.Column("department", sa.String(200), nullable=True),
+    sa.Column("owner", sa.String(200), nullable=True),
+    sa.Column("set_by", sa.String(200), nullable=False),
+    sa.Column("set_ms", sa.BigInteger, nullable=False),
+)
+source_context = sa.Table(
+    "source_context", metadata,
+    sa.Column("name", sa.String(200), primary_key=True),
+    sa.Column("application_id", sa.String(36), nullable=True),
+    sa.Column("hosting", sa.String(20), nullable=True),
+    sa.Column("residency", sa.String(100), nullable=True),
+    sa.Column("set_by", sa.String(200), nullable=False),
+    sa.Column("set_ms", sa.BigInteger, nullable=False),
+)
+HOSTINGS = ("on_prem", "cloud", "this_computer")
+RESIDENCY_MAX = 100
+
 # web W62: coverage values that mean every value that could hold a finding was read (a table
 # whose binary columns were skipped counts: its findings come from text columns, all read).
 # jobs/diff.complete_read and the inventory's SQL both use this one tuple.
@@ -2091,6 +2117,97 @@ class Store:
                 if attempt == 2:
                     raise
         raise AssertionError("unreachable")
+
+    # --- web W119: applications and a source's business context ----------------------
+
+    @staticmethod
+    def _text(value: str | None, limit: int, code: str) -> str | None:
+        value = (value or "").strip()
+        if len(value) > limit:
+            raise StoreError(code)
+        return value or None
+
+    def applications(self) -> list[dict[str, Any]]:
+        """web W119: every application, by name."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(applications).order_by(applications.c.name)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def save_application(self, application_id: str | None, name: str, organization: str | None,
+                         department: str | None, owner: str | None, actor: str) -> dict[str, Any]:
+        """web W119: create an application (application_id None) or change one. The name is
+        required and unique (application_name_taken); unknown ids are application_not_found."""
+        clean = self._text(name, OWNER_MAX, "application_invalid")
+        if clean is None:
+            raise StoreError("application_invalid")
+        values = {"name": clean,
+                  "organization": self._text(organization, OWNER_MAX, "application_invalid"),
+                  "department": self._text(department, OWNER_MAX, "application_invalid"),
+                  "owner": self._text(owner, OWNER_MAX, "application_invalid"),
+                  "set_by": actor, "set_ms": self.clock()}
+        try:
+            with self.engine.begin() as conn:
+                if application_id is None:
+                    application_id = str(uuid.uuid4())
+                    conn.execute(applications.insert().values(id=application_id, **values))
+                    action = "app_created"
+                else:
+                    changed = conn.execute(applications.update()
+                                           .where(applications.c.id == application_id)
+                                           .values(**values)).rowcount
+                    if not changed:
+                        raise StoreError("application_not_found")
+                    action = "app_changed"
+                self._source_event(conn, clean[:100], "application", action, None, actor)
+        except sa.exc.IntegrityError:
+            raise StoreError("application_name_taken") from None
+        return {"id": application_id, **values}
+
+    def delete_application(self, application_id: str, actor: str) -> bool:
+        """web W119: remove an application; its sources are left with none."""
+        with self.engine.begin() as conn:
+            name = conn.execute(sa.select(applications.c.name)
+                                .where(applications.c.id == application_id)).scalar()
+            if name is None:
+                return False
+            conn.execute(source_context.update()
+                         .where(source_context.c.application_id == application_id)
+                         .values(application_id=None))
+            conn.execute(applications.delete().where(applications.c.id == application_id))
+            self._source_event(conn, name[:100], "application", "app_deleted", None, actor)
+        return True
+
+    def set_source_context(self, name: str, application_id: str | None, hosting: str | None,
+                           residency: str | None, actor: str) -> dict[str, Any]:
+        """web W119: a source's application, hosting and residency, all three replaced (None
+        clears one). Unknown sources are source_not_found, as for an owner."""
+        if hosting is not None and hosting not in HOSTINGS:
+            raise StoreError("hosting_invalid")
+        values = {"name": name, "application_id": application_id, "hosting": hosting,
+                  "residency": self._text(residency, RESIDENCY_MAX, "residency_invalid"),
+                  "set_by": actor, "set_ms": self.clock()}
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(sources.c.kind).where(sources.c.name == name)).scalar()
+            if kind is None:
+                kind = conn.execute(sa.select(folder_sources.c.kind)
+                                    .where(folder_sources.c.name == name)).scalar()
+            if kind is None or kind == "upload":
+                raise StoreError("source_not_found")
+            if application_id is not None and conn.execute(
+                    sa.select(applications.c.id).where(applications.c.id == application_id)).scalar() is None:
+                raise StoreError("application_not_found")
+            changed = conn.execute(source_context.update().where(source_context.c.name == name)
+                                   .values(**values)).rowcount
+            if not changed:
+                conn.execute(source_context.insert().values(**values))
+            self._source_event(conn, name, kind, "context_set", None, actor)
+        return values
+
+    def source_contexts(self) -> dict[str, dict[str, Any]]:
+        """web W119: source name -> {application_id, hosting, residency, set_by, set_ms}."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(source_context)).all()
+        return {r.name: dict(r._mapping) for r in rows}
 
     def source_owners(self) -> dict[str, dict[str, Any]]:
         """web W61: source name -> {owner, set_by, set_ms}."""
