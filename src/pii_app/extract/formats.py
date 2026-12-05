@@ -76,6 +76,7 @@ EXPECTED: dict[str, str | None] = {
     ".txt": None, ".md": None, ".log": None, ".csv": None, ".json": None, ".jsonl": None,
     ".xml": None, ".yaml": None, ".yml": None, ".eml": None, ".html": None, ".htm": None,
     ".svg": None,  # web W123: XML text
+    ".dcm": "dicom",  # web W125: "DICM" after the 128-byte preamble
 }
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp", ".heic", ".heif"}
 
@@ -85,6 +86,8 @@ def _has(head: bytes, family: str) -> bool:
         return b"%PDF-" in head[:1024]  # the format allows bytes before its header
     if family == "bmp":
         return head.startswith(b"BM")
+    if family == "dicom":
+        return head[128:132] == b"DICM"
     if family == "rtf":
         return head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf")
     if family == "parquet":

@@ -397,4 +397,11 @@ describe("Stop while paused", () => {
     expect(errorCopy("svg_invalid").title).toBe("This SVG drawing can't be read.");
     expect(reasonCopy("embedded_image_not_scanned").text).toBe("A picture inside the drawing isn't scanned");
   });
+
+  // web W125: a DICOM file is a medical image
+  it("names a DICOM file as a medical image and says when its pixels weren't read", () => {
+    expect(typeOf({ extension: ".dcm" })).toBe("Medical image");
+    expect(errorCopy("dicom_invalid").title).toBe("This DICOM file can't be read.");
+    expect(reasonCopy("dicom_pixels_not_read").text).toBe("The image's pixels weren't read for burned-in text");
+  });
 });

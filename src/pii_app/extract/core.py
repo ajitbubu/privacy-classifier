@@ -32,6 +32,7 @@ ALLOWED = {
     ".zip",  # web W19 (PRD U7): read member by member (extract_documents, extract_stream)
     ".heic", ".heif",  # web W108: iPhone photos, scan only; need the `heic` extra
     ".svg",  # web W123: a drawing's words, scan only
+    ".dcm",  # web W125: DICOM, scan only; needs the `dicom` extra
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -746,6 +747,22 @@ def extract(
                                     detail=str(images)))
             notes.append("SVG: the drawing's text, titles, descriptions and labels are scanned; "
                          "scripts and styles are not text, and embedded pictures are not read.")
+
+        elif suffix == ".dcm":  # web W125
+            from . import dicom
+
+            dataset = dicom.read(data)
+            text, labels = dicom.header(dataset)
+            add(text, "dicom", "dicom/header", label_spans=labels)
+            pictures, why = dicom.frames(dataset, MAX_PAGES, ocr)
+            for index, picture in enumerate(pictures, start=1):
+                _page_progress(index, len(pictures))
+                add(ocr_image(picture, ocr_lang, ocr_engine), "image_ocr", f"dicom/frame/{index}", index)
+            if why:
+                skipped.append(Skip(code="dicom_pixels_not_read", locus="dicom/pixels", detail=why))
+            notes.append("DICOM: the header's names, IDs, dates and texts are scanned, and text burned "
+                         "into uncompressed images is read with OCR; codes, times, numbers and UIDs "
+                         "are not text.")
 
         elif suffix == ".rtf":  # web W18
             from .formats import rtf_text

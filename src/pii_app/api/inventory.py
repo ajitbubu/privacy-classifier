@@ -58,7 +58,8 @@ RUN_STATES = {"running": "scanning", "resumed": "scanning", "paused": "paused",
 # extension extraction reads (extract/core.ALLOWED) has no shape here.
 SHAPES = {
     **dict.fromkeys((".csv", ".xlsx", ".xls", ".parquet", ".avro"), "structured"),
-    **dict.fromkeys((".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".msg", ".html", ".htm"),
+    **dict.fromkeys((".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".msg", ".html", ".htm",
+                     ".dcm"),
                     "semi_structured"),
     **dict.fromkeys((".pdf", ".docx", ".pptx", ".rtf", ".txt", ".md", ".log", ".png", ".jpg",
                      ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif", ".svg"),

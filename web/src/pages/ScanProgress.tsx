@@ -90,6 +90,7 @@ const KINDS: Record<string, string> = {
   ".log": "Text", ".json": "Data", ".jsonl": "Data", ".xml": "Data", ".yaml": "Data", ".yml": "Data",
   ".html": "Web page", ".htm": "Web page", ".parquet": "Data", ".avro": "Data",
   ".svg": "Drawing",  // web W123
+  ".dcm": "Medical image",  // web W125
 };
 export const typeOf = (f: Pick<ScanFile, "extension">) =>
   (f.extension ? KINDS[f.extension.toLowerCase()] ?? f.extension.slice(1).toUpperCase() : "—");

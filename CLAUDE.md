@@ -42,6 +42,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   DEPENDING ON table at the record's end (rdw/bdw only); files over 10 MB read record by record
 - extract/core.py reads HEIC/HEIF photos through pi-heif (`heic` extra; web W108); their redacted
   copy is a JPEG named for it (redact_image.WRITTEN_AS, copy_name; web W110)
+- extract/dicom.py (web W125; `dicom` extra: pydicom): DICOM header text elements as "Keyword: value"
+  lines and burned-in text read with OCR from uncompressed frames; pixels not read are recorded; scan only
 - extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only);
   an image under 1000 px is read gray and 2x, the text and redaction's word boxes alike (gap T107)
 - detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
@@ -354,7 +356,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ## Commands
 - Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle, mssql,
-  spserver, hana, heic)
+  spserver, hana, heic, dicom)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .

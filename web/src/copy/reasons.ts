@@ -98,6 +98,9 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // web W123: an SVG's embedded pictures are counted, not read
   embedded_image_not_scanned: { text: "A picture inside the drawing isn't scanned",
                                 fix: "Scan the picture on its own as a PNG or JPEG." },
+  // web W125: a DICOM image's pixels not read for burned-in text (the file's coverage says why)
+  dicom_pixels_not_read: { text: "The image's pixels weren't read for burned-in text",
+                           fix: "Turn on text recognition, or export the image uncompressed in grayscale or RGB, then scan again." },
   // web W19: a file inside an archive that was not read (its row says why)
   archive_member_not_scanned: { text: "A file inside the archive wasn't scanned",
                                 fix: "Open the archive's files in the Files table to see why." },

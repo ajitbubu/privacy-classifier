@@ -102,6 +102,8 @@ const TABLE: Record<string, ErrorCopy> = {
   // web W123: an SVG must parse, have an <svg> root and carry no DTD
   svg_invalid: { title: "This SVG drawing can't be read.", fix: "Open it in a drawing app, export a fresh SVG, then scan again." },
   xml_unsafe_construct: { title: "This file declares a DTD or entities, which aren't read.", fix: "Remove the DOCTYPE, save it again, then scan again." },
+  // web W125
+  dicom_invalid: { title: "This DICOM file can't be read.", fix: "Export it again from the imaging system, then scan again." },
   invalid_pptx: { title: "This PowerPoint file can't be opened.", fix: "Open it in PowerPoint, save a fresh copy, then scan again." },
   encrypted_pptx_not_supported: { title: "Password-protected PowerPoint files aren't scanned.", fix: "Save a copy without the password." },
   pptx_entry_limit: { title: "This PowerPoint file has too many parts.", fix: "Split the deck, then scan again." },

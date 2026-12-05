@@ -173,9 +173,9 @@ def _place(parts: list[str]) -> Place:
                      f"Member {n} · {inner.where}", (n, *inner.order))
     if kind in ("eml", "msg") and (message := _message(kind, rest)):
         return message
-    if kind in ("pdf", "image") and len(rest) >= 2 and rest[0] in ("page", "frame") and rest[1].isdigit():
+    if kind in ("pdf", "image", "dicom") and len(rest) >= 2 and rest[0] in ("page", "frame") and rest[1].isdigit():
         n = int(rest[1])
-        part = ("read from the picture" if kind == "image"
+        part = ("read from the picture" if kind in ("image", "dicom")
                 else "form fields" if rest[2:] == ["form"] else "page text")
         return Place(f"page/{n}", f"Page {n}", f"Page {n} · {part}", (n,))
     if kind == "pptx" and len(rest) >= 2 and rest[0] == "slide" and rest[1].isdigit():
@@ -201,7 +201,7 @@ def _place(parts: list[str]) -> Place:
         return Place(f"section/{n}/{rest[2]}", label, label, (1, n, rest[2]))
     named = {"docx": "Body", "json": "Fields", "yaml": "Fields", "xml": "Fields",
              "text": "Text", "txt": "Text", "log": "Log", "html": "Page text", "rtf": "Text",
-             "svg": "Drawing text"}  # web W123
+             "svg": "Drawing text", "dicom": "Header"}  # web W123, W125
     if kind in named:
         return Place(kind if kind != "txt" else "text", named[kind], named[kind], (0,))
     return Place("other", "Other parts", "Other parts", (float("inf"),))  # last in its file
