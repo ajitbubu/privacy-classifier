@@ -15,7 +15,9 @@ that slide's text; set for the whole deck, their own place. 8-bit text atoms hol
 (the low byte of each character), the others UTF-16.
 
 Each paragraph is a segment: ppt/slide/<n>/para/<k>, notes/para/<k> and comments/para/<k>
-under it, ppt/footers/para/<k>. Pictures (the Pictures stream) are counted, not read, so the
+under it, ppt/footers/para/<k>; then the masters' own text (web W128), once each: ppt/master/<n>,
+ppt/notes_master, ppt/handout_master, their prompt placeholders and a lone field ("*") left out, one that
+doesn't hold together counted, not read. Pictures (the Pictures stream) are counted, not read, so the
 deck is Partly Scanned. A deck older than PowerPoint 97, an encrypted deck or records that
 don't hold together are refused with their own code. Through olefile (the `ppt` extra).
 """
@@ -31,6 +33,12 @@ PERSIST_ATOM, SLIDE_LIST = 0x03F3, 0x0FF0
 TEXT_CHARS, TEXT_BYTES, OUTLINE_REF = 0x0FA0, 0x0FA8, 0x0F9E
 HEADERS_FOOTERS, CSTRING, COMMENT = 0x0FD9, 0x0FBA, 0x2EE0
 PROG_BINARY_TAG, BINARY_TAG_DATA = 0x138A, 0x138B
+DOCUMENT_ATOM, MAIN_MASTER, HANDOUT = 0x03E9, 0x03F8, 0x0FC9
+SHAPE, CLIENT_DATA, PLACEHOLDER = 0xF004, 0xF011, 0x0BC3
+# web W128: on a master only these placeholders' text is the deck's own (PlaceholderEnum: date,
+# slide number, footer, header); the others (title, body, subtitle, object, picture, ...) hold
+# the "Click to edit Master..." prompt, which no slide shows
+MASTER_KEEPS = {0x07, 0x08, 0x09, 0x0A}
 USER_EDIT, PERSIST_DIRECTORY, CURRENT_USER = 0x0FF5, 0x1772, 0x0FF6
 PLAIN, ENCRYPTED = 0xE391C05F, 0xF3D1C4DF  # CurrentUserAtom.headerToken
 MAX_DEPTH = 32
@@ -169,13 +177,24 @@ def _is_edit(stream: bytes, at: int) -> bool:
     return version_instance == 0 and kind == USER_EDIT and length in (28, 32)
 
 
-def _object(stream: bytes, offsets: dict[int, int], ref: int, kind: int) -> _Record:
+def _object(stream: bytes, offsets: dict[int, int], ref: int, *kinds: int) -> _Record:
     if ref not in offsets:
         raise ScanError("ppt_invalid")
     record = _Record(stream, offsets[ref])
-    if record.type != kind:
+    if record.type not in kinds:
         raise ScanError("ppt_invalid")
     return record
+
+
+def _groups(stream: bytes, slide_list: _Record) -> list[dict[str, Any]]:
+    """A SlideListWithText's entries: each object's ref and id, and its outline text after it."""
+    groups: list[dict[str, Any]] = []
+    for item in _children(stream, slide_list):
+        if item.type == PERSIST_ATOM:
+            groups.append({"ref": _u32(stream, item.start), "id": _u32(stream, item.start + 12), "texts": []})
+        elif item.type in (TEXT_CHARS, TEXT_BYTES) and groups:
+            groups[-1]["texts"].append(_text(stream, item))
+    return groups
 
 
 def _slide_lists(stream: bytes, document: _Record) -> tuple[list[dict[str, Any]], dict[int, dict[str, Any]],
@@ -185,29 +204,73 @@ def _slide_lists(stream: bytes, document: _Record) -> tuple[list[dict[str, Any]]
     notes: dict[int, dict[str, Any]] = {}
     footers: list[str] = []
     for child in _children(stream, document):
-        if child.type == SLIDE_LIST and child.instance in (0, 2):
-            group: dict[str, Any] | None = None
-            for item in _children(stream, child):
-                if item.type == PERSIST_ATOM:
-                    group = {"ref": _u32(stream, item.start), "id": _u32(stream, item.start + 12), "texts": []}
-                    if child.instance == 0:
-                        slides.append(group)
-                    else:
-                        notes[group["id"]] = group
-                elif item.type in (TEXT_CHARS, TEXT_BYTES) and group is not None:
-                    group["texts"].append(_text(stream, item))
+        if child.type == SLIDE_LIST and child.instance == 0:
+            slides += _groups(stream, child)
+        elif child.type == SLIDE_LIST and child.instance == 2:
+            notes.update((group["id"], group) for group in _groups(stream, child))
         elif child.type == HEADERS_FOOTERS and child.container:
             footers += [_text(stream, c) for c in _children(stream, child)
                         if c.type == CSTRING and c.instance in (1, 2)]
     return slides, notes, footers
 
 
-def _walk(stream: bytes, record: _Record, outline: list[str], used: set[int], depth: int = 0
-          ) -> Iterator[tuple[str, str]]:
-    """("text" | "comments", text) for a slide's or notes slide's drawing, in record order."""
+def _masters(stream: bytes, offsets: dict[int, int], document: _Record) -> tuple[list[tuple[str, str]], int]:
+    """web W128: ([(locus, paragraph)] of the masters' own text, once each), masters not read.
+    The main and title masters (the master list), then the notes and handout masters the
+    DocumentAtom names (0: none). A master that doesn't hold together is counted, not read, so
+    the deck's slides still are (Partly Scanned); a lone "*" (a date or number field) is left out."""
+    parts: list[tuple[str, int, list[str], tuple[int, ...]]] = []
+    not_read = 0
+    for child in _children(stream, document):
+        if child.type == SLIDE_LIST and child.instance == 1:
+            try:
+                groups = _groups(stream, child)
+            except ScanError:
+                not_read += 1  # the list of masters itself
+                continue
+            parts += [(f"ppt/master/{len(parts) + 1}", group["ref"], group["texts"], (MAIN_MASTER, SLIDE))
+                      for group in groups]
+    atom = next((c for c in _children(stream, document) if c.type == DOCUMENT_ATOM), None)
+    if atom is None or atom.end - atom.start < 32:
+        not_read += 1
+    else:
+        for prefix, at, kind in (("ppt/notes_master", 24, NOTES), ("ppt/handout_master", 28, HANDOUT)):
+            if ref := _u32(stream, atom.start + at):
+                parts.append((prefix, ref, [], (kind,)))
+    out: list[tuple[str, str]] = []
+    for prefix, ref, outline, kinds in parts:
+        try:
+            container = _object(stream, offsets, ref, *kinds)
+            used: set[int] = set()
+            texts = [t for _, t in _walk(stream, container, outline, used, master=True)]
+        except ScanError:
+            not_read += 1
+            continue
+        texts += [t for i, t in enumerate(outline) if i not in used]
+        paragraphs = [p for p in _paragraphs(texts) if p != "*"]
+        out += [(f"{prefix}/para/{index}", p) for index, p in enumerate(paragraphs, start=1)]
+    return out, not_read
+
+
+def _is_prompt(stream: bytes, shape: _Record) -> bool:
+    """A master's shape whose placeholder holds only the editing prompt (web W128)."""
+    for data in _children(stream, shape):
+        if data.type == CLIENT_DATA and data.container:
+            for atom in _children(stream, data):
+                if atom.type == PLACEHOLDER and atom.end - atom.start >= 5:
+                    return stream[atom.start + 4] not in MASTER_KEEPS | {0}  # placementId; 0: none
+    return False
+
+
+def _walk(stream: bytes, record: _Record, outline: list[str], used: set[int], depth: int = 0,
+          master: bool = False) -> Iterator[tuple[str, str]]:
+    """("text" | "comments", text) for a slide's or notes slide's drawing, in record order; on a
+    master, the prompt placeholders left out."""
     if depth > MAX_DEPTH:
         raise ScanError("ppt_invalid")
     for child in _children(stream, record):
+        if master and child.type == SHAPE and child.container and _is_prompt(stream, child):
+            continue
         if child.type in (TEXT_CHARS, TEXT_BYTES):
             yield "text", _text(stream, child)
         elif child.type == OUTLINE_REF and child.end - child.start >= 4:
@@ -226,13 +289,13 @@ def _walk(stream: bytes, record: _Record, outline: list[str], used: set[int], de
             name = next((_text(stream, i) for i in items if i.type == CSTRING and i.instance == 0), "")
             for blob in (i for i in items if i.type == BINARY_TAG_DATA and name == "___PPT10"):
                 blob.container = True
-                yield from _walk(stream, blob, outline, used, depth + 1)
+                yield from _walk(stream, blob, outline, used, depth + 1, master)
         elif child.type == COMMENT and child.container:
             for item in _children(stream, child):
                 if item.type == CSTRING and item.instance in (0, 1):  # author, comment
                     yield "comments", _text(stream, item)
         elif child.container:
-            yield from _walk(stream, child, outline, used, depth + 1)
+            yield from _walk(stream, child, outline, used, depth + 1, master)
 
 
 def _paragraphs(texts: list[str]) -> list[str]:
@@ -255,8 +318,8 @@ def _pictures(stream: bytes) -> int:
     return count
 
 
-def read(data: bytes) -> tuple[list[tuple[str, int | None, str]], int]:
-    """([(locus, slide number or None, paragraph)], pictures not read)."""
+def read(data: bytes) -> tuple[list[tuple[str, int | None, str]], int, int]:
+    """([(locus, slide number or None, paragraph)], pictures not read, masters not read)."""
     stream, current, pictures = _streams(data)
     offsets, document_ref = _persist_directory(stream, current)
     document = _object(stream, offsets, document_ref, DOCUMENT)
@@ -283,4 +346,6 @@ def read(data: bytes) -> tuple[list[tuple[str, int | None, str]], int]:
                 out.append((f"ppt/slide/{number}/{prefix}para/{index}", number, paragraph))
     for index, paragraph in enumerate(_paragraphs(footers), start=1):
         out.append((f"ppt/footers/para/{index}", None, paragraph))
-    return out, _pictures(pictures)
+    masters, masters_not_read = _masters(stream, offsets, document)
+    out += [(locus, None, paragraph) for locus, paragraph in masters]
+    return out, _pictures(pictures), masters_not_read

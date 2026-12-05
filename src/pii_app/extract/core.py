@@ -733,28 +733,35 @@ def extract(
             from .formats import pptx_paragraphs
 
             validate_pptx(data)
-            paragraphs, embedded = pptx_paragraphs(data)
+            paragraphs, embedded, masters_not_read = pptx_paragraphs(data)
             for path, slide, text in paragraphs:
                 add(text, "pptx", path, slide)
             if embedded:
                 skipped.append(Skip(code="embedded_object_not_scanned", locus="pptx/embeddings",
                                     detail=str(embedded)))
+            if masters_not_read:  # web W128: the slides are read, a broken master is counted
+                skipped.append(Skip(code="masters_not_read", locus="pptx/masters",
+                                    detail=str(masters_not_read)))
             read_pictures("pptx")  # web W124
-            notes.append("PowerPoint: the text of every slide and its notes is scanned, and its "
-                          "pictures are read with OCR; charts' data and embedded objects are not.")
+            notes.append("PowerPoint: the text of every slide and its notes, and of its masters and "
+                          "layouts, is scanned, and its pictures are read with OCR; charts' data and "
+                          "embedded objects are not.")
 
         elif suffix == ".ppt":  # web W127 (PRD U2)
             from . import ppt
 
-            ppt_texts, pictures_not_read = ppt.read(data)
+            ppt_texts, pictures_not_read, masters_not_read = ppt.read(data)
             for path, slide_number, ppt_text in ppt_texts:
                 add(ppt_text, "ppt", path, slide_number)
             if pictures_not_read:
                 skipped.append(Skip(code="ppt_pictures_not_read", locus="ppt/pictures",
                                     detail=str(pictures_not_read)))
+            if masters_not_read:  # web W128: the slides are read, a broken master is counted
+                skipped.append(Skip(code="masters_not_read", locus="ppt/masters",
+                                    detail=str(masters_not_read)))
             notes.append("PowerPoint 97-2003: the text of every slide (text boxes, tables, headers "
-                         "and footers), its comments and its notes is scanned; pictures, charts' "
-                         "data and embedded objects are not.")
+                         "and footers), its comments and its notes, and of its masters, is scanned; "
+                         "pictures, charts' data and embedded objects are not.")
 
         elif suffix in (".html", ".htm"):  # web W18
             from .formats import html_text

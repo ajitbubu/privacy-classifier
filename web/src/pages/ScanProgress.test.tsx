@@ -412,4 +412,8 @@ describe("Stop while paused", () => {
     expect(reasonCopy("ppt_pictures_not_read").text).toBe("Pictures in the PowerPoint deck weren't scanned");
     expect(reasonCopy("doc_pictures_not_read").text).toBe("Pictures in the Word document weren't scanned");
   });
+  // web W128: a deck's master that couldn't be read (its slides were)
+  it("says when a PowerPoint master couldn't be read", () => {
+    expect(reasonCopy("masters_not_read").text).toBe("A master slide in the PowerPoint deck couldn't be read");
+  });
 });

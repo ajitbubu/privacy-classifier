@@ -5,7 +5,8 @@
   a text format must not carry a binary one (a PDF renamed .txt). A mismatch is refused with
   a reason; the other files of a scan carry on.
 - PowerPoint (.pptx): the text of every slide, in the presentation's order, and its speaker
-  notes: one segment per paragraph (tables and grouped shapes included). Read from the zip with
+  notes: one segment per paragraph (tables and grouped shapes included); then the masters' text
+  (web W128: slide masters, layouts, notes and handout masters; their prompt placeholders left out). Read from the zip with
   defusedxml, under the same zip limits as DOCX and XLSX; embedded objects (a chart's
   workbook) are listed as not scanned instead of refusing the deck.
 - HTML: the text a reader sees, plus the alt, title, placeholder and value attributes
@@ -132,6 +133,11 @@ _P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _NOTES = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide"
+_LAYOUT = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout"
+# web W128: on a master or layout only these placeholders' text is the deck's own; the others
+# (title, body, object, picture, ...; one without a type is an object) hold the "Click to edit
+# Master..." prompt, which no slide shows
+_MASTER_KEEPS = {"hdr", "ftr", "dt", "sldNum"}
 
 
 def _xml(archive: zipfile.ZipFile, name: str) -> Any:
@@ -139,7 +145,7 @@ def _xml(archive: zipfile.ZipFile, name: str) -> Any:
         return ElementTree.fromstring(archive.read(name))
     except KeyError:
         raise ScanError("invalid_pptx") from None
-    except ElementTree.ParseError:
+    except (ElementTree.ParseError, zipfile.BadZipFile):  # a part that fails its CRC too
         raise ScanError("invalid_pptx") from None
 
 
@@ -172,10 +178,25 @@ def _paragraphs(root: Any) -> Iterator[str]:
             yield text
 
 
-def pptx_paragraphs(data: bytes) -> tuple[list[tuple[str, int, str]], int]:
-    """([(path, slide number, text)], embedded objects not scanned), slides in the
-    presentation's order; each slide's notes after its own text."""
-    out: list[tuple[str, int, str]] = []
+def _master_paragraphs(root: Any) -> Iterator[str]:
+    """A master's or layout's own text (web W128): its prompt placeholders and its fields (the
+    date and slide number PowerPoint fills in, cached) left out."""
+    for parent in root.iter():
+        for child in list(parent):
+            placeholder = child.find(f"{_P}nvSpPr/{_P}nvPr/{_P}ph") if child.tag == f"{_P}sp" else None
+            if child.tag == f"{_A}fld" or (placeholder is not None
+                                           and placeholder.get("type", "obj") not in _MASTER_KEEPS):
+                parent.remove(child)
+    yield from _paragraphs(root)
+
+
+def pptx_paragraphs(data: bytes) -> tuple[list[tuple[str, int | None, str]], int, int]:
+    """([(path, slide number or None, text)], embedded objects not scanned, masters not read),
+    slides in the presentation's order; each slide's notes after its own text; then the masters'
+    text (web W128): slide masters, their layouts, the notes master, the handout master. A master
+    that can't be read is counted, so the deck's slides still are (Partly Scanned)."""
+    not_read = 0
+    out: list[tuple[str, int | None, str]] = []
     with zipfile.ZipFile(io.BytesIO(data)) as archive:
         embedded = sum(1 for n in archive.namelist() if n.startswith("ppt/embeddings/"))
         presentation = _xml(archive, "ppt/presentation.xml")
@@ -192,7 +213,34 @@ def pptx_paragraphs(data: bytes) -> tuple[list[tuple[str, int, str]], int]:
                 if part in archive.namelist():
                     for index, text in enumerate(_paragraphs(_xml(archive, part)), start=1):
                         out.append((f"pptx/slide/{number}/notes/para/{index}", number, text))
-    return out, embedded
+
+        def listed(tag: str) -> list[str]:
+            return [relations[m.get(f"{_R}id", "")][1] for m in presentation.iter(f"{_P}{tag}")
+                    if m.get(f"{_R}id", "") in relations]
+
+        masters = listed("sldMasterId")
+        layouts = []
+        for master in masters:
+            if master in archive.namelist():
+                try:
+                    own = _rels(archive, master)
+                    ids = [m.get(f"{_R}id", "") for m in _xml(archive, master).iter(f"{_P}sldLayoutId")]
+                except ScanError:
+                    continue  # counted below, when its text is read
+                layouts += [own[i][1] for i in ids if own.get(i, ("", ""))[0] == _LAYOUT]
+        parts = [*((f"pptx/master/{n}", part) for n, part in enumerate(masters, start=1)),
+                 *((f"pptx/layout/{n}", part) for n, part in enumerate(layouts, start=1)),
+                 *(("pptx/notes_master", part) for part in listed("notesMasterId")[:1]),
+                 *(("pptx/handout_master", part) for part in listed("handoutMasterId")[:1])]
+        for prefix, part in parts:
+            if part in archive.namelist():
+                try:
+                    texts = list(_master_paragraphs(_xml(archive, part)))
+                except ScanError:
+                    not_read += 1
+                    continue
+                out += [(f"{prefix}/para/{index}", None, text) for index, text in enumerate(texts, start=1)]
+    return out, embedded, not_read
 
 
 # --- HTML ------------------------------------------------------------------------------------

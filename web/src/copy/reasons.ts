@@ -102,6 +102,9 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // web W127: pictures in a PowerPoint 97-2003 deck aren't read (the .ppt reader reads text only)
   ppt_pictures_not_read: { text: "Pictures in the PowerPoint deck weren't scanned",
                            fix: "Save it as .pptx in PowerPoint (pictures there are read with text recognition), then scan again." },
+  // web W128: a PowerPoint master (.pptx or .ppt) that doesn't hold together; the slides were read
+  masters_not_read: { text: "A master slide in the PowerPoint deck couldn't be read",
+                      fix: "Open the deck in PowerPoint and save it again, then scan again." },
   // web W126: pictures in a Word 97-2003 document aren't read (the .doc reader reads text only)
   doc_pictures_not_read: { text: "Pictures in the Word document weren't scanned",
                            fix: "Save it as .docx in Word (pictures there are read with text recognition), then scan again." },

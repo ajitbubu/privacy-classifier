@@ -27,7 +27,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 ### Detection core (src/pii_app/)
 - extract/archive.py (web W19): ZIP members, one document per member at zip/<n>/... (names only
   on scan_files.members rows), K4 limits (5,000 members, 2 GiB, 250:1, 2 levels); scan only
-- extract/formats.py (web W18): PPTX, HTML, RTF and XLS readers, the SVG reader (web W123: the
+- extract/formats.py (web W18): PPTX (its masters' and layouts' own text too, web W128), HTML, RTF and XLS readers, the SVG reader (web W123: the
   drawing's words through defusedxml, no DTD; pictures counted as not scanned), and check_signature
   (a file's first bytes must match its extension, PRD U3); scan only
 - extract/core.py: bytes -> canonical document segments (TXT/MD/LOG/CSV/PDF/DOCX/XLSX/
@@ -48,7 +48,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - extract/ppt.py (web W127; `ppt` extra: olefile): PowerPoint 97-2003 text of live slides only (Current
   User -> edits' persist directories), deck order, notes, comments, footers; pictures counted as not read;
   pre-97 and encrypted decks refused; PP97_DUALSTORAGE read; scan only; checked against Apache
-  POI's 147 test decks; master slides' text not read (nor in .pptx)
+  POI's 147 test decks; masters' own text read once each (web W128, as in .pptx)
 - extract/dicom.py (web W125; `dicom` extra: pydicom): DICOM header text elements as "Keyword: value"
   lines and burned-in text read with OCR from uncompressed frames; pixels not read are recorded; scan only
 - extract/pictures.py (web W124): pictures inside DOCX and PPTX (word/media, ppt/media) read with OCR,
