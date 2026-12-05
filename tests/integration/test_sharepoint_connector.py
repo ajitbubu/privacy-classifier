@@ -38,6 +38,7 @@ class Graph:
         self.grants: list[str] = []  # web W43c
         self.rotate_to: str | None = None  # web W43d: a new refresh token in the answer
         self.bad_json, self.no_modified = False, False
+        self.cut_download = False  # gap T116: a download that breaks off
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -71,7 +72,8 @@ class Graph:
                     outer.auth_seen_on_download.append(self.headers.get("Authorization"))
                     data = FILES[path.rsplit("/", 1)[1]][1]
                     self.send_response(200)
-                    self.send_header("Content-Length", str(len(data)))
+                    self.send_header("Content-Length",
+                                     str(len(data) + (1_000 if outer.cut_download else 0)))
                     self.end_headers()
                     return self.wfile.write(data)
                 if self.headers.get("Authorization") != f"Bearer {TOKEN}":
@@ -241,3 +243,84 @@ def test_unknown_modified_time_is_left_out(graph):
     graph.no_modified = True
     ref = next(r for r in no_wait(graph).list_assets() if r.locator == "notes.txt")
     assert "modified_ms" not in ref.metadata
+
+
+# --- gap T116: a file past one read's limit, streamed through the encrypted spool ------------
+
+
+def big_csv(count=400):
+    return ("name,email\n" + "".join(f"Person {n},person{n}@example.com\n"
+                                     for n in range(count))).encode()
+
+
+def small_limits(monkeypatch, tmp_path):
+    """One read's limit 4,000 bytes, parts of about 3,000 characters; the spools in a folder of
+    the test's own, so it can be seen empty after the run."""
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    return spools
+
+
+def run_streamed(tmp_path, job):
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                      settings=Settings(provider="none", ocr=False),
+                      config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                          claim_ttl_seconds=300))
+    return outcome, store
+
+
+def streamed_asset(store, job, name):
+    """The asset, and how many distinct emails were found in it."""
+    source_id = store.ensure_source(job.name, job.source.kind)
+    asset = next(a for a in store.assets_for_source(source_id) if a.locator.endswith(name))
+    emails = {f.value_digest for f in store.findings_for_source(source_id)
+              if f.asset_id == asset.id and f.entity == "EMAIL"}
+    return asset, len(emails)
+
+
+def assert_read_in_parts(asset, emails, spools):
+    meta = asset.asset_metadata
+    assert asset.coverage == "full" and meta["read_streamed"] and meta["snapshot"] is True
+    assert meta["read_in_parts"] > 3 and emails == 400
+    assert list(spools.iterdir()) == []  # the spool is gone
+
+
+def test_a_file_past_the_limit_is_streamed_through_the_spool_and_read_in_parts(
+        graph, tmp_path, monkeypatch):
+    spools = small_limits(monkeypatch, tmp_path)
+    monkeypatch.setitem(FILES, "f1", ("staff.csv", big_csv()))
+    j = Job.model_validate({"version": 1, "name": "hr-site", "source": {
+        "kind": "sharepoint", **source(graph), "include": ["Payroll/staff.csv"]}})
+    outcome, store = run_streamed(tmp_path, j)
+    assert outcome.status == "completed" and outcome.summary["failures"] == {}
+    assert_read_in_parts(*streamed_asset(store, j, "staff.csv"), spools)
+    assert graph.auth_seen_on_download and set(graph.auth_seen_on_download) == {None}
+    store.close()
+
+
+def test_a_download_that_breaks_off_fails_the_file_never_reads_it_short(
+        graph, tmp_path, monkeypatch):
+    spools = small_limits(monkeypatch, tmp_path)
+    monkeypatch.setitem(FILES, "f1", ("staff.csv", big_csv()))
+    graph.cut_download = True
+    j = Job.model_validate({"version": 1, "name": "hr-site", "source": {
+        "kind": "sharepoint", **source(graph), "include": ["Payroll/staff.csv"]}})
+    outcome, store = run_streamed(tmp_path, j)
+    assert outcome.summary["failures"] == {"read_failed": 1}
+    asset, _ = streamed_asset(store, j, "staff.csv")
+    assert asset.coverage == "failed:read_failed" and list(spools.iterdir()) == []
+    store.close()

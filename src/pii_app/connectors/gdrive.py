@@ -39,7 +39,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret, replace_secret
-from .http import Http, HttpStatus, check_endpoint
+from .http import Http, HttpStatus, capped, check_endpoint
 
 SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 FOLDER = "application/vnd.google-apps.folder"
@@ -153,19 +153,23 @@ class GoogleDriveConnector:
                 "assertion": assertion}
 
     def _get(self, path: str, params: dict[str, str]) -> bytes:
-        """GET an API path with the bearer token; on 401 (a token revoked or expired
-        early), once more with a new token."""
+        """GET an API path with the bearer token (at most MAX_BYTES + 1 bytes); on 401 (a token
+        revoked or expired early), once more with a new token."""
+        return capped(self._get_stream(path, params))
+
+    def _get_stream(self, path: str, params: dict[str, str]) -> Iterator[bytes]:
+        """As _get, the whole body a block at a time (gap T116); a 401 comes before the body."""
         url = f"{self.api_url}{path}?{urllib.parse.urlencode(params)}"
         for attempt in range(2):
             request = urllib.request.Request(
                 url, headers={"Authorization": f"Bearer {self._token_value()}"})
             try:
-                return self._http.send(request)
+                yield from self._http.stream(request)
+                return
             except HttpStatus as exc:
                 if exc.status != 401 or attempt:
                     raise
                 self._token = None
-        raise HttpStatus(401)  # not reached: the second 401 is raised above
 
     def _drive_params(self) -> dict[str, str]:
         params = {"supportsAllDrives": "true", "includeItemsFromAllDrives": "true"}
@@ -268,6 +272,22 @@ class GoogleDriveConnector:
         if len(data) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # an export has no size until made
         return data
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """gap T116: a file past MAX_BYTES a block at a time, for the encrypted spool. Only a
+        file with a size is streamed: a Google Docs export has none, so it is read whole."""
+        file_id = str(ref.metadata.get("file_id", ""))
+        if not FILE_ID.match(file_id):
+            raise AssetReadError("read_failed")
+        try:
+            yield from self._get_stream(f"/drive/v3/files/{file_id}",
+                                        {"alt": "media", "supportsAllDrives": "true"})
+        except HttpStatus as exc:
+            if exc.status in (0, 401):
+                raise SourceError(_source_code(exc)) from None
+            raise AssetReadError({403: "permission_denied", 404: "asset_vanished",
+                                  429: "throttled", 503: "throttled"}.get(exc.status,
+                                                                         "read_failed")) from None
 
     def probe(self, ref: AssetRef) -> None:
         self.read(ref)

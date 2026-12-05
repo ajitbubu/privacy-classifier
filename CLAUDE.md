@@ -232,12 +232,14 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks; a large
     file streamed with read's checks (gap T116)
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
-    download redirect is followed without the token; needs internet (no air gap)
+    download redirect is followed without the token; a large file streamed (gap T116); needs
+    internet (no air gap)
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the
     drive at /users/{user}/drive (Files.Read.All); error codes onedrive_*
   - spserver.py (gap T64): SharePoint Server (on-premises) through its REST API, NTLM with a
     service account (`spserver` extra: requests-ntlm), https only, certificate checked (tls_ca);
-    no redirect followed, no environment proxy/.netrc; error codes spserver_*
+    no redirect followed, no environment proxy/.netrc; a large file streamed (gap T116); error
+    codes spserver_*
   - m365mail.py (gap T63): the listed mailboxes only, via Graph Mail.Read (an application
     access policy narrows the app); each message whole as MIME, scanned as an .eml (bodies and
     attachments by type); change key skips; error codes m365mail_*
@@ -287,8 +289,10 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - gdrive.py (gap T55): Google Drive files via the Drive API v3; a service account's JWT
     signed here (RS256, drive.readonly; optional delegated `subject`); a folder or shared
     drive, subfolders included; Docs/Sheets/Slides exported to DOCX/XLSX/PDF, other Google
-    types and shortcuts skipped; md5/version change token; needs internet (no air gap)
-  - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried)
+    types and shortcuts skipped; md5/version change token; a large file streamed, an export
+    never (gap T116); needs internet (no air gap)
+  - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried); a
+    body short of its Content-Length refused; stream() a block at a time (gap T116)
 - transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
   copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
   target outside the source; never in place; counts only

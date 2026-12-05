@@ -30,7 +30,7 @@ from typing import Any, cast
 
 from ..extract.core import MAX_BYTES
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret, replace_secret
-from .http import LOCAL_HOSTS, Http, check_endpoint
+from .http import LOCAL_HOSTS, Http, capped, check_endpoint
 from .http import HttpStatus as _Status
 
 
@@ -183,10 +183,17 @@ class SharePointConnector:
     def read(self, ref: AssetRef) -> bytes:
         if ref.metadata.get("size_bytes", 0) > MAX_BYTES:
             raise AssetReadError("file_size_limit")  # not downloaded
+        return capped(self.stream(ref))
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """The file's bytes a block at a time (gap T116: past MAX_BYTES, for the encrypted spool;
+        read() takes at most MAX_BYTES + 1 of them). Graph answers with a redirect to the
+        download, which is followed without the token."""
         url = f"{self.graph_url}/drives/{self._drive()}/items/{ref.metadata['item_id']}/content"
         try:
             try:
-                return self._authorized(url)
+                yield from self._authorized_stream(url)
+                return
             except _Status as exc:
                 location = exc.headers.get("Location") if exc.status in (301, 302, 303, 307) else None
                 if not location:
@@ -194,10 +201,24 @@ class SharePointConnector:
             if urllib.parse.urlsplit(location).scheme != "https" and \
                     urllib.parse.urlsplit(location).hostname not in LOCAL_HOSTS:
                 raise AssetReadError("read_failed")
-            return self._send(urllib.request.Request(location))  # no token
+            yield from self._http.stream(urllib.request.Request(location))  # no token
         except _Status as exc:
             raise AssetReadError({403: "permission_denied", 404: "asset_vanished",
                                   429: "throttled"}.get(exc.status, "read_failed")) from None
+
+    def _authorized_stream(self, url: str) -> Iterator[bytes]:
+        """As _authorized, a block at a time: a 401 comes before the body, so it is retried
+        once with a new token before anything is given."""
+        for attempt in range(2):
+            request = urllib.request.Request(
+                url, headers={"Authorization": f"Bearer {self._token_value()}"})
+            try:
+                yield from self._http.stream(request)
+                return
+            except _Status as exc:
+                if exc.status != 401 or attempt:
+                    raise
+                self._token = None
 
     def probe(self, ref: AssetRef) -> None:
         self.read(ref)

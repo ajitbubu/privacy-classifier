@@ -285,3 +285,69 @@ def test_continuation_pages_are_followed_on_the_site_only(farm):
     with pytest.raises(SourceError) as error:
         list(connector(farm).list_assets())
     assert error.value.code == "spserver_list_failed"
+
+
+# --- gap T116: a file past one read's limit, streamed through the encrypted spool ------------
+
+
+def big_csv(count=400):
+    return ("name,email\n" + "".join(f"Person {n},person{n}@example.com\n"
+                                     for n in range(count))).encode()
+
+
+def small_limits(monkeypatch, tmp_path):
+    """One read's limit 4,000 bytes, parts of about 3,000 characters; the spools in a folder of
+    the test's own, so it can be seen empty after the run."""
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    return spools
+
+
+def run_streamed(tmp_path, job):
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                      settings=Settings(provider="none", ocr=False),
+                      config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                          claim_ttl_seconds=300))
+    return outcome, store
+
+
+def streamed_asset(store, job, name):
+    """The asset, and how many distinct emails were found in it."""
+    source_id = store.ensure_source(job.name, job.source.kind)
+    asset = next(a for a in store.assets_for_source(source_id) if a.locator.endswith(name))
+    emails = {f.value_digest for f in store.findings_for_source(source_id)
+              if f.asset_id == asset.id and f.entity == "EMAIL"}
+    return asset, len(emails)
+
+
+def assert_read_in_parts(asset, emails, spools):
+    meta = asset.asset_metadata
+    assert asset.coverage == "full" and meta["read_streamed"] and meta["snapshot"] is True
+    assert meta["read_in_parts"] > 3 and emails == 400
+    assert list(spools.iterdir()) == []  # the spool is gone
+
+
+def test_a_file_past_the_limit_is_streamed_through_the_spool_and_read_in_parts(
+        farm, tmp_path, monkeypatch):
+    spools = small_limits(monkeypatch, tmp_path)
+    farm.files[f"{LIB}/Payroll/people.csv"] = big_csv()
+    j = Job.model_validate({"version": 1, "name": "hr-library", "source": {
+        "kind": "spserver", **source(farm), "include": ["Payroll/people.csv"]}})
+    outcome, store = run_streamed(tmp_path, j)
+    assert outcome.status == "completed" and outcome.summary["failures"] == {}
+    assert_read_in_parts(*streamed_asset(store, j, "people.csv"), spools)
+    store.close()

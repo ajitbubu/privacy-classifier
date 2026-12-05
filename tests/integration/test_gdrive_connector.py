@@ -349,3 +349,69 @@ def test_a_rotated_google_token_is_written_back(drive, tmp_path):
                      "client_secret_secret": str(secret), "refresh_token_secret": refs["rt"]}
         assert list(GoogleDriveConnector(**signed_in, sleep=lambda s: None).list_assets())
         assert read_secret(refs["rt"], "x") == "rt-ok-next"
+
+
+# --- gap T116: a file past one read's limit, streamed through the encrypted spool ------------
+
+
+def big_csv(count=400):
+    return ("name,email\n" + "".join(f"Person {n},person{n}@example.com\n"
+                                     for n in range(count))).encode()
+
+
+def small_limits(monkeypatch, tmp_path):
+    """One read's limit 4,000 bytes, parts of about 3,000 characters; the spools in a folder of
+    the test's own, so it can be seen empty after the run."""
+    import tempfile
+
+    from pii_app.extract import core
+    from pii_app.jobs import files
+
+    monkeypatch.setattr(core, "MAX_BYTES", 4_000)
+    monkeypatch.setattr(core, "MAX_CHARS", 1_000)
+    monkeypatch.setattr(files, "PART_CHARS", 3_000)
+    spools = tmp_path / "spools"
+    spools.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(spools))
+    return spools
+
+
+def run_streamed(tmp_path, job):
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url)
+    outcome = run_job(job, store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                      settings=Settings(provider="none", ocr=False),
+                      config=RunnerConfig(heartbeat_seconds=60, stale_after_seconds=120,
+                                          claim_ttl_seconds=300))
+    return outcome, store
+
+
+def streamed_asset(store, job, name):
+    """The asset, and how many distinct emails were found in it."""
+    source_id = store.ensure_source(job.name, job.source.kind)
+    asset = next(a for a in store.assets_for_source(source_id) if a.locator.endswith(name))
+    emails = {f.value_digest for f in store.findings_for_source(source_id)
+              if f.asset_id == asset.id and f.entity == "EMAIL"}
+    return asset, len(emails)
+
+
+def assert_read_in_parts(asset, emails, spools):
+    meta = asset.asset_metadata
+    assert asset.coverage == "full" and meta["read_streamed"] and meta["snapshot"] is True
+    assert meta["read_in_parts"] > 3 and emails == 400
+    assert list(spools.iterdir()) == []  # the spool is gone
+
+
+def test_a_large_file_is_streamed_and_one_not_its_listed_size_fails(drive, tmp_path, monkeypatch):
+    spools = small_limits(monkeypatch, tmp_path)
+    drive.tree["root"].append(_file("b2", "people.csv", "text/csv", big_csv()))
+    j = Job.model_validate({"version": 1, "name": "team-drive", "source": {
+        "kind": "gdrive", **source(drive), "include": ["people.csv", "big.csv"]}})
+    outcome, store = run_streamed(tmp_path, j)
+    # big.csv is listed past 10 MiB and downloads 11 bytes: never read as a shorter file
+    assert outcome.summary["failures"] == {"asset_size_changed": 1}
+    assert_read_in_parts(*streamed_asset(store, j, "people.csv"), spools)
+    store.close()
