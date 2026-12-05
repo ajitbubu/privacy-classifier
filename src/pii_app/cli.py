@@ -110,6 +110,10 @@ def ops_main(argv: list[str]) -> None:
     test = actions.add_parser(
         "test", help="check that a job's source can be listed and read; scans nothing")
     test.add_argument("--job", required=True)
+    estate = actions.add_parser(  # gap T111
+        "estate", help="count each job's objects and listed bytes; reads no content, scans nothing")
+    estate.add_argument("--job", action="append", required=True,
+                        help="a job file (repeat for each)")
     found = actions.add_parser(
         "discover", help="list a parent folder's folders that no job scans; scans nothing")
     found.add_argument("--parent", required=True)
@@ -297,6 +301,9 @@ def ops_main(argv: list[str]) -> None:
                 parser.exit(2, "Use --template and --out-dir together.\n")
             sys.exit(_discover(args))
 
+        if args.command == "sources" and args.action == "estate":
+            sys.exit(_estate(args.job))
+
         job = jobs.load_job(args.job)
         if args.command == "sources":
             sys.exit(_test_source(job))
@@ -404,6 +411,23 @@ def _test_source(job: Any) -> int:
                       "connector": getattr(connector, "stats", {}),
                       "alert_secrets_readable": len(job.alerts)}))
     return jobs.EXIT_OK if probe["status"] == "ok" else jobs.EXIT_PARTIAL
+
+
+def _estate(paths: list[str]) -> int:
+    """`sources estate` (gap T111): one JSON line per job with its listing counted, then the
+    total. Counts, shapes and extensions only, never a name or a path. Exit 5 when a listing
+    failed part way (its line says how far it got)."""
+    from .jobs import estate, jobs
+
+    rows = []
+    for path in paths:
+        job = jobs.load_job(path)
+        row = {"job": job.name, "kind": job.source.kind,
+               **estate.measure(jobs.build_connector(job), job.source.kind)}
+        print(json.dumps(row), flush=True)
+        rows.append(row)
+    print(json.dumps({"total": estate.total(rows)}))
+    return jobs.EXIT_OK if all(r["complete"] for r in rows) else jobs.EXIT_PARTIAL
 
 
 def _discover(args: argparse.Namespace) -> int:
