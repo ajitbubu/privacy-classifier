@@ -1225,18 +1225,21 @@ class Store:
                     stored: list[StoredFinding] | None,
                     events: list[tuple[str, dict[str, Any]]] | None = None,
                     looked_for: set[str] | None = None,
-                    outcome: dict[str, Any] | None = None) -> dict[str, Any]:
+                    outcome: dict[str, Any] | None = None, *, done: bool = True) -> dict[str, Any]:
         """One read task's outcome and the task done, in one transaction fenced on the claim and
         the run's lease (record_asset's writes): a replaced or duplicate worker writes nothing.
         outcome (what became of the object) is kept with the task, with how many findings were
-        new, for the run's summary."""
+        new (added to any "new" it already counts), for the run's summary. done=False: one part
+        of a table read in parts (gap T115), written under the claim; the task stays claimed."""
         self.require_ledger()
         with self.engine.begin() as conn:
             self._fence_task(conn, claim)
             result = self._record_asset(conn, claim.lease, asset, stored, events, looked_for)
-            kept = {**outcome, "new": len(result["new_keys"])} if outcome is not None else None
-            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
-                status="done", finished_ms=self.clock(), claimed_by=None, outcome=kept))
+            if done:
+                kept = {**outcome, "new": outcome.get("new", 0) + len(result["new_keys"])} \
+                    if outcome is not None else None
+                conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                    status="done", finished_ms=self.clock(), claimed_by=None, outcome=kept))
         return result
 
     def finish_task(self, claim: TaskClaim) -> None:
@@ -1704,13 +1707,21 @@ class Store:
             for row in conn.execute(
                 sa.select(findings.c.id, findings.c.structural_path, findings.c.entity,
                           findings.c.normalization_version, findings.c.value_digest,
-                          findings.c.detectors)
+                          findings.c.detectors, findings.c.last_seen_run_id,
+                          findings.c.score, findings.c.validation)
                 .where(findings.c.asset_id == asset_id)
                 .where(findings.c.value_digest.in_(digests[start:start + 500]))
             ).all():
                 key = (row.structural_path, row.entity, row.normalization_version,
                        row.value_digest)
                 existing[key] = (row.id, row.detectors)
+                if row.last_seen_run_id == run_id and key in distinct:
+                    # gap T115: seen in an earlier part of this read: one value, as one read
+                    # would hold it (the highest score, a settled validation over review)
+                    if row.score is not None:
+                        scores[key] = max(scores.get(key) or 0.0, row.score)
+                    if _settled(row.validation) and not _settled(validations[key]):
+                        validations[key] = row.validation
 
         ids, updates, inserts = {}, [], []
         for key, (item, detectors) in distinct.items():

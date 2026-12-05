@@ -333,7 +333,8 @@ findings soonest. The infra work item it serves is in brackets.
 | S3 | `run_job` takes `discover` pages instead of `list(list_assets())` (**built**, gap T113): `Page`, the `Discovery` protocol and `LegacyAdapter` over every connector; each page read before the next is listed. Capabilities, partitions, `open()` and `changes()` come with the slices that call them (S4-S6) | connectors/base.py, jobs/jobs.py | test_discovery.py: 1 M-object listing paged under 5 MB; a run never more than a page ahead of its reads; every connector test unchanged | T2, T3 |
 | S4a | Task ledger on PostgreSQL (**built**, gap T114): tasks table, claims with SKIP LOCKED, generation-fenced commits on the claim and the run's lease, stale-claim sweep, dead after 3 attempts; raw references sealed under PII_LEDGER_KEY_FILE (the user's choice); refused on SQLite | store/store.py, jobs/tasks.py, audit/keys.py, migration 0039 | test_task_ledger.py on a disposable postgres:16: crash and duplicate delivery (infra F2, F3), concurrent claims, a lost run lease | T2, T3, T17 |
 | S4b | Discovery tasks, run finish, `worker --role all`, `run --ledger` (**built**, gap T114; workers poll the ledger, no broker). Not yet in ledger runs: alerts, retention rules, transforms, watches, copybooks, saved sources | jobs/ledger.py, worker.py, cli.py, migration 0040 | test_ledger_runs.py: a ledger run finds exactly what run_job finds; a discovery that dies lists again with no second task; partial and failed runs | T2, T3, T17 |
-| S5 | Streaming SQL with key-range partitions, then MongoDB `_id` ranges | connectors/sql.py, mongodb.py | a table past 1 M cells read in bounded memory on the Docker PostgreSQL, MySQL and MongoDB test servers; results equal a single read (infra F4, F18) | T4, T18 |
+| S5a | SQL tables past MAX_CELLS read in key ranges (**built**, gap T115): a primary or unique NOT NULL key, parts of at most MAX_CELLS cells each in its own short transaction and committed on its own (`reading:k/n` until the last part, which retires what no part saw); column labels from a sample; no snapshot; a table with no such key still refused (the user's four choices). In ledger runs the parts go under the task's claim | connectors/sql.py, jobs/jobs.py, jobs/ledger.py, pipeline.py, store/store.py | test_sql_parts.py: equal to one read, unverified never gone mid-read, retired at the last part; 1.08 M cells peak 38 MB and 2.16 M also 38 MB (one read of 1.08 M: 451 MB), on SQLite and the Docker PostgreSQL and MySQL | T4, T18 |
+| S5b | MongoDB collections past MAX_BYTES read in `_id` ranges | connectors/mongodb.py | a collection past the cap read in bounded memory on the Docker MongoDB; results equal a single read (infra F4, F18) | T4, T18 |
 | S6 | Remote files streamed: S3 ranged reads, SharePoint, OneDrive and Drive downloads into the streaming extractor; per-format limits replace the flat 10 MiB | connectors/s3.py, sharepoint.py, gdrive.py, extract/core.py | 100 MiB+ files on the fakes; parser limits still refuse bombs | T5 |
 | S7 | Worker roles read / extract / infer / publish; pipeline split into stages | worker.py, pipeline.py | `scan_document` results identical; two extract workers and one infer worker share a queue | T7, T17 |
 | S8 | Batched GLiNER2 inference | detectors/detect.py | release gate gives equal results; windows/s measured on CPU and L4 | T7 |
@@ -378,3 +379,35 @@ These change what gets built first; until they are made the slices use the defau
 | Budget ceiling and a target date (infra D5, D6) | None set: the pilot measures, then a forecast per stage |
 | Which sources hold the bulk of the 2,000 TB (infra D12) | Unknown: S1's measurement reads sizes from listings only, no content |
 | Data class of each source | `warm` unless set |
+
+## 9 Infra work items T1-T20, in build order
+
+Asked 2026-12-05 ("plan to implement the task T1-T20 one by one ... continue until complete").
+Each row is built as one or more bounded slices (spec entry in the requirements-gap plan, tests,
+docs, full suite, a commit to PR #116). An infra item is checked in recommendation-infra.md only
+when every requirement it covers has its evidence; most items below are built in part by code
+and finished only by a deployment, real accounts or a measured pilot, which the loop never
+fakes. **Stop** marks where the loop halts for the user.
+
+| Order | infra item | Slices (built or to build here) | What code can prove | Stop: needs the user |
+|---|---|---|---|---|
+| 1 | T4 Streaming SQL and MongoDB | S5a (built), S5b MongoDB `_id` ranges | F4 on the Docker servers | none for the code; replicas and read limits per source (D10) before a real run |
+| 2 | T5 Remote file streaming | S6: S3 ranged reads, SharePoint/OneDrive/Drive downloads spooled encrypted into the streaming extractor, per-format limits | F4 on the fakes, parser limits kept | none |
+| 3 | T6 SaaS coordination | S9: shared provider budgets in the store, deferred retries in the ledger (Retry-After past 60 s), serialized OAuth refresh, Graph and Drive delta checkpoints | F5 on the fakes | real-account validation (T58 runbooks) |
+| 4 | T9 Log ingestion | S10: log connector with durable file identity and offsets, rotation, truncation, gzip; backfill apart from live | F7 on synthetic logs | which log stores exist (an existing pipeline is reused if there is one) |
+| 5 | T2 Task model, remainder | baselines (scope, cutoff, consistency method per source: R2, R23), pause and cancel reaching tasks (R7), retention rules, alerts and change watches in ledger runs | R2-R7 on postgres:16 | none |
+| 6 | T3 Durable delivery, remainder | the ledger is the authority and workers poll it (no broker yet); an outbox notifier only if a broker is chosen; findings written in bounded batches | F2, F3 (built), F16 against the ledger | a broker (SQS or other) only with D2 |
+| 7 | T7 Warm model and OCR pools | S7 worker roles read / extract / infer / publish; S8 batched GLiNER2 windows; OCR its own budget | `scan_document` identical; release gate equal (needs the local model) | **Stop** if the model is not provisioned on this machine: S8's release gate cannot run without it |
+| 8 | T10 Result queries and coverage | S12 read models: summaries from commit events, keyset pages, objects and elements counted apart | page reads flat as findings grow 100x | none |
+| 9 | T17 Stage delivery and publication | result objects (Parquet) with a fenced manifest pointer, idempotent projections | F17 crash points | object store choice (D2); default S3-compatible (MinIO in tests) |
+| 10 | T18 Partition semantics | global table evidence across parts before column priors (R37), stable row and cell anchors | F18: labels equal to one read under repartition | **Stop**: replaces S5a's sampled labels (the user's choice); needs the user to choose spool or second pass |
+| 11 | T12 Migration and verification | a distributed mode switch, one owner per source generation, failure drills, reference comparisons | R29, F12 | none |
+| 12 | T15 Expansion architecture | capacity profiles, cells and routing, partitioned operational tables, exact 64-bit counters, online drain | F13, F14 logically on postgres:16 | none for logical; shards are a deployment choice |
+| 13 | T20 Versioning, recovery, lifecycle | execution manifests pinned by hash, compatibility window, restore reconciliation, tombstones | F20 | recovery objectives (RPO, RTO) are the user's |
+| 14 | T19 Access and content isolation | tenants and source scopes on claims, queries and exports; revocation; per-role worker identities | F19 | **Stop**: the tenant model and roles are product decisions |
+| 15 | T8 Endpoint agents | S11: enrollment, signed updates, local scans, resource budgets, checkpoints | F6 | **Stop**: supported operating systems, signing keys, device management (D3, D11) |
+| 16 | T11 Deployment and admission | infrastructure definitions, workload identities, GPU scheduling, autoscaling | manifests lint and kind-cluster checks only | **Stop**: cloud or on-premises, region, budget (D2, D6) |
+| 17 | T1 Discovery and measurement, remainder | catalogue sizes and row estimates for tables and collections in `sources estate` | estate on test servers | **Stop**: measuring real sources needs the user to ask (no scan unless scheduled) |
+| 18 | T16 Expansion qualification | logical 2,000 TB and 4,000 TB profiles | F13 logical | **Stop**: sustained representative processing needs real infrastructure |
+| 19 | T13 Representative rollout | the 1-5 TB pilot | none in code | **Stop**: real data, real infrastructure |
+| 20 | T14 Full campaign and reconciliation | the campaign | none in code | **Stop**: real data, real infrastructure |

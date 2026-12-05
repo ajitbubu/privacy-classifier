@@ -96,16 +96,23 @@ class _TaskStore:
 
     def __init__(self, store: Store, claim: TaskClaim):
         self._store, self._claim = store, claim
+        self._found = self._new = 0  # gap T115: what the earlier parts of a table wrote
 
     def record_asset(self, lease: Any, asset: AssetRecord, stored: list[Any] | None,
                      events: Any = None, looked_for: set[str] | None = None) -> dict[str, Any]:
+        if asset.coverage.startswith("reading:"):  # gap T115: a part, not the last
+            result = self._store.commit_task(self._claim, asset, stored, events, looked_for,
+                                             done=False)
+            self._found += len(stored or [])
+            self._new += len(result["new_keys"])
+            return result
         failed = asset.coverage.startswith("failed:")
         outcome: dict[str, Any] = (
             {"result": "failed", "failure": asset.coverage.split(":", 1)[1]} if failed
             else {"result": "skipped_unchanged"} if stored is None
-            else {"result": "scanned", "found": len(stored)})
+            else {"result": "scanned", "found": self._found + len(stored)})
         return self._store.commit_task(self._claim, asset, stored, events, looked_for,
-                                       outcome=outcome)
+                                       outcome={**outcome, "new": self._new})
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._store, name)

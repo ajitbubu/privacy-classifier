@@ -195,7 +195,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   - fs.py: local dir or SMB/NFS mount; no symlinks
   - sql.py: one asset per table; sampled (newest + random rows; on PostgreSQL a table over
     EXACT_COUNT_LIMIT is estimated from the catalogue and sampled with TABLESAMPLE; on MySQL
-    and MariaDB from information_schema, with a RAND() filter) | full |
+    and MariaDB from information_schema, with a RAND() filter) | full (a table past MAX_CELLS with a
+    primary or unique NOT NULL key read in key ranges, sql.TableParts, each part committed on its own
+    and the coverage reading:k/n until the last; labels from a sample; gap T115) |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped (and columns whose
     values are bytes: spatial types); MySQL and MariaDB through PyMySQL (`mysql` extra; gap T57);

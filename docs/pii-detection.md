@@ -254,7 +254,9 @@ settled in this order:
 
 1. context words near the span (applied in the detector, above);
 2. repetition: the same value of the same entity already accepted elsewhere in the document;
-3. the column prior: in a table, a column the column classifier labelled with this entity;
+3. the column prior: in a table, a column the column classifier labelled with this entity (a
+   table too large for one read is read in parts, and its labels come from a sample of it,
+   the sampled mode's rows, applied to every part; gap T115);
 4. the verifier model, when configured: 0.70 or more accepts, 0.30 or less drops;
 5. the external adjudicator, when one is plugged in (none ships);
 6. the policy: a **RESTRICTED** entity is accepted, anything else **stays for review**.

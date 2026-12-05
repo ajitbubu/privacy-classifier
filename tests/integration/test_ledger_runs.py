@@ -219,3 +219,49 @@ def test_source_errors_never_leak_a_path(store, tmp_path):
             sa.select(store_mod.tasks).where(store_mod.tasks.c.run_id == queued.run_id)).all()
             for v in row)
     assert "asha" not in dumped
+
+
+def test_a_table_read_in_parts_is_one_task_done_with_its_last_part(store, tmp_path, monkeypatch):
+    import pii_app.connectors.sql as sql_mod  # gap T115
+
+    url = f"sqlite:///{tmp_path / 'source.db'}"
+    engine = sa.create_engine(url)
+    meta = sa.MetaData()
+    people = sa.Table("people", meta, sa.Column("id", sa.Integer, primary_key=True),
+                      sa.Column("email", sa.String(60)), sa.Column("note", sa.String(60)))
+    meta.create_all(engine)
+    with engine.begin() as conn:
+        conn.execute(people.insert(), [{"id": i, "email": f"user{i}@example.com",
+                                        "note": "SSN 123-45-6789" if i % 7 == 0 else "none"}
+                                       for i in range(1, 61)])
+    engine.dispose()
+    secret = tmp_path / "db.url"
+    secret.write_text(url)
+
+    def sql_job(name):
+        return Job.model_validate({"version": 1, "name": name, "source": {
+            "kind": "sql", "url_secret": str(secret), "mode": "full"}})
+
+    monkeypatch.setattr(sql_mod, "MAX_CELLS", 33)  # 3 text columns and the header: 10 rows a part
+    direct = run_job(sql_job("direct"), store=store, pipeline=Pipeline(), keyring=KEYRING,
+                     settings=SETTINGS, config=CONFIG)
+    queued = start(store, sql_job("queued"))
+    drain(worker(store))
+    run = store.latest_run(store.ensure_source("queued", "sql"), ("completed", "partial"))
+    assert run.id == queued.run_id and run.status == "completed"
+    assert store.task_counts(queued.run_id)["done"] == 2  # the discovery and the one table
+    assert run.summary["new_findings"] == direct.summary["new_findings"] > 0
+
+    def held(name):
+        source_id = store.ensure_source(name, "sql")
+        with store.engine.connect() as conn:
+            rows = conn.execute(
+                sa.select(store_mod.assets.c.coverage, store_mod.assets.c.tier,
+                          store_mod.findings.c.structural_path, store_mod.findings.c.entity,
+                          store_mod.findings.c.value_digest)
+                .join(store_mod.findings, store_mod.findings.c.asset_id == store_mod.assets.c.id)
+                .where(store_mod.assets.c.source_id == source_id)).all()
+        return {tuple(r) for r in rows}
+
+    assert held("queued") == held("direct")
+    assert {coverage for coverage, *_ in held("queued")} == {"full"}
