@@ -221,7 +221,8 @@ export function Upload() {
         </div>
       </section>
 
-      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} onNext={setSourceNext} /> : <>
+      {mode === "source" ? <SourceMode initial={params.get("source") ?? undefined} initialObject={params.get("object") ?? undefined}
+                                         onNext={setSourceNext} /> : <>
       {limitsError && <p role="alert" className="inline-error">
         <CircleAlert aria-hidden="true" />{errorCopy(limitsError.code).title}</p>}
 

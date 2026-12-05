@@ -112,7 +112,7 @@ from ..transform.report_pdf import scan_report_pdf
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from . import inventory_export
-from .elements import element_exists, object_elements
+from .elements import element_exists, object_elements, object_report
 from .findings import export_csv, finding_detail, list_findings
 from .inventory import (
     EXTENSION,
@@ -2454,6 +2454,22 @@ def get_object_elements(request: Request, name: str,
     if view is None:
         raise HTTPException(404, "object_not_found")
     return view
+
+
+# web W134: one object's Summary or Detailed Report (CSV; never a value)
+@app.get("/v1/inventory/sources/{name}/report", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_object_report(request: Request, name: str,
+                      object_key: str = Query(alias="object", min_length=1, max_length=300),
+                      level: Literal["summary", "detailed"] = "summary",
+                      store: Store = Depends(job_store)) -> Response:
+    report = object_report(store, name, object_key, request.app.state.settings.policy_path, level)
+    if report is None:
+        raise HTTPException(404, "object_not_found")
+    object_name, body = report
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{name}-{object_name}").strip("-")[:120]
+    return Response(body, media_type="text/csv; charset=utf-8",
+                    headers=_attachment(f"{stem}-{level}.csv"))
 
 
 @app.put("/v1/inventory/sources/{name}/elements/review", response_model=None)

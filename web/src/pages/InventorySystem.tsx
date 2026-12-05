@@ -15,7 +15,7 @@
  * Masked names and counts only; never a value. The first open of a large system waits on its
  * request ("Preparing N objects…"), never polls.
  */
-import { ArrowLeft, Eye, Play, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Play, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
@@ -24,6 +24,7 @@ import type { InventoryObject, InventoryOwner, InventoryStatus, InventorySystemP
 import { CATEGORY_LABELS } from "../categories";
 import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
+import { ObjectActions } from "../components/ObjectActions";
 import { SourceKpis } from "../components/SourceKpis";
 import { errorCopy } from "../copy/errors";
 import {
@@ -352,8 +353,9 @@ export function InventorySystem() {
                                                       noun={noun === "collection" ? "document" : "row"} detail /></TableCell>
                           <TableCell data-label="Last Scan"><LastScanned ms={row.newest_ms} /></TableCell>
                           <TableCell className="cell-last">
-                            <Button variant="outline" size="icon" aria-label={`Data types in ${row.name}`} title="Data types"
-                                    onClick={() => setOpened(row)}><Eye aria-hidden="true" /></Button>
+                            <ObjectActions system={name} object={row} failed={row.coverage.worst === "failed"}
+                                           canRescan={canEdit && runnable(source)} openLabel={`Data types in ${row.name}`}
+                                           onOpen={() => setOpened(row)} />
                           </TableCell>
                         </TableRow>
                       );

@@ -97,6 +97,34 @@ describe("Choose Data, a connected source (web W113)", () => {
       fullRead: false, files: null });
   });
 
+  it("chooses the one object a Rescan asked for and reads it again (web W134)", async () => {
+    const user = userEvent.setup();
+    mockFetch({ "GET /v1/sources": { sources: [source("share", { kind: "fs", folder_source: true, saved_source: false })] },
+                "GET /v1/saved-sources": { saved_sources: [] },
+                "GET /v1/inventory/sources/share/objects": OBJECTS(["a.txt", "b.txt", "c.txt"]) });
+    render(<AsRole role="admin"><MemoryRouter initialEntries={["/scans/new"]}><AnnouncerProvider><Routes>
+      <Route path="/scans/new" element={<SourceMode initial="share" initialObject="b.txt" />} />
+      <Route path="/scans/new/source" element={<Next />} />
+    </Routes></AnnouncerProvider></MemoryRouter></AsRole>);
+    const scope = (await screen.findByRole("heading", { name: "Choose What to Scan in share" })).closest("section")!;
+    expect(await within(scope).findByText(/1 file of 3 chosen/)).toBeTruthy();
+    expect(within(scope).getAllByRole("checkbox").map((b) => b.getAttribute("aria-checked") ?? String((b as HTMLInputElement).checked)))
+      .toEqual(["false", "true", "false"]);
+    expect(within(scope).getByRole("switch", { name: "Only what changed since the last scan" }).getAttribute("aria-checked")).toBe("false");
+    await user.click(next());
+    expect(JSON.parse(screen.getByTestId("next").textContent!)).toMatchObject({ objects: ["b.txt"], fullRead: true });
+  });
+
+  it("says when the object a Rescan asked for can't be chosen alone (web W134)", async () => {
+    mockFetch({ "GET /v1/sources": { sources: [source("share", { kind: "fs", folder_source: true, saved_source: false })] },
+                "GET /v1/saved-sources": { saved_sources: [] },
+                "GET /v1/inventory/sources/share/objects": OBJECTS(["a.txt"]) });
+    render(<AsRole role="admin"><MemoryRouter initialEntries={["/scans/new"]}><AnnouncerProvider><Routes>
+      <Route path="/scans/new" element={<SourceMode initial="share" initialObject="gone.txt" />} />
+    </Routes></AnnouncerProvider></MemoryRouter></AsRole>);
+    expect(await screen.findByText(/gone\.txt can't be chosen on its own here/)).toBeTruthy();
+  });
+
   it("offers only what changed and attached files where they apply", async () => {
     const user = userEvent.setup();
     mockFetch({ "GET /v1/sources": { sources: [source("crm", { kind: "salesforce" }), source("share", { kind: "fs", folder_source: true, saved_source: false })] },

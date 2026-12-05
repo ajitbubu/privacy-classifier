@@ -2127,3 +2127,9 @@ th.num .inv-sort { margin-left: auto; }
   color: var(--primary); background: color-mix(in oklch, var(--primary) 12%, transparent); }
 .inv-el-dialog .ad-dialog-icon svg { width: 20px; height: 20px; }
 @media (max-width: 560px) { .inv-el-values .es-bar { display: none; } }
+/* web W134: a data object's row actions and its reports */
+.obj-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.obj-actions .inv-export { flex-direction: row; }
+.obj-reports { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-right: auto; }
+.obj-report-link { display: inline-flex; align-items: center; gap: 6px; }
+.obj-report-link svg { width: 15px; height: 15px; }

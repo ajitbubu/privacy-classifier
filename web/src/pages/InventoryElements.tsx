@@ -11,7 +11,8 @@
  * counts and how far it falls from the one before it in the same unit (Confirmed and Tagged are
  * elements, as Identified is; Detected counts values, so no drop is made up between them), a
  * banner when confirmed elements have no tag because no policy file can be used (Open Policies),
- * and the elements with their data type label, category and values as a bar.
+ * and the elements with their data type label, category and values as a bar. Its Summary and
+ * Detailed Report (web W134) are in the footer.
  */
 import { FileText, Info, Table2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -21,6 +22,7 @@ import { api, ApiError } from "../api/client";
 import type { ElementRow, InventoryCoverage, InventoryRisk, InventoryType, ObjectElements } from "../api/types";
 import { AccessibleDialog } from "../components/AccessibleDialog";
 import { useAnnounce } from "../components/Announcer";
+import { ReportLinks } from "../components/ObjectActions";
 import { errorCopy } from "../copy/errors";
 import { Button, Input } from "../ds";
 import { usePoll } from "../hooks/usePoll";
@@ -198,6 +200,7 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
       className="inv-el-dialog"
       description={<span className="inv-el-sub"><span>{facts}</span><RiskCell risk={object.risk} /></span>}
       footer={<>
+        <ReportLinks system={system} objectKey={object.key} />
         {to && object.needs_action > 0 && <Button as={Link} to={to} variant="outline">Review in Findings</Button>}
         <Button variant="default" data-autofocus onClick={onClose}>Close</Button>
       </>}>

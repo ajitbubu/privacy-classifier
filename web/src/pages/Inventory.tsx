@@ -27,7 +27,7 @@
  * The view lives in the address (tab, filters, columns, page), so Back and a pasted link keep it.
  * It loads when opened and on Refresh; it never polls (the data changes when a scan finishes).
  */
-import { ArrowDown, ArrowUp, Eye, List, Play, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { ArrowDown, ArrowUp, List, Play, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -37,6 +37,7 @@ import type {
   SourceView,
 } from "../api/types";
 import { EcosystemKpis } from "../components/EcosystemKpis";
+import { ObjectActions } from "../components/ObjectActions";
 import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
@@ -336,9 +337,11 @@ export function LastJob({ run, ms }: { run: string | null; ms: number | null }) 
  *  the scanned systems with its findings; a name opens its data types. web W131 (08c): the cards
  *  as the design draws them, Discovery / Ownership / All Columns (an object's owner, application
  *  and hosting are its source's) and Last Job. */
-function ObjectsTab({ query, update, systems, limit }: {
+function ObjectsTab({ query, update, systems, limit, canRescan }: {
   query: ReturnType<typeof useInventoryQuery>[0]; update: ReturnType<typeof useInventoryQuery>[1];
   systems: InventorySystem[]; limit: number;
+  /** web W134: whether this person may rescan an object of this source from here */
+  canRescan: (system: string) => boolean;
 }) {
   const offset = query.offset ?? 0;
   const columns: Columns = query.view ?? "discovery";
@@ -453,8 +456,9 @@ function ObjectsTab({ query, update, systems, limit }: {
                         <TableCell data-label="Last Job"><LastJob run={o.last_run} ms={o.newest_ms} /></TableCell>
                       </>}
                       <TableCell className="cell-last">
-                        <Button variant="outline" size="icon" aria-label={`Elements in ${o.name}`} title="Elements"
-                                onClick={() => setOpened(o)}><Eye aria-hidden="true" /></Button>
+                        <ObjectActions system={o.system} object={o} failed={o.coverage.worst === "failed"}
+                                       canRescan={canRescan(o.system)} openLabel={`Elements in ${o.name}`}
+                                       onOpen={() => setOpened(o)} />
                       </TableCell>
                     </TableRow>
                   );
@@ -601,7 +605,8 @@ export function Inventory() {
         </section>
       )}
       {tab === "objects" && view && (
-        <ObjectsTab query={query} update={update} systems={view.systems} limit={limit} />
+        <ObjectsTab query={query} update={update} systems={view.systems} limit={limit}
+                    canRescan={(system) => canEdit && runnable(sources.data?.sources.find((s) => s.name === system))} />
       )}
       {tab === "applications" && view && (
         <ApplicationsTab systems={view.systems} canEdit={canEdit} onOpen={openApplication}

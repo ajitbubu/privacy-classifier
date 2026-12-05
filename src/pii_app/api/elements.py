@@ -16,17 +16,26 @@
   tags. Tags drive nothing else.
 
 Counts, codes, data type names and structural paths (column or field names) only; never a value.
+
+web W134: one object's reports as CSV. Summary: a row per element, as the elements dialog shows
+them, with the object's read and the policy file's state. Detailed: the inventory report's rows
+(jobs/report.write_csv: one per finding with its status, or one for an asset without findings)
+for the object's assets only. Neither carries a value.
 """
 
+import csv
+import io
 import os
 import threading
 from typing import Any
 
 from ..detectors.merge import has_evidence
+from ..jobs.report import write_csv
 from ..policy.catalog import type_name
 from ..policy.engine import Policy, PolicyError, load_policy
 from ..resolution.resolve import BY_COLUMN, BY_CONTEXT
 from ..store.store import Store
+from ..transform.spreadsheet import csv_cell
 from . import inventory
 from .overview import category_of
 
@@ -130,6 +139,39 @@ def object_elements(store: Store, name: str, key: str, policy_path: str | None
                        "shape": base.shape},
             "source": {"name": name, "kind": system["kind"], "policy_source_type": source_type},
             "figures": figures, "policy": state, "elements": rows}
+
+
+SUMMARY_COLUMNS = ["source", "object", "object_type", "read", "structural_path", "data_type",
+                   "data_type_name", "category", "values", "confirmed", "tag", "policy_file",
+                   "review", "review_reason"]
+
+
+def object_report(store: Store, name: str, key: str, policy_path: str | None, level: str
+                  ) -> tuple[str, str] | None:
+    """One object's Summary or Detailed Report (web W134) as (object name, CSV text); None when
+    the source or object is unknown."""
+    found = _object(store, name, key)
+    if found is None:
+        return None
+    system, base = found
+    out = io.StringIO()
+    if level == "detailed":
+        write_csv(store, system["source_id"], out, asset_ids=set(base.asset_ids))
+        return base.name, out.getvalue()
+    view = object_elements(store, name, key, policy_path)
+    assert view is not None  # the object was just found
+    policy = view["policy"]
+    policy_file = policy["status"] if policy["status"] != "error" else f"error:{policy['code']}"
+    read = "+".join(sorted({c.split(":")[0] for c in base.coverage}))
+    writer = csv.writer(out)
+    writer.writerow(SUMMARY_COLUMNS)
+    for row in view["elements"]:
+        review = row["review"]
+        writer.writerow([csv_cell(v) for v in (
+            name, base.name, base.object_type, read, row["path"], row["entity"], row["name"],
+            row["category"], row["values"], row["confirmed"] or "", row["tag"] or "", policy_file,
+            review["decision"] if review else "", (review["reason"] or "") if review else "")])
+    return base.name, out.getvalue()
 
 
 def element_exists(store: Store, name: str, key: str, path: str, entity: str

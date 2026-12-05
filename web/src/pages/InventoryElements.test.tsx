@@ -101,6 +101,9 @@ describe("ElementsDialog (web W121)", () => {
     }
     // a policy file set: every confirmed element is tagged, so no banner
     expect(within(dialog).queryByRole("note")).toBeNull();
+    // web W134: the object's reports from the footer
+    expect(within(dialog).getByRole("button", { name: "Summary Report" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Detailed Report" })).toBeTruthy();
   });
 
   it("says when confirmed elements have no tag and opens Policies (web W133)", async () => {
