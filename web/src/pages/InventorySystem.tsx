@@ -15,17 +15,20 @@
  * Masked names and counts only; never a value. The first open of a large system waits on its
  * request ("Preparing N objects…"), never polls.
  */
-import { ArrowLeft, Boxes, Database, Eye, Play, RefreshCw, ScanSearch, ShieldAlert, SlidersHorizontal } from "lucide-react";
+import { ArrowLeft, Play, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { InventoryObject, InventoryOwner, InventorySystemPage } from "../api/types";
+import type { InventoryObject, InventoryOwner, InventoryStatus, InventorySystemPage, OverviewCategory } from "../api/types";
+import { CATEGORY_LABELS } from "../categories";
 import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
+import { ObjectActions } from "../components/ObjectActions";
+import { SourceKpis } from "../components/SourceKpis";
 import { errorCopy } from "../copy/errors";
 import {
-  Badge, Button, SearchField, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+  Badge, Button, SearchField, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
 } from "../ds";
 import { formatShortDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
@@ -42,6 +45,7 @@ import {
 } from "./inventoryParts";
 
 const format = (n: number) => n.toLocaleString("en-US");
+const CATEGORY_ORDER: OverviewCategory[] = ["pi", "phi", "pfi", "sens", "oid", "cred", "custom"];
 const OBJECT_GROUPS = ["shape", "object_type", "regulation"];
 
 /** What the objects of a source are, said for its kind (the design's lede under "Tables · 6"). */
@@ -145,7 +149,10 @@ export function InventorySystem() {
   const reach = system?.coverage ? discovered(system.coverage) : null;
   const health = system ? sourceHealth(system) : null;
   const statuses = view?.statuses;
-  const allCount = statuses ? statuses.discovered + statuses.partly_read + statuses.failed : 0;
+  const found = view?.found_counts;  // web W132
+  const extensions = view?.extensions ?? [];
+  const categories = CATEGORY_ORDER.filter((c) => system?.types.some((t) => t.category === c && t.count > 0 && !t.from_column_names));
+  const hasElements = Boolean(view?.objects.some((o) => o.elements));
   const rowsHave = view?.objects.find((o) => o.records != null || o.messages != null);
   const recordsHead = rowsHave ? recordsNoun(rowsHave.object_type) : null;
   const totalSize = system?.size_bytes != null ? ` ${sizeText(system.size_bytes)} in total.` : "";
@@ -199,20 +206,7 @@ export function InventorySystem() {
       </PageHeader>
 
       {system && system.state !== "not_scanned_yet" && (
-        <section aria-label="Key numbers" className="kpis">
-          <StatCard label={nouns} tone="sky" icon={<Boxes aria-hidden="true" />} value={format(system.objects)}
-                    hint={<span className="kpi-hint">Listed in the latest scan</span>} />
-          <StatCard label="Total Size" tone="blue" icon={<Database aria-hidden="true" />} value={sizeText(system.size_bytes)}
-                    hint={<span className="kpi-hint">{system.size_bytes == null ? `Not recorded for ${plural(noun)}`
-                      : system.sized < system.objects ? `Recorded for ${format(system.sized)} of ${format(system.objects)}`
-                      : `Sum of the ${counted(system.objects, noun)}`}</span>} />
-          <StatCard label="Confidential Findings" tone="violet" icon={<ShieldAlert aria-hidden="true" />}
-                    value={format(system.needs_action)}
-                    hint={<span className="kpi-hint">Need action in discovered {plural(noun)}</span>} />
-          <StatCard label="Discovery Coverage" tone="green" icon={<ScanSearch aria-hidden="true" />}
-                    value={reach ? percent(reach.read, reach.total) : "—"}
-                    hint={<span className="kpi-hint">{reach ? `${format(reach.read)} of ${format(reach.total)} discovered` : "Nothing listed yet"}</span>} />
-        </section>
+        <SourceKpis system={system} noun={noun} found={query.found} onFound={(found) => update({ found })} />
       )}
 
       {error && !notFound && (
@@ -251,16 +245,37 @@ export function InventorySystem() {
               <SearchField aria-label={`Search ${plural(noun)}`} value={q} placeholder={`Search ${plural(noun)}`}
                            onChange={(e: { target: HTMLInputElement }) => setQ(e.target.value)} />
             </form>
-            {statuses && (
-              <div className="inv-chipbar" role="group" aria-label="Discovery status">
-                <button type="button" aria-pressed={!query.status} onClick={() => update({ status: undefined })}>
-                  All <span className="num">· {format(allCount)}</span></button>
-                {STATUSES.filter((s) => statuses[s] > 0).map((s) => (
-                  <button key={s} type="button" aria-pressed={query.status === s} onClick={() => update({ status: s })}>
-                    {STATUS_LABEL[s]} <span className="num">· {format(statuses[s])}</span></button>
-                ))}
+            {found && (
+              <div className="inv-chipbar" role="group" aria-label="Findings">
+                <button type="button" aria-pressed={!query.found} onClick={() => update({ found: undefined })}>
+                  All {plural(noun)} <span className="num">· {format(found.yes + found.no)}</span></button>
+                <button type="button" aria-pressed={query.found === "yes"} onClick={() => update({ found: "yes" })}>
+                  Confidential found <span className="num">· {format(found.yes)}</span></button>
+                <button type="button" aria-pressed={query.found === "no"} onClick={() => update({ found: "no" })}>
+                  None found <span className="num">· {format(found.no)}</span></button>
               </div>
             )}
+            <div className="inv-selects" role="group" aria-label="Narrow the list">
+              {statuses && (
+                <Select size="lg" value={query.status ?? ""} aria-label="Discovery status"
+                        options={[{ value: "", label: "Any status" },
+                                  ...STATUSES.map((st) => ({ value: st, label: `${STATUS_LABEL[st]} · ${format(statuses[st])}` }))]}
+                        onValueChange={(v: string) => update({ status: (v || undefined) as InventoryStatus | undefined })} />
+              )}
+              {extensions.length > 0 && (
+                <Select size="lg" value={query.ext ?? ""} aria-label="File type"
+                        options={[{ value: "", label: "All file types" },
+                                  ...extensions.map((x) => ({ value: x.extension,
+                                    label: `${fileKind(`f${x.extension}`)?.words ?? x.extension.slice(1).toUpperCase()} (${x.extension}) · ${format(x.count)}` }))]}
+                        onValueChange={(v: string) => update({ ext: v || undefined })} />
+              )}
+              {categories.length > 0 && (
+                <Select size="lg" value={query.category ?? ""} aria-label="Category found"
+                        options={[{ value: "", label: "Any category found" },
+                                  ...categories.map((c) => ({ value: c, label: CATEGORY_LABELS[c] }))]}
+                        onValueChange={(v: string) => update({ category: (v || undefined) as OverviewCategory | undefined })} />
+              )}
+            </div>
             <div className="inv-toolbar-right">
               <Button variant="outline" aria-expanded={filtersOpen} aria-controls="inv-filters"
                       onClick={() => setFiltersOpen(!filtersOpen)}>
@@ -293,7 +308,8 @@ export function InventorySystem() {
           )}
           {(!groups || inGroup) && (view.total === 0 ? (
             <div className="fd-empty">
-              <p className="fd-empty-title">{query.type?.length || query.q || query.status ? `No ${plural(noun)} match these filters`
+              <p className="fd-empty-title">{query.type?.length || query.q || query.status || query.found || query.ext || query.category
+                ? `No ${plural(noun)} match these filters`
                 : `The latest scan listed no ${plural(noun)} in this source.`}</p>
               <CoverageCell coverage={system.coverage} />
             </div>
@@ -306,6 +322,7 @@ export function InventorySystem() {
                       <TableHead className="cell-first">{capital(noun)}</TableHead>
                       {recordsHead && <TableHead className="num">{recordsHead}</TableHead>}
                       <TableHead className="num">Size</TableHead>
+                      {hasElements && <TableHead title="Columns read of those listed">Data Elements</TableHead>}
                       <TableHead title="Findings in the latest read nobody has marked not sensitive">Confidential</TableHead>
                       <TableHead>Discovery Status</TableHead>
                       <TableHead>Last Scan</TableHead>
@@ -320,6 +337,12 @@ export function InventorySystem() {
                           <TableCell className="cell-first"><ObjectName row={row} onOpen={() => setOpened(row)} /></TableCell>
                           {recordsHead && <TableCell data-label={recordsHead} className="num">{records == null ? "—" : format(records)}</TableCell>}
                           <TableCell data-label="Size" className="num">{sizeText(row.size_bytes)}</TableCell>
+                          {hasElements && (
+                            <TableCell data-label="Data Elements">{row.elements
+                              ? <span className="cell-stack"><span><span className="cell-strong num">{format(row.elements.read)}</span> of {format(row.elements.listed)}</span>
+                                  <span className="cell-sub">columns read</span></span>
+                              : <span className="cell-sub">—</span>}</TableCell>
+                          )}
                           <TableCell data-label="Confidential">
                             <span className="inv-conf">
                               <Confidential count={row.needs_action} worst={row.coverage.worst} />
@@ -330,8 +353,9 @@ export function InventorySystem() {
                                                       noun={noun === "collection" ? "document" : "row"} detail /></TableCell>
                           <TableCell data-label="Last Scan"><LastScanned ms={row.newest_ms} /></TableCell>
                           <TableCell className="cell-last">
-                            <Button variant="outline" size="icon" aria-label={`Data types in ${row.name}`} title="Data types"
-                                    onClick={() => setOpened(row)}><Eye aria-hidden="true" /></Button>
+                            <ObjectActions system={name} object={row} failed={row.coverage.worst === "failed"}
+                                           canRescan={canEdit && runnable(source)} openLabel={`Data types in ${row.name}`}
+                                           onOpen={() => setOpened(row)} />
                           </TableCell>
                         </TableRow>
                       );

@@ -223,3 +223,64 @@ def test_a_reviewer_reviews_an_element_with_a_reason_to_reject(client):  # noqa:
     assert (unknown.status_code, unknown.json()["detail"]) == (404, "element_not_found")
     bad_type = put_review(client, {**body, "entity": "NOT_A_TYPE", "reason": "x"})
     assert (bad_type.status_code, bad_type.json()["detail"]) == (422, "inventory_unknown_type")
+
+
+# --- web W134: one object's Summary and Detailed Report ---------------------------------------
+
+def _two_tables(db):
+    source = db.ensure_source("db", "sql")
+    run(db, source, [
+        (record("hr.people", metadata={"kind": "table"}), [
+            found("d1", "people/email", "EMAIL", "format_candidate"),
+            found("d3", "people/pan", "IN_PAN", "checksum_pass")]),
+        (record("hr.pay", metadata={"kind": "table"}), [
+            found("d9", "pay/iban", "IBAN", "checksum_pass")]),
+    ])
+    return {a["locator"]: a["id"] for a in db.inventory_assets(source)}
+
+
+def test_an_object_s_summary_report_is_its_elements(store, tmp_path):  # noqa: F811
+    keys = _two_tables(store)
+    policy = tmp_path / "policy.yaml"
+    policy.write_text(POLICY)
+    name, body = el.object_report(store, "db", keys["hr.people"], str(policy), "summary")
+    rows = [line.split(",") for line in body.strip().splitlines()]
+    assert name == "hr.people"
+    assert rows[0] == el.SUMMARY_COLUMNS
+    # as the dialog orders them: confirmed first; an unconfirmed element has no tag
+    assert [r[4:12] for r in rows[1:]] == [
+        ["people/pan", "IN_PAN", "PAN", "pi", "1", "check", "redact", "set"],
+        ["people/email", "EMAIL", "Email address", "pi", "1", "", "", "set"],
+    ]
+    assert all(r[:4] == ["db", "hr.people", "table", "full"] for r in rows[1:])  # read in full
+    # no policy file: no tags, and the report says why
+    _, plain = el.object_report(store, "db", keys["hr.people"], None, "summary")
+    assert all(line.endswith(",not_set,,") for line in plain.strip().splitlines()[1:])
+
+
+def test_an_object_s_detailed_report_is_its_findings_only(store):  # noqa: F811
+    from pii_app.jobs.report import COLUMNS
+
+    keys = _two_tables(store)
+    _, body = el.object_report(store, "db", keys["hr.people"], None, "detailed")
+    lines = body.strip().splitlines()
+    assert lines[0].split(",") == COLUMNS
+    assert sorted(line.split(",")[3] for line in lines[1:]) == ["EMAIL", "IN_PAN"]
+    assert all(line.startswith("hr.people,") for line in lines[1:])
+    assert el.object_report(store, "db", "nope", None, "detailed") is None
+
+
+def test_any_role_downloads_an_object_s_reports(client):  # noqa: F811
+    key = _seed(client)
+    for level in ("summary", "detailed"):
+        response = client.get("/v1/inventory/sources/db/report", params={"object": key, "level": level},
+                              headers={"X-API-Key": KEYS["viewer"]})
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("text/csv")
+        assert response.headers["content-disposition"] == f"attachment; filename*=UTF-8''db-hr.people-{level}.csv"
+    missing = client.get("/v1/inventory/sources/db/report", params={"object": "nope"},
+                         headers={"X-API-Key": KEYS["viewer"]})
+    assert (missing.status_code, missing.json()["detail"]) == (404, "object_not_found")
+    bad = client.get("/v1/inventory/sources/db/report", params={"object": key, "level": "values"},
+                     headers={"X-API-Key": KEYS["viewer"]})
+    assert bad.status_code == 422

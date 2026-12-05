@@ -112,10 +112,12 @@ from ..transform.report_pdf import scan_report_pdf
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from . import inventory_export
-from .elements import element_exists, object_elements
+from .elements import element_exists, object_elements, object_report
 from .findings import export_csv, finding_detail, list_findings
 from .inventory import (
+    EXTENSION,
     GROUPS,
+    INVENTORY_CATEGORIES,
     LIMITS,
     OBJECT_GROUPS,
     SHAPES,
@@ -635,13 +637,14 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
 
 # web W26 (PRD V4): the Overview page in one read
 @app.get("/v1/overview", dependencies=[Depends(authenticate)], response_model=None)
-def get_overview(weeks: int = Query(default=8, ge=1, le=26),
+def get_overview(request: Request, weeks: int = Query(default=8, ge=1, le=26),
                  organization: str | None = Query(default=None, max_length=OWNER_MAX),
                  department: str | None = Query(default=None, max_length=OWNER_MAX),
                  up: Uploads = Depends(uploads)) -> Any:
     # web W120: an organization or department narrows the source figures; uploads left out
     return build_overview(up.store, int(time.time() * 1000), weeks, organization=organization or None,
-                          department=department or None)
+                          department=department or None,
+                          policy_path=request.app.state.settings.policy_path)  # web W129
 
 
 # web W22: scheduled sources, their schedule and latest run (read-only; jobs stay in files)
@@ -2362,18 +2365,26 @@ def get_inventory_system(name: str, request: Request,
                          group: str | None = None, value: str | None = Query(default=None, max_length=200),
                          offset: int = Query(default=0, ge=0),
                          limit: int = Query(default=200), status: str | None = None,
+                         found: Literal["yes", "no"] | None = None,
+                         category: str | None = None,
+                         ext: str | None = Query(default=None, max_length=11),
                          actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Any:
     """One system's objects, worst first, in pages (web W114: of `limit` rows). Admins (and keys
     without a role) see a saved mail source's configured mailbox addresses instead of their
-    masked tags."""
+    masked tags. web W132: filtered by findings found, a category and a file extension."""
+    if category is not None and category not in INVENTORY_CATEGORIES:
+        raise HTTPException(422, "inventory_unknown_category")
+    if ext is not None and not EXTENSION.fullmatch(ext):
+        raise HTTPException(422, "inventory_unknown_extension")
     filters = _inventory_filters(type_, None, shape, object_type, regulation, q, False, False,
                                  group, OBJECT_GROUPS)
     view = system_objects(store, name, filters, group, value if group else None, offset,
                           limit=_inventory_limit(limit),
                           is_admin=actor_role(request, actor) in ("admin", None),
                           keyring=getattr(request.app.state, "keyring", None),
-                          status=_inventory_status(status))
+                          status=_inventory_status(status), found=found, category=category,
+                          extension=ext)
     if view is None:
         raise HTTPException(404, "source_not_found")
     return view
@@ -2409,8 +2420,9 @@ def get_inventory_objects(q: str = Query(default="", max_length=200),
 @app.get("/v1/inventory/uploads", dependencies=[Depends(authenticate)], response_model=None)
 def get_inventory_uploads(q: str = Query(default="", max_length=200),
                           offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          found: Literal["yes", "no"] | None = None,  # web W132
                           up: Uploads = Depends(uploads)) -> Any:
-    return upload_files(up.store, q.strip(), offset, _inventory_limit(limit))
+    return upload_files(up.store, q.strip(), offset, _inventory_limit(limit), found)
 
 
 # web W113: Choose Data's object list for one scan of a source (names masked, never a value)
@@ -2442,6 +2454,22 @@ def get_object_elements(request: Request, name: str,
     if view is None:
         raise HTTPException(404, "object_not_found")
     return view
+
+
+# web W134: one object's Summary or Detailed Report (CSV; never a value)
+@app.get("/v1/inventory/sources/{name}/report", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_object_report(request: Request, name: str,
+                      object_key: str = Query(alias="object", min_length=1, max_length=300),
+                      level: Literal["summary", "detailed"] = "summary",
+                      store: Store = Depends(job_store)) -> Response:
+    report = object_report(store, name, object_key, request.app.state.settings.policy_path, level)
+    if report is None:
+        raise HTTPException(404, "object_not_found")
+    object_name, body = report
+    stem = re.sub(r"[^A-Za-z0-9._-]+", "-", f"{name}-{object_name}").strip("-")[:120]
+    return Response(body, media_type="text/csv; charset=utf-8",
+                    headers=_attachment(f"{stem}-{level}.csv"))
 
 
 @app.put("/v1/inventory/sources/{name}/elements/review", response_model=None)

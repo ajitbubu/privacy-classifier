@@ -1573,7 +1573,8 @@ class Store:
         """Every source a scan job owns (not an upload's), with its latest run (status,
         error code, times), how many assets it has read, and the values its latest read
         found per data type and tier, without suppressed ones and without assets the
-        latest listing no longer names. Counts only: values per location (web K15)."""
+        latest listing no longer names. Counts only: values per location (web K15).
+        web W129: first_seen, the same values by when the read that first found them ended."""
         listing = ("completed", "partial")
         seen = runs.alias("seen")
         listed = runs.alias("listed")
@@ -1603,6 +1604,19 @@ class Store:
                 .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
                 .group_by(assets.c.source_id, findings.c.entity,
                           findings.c.internal_label)).all()
+            # web W129 (08a's "+N this week"): the same values by when their first read ended
+            first = runs.alias("first")
+            first_ms = sa.func.coalesce(first.c.finished_ms, first.c.started_ms)
+            firsts: Any = conn.execute(
+                sa.select(assets.c.source_id, first_ms, sa.func.count())
+                .join(assets, findings.c.asset_id == assets.c.id)
+                .join(seen, seen.c.id == assets.c.last_seen_run_id)
+                .join(first, first.c.id == findings.c.first_seen_run_id)
+                .where(assets.c.source_id.in_(ids))
+                .where(findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+                .where(sa.or_(latest_listing.is_(None), seen.c.started_ms >= latest_listing))
+                .where(~sa.exists().where(suppressions.c.finding_id == findings.c.id))
+                .group_by(assets.c.source_id, first_ms)).all()
             latest: dict[str, dict[str, Any] | None] = {}
             for source_id in ids:
                 run = conn.execute(
@@ -1626,9 +1640,13 @@ class Store:
         for source_id, entity, tier, count in counts:
             by_source.setdefault(source_id, []).append(
                 {"entity": entity, "tier": tier, "count": int(count)})
+        first_seen: dict[str, list[dict[str, int]]] = {}
+        for source_id, ms, count in firsts:
+            first_seen.setdefault(source_id, []).append({"ms": int(ms), "count": int(count)})
         return [{"id": r.id, "name": r.name, "kind": r.kind, "created_ms": r.created_ms,
                  "latest_run": latest[r.id], "assets_scanned": scanned.get(r.id, 0),
-                 "findings": by_source.get(r.id, [])} for r in rows]
+                 "findings": by_source.get(r.id, []),
+                 "first_seen": first_seen.get(r.id, [])} for r in rows]
 
     # web W25: the Findings page's rows for scheduled sources
     def source_findings(self) -> list[dict[str, Any]]:
@@ -1743,12 +1761,27 @@ class Store:
         with self._read() as conn:
             return [dict(r._mapping) for r in conn.execute(query).all()]
 
+    def inventory_upload_type_counts(self) -> dict[str, dict[str, int]]:
+        """web W132: each uploaded file's items by data type, in its latest run (scan_files.run_id),
+        for the scans past their draft. Counts only; never a value."""
+        query = (sa.select(occurrences.c.scan_file_id, occurrences.c.entity, sa.func.count())
+                 .join(scan_files, sa.and_(scan_files.c.id == occurrences.c.scan_file_id,
+                                           scan_files.c.run_id == occurrences.c.run_id))
+                 .join(scans, scans.c.id == scan_files.c.scan_id)
+                 .where(scans.c.state != "draft")
+                 .group_by(occurrences.c.scan_file_id, occurrences.c.entity))
+        out: dict[str, dict[str, int]] = {}
+        with self._read() as conn:
+            for row in conn.execute(query).all():
+                out.setdefault(str(row[0]), {})[str(row[1])] = int(row[2])
+        return out
+
     def inventory_assets(self, source_id: str) -> list[dict[str, Any]]:
-        """One source's listed assets: id, masked locator, coverage, metadata and when its latest
-        read finished. Identity and counts only; never a value."""
+        """One source's listed assets: id, masked locator, coverage, metadata, when its latest
+        read finished and that read's run (web W131). Identity and counts only; never a value."""
         read = runs.alias("inv_read")
         query = (sa.select(assets.c.id, assets.c.locator, assets.c.coverage,
-                           assets.c.asset_metadata,
+                           assets.c.asset_metadata, assets.c.last_scanned_run_id.label("run_id"),
                            sa.func.coalesce(read.c.finished_ms, read.c.started_ms).label("read_ms"))
                  .outerjoin(read, read.c.id == assets.c.last_scanned_run_id)
                  .where(assets.c.source_id == source_id)

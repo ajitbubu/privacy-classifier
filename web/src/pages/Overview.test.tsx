@@ -20,14 +20,15 @@ describe("Overview", () => {
   it("shows upload items and source values apart, never added together", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
-    const kpis = await screen.findByRole("region", { name: "Key numbers" });
-    await within(kpis).findByText("Sensitive Items Found");
-    expect(kpis.textContent).toContain("12");
-    expect(kpis.textContent).toContain("items in uploads · 31 values in sources, counted apart");  // web K15: never "more"
-    expect(kpis.textContent).toContain("75%");  // 9 of 12 upload items
-    expect(kpis.textContent).toContain("1 needs attention");
-    // web W117 (08a): Discovery Coverage in place of Files Scanned, which the category card names
-    expect(kpis.textContent).toMatch(/Discovery Coverage80%36 of 45 objects read in full/);
+    await screen.findByRole("region", { name: "Connected Sources" });
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    // web W129 (08a): source values and upload items in their own cards, each saying which
+    const values = within(kpis).getByRole("region", { name: "Sensitive Values" });
+    expect(values.textContent).toContain("31+27 this weekIn connected sources");
+    const redacted = within(kpis).getByRole("region", { name: "Redacted" });
+    expect(redacted.textContent).toContain("75%2 awaiting review");  // 9 of 12 upload items
+    expect(redacted.textContent).toContain("Items in uploads; a scan never changes a source");
+    expect(kpis.textContent).not.toContain("43");  // web K15: never 12 + 31
     expect(screen.getByText(/in 5 files scanned\./)).toBeTruthy();
   });
 
@@ -146,8 +147,9 @@ describe("Overview", () => {
   it("lays out the canvas's cards, nothing folded", async () => {
     mockFetch({ "GET /v1/overview": overviewData() });
     renderPage();
-    const kpis = await screen.findByRole("region", { name: "Key numbers" });
-    expect(kpis.querySelectorAll(".dsg-statcard .dsg-statcard-icon svg")).toHaveLength(4);
+    await screen.findByRole("region", { name: "Connected Sources" });
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    expect(kpis.querySelectorAll(".kpi-card .kpi-icon svg")).toHaveLength(4);  // web W129
     expect(document.querySelector("details")).toBeNull();
     for (const name of ["Data Sources", "Data Objects", "Sensitive Data by Category", "Discovery Coverage",
                         "Found and Redacted, by Week", "Risk Hotspots", "Active Scans", "Policies in Use"]) {
@@ -192,7 +194,7 @@ describe("Overview", () => {
   it("says nothing has been scanned before the first scan", async () => {
     mockFetch({ "GET /v1/overview": overviewData({ last_scan_ms: null }) });
     renderPage();
-    expect(await screen.findByText(/Nothing has been scanned yet\./)).toBeTruthy();
+    expect(await screen.findByText(/Nothing has been scanned yet/)).toBeTruthy();
   });
 
   // web W83: Risk Hotspots' All Sources; each pack with its region; the Sentinel extras gone
@@ -276,11 +278,69 @@ describe("Overview", () => {
     expect((await screen.findByRole("status")).textContent).toBe(
       "Showing the connected sources of 1 application in Acme India: 1 source. Uploaded files belong to no application, so they're left out.");
     const kpis = screen.getByRole("region", { name: "Key numbers" });
-    expect(kpis.textContent).toContain("Sensitive Values Found31in these applications' connected sources");
-    expect(kpis.textContent).toContain("Applications11 connected source in them");
-    expect(kpis.textContent).not.toContain("Redacted");
+    // web W129: the design's four cards; uploads belong to no application, so Redacted says so
+    expect(within(kpis).getByRole("region", { name: "Sensitive Values" }).textContent).toContain("31");
+    expect(within(kpis).getByRole("region", { name: "Redacted" }).textContent)
+      .toBe("Redacted—Uploads belong to no application, so they're left out here.");
+    expect(screen.getByText(/Every card shows Acme India · /)).toBeTruthy();
     expect(screen.queryByRole("tablist", { name: "Count found in" })).toBeNull();  // no Uploads tab
     expect(screen.getByText(/this chart is empty while showing Acme India/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Show All" })).toBeTruthy();  // the scope is kept in the address
+  });
+
+  // --- web W129 (08a): the key numbers, untagged elements, and attention last -----------------
+  it("counts data elements as columns in tables, rounded down, and says what isn't one", async () => {
+    mockFetch({ "GET /v1/overview": overviewData({ elements: { tables: 3, listed: 2000, read: 1999 } }) });
+    renderPage();
+    const card = await screen.findByRole("region", { name: "Data Elements Scanned" });
+    expect(card.textContent).toContain("99.9%1 left");  // never 100% while one is left
+    expect(within(card).getByRole("list", { name: "Data elements, columns in tables" }).textContent)
+      .toBe("Read1,999Columns in 3 tables2,000");
+    expect(card.textContent).toContain("An element is a column. Collections, files and mailboxes are counted as objects.");
+    expect(within(card).getByRole("link", { name: "Data Elements Scanned" }).getAttribute("href")).toBe("/inventory?tab=objects");
+  });
+
+  it("shows no elements figure before a table is read", async () => {
+    mockFetch({ "GET /v1/overview": overviewData({ elements: { tables: 0, listed: 0, read: 0 } }) });
+    renderPage();
+    const card = await screen.findByRole("region", { name: "Data Elements Scanned" });
+    expect(card.textContent).toBe("Data Elements Scanned—No table has been read yet. Collections, files and mailboxes are counted as objects.");
+  });
+
+  it("splits connected sources by hosting and counts their applications", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    const card = await screen.findByRole("region", { name: "Connected Sources" });
+    expect(card.textContent).toContain("21 application");
+    expect(within(card).getByRole("list", { name: "Connected sources by hosting" }).textContent)
+      .toBe("On-prem1Hosting not set1");  // a hosting with no source is left out
+  });
+
+  it("shows new source values by week, the latest as this week's chip, with every number in words", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    const card = await screen.findByRole("region", { name: "Sensitive Values" });
+    expect(card.textContent).toContain("31+27 this week");
+    const bars = within(card).getByRole("img");
+    expect(bars.getAttribute("aria-label")).toMatch(/^New values by week, week of .*: 0, .*: 4, week of .*: 27$/);
+    expect(within(card).getByRole("list", { name: "Sensitive values in connected sources" }).textContent)
+      .toBe("New per week, last 8 weeks31PI of all65%");
+  });
+
+  it("says why elements aren't tagged when no policy file is set or it can't be used", () => {
+    expect(attentionCopy({ kind: "policy_not_set", tone: "warning", status: "not_set" }))
+      .toMatchObject({ title: "Elements aren't tagged: no policy file is set", cta: "" });
+    expect(attentionCopy({ kind: "policy_not_set", tone: "warning", status: "error", code: "policy_invalid" }).fix)
+      .toBe("Fix the file PII_POLICY_PATH names (policy_invalid); until then no confirmed element has a tag.");
+  });
+
+  it("lists what needs attention last, each action a button that names its item", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    const section = await screen.findByRole("region", { name: /Needs Your Attention/ });
+    const policies = screen.getByRole("region", { name: "Policies in Use" });
+    expect(policies.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const review = within(section).getByRole("link", { name: "Review: 2 items awaiting review" });
+    expect(review.textContent).toBe("Review");
   });
 });

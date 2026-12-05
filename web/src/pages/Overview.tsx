@@ -31,10 +31,14 @@
  * web W120 (08a, with the applications of W119): "Show data for" an organization and department
  * narrows every source figure to the sources of those applications; uploads belong to no
  * application, so they are left out then and the page says so. Risk Hotspots by application, and
- * Sensitive Values by Application (08a's DPPM, components/ApplicationValues). 08a's "elements"
- * figures wait for the element review flow (W121).
+ * Sensitive Values by Application (08a's DPPM, components/ApplicationValues).
+ *
+ * web W129 (08a, the user's choices 2026-12-05): its four key numbers (components/OverviewKpis:
+ * Connected Sources by hosting, Data Elements Scanned as columns, Sensitive Values by the week
+ * found, Redacted in uploads), what every card shows beside Show data for, and Needs Your
+ * Attention last, each action a button.
  */
-import { Database, EyeOff, LayoutGrid, Plus, ScanLine, Search, TriangleAlert, UserSearch } from "lucide-react";
+import { Plus, TriangleAlert, UserSearch } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
@@ -43,11 +47,12 @@ import type { ApplicationValues, AttentionItem, Overview as OverviewData, Risk }
 import { ApplicationValuesCard } from "../components/ApplicationValues";
 import { CATEGORY_SHORT } from "../categories";
 import { redactedShare } from "../components/CountTile";
-import { EstateCards, share } from "../components/EstateCards";
+import { EstateCards } from "../components/EstateCards";
+import { OverviewKpis } from "../components/OverviewKpis";
 import { niceMax, WeeklyBarChart, WeeklyLegend, weekLabel } from "../components/WeeklyBarChart";
 import { errorCopy } from "../copy/errors";
 import { formatDateTime } from "../format";
-import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
+import { Badge, Button, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
 import { ScanStateBadge } from "../status/badges";
@@ -105,6 +110,14 @@ export function attentionCopy(item: AttentionItem, admin = false): { title: stri
                fix: (item.count === 1 ? "" : `${item.source_name} and ${plural(item.count - 1, "other")}. `)
                  + "An owner answers for a source's findings and decides what happens to them.",
                cta: admin ? "Assign" : "View", to: "/inventory?view=ownership" };
+    case "policy_not_set":  // web W129: a tag is the policy file's action (web W121)
+      return item.status === "error"
+        ? { title: "Elements aren't tagged: the policy file can't be used",
+            fix: `Fix the file PII_POLICY_PATH names (${item.code ?? "error"}); until then no confirmed element has a tag.`,
+            cta: "" }
+        : { title: "Elements aren't tagged: no policy file is set",
+            fix: "A confirmed element's tag is the policy file's action for its data type. Name one with PII_POLICY_PATH (config/policy.example.yaml is a start).",
+            cta: "" };
   }
 }
 
@@ -149,9 +162,7 @@ export function Overview() {
     <>
       <PageHeader title="Overview"
         crumbs={actor ? <span className="breadcrumb">{greeting(new Date().getHours())}, {actor}</span> : undefined}
-        meta={<><span>Where sensitive data lives across your sources, and how much of it is protected.</span>
-          {/* web W117 */}
-          {data && <span className="ov-meta-sub">{data.last_scan_ms ? ` Last scan ${formatDateTime(data.last_scan_ms)}.` : " Nothing has been scanned yet."}</span>}</>}
+        meta={<span>Where sensitive data lives across your sources, and how much of it is protected.</span>}
         actions={<div className="header-actions">
           <Select size="lg" value={weeks} aria-label="Date range"
                   options={PERIODS}
@@ -170,8 +181,10 @@ export function Overview() {
         <p className="page-lede">Counting the newest 500 upload scans. Older scans aren't included.</p>
       )}
       {/* web W120: 08a's "Show data for", from the applications' organizations and departments */}
-      {(orgs.length > 0 || depts.length > 0 || organization || department) && (
-        <div className="ov-scope" role="group" aria-label="Show data for">
+      {/* web W129 (08a): what every card shows, and when the last scan finished (web W117) */}
+      <div className="ov-scope">
+        {(orgs.length > 0 || depts.length > 0 || organization || department) && (
+        <div className="ov-scope-pick" role="group" aria-label="Show data for">
           <span className="ov-scope-label">Show data for</span>
           <Select size="lg" value={organization ?? ""} aria-label="Organization"
                   options={[{ value: "", label: "All organizations" }, ...orgs.map((o) => ({ value: o, label: o }))]}
@@ -183,7 +196,14 @@ export function Overview() {
             <Button variant="ghost" onClick={() => setParams(new URLSearchParams())}>Show All</Button>
           )}
         </div>
-      )}
+        )}
+        {data && (
+          <p className="ov-scope-line">
+            {scope ? `Every card shows ${scopeLabel(scope)}` : orgs.length > 0 ? "Every card shows all organizations" : "Every card shows everything scanned"}
+            {" · "}{data.last_scan_ms ? `Last scan ${formatDateTime(data.last_scan_ms)}` : "Nothing has been scanned yet"}
+          </p>
+        )}
+      </div>
       {scope && (
         <p className="page-lede" role="status">
           Showing the connected sources of {plural(scope.applications, "application")} in {scopeLabel(scope)}:{" "}
@@ -191,69 +211,13 @@ export function Overview() {
         </p>
       )}
 
-      <section aria-label="Key numbers" className="kpis" aria-busy={!data}>
-        <StatCard label="Sources Connected" value={data ? format(data.sources.connected) : "—"} tone="sky"
-                  icon={<Database aria-hidden="true" />}
-                  hint={data && (data.sources.failing
-                    ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
-                    : <span className="kpi-hint">Scheduled scan jobs</span>)} />
-        {/* web W117 (08a): how much was read, of everything listed; sampled is not in full */}
-        <StatCard label="Discovery Coverage" tone="green" icon={<ScanLine aria-hidden="true" />}
-                  value={data && data.discovery.total ? share(data.discovery.read_in_full, data.discovery.total) : "—"}
-                  hint={data && <span className="kpi-hint">{data.discovery.total
-                    ? `${format(data.discovery.read_in_full)} of ${plural(data.discovery.total, "object")} read in full`
-                    : "Nothing read yet"}</span>} />
-        {scope ? <>
-          {/* web W120: uploads are left out, so the source figures stand alone */}
-          <StatCard label="Sensitive Values Found" tone="violet" icon={<Search aria-hidden="true" />}
-                    value={format(data!.sources.values)}
-                    hint={<span className="kpi-hint">in these applications' connected sources</span>} />
-          <StatCard label="Applications" tone="blue" icon={<LayoutGrid aria-hidden="true" />}
-                    value={format(scope.applications)}
-                    hint={<span className="kpi-hint">{plural(scope.sources, "connected source")} in them</span>} />
-        </> : <>
-          <StatCard label="Sensitive Items Found" tone="violet" icon={<Search aria-hidden="true" />}
-                    value={uploads ? format(uploads.found) : "—"}
-                    hint={data && <span className="kpi-hint">items in uploads · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
-          <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />}
-                    value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
-                    hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
-        </>}
-      </section>
-
-      {data && (
-        <section aria-labelledby="att-title" className="card section-pad ov-attention">
-          <div className="section-bar section-bar--center">
-            <h2 id="att-title" className="section-title">Needs Your Attention</h2>
-            {data.attention.length > 0 && <Badge variant="destructive">{data.attention.length}</Badge>}
-          </div>
-          {data.attention.length === 0 ? (
-            <p className="page-lede">No reviews, failures or secrets are waiting.</p>
-          ) : (
-            <ul className="ov-attention-list">
-              {data.attention.map((item, i) => {
-                const copy = attentionCopy(item, can("admin"));
-                const body = (
-                  <>
-                    <span className={`ov-icon ov-icon--${item.tone}`} aria-hidden="true"><TriangleAlert /></span>
-                    <span className="ov-attention-text">
-                      <span className="ov-attention-title">{copy.title}</span>
-                      <span className="ov-attention-fix">{copy.fix}</span>
-                    </span>
-                    {copy.to && <span className="ov-attention-cta">{copy.cta}</span>}
-                  </>
-                );
-                return (
-                  <li key={i}>
-                    {copy.to ? <Link className="row-link ov-attention-item" to={copy.to}>{body}</Link>
-                      : <div className="row-link ov-attention-item">{body}</div>}
-                  </li>
-                );
-              })}
-            </ul>
-          )}
+      {/* web W129 (08a): the four key numbers, each with what it is made of */}
+      {data ? <OverviewKpis data={data} period={PERIODS.find((p) => p.value === weeks)!.label} /> : (
+        <section aria-label="Key numbers" className="kpis kpi-row" aria-busy="true">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="card kpi-card kpi-card--loading" />)}
         </section>
       )}
+
 
       {/* web W111: sources by type, objects by shape, data by category, how far it was read */}
       {data && <EstateCards data={data} />}
@@ -436,6 +400,35 @@ export function Overview() {
           ) : <p className="page-lede">No pack's data types have been found yet.</p>)}
         </section>
       </div>
+      {/* web W129 (08a): what needs doing last, two columns, each with its action as a button */}
+      {data && (
+        <section aria-labelledby="att-title" className="card section-pad ov-attention">
+          <div className="section-bar section-bar--center">
+            <h2 id="att-title" className="section-title"><TriangleAlert aria-hidden="true" className="ov-att-icon" />Needs Your Attention</h2>
+            {data.attention.length > 0 && <Badge variant="destructive">{data.attention.length}</Badge>}
+          </div>
+          {data.attention.length === 0 ? (
+            <p className="page-lede">No reviews, failures or secrets are waiting.</p>
+          ) : (
+            <ul className="ov-attention-list">
+              {data.attention.map((item, i) => {
+                const copy = attentionCopy(item, can("admin"));
+                return (
+                  <li key={i} className="ov-attention-item">
+                    <span className={`ov-icon ov-icon--${item.tone}`} aria-hidden="true"><TriangleAlert /></span>
+                    <span className="ov-attention-text">
+                      <span className="ov-attention-title">{copy.title}</span>
+                      <span className="ov-attention-fix">{copy.fix}</span>
+                    </span>
+                    {copy.to && <Button variant="outline" as={Link} to={copy.to}
+                                        aria-label={`${copy.cta}: ${copy.title}`}>{copy.cta}</Button>}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+      )}
     </>
   );
 }

@@ -79,8 +79,10 @@ export interface SourcePick {
   fullRead: boolean; files: boolean | null;
 }
 
-export function SourceMode({ initial, onNext }: {
+export function SourceMode({ initial, initialObject, onNext }: {
   initial?: string;
+  /** web W134: a data object's Rescan or Retry: this object alone chosen, read again changed or not */
+  initialObject?: string;
   /** web W113: the page header's Continue to Configure follows the footer's. */
   onNext?: (next: { enabled: boolean; go: () => void } | null) => void;
 }) {
@@ -99,7 +101,8 @@ export function SourceMode({ initial, onNext }: {
                          null, [source?.name, source?.job_file]);
   // The choices, kept per source while the person moves between them (and while they reconnect)
   const [unchosen, setUnchosen] = useState<Record<string, Set<string>>>({});
-  const [changedOnly, setChangedOnly] = useState<Record<string, boolean>>({});
+  const [changedOnly, setChangedOnly] = useState<Record<string, boolean>>(
+    initial && initialObject ? { [initial]: false } : {});
   const [files, setFiles] = useState<Record<string, boolean>>({});
   const [starting, setStarting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -117,6 +120,15 @@ export function SourceMode({ initial, onNext }: {
   const fromFile = source?.job_file === true;
   const runnable = source !== null && (source.saved_source || source.folder_source || source.scheduler_running);
   const blocked = health?.tone === "bad";
+  // web W134: once the initial source's objects are listed, choose the one object asked for
+  const [seeded, setSeeded] = useState(!initialObject);
+  const objectMissing = Boolean(initialObject) && source?.name === initial && listed.data !== null
+    && !objects.some((o) => o.name === initialObject);
+  useEffect(() => {
+    if (seeded || !source || source.name !== initial || !objects.some((o) => o.name === initialObject)) return;
+    setUnchosen((all) => ({ ...all, [source.name]: new Set(objects.filter((o) => o.name !== initialObject).map((o) => o.name)) }));
+    setSeeded(true);
+  }, [seeded, source, initial, initialObject, objects]);
   const ready = source !== null && admin && runnable && !blocked && !starting
     && (objects.length === 0 || chosen.length > 0);
 
@@ -297,6 +309,7 @@ export function SourceMode({ initial, onNext }: {
               <p role="status" className="sm-info">
                 <Info aria-hidden="true" />
                 <span>{blocked ? `This scan can't start until ${source.name} is fixed. ` : ""}
+                  {objectMissing ? `${initialObject} can't be chosen on its own here, so the scan reads what the source's settings include. ` : ""}
                   {objects.length ? `${count(chosen.length, [fam.noun[0], fam.noun[1]])} of ${objects.length.toLocaleString()} chosen.`
                     : "Everything its settings include is read."}</span>
               </p>

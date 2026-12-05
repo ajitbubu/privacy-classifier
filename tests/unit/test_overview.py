@@ -53,7 +53,10 @@ def test_an_empty_store_has_no_figures_and_lists_only_built_packs(env):  # noqa:
     store, _ = env
     view = overview(store, NOW, 8)
     assert view["uploads"] == {"found": 0, "redacted": 0, "not_redacted": 0, "awaiting": 0, "files": 0}
-    assert view["sources"] == {"connected": 0, "failing": 0, "assets_scanned": 0, "values": 0}
+    assert view["sources"] == {"connected": 0, "failing": 0, "assets_scanned": 0, "values": 0,
+                               "applications": 0,  # web W129
+                               "hosting": {"on_prem": 0, "cloud": 0, "this_computer": 0, "not_set": 0},
+                               "new_by_week": [0] * 8}
     assert view["attention"] == [] and view["hotspots"] == []
     assert len(view["weeks"]) == 8 and all(w["found"] == w["redacted"] == 0 for w in view["weeks"])
     assert view["weeks"][0]["start_ms"] == NOW - 8 * WEEK_MS
@@ -266,3 +269,54 @@ def test_the_route_narrows_by_organization_and_department(monkeypatch, tmp_path)
         assert body["scope"] == {"organization": "Acme India", "department": "HR", "applications": 0, "sources": 0}
         assert client.get("/v1/overview?organization=", headers=AUTH).json()["scope"] is None
         assert client.get(f"/v1/overview?department={'x' * 201}", headers=AUTH).status_code == 422
+
+
+# --- web W129: 08a's key numbers: hosting, applications, new values by week; untagged elements --
+
+def test_connected_sources_are_split_by_hosting_and_counted_by_application(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path, name="branch-share")
+    scheduled(store, tmp_path, name="core-share")
+    scheduled(store, tmp_path, name="loose")
+    core = store.save_application(None, "Core Banking", "Acme", None, None, "admin")
+    store.save_application(None, "Empty", "Acme", None, None, "admin")
+    store.set_source_context("core-share", core["id"], "on_prem", None, "admin")
+    store.set_source_context("branch-share", core["id"], None, None, "admin")
+    sources = overview(store, int(time.time() * 1000), 8)["sources"]
+    # a folder's hosting is never derived: not set until an admin says (web W119)
+    assert sources["hosting"] == {"on_prem": 1, "cloud": 0, "this_computer": 0, "not_set": 2}
+    assert sources["applications"] == 1  # an application with no connected source isn't counted
+
+
+def test_standing_source_values_are_counted_by_the_week_first_found(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path)
+    view = overview(store, int(time.time() * 1000) + 1000, 8)
+    assert view["sources"]["values"] > 0
+    assert view["sources"]["new_by_week"] == [0] * 7 + [view["sources"]["values"]]
+    # found before the window: standing, but not new in it
+    later = overview(store, int(time.time() * 1000) + 9 * WEEK_MS, 8)
+    assert later["sources"]["new_by_week"] == [0] * 8 and later["sources"]["values"] == view["sources"]["values"]
+
+
+def test_a_value_marked_not_sensitive_is_not_counted_as_new(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path)
+    before = sum(overview(store, int(time.time() * 1000) + 1000, 8)["sources"]["new_by_week"])
+    finding = store.source_findings()[0]
+    store.suppress_finding(finding["id"], "test value", "alex")
+    after = overview(store, int(time.time() * 1000) + 1000, 8)["sources"]
+    assert sum(after["new_by_week"]) == before - 1 == after["values"]
+
+
+def test_no_policy_file_means_no_element_is_tagged(env, tmp_path):  # noqa: F811
+    store, _ = env
+    assert not [a for a in overview(store, NOW, 8)["attention"] if a["kind"] == "policy_not_set"]  # nothing found
+    scheduled(store, tmp_path)
+    kinds = {a["kind"]: a for a in overview(store, NOW, 8)["attention"]}
+    assert kinds["policy_not_set"] == {"kind": "policy_not_set", "tone": "warning", "status": "not_set"}
+    missing = overview(store, NOW, 8, policy_path=str(tmp_path / "missing.yaml"))["attention"]
+    assert {"kind": "policy_not_set", "tone": "warning", "status": "error",
+            "code": "policy_file_unreadable"} in missing
+    good = overview(store, NOW, 8, policy_path="config/policy.example.yaml")["attention"]
+    assert not [a for a in good if a["kind"] == "policy_not_set"]

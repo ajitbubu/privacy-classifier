@@ -363,7 +363,9 @@ export type AttentionItem =
   | { kind: "scan_failed"; tone: "destructive"; scan_id: string; scan_name: string }
   | { kind: "secrets"; tone: "warning"; items: number; values: number }
   /** web W117: sources with no owner; source_name is the first by name. */
-  | { kind: "no_owner"; tone: "warning"; count: number; source_name: string };
+  | { kind: "no_owner"; tone: "warning"; count: number; source_name: string }
+  /** web W129: no policy file (or one that can't be used), so no element has a tag */
+  | { kind: "policy_not_set"; tone: "warning"; status: "not_set" | "error"; code?: string };
 
 export interface Overview {
   generated_ms: number;
@@ -371,7 +373,10 @@ export interface Overview {
   last_scan_ms: number | null;
   weeks: { start_ms: number; found: number; redacted: number }[];
   uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
-  sources: { connected: number; failing: number; assets_scanned: number; values: number };
+  sources: { connected: number; failing: number; assets_scanned: number; values: number;
+             /** web W129: applications holding a connected source, sources by hosting, and the
+              *  standing values by the week first found (the weeks' order) */
+             applications: number; hosting: Record<Hosting | "not_set", number>; new_by_week: number[] };
   categories: { id: OverviewCategory; found: number; redacted: number; source_values: number }[];
   /** region: web W83, where the pack's law is from (catalog.PACK_REGIONS). */
   regulations: { id: string; label: string; region?: string | null; found: number; redacted: number; upload_scans: number;
@@ -395,6 +400,8 @@ export interface Overview {
              types: { id: string; count: number }[] };
   /** web W111: objects by how their latest read went; sampled is never "in full". */
   discovery: { total: number; read_in_full: number; sampled: number; partly_read: number; not_read: number };
+  /** web W129: data elements (a table's columns), listed and read; tables only */
+  elements: { tables: number; listed: number; read: number };
   /** web W120: the organization or department the source figures are narrowed to; uploads
    *  belong to no application and are left out then. null: everything. */
   scope: { organization: string | null; department: string | null; applications: number; sources: number } | null;
@@ -599,6 +606,10 @@ export interface InventorySystem {
    *  one its connector makes certain: hosting_derived) and where its data resides */
   application: { id: string; name: string; organization: string | null; department: string | null } | null;
   hosting: Hosting | null; hosting_derived: boolean; residency: string | null;
+  /** web W130: its tables' columns (data elements), listed and read; null when it holds no table */
+  elements: { tables: number; listed: number; read: number } | null;
+  /** web W132: on a source's own page, its objects with findings needing action and with none */
+  found?: FoundCounts | null;
 }
 /** web W119: where a source is hosted (store.HOSTINGS) */
 export type Hosting = "on_prem" | "cloud" | "this_computer";
@@ -633,6 +644,8 @@ export interface InventoryObject {
   types: InventoryType[]; needs_action: number; regulations: string[]; coverage: InventoryCoverage;
   newest_ms: number | null; oldest_ms: number | null; messages: number | null;
   size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
+  last_run: string | null;  // web W131: the run of its newest read
+  elements: { listed: number; read: number } | null;  // web W132: a table's columns, else null
 }
 /** web W121: one data object's elements (a column or field path and data type; a file's data
  *  types), how each is confirmed and its tag from the policy file; never a value */
@@ -662,7 +675,7 @@ export type InventoryStatus = "discovered" | "partly_read" | "failed";
 export interface InventoryAnyObject {
   system: string; source_id: string; kind: string; key: string; name: string; object_type: string;
   shape: string; size_bytes: number | null; records: number | null; coverage: InventoryCoverage;
-  newest_ms: number | null; messages: number | null;
+  newest_ms: number | null; messages: number | null; last_run: string | null;  // web W131
   risk: InventoryRisk; types: InventoryType[]; needs_action: number;
 }
 export interface InventoryObjectsPage {
@@ -674,16 +687,24 @@ export type UploadCoverage = "scanned" | "partial" | "not_scanned" | "failed";
 export interface InventoryUploadFile {
   file_id: string; scan_id: string; scan_name: string; name: string; shape: string;
   size_bytes: number; coverage: UploadCoverage; findings: number | null; scanned_ms: number | null;
+  /** web W132: its items by data type, most first */
+  types: { entity: string; name: string; category: OverviewCategory; count: number }[];
 }
+/** web W132: objects with findings needing action ("yes") and with none ("no") */
+export type FoundCounts = Record<"yes" | "no", number>;
 export interface InventoryUploadsPage {
   summary: { files: number; scans: number; size_bytes: number; findings: number; shape: string | null;
-             coverage: Record<UploadCoverage, number> };
+             coverage: Record<UploadCoverage, number>;
+             by_category: Partial<Record<OverviewCategory, number>>; found: FoundCounts };  // web W132
+  found_counts: FoundCounts; searched: number;  // web W132: under the search (found or none: scanned files)
   files: InventoryUploadFile[]; total: number; offset: number; page: number;
 }
 export interface InventorySystemPage {
   system: InventorySystem; objects: InventoryObject[]; total: number; offset: number; page: number;
   groups: InventoryGroups | null;
   statuses: Record<InventoryStatus, number>;  // web W115
+  found_counts: FoundCounts;  // web W132: under every filter but found
+  extensions: { extension: string; count: number }[];  // web W132: the source's files by extension
 }
 export interface InventoryQuery {
   type?: string[]; kind?: string; shape?: string; object_type?: string; regulation?: string;
@@ -697,7 +718,12 @@ export interface InventoryQuery {
   view?: "ownership" | "all";  // web W115: the Data Sources tab's columns (the page's)
   /** web W119: an application id or "none", an organization, a department, a hosting or "not_set" */
   application?: string; organization?: string; department?: string; hosting?: Hosting | "not_set";
+  /** web W130: the Data Sources tab's order (the page's): a column and its direction */
+  sort?: SourceSort; dir?: "asc" | "desc";
+  /** web W132: a source's objects with findings found or none, of a category, of an extension */
+  found?: "yes" | "no"; category?: OverviewCategory; ext?: string;
 }
+export type SourceSort = "confidential" | "coverage" | "elements";
 
 /** gap T74: Detection Preview before the scan: one file's first place as shapes, each
  *  candidate with the levels that keep it (the browser narrows to the person's choices). */

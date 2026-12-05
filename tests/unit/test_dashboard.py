@@ -25,6 +25,7 @@ def test_an_empty_store_has_no_family_object_or_read(env):  # noqa: F811
     assert view["objects"] == {"total": 0, "from_sources": 0, "upload_files": 0, "shapes": [], "types": []}
     assert view["discovery"] == {"total": 0, "read_in_full": 0, "sampled": 0, "partly_read": 0,
                                  "not_read": 0}
+    assert view["elements"] == {"tables": 0, "listed": 0, "read": 0}  # web W129
 
 
 def test_a_folder_source_and_an_upload_are_counted_as_objects(env, tmp_path):  # noqa: F811
@@ -103,3 +104,35 @@ def test_an_upload_file_is_shaped_as_the_inventory_shapes_a_file():
     assert shape_of_file("notes.JSON") == "semi_structured"
     assert shape_of_file(".heic") == "unstructured"
     assert shape_of_file("no-extension") == "unknown"
+
+
+# --- web W129 (the user's choice 2026-12-05): a data element is a column, counted in tables -----
+
+def table(locator, coverage, columns, **skipped):
+    return {"id": locator, "locator": locator, "coverage": coverage, "read_ms": 1,
+            "asset_metadata": {"kind": "table", "column_names": columns, **skipped}}
+
+
+def test_columns_listed_and_read_count_only_what_a_read_took_values_from():
+    assert inventory.columns_of({"column_names": ["a", "b", "c"]}, "full") == Counter(tables=1, listed=3, read=3)
+    assert inventory.columns_of({"column_names": ["a", "b"]}, "sampled:10/900")["read"] == 2  # a sample reads every column
+    assert inventory.columns_of({"column_names": ["a", "b"]}, "metadata_only")["read"] == 0
+    assert inventory.columns_of({"column_names": ["a", "b"]}, "failed:sql_read_failed")["read"] == 0
+    skipped = {"column_names": ["a", "b", "c", "d"], "binary_columns_skipped": ["b"],
+               "compound_fields_skipped": ["c"]}
+    assert inventory.columns_of(skipped, "partial:binary_columns_skipped") == Counter(tables=1, listed=4, read=2)
+    assert inventory.columns_of({"kind": "file"}, "full") == Counter()  # a file has no columns
+
+
+def test_elements_are_summed_over_the_sources_tables_only():
+    inventory.clear_caches()
+    store = FakeStore({
+        "db": [table("t1", "full", ["id", "email", "photo"], binary_columns_skipped=["photo"]),
+               table("t2", "metadata_only", ["name", "dob"])],
+        "crm": [table("Contact", "sampled:100/4000", ["Email", "Phone"])],
+        "files": [asset("x.csv", "full")],
+    })
+    view = estate(store, [{"id": "db", "kind": "sql"}, {"id": "crm", "kind": "salesforce"},
+                          {"id": "files", "kind": "fs"}], Counter({"structured": 1}), Counter({"scanned": 1}))
+    assert view["elements"] == {"tables": 3, "listed": 7, "read": 4}
+    inventory.clear_caches()

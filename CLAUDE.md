@@ -301,7 +301,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - api/dashboard.py (web W111): the Overview's estate cards: sources by family (FAMILIES), objects by
   the inventory's shapes and object types (web W117), how far they were read; the Overview also says
   when the last scan finished and flags sources with no owner (web W117); an organization or department narrows
-  its source figures (uploads left out), with Risk Hotspots and values by application (web W120)
+  its source figures (uploads left out), with Risk Hotspots and values by application (web W120);
+  08a's key numbers (web W129): sources by hosting and application, data elements = tables' columns
+  read of listed (inventory.columns_of), source values by the week first found, untagged elements
 - jobs/discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
 - jobs/alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424
@@ -322,7 +324,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   Data Sources and Data Objects tabs (GET /v1/inventory/objects), a source's family, shape and
   recorded size, and the uploaded files as their own row and page (GET /v1/inventory/uploads,
   never added into the sources, web K15); the Data Ecosystem redesign (web W115): discovery status counts and filters (inventory.STATUSES),
-  per-type finding counts and an object's data types in a dialog
+  per-type finding counts and an object's data types in a dialog; the 08 key numbers (web W130):
+  a source's data elements (inventory.columns_of: columns read of listed), sortable headers, an
+  80% coverage target behind "needs attention"
 - api/elements.py (web W121): a data object's elements (structural path and data type; a file's data
   types): identified, confirmed (a check as Strict counts evidence, context/column acceptance or a
   format_valid check; or a reviewer), tagged (the policy file at PII_POLICY_PATH, policy/engine.py,

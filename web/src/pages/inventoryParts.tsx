@@ -14,7 +14,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, ApiError, downloadInventory, inventoryParams } from "../api/client";
 import type {
   InventoryCoverage, InventoryCoverageClass, InventoryOwner, InventoryQuery, InventoryRisk, InventoryStatus,
-  InventorySystem, InventoryType, OverviewCategory, SourceFamily, SourceView,
+  InventorySystem, InventoryType, OverviewCategory, SourceFamily, SourceSort, SourceView,
 } from "../api/types";
 import { CATEGORY_SHORT } from "../categories";
 import { useAnnounce } from "../components/Announcer";
@@ -69,6 +69,12 @@ export function useInventoryQuery(): [InventoryQuery, (patch: Partial<InventoryQ
     // web W119: the API refuses an unknown application or hosting (inventory_unknown_*)
     application: get("application"), organization: get("organization"), department: get("department"),
     hosting: get("hosting") as InventoryQuery["hosting"],
+    // web W130: the Data Sources tab's order (confidential, most first, when unset)
+    sort: ["coverage", "elements"].includes(params.get("sort") ?? "") ? params.get("sort") as SourceSort : undefined,
+    dir: params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") as "asc" | "desc" : undefined,
+    // web W132: a source's own filters; the API refuses an unknown category or extension
+    found: params.get("found") === "yes" || params.get("found") === "no" ? params.get("found") as "yes" | "no" : undefined,
+    category: get("category") as InventoryQuery["category"], ext: get("ext"),
   };
   const update = (patch: Partial<InventoryQuery>) => {
     const next = { ...query, ...("offset" in patch && !("limit" in patch) ? {} : { offset: undefined }), ...patch };
@@ -399,6 +405,35 @@ export const HEALTH_LABEL: Record<SourceHealth, string> = {
   attention: "Needs attention", partly: "Partly discovered", discovered: "Discovered",
   not_scanned: "Not scanned yet", nothing_listed: "Nothing listed",
 };
+/** web W130 (08's Need Attention): a source whose objects are read less than this is flagged. */
+export const COVERAGE_TARGET = 80;
+
+/** web W130: a source's share of objects read (complete or sampled), null before a listing. */
+export function coverageShare(row: InventorySystem): number | null {
+  if (!row.coverage || row.coverage.worst === "none_listed") return null;
+  const { read, total } = discovered(row.coverage);
+  return total ? read / total : null;
+}
+
+const SORT_DEFAULT_DIR: Record<SourceSort, "asc" | "desc"> = { confidential: "desc", coverage: "asc", elements: "desc" };
+export const sortDir = (sort: SourceSort, dir?: "asc" | "desc") => dir ?? SORT_DEFAULT_DIR[sort];
+
+/** web W130: the Data Sources order: scanned first (not yet, then no longer scanned, last), then
+ *  the chosen column (a source with no value for it after those with one), then the name. */
+export function sourceOrder(sort: SourceSort = "confidential", dir?: "asc" | "desc") {
+  const rank = { scanned: 0, not_scanned_yet: 1, no_longer_scanned: 2 } as const;
+  const value = (r: InventorySystem): number | null =>
+    sort === "confidential" ? r.needs_action : sort === "coverage" ? coverageShare(r) : r.elements?.read ?? null;
+  const sign = sortDir(sort, dir) === "asc" ? 1 : -1;
+  return (a: InventorySystem, b: InventorySystem) => {
+    const va = value(a), vb = value(b);
+    return rank[a.state] - rank[b.state]
+      || (va === null ? 1 : 0) - (vb === null ? 1 : 0)
+      || (va !== null && vb !== null ? (va - vb) * sign : 0)
+      || a.name.localeCompare(b.name);
+  };
+}
+
 export function sourceHealth(row: InventorySystem): { health: SourceHealth; reasons: string[] } {
   if (row.state === "not_scanned_yet" || !row.coverage) {
     return { health: "not_scanned", reasons: ["Its objects appear after the first scan"] };
@@ -410,6 +445,8 @@ export function sourceHealth(row: InventorySystem): { health: SourceHealth; reas
   const reasons = [
     failed ? `${format(failed)} ${failed === 1 ? noun : plural(noun)} failed to read` : null,
     row.run_state === "failed" ? "The last run failed" : null,
+    // web W130 (08): the design's coverage target
+    total && read * 100 < COVERAGE_TARGET * total ? `Coverage ${percent(read, total)}, below the ${COVERAGE_TARGET}% target` : null,
     row.owner ? null : "No owner",
   ].filter((r): r is string => Boolean(r));
   if (reasons.length) return { health: "attention", reasons };

@@ -12,7 +12,7 @@ API takes.
 import csv
 import html
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from datetime import UTC, datetime
 from typing import Any, TextIO
 
@@ -35,8 +35,10 @@ def _over(asset: Any) -> str:
 
     return "+".join(exceeded((asset.asset_metadata or {}).get("retention", [])))
 
-def write_csv(store: Store, source_id: str, out: TextIO) -> int:
-    """Write the report for one source. Returns the number of data rows."""
+def write_csv(store: Store, source_id: str, out: TextIO,
+              asset_ids: Collection[str] | None = None) -> int:
+    """Write the report for one source, or for these of its assets only (web W134: one data
+    object's Detailed Report). Returns the number of data rows."""
     writer = csv.writer(out)
     writer.writerow(COLUMNS)
     rows = 0
@@ -46,6 +48,8 @@ def write_csv(store: Store, source_id: str, out: TextIO) -> int:
 
     unlisted = store.unlisted_asset_ids(source_id)
     for asset in store.assets_for_source(source_id):
+        if asset_ids is not None and asset.id not in asset_ids:
+            continue
         items = by_asset.get(asset.id, [])
         if not items:
             writer.writerow([csv_cell(v) for v in (

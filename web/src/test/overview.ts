@@ -11,7 +11,9 @@ export function overviewData(extra: Partial<OverviewData> = {}): OverviewData {
     weeks: Array.from({ length: 8 }, (_, i) => ({ start_ms: NOW - (8 - i) * WEEK,
                                                  found: i === 7 ? 12 : 0, redacted: i === 7 ? 9 : 0 })),
     uploads: { found: 12, redacted: 9, not_redacted: 1, awaiting: 2, files: 5 },
-    sources: { connected: 2, failing: 1, assets_scanned: 40, values: 31 },
+    sources: { connected: 2, failing: 1, assets_scanned: 40, values: 31, applications: 1,
+               hosting: { on_prem: 1, cloud: 0, this_computer: 0, not_set: 1 },
+               new_by_week: [0, 0, 0, 0, 0, 0, 4, 27] },
     categories: [
       { id: "pi", found: 10, redacted: 8, source_values: 20 },
       { id: "phi", found: 0, redacted: 0, source_values: 0 },
@@ -44,6 +46,7 @@ export function overviewData(extra: Partial<OverviewData> = {}): OverviewData {
                         { id: "unstructured", count: 10 }],
                types: [{ id: "table", count: 30 }, { id: "file", count: 13 }, { id: "mailbox", count: 2 }] },
     discovery: { total: 45, read_in_full: 36, sampled: 4, partly_read: 3, not_read: 2 },
+    elements: { tables: 30, listed: 240, read: 228 },  // web W129
     scope: null,
     by_application: [  // web W120
       { id: "app-1", name: "Payroll", organization: "Acme India", department: "HR", sources: 1, values: 21,
