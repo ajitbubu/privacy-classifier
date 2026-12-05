@@ -14,6 +14,10 @@ task ledger (store table tasks, PostgreSQL only).
               read:     _scan_asset, as run_job reads an object, its writes and the task done in
                         one transaction fenced on the claim and the run's lease
 
+A provider that asks to be left alone past what is slept (gap T117, connectors/budget.py): the
+task waits in the ledger until then (defer_task), holding no worker, up to MAX_DEFERRALS times;
+then the object is recorded throttled as in a plain run. The run's budget is every worker's.
+
 A worker reads a run only with the detection settings the run started with (scan_config_hash),
 so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
 Not in ledger runs yet (refused, ledger_unsupported): alerts, retention rules, transforms, change
@@ -29,6 +33,8 @@ from typing import Any
 
 from ..audit.keys import KeyRing, LedgerKey
 from ..connectors.base import SourceError, discovery, mask_locator
+from ..connectors.budget import Budget
+from ..connectors.budget import using as using_budget
 from ..pipeline import Pipeline
 from ..settings import Settings
 from ..store.store import AssetRecord, LeaseLost, Store, TaskClaim
@@ -42,6 +48,7 @@ from .jobs import (
     build_connector,
     run_versions,
     scan_config_hash,
+    source_budget,
 )
 from .tasks import LedgerError, object_key, seal_ref, unseal_ref
 
@@ -49,6 +56,7 @@ log = logging.getLogger(__name__)
 
 DISCOVER_KEY = "discover"  # a run's discovery task (an object key is 64 hex characters)
 PROGRESS_SECONDS = 5.0
+MAX_DEFERRALS = 12  # gap T117: then the object is recorded throttled, never waited on forever
 
 
 def check_ledger_job(job: Job) -> None:
@@ -88,14 +96,22 @@ class _RunContext:
     connector: Any
     config_hash: str
     full_rescan: bool
+    budget: Budget  # gap T117: the provider budget every worker of the run shares
+
+
+class _Deferral(Exception):
+    """gap T117: the task's provider asked to be left alone until until_ms."""
+
+    def __init__(self, until_ms: int):
+        self.until_ms = until_ms
 
 
 class _TaskStore:
     """The store as _scan_asset sees it in a ledger run: its one record_asset is the task's
     commit (with what became of the object), every read is the store's own."""
 
-    def __init__(self, store: Store, claim: TaskClaim):
-        self._store, self._claim = store, claim
+    def __init__(self, store: Store, claim: TaskClaim, budget: Budget | None = None):
+        self._store, self._claim, self._budget = store, claim, budget
         self._found = self._new = 0  # gap T115: what the earlier parts of a table wrote
 
     def record_asset(self, lease: Any, asset: AssetRecord, stored: list[Any] | None,
@@ -107,6 +123,10 @@ class _TaskStore:
             self._new += len(result["new_keys"])
             return result
         failed = asset.coverage.startswith("failed:")
+        until = self._budget.deferred_until if self._budget is not None else None
+        if asset.coverage == "failed:throttled" and until is not None \
+                and self._claim.deferrals < MAX_DEFERRALS:
+            raise _Deferral(until)  # gap T117: not a failure yet: the task waits in the ledger
         outcome: dict[str, Any] = (
             {"result": "failed", "failure": asset.coverage.split(":", 1)[1]} if failed
             else {"result": "skipped_unchanged"} if stored is None
@@ -177,7 +197,8 @@ class LedgerWorker:
             job = Job.model_validate(snapshot)
             self._contexts[claim.run_id] = _RunContext(
                 build_connector(job, self.keyring), str(versions["scan_config_hash"]),
-                bool(versions.get("ledger", {}).get("full_rescan", False)))
+                bool(versions.get("ledger", {}).get("full_rescan", False)),
+                source_budget(job, self.store))
         return self._contexts[claim.run_id]
 
     def _do(self, claim: TaskClaim) -> None:
@@ -192,10 +213,12 @@ class LedgerWorker:
             if context.config_hash != self.config_hash:
                 self._failed(claim, "ledger_config_mismatch")
                 return
-            if claim.kind == "discover":
-                self._discover(claim, context)
-            else:
-                self._read(claim, context)
+            context.budget.deferred_until = None
+            with using_budget(context.budget):
+                if claim.kind == "discover":
+                    self._discover(claim, context)
+                else:
+                    self._read(claim, context)
         except LeaseLost:  # replaced, or the run lost its source: it writes nothing more
             log.info("task given up: claim lost", extra={"task_id": claim.task_id})
         finally:
@@ -226,6 +249,11 @@ class LedgerWorker:
                 if cursor is None:
                     break
         except (SourceError, LedgerError) as exc:
+            until = context.budget.deferred_until
+            if exc.code.endswith("_throttled") and until is not None \
+                    and claim.deferrals < MAX_DEFERRALS:  # gap T117: listed again at that time
+                self.store.defer_task(claim, exc.code, until)
+                return
             self.store.fail_ledger_run(claim, exc.code)
             return
         self.store.finish_task(claim)
@@ -242,8 +270,10 @@ class LedgerWorker:
             return
         locator = mask_locator(ref.locator, self.keyring.fingerprint)
         try:
-            _scan_asset(_TaskStore(self.store, claim), claim.lease,  # type: ignore[arg-type]
-                        context.connector, self.pipeline, self.keyring, self.settings, ref,
-                        locator, context.config_hash, context.full_rescan)
+            _scan_asset(_TaskStore(self.store, claim, context.budget),  # type: ignore[arg-type]
+                        claim.lease, context.connector, self.pipeline, self.keyring,
+                        self.settings, ref, locator, context.config_hash, context.full_rescan)
+        except _Deferral as deferral:
+            self.store.defer_task(claim, "throttled", deferral.until_ms)
         except SourceError as exc:  # the source went away: this object later, or another worker
             self.store.fail_task(claim, exc.code, retry_after_ms=60_000)

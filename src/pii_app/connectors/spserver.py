@@ -29,11 +29,11 @@ from datetime import datetime
 from typing import Any
 
 from ..extract.core import MAX_BYTES, READ_BLOCK
+from . import budget
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 from .http import capped, check_endpoint
 
 MAX_ATTEMPTS = 5
-MAX_RETRY_AFTER_SECONDS = 60
 ACCEPT = "application/json;odata=verbose"  # SharePoint 2013 and later answer it
 
 
@@ -104,16 +104,24 @@ class SharePointServerConnector:
         import urllib3
 
         session = self._client()
+        host = urllib.parse.urlsplit(url).netloc
         for attempt in range(MAX_ATTEMPTS):
+            try:
+                wait = budget.wait_before(host)  # gap T117: the farm's time, for every worker
+                if wait > 0:
+                    self.sleep(wait)
+            except budget.Deferred:
+                raise _Status(429) from None
             try:
                 with session.get(url, stream=True, allow_redirects=False, timeout=60) as response:
                     if response.status_code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
                         try:
-                            wait = float(response.headers.get("Retry-After", "5"))
-                        except ValueError:
-                            wait = 5.0
+                            wait = budget.throttle_wait(
+                                host, response.headers.get("Retry-After"), attempt)
+                        except budget.Deferred:
+                            raise _Status(429) from None
                         self.stats["throttled_retries"] += 1
-                        self.sleep(min(max(wait, 0.0), MAX_RETRY_AFTER_SECONDS))
+                        self.sleep(wait)
                         continue
                     if response.status_code != 200:
                         raise _Status(response.status_code)

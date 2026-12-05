@@ -39,6 +39,7 @@ class Graph:
         self.rotate_to: str | None = None  # web W43d: a new refresh token in the answer
         self.bad_json, self.no_modified = False, False
         self.cut_download = False  # gap T116: a download that breaks off
+        self.throttle_content = False  # gap T117: every download asked to wait five minutes
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -117,6 +118,8 @@ class Graph:
                         for f in ("f1", "f3", "f4")]})
                 if path.startswith("/v1.0/drives/d1/items/") and path.endswith("/content"):
                     item = path.split("/")[-2]
+                    if outer.throttle_content:
+                        return self._json(429, {}, {"Retry-After": "300"})
                     if item == "f4":
                         return self._json(403, {})
                     self.send_response(302)
@@ -198,6 +201,42 @@ def test_run_is_partial_on_a_denied_file_and_skips_by_etag(graph, tmp_path, monk
     assert first.status == "partial" and first.summary["failures"] == {"permission_denied": 1}
     second = run_job(j, **kwargs)
     assert second.summary["assets"]["skipped_unchanged"] == 2
+    store.close()
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1_800_000_000_000
+
+    def __call__(self):
+        return self.now
+
+
+def test_a_long_retry_after_is_never_slept_and_the_next_run_reads_the_files(
+        graph, tmp_path, monkeypatch):
+    # gap T117: the provider's five minutes are kept for the tenant and app; the run records the
+    # files throttled without asking again for each, and a run after the time reads them
+    slept = []
+    monkeypatch.setattr("pii_app.connectors.sharepoint.time.sleep", slept.append)
+    ring = tmp_path / "ring.json"
+    ring.write_text(json.dumps({"active": "k1", "keys": {"k1": secrets.token_hex(32)}}))
+    url = f"sqlite:///{tmp_path / 'store.db'}"
+    store_mod.migrate(url)
+    store = Store(url, clock=Clock())
+    j = Job.model_validate({"version": 1, "name": "hr-site", "full_rescan_every": 1,
+                            "source": {"kind": "sharepoint", **source(graph)}})
+    kwargs = dict(store=store, pipeline=Pipeline(), keyring=load_keyring(str(ring)),
+                  settings=SETTINGS, config=CONFIG)
+    assert run_job(j, **kwargs).summary["failures"] == {"permission_denied": 1}
+    graph.throttle_content = True
+    downloads = len([c for c in graph.calls if c.endswith("/content")])
+    throttled = run_job(j, **kwargs)
+    asked = len([c for c in graph.calls if c.endswith("/content")]) - downloads
+    assert throttled.status == "partial" and throttled.summary["failures"] == {"throttled": 3}
+    assert asked == 1 and [s for s in slept if s > 60] == []
+    graph.throttle_content = False
+    store.clock.now += 301_000
+    assert run_job(j, **kwargs).summary["failures"] == {"permission_denied": 1}
     store.close()
 
 

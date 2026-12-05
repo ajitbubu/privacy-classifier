@@ -293,6 +293,11 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     never (gap T116); needs internet (no air gap)
   - http.py: the SaaS connectors' HTTPS client (https only, no redirects, 429/503 retried); a
     body short of its Content-Length refused; stream() a block at a time (gap T116)
+  - budget.py (gap T117): a provider's Retry-After kept in the store for its scope (Graph: tenant
+    and app; else the source), so no worker asks before then; waits up to 60 s slept, longer ones
+    deferred, never slept (a plain run records the object throttled, a ledger task waits in the
+    ledger, MAX_DEFERRALS); a job's opt-in requests_per_minute shared by every worker (store table
+    provider_budgets, migration 0041; scopes as digests); http.py and spserver.py ask it
 - transform/folder.py: `privacy-scan redact --source DIR --target DIR [--policy FILE]`: redacted
   copies of a folder's files (policy file, source type file; writer; re-scan) in a new or empty
   target outside the source; never in place; counts only
@@ -354,7 +359,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   PII_STORE_URL). Lease generations fence writers; a stale writer gets LeaseLost.
   The task ledger (gap T114, PostgreSQL only, table tasks, migration 0039): claims with SKIP LOCKED,
   commits fenced on the claim's generation and the run's lease; raw object references sealed under
-  PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain
+  PII_LEDGER_KEY_FILE (jobs/tasks.py), never stored plain; a task told to wait by its provider is
+  deferred (not_before, tasks.deferrals, migration 0041; gap T117)
 - store/migrations/: Alembic schema versions
 
 ### Other

@@ -192,8 +192,22 @@ tasks = sa.Table(
     # migration 0040: what became of a read task's object (result, failure, found, new), for the
     # run's summary when its last task ends
     sa.Column("outcome", sa.JSON, nullable=True),
+    # migration 0041 (gap T117): times the task waited for a throttled provider, apart from
+    # its attempts
+    sa.Column("deferrals", sa.Integer, nullable=False, server_default="0"),
     sa.UniqueConstraint("run_id", "object_key", name="uq_tasks_run_object"),
     sa.Index("ix_tasks_status_run", "status", "run_id", "not_before_ms"),
+)
+
+# gap T117 (migration 0041): a SaaS provider's budget, shared by every worker: until when the
+# provider and tenant asked to be left alone, and the requests of the current minute against a
+# source's optional limit. The scope is kept as a digest only.
+provider_budgets = sa.Table(
+    "provider_budgets", metadata,
+    sa.Column("scope", sa.String(64), primary_key=True),
+    sa.Column("blocked_until_ms", sa.BigInteger, nullable=False),
+    sa.Column("window_ms", sa.BigInteger, nullable=False),
+    sa.Column("window_count", sa.Integer, nullable=False),
 )
 
 assets = sa.Table(
@@ -787,6 +801,7 @@ class TaskClaim:
     lease: Lease  # the run's source lease, checked (and renewed) by every commit
     ref_sealed: bytes | None
     locator: str | None
+    deferrals: int = 0  # gap T117: times it waited for a throttled provider
 
 
 TASK_STATUSES = ("ready", "claimed", "done", "failed", "dead")
@@ -1186,7 +1201,7 @@ class Store:
         with self.engine.begin() as conn:
             query = (sa.select(tasks.c.id, tasks.c.run_id, tasks.c.kind, tasks.c.generation,
                                tasks.c.ref_sealed, tasks.c.locator, runs.c.source_id,
-                               runs.c.lease_generation)
+                               runs.c.lease_generation, tasks.c.deferrals)
                      .join(runs, runs.c.id == tasks.c.run_id)
                      .where(tasks.c.status == "ready").where(tasks.c.not_before_ms <= now)
                      .where(runs.c.status == "running")
@@ -1202,7 +1217,7 @@ class Store:
                 claimed.append(TaskClaim(
                     row.id, row.run_id, row.kind, int(row.generation) + 1,
                     Lease(row.source_id, row.run_id, int(row.lease_generation)),
-                    row.ref_sealed, row.locator))
+                    row.ref_sealed, row.locator, int(row.deferrals)))
         return claimed
 
     def _fence_task(self, conn: sa.Connection, claim: TaskClaim) -> None:
@@ -1263,6 +1278,62 @@ class Store:
                 if retry_after_ms is not None else
                 {"status": "failed", "finished_ms": now, "claimed_by": None, "error_code": code})
             conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(**values))
+
+    def defer_task(self, claim: TaskClaim, code: str, until_ms: int) -> None:
+        """gap T117: a task whose provider asked to be left alone: ready again at until_ms, holding
+        no worker meanwhile. A deferral is not an attempt: it is counted apart."""
+        self.require_ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                status="ready", not_before_ms=until_ms, claimed_by=None, heartbeat_ms=None,
+                error_code=code, attempts=tasks.c.attempts - 1,
+                deferrals=tasks.c.deferrals + 1))
+
+    # --- provider budgets (gap T117) -----------------------------------------------------------
+    def _budget_row(self, conn: sa.Connection, scope: str) -> None:
+        insert: Any
+        if self.engine.dialect.name == "postgresql":
+            from sqlalchemy.dialects.postgresql import insert
+        else:
+            from sqlalchemy.dialects.sqlite import insert
+        conn.execute(insert(provider_budgets).values(
+            scope=scope, blocked_until_ms=0, window_ms=0, window_count=0).on_conflict_do_nothing())
+
+    def scope_blocked_until(self, scope: str) -> int:
+        """Until when (epoch ms) a provider scope asked to be left alone; 0 if it did not."""
+        with self._read() as conn:
+            value = conn.execute(sa.select(provider_budgets.c.blocked_until_ms)
+                                 .where(provider_budgets.c.scope == scope)).scalar()
+        return int(value or 0)
+
+    def block_scope(self, scope: str, until_ms: int) -> None:
+        """A provider scope's Retry-After, for every worker; a later time already set stays."""
+        with self.engine.begin() as conn:
+            self._budget_row(conn, scope)
+            conn.execute(provider_budgets.update().where(provider_budgets.c.scope == scope)
+                         .where(provider_budgets.c.blocked_until_ms < until_ms)
+                         .values(blocked_until_ms=until_ms))
+
+    def take_request(self, scope: str, per_minute: int) -> int:
+        """One request of a scope's per-minute allowance, shared by every worker: 0 when taken,
+        else the ms until the next minute's allowance. Each step is one conditional UPDATE, so
+        two workers never both take the last request."""
+        now = self.clock()
+        window = now - now % 60_000
+        with self.engine.begin() as conn:
+            self._budget_row(conn, scope)
+            here = provider_budgets.c.scope == scope
+            if conn.execute(provider_budgets.update().where(here)
+                            .where(provider_budgets.c.window_ms < window)
+                            .values(window_ms=window, window_count=1)).rowcount:
+                return 0
+            if conn.execute(provider_budgets.update().where(here)
+                            .where(provider_budgets.c.window_ms == window)
+                            .where(provider_budgets.c.window_count < per_minute)
+                            .values(window_count=provider_budgets.c.window_count + 1)).rowcount:
+                return 0
+        return window + 60_000 - now
 
     def sweep_tasks(self, stale_after_ms: int, max_attempts: int = 3) -> dict[str, int]:
         """Claims whose worker stopped beating: ready again for another, or dead (counted as

@@ -3,7 +3,10 @@
 - Only https endpoints, except 127.0.0.1/localhost for tests (check_endpoint).
 - Redirects are never followed: a caller that expects one follows it by hand, so a bearer
   token is only ever sent to the host it was meant for.
-- 429 and 503 are retried after Retry-After (capped), up to MAX_ATTEMPTS, then HttpStatus.
+- 429 and 503 are retried after Retry-After, up to MAX_ATTEMPTS, then HttpStatus. The wait is
+  the provider's own, kept for every worker of the run's budget (connectors/budget.py, gap T117);
+  one longer than budget.MAX_SLEEP_SECONDS is never slept: HttpStatus(429) at once, the run
+  defers the object. A provider scope already waiting gets no request at all.
 - A body is read up to MAX_BYTES + 1, so a caller can tell one over the extraction limit;
   stream() gives a whole body a block at a time, for the encrypted spool (gap T116).
 - Errors are HttpStatus with the status only (0: unreachable), never a URL or a body.
@@ -18,10 +21,10 @@ from collections.abc import Callable, Iterator
 from typing import Any, cast
 
 from ..extract.core import MAX_BYTES, READ_BLOCK
+from . import budget
 from .base import SourceError
 
 MAX_ATTEMPTS = 5
-MAX_RETRY_AFTER_SECONDS = 60
 LOCAL_HOSTS = ("127.0.0.1", "localhost")
 
 
@@ -82,17 +85,24 @@ class Http:
             raise HttpStatus(0) from None
 
     def _open(self, request: urllib.request.Request) -> Any:
+        host = urllib.parse.urlsplit(request.full_url).netloc
         for attempt in range(MAX_ATTEMPTS):
+            try:
+                wait = budget.wait_before(host)  # gap T117: the provider's time, for every worker
+                if wait > 0:
+                    self.sleep(wait)
+            except budget.Deferred:
+                raise HttpStatus(429) from None
             try:
                 return self._opener.open(request, timeout=60)
             except urllib.error.HTTPError as exc:
                 if exc.code in (429, 503) and attempt < MAX_ATTEMPTS - 1:
                     try:
-                        wait = float(exc.headers.get("Retry-After", "5"))
-                    except ValueError:
-                        wait = 5.0
+                        wait = budget.throttle_wait(host, exc.headers.get("Retry-After"), attempt)
+                    except budget.Deferred:
+                        raise HttpStatus(429, exc.headers) from None
                     self.stats["throttled_retries"] += 1
-                    self.sleep(min(max(wait, 0.0), MAX_RETRY_AFTER_SECONDS))
+                    self.sleep(wait)
                     continue
                 raise HttpStatus(exc.code, exc.headers) from None
             except (urllib.error.URLError, TimeoutError, OSError):

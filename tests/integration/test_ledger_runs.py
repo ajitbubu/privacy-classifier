@@ -265,3 +265,84 @@ def test_a_table_read_in_parts_is_one_task_done_with_its_last_part(store, tmp_pa
 
     assert held("queued") == held("direct")
     assert {coverage for coverage, *_ in held("queued")} == {"full"}
+
+
+# gap T117 (the scale plan's S9a): a task whose provider asks for longer than is slept waits in the
+# ledger until the time, holding no worker, and is done then; a listing too. FsConnector stands in
+# for a SaaS connector: its read asks the run's budget as the HTTPS client does.
+def throttling(monkeypatch, state, method="read"):
+    from pii_app.connectors import budget
+    from pii_app.connectors.base import AssetReadError, SourceError
+    from pii_app.connectors.fs import FsConnector
+
+    real = getattr(FsConnector, method)
+
+    def told():
+        try:
+            budget.current().told("api.example", 300)  # Retry-After: 300
+        except budget.Deferred:
+            return True
+        return False
+
+    def read(self, ref):
+        if state["on"] and ref.filename == "people.csv" and told():
+            raise AssetReadError("throttled")
+        return real(self, ref)
+
+    def list_assets(self):
+        if state["on"] and told():
+            raise SourceError("fs_throttled")
+        yield from real(self)
+
+    monkeypatch.setattr(FsConnector, method, read if method == "read" else list_assets)
+
+
+def task_rows(store, run_id, kind):
+    with store.engine.connect() as conn:
+        return conn.execute(sa.select(store_mod.tasks).where(store_mod.tasks.c.run_id == run_id)
+                            .where(store_mod.tasks.c.kind == kind)).all()
+
+
+def test_a_throttled_object_waits_in_the_ledger_and_is_read_after(store, share, monkeypatch):
+    state = {"on": True}
+    throttling(monkeypatch, state)
+    queued = start(store, job("queued", share))
+    drain(worker(store))
+    waiting = [r for r in task_rows(store, queued.run_id, "read") if r.status == "ready"]
+    assert len(waiting) == 1 and waiting[0].not_before_ms == store.clock.now + 300_000
+    assert (waiting[0].deferrals, waiting[0].attempts, waiting[0].error_code) == (1, 0, "throttled")
+    assert latest(store, "queued") is None  # still running: nothing waits on a worker
+    state["on"] = False
+    store.clock.now += 301_000
+    drain(worker(store, "w2"))
+    run = latest(store, "queued")
+    assert run.status == "completed" and run.summary["failures"] == {}
+    assert run.summary["new_findings"] > 0
+
+
+def test_an_object_still_throttled_after_the_last_deferral_is_recorded_throttled(
+        store, share, monkeypatch):
+    monkeypatch.setattr(ledger, "MAX_DEFERRALS", 2)
+    throttling(monkeypatch, {"on": True})
+    queued = start(store, job("queued", share))
+    for _ in range(3):
+        drain(worker(store))
+        store.clock.now += 301_000
+    run = latest(store, "queued")
+    assert run.status == "partial" and run.summary["failures"] == {"throttled": 1}
+    assert [r.deferrals for r in task_rows(store, queued.run_id, "read")
+            if r.error_code == "throttled"] == [2]
+
+
+def test_a_throttled_listing_waits_in_the_ledger_and_lists_after(store, share, monkeypatch):
+    state = {"on": True}
+    throttling(monkeypatch, state, "list_assets")
+    queued = start(store, job("queued", share))
+    drain(worker(store))
+    (discover,) = task_rows(store, queued.run_id, "discover")
+    assert (discover.status, discover.deferrals, discover.error_code) == ("ready", 1, "fs_throttled")
+    state["on"] = False
+    store.clock.now += 301_000
+    drain(worker(store))
+    run = latest(store, "queued")
+    assert run.status == "completed" and store.task_counts(queued.run_id)["done"] == 5

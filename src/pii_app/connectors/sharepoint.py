@@ -8,8 +8,9 @@ One asset per file under `folder` in the library `drive`. The change token is
 the item's eTag plus size and modification time (gap A8), so unchanged files
 are not downloaded.
 
-- Throttling: 429 and 503 are retried after Retry-After (capped), up to
-  MAX_ATTEMPTS, then fail with a fixed code.
+- Throttling: 429 and 503 are retried after Retry-After, up to MAX_ATTEMPTS, then fail with a
+  fixed code; the wait is kept for the tenant and app and one past a minute is deferred, never
+  slept (connectors/budget.py, gap T117).
 - Downloads: Graph answers /content with a redirect to a pre-authorised URL.
   The redirect is followed by hand, without the bearer token, so the token is
   only ever sent to the Graph host.

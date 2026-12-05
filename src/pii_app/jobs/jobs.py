@@ -34,6 +34,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from ..audit.keys import KeyRing
 from ..audit.normalize import NORMALIZATION_VERSION
 from ..connectors.base import AssetReadError, AssetRef, Parts, SourceError, discovery, mask_locator
+from ..connectors.budget import Budget
+from ..connectors.budget import using as using_budget
 from ..connectors.fs import FsConnector
 from ..connectors.sql import TableParts
 from ..detectors.merge import MERGE_VERSION
@@ -740,6 +742,10 @@ class Job(_Strict):
     # gap T112: how often the data changes and how costly it is to read (store.DATA_CLASSES):
     # the order `serve` reads due sources in; archive is read only when asked (Scan Now, run)
     data_class: Literal["hot", "warm", "cold", "archive"] = "warm"
+    # gap T117: a SaaS source's requests per minute, shared by every worker reading it through
+    # the store; none by default (the user's choice: no built-in limits). Providers' own
+    # Retry-After is honoured without it.
+    requests_per_minute: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _watch_needs_folder(self) -> Self:
@@ -1117,7 +1123,41 @@ def safe_code(value: str) -> str:
     return value if _SAFE_CODE.match(value or "") else "unexpected_error"
 
 
+GRAPH_KINDS = ("sharepoint", "onedrive", "m365mail")
+
+
+def source_budget(job: Job, store: Store) -> Budget:
+    """gap T117: the provider budget a job's requests share with every worker. Microsoft Graph
+    throttles a tenant's app, so its sources (SharePoint, OneDrive, mail) share one per tenant and
+    app; any other source has its own."""
+    source: Any = job.source
+    scope = (f"graph:{source.tenant_id}:{source.client_id}" if source.kind in GRAPH_KINDS
+             else f"source:{job.name}")
+    return Budget(store, scope, job.requests_per_minute)
+
+
 def run_job(
+    job: Job,
+    *,
+    store: Store,
+    pipeline: Pipeline,
+    keyring: KeyRing,
+    settings: Settings,
+    config: RunnerConfig,
+    connector: Any = None,
+    only: set[str] | None = None,
+    started_by: str | None = None,
+    options: ScanOptions | None = None,
+) -> RunOutcome:
+    """One run of a job (_run_job), its requests under the source's provider budget (gap T117):
+    a provider's long Retry-After defers the objects it touches, never sleeps."""
+    with using_budget(source_budget(job, store)):
+        return _run_job(job, store=store, pipeline=pipeline, keyring=keyring, settings=settings,
+                        config=config, connector=connector, only=only, started_by=started_by,
+                        options=options)
+
+
+def _run_job(
     job: Job,
     *,
     store: Store,
