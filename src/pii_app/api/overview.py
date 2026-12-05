@@ -54,8 +54,8 @@ def _top(counts: Counter[str]) -> str | None:
 # web W26 (PRD V4): one aggregate endpoint replacing the mock
 def overview(store: Store, now_ms: int, weeks: int,
              max_hotspots: int | None = MAX_HOTSPOTS, organization: str | None = None,
-             department: str | None = None) -> dict[str, Any]:
-    from .dashboard import estate, shape_of_file  # web W111; inventory imports this module
+             department: str | None = None, policy_path: str | None = None) -> dict[str, Any]:
+    from .dashboard import DERIVED_HOSTING, estate, shape_of_file  # inventory imports this module
 
     # web W120: the applications in scope, and each source's application
     apps = {a["id"]: a for a in store.applications()}
@@ -155,6 +155,13 @@ def overview(store: Store, now_ms: int, weeks: int,
     sources = store.scheduled_sources()
     if scoped:
         sources = [s for s in sources if held_by.get(s["name"]) in in_scope]
+    # web W129 (08a's Connected Sources): where the sources are hosted, as the Data Ecosystem
+    # says it (an admin's value, else one the connector makes certain, else not set)
+    contexts = store.source_contexts()
+    hosting: Counter[str] = Counter(
+        (contexts.get(s["name"], {}).get("hosting") or DERIVED_HOSTING.get(s["kind"]) or "not_set")
+        for s in sources)
+    new_by_week = [0] * weeks  # web W129: standing source values by the week first found
     by_app: dict[str | None, dict[str, Any]] = {}
     failing = []
     source_values = 0
@@ -180,6 +187,10 @@ def overview(store: Store, now_ms: int, weeks: int,
             in_pack |= {fw for fw, members in packs.items() if row["entity"] in members}
         for fw in in_pack:
             regulations[fw]["sources"] += 1
+        for first in source["first_seen"]:
+            week = week_of(first["ms"])
+            if week is not None:
+                new_by_week[week] += first["count"]
         values = sum(by_category.values())
         source_values += values
         row = by_app.setdefault(held_by.get(source["name"]),
@@ -216,6 +227,15 @@ def overview(store: Store, now_ms: int, weeks: int,
         attention.append({"kind": "no_owner", "tone": "warning", "count": len(unowned),
                           "source_name": unowned[0]})
 
+    # web W129 (08a's "confirmed elements not tagged"): an element's tag is the policy file's
+    # action (web W121), so with no file, or one that can't be used, no element has a tag
+    if source_values:
+        from .elements import policy_state  # elements imports this module
+
+        state, _ = policy_state(policy_path)
+        if state["status"] != "set":
+            attention.append({"kind": "policy_not_set", "tone": "warning", **state})
+
     hotspots.sort(key=lambda h: (RANK[h["risk"]], -h["unredacted"], h["name"]))
     active.extend(a for a in _active_sources(store, now_ms)
                   if not scoped or any(s["name"] == a["name"] for s in sources))
@@ -226,7 +246,11 @@ def overview(store: Store, now_ms: int, weeks: int,
                    "redacted": redacted_by_week[i]} for i in range(weeks)],
         "uploads": totals,
         "sources": {"connected": len(sources), "failing": len(failing),
-                    "assets_scanned": source_assets, "values": source_values},
+                    "assets_scanned": source_assets, "values": source_values,
+                    # web W129: applications holding a connected source; sources by hosting
+                    "applications": len({held_by[s["name"]] for s in sources if s["name"] in held_by}),
+                    "hosting": {h: hosting[h] for h in ("on_prem", "cloud", "this_computer", "not_set")},
+                    "new_by_week": new_by_week},
         "categories": [{"id": c, **categories[c]} for c in category_ids
                        if c != CUSTOM_CATEGORY[0] or any(categories[c].values())],
         # web W83: where each pack's law is from, as the canvas's Policies in Use names it

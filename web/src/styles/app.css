@@ -697,8 +697,11 @@ a.row-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; 
 .ov-attention-list { list-style: none; margin: 0; padding: 0; display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }  /* web W117: 08a's two columns */
 @media (max-width: 640px) { .ov-attention-list { grid-template-columns: minmax(0, 1fr); } }
-.ov-attention-list > li { display: flex; }
-.ov-attention-item { flex: 1; align-items: center; padding: 14px; }
+/* web W129: an item is no longer one link; its action is the design system's outline button */
+.ov-attention-item { display: flex; align-items: center; gap: 12px; padding: 14px; border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--border); }
+.ov-attention-item > a { flex: none; }
+.ov-att-icon { width: 20px; height: 20px; margin-right: 8px; vertical-align: -3px; color: var(--warning-ink); }
 .ov-icon { display: flex; width: 36px; height: 36px; flex: none; align-items: center; justify-content: center;
   border-radius: 10px; }
 .ov-icon svg { width: 18px; height: 18px; }
@@ -707,12 +710,6 @@ a.row-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; 
 .ov-attention-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .ov-attention-title { font-weight: 600; }
 .ov-attention-fix { font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
-/* web W117: the action as an outline button at the row's end (the whole row is the link) */
-.ov-attention-cta { flex: none; display: inline-flex; align-items: center; height: 36px; padding: 0 14px;
-  border-radius: 10px; font-size: 14px; font-weight: 500; color: var(--foreground); background: var(--card);
-  box-shadow: inset 0 0 0 1px var(--border); }
-a.row-link:hover .ov-attention-cta { background: var(--muted); }
-.ov-meta-sub { color: var(--muted-foreground); }
 .ov-half { flex: 1 1 520px; min-width: 0; }
 .ov-row { display: flex; flex-wrap: wrap; gap: 16px; align-items: stretch; }
 .ov-wide { flex: 2 1 560px; min-width: 0; }
@@ -1842,7 +1839,10 @@ td.rs-type.cell-first { padding-left: 36px; }
   .app-bars-track { grid-column: 1 / -1; grid-row: 2; }
   .app-bars-name > * { white-space: normal; }
 }
-.ov-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; }
+.ov-scope { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  margin: 0 0 16px; }
+.ov-scope-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ov-scope-line { margin: 0 0 0 auto; font-size: 13px; color: var(--muted-foreground); }  /* web W129 */
 .ov-scope-label { font-size: 13px; font-weight: 600; color: var(--muted-foreground); }
 .ov-hot-by { margin: 0 0 8px; }
 .es-note { margin: 0; font-size: 12px; color: var(--muted-foreground); }
@@ -2024,3 +2024,68 @@ td.rs-type.cell-first { padding-left: 36px; }
 .wchart-col { border-radius: 8px; }
 .wchart-col:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .wchart-col:hover .wchart-bars, .wchart-col:focus-visible .wchart-bars { background: color-mix(in oklch, var(--muted) 70%, transparent); }
+
+/* web W129 (08a, 08): a key number with what it is made of (components/KpiCard) */
+.kpi-row { margin-bottom: 16px; }
+.kpi-card { display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; min-width: 0; }
+.kpi-card--loading { min-height: 168px; background: linear-gradient(90deg, var(--card), var(--muted), var(--card));
+  background-size: 200% 100%; animation: kpi-shimmer 1.4s ease-in-out infinite; }
+@keyframes kpi-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .kpi-card--loading { animation: none; } }
+.kpi-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.kpi-title { display: flex; flex: 1; align-items: center; gap: 10px; min-width: 0; margin: 0; font-size: 15px; font-weight: 600; }
+.kpi-card--active { box-shadow: inset 0 0 0 2px var(--primary); }  /* web W130: the table is sorted by it */
+.kpi-action { flex: none; padding: 4px 6px; border: 0; border-radius: 6px; background: none; font: inherit;
+  font-size: 12px; font-weight: 600; color: var(--link); cursor: pointer; }
+.kpi-action:hover { text-decoration: underline; }
+.kpi-action:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.kpi-action[aria-pressed="true"] { color: var(--muted-foreground); cursor: default; text-decoration: none; }
+.kpi-squares { display: flex; flex-wrap: wrap; gap: 4px; }
+.kpi-square { width: 18px; height: 18px; border-radius: 4px; }
+.kpi-tops { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr) 72px auto;
+  gap: 4px 10px; align-items: center; font-size: 12px; }
+.kpi-tops li { display: contents; }
+.kpi-tops-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
+.kpi-reasons { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 12px; }
+.kpi-reasons li { display: flex; align-items: center; gap: 6px; color: var(--muted-foreground); }
+.kpi-reasons .num { margin-left: auto; color: var(--foreground); font-weight: 600; }
+.kpi-icon { display: inline-flex; flex: none; padding: 8px; border-radius: 10px; }
+.kpi-icon svg { width: 18px; height: 18px; }
+.kpi-link { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 8px; min-width: 0;
+  color: var(--foreground); text-decoration: none; border-radius: 6px; }
+a.kpi-link:hover { color: var(--link); }
+a.kpi-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.kpi-link svg { width: 18px; height: 18px; flex: none; color: var(--muted-foreground); }
+.kpi-value { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin: 0; }
+.kpi-number { font-size: 30px; line-height: 1.1; font-weight: 700; letter-spacing: -0.01em; }
+.kpi-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px;
+  font-size: 12px; font-weight: 600; white-space: nowrap; }
+.kpi-tone--blue { background: var(--cat-pi-tint); color: var(--cat-pi-ink); }
+.kpi-tone--green { background: var(--success-subtle); color: var(--success-ink); }
+.kpi-tone--violet { background: var(--cat-sens-tint); color: var(--cat-sens-ink); }
+.kpi-tone--warning { background: var(--cat-pfi-tint); color: var(--warning-ink); }
+.kpi-tone--destructive { background: var(--risk-high-tint); color: var(--destructive); }
+.kpi-tone--muted { background: var(--muted); color: var(--muted-foreground); }
+.kpi-sub { margin: -6px 0 0; font-size: 12px; color: var(--muted-foreground); }
+.kpi-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--muted-foreground); }
+.kpi-split { display: flex; height: 8px; gap: 2px; border-radius: 999px; background: var(--border); }
+.kpi-split > span { display: block; height: 100%; min-width: 3px; }
+.kpi-split > span:first-child { border-radius: 999px 0 0 999px; }
+.kpi-split > span:last-child { border-radius: 0 999px 999px 0; }
+.kpi-split > span:only-child { border-radius: 999px; }
+.kpi-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px;
+  color: var(--muted-foreground); }
+.kpi-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.kpi-legend .es-dot { width: 8px; height: 8px; }
+.kpi-legend .cell-strong { color: var(--foreground); }
+.kpi-weeks { display: flex; align-items: flex-end; gap: 4px; height: 32px; }
+.kpi-week { flex: 1; min-width: 6px; border-radius: 4px 4px 2px 2px;
+  background: color-mix(in oklch, var(--cat-sens) 28%, transparent); }
+.kpi-week--now { background: var(--cat-sens); }
+/* web W130: a sortable column header */
+.inv-sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: none; font: inherit;
+  color: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; border-radius: 4px; }
+.inv-sort:hover { color: var(--foreground); }
+.inv-sort:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.inv-sort svg { width: 14px; height: 14px; }
+th.num .inv-sort { margin-left: auto; }

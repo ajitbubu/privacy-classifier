@@ -269,11 +269,30 @@ def objects_of(store: Store, source_id: str, source_kind: str, run_id: str | Non
     return built
 
 
+# web W129 (the user's choice 2026-12-05): a data element is a column (W121), so elements read
+# are counted for tables only, the objects whose connector records their column names
+SKIPPED_COLUMNS = ("binary_columns_skipped", "compound_fields_skipped")
+
+
+def columns_of(metadata: dict[str, Any], coverage: str) -> Counter[str]:
+    """A table's columns: "listed" (every column its connector named), "read" (those its
+    latest read took values from: none for column names only or a failed read, never a skipped
+    binary or compound column) and "tables" (1). Empty for an object that is not a table."""
+    names = metadata.get("column_names")
+    if not isinstance(names, list):
+        return Counter()
+    klass = coverage_class(coverage)
+    skipped = {c for key in SKIPPED_COLUMNS for c in metadata.get(key) or []}
+    read = 0 if klass in ("metadata_only", "failed") else len(set(names) - skipped)
+    return Counter({"tables": 1, "listed": len(names), "read": read})
+
+
 def summary_of(store: Store, source_id: str, source_kind: str,
                run_id: str | None) -> dict[str, Counter[str]]:
     """A source's shapes and object types with their object counts, cached the same way.
     Built in one pass without keeping the object rows. web W111: also its objects by coverage
-    class (a mailbox by its worst-read message), for the Overview's Discovery Coverage."""
+    class (a mailbox by its worst-read message), for the Overview's Discovery Coverage.
+    web W129: its tables' columns listed and read (columns_of)."""
     with _lock:
         cached = _summaries.get(source_id)
         if cached is not None and cached[0] == run_id:
@@ -282,12 +301,14 @@ def summary_of(store: Store, source_id: str, source_kind: str,
     types: Counter[str] = Counter()
     coverage: Counter[str] = Counter()
     size: Counter[str] = Counter()  # web W114: "bytes", and the "files" that had a size
+    elements: Counter[str] = Counter()  # web W129: a table's columns, "listed" and "read"
     assets_now = store.inventory_assets(source_id)
     for r in assets_now:
         known = _size(r["asset_metadata"] or {})
         if known is not None:
             size["bytes"] += known
             size["files"] += 1
+        elements.update(columns_of(r["asset_metadata"] or {}, r["coverage"]))
     if source_kind == "m365mail":
         boxes: dict[str, int] = {}
         for r in assets_now:
@@ -302,7 +323,8 @@ def summary_of(store: Store, source_id: str, source_kind: str,
             shapes[shape] += 1
             types[object_type] += 1
             coverage[coverage_class(r["coverage"])] += 1
-    built = {"shape": +shapes, "object_type": +types, "coverage": +coverage, "size": size}
+    built = {"shape": +shapes, "object_type": +types, "coverage": +coverage, "size": size,
+             "elements": elements}
     with _lock:
         _summaries[source_id] = (run_id, built)
     return built
@@ -410,18 +432,22 @@ SHAPE_ORDER = ("structured", "semi_structured", "unstructured", "mixed", "unknow
 def _measures(store: Store, row: dict[str, Any]) -> dict[str, Any]:
     """web W114: a system's family, the shape most of its objects have (ties in SHAPE_ORDER),
     and its size: the sizes its connector recorded, with how many objects had one (None when
-    none had: a table's size is never guessed)."""
+    none had: a table's size is never guessed). web W130: its data elements (columns_of)."""
     from .dashboard import FAMILIES  # dashboard imports this module
 
     family = FAMILIES.get(row["kind"], "other")
     if row["source_id"] is None:
-        return {"family": family, "shape": None, "size_bytes": None, "sized": 0}
+        return {"family": family, "shape": None, "size_bytes": None, "sized": 0, "elements": None}
     summary = summary_of(store, row["source_id"], row["kind"], row["_run_id"])
     shapes = summary["shape"]
     shape = min(shapes, key=lambda s: (-shapes[s], SHAPE_ORDER.index(s))) if shapes else None
     size = summary.get("size", Counter())
+    elements = summary.get("elements", Counter())
     return {"family": family, "shape": shape,
-            "size_bytes": size["bytes"] if size["files"] else None, "sized": size["files"]}
+            "size_bytes": size["bytes"] if size["files"] else None, "sized": size["files"],
+            # web W130: its tables' columns listed and read; None when it holds no table
+            "elements": ({k: elements[k] for k in ("tables", "listed", "read")}
+                         if elements["tables"] else None)}
 
 
 def _sort_key(row: dict[str, Any]) -> tuple[int, int, int, str]:

@@ -30,7 +30,8 @@ function system(name: string, extra: Partial<System> = {}): System {
            types: [{ entity: "EMAIL", name: "Email address", category: "pi", count: 3, unverified: false, from_column_names: false }],
            needs_action: 3, regulations: ["GDPR"], owner: null, coverage: coverage("complete"), objects: 4,
            newest_ms: NOW - DAY, oldest_ms: NOW - 2 * DAY, family: "relational", shape: "structured",
-           size_bytes: null, sized: 0, application: null, hosting: null, hosting_derived: false, residency: null, ...extra };
+           size_bytes: null, sized: 0, application: null, hosting: null, hosting_derived: false, residency: null,
+           elements: null, ...extra };
 }
 
 function page(systems: System[], extra: Partial<InventoryPage> = {}): InventoryPage {
@@ -112,12 +113,13 @@ describe("Inventory", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Data Ecosystem" })).toBeTruthy();
     const table = await screen.findByRole("table", { name: "Data sources" });
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Data Source", "Status", "Data Objects", "Confidential", "Discovery Coverage", "Size", "Actions"]);
+      "Data Source", "Status", "Data Objects", "Data Elements", "Confidential", "Discovery Coverage", "Size", "Actions"]);
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => within(r).getAllByRole("link")[0].textContent)).toEqual(["HR Postgres", "Finance share", "New CRM"]);
     expect(rows[0].textContent).toContain("Relational Database · Structured");
     expect(rows[0].textContent).toContain("Needs attentionNo owner");  // web W115
-    expect(rows[1].textContent).toContain("1 file failed to read · No owner");
+    // web W130: under the design's 80% coverage target is a reason too
+    expect(rows[1].textContent).toContain("1 file failed to read · Coverage 75%, below the 80% target · No owner");
     expect(within(rows[0]).getByText("SQL database")).toBeTruthy();
     expect(within(rows[0]).getByRole("link", { name: /3 findings need action/ }).getAttribute("href"))
       .toBe("/findings?scope=sources&status=needs_action&source=id-HR%20Postgres");
@@ -131,10 +133,10 @@ describe("Inventory", () => {
     expect(within(rows[2]).getByText("Not scanned yet")).toBeTruthy();
     expect(within(table).queryByText("Low")).toBeNull();
     const figures = screen.getByRole("region", { name: "Key numbers" });  // web W115: the sources shown
-    expect(figures.textContent).toContain("Data Objects5");
-    expect(figures.textContent).toContain("Confidential Findings3");
-    expect(figures.textContent).toContain("Discovery Coverage80%4 of 5 objects discovered");
-    expect(figures.textContent).toContain("Need Attention2");
+    // web W130 (08): the four key numbers
+    expect(within(figures).getByRole("region", { name: "Confidential Findings" }).textContent).toContain("3");
+    expect(within(figures).getByRole("region", { name: "Discovery Coverage" }).textContent).toContain("80%1 of 2 at 100%");
+    expect(within(figures).getByRole("region", { name: "Need Attention" }).textContent).toContain("2of 2 sources");
     const tabs = screen.getByRole("tablist", { name: "Data Ecosystem" });
     expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Data Sources 3", "Data Objects —", "Applications —"]);
   });
@@ -665,7 +667,7 @@ describe("Data display", () => {
     const table = await screen.findByRole("table", { name: "Data sources" });
     const [row] = within(table).getAllByRole("row").slice(1);
     const labels = within(row).getAllByRole("cell").map((c) => c.getAttribute("data-label"));
-    expect(labels).toEqual([null, "Status", "Data Objects", "Confidential", "Discovery Coverage", "Size", "Owner", "Application", "Hosting", "Last Scan", null]);
+    expect(labels).toEqual([null, "Status", "Data Objects", "Data Elements", "Confidential", "Discovery Coverage", "Size", "Owner", "Application", "Hosting", "Last Scan", null]);
   });
 });
 
@@ -679,5 +681,78 @@ describe("fileKind", () => {
   it("names .ppt and .pptx alike", () => {
     expect(fileKind("decks/Q3.PPT")).toEqual({ tag: "PPT", words: "PowerPoint deck" });
     expect(fileKind("decks/q4.pptx")).toEqual(fileKind("decks/Q3.PPT"));
+  });
+});
+
+// web W130 (08, the user's choice 1A): data elements, sortable columns and the four key numbers
+describe("Data Ecosystem key numbers and order", () => {
+  const cov = (complete: number, failed = 0) =>
+    coverage(failed ? "failed" : "complete", { counts: { failed, partial: 0, metadata_only: 0, sampled: 0, complete } });
+  const ROWS = [
+    system("core-db", { needs_action: 40, elements: { tables: 3, listed: 30, read: 24 }, coverage: cov(3), owner: { owner: "Asha", set_by: "a", set_ms: 1 } }),
+    system("crm", { needs_action: 90, elements: { tables: 2, listed: 10, read: 10 }, coverage: cov(9, 1), owner: { owner: "Ravi", set_by: "a", set_ms: 1 } }),
+    system("share", { kind: "fs", needs_action: 5, elements: null, coverage: cov(2, 3) }),
+  ];
+  const names = (table: HTMLElement) => within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("link")[0].textContent);
+
+  it("shows each source's columns read of listed, and says why a folder has none", async () => {
+    mockFetch({ "GET /v1/inventory": page(ROWS) });
+    renderAt("/inventory");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows[1].textContent).toContain("24 of 30columns in 3 tables");
+    expect(rows[2].textContent).toContain("No tables");
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    expect(within(kpis).getByRole("region", { name: "Data Elements Processed" }).textContent)
+      .toContain("3485% of listed");  // 34 of 40 columns, rounded down
+  });
+
+  it("sorts by a column header, announcing the direction, and keeps it in the address", async () => {
+    mockFetch({ "GET /v1/inventory": page(ROWS) });
+    renderAt("/inventory");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    expect(names(table)).toEqual(["crm", "core-db", "share"]);  // confidential, most first
+    expect(within(table).getByRole("columnheader", { name: "Confidential" }).getAttribute("aria-sort")).toBe("descending");
+    await userEvent.click(within(table).getByRole("button", { name: "Discovery Coverage" }));
+    expect(names(table)).toEqual(["share", "crm", "core-db"]);  // 40%, 90%, 100%: lowest first
+    expect(within(table).getByRole("columnheader", { name: "Discovery Coverage" }).getAttribute("aria-sort")).toBe("ascending");
+    expect(screen.getByText(/Sorted by discovery coverage, lowest first\./)).toBeTruthy();
+    await userEvent.click(within(table).getByRole("button", { name: /Discovery Coverage/ }));
+    expect(names(table)).toEqual(["core-db", "crm", "share"]);
+    await userEvent.click(within(table).getByRole("button", { name: "Data Elements" }));
+    expect(names(table)).toEqual(["core-db", "crm", "share"]);  // 24, 10, then the source with no tables
+  });
+
+  it("sorts from a key number's action, and Show them narrows to the sources needing attention", async () => {
+    mockFetch({ "GET /v1/inventory": page(ROWS) });
+    renderAt("/inventory");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    const coverageCard = within(kpis).getByRole("region", { name: "Discovery Coverage" });
+    expect(coverageCard.textContent).toContain("1 of 3 at 100%");
+    expect(within(coverageCard).getByRole("list", { name: "Sources by discovery coverage" }).textContent).toBe("95%+180-94%1Under 80%1");
+    await userEvent.click(within(coverageCard).getByRole("button", { name: "Lowest first" }));
+    expect(names(table)).toEqual(["share", "crm", "core-db"]);
+    expect(within(coverageCard).getByRole("button", { name: "Sorted" }).getAttribute("aria-pressed")).toBe("true");
+    const attention = within(kpis).getByRole("region", { name: "Need Attention" });
+    expect(within(attention).getByRole("list", { name: "Sources by reason" }).textContent)
+      .toBe("Coverage under 80%1No owner1A read failed2Partly read0");
+    await userEvent.click(within(attention).getByRole("button", { name: "Show them" }));
+    expect(names(screen.getByRole("table", { name: "Data sources" }))).toEqual(["share", "crm"]);  // still lowest first
+  });
+
+  it("holds the key numbers' place while loading, and leaves them out when the list fails", async () => {
+    mockFetch({ "GET /v1/inventory": page(ROWS) });
+    const { unmount } = renderAt("/inventory");
+    const loading = screen.getByRole("region", { name: "Key numbers" });
+    expect(loading.getAttribute("aria-busy")).toBe("true");
+    expect(loading.querySelectorAll(".kpi-card--loading")).toHaveLength(4);
+    await screen.findByRole("region", { name: "Data Elements Processed" });
+    expect(screen.getByRole("region", { name: "Key numbers" }).getAttribute("aria-busy")).toBeNull();
+    unmount();
+    mockFetch({ "GET /v1/inventory": new Response(JSON.stringify({ detail: { code: "internal_error" } }), { status: 500 }) });
+    renderAt("/inventory");
+    await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByRole("region", { name: "Key numbers" })).toBeNull();
   });
 });

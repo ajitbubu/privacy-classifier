@@ -167,3 +167,17 @@ def test_the_objects_route_filters_and_counts(client):  # noqa: F811
                       headers={"X-API-Key": KEYS["viewer"]}).json()
     assert body == {"objects": [], "total": 0, "offset": 0, "page": 10,
                     "statuses": {"discovered": 0, "partly_read": 0, "failed": 0}}
+
+
+# --- web W130 (08, the user's choice 1A): a source's data elements are its tables' columns --------
+
+def test_a_source_carries_its_tables_columns_listed_and_read(store):  # noqa: F811
+    db = store.ensure_source("core", "sql")
+    run(store, db, [(record("people", metadata={"kind": "table", "column_names": ["id", "email", "photo"],
+                                                "binary_columns_skipped": ["photo"]}), []),
+                    (record("cards", "metadata_only", {"kind": "table", "column_names": ["pan", "cvv"]}), [])])
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("a.csv"), [])])
+    rows = systems(store)
+    assert rows["core"]["elements"] == {"tables": 2, "listed": 5, "read": 2}
+    assert rows["share"]["elements"] is None  # a folder holds no table: no elements, never 0 of 0

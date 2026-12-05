@@ -11,6 +11,10 @@ far they were read. Counts only, from what scans already record: no value, name 
   never "in full". Upload items and source values are not counted here (web K15).
 - web W117 (08a's Data Objects grouped by type): objects by the inventory's object type too
   (table, collection, file, record file, mailbox), an upload's file a file.
+- web W129 (the user's choice 2026-12-05, 08a's Data Elements Scanned): a data element is a
+  column (W121), so elements are counted in tables only: columns listed and read
+  (inventory.columns_of). Collections, files and mailboxes are counted as objects, never as
+  elements; upload files are never elements.
 """
 
 from collections import Counter
@@ -66,8 +70,10 @@ def estate(store: Store, sources: list[dict[str, Any]], upload_shapes: Counter[s
     reads: Counter[str] = Counter()
     runs = store.latest_finished_runs()
     source_objects = 0
+    elements: Counter[str] = Counter()
     for source in sources:
         summary = inventory.summary_of(store, source["id"], source["kind"], runs.get(source["id"]))
+        elements.update(summary["elements"])
         shapes.update(summary["shape"])
         types.update(summary["object_type"])
         source_objects += sum(summary["shape"].values())
@@ -87,4 +93,6 @@ def estate(store: Store, sources: list[dict[str, Any]], upload_shapes: Counter[s
                     "shapes": [{"id": s, "count": shapes[s]} for s in SHAPE_ORDER if shapes[s]],
                     "types": [{"id": t, "count": types[t]} for t in sorted(types, key=lambda t: (-types[t], t))]},
         "discovery": {"total": sum(reads.values()), **{r: reads[r] for r in READ_ORDER}},
+        # web W129: the connected sources' tables' columns (data elements), listed and read
+        "elements": {k: elements[k] for k in ("tables", "listed", "read")},
     }

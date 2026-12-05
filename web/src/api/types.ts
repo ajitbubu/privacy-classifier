@@ -363,7 +363,9 @@ export type AttentionItem =
   | { kind: "scan_failed"; tone: "destructive"; scan_id: string; scan_name: string }
   | { kind: "secrets"; tone: "warning"; items: number; values: number }
   /** web W117: sources with no owner; source_name is the first by name. */
-  | { kind: "no_owner"; tone: "warning"; count: number; source_name: string };
+  | { kind: "no_owner"; tone: "warning"; count: number; source_name: string }
+  /** web W129: no policy file (or one that can't be used), so no element has a tag */
+  | { kind: "policy_not_set"; tone: "warning"; status: "not_set" | "error"; code?: string };
 
 export interface Overview {
   generated_ms: number;
@@ -371,7 +373,10 @@ export interface Overview {
   last_scan_ms: number | null;
   weeks: { start_ms: number; found: number; redacted: number }[];
   uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
-  sources: { connected: number; failing: number; assets_scanned: number; values: number };
+  sources: { connected: number; failing: number; assets_scanned: number; values: number;
+             /** web W129: applications holding a connected source, sources by hosting, and the
+              *  standing values by the week first found (the weeks' order) */
+             applications: number; hosting: Record<Hosting | "not_set", number>; new_by_week: number[] };
   categories: { id: OverviewCategory; found: number; redacted: number; source_values: number }[];
   /** region: web W83, where the pack's law is from (catalog.PACK_REGIONS). */
   regulations: { id: string; label: string; region?: string | null; found: number; redacted: number; upload_scans: number;
@@ -395,6 +400,8 @@ export interface Overview {
              types: { id: string; count: number }[] };
   /** web W111: objects by how their latest read went; sampled is never "in full". */
   discovery: { total: number; read_in_full: number; sampled: number; partly_read: number; not_read: number };
+  /** web W129: data elements (a table's columns), listed and read; tables only */
+  elements: { tables: number; listed: number; read: number };
   /** web W120: the organization or department the source figures are narrowed to; uploads
    *  belong to no application and are left out then. null: everything. */
   scope: { organization: string | null; department: string | null; applications: number; sources: number } | null;
@@ -599,6 +606,8 @@ export interface InventorySystem {
    *  one its connector makes certain: hosting_derived) and where its data resides */
   application: { id: string; name: string; organization: string | null; department: string | null } | null;
   hosting: Hosting | null; hosting_derived: boolean; residency: string | null;
+  /** web W130: its tables' columns (data elements), listed and read; null when it holds no table */
+  elements: { tables: number; listed: number; read: number } | null;
 }
 /** web W119: where a source is hosted (store.HOSTINGS) */
 export type Hosting = "on_prem" | "cloud" | "this_computer";
@@ -697,7 +706,10 @@ export interface InventoryQuery {
   view?: "ownership" | "all";  // web W115: the Data Sources tab's columns (the page's)
   /** web W119: an application id or "none", an organization, a department, a hosting or "not_set" */
   application?: string; organization?: string; department?: string; hosting?: Hosting | "not_set";
+  /** web W130: the Data Sources tab's order (the page's): a column and its direction */
+  sort?: SourceSort; dir?: "asc" | "desc";
 }
+export type SourceSort = "confidential" | "coverage" | "elements";
 
 /** gap T74: Detection Preview before the scan: one file's first place as shapes, each
  *  candidate with the levels that keep it (the browser narrows to the person's choices). */

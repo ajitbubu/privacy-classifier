@@ -44,3 +44,16 @@ export function formatAgo(ms: number, now = Date.now()): string {
   if (days < 30) return days === 1 ? "Yesterday" : `${days} days ago`;
   return formatDate(ms);
 }
+
+/** web W129: a count as a chip writes it: exact below 10,000, else short (243K, 1.4M), never
+ *  rounded up past what it is (999,950 is 999K, not 1M; tenths below 100 of a unit). */
+export function compact(n: number): string {
+  if (Math.abs(n) < 10_000) return n.toLocaleString("en-US");
+  for (const [size, unit] of [[1e9, "B"], [1e6, "M"], [1e3, "K"]] as const) {
+    if (Math.abs(n) >= size) {
+      const tenths = Math.floor((n / size) * 10) / 10;
+      return `${tenths >= 100 ? Math.floor(tenths) : tenths}${unit}`;
+    }
+  }
+  return String(n);
+}

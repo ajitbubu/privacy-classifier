@@ -635,13 +635,14 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
 
 # web W26 (PRD V4): the Overview page in one read
 @app.get("/v1/overview", dependencies=[Depends(authenticate)], response_model=None)
-def get_overview(weeks: int = Query(default=8, ge=1, le=26),
+def get_overview(request: Request, weeks: int = Query(default=8, ge=1, le=26),
                  organization: str | None = Query(default=None, max_length=OWNER_MAX),
                  department: str | None = Query(default=None, max_length=OWNER_MAX),
                  up: Uploads = Depends(uploads)) -> Any:
     # web W120: an organization or department narrows the source figures; uploads left out
     return build_overview(up.store, int(time.time() * 1000), weeks, organization=organization or None,
-                          department=department or None)
+                          department=department or None,
+                          policy_path=request.app.state.settings.policy_path)  # web W129
 
 
 # web W22: scheduled sources, their schedule and latest run (read-only; jobs stay in files)

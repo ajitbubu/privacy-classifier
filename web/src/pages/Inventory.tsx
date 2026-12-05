@@ -2,12 +2,15 @@
  * The Data Inventory (web W63), laid out as the Data Ecosystem design (web W114) and its
  * redesign (web W115): two tabs, Data Sources and Data Objects, each searchable and in pages.
  *
- * Data Sources: four figures for the sources shown (data objects, confidential findings,
- * discovery coverage, how many need attention), then one row per source, most confidential
- * findings first: its connector, family and shape, its state in a word and why (needs
- * attention: a read failed or nobody owns it), objects, findings needing action, how far
- * discovery got, the size its connector recorded, and Run Discovery. Discovery, Ownership and
- * All Columns choose the columns. Opening a source shows its objects (InventorySystem).
+ * Data Sources: four key numbers for the sources shown, as the user's 08 draws them (web W130,
+ * EcosystemKpis: data elements processed, confidential findings, discovery coverage, how many need
+ * attention), then one row per source, most confidential findings first unless a header or a
+ * card sorts it otherwise: its connector, family and shape, its state in a word and why (needs
+ * attention: a read failed, nobody owns it or coverage is under the 80% target), objects, data
+ * elements (a table's columns read of those listed; a source without tables has none), findings
+ * needing action, how far discovery got, the size its connector recorded, and Run Discovery.
+ * Discovery, Ownership and All Columns choose the columns. Opening a source shows its objects
+ * (InventorySystem).
  *
  * Data Objects: every object by discovery status (cards that filter), source and type, each with
  * its findings; a name opens its data types (ElementsDialog).
@@ -17,21 +20,23 @@
  * application, hosting and residency, and More Filters narrows by them.
  *
  * Uploaded files are a row of their own (InventoryUploads), never counted among the sources nor
- * added into a source's numbers (web K15). The design's data element counts, ids and "configured"
- * counts have no definition or data behind them yet, so they are left out. Counts, data types and
+ * added into a source's numbers (web K15). The design's ids and "configured" counts have no
+ * definition or data behind them yet, so they are left out. Counts, data types and
  * masked names only; never a value.
  *
  * The view lives in the address (tab, filters, columns, page), so Back and a pasted link keep it.
  * It loads when opened and on Refresh; it never polls (the data changes when a scan finishes).
  */
-import { Boxes, Eye, List, Play, Plus, RefreshCw, ScanSearch, ShieldAlert, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, Eye, List, Play, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
 import type {
-  InventoryAnyObject, InventoryOwner, InventoryPage, InventoryStatus, InventorySystem, InventoryUploadsPage, SourceView,
+  InventoryAnyObject, InventoryOwner, InventoryPage, InventoryStatus, InventorySystem, InventoryUploadsPage, SourceSort,
+  SourceView,
 } from "../api/types";
+import { EcosystemKpis } from "../components/EcosystemKpis";
 import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
@@ -48,8 +53,8 @@ import { ElementsDialog } from "./InventoryElements";
 import {
   capital, counted, DEFAULT_LIMIT, discovered, DiscoveryStatus, ExportMenu, FAMILY_LABEL, GROUP_LABEL, HEALTH_LABEL,
   HealthBadge, isFiltered, kindOf, LastScanned, objectNoun, OwnerCell, Pager, percent, plural, recordsNoun,
-  SHAPE_LABEL, ShareBar, type SourceHealth, sourceHealth, sizeText, STATUS_LABEL, STATUSES, TYPE_LABEL, TypeFilter,
-  useInventoryQuery,
+  SHAPE_LABEL, ShareBar, type SourceHealth, sourceHealth, sizeText, sortDir, sourceOrder, STATUS_LABEL, STATUSES,
+  TYPE_LABEL, TypeFilter, useInventoryQuery,
 } from "./inventoryParts";
 import { CONNECTORS } from "./Sources";
 
@@ -59,6 +64,14 @@ let lastOpened: string | null = null;
 type Columns = "discovery" | "ownership" | "all";
 const COLUMN_LABEL: Record<Columns, string> = { discovery: "Discovery", ownership: "Ownership", all: "All Columns" };
 const HEALTHS: SourceHealth[] = ["attention", "partly", "discovered", "not_scanned", "nothing_listed"];
+// web W130: the order in words, and in the address (unset for each column's own direction)
+const SORT_TEXT: Record<string, string> = {
+  "confidential:desc": "Sorted by confidential findings, most first.", "confidential:asc": "Sorted by confidential findings, fewest first.",
+  "coverage:asc": "Sorted by discovery coverage, lowest first.", "coverage:desc": "Sorted by discovery coverage, highest first.",
+  "elements:desc": "Sorted by data elements read, most first.", "elements:asc": "Sorted by data elements read, fewest first.",
+};
+const sortParams = (sort: SourceSort, dir: "asc" | "desc") =>
+  ({ sort: sort === "confidential" ? undefined : sort, dir: dir === sortDir(sort) ? undefined : dir });
 /** Every filter of the Data Sources tab unset (web W119 adds the business context). */
 const NO_FILTERS = { type: [], kind: undefined, q: undefined, high_risk: false, not_fully_read: false,
                      group: undefined, value: undefined, family: undefined, health: undefined,
@@ -144,6 +157,7 @@ function UploadsRow({ uploads, columns }: { uploads: InventoryUploadsPage["summa
       <TableCell data-label="Status"><span className="cell-sub">Counted apart from the sources</span></TableCell>
       {discovery && <>
         <TableCell data-label="Data Objects" className="num">{format(uploads.files)}</TableCell>
+        <TableCell data-label="Data Elements"><span className="cell-stack"><span aria-hidden="true">—</span><span className="cell-sub">Files are objects</span></span></TableCell>
         <TableCell data-label="Confidential" className="num" title="Items found in uploaded files, counted apart from the sources' values">{format(uploads.findings)}</TableCell>
         <TableCell data-label="Discovery Coverage">
           <span className="cell-stack inv-cov">
@@ -167,13 +181,48 @@ function UploadsRow({ uploads, columns }: { uploads: InventoryUploadsPage["summa
   );
 }
 
-function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, sources }: {
+/** web W130: a column header that sorts: its direction announced (aria-sort), a click flips it. */
+function SortHead({ id, label, sort, dir, onSort, className, title }: {
+  id: SourceSort; label: string; sort?: SourceSort; dir?: "asc" | "desc"; className?: string; title?: string;
+  onSort?: (sort: SourceSort, dir: "asc" | "desc") => void;
+}) {
+  if (!onSort || !sort) return <TableHead className={className} title={title}>{label}</TableHead>;
+  const on = sort === id;
+  const current = sortDir(id, on ? dir : undefined);
+  const next = on ? (current === "asc" ? "desc" : "asc") : current;
+  return (
+    <TableHead className={className} title={title}
+               aria-sort={on ? (current === "asc" ? "ascending" : "descending") : undefined}>
+      <button type="button" className="inv-sort" onClick={() => onSort(id, next)}>
+        {label}{on && (current === "asc" ? <ArrowUp aria-hidden="true" /> : <ArrowDown aria-hidden="true" />)}
+      </button>
+    </TableHead>
+  );
+}
+
+/** web W130: a source's data elements (its tables' columns), or why it has none. */
+function Elements({ row }: { row: InventorySystem }) {
+  if (row.state === "not_scanned_yet") return <span className="cell-sub">—</span>;
+  if (!row.elements) return <span className="cell-stack"><span aria-hidden="true">—</span><span className="cell-sub">No tables</span></span>;
+  const { read, listed } = row.elements;
+  return (
+    <span className="cell-stack inv-cov">
+      <span className="inv-cov-top"><span className="num"><strong>{format(read)}</strong> of {format(listed)}</span></span>
+      <ShareBar part={read} total={listed} />
+      <span className="cell-sub">columns in {counted(row.elements.tables, "table")}</span>
+    </span>
+  );
+}
+
+function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, sources, sort, dir, onSort }: {
   rows: InventorySystem[]; label: string; canEdit: boolean; types: string[]; columns: Columns;
   onOwner: (name: string, owner: InventoryOwner) => void;
   uploads?: InventoryUploadsPage["summary"] | null; sources: SourceView[];
+  sort?: SourceSort; dir?: "asc" | "desc"; onSort?: (sort: SourceSort, dir: "asc" | "desc") => void;
 }) {
   const discovery = columns !== "ownership";
   const ownership = columns !== "discovery";
+  const sorting = { sort, dir, onSort };
   return (
     <div className="inv-table table-scroll">
       <Table aria-label={label}>
@@ -183,8 +232,10 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
             <TableHead>Status</TableHead>
             {discovery && <>
               <TableHead className="num">Data Objects</TableHead>
-              <TableHead className="num" title="Findings in the latest read nobody has marked not sensitive">Confidential</TableHead>
-              <TableHead>Discovery Coverage</TableHead>
+              <SortHead id="elements" label="Data Elements" {...sorting} title="Columns read of those listed, in tables" />
+              <SortHead id="confidential" label="Confidential" className="num" {...sorting}
+                        title="Findings in the latest read nobody has marked not sensitive" />
+              <SortHead id="coverage" label="Discovery Coverage" {...sorting} />
               <TableHead className="num">Size</TableHead>
             </>}
             {ownership && <><TableHead>Owner</TableHead><TableHead>Application</TableHead><TableHead>Hosting</TableHead>
@@ -203,6 +254,7 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
                 <TableCell data-label="Status"><Health row={row} /></TableCell>
                 {discovery && <>
                   <TableCell data-label="Data Objects" className="num">{scanned ? format(row.objects) : "—"}</TableCell>
+                  <TableCell data-label="Data Elements"><Elements row={row} /></TableCell>
                   <TableCell data-label="Confidential" className="num">
                     {scanned ? (
                       <span className="cell-stack">
@@ -246,28 +298,6 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
         </TableBody>
       </Table>
     </div>
-  );
-}
-
-/** The four figures for the sources shown (the uploaded files are not among them, web K15). */
-function SourceFigures({ rows }: { rows: InventorySystem[] }) {
-  const scanned = rows.filter((r) => r.state === "scanned" && r.coverage);
-  let read = 0;
-  let total = 0;
-  for (const r of scanned) { const d = discovered(r.coverage!); read += d.read; total += d.total; }
-  const findings = scanned.reduce((n, r) => n + r.needs_action, 0);
-  const attention = rows.filter((r) => sourceHealth(r).health === "attention").length;
-  return (
-    <section aria-label="Key numbers" className="kpis">
-      <StatCard label="Data Objects" tone="sky" icon={<Boxes aria-hidden="true" />} value={format(total)}
-                hint={<span className="kpi-hint">In {counted(scanned.length, "scanned source")}</span>} />
-      <StatCard label="Confidential Findings" tone="violet" icon={<ShieldAlert aria-hidden="true" />} value={format(findings)}
-                hint={<span className="kpi-hint">Need action, in the latest reads</span>} />
-      <StatCard label="Discovery Coverage" tone="green" icon={<ScanSearch aria-hidden="true" />} value={percent(read, total)}
-                hint={<span className="kpi-hint">{format(read)} of {counted(total, "object")} discovered</span>} />
-      <StatCard label="Need Attention" tone="blue" icon={<TriangleAlert aria-hidden="true" />} value={format(attention)}
-                hint={<span className="kpi-hint">A failed read or no owner</span>} />
-    </section>
   );
 }
 
@@ -407,11 +437,6 @@ function Skeleton() {
   );
 }
 
-/** Most confidential findings first (the design's sort); not yet and no longer scanned last. */
-const RANK = { scanned: 0, not_scanned_yet: 1, no_longer_scanned: 2 } as const;
-const byFindings = (a: InventorySystem, b: InventorySystem) =>
-  RANK[a.state] - RANK[b.state] || b.needs_action - a.needs_action || a.name.localeCompare(b.name);
-
 export function Inventory() {
   const [query, update] = useInventoryQuery();
   const canEdit = useCan()("admin");
@@ -423,6 +448,7 @@ export function Inventory() {
   // the systems list is paged and narrowed by family and state here: its own request ignores them
   const listQuery = { ...query, tab: undefined, offset: undefined, limit: undefined, status: undefined,
                       system: undefined, family: undefined, health: undefined, view: undefined,
+                      sort: undefined, dir: undefined,
                       ...(tab === "objects" ? { q: undefined, object_type: undefined } : {}),
                       ...(tab === "applications" ? NO_FILTERS : {}) };
   const listKey = JSON.stringify(listQuery);
@@ -466,7 +492,7 @@ export function Inventory() {
   const chosen = query.type ?? [];
   const shown = useMemo(() => (view?.systems ?? [])
     .filter((s) => (!query.family || s.family === query.family) && (!query.health || sourceHealth(s).health === query.health))
-    .sort(byFindings), [view, query.family, query.health]);
+    .sort(sourceOrder(query.sort, query.dir)), [view, query.family, query.health, query.sort, query.dir]);
   const families = useMemo(() => [...new Set((view?.systems ?? []).map((s) => s.family))], [view]);
   const filtered = isFiltered(query) || Boolean(query.family || query.health);
   const hasMail = Boolean(view?.systems.some((s) => s.kind === "m365mail"));
@@ -509,7 +535,17 @@ export function Inventory() {
         </TabsList>
       </PageHeader>
 
-      {tab === "sources" && view && <SourceFigures rows={shown} />}
+      {/* web W130 (08): the four key numbers for the sources shown */}
+      {tab === "sources" && view && (
+        <EcosystemKpis rows={shown} sort={query.sort ?? "confidential"} dir={query.dir}
+                       onSort={(sort, dir) => update({ ...sortParams(sort, dir), offset: undefined })}
+                       onShowAttention={() => update({ health: "attention" })} />
+      )}
+      {tab === "sources" && !view && !error && (
+        <section aria-label="Key numbers" className="kpis kpi-row" aria-busy="true">
+          {[0, 1, 2, 3].map((i) => <div key={i} className="card kpi-card kpi-card--loading" />)}
+        </section>
+      )}
       {tab === "objects" && view && (
         <ObjectsTab query={query} update={update} systems={view.systems} limit={limit} />
       )}
@@ -525,7 +561,7 @@ export function Inventory() {
               <h2 className="section-title">Data Sources</h2>
               <p className="muted section-lede">
                 {counted(shown.length, "source")}{view ? ` · ${counted(shown.reduce((n, s) => n + s.objects, 0), "data object")}` : ""}.
-                {" "}Sorted by confidential findings, most first. Uploaded files are a row of their own, never counted among the sources.
+                {" "}{SORT_TEXT[`${query.sort ?? "confidential"}:${sortDir(query.sort ?? "confidential", query.dir)}`]} Uploaded files are a row of their own, never counted among the sources.
               </p>
             </div>
             <div className="inv-seg" role="group" aria-label="Columns">
@@ -630,7 +666,9 @@ export function Inventory() {
           {view && (shown.length > 0 || showUploads) && !groups && (
             <>
               <SystemsTable rows={page} label="Data sources" canEdit={canEdit} onOwner={setOwner} types={chosen}
-                            uploads={showUploads ? upload : null} columns={columns} sources={sourceList} />
+                            uploads={showUploads ? upload : null} columns={columns} sources={sourceList}
+                            sort={query.sort ?? "confidential"} dir={query.dir}
+                            onSort={(sort, dir) => update({ ...sortParams(sort, dir), offset: undefined })} />
               <Pager offset={offset} shown={page.length} total={shown.length} limit={limit} noun="sources"
                      onOffset={(n) => update({ offset: n || undefined })}
                      onLimit={(n) => update({ limit: n === DEFAULT_LIMIT ? undefined : n })} />
