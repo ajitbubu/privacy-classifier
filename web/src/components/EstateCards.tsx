@@ -182,7 +182,8 @@ function EstateCard({ id, icon, title, action, children }: {
 }
 
 export function EstateCards({ data }: { data: Overview }) {
-  const [scope, setScope] = useState<"uploads" | "sources">("uploads");
+  const [chosen, setScope] = useState<"uploads" | "sources">("uploads");
+  const scope = data.scope ? "sources" : chosen;  // web W120: uploads are left out of a narrowed view
   const [group, setGroup] = useState<"type" | "shape">("type");
   const families: Slice[] = data.source_families.map((f, i) => ({
     key: f.id, label: FAMILY_LABELS[f.id], count: f.count, color: SERIES[i % SERIES.length] }));
@@ -234,10 +235,12 @@ export function EstateCards({ data }: { data: Overview }) {
 
       <EstateCard id="es-cats" icon={<ShieldCheck />} title="Sensitive Data by Category"
                   action={<Button variant="link" as={Link} to={`/findings${scope === "sources" ? "?scope=sources" : ""}`}>View All Types</Button>}>
-        <TabsList variant="line" className="tabs44" aria-label="Count found in">
-          <TabsTrigger active={scope === "uploads"} onSelect={() => setScope("uploads")}>Uploads</TabsTrigger>
-          <TabsTrigger active={scope === "sources"} onSelect={() => setScope("sources")}>Connected Sources</TabsTrigger>
-        </TabsList>
+        {!data.scope && (
+          <TabsList variant="line" className="tabs44" aria-label="Count found in">
+            <TabsTrigger active={scope === "uploads"} onSelect={() => setScope("uploads")}>Uploads</TabsTrigger>
+            <TabsTrigger active={scope === "sources"} onSelect={() => setScope("sources")}>Connected Sources</TabsTrigger>
+          </TabsList>
+        )}
         {scope === "uploads" ? (
           <>
             {/* web W117 (08a): found, redacted and what still needs a decision (awaiting review), in items */}

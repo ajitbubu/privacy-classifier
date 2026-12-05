@@ -1816,6 +1816,35 @@ td.rs-type.cell-first { padding-left: 36px; }
 .es-split > span:first-child { border-radius: 999px 0 0 999px; }
 .es-split > span:last-child { border-radius: 0 999px 999px 0; }
 .es-split > span:only-child { border-radius: 999px; }
+/* web W120: sensitive values by application, every bar on the All row's scale */
+.es-legend-row { list-style: none; margin: 4px 0 12px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px;
+  font-size: 13px; color: var(--muted-foreground); }
+.es-legend-row li { display: inline-flex; align-items: center; gap: 6px; }
+.app-bars { list-style: none; margin: 0; padding: 0; display: grid; row-gap: 14px; column-gap: 16px;
+  grid-template-columns: minmax(120px, 220px) minmax(0, 1fr) auto; }
+.app-card { container-type: inline-size; }
+.app-bars li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; }
+.app-bars-name { min-width: 0; }
+.app-bars-name > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.app-bars-name > .cell-sub { white-space: normal; }
+.app-bars-track { display: block; min-width: 0; }
+.app-bars-track .es-split { background: transparent; }
+.app-bars-total { text-align: right; min-width: 4ch; }
+.app-bars-all { padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.app-bars-hint { margin: 12px 0 0; }
+.app-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.app-table th, .app-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+.app-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.app-table thead th { font-size: 12px; color: var(--muted-foreground); font-weight: 600; }
+@container (max-width: 520px) {
+  .app-bars { grid-template-columns: minmax(0, 1fr) auto; row-gap: 16px; }
+  .app-bars li { row-gap: 6px; }
+  .app-bars-track { grid-column: 1 / -1; grid-row: 2; }
+  .app-bars-name > * { white-space: normal; }
+}
+.ov-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 16px; }
+.ov-scope-label { font-size: 13px; font-weight: 600; color: var(--muted-foreground); }
+.ov-hot-by { margin: 0 0 8px; }
 .es-note { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 /* web W116: on a narrow card a bar gets its own line under its name, long names wrap, and the
    figures sit in two columns without a divider at the start of a line */

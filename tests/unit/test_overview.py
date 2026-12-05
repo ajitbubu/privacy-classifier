@@ -186,9 +186,8 @@ def test_no_value_is_in_the_overview(env, tmp_path):  # noqa: F811
         assert value not in text
 
 
-@pytest.mark.parametrize("weeks, status", [(0, 422), (27, 422), (4, 200)])
-def test_the_route_bounds_the_period(monkeypatch, tmp_path, weeks, status):
-    from test_upload_api import AUTH, KEY
+def route_client(monkeypatch, tmp_path):
+    from test_upload_api import KEY
 
     import pii_app.api.routes as api
     from pii_app.store import store as store_mod
@@ -206,8 +205,64 @@ def test_the_route_bounds_the_period(monkeypatch, tmp_path, weeks, status):
                         "PII_OCR": "off"}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("PII_API_KEYS_FILE", raising=False)
-    with TestClient(api.app) as client:
+    return TestClient(api.app)
+
+
+@pytest.mark.parametrize("weeks, status", [(0, 422), (27, 422), (4, 200)])
+def test_the_route_bounds_the_period(monkeypatch, tmp_path, weeks, status):
+    from test_upload_api import AUTH
+
+    with route_client(monkeypatch, tmp_path) as client:
         response = client.get(f"/v1/overview?weeks={weeks}", headers=AUTH)
     assert response.status_code == status
     if status == 200:
         assert len(response.json()["weeks"]) == 4
+
+
+# --- web W120: the Overview by organization and department, and by application -------------
+
+def test_applications_are_compared_and_an_organization_narrows_the_sources(env, tmp_path):  # noqa: F811
+    store, storage = env
+    scanned(store, storage, [EMAIL_TEXT])
+    scheduled(store, tmp_path, name="payroll-db")
+    scheduled(store, tmp_path, text="Mail ravi.k@example.org\n", name="claims")
+    scheduled(store, tmp_path, text="nothing here\n", name="loose")
+    payroll = store.save_application(None, "Payroll", "Acme India", "HR", None, "admin")
+    claims = store.save_application(None, "Claims", "Acme UK", "Finance", None, "admin")
+    store.save_application(None, "Empty", "Acme India", "Legal", None, "admin")
+    store.set_source_context("payroll-db", payroll["id"], None, None, "admin")
+    store.set_source_context("claims", claims["id"], None, None, "admin")
+
+    view = overview(store, int(time.time() * 1000), 8)
+    assert view["scope"] is None and view["uploads"]["found"] == 1
+    rows = {r["name"]: r for r in view["by_application"]}
+    assert [r["name"] for r in view["by_application"]] == ["Payroll", "Claims", None]  # most values, none last
+    assert rows["Payroll"]["risk"] == "high" and rows["Payroll"]["sources"] == 1
+    assert rows["Payroll"]["values"] == sum(c["count"] for c in rows["Payroll"]["categories"])
+    assert rows["Claims"]["organization"] == "Acme UK" and rows["Claims"]["top_category"] == "pi"
+    assert (rows[None]["id"], rows[None]["sources"], rows[None]["values"], rows[None]["risk"]) == (None, 1, 0, None)
+    assert "Empty" not in rows  # an application with no connected source
+
+    india = overview(store, int(time.time() * 1000), 8, organization="Acme India")
+    assert india["scope"] == {"organization": "Acme India", "department": None, "applications": 2, "sources": 1}
+    assert india["sources"]["connected"] == 1 and india["sources"]["values"] == rows["Payroll"]["values"]
+    assert india["uploads"]["found"] == 0 and india["uploads"]["files"] == 0  # uploads belong to no application
+    assert all(h["kind"] == "source" for h in india["hotspots"]) and len(india["hotspots"]) == 1
+    assert [r["name"] for r in india["by_application"]] == ["Payroll"]
+    assert india["objects"]["upload_files"] == 0
+    assert {"kind": "no_owner", "tone": "warning", "count": 1, "source_name": "payroll-db"} in india["attention"]
+    finance = overview(store, int(time.time() * 1000), 8, department="Finance")
+    assert [r["name"] for r in finance["by_application"]] == ["Claims"]
+    nobody = overview(store, int(time.time() * 1000), 8, organization="Acme India", department="Finance")
+    assert nobody["sources"]["connected"] == 0 and nobody["scope"]["applications"] == 0
+    assert nobody["by_application"] == [] and nobody["hotspots"] == []
+
+
+def test_the_route_narrows_by_organization_and_department(monkeypatch, tmp_path):
+    from test_upload_api import AUTH
+
+    with route_client(monkeypatch, tmp_path) as client:
+        body = client.get("/v1/overview?organization=Acme%20India&department=HR", headers=AUTH).json()
+        assert body["scope"] == {"organization": "Acme India", "department": "HR", "applications": 0, "sources": 0}
+        assert client.get("/v1/overview?organization=", headers=AUTH).json()["scope"] is None
+        assert client.get(f"/v1/overview?department={'x' * 201}", headers=AUTH).status_code == 422

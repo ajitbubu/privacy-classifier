@@ -146,7 +146,10 @@ export const api = {
     request<Policy>("PUT", `/v1/policies/${id}`, policy),  // web W50
   health: () => request<Health>("GET", "/v1/health"),
   // web W26 (PRD V4)
-  overview: (weeks: number) => request<Overview>("GET", `/v1/overview?weeks=${weeks}`),
+  // web W120: an organization or department narrows the source figures (uploads left out)
+  overview: (weeks: number, scope: { organization?: string; department?: string } = {}) =>
+    request<Overview>("GET", `/v1/overview?${new URLSearchParams(
+      Object.entries({ weeks: String(weeks), ...scope }).filter(([, v]) => v) as [string, string][])}`),
   // web W21
   reports: () => request<{ reports: ReportMeta[] }>("GET", "/v1/reports"),
   createReport: (body: NewReport) => request<ReportMeta>("POST", "/v1/reports", body),

@@ -9,6 +9,10 @@ Two kinds of count are kept apart and labelled (web K15):
 
 A number of one kind is never added to a number of the other. Only counts,
 names and fixed codes are returned; no value, masked or otherwise.
+
+web W120: an organization or department narrows every source figure to the sources of the
+applications that name it; uploads belong to no application, so they are left out then (scope
+says so). by_application compares the applications' sources, and those in none.
 """
 
 from collections import Counter
@@ -49,8 +53,18 @@ def _top(counts: Counter[str]) -> str | None:
 
 # web W26 (PRD V4): one aggregate endpoint replacing the mock
 def overview(store: Store, now_ms: int, weeks: int,
-             max_hotspots: int | None = MAX_HOTSPOTS) -> dict[str, Any]:
+             max_hotspots: int | None = MAX_HOTSPOTS, organization: str | None = None,
+             department: str | None = None) -> dict[str, Any]:
     from .dashboard import estate, shape_of_file  # web W111; inventory imports this module
+
+    # web W120: the applications in scope, and each source's application
+    apps = {a["id"]: a for a in store.applications()}
+    held_by = {name: c["application_id"] for name, c in store.source_contexts().items()
+               if c["application_id"] in apps}
+    scoped = organization is not None or department is not None
+    in_scope = {i for i, a in apps.items()
+                if (organization is None or a["organization"] == organization)
+                and (department is None or a["department"] == department)}
 
     packs = {fw: set(pack_entities(fw)) for fw in PACK_LABELS if fw in FRAMEWORKS}
     week_start = now_ms - weeks * WEEK_MS
@@ -75,7 +89,7 @@ def overview(store: Store, now_ms: int, weeks: int,
     upload_reads: Counter[str] = Counter()
 
     last_scan_ms: int | None = None  # web W117: the newest finished scan or source read
-    scans = store.list_scans(limit=MAX_SCANS + 1)
+    scans = [] if scoped else store.list_scans(limit=MAX_SCANS + 1)  # web W120: no uploads
     truncated = len(scans) > MAX_SCANS
     scans = scans[:MAX_SCANS]
     progress = store.scan_progress([s["id"] for s in scans])
@@ -139,6 +153,9 @@ def overview(store: Store, now_ms: int, weeks: int,
                              "top_category": _top(open_by_category), "risk": _risk(tiers)})
 
     sources = store.scheduled_sources()
+    if scoped:
+        sources = [s for s in sources if held_by.get(s["name"]) in in_scope]
+    by_app: dict[str | None, dict[str, Any]] = {}
     failing = []
     source_values = 0
     source_assets = 0
@@ -165,6 +182,11 @@ def overview(store: Store, now_ms: int, weeks: int,
             regulations[fw]["sources"] += 1
         values = sum(by_category.values())
         source_values += values
+        row = by_app.setdefault(held_by.get(source["name"]),
+                                {"sources": 0, "categories": Counter(), "tiers": set()})
+        row["sources"] += 1
+        row["categories"].update(by_category)
+        row["tiers"] |= tiers
         if values:
             hotspots.append({"kind": "source", "id": source["id"], "name": source["name"],
                              "source_kind": source["kind"], "unit": "values",
@@ -195,7 +217,8 @@ def overview(store: Store, now_ms: int, weeks: int,
                           "source_name": unowned[0]})
 
     hotspots.sort(key=lambda h: (RANK[h["risk"]], -h["unredacted"], h["name"]))
-    active.extend(_active_sources(store, now_ms))
+    active.extend(a for a in _active_sources(store, now_ms)
+                  if not scoped or any(s["name"] == a["name"] for s in sources))
     return {
         "generated_ms": now_ms,
         "last_scan_ms": last_scan_ms,
@@ -213,8 +236,31 @@ def overview(store: Store, now_ms: int, weeks: int,
         "active_scans": {"count": len(active), "scans": active[:MAX_ACTIVE]},
         "attention": attention,
         "truncated": truncated,
+        "scope": None if not scoped else {"organization": organization, "department": department,
+                                          "applications": len(in_scope), "sources": len(sources)},
+        "by_application": _by_application(by_app, apps),
         **estate(store, sources, upload_shapes, upload_reads),  # web W111
     }
+
+
+def _by_application(by_app: dict[str | None, dict[str, Any]],
+                    apps: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """web W120: each application with a connected source in scope, then the sources in none
+    (id None): their values by category (most first), the top one and the risk. Values found
+    in a source's latest read; a scan never redacts a source in place."""
+    out = []
+    for app_id, row in by_app.items():
+        app = apps.get(app_id or "")
+        cats: Counter[str] = row["categories"]
+        out.append({"id": app_id, "name": app["name"] if app else None,
+                    "organization": app["organization"] if app else None,
+                    "department": app["department"] if app else None,
+                    "sources": row["sources"], "values": sum(cats.values()),
+                    "categories": [{"id": c, "count": cats[c]}
+                                   for c in sorted(cats, key=lambda c: (-cats[c], c)) if cats[c]],
+                    "top_category": _top(+cats), "risk": _risk(row["tiers"]) if +cats else None})
+    out.sort(key=lambda r: (r["id"] is None, -r["values"], r["name"] or ""))
+    return out
 
 
 def _active_sources(store: Store, now_ms: int) -> list[dict[str, Any]]:

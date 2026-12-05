@@ -44,6 +44,14 @@ export function overviewData(extra: Partial<OverviewData> = {}): OverviewData {
                         { id: "unstructured", count: 10 }],
                types: [{ id: "table", count: 30 }, { id: "file", count: 13 }, { id: "mailbox", count: 2 }] },
     discovery: { total: 45, read_in_full: 36, sampled: 4, partly_read: 3, not_read: 2 },
+    scope: null,
+    by_application: [  // web W120
+      { id: "app-1", name: "Payroll", organization: "Acme India", department: "HR", sources: 1, values: 21,
+        categories: [{ id: "pi", count: 15 }, { id: "pfi", count: 5 }, { id: "cred", count: 1 }],
+        top_category: "pi", risk: "high" },
+      { id: null, name: null, organization: null, department: null, sources: 1, values: 10,
+        categories: [{ id: "pi", count: 5 }, { id: "pfi", count: 5 }], top_category: "pi", risk: "medium" },
+    ],
     ...extra,
   };
 }

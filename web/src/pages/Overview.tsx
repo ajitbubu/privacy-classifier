@@ -26,16 +26,21 @@
  * web W117 (the user's 08a, with what the app records): when the last scan finished, Discovery
  * Coverage as a key number, attention in two columns each with its action as a button, a source
  * with no owner among them, the weekly chart beside Risk Hotspots and Active Scans beside Policies
- * in Use, and each pack's sources as a bar. 08a's organization and department filters, its
- * "elements" figures and its by-application charts (Risk Hotspots and DPPM by application) have
- * no data behind them here and are left out.
+ * in Use, and each pack's sources as a bar.
+ *
+ * web W120 (08a, with the applications of W119): "Show data for" an organization and department
+ * narrows every source figure to the sources of those applications; uploads belong to no
+ * application, so they are left out then and the page says so. Risk Hotspots by application, and
+ * Sensitive Values by Application (08a's DPPM, components/ApplicationValues). 08a's "elements"
+ * figures wait for the element review flow (W121).
  */
-import { Database, EyeOff, Plus, ScanLine, Search, TriangleAlert, UserSearch } from "lucide-react";
+import { Database, EyeOff, LayoutGrid, Plus, ScanLine, Search, TriangleAlert, UserSearch } from "lucide-react";
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 
 import { api } from "../api/client";
-import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types";
+import type { ApplicationValues, AttentionItem, Overview as OverviewData, Risk } from "../api/types";
+import { ApplicationValuesCard } from "../components/ApplicationValues";
 import { CATEGORY_SHORT } from "../categories";
 import { redactedShare } from "../components/CountTile";
 import { EstateCards, share } from "../components/EstateCards";
@@ -103,9 +108,36 @@ export function attentionCopy(item: AttentionItem, admin = false): { title: stri
   }
 }
 
+/** web W120: an application's hotspot row: its sources' values, most risk first. */
+function byRisk(rows: ApplicationValues[]): ApplicationValues[] {
+  const rank = (r: Risk | null) => (r ? ["high", "medium", "low"].indexOf(r) : 3);
+  return rows.filter((r) => r.values > 0)
+    .sort((a, b) => rank(a.risk) - rank(b.risk) || b.values - a.values || (a.name ?? "~").localeCompare(b.name ?? "~"))
+    .slice(0, 5);
+}
+
+const scopeLabel = (s: { organization: string | null; department: string | null }) =>
+  [s.organization, s.department].filter(Boolean).join(" · ");
+
 export function Overview() {
   const [weeks, setWeeks] = useState("8");
-  const { data, error } = usePoll(() => api.overview(Number(weeks)), 30_000, [weeks]);
+  const [params, setParams] = useSearchParams();  // web W120: the scope lives in the address
+  const organization = params.get("organization") || undefined;
+  const department = params.get("department") || undefined;
+  const setScope = (key: "organization" | "department", value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value); else next.delete(key);
+    setParams(next);
+  };
+  const [hotBy, setHotBy] = useState<"place" | "application">("place");
+  const { data, error } = usePoll(() => api.overview(Number(weeks), { organization, department }), 30_000,
+                                  [weeks, organization, department]);
+  const apps = usePoll(api.applications, null, []);
+  const distinct = (key: "organization" | "department") =>
+    [...new Set((apps.data?.applications ?? []).map((a) => a[key]).filter((v): v is string => Boolean(v)))].sort();
+  const orgs = distinct("organization");
+  const depts = distinct("department");
+  const scope = data?.scope ?? null;
   const actor = useSession().session?.actor;
   const can = useCan();
   const canRun = can("reviewer");
@@ -137,6 +169,27 @@ export function Overview() {
       {data?.truncated && (
         <p className="page-lede">Counting the newest 500 upload scans. Older scans aren't included.</p>
       )}
+      {/* web W120: 08a's "Show data for", from the applications' organizations and departments */}
+      {(orgs.length > 0 || depts.length > 0 || organization || department) && (
+        <div className="ov-scope" role="group" aria-label="Show data for">
+          <span className="ov-scope-label">Show data for</span>
+          <Select size="lg" value={organization ?? ""} aria-label="Organization"
+                  options={[{ value: "", label: "All organizations" }, ...orgs.map((o) => ({ value: o, label: o }))]}
+                  onValueChange={(v: string) => setScope("organization", v)} />
+          <Select size="lg" value={department ?? ""} aria-label="Department"
+                  options={[{ value: "", label: "All departments" }, ...depts.map((d) => ({ value: d, label: d }))]}
+                  onValueChange={(v: string) => setScope("department", v)} />
+          {(organization || department) && (
+            <Button variant="ghost" onClick={() => setParams(new URLSearchParams())}>Show All</Button>
+          )}
+        </div>
+      )}
+      {scope && (
+        <p className="page-lede" role="status">
+          Showing the connected sources of {plural(scope.applications, "application")} in {scopeLabel(scope)}:{" "}
+          {plural(scope.sources, "source")}. Uploaded files belong to no application, so they're left out.
+        </p>
+      )}
 
       <section aria-label="Key numbers" className="kpis" aria-busy={!data}>
         <StatCard label="Sources Connected" value={data ? format(data.sources.connected) : "—"} tone="sky"
@@ -150,12 +203,22 @@ export function Overview() {
                   hint={data && <span className="kpi-hint">{data.discovery.total
                     ? `${format(data.discovery.read_in_full)} of ${plural(data.discovery.total, "object")} read in full`
                     : "Nothing read yet"}</span>} />
-        <StatCard label="Sensitive Items Found" tone="violet" icon={<Search aria-hidden="true" />}
-                  value={uploads ? format(uploads.found) : "—"}
-                  hint={data && <span className="kpi-hint">items in uploads · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
-        <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />}
-                  value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
-                  hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
+        {scope ? <>
+          {/* web W120: uploads are left out, so the source figures stand alone */}
+          <StatCard label="Sensitive Values Found" tone="violet" icon={<Search aria-hidden="true" />}
+                    value={format(data!.sources.values)}
+                    hint={<span className="kpi-hint">in these applications' connected sources</span>} />
+          <StatCard label="Applications" tone="blue" icon={<LayoutGrid aria-hidden="true" />}
+                    value={format(scope.applications)}
+                    hint={<span className="kpi-hint">{plural(scope.sources, "connected source")} in them</span>} />
+        </> : <>
+          <StatCard label="Sensitive Items Found" tone="violet" icon={<Search aria-hidden="true" />}
+                    value={uploads ? format(uploads.found) : "—"}
+                    hint={data && <span className="kpi-hint">items in uploads · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
+          <StatCard label="Redacted" tone="blue" icon={<EyeOff aria-hidden="true" />}
+                    value={uploads ? redactedShare(uploads.found, uploads.redacted) : "—"}
+                    hint={uploads && <span className="kpi-hint">{plural(uploads.redacted, "item")} in uploads</span>} />
+        </>}
       </section>
 
       {data && (
@@ -203,23 +266,70 @@ export function Overview() {
               <h2 id="trend-title" className="section-title">Found and Redacted, by Week</h2>
               <p className="page-lede">Items in uploads, {PERIODS.find((p) => p.value === weeks)!.label.toLowerCase()}.</p>
             </div>
-            <WeeklyLegend />
+            {!scope && <WeeklyLegend />}
           </div>
-          {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
+          {data && (scope
+            ? <p className="page-lede">Uploaded files belong to no application, so this chart is empty while showing {scopeLabel(scope)}.</p>
+            : <WeeklyBarChart weeks={bars} max={niceMax(bars)} />)}
         </section>
         <section aria-labelledby="hot-title" className="card ov-table-card ov-narrow">
           <div className="section-bar section-bar--center section-pad-x">
             <div>
               <h2 id="hot-title" className="section-title">Risk Hotspots</h2>
-              <p className="page-lede">Uploads and sources with the most sensitive data not redacted.</p>
+              <p className="page-lede">{hotBy === "application"
+                ? "Applications whose connected sources hold the most sensitive values."
+                : scope ? "Sources with the most sensitive data not redacted." : "Uploads and sources with the most sensitive data not redacted."}</p>
             </div>
-            <Button variant="link" as={Link} to="/sources">All Sources</Button>
+            <Button variant="link" as={Link} to={hotBy === "application" ? "/inventory?tab=applications" : "/sources"}>
+              {hotBy === "application" ? "All Applications" : "All Sources"}</Button>
           </div>
-          {data && data.hotspots.length === 0 ? (
+          <div className="section-pad-x ov-hot-by">
+            <Select size="lg" value={hotBy} aria-label="Hotspots by"
+                    options={[{ value: "place", label: scope ? "By source" : "By upload or source" },
+                              { value: "application", label: "By application" }]}
+                    onValueChange={(v: string) => setHotBy(v as "place" | "application")} />
+          </div>
+          {data && hotBy === "application" ? (byRisk(data.by_application).length === 0 ? (
+            <p className="page-lede section-pad-x">No application's sources hold sensitive values{data.by_application.some((r) => r.id) ? "" : ": no source is in an application yet"}.</p>
+          ) : (
+            <div className="table-scroll">
+              <Table aria-label="Risk hotspots by application">
+                <TableHeader>
+                  <TableRow>
+                    <TableHead className="cell-first">Application</TableHead>
+                    <TableHead className="num">Not Redacted</TableHead>
+                    <TableHead>Top Category</TableHead>
+                    <TableHead className="cell-last">Risk</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {byRisk(data.by_application).map((a) => (
+                    <TableRow key={a.id ?? "none"}>
+                      <TableCell className="cell-first">
+                        <span className="cell-stack">
+                          <Link className="scan-name" to={`/inventory?application=${encodeURIComponent(a.id ?? "none")}`}>{a.name ?? "No application"}</Link>
+                          <span className="cell-sub">{a.id ? scopeLabel(a) || plural(a.sources, "source") : "Sources in no application"}</span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="num"><strong>{format(a.values)}</strong> <span className="cell-sub">values</span></TableCell>
+                      <TableCell>
+                        {a.top_category && (
+                          <span className={`cchip cchip--${a.top_category}`}>
+                            <span className="cchip-dot" aria-hidden="true" />{CATEGORY_SHORT[a.top_category]}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="cell-last">{a.risk && <Badge variant={RISK[a.risk].variant}>{RISK[a.risk].label}</Badge>}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+          )) : data && data.hotspots.length === 0 ? (
             <p className="page-lede section-pad-x">Nothing found is waiting to be redacted.</p>
           ) : (
             <div className="table-scroll">
-              <Table>
+              <Table aria-label="Risk hotspots">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="cell-first">Upload or Source</TableHead>
@@ -259,6 +369,9 @@ export function Overview() {
         </section>
 
       </div>
+
+      {/* web W120: 08a's DPPM, values by application on one scale */}
+      {data && <ApplicationValuesCard rows={data.by_application} />}
 
       <div className="ov-row">
         <section aria-labelledby="act-title" className="card section-pad ov-active ov-half">

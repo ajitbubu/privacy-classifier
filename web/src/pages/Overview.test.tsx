@@ -9,8 +9,8 @@ import { overviewData } from "../test/overview";
 import { AsRole } from "../test/asRole";
 import { attentionCopy, greeting, Overview } from "./Overview";
 
-function renderPage() {
-  return render(<AsRole role="reviewer"><MemoryRouter><Overview /></MemoryRouter></AsRole>);
+function renderPage(path = "/") {
+  return render(<AsRole role="reviewer"><MemoryRouter initialEntries={[path]}><Overview /></MemoryRouter></AsRole>);
 }
 
 afterEach(() => vi.unstubAllGlobals());
@@ -205,5 +205,82 @@ describe("Overview", () => {
     expect(within(packs).getByText(/^India · /)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Redaction Style Mix" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Riskiest Systems" })).toBeNull();
+  });
+
+  // web W120: the Overview by organization and department, and by application
+  it("ranks hotspots by application, the sources in none among them", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    await screen.findByRole("table", { name: "Risk hotspots" });
+    const by = screen.getByRole("group", { name: "Hotspots by" });
+    await userEvent.click(within(by).getByRole("button"));
+    await userEvent.click(await screen.findByRole("option", { name: "By application" }));
+    const table = await screen.findByRole("table", { name: "Risk hotspots by application" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(rows.map((r) => r.textContent)).toEqual([
+      "PayrollAcme India · HR21 valuesPIHigh", "No applicationSources in no application10 valuesPIMedium"]);
+    expect(within(rows[1]).getByRole("link").getAttribute("href")).toBe("/inventory?application=none");
+  });
+
+  it("compares the applications' values by category on one scale, with an All row and a table", async () => {
+    mockFetch({ "GET /v1/overview": overviewData() });
+    renderPage();
+    const list = await screen.findByRole("list", { name: "Sensitive values by application" });
+    const rows = within(list).getAllByRole("listitem");
+    expect(rows.map((r) => within(r).getAllByText(/./)[0].textContent)).toEqual(["All", "Payroll", "No application"]);
+    const bars = rows.map((r) => within(r).getByRole("img"));
+    expect(bars[1].getAttribute("aria-label")).toBe("Payroll: 21 values; PI 15, PFI 5, Credentials 1");
+    const widths = bars.map((b) => (b.firstElementChild as HTMLElement).style.width);
+    expect(widths[0]).toBe("100%");  // the All row sets the scale
+    expect(parseFloat(widths[1])).toBeCloseTo(67.74, 1);  // 21 of 31
+    expect(within(bars[1]).getByText("", { selector: "[data-tip='Payroll · PI: 15 · 71%']" })).toBeTruthy();
+    await userEvent.click(screen.getByRole("button", { name: "Show as Table" }));
+    const table = screen.getByRole("table", { name: "Sensitive values by application" });
+    expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(
+      ["Application", "PI", "PFI", "Credentials", "Total", "Sources"]);
+    expect(within(table).getAllByRole("row")[1].textContent).toBe("All20101312");
+  });
+
+  it("says how to group sources when none is in an application", async () => {
+    mockFetch({ "GET /v1/overview": overviewData({ by_application: [
+      { id: null, name: null, organization: null, department: null, sources: 2, values: 4,
+        categories: [{ id: "pi", count: 4 }], top_category: "pi", risk: "low" }] }) });
+    renderPage();
+    const list = await screen.findByRole("list", { name: "Sensitive values by application" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);  // no All row for one row
+    expect(screen.getByRole("link", { name: "Data Ecosystem's Applications tab" }).getAttribute("href"))
+      .toBe("/inventory?tab=applications");
+  });
+
+  it("narrows the source figures to an organization and says uploads are left out", async () => {
+    const fetchMock = mockFetch({
+      "GET /v1/overview": overviewData(),
+      "GET /v1/applications": { applications: [
+        { id: "app-1", name: "Payroll", organization: "Acme India", department: "HR", owner: null, sources: 1 },
+        { id: "app-2", name: "Claims", organization: "Acme UK", department: "HR", owner: null, sources: 0 }] },
+    });
+    const { unmount } = renderPage();
+    const scope = await screen.findByRole("group", { name: "Show data for" });
+    await userEvent.click(within(within(scope).getByRole("group", { name: "Organization" })).getByRole("button"));
+    await userEvent.click(await screen.findByRole("option", { name: "Acme UK" }));
+    await waitFor(() => expect(fetchMock.mock.calls.map(([u]) => String(u)))
+      .toContain("/api/v1/overview?weeks=8&organization=Acme+UK"));
+    unmount();
+
+    mockFetch({
+      "GET /v1/overview": overviewData({ scope: { organization: "Acme India", department: null, applications: 1, sources: 1 },
+                                         uploads: { found: 0, redacted: 0, not_redacted: 0, awaiting: 0, files: 0 } }),
+      "GET /v1/applications": { applications: [] },
+    });
+    renderPage("/?organization=Acme%20India");
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Showing the connected sources of 1 application in Acme India: 1 source. Uploaded files belong to no application, so they're left out.");
+    const kpis = screen.getByRole("region", { name: "Key numbers" });
+    expect(kpis.textContent).toContain("Sensitive Values Found31in these applications' connected sources");
+    expect(kpis.textContent).toContain("Applications11 connected source in them");
+    expect(kpis.textContent).not.toContain("Redacted");
+    expect(screen.queryByRole("tablist", { name: "Count found in" })).toBeNull();  // no Uploads tab
+    expect(screen.getByText(/this chart is empty while showing Acme India/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Show All" })).toBeTruthy();  // the scope is kept in the address
   });
 });

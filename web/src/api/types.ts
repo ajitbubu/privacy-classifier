@@ -395,6 +395,17 @@ export interface Overview {
              types: { id: string; count: number }[] };
   /** web W111: objects by how their latest read went; sampled is never "in full". */
   discovery: { total: number; read_in_full: number; sampled: number; partly_read: number; not_read: number };
+  /** web W120: the organization or department the source figures are narrowed to; uploads
+   *  belong to no application and are left out then. null: everything. */
+  scope: { organization: string | null; department: string | null; applications: number; sources: number } | null;
+  /** web W120: each application with a connected source in scope, most values first, then the
+   *  sources in none (id null); values in the sources' latest reads, by category. */
+  by_application: ApplicationValues[];
+}
+export interface ApplicationValues {
+  id: string | null; name: string | null; organization: string | null; department: string | null;
+  sources: number; values: number; categories: { id: OverviewCategory; count: number }[];
+  top_category: OverviewCategory | null; risk: Risk | null;
 }
 
 export type SourceFamily = "relational" | "file_storage" | "enterprise_apps" | "email_chat" | "non_relational"
