@@ -9,6 +9,8 @@ import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
+import { errorCopy } from "../copy/errors";
+import { reasonCopy } from "../copy/reasons";
 import { bytesPercent, fileProgress, ScanProgress, typeOf } from "./ScanProgress";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -388,5 +390,11 @@ describe("Stop while paused", () => {
   it("names each file's kind as the canvas does", () => {
     expect([".tiff", ".eml", ".xlsx", ".docx", ".pdf", ".txt", ".zzz", ""].map((extension) => typeOf({ extension })))
       .toEqual(["Image", "Email", "Spreadsheet", "Word", "PDF", "Text", "ZZZ", "—"]);
+  });
+  // web W123: an SVG is a drawing, and its codes have plain words
+  it("names an SVG as a drawing and says why one couldn't be read", () => {
+    expect(typeOf({ extension: ".SVG" })).toBe("Drawing");
+    expect(errorCopy("svg_invalid").title).toBe("This SVG drawing can't be read.");
+    expect(reasonCopy("embedded_image_not_scanned").text).toBe("A picture inside the drawing isn't scanned");
   });
 });

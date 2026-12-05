@@ -95,6 +95,9 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // web W18: a deck's embedded objects (a chart's workbook) are listed, not scanned
   embedded_object_not_scanned: { text: "An embedded object (a chart's data) isn't scanned",
                                  fix: "Scan the original file it came from." },
+  // web W123: an SVG's embedded pictures are counted, not read
+  embedded_image_not_scanned: { text: "A picture inside the drawing isn't scanned",
+                                fix: "Scan the picture on its own as a PNG or JPEG." },
   // web W19: a file inside an archive that was not read (its row says why)
   archive_member_not_scanned: { text: "A file inside the archive wasn't scanned",
                                 fix: "Open the archive's files in the Files table to see why." },

@@ -89,6 +89,7 @@ const KINDS: Record<string, string> = {
   ".eml": "Email", ".msg": "Email", ".pptx": "Presentation", ".zip": "Archive", ".txt": "Text", ".md": "Text",
   ".log": "Text", ".json": "Data", ".jsonl": "Data", ".xml": "Data", ".yaml": "Data", ".yml": "Data",
   ".html": "Web page", ".htm": "Web page", ".parquet": "Data", ".avro": "Data",
+  ".svg": "Drawing",  // web W123
 };
 export const typeOf = (f: Pick<ScanFile, "extension">) =>
   (f.extension ? KINDS[f.extension.toLowerCase()] ?? f.extension.slice(1).toUpperCase() : "—");

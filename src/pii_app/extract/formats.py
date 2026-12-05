@@ -14,6 +14,9 @@
   \\'hh and \\uN characters are decoded (the document's code page), and destinations that
   are not text (fonts, colours, styles, pictures, field instructions, metadata) are skipped.
 - Excel 97-2003 (.xls): every sheet's cells through xlrd (BSD), as an .xlsx file's are.
+- SVG (web W123): the drawing's words (text and its tspans, title, desc, metadata, foreignObject,
+  aria-label) through defusedxml with no DTD; scripts and styles are not text, and embedded
+  pictures are counted as not scanned. Scan only.
 """
 
 import codecs
@@ -72,6 +75,7 @@ EXPECTED: dict[str, str | None] = {
     ".rtf": "rtf", ".parquet": "parquet", ".avro": "avro", ".zip": "zip",
     ".txt": None, ".md": None, ".log": None, ".csv": None, ".json": None, ".jsonl": None,
     ".xml": None, ".yaml": None, ".yml": None, ".eml": None, ".html": None, ".htm": None,
+    ".svg": None,  # web W123: XML text
 }
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp", ".heic", ".heif"}
 
@@ -418,3 +422,62 @@ def xls_sheets(data: bytes) -> Iterator[list[list[Any]]]:
             book.unload_sheet(index)
     finally:
         book.release_resources()
+
+
+# --- SVG drawings (web W123) -------------------------------------------------------------------
+
+# Elements whose words a person reads, or a screen reader says: each is one line, its tspans and
+# textPaths included. metadata and foreignObject hold text too (an author, an HTML label).
+_SVG_TEXT = {"text", "title", "desc", "metadata", "foreignObject"}
+_SVG_HIDDEN = {"script", "style"}
+
+
+def svg_text(data: bytes) -> tuple[str, int]:
+    """A drawing's words, one line per text element in document order, with its aria-label
+    attributes; and how many pictures it embeds (<image>: not read). Parsed with defusedxml (no
+    DTD, no entities, nothing fetched); scripts and styles are not text."""
+    from defusedxml.common import DefusedXmlException
+
+    try:
+        root = ElementTree.fromstring(data, forbid_dtd=True)
+    except DefusedXmlException:
+        raise ScanError("xml_unsafe_construct") from None
+    except ElementTree.ParseError:
+        raise ScanError("svg_invalid") from None
+    if _svg_local(root.tag) != "svg":
+        raise ScanError("svg_invalid")
+    lines: list[str] = []
+    images = 0
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        name = _svg_local(node.tag)
+        if name in _SVG_HIDDEN:
+            continue
+        if name == "image":
+            images += 1
+        label = node.get("aria-label")
+        if label and label.strip():
+            lines.append(label)
+        if name in _SVG_TEXT:
+            lines.append(" ".join(_svg_words(node)))
+            continue
+        stack.extend(reversed(list(node)))
+    cleaned = (re.sub(r"\s+", " ", line).strip() for line in lines)
+    return "\n".join(line for line in cleaned if line), images
+
+
+def _svg_words(node: Any) -> Iterator[str]:
+    """An element's text and its children's, without any script or style inside it (an HTML
+    label in a foreignObject may hold one)."""
+    if node.text:
+        yield node.text
+    for child in node:
+        if _svg_local(child.tag) not in _SVG_HIDDEN:
+            yield from _svg_words(child)
+        if child.tail:
+            yield child.tail
+
+
+def _svg_local(tag: Any) -> str:
+    return tag.rsplit("}", 1)[-1] if isinstance(tag, str) else ""

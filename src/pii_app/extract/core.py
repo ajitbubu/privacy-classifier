@@ -31,6 +31,7 @@ ALLOWED = {
     ".pptx", ".html", ".htm", ".rtf", ".xls", ".bmp", ".gif", ".webp",  # web W18 (PRD U2)
     ".zip",  # web W19 (PRD U7): read member by member (extract_documents, extract_stream)
     ".heic", ".heif",  # web W108: iPhone photos, scan only; need the `heic` extra
+    ".svg",  # web W123: a drawing's words, scan only
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -734,6 +735,17 @@ def extract(
             add(html_text(data), "html", "html/text")
             notes.append("HTML: the text a reader sees and the alt, title, placeholder and value "
                          "attributes are scanned; scripts, styles and comments are not.")
+
+        elif suffix == ".svg":  # web W123
+            from .formats import svg_text
+
+            text, images = svg_text(data)
+            add(text, "svg", "svg/text")
+            if images:
+                skipped.append(Skip(code="embedded_image_not_scanned", locus="svg/images",
+                                    detail=str(images)))
+            notes.append("SVG: the drawing's text, titles, descriptions and labels are scanned; "
+                         "scripts and styles are not text, and embedded pictures are not read.")
 
         elif suffix == ".rtf":  # web W18
             from .formats import rtf_text

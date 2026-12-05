@@ -457,7 +457,7 @@ export const categoryShort = (c: string) => CATEGORY_SHORT[c as OverviewCategory
 const FILE_KINDS: [string[], string, string][] = [
   [[".xlsx", ".xls"], "XLS", "Excel workbook"], [[".csv"], "CSV", "CSV file"], [[".pdf"], "PDF", "PDF document"],
   [[".docx"], "DOC", "Word document"], [[".pptx"], "PPT", "PowerPoint deck"], [[".eml", ".msg"], "EML", "Email"],
-  [[".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"], "IMG", "Image"],
+  [[".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif", ".svg"], "IMG", "Image"],
   [[".txt", ".md", ".log", ".rtf"], "TXT", "Text file"], [[".json", ".jsonl", ".xml", ".yaml", ".yml"], "DATA", "Data file"],
   [[".html", ".htm"], "HTML", "Web page"], [[".zip"], "ZIP", "ZIP archive"], [[".parquet", ".avro"], "DATA", "Columnar data"],
 ];

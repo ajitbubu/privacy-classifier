@@ -99,6 +99,9 @@ const TABLE: Record<string, ErrorCopy> = {
   format_extra_missing: { title: "Reading this file type needs an optional part that isn't installed.", fix: "Ask your administrator to install it, or save the file as another type (an iPhone photo as JPEG)." },
   // web W18 (PRD U3): the type is read from the content
   file_type_mismatch: { title: "This file's contents aren't what its extension says.", fix: "Save it with the right extension, then upload it again." },
+  // web W123: an SVG must parse, have an <svg> root and carry no DTD
+  svg_invalid: { title: "This SVG drawing can't be read.", fix: "Open it in a drawing app, export a fresh SVG, then scan again." },
+  xml_unsafe_construct: { title: "This file declares a DTD or entities, which aren't read.", fix: "Remove the DOCTYPE, save it again, then scan again." },
   invalid_pptx: { title: "This PowerPoint file can't be opened.", fix: "Open it in PowerPoint, save a fresh copy, then scan again." },
   encrypted_pptx_not_supported: { title: "Password-protected PowerPoint files aren't scanned.", fix: "Save a copy without the password." },
   pptx_entry_limit: { title: "This PowerPoint file has too many parts.", fix: "Split the deck, then scan again." },

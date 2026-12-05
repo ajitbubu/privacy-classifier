@@ -200,7 +200,8 @@ def _place(parts: list[str]) -> Place:
         label = f"Section {n} · {part}"
         return Place(f"section/{n}/{rest[2]}", label, label, (1, n, rest[2]))
     named = {"docx": "Body", "json": "Fields", "yaml": "Fields", "xml": "Fields",
-             "text": "Text", "txt": "Text", "log": "Log", "html": "Page text", "rtf": "Text"}
+             "text": "Text", "txt": "Text", "log": "Log", "html": "Page text", "rtf": "Text",
+             "svg": "Drawing text"}  # web W123
     if kind in named:
         return Place(kind if kind != "txt" else "text", named[kind], named[kind], (0,))
     return Place("other", "Other parts", "Other parts", (float("inf"),))  # last in its file
