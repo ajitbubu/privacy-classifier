@@ -183,7 +183,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - cli.py: `privacy-scan` (migrate | run --job | serve --job ... | report --job |
   runs --job | sources test --job | sources discover --parent)
 - jobs/jobs.py: job file schema and runner (lease, heartbeat, skip unchanged assets,
-  one fenced transaction per asset)
+  one fenced transaction per asset); a file past MAX_BYTES of a streamed type is read and
+  committed in parts (jobs/files.py FileParts, gap T116): a local file in place, a remote one
+  (a connector's stream(ref)) through extract/spool.py, AES-GCM under a key held only in memory
 - jobs/scheduler.py: runs many jobs in one process so the model loads once; for jobs
   with `watch: true`, also runs "changes" runs between full runs; due jobs (and the worker's due saved
   sources) go by data class hot, warm, cold, then the risk tier found, then most overdue, and an
@@ -226,8 +228,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     each document a JSON line through the JSONL extraction (field paths, never an id);
     binary values left out; URL from a secret file; no drift alerts or retention by field
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
-    default credential chain
-  - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks
+    default credential chain; a large object streamed in one GET, If-Match its ETag (gap T116)
+  - sftp.py (`sftp` extra): host key pinned by a known_hosts secret; no symlinks; a large
+    file streamed with read's checks (gap T116)
   - sharepoint.py: Microsoft Graph, client credentials; Retry-After on 429/503; the
     download redirect is followed without the token; needs internet (no air gap)
   - onedrive.py (gap T60): one user's OneDrive for Business, sharepoint.py's reading with the

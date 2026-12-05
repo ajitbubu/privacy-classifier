@@ -15,7 +15,7 @@ import json
 from collections.abc import Iterator
 from typing import Any, cast
 
-from ..extract.core import MAX_BYTES
+from ..extract.core import MAX_BYTES, READ_BLOCK
 from .base import AssetReadError, AssetRef, Selection, SourceError, read_secret
 
 _DENIED = {"AccessDenied", "403", "InvalidAccessKeyId", "SignatureDoesNotMatch",
@@ -113,6 +113,30 @@ class S3Connector:
             return cast(bytes, response["Body"].read(MAX_BYTES + 1))
         except ClientError as exc:
             code = _code(exc)
+            if code in ("NoSuchKey", "404"):
+                raise AssetReadError("asset_vanished") from None
+            if code in _DENIED:
+                raise AssetReadError("permission_denied") from None
+            raise AssetReadError("read_failed") from None
+        except BotoCoreError:
+            raise AssetReadError("read_failed") from None
+
+    def stream(self, ref: AssetRef) -> Iterator[bytes]:
+        """gap T116: an object past MAX_BYTES a block at a time, for the encrypted spool
+        (jobs/files.py): one GET of the whole object, and only of the version listed (If-Match
+        its ETag), so a replaced object fails (asset_changed) instead of mixing versions."""
+        client = self.client()
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        etag = ref.digest.split(":", 1)[0]
+        try:
+            response = client.get_object(Bucket=self.bucket, Key=self.prefix + ref.locator,
+                                         **({"IfMatch": etag} if etag else {}))
+            yield from response["Body"].iter_chunks(READ_BLOCK)
+        except ClientError as exc:
+            code = _code(exc)
+            if code in ("PreconditionFailed", "412"):
+                raise AssetReadError("asset_changed") from None
             if code in ("NoSuchKey", "404"):
                 raise AssetReadError("asset_vanished") from None
             if code in _DENIED:

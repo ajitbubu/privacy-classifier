@@ -70,6 +70,12 @@ Every span is checked to lie inside its segment, or the scan fails with
 `invalid_detector_span`. A span inside a column header is reported once, from the header row,
 not again on every data row.
 
+A scheduled source's file past one read's 10 MiB, of a type read in pieces (TXT, MD, LOG, JSONL,
+CSV, XLSX, PDF, a ZIP's members; up to 2 GiB), is extracted in documents of at most 300,000
+characters and detected and committed about a million characters at a time; a remote file is
+first spooled to disk sealed under a key held only in memory (gap T116). Detection on each
+document is unchanged; other types past 10 MiB still fail with `file_size_limit`.
+
 For database tables, `scan_document_split` adds a column step (gap T46). All rows are detected
 first. Each column is then labelled from what was settled, and the review band is resolved with
 that label as a prior (`resolution/columns.py`).

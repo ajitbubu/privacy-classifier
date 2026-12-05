@@ -210,7 +210,7 @@ def test_changed_file_alerts_only_on_the_new_value(env):
 
 
 def test_failed_asset_keeps_old_findings_and_marks_run_partial(env):
-    path = env["root"] / "a.txt"
+    path = env["root"] / "a.html"  # read whole (gap T116 streams a large .txt)
     path.write_text("Email alex@example.com.")
     run(env)
     path.write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # now over the size limit
@@ -405,7 +405,7 @@ def test_report_status_follows_the_latest_read(env):
 
 def test_failed_read_carries_findings_as_unverified(env):
     """gap A4: a failed asset's earlier findings stay, and are not called gone."""
-    path = env["root"] / "a.txt"
+    path = env["root"] / "a.html"  # read whole (gap T116 streams a large .txt)
     path.write_text("Email alex@example.com.")
     run(env)
     path.write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # now over the size limit
@@ -513,7 +513,7 @@ def test_html_report_for_a_source_never_scanned(env):
 
 
 def test_html_report_leads_with_failed_runs_and_coverage_gaps(env, tmp_path):
-    path = env["root"] / "a.txt"
+    path = env["root"] / "a.html"  # read whole (gap T116 streams a large .txt)
     path.write_text("Email alex@example.com.")
     (env["root"] / "b.txt").write_text("Email sam@example.com.")
     run(env)

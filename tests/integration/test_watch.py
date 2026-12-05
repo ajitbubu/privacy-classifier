@@ -136,7 +136,8 @@ def test_an_unchanged_or_deleted_file_named_by_an_event_costs_nothing(watched):
 def test_a_failed_file_makes_the_changes_run_partial(watched):
     watched["run_one"](watched["job"])
     watched["now"][0] += MINUTE
-    (watched["root"] / "a.txt").write_bytes(b"x" * (10 * 1024 * 1024 + 1))  # over the size limit
+    # past one read's limit and no text: read in parts (gap T116), it fails no_text_extracted
+    (watched["root"] / "a.txt").write_bytes(b" \n" * (5 * 1024 * 1024 + 1))
     outcome = changes(watched, ["a.txt"])
     assert (outcome.status, outcome.exit_code) == ("changes_partial", EXIT_PARTIAL)
     assert ("a.txt", "unverified") in statuses(watched)

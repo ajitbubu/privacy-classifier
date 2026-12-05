@@ -69,6 +69,7 @@ class Parts:
     (jobs._scan_parts). Iterating gives its parts in order; each is read on its own, so the
     object is never read as a snapshot."""
     counted: tuple[str, ...] = ()  # the parts' extra counters summed for the whole object
+    snapshot = False  # whether every part reads one version of the object (gap T116: a spool)
     refused: str = ""  # the code an object too large for one read had before (the review export)
 
     @property

@@ -49,6 +49,7 @@ from ..settings import Settings
 from ..store.store import AssetRecord, LeaseLost, Store
 from .alerts import build_sink, drain
 from .diff import complete_read
+from .files import FileParts, streams
 
 log = logging.getLogger(__name__)
 
@@ -1471,6 +1472,8 @@ def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
         return cast(tuple[Any, str | None, dict[str, Any]], connector.scan(ref))
     if "copybook" in ref.metadata:  # mainframe records, read a record at a time (mainframe.py)
         return connector.layouts[ref.metadata["copybook"]].stream(connector.open(ref)), None, {}
+    if streams(connector, ref):  # gap T116: past one read's limit, read and committed in parts
+        return FileParts(connector, ref, settings, pipeline.ocr_engine), None, {}
     data = connector.read(ref)
     documents = extract_documents(
         data, ref.filename, ocr=settings.ocr,
@@ -1485,8 +1488,8 @@ def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
 def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
                 keyring: KeyRing, ref: AssetRef, locator: str, config_hash: str, previous: Any,
                 rules: Any, now_ms: int, looked_for: set[str] | None) -> dict[str, Any]:
-    """gap T115: an object too large for one read (a table, a collection), read and committed a
-    part at a time. A table's column labels come from a sample of it; while parts remain the
+    """gap T115: an object too large for one read (a table, a collection; gap T116: a file),
+    read and committed a part at a time. A table's column labels come from a sample of it; while parts remain the
     object's coverage is reading:k/n (never complete, so what earlier reads found stays
     unverified, never not detected), and the last part writes the whole object's coverage, which
     retires what no part saw again. The tier, column entities and retention row counts are
@@ -1542,7 +1545,7 @@ def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
                     column_entities[column] = sorted(set(column_entities.get(column, []))
                                                      | set(kept))
         metadata: dict[str, Any] = {**base, **part.extra, **counts,
-                                    "read_in_parts": part.number, "snapshot": False}
+                                    "read_in_parts": part.number, "snapshot": parts.snapshot}
         if labels is not None:  # a table (gap T46)
             metadata.update(column_labels=labels, column_entities=column_entities)
         if retention:
