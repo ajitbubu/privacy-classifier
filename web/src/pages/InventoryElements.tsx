@@ -77,7 +77,8 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
                     {t.unverified && <span className="cell-sub"> · not seen in the latest read</span>}</td>
                   <td><span className={`cchip cchip--sm cchip--${t.category}`}>{categoryShort(t.category)}</span></td>
                   <td className="num">{format(t.count)}</td>
-                  <td><span className="inv-bar" aria-hidden="true"><span style={{ width: `${(t.count * 100) / most}%` }} /></span></td>
+                  <td><span className="inv-bar-host" data-tip={`${t.name}: ${format(t.count)} ${t.count === 1 ? "finding" : "findings"}`}>
+                    <span className="inv-bar" aria-hidden="true"><span style={{ width: `${(t.count * 100) / most}%` }} /></span></span></td>
                 </tr>
               ))}
             </tbody>

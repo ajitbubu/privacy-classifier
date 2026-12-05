@@ -15,6 +15,9 @@
  * category's light bar is what was found and its solid bar what was redacted, on the one scale,
  * with the share redacted rounded down (never "100%" while one item is left); Discovery Coverage
  * opens the scans.
+ *
+ * web W118: bars reveal on load and move on change (not with reduced motion), and each bar row and
+ * split part shows its value and share on hover; those are written beside it too.
  */
 import { Database, LayoutGrid, ScanLine, ShieldCheck } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -80,7 +83,7 @@ function RedactedList({ rows, label }: {
   return (
     <ul className="es-bars" aria-label={label}>
       {rows.map((r) => (
-        <li key={r.key}>
+        <li key={r.key} data-tip={`${r.label}: ${format(r.found)} found, ${format(r.redacted)} redacted (${redactedPct(r.found, r.redacted)})`}>
           <span className="es-bar-name">{r.label}</span>
           <span className="es-bar es-bar--two" aria-hidden="true">
             <span style={{ width: width(r.found), background: `color-mix(in oklch, ${r.color} 35%, transparent)` }} />
@@ -105,7 +108,7 @@ function BarList({ slices, label }: { slices: Slice[]; label: string }) {
   return (
     <ul className="es-bars" aria-label={label}>
       {slices.map((s) => (
-        <li key={s.key}>
+        <li key={s.key} data-tip={`${s.label}: ${format(s.count)} · ${share(s.count, total)}`}>
           <span className="es-bar-name">{s.label}</span>
           <span className="es-bar" aria-hidden="true">
             <span style={{ width: total ? `${(s.count * 100) / total}%` : 0, background: s.color }} />
@@ -122,11 +125,18 @@ function BarList({ slices, label }: { slices: Slice[]; label: string }) {
  *  beside it carries the numbers. */
 function SplitBar({ parts }: { parts: Slice[] }) {
   const total = parts.reduce((n, p) => n + p.count, 0);
+  let before = 0;
   return (
     <span className="es-split" aria-hidden="true">
-      {total > 0 && parts.filter((p) => p.count > 0).map((p) => (
-        <span key={p.key} style={{ width: `${(p.count * 100) / total}%`, background: p.color }} />
-      ))}
+      {total > 0 && parts.filter((p) => p.count > 0).map((p) => {
+        const start = before;  // where this part begins: a tip at the right end opens leftwards
+        before += p.count;
+        return (
+          <span key={p.key} data-tip={`${p.label}: ${format(p.count)} · ${share(p.count, total)}`}
+                className={start * 2 < total ? "tip-start" : "tip-end"}
+                style={{ width: `${(p.count * 100) / total}%`, background: p.color }} />
+        );
+      })}
     </span>
   );
 }

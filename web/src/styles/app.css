@@ -1811,9 +1811,11 @@ td.rs-type.cell-first { padding-left: 36px; }
 .es-bar--two { position: relative; }
 .es-bar--two > span { position: absolute; inset-block: 0; left: 0; }
 .es-figrow { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.es-split { display: flex; height: 14px; border-radius: 999px; background: var(--border); overflow: hidden;
-  gap: 2px; }
+.es-split { display: flex; height: 14px; border-radius: 999px; background: var(--border); gap: 2px; }
 .es-split > span { display: block; height: 100%; min-width: 3px; }
+.es-split > span:first-child { border-radius: 999px 0 0 999px; }
+.es-split > span:last-child { border-radius: 0 999px 999px 0; }
+.es-split > span:only-child { border-radius: 999px; }
 .es-note { margin: 0; font-size: 12px; color: var(--muted-foreground); }
 /* web W116: on a narrow card a bar gets its own line under its name, long names wrap, and the
    figures sit in two columns without a divider at the start of a line */
@@ -1947,3 +1949,34 @@ td.rs-type.cell-first { padding-left: 36px; }
 .inv-el-type { flex-direction: column; align-items: flex-start; gap: 2px; }
 /* a page title focused on arrival (design DD18) is announced, not boxed */
 .inv-title [tabindex="-1"]:focus { outline: none; }
+
+/* web W118 (the user's "animated, the value on hover"): bars reveal from their start when they
+   first appear and move when their value changes; nothing moves with reduced motion. The reveal
+   is a clip, so a bar's length is never drawn wrong mid-way. */
+@keyframes bar-in-x { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes bar-in-y { from { clip-path: inset(100% 0 0 0); } to { clip-path: inset(0 0 0 0); } }
+.es-bar > span, .inv-bar > span, .es-split, .ov-reg-bar > span {
+  animation: bar-in-x 700ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards; transition: width 450ms ease-out; }
+.es-split > span { transition: width 450ms ease-out; }
+.wchart-found, .wchart-red { animation: bar-in-y 700ms cubic-bezier(0.2, 0.7, 0.2, 1) backwards;
+  transition: height 450ms ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  .es-bar > span, .inv-bar > span, .es-split, .es-split > span, .ov-reg-bar > span, .wchart-found, .wchart-red {
+    animation: none; transition: none; }
+}
+
+/* web W118: a value on hover (and on focus where the element takes focus), above what it describes */
+[data-tip] { position: relative; }
+.inv-bar-host { display: inline-flex; }
+[data-tip]:hover::after, [data-tip]:focus-visible::after {
+  content: attr(data-tip); position: absolute; z-index: 30; bottom: calc(100% + 6px); left: 50%;
+  transform: translateX(-50%); width: max-content; max-width: min(280px, 80vw); padding: 6px 9px;
+  border-radius: 8px; background: var(--foreground); color: var(--background); font-size: 12px;
+  font-weight: 500; line-height: 1.35; text-align: left; white-space: normal; pointer-events: none;
+  box-shadow: var(--shadow-sm); }
+[data-tip].tip-start:hover::after, [data-tip].tip-start:focus-visible::after { left: 0; transform: none; }
+[data-tip].tip-end:hover::after, [data-tip].tip-end:focus-visible::after { left: auto; right: 0; transform: none; }
+.es-bars li:hover, .ov-reg:hover { background: color-mix(in oklch, var(--muted) 60%, transparent); border-radius: 8px; }
+.wchart-col { border-radius: 8px; }
+.wchart-col:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.wchart-col:hover .wchart-bars, .wchart-col:focus-visible .wchart-bars { background: color-mix(in oklch, var(--muted) 70%, transparent); }

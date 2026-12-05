@@ -304,7 +304,8 @@ export function Overview() {
             <ul className="ov-regs" aria-label="Packs by connected sources holding their data types">
               {data.regulations.filter((g) => g.upload_scans + g.sources > 0)
                 .sort((a, b) => b.sources - a.sources || b.upload_scans - a.upload_scans).map((g) => (
-                <li key={g.id} className="ov-reg">
+                <li key={g.id} className="ov-reg"
+                    data-tip={`${g.label}: in ${format(g.sources)} of ${plural(data.sources.connected, "connected source")}, ${plural(g.upload_scans, "upload scan")}`}>
                   <span className="cell-stack">
                     <span className="cell-strong">{g.label}</span>
                     <span className="cell-sub">{g.region ?? ""}{g.region ? " · " : ""}{g.found > 0 ? `${redactedShare(g.found, g.redacted)} of upload items redacted` : "No upload items"}</span>

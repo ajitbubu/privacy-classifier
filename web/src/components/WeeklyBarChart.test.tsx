@@ -7,13 +7,16 @@ const WEEKS = [[142, 128], [168, 155], [151, 146], [190, 176], [205, 190], [176,
                [174, 170]].map(([found, redacted], i) => ({ label: `W${i + 1}`, found, redacted }));
 
 describe("WeeklyBarChart", () => {
-  it("is one image whose label lists every week's values", () => {
+  // web W118: each week its own image, reachable by Tab, its values in its label and tooltip
+  it("makes each week a focusable image whose label and tooltip carry its values", () => {
     render(<WeeklyBarChart weeks={WEEKS} max={250} unit="thousands" />);
-    const chart = screen.getByRole("img");
-    const label = chart.getAttribute("aria-label")!;
-    expect(label.startsWith("Weekly found and redacted, thousands: week of W1 142 found, 128 redacted;")).toBe(true);
-    expect(label.endsWith("week of W8 174 found, 170 redacted")).toBe(true);
-    expect(label.split(";")).toHaveLength(8);
+    expect(screen.getByRole("group", { name: "Found and redacted by week, thousands" })).toBeTruthy();
+    const weeks = screen.getAllByRole("img");
+    expect(weeks).toHaveLength(8);
+    expect(weeks[0].getAttribute("aria-label")).toBe("Week of W1: 142 thousands found, 128 redacted");
+    expect(weeks[0].getAttribute("data-tip")).toBe(weeks[0].getAttribute("aria-label"));
+    expect(weeks.every((w) => w.tabIndex === 0)).toBe(true);
+    expect(weeks.map((w) => w.classList.contains("tip-end"))).toEqual([false, false, false, false, true, true, true, true]);
   });
 
   it("draws a found and a redacted bar per week, as tall as their share of the axis", () => {
@@ -57,6 +60,6 @@ describe("WeeklyBarChart", () => {
       .toEqual(["999", "9,999", "12.5k", "25k", "1.25M", "5M"]);
     const { container } = render(<WeeklyBarChart max={2_500_000} weeks={[{ label: "12 Oct", found: 2_100_000, redacted: 1_234_567 }]} />);
     expect([...container.querySelectorAll(".wchart-axis > span")].map((t) => t.textContent)).toEqual(["2.5M", "1.25M", "0"]);
-    expect(screen.getByRole("img").getAttribute("aria-label")).toContain("week of 12 Oct 2,100,000 found, 1,234,567 redacted");
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Week of 12 Oct: 2,100,000 items found, 1,234,567 redacted");
   });
 });

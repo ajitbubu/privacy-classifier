@@ -427,7 +427,9 @@ export function HealthBadge({ health }: { health: SourceHealth }) {
  *  figure and "4 of 6 tables" are the text. */
 export function ShareBar({ part, total }: { part: number; total: number }) {
   const width = total ? Math.min(100, (part * 100) / total) : 0;
-  return <span className="inv-bar" aria-hidden="true"><span style={{ width: `${width}%` }} /></span>;
+  // web W118: the figures on hover too; they are written beside the bar
+  return <span className="inv-bar-host" data-tip={`${part.toLocaleString("en-US")} of ${total.toLocaleString("en-US")}`}>
+    <span className="inv-bar" aria-hidden="true"><span style={{ width: `${width}%` }} /></span></span>;
 }
 
 /** Findings by category, as the design's chips: "PI 41", "PFI 18" (standing findings, column

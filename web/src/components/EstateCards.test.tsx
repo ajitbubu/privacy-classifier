@@ -104,6 +104,19 @@ describe("EstateCards", () => {
       .toEqual(["—", "99.9%", "99.9%", "100%", "33.3%"]);
   });
 
+  // web W118: each bar's value and share on hover, the same as written beside it
+  it("shows each bar's value on hover, and opens a tip at the right end leftwards", () => {
+    const { container } = renderCards();
+    const tips = (label: string) => [...within(screen.getByRole("list", { name: label })).getAllByRole("listitem")]
+      .map((li) => li.getAttribute("data-tip"));
+    expect(tips("Connected sources by type")).toEqual(["Relational Databases: 1 · 50%", "File Storage & Content: 1 · 50%"]);
+    expect(tips("Found by category, items in uploads")[0]).toBe("PI · Personal: 10 found, 8 redacted (80%)");
+    const parts = [...container.querySelectorAll<HTMLElement>(".es-split > span")];
+    expect(parts.map((p) => [p.getAttribute("data-tip"), p.className])).toEqual([
+      ["Read in full: 36 · 80%", "tip-start"], ["Sampled: 4 · 9%", "tip-end"],
+      ["Partly read or column names only: 3 · 7%", "tip-end"], ["Not read (failed or not scanned): 2 · 4%", "tip-end"]]);
+  });
+
   it("sorts largest first and keeps the given order for a tie", () => {
     expect(bySize([{ k: "a", count: 1 }, { k: "b", count: 3 }, { k: "c", count: 1 }]).map((r) => r.k)).toEqual(["b", "a", "c"]);
   });

@@ -6,6 +6,10 @@
  *
  * web W116 (data display): each week is named by the day it starts ("12 Oct"), and the axis
  * writes a large tick short (12.5k, 1.25M): niceMax makes every tick exact at two decimals.
+ *
+ * web W118 (the user's "animated, the value on hover"): bars rise in and move when the period
+ * changes (not with reduced motion); each week is its own image, reachable by Tab, its values in
+ * its label and in a tooltip on hover or focus, since they are not written anywhere else.
  */
 export interface WeekBars { label: string; found: number; redacted: number }
 
@@ -34,9 +38,9 @@ export function weekLabel(startMs: number): string {
   return `${day.getDate()} ${MONTHS[day.getMonth()]}`;
 }
 
-export function weeklySummary(weeks: WeekBars[], unit: string): string {
-  return `Weekly found and redacted, ${unit}: ` + weeks.map((w) =>
-    `week of ${w.label} ${format(w.found)} found, ${format(w.redacted)} redacted`).join("; ");
+/** One week in words: its label and the tooltip's text. */
+export function weekText(w: WeekBars, unit: string): string {
+  return `Week of ${w.label}: ${format(w.found)} ${unit} found, ${format(w.redacted)} redacted`;
 }
 
 /** The key, for the chart card's header row (canvas). */
@@ -55,17 +59,18 @@ export function WeeklyBarChart({ weeks, max, unit = "items" }: {
   const scale = max > 0 ? max : 1; // an empty period draws flat bars, not NaN
   const share = (value: number) => `${(Math.max(0, Math.min(value, scale)) / scale) * 100}%`;
   return (
-    <div className="wchart-wrap"><div className="wchart" role="img" aria-label={weeklySummary(weeks, unit)}
+    <div className="wchart-wrap"><div className="wchart" role="group" aria-label={`Found and redacted by week, ${unit}`}
          style={{ gridTemplateColumns: `40px repeat(${Math.max(1, weeks.length)}, minmax(0, 1fr))` }}>
       <span className="wchart-axis" aria-hidden="true">
         {/* web W72: with nothing found there is one tick, not three zeros */}
         {max > 0 && <><span>{tick(max)}</span><span>{tick(max / 2)}</span></>}<span>0</span>
       </span>
-      {weeks.map((week) => (
-        <span key={week.label} className="wchart-col" aria-hidden="true">
+      {weeks.map((week, i) => (
+        <span key={week.label} role="img" tabIndex={0} aria-label={weekText(week, unit)} data-tip={weekText(week, unit)}
+              className={`wchart-col${i >= weeks.length / 2 ? " tip-end" : " tip-start"}`}>
           <span className="wchart-bars">
-            <span className="wchart-found" style={{ height: share(week.found) }} title={`Found ${format(week.found)}`} />
-            <span className="wchart-red" style={{ height: share(week.redacted) }} title={`Redacted ${format(week.redacted)}`} />
+            <span className="wchart-found" style={{ height: share(week.found) }} />
+            <span className="wchart-red" style={{ height: share(week.redacted) }} />
           </span>
           <span className="wchart-label">{week.label}</span>
         </span>
