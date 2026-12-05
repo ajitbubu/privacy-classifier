@@ -13,9 +13,10 @@ import { useSearchParams } from "react-router-dom";
 
 import { api, ApiError, downloadInventory, inventoryParams } from "../api/client";
 import type {
-  InventoryCoverage, InventoryCoverageClass, InventoryOwner, InventoryQuery, InventoryRisk, InventoryType,
-  SourceFamily, SourceView,
+  InventoryCoverage, InventoryCoverageClass, InventoryOwner, InventoryQuery, InventoryRisk, InventoryStatus,
+  InventorySystem, InventoryType, OverviewCategory, SourceFamily, SourceView,
 } from "../api/types";
+import { CATEGORY_SHORT } from "../categories";
 import { useAnnounce } from "../components/Announcer";
 import { describeSchedule } from "../components/ScheduleEditor";
 import { errorCopy } from "../copy/errors";
@@ -61,6 +62,10 @@ export function useInventoryQuery(): [InventoryQuery, (patch: Partial<InventoryQ
     group: get("group"), value: get("value"), offset: Number(params.get("offset") ?? 0) || undefined,
     limit: LIMITS.includes(Number(params.get("limit"))) ? Number(params.get("limit")) : undefined,
     tab: params.get("tab") === "objects" ? "objects" : undefined,
+    // web W115
+    status: (STATUSES as string[]).includes(params.get("status") ?? "") ? params.get("status") as InventoryStatus : undefined,
+    system: get("system"), family: get("family"), health: get("health"),
+    view: params.get("view") === "ownership" || params.get("view") === "all" ? params.get("view") as "ownership" | "all" : undefined,
   };
   const update = (patch: Partial<InventoryQuery>) => {
     const next = { ...query, ...("offset" in patch && !("limit" in patch) ? {} : { offset: undefined }), ...patch };
@@ -345,13 +350,127 @@ export function CoverageShare({ coverage, noun }: { coverage: InventoryCoverage 
   );
 }
 
-/** One object's latest read as a status. Never success-coloured: being read is a fact, not a
- *  clean bill (ui design 2A), so the design's green "Discovered" is the app's "Scanned". */
-export function DiscoveryStatus({ worst }: { worst: InventoryCoverageClass | "none_listed" }) {
-  const spec = worst === "complete" ? COVERAGE.scanned : worst === "sampled" ? INVENTORY.sampled
+/** One object's latest read as a status, with what it means underneath. Never success-coloured:
+ *  being read is a fact, not a clean bill (ui design 2A). web W115: the design's words,
+ *  "Discovered" for a full read; "Partly read", not "In progress": the inventory knows how far
+ *  the latest read got, not whether a scan is running now. */
+export function DiscoveryStatus({ coverage, noun = "row", detail = false }: {
+  coverage: InventoryCoverage; noun?: string; detail?: boolean;
+}) {
+  const { worst, sample, counts } = coverage;
+  const reads = Object.values(counts).reduce((a, b) => a + b, 0);
+  const spec = worst === "complete" ? INVENTORY.discovered : worst === "sampled" ? INVENTORY.sampled
     : worst === "metadata_only" ? INVENTORY.column_names_only : worst === "failed" ? COVERAGE.failed
-    : worst === "none_listed" ? INVENTORY.none_listed : COVERAGE.partial;
+    : worst === "none_listed" ? INVENTORY.none_listed : INVENTORY.partly_read;
+  const note = !detail ? null
+    : worst === "sampled" ? (sample?.total ? `${sample.read} of ${sample.total} ${noun}s read` : "A sample was read")
+    : worst === "metadata_only" ? "Column names read; no values"
+    : (worst === "partial" || worst === "failed") && reads > 1
+      ? `${format(counts.failed)} failed, ${format(counts.partial)} partly read of ${format(reads)}`
+    : worst === "partial" ? "Part of it could not be read"
+    : worst === "failed" ? "The latest read failed. Run Discovery to try again."
+    : null;
+  return (
+    <span className="cell-stack">
+      <span><StatusBadge spec={spec} /></span>
+      {note && <span className="cell-sub">{note}</span>}
+    </span>
+  );
+}
+
+// --- web W115: the Data Ecosystem redesign's pieces ----------------------------------------
+
+export const STATUSES: InventoryStatus[] = ["discovered", "partly_read", "failed"];
+export const STATUS_LABEL: Record<InventoryStatus, string> = {
+  discovered: "Discovered", partly_read: "Partly read", failed: "Failed",
+};
+
+/** Plural of an object noun: "tables", "mailboxes". */
+export const plural = (noun: string) => (noun === "mailbox" ? "mailboxes" : `${noun}s`);
+export const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** A source's state in a word, and why (the design's Status column). Needs attention: a read
+ *  failed or nobody owns it; partly discovered: some objects not read in full or sampled. */
+export type SourceHealth = "attention" | "partly" | "discovered" | "not_scanned" | "nothing_listed";
+export const HEALTH_LABEL: Record<SourceHealth, string> = {
+  attention: "Needs attention", partly: "Partly discovered", discovered: "Discovered",
+  not_scanned: "Not scanned yet", nothing_listed: "Nothing listed",
+};
+export function sourceHealth(row: InventorySystem): { health: SourceHealth; reasons: string[] } {
+  if (row.state === "not_scanned_yet" || !row.coverage) {
+    return { health: "not_scanned", reasons: ["Its objects appear after the first scan"] };
+  }
+  if (row.coverage.worst === "none_listed") return { health: "nothing_listed", reasons: ["The latest scan listed nothing"] };
+  const noun = objectNoun(row.kind, row.family);
+  const { read, total } = discovered(row.coverage);
+  const failed = row.coverage.counts.failed;
+  const reasons = [
+    failed ? `${format(failed)} ${failed === 1 ? noun : plural(noun)} failed to read` : null,
+    row.run_state === "failed" ? "The last run failed" : null,
+    row.owner ? null : "No owner",
+  ].filter((r): r is string => Boolean(r));
+  if (reasons.length) return { health: "attention", reasons };
+  if (read < total) {
+    const left = total - read;
+    return { health: "partly", reasons: [`${format(left)} ${left === 1 ? noun : plural(noun)} not read in full`] };
+  }
+  return { health: "discovered", reasons: [`All ${format(total)} ${total === 1 ? noun : plural(noun)} read`] };
+}
+export function HealthBadge({ health }: { health: SourceHealth }) {
+  const spec = health === "attention" ? INVENTORY.needs_attention : health === "partly" ? INVENTORY.partly_discovered
+    : health === "discovered" ? INVENTORY.discovered : health === "nothing_listed" ? INVENTORY.none_listed
+    : INVENTORY.not_scanned_yet;
   return <StatusBadge spec={spec} />;
+}
+
+/** A share as a bar beside its figure (the design's Discovery Coverage). Decorative: the
+ *  figure and "4 of 6 tables" are the text. */
+export function ShareBar({ part, total }: { part: number; total: number }) {
+  const width = total ? Math.min(100, (part * 100) / total) : 0;
+  return <span className="inv-bar" aria-hidden="true"><span style={{ width: `${width}%` }} /></span>;
+}
+
+/** Findings by category, as the design's chips: "PI 41", "PFI 18" (standing findings, column
+ *  names never counted). */
+export function CategoryCounts({ types }: { types: InventoryType[] }) {
+  const tally = new Map<string, number>();
+  for (const t of types) if (!t.from_column_names && t.count) tally.set(t.category, (tally.get(t.category) ?? 0) + t.count);
+  const items = [...tally.entries()].sort((a, b) => b[1] - a[1]);
+  if (!items.length) return null;
+  return (
+    <span className="inv-chips" aria-label={`By category: ${items.map(([c, n]) => `${categoryShort(c)} ${format(n)}`).join(", ")}`}>
+      {items.map(([c, n]) => (
+        <span key={c} className={`cchip cchip--sm cchip--${c}`} aria-hidden="true">{categoryShort(c)} <span className="num">{format(n)}</span></span>
+      ))}
+    </span>
+  );
+}
+export const categoryShort = (c: string) => CATEGORY_SHORT[c as OverviewCategory] ?? c;
+
+/** A file's kind from its name's extension: the short tag and the words (the design's XLS chip,
+ *  "Excel workbook"). */
+const FILE_KINDS: [string[], string, string][] = [
+  [[".xlsx", ".xls"], "XLS", "Excel workbook"], [[".csv"], "CSV", "CSV file"], [[".pdf"], "PDF", "PDF document"],
+  [[".docx"], "DOC", "Word document"], [[".pptx"], "PPT", "PowerPoint deck"], [[".eml", ".msg"], "EML", "Email"],
+  [[".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif"], "IMG", "Image"],
+  [[".txt", ".md", ".log", ".rtf"], "TXT", "Text file"], [[".json", ".jsonl", ".xml", ".yaml", ".yml"], "DATA", "Data file"],
+  [[".html", ".htm"], "HTML", "Web page"], [[".zip"], "ZIP", "ZIP archive"], [[".parquet", ".avro"], "DATA", "Columnar data"],
+];
+export function fileKind(name: string): { tag: string; words: string } | null {
+  const lower = name.toLowerCase();
+  const dot = lower.lastIndexOf(".");
+  if (dot < 0) return null;
+  const ext = lower.slice(dot);
+  const found = FILE_KINDS.find(([exts]) => exts.includes(ext));
+  return found ? { tag: found[1], words: found[2] } : null;
+}
+
+/** What a column of records is called for a source's objects. */
+export function recordsNoun(objectType: string): string {
+  if (objectType === "table") return "Rows";
+  if (objectType === "collection") return "Documents";
+  if (objectType === "mailbox") return "Messages";
+  return "Records";
 }
 
 /** When a source runs, as the Sources page says it. */

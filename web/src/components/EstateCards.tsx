@@ -155,7 +155,7 @@ export function EstateCards({ data }: { data: Overview }) {
       </EstateCard>
 
       <EstateCard id="es-objects" icon={<LayoutGrid />} title="Data Objects"
-                  action={<Button variant="link" as={Link} to="/inventory">View Data Inventory</Button>}>
+                  action={<Button variant="link" as={Link} to="/inventory">View Data Sources</Button>}>
         <Figures items={[{ value: format(data.objects.total), label: "Objects" },
                          { value: format(shapes.length), label: shapes.length === 1 ? "Shape" : "Shapes" }]} />
         {!topShape ? (

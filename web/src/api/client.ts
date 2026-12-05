@@ -23,6 +23,7 @@ import type {
   InventoryOwner,
   InventoryPage,
   InventoryQuery,
+  InventoryStatus,
   InventorySystemPage,
   InventoryUploadsPage,
   Limits,
@@ -210,7 +211,8 @@ export const api = {
   inventory: (query: InventoryQuery) =>
     request<InventoryPage>("GET", `/v1/inventory?${inventoryParams(query)}`),
   // web W114: every object of the scanned systems, and the uploaded files
-  inventoryObjects: (query: { q?: string; offset?: number; limit?: number }) =>
+  inventoryObjects: (query: { q?: string; offset?: number; limit?: number; status?: InventoryStatus;
+                              system?: string; object_type?: string }) =>
     request<InventoryObjectsPage>("GET", `/v1/inventory/objects?${inventoryParams(query)}`),
   inventoryUploads: (query: { q?: string; offset?: number; limit?: number }) =>
     request<InventoryUploadsPage>("GET", `/v1/inventory/uploads?${inventoryParams(query)}`),

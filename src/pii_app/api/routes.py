@@ -116,6 +116,7 @@ from .inventory import (
     LIMITS,
     OBJECT_GROUPS,
     SHAPES,
+    STATUSES,
     Filters,
     all_objects,
     inventory,
@@ -2265,7 +2266,7 @@ def get_inventory_system(name: str, request: Request,
                          regulation: str | None = None, q: str = Query(default="", max_length=200),
                          group: str | None = None, value: str | None = Query(default=None, max_length=200),
                          offset: int = Query(default=0, ge=0),
-                         limit: int = Query(default=200),
+                         limit: int = Query(default=200), status: str | None = None,
                          actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Any:
     """One system's objects, worst first, in pages (web W114: of `limit` rows). Admins (and keys
@@ -2276,10 +2277,17 @@ def get_inventory_system(name: str, request: Request,
     view = system_objects(store, name, filters, group, value if group else None, offset,
                           limit=_inventory_limit(limit),
                           is_admin=actor_role(request, actor) in ("admin", None),
-                          keyring=getattr(request.app.state, "keyring", None))
+                          keyring=getattr(request.app.state, "keyring", None),
+                          status=_inventory_status(status))
     if view is None:
         raise HTTPException(404, "source_not_found")
     return view
+
+
+def _inventory_status(status: str | None) -> str | None:  # web W115
+    if status is not None and status not in STATUSES:
+        raise HTTPException(422, "inventory_unknown_status")
+    return status
 
 
 def _inventory_limit(limit: int) -> int:
@@ -2292,8 +2300,14 @@ def _inventory_limit(limit: int) -> int:
 @app.get("/v1/inventory/objects", dependencies=[Depends(authenticate)], response_model=None)
 def get_inventory_objects(q: str = Query(default="", max_length=200),
                           offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          status: str | None = None,
+                          system: str | None = Query(default=None, max_length=200),
+                          object_type: str | None = None,
                           store: Store = Depends(job_store)) -> Any:
-    return all_objects(store, q.strip(), offset, _inventory_limit(limit))
+    if object_type is not None and object_type not in _INVENTORY_TYPES:
+        raise HTTPException(422, "inventory_unknown_object_type")
+    return all_objects(store, q.strip(), offset, _inventory_limit(limit),
+                       status=_inventory_status(status), system=system, object_type=object_type)
 
 
 # web W114: the uploaded files, a place of their own beside the sources (web K15)

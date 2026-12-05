@@ -303,7 +303,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   an owner per source (store source_owners, migration 0033, admin only); laid out as the Data Ecosystem design (web W114):
   Data Sources and Data Objects tabs (GET /v1/inventory/objects), a source's family, shape and
   recorded size, and the uploaded files as their own row and page (GET /v1/inventory/uploads,
-  never added into the sources, web K15)
+  never added into the sources, web K15); the Data Ecosystem redesign (web W115): discovery status counts and filters (inventory.STATUSES),
+  per-type finding counts and an object's data types in a dialog
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 

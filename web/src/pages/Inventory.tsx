@@ -1,44 +1,59 @@
 /**
- * The Data Inventory (web W63), laid out as the Data Ecosystem design (web W114): two tabs, Data
- * Sources and Data Objects, each searchable and in pages. A source's row says its family,
- * connector, the shape most of its objects have, how many objects, the findings needing action,
- * how far discovery got, the size its connector recorded and its owner; risk, data types and the
- * other filters sit behind Filters. Opening a source shows its objects (InventorySystem).
- * Counts, data types and masked names only; never a value.
+ * The Data Inventory (web W63), laid out as the Data Ecosystem design (web W114) and its
+ * redesign (web W115): two tabs, Data Sources and Data Objects, each searchable and in pages.
+ *
+ * Data Sources: four figures for the sources shown (data objects, confidential findings,
+ * discovery coverage, how many need attention), then one row per source, most confidential
+ * findings first: its connector, family and shape, its state in a word and why (needs
+ * attention: a read failed or nobody owns it), objects, findings needing action, how far
+ * discovery got, the size its connector recorded, and Run Discovery. Discovery, Ownership and
+ * All Columns choose the columns. Opening a source shows its objects (InventorySystem).
+ *
+ * Data Objects: every object by discovery status (cards that filter), source and type, each with
+ * its findings; a name opens its data types (ElementsDialog).
  *
  * Uploaded files are a row of their own (InventoryUploads), never counted among the sources nor
- * added into a source's numbers (web K15). The design's data element counts, applications and
- * "configured" counts have no definition or data behind them yet, so they are left out.
+ * added into a source's numbers (web K15). The design's data element counts, ids, applications,
+ * departments, hosting, residency and "configured" counts have no definition or data behind them
+ * yet, so they are left out. Counts, data types and masked names only; never a value.
  *
- * The view lives in the address (tab, filters, group, page), so Back and a pasted link keep it.
+ * The view lives in the address (tab, filters, columns, page), so Back and a pasted link keep it.
  * It loads when opened and on Refresh; it never polls (the data changes when a scan finishes).
  */
-import { RefreshCw, SlidersHorizontal } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Boxes, Eye, List, Play, Plus, RefreshCw, ScanSearch, ShieldAlert, SlidersHorizontal, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, ApiError } from "../api/client";
-import type { InventoryAnyObject, InventoryPage, InventorySystem, InventoryOwner, InventoryUploadsPage } from "../api/types";
+import type {
+  InventoryAnyObject, InventoryOwner, InventoryPage, InventoryStatus, InventorySystem, InventoryUploadsPage, SourceView,
+} from "../api/types";
 import { useAnnounce } from "../components/Announcer";
 import { PageHeader } from "../components/PageHeader";
 import { errorCopy } from "../copy/errors";
 import {
-  Badge, Button, SearchField, Select, Table, TableBody, TableCell, TableHead, TableHeader, TableRow, TabsList,
-  TabsTrigger,
+  Badge, Button, SearchField, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow,
+  TabsList, TabsTrigger,
 } from "../ds";
 import { formatShortDateTime } from "../format";
 import { usePoll } from "../hooks/usePoll";
 import { useCan } from "../session/SessionGate";
 import { INVENTORY, StatusBadge } from "../status/badges";
+import { ElementsDialog } from "./InventoryElements";
 import {
-  counted, CoverageShare, DEFAULT_LIMIT, DiscoveryStatus, ExportMenu, FAMILY_LABEL, GROUP_LABEL, isFiltered,
-  kindOf, objectNoun, OwnerCell, Pager, percent, SHAPE_LABEL, sizeText, TYPE_LABEL, TypeFilter, useInventoryQuery,
+  capital, counted, DEFAULT_LIMIT, discovered, DiscoveryStatus, ExportMenu, FAMILY_LABEL, GROUP_LABEL, HEALTH_LABEL,
+  HealthBadge, isFiltered, kindOf, LastScanned, objectNoun, OwnerCell, Pager, percent, plural, recordsNoun,
+  SHAPE_LABEL, ShareBar, type SourceHealth, sourceHealth, sizeText, STATUS_LABEL, STATUSES, TYPE_LABEL, TypeFilter,
+  useInventoryQuery,
 } from "./inventoryParts";
 import { CONNECTORS } from "./Sources";
 
 const format = (n: number) => n.toLocaleString("en-US");
 /** The system link last opened, so Back can return focus to it (design DD18). */
 let lastOpened: string | null = null;
+type Columns = "discovery" | "ownership" | "all";
+const COLUMN_LABEL: Record<Columns, string> = { discovery: "Discovery", ownership: "Ownership", all: "All Columns" };
+const HEALTHS: SourceHealth[] = ["attention", "partly", "discovered", "not_scanned", "nothing_listed"];
 
 export function findingsLink(sourceId: string | null) {
   return sourceId ? `/findings?scope=sources&status=needs_action&source=${encodeURIComponent(sourceId)}` : null;
@@ -56,9 +71,15 @@ export function ConnectorChip({ kind }: { kind: string }) {
   return <span className="inv-connector">{Icon && <Icon aria-hidden="true" />}{name}</span>;
 }
 
+/** Whether a source can run now from this app (a saved or folder source, or a job file the
+ *  scheduler runs): Run Discovery is offered only then. */
+export const runnable = (source: SourceView | undefined) =>
+  Boolean(source && (source.saved_source || source.folder_source || (source.job_file && source.scheduler_running)));
+
 function SystemName({ row, types }: { row: InventorySystem; types: string[] }) {
   // the chosen data types carry over, so the system opens on the objects holding them
   const carried = types.length ? `?${new URLSearchParams(types.map((t) => ["type", t]))}` : "";
+  const shape = row.shape ? SHAPE_LABEL[row.shape] ?? row.shape : null;
   return (
     <span className="cell-stack">
       <span className="inv-name">
@@ -66,7 +87,8 @@ function SystemName({ row, types }: { row: InventorySystem; types: string[] }) {
               state={{ objects: row.objects }} onClick={() => { lastOpened = row.name; }}>{row.name}</Link>
         {row.run_state && <StatusBadge spec={INVENTORY[row.run_state]} />}
       </span>
-      {row.state === "not_scanned_yet" && <span><StatusBadge spec={INVENTORY.not_scanned_yet} /></span>}
+      <span><ConnectorChip kind={row.kind} /></span>
+      <span className="cell-sub">{[FAMILY_LABEL[row.family] ?? row.family, shape].filter(Boolean).join(" · ")}</span>
       {row.state === "no_longer_scanned" && (
         <span className="cell-sub">{row.deleted_ms != null ? `No longer scanned since ${formatShortDateTime(row.deleted_ms)}`
           : "No longer scanned"}</span>
@@ -75,79 +97,131 @@ function SystemName({ row, types }: { row: InventorySystem; types: string[] }) {
   );
 }
 
+function Health({ row }: { row: InventorySystem }) {
+  const { health, reasons } = sourceHealth(row);
+  return (
+    <span className="cell-stack">
+      <span><HealthBadge health={health} /></span>
+      <span className="cell-sub">{reasons.join(" · ")}</span>
+    </span>
+  );
+}
+
+function Coverage({ row }: { row: InventorySystem }) {
+  if (!row.coverage || row.coverage.worst === "none_listed") return <span className="cell-sub">—</span>;
+  const { read, total } = discovered(row.coverage);
+  const noun = objectNoun(row.kind, row.family);
+  return (
+    <span className="cell-stack inv-cov">
+      <span className="inv-cov-top"><ShareBar part={read} total={total} /><span className="cell-strong num">{percent(read, total)}</span></span>
+      <span className="cell-sub">{format(read)} of {format(total)} {total === 1 ? noun : plural(noun)}</span>
+    </span>
+  );
+}
+
 /** The uploaded files as one row (web K15): its numbers are its own, never in the sources'. */
-function UploadsRow({ uploads }: { uploads: InventoryUploadsPage["summary"] }) {
+function UploadsRow({ uploads, columns }: { uploads: InventoryUploadsPage["summary"]; columns: Columns }) {
   const scanned = uploads.coverage.scanned;
+  const discovery = columns !== "ownership";
   return (
     <TableRow className="inv-row--uploads">
       <TableCell className="cell-first">
         <span className="cell-stack">
           <span className="inv-name"><Link to="/inventory/uploads">Uploaded files</Link></span>
-          <span className="cell-sub">Counted apart from the sources</span>
+          <span><span className="inv-connector">Upload</span></span>
+          <span className="cell-sub">Files from this computer{uploads.shape ? ` · ${SHAPE_LABEL[uploads.shape] ?? uploads.shape}` : ""}</span>
         </span>
       </TableCell>
-      <TableCell>Files from this computer</TableCell>
-      <TableCell><span className="inv-connector">Upload</span></TableCell>
-      <TableCell>{uploads.shape ? SHAPE_LABEL[uploads.shape] ?? uploads.shape : "—"}</TableCell>
-      <TableCell className="num">{format(uploads.files)}</TableCell>
-      <TableCell className="num" title="Items found in uploaded files, counted apart from the sources' values">{format(uploads.findings)}</TableCell>
-      <TableCell>
-        <span className="cell-stack">
-          <span className="cell-strong num">{percent(scanned, uploads.files)}</span>
-          <span className="cell-sub">{format(scanned)} of {counted(uploads.files, "file")}</span>
-        </span>
+      <TableCell><span className="cell-sub">Counted apart from the sources</span></TableCell>
+      {discovery && <>
+        <TableCell className="num">{format(uploads.files)}</TableCell>
+        <TableCell className="num" title="Items found in uploaded files, counted apart from the sources' values">{format(uploads.findings)}</TableCell>
+        <TableCell>
+          <span className="cell-stack inv-cov">
+            <span className="inv-cov-top"><ShareBar part={scanned} total={uploads.files} /><span className="cell-strong num">{percent(scanned, uploads.files)}</span></span>
+            <span className="cell-sub">{format(scanned)} of {counted(uploads.files, "file")}</span>
+          </span>
+        </TableCell>
+        <TableCell className="num">{sizeText(uploads.size_bytes)}</TableCell>
+      </>}
+      {columns !== "discovery" && <><TableCell><span className="cell-sub">—</span></TableCell><TableCell><span className="cell-sub">—</span></TableCell></>}
+      <TableCell className="cell-last">
+        <Button as={Link} to="/inventory/uploads" variant="outline" size="icon" aria-label="Open the uploaded files">
+          <List aria-hidden="true" /></Button>
       </TableCell>
-      <TableCell className="num">{sizeText(uploads.size_bytes)}</TableCell>
-      <TableCell className="cell-last"><span className="cell-sub">—</span></TableCell>
     </TableRow>
   );
 }
 
-function SystemsTable({ rows, label, canEdit, onOwner, types, uploads }: {
-  rows: InventorySystem[]; label: string; canEdit: boolean; types: string[];
+function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, sources }: {
+  rows: InventorySystem[]; label: string; canEdit: boolean; types: string[]; columns: Columns;
   onOwner: (name: string, owner: InventoryOwner) => void;
-  uploads?: InventoryUploadsPage["summary"] | null;
+  uploads?: InventoryUploadsPage["summary"] | null; sources: SourceView[];
 }) {
+  const discovery = columns !== "ownership";
+  const ownership = columns !== "discovery";
   return (
     <div className="inv-table table-scroll">
       <Table aria-label={label}>
         <TableHeader>
           <TableRow>
             <TableHead className="cell-first">Data Source</TableHead>
-            <TableHead>Category</TableHead>
-            <TableHead>Connector</TableHead>
-            <TableHead>Data Object Category</TableHead>
-            <TableHead className="num">Data Objects</TableHead>
-            <TableHead className="num" title="Findings in the latest read nobody has marked not sensitive">Confidential Findings</TableHead>
-            <TableHead>Discovery Coverage</TableHead>
-            <TableHead className="num">Total Size</TableHead>
-            <TableHead className="cell-last">Owner</TableHead>
+            <TableHead>Status</TableHead>
+            {discovery && <>
+              <TableHead className="num">Data Objects</TableHead>
+              <TableHead className="num" title="Findings in the latest read nobody has marked not sensitive">Confidential</TableHead>
+              <TableHead>Discovery Coverage</TableHead>
+              <TableHead className="num">Size</TableHead>
+            </>}
+            {ownership && <><TableHead>Owner</TableHead><TableHead>Last Scan</TableHead></>}
+            <TableHead className="cell-last">Actions</TableHead>
           </TableRow>
         </TableHeader>
         <TableBody>
-          {uploads && <UploadsRow uploads={uploads} />}
+          {uploads && <UploadsRow uploads={uploads} columns={columns} />}
           {rows.map((row) => {
             const scanned = row.state !== "not_scanned_yet";
+            const source = sources.find((s) => s.name === row.name);
             return (
               <TableRow key={row.name} className={row.state === "no_longer_scanned" ? "inv-row--muted" : undefined}>
                 <TableCell className="cell-first"><SystemName row={row} types={types} /></TableCell>
-                <TableCell>{FAMILY_LABEL[row.family] ?? row.family}</TableCell>
-                <TableCell><ConnectorChip kind={row.kind} /></TableCell>
-                <TableCell>{row.shape ? SHAPE_LABEL[row.shape] ?? row.shape : "—"}</TableCell>
-                <TableCell className="num">{scanned ? format(row.objects) : "—"}</TableCell>
-                <TableCell className="num">{scanned ? <NeedsAction count={row.needs_action} sourceId={row.source_id} /> : "—"}</TableCell>
-                <TableCell><CoverageShare coverage={row.coverage} noun={objectNoun(row.kind, row.family)} /></TableCell>
-                <TableCell className="num">
-                  <span className="cell-stack">
-                    <span>{sizeText(row.size_bytes)}</span>
-                    {row.size_bytes != null && row.sized < row.objects && (
-                      <span className="cell-sub">{format(row.sized)} of {format(row.objects)} sized</span>
-                    )}
-                  </span>
-                </TableCell>
+                <TableCell><Health row={row} /></TableCell>
+                {discovery && <>
+                  <TableCell className="num">{scanned ? format(row.objects) : "—"}</TableCell>
+                  <TableCell className="num">
+                    {scanned ? (
+                      <span className="cell-stack">
+                        <NeedsAction count={row.needs_action} sourceId={row.source_id} />
+                        {row.types.length > 0 && <span className="cell-sub">{counted(row.types.length, "data type")}</span>}
+                      </span>
+                    ) : "—"}
+                  </TableCell>
+                  <TableCell><Coverage row={row} /></TableCell>
+                  <TableCell className="num">
+                    <span className="cell-stack">
+                      <span>{sizeText(row.size_bytes)}</span>
+                      {row.size_bytes != null && row.sized < row.objects && (
+                        <span className="cell-sub">{format(row.sized)} of {format(row.objects)} sized</span>
+                      )}
+                    </span>
+                  </TableCell>
+                </>}
+                {ownership && <>
+                  <TableCell>
+                    <OwnerCell system={row.name} owner={row.owner} canEdit={canEdit} className="inv-owner--list"
+                               onSaved={(owner) => onOwner(row.name, owner)} />
+                  </TableCell>
+                  <TableCell><LastScanned ms={row.newest_ms} /></TableCell>
+                </>}
                 <TableCell className="cell-last">
-                  <OwnerCell system={row.name} owner={row.owner} canEdit={canEdit} className="inv-owner--list"
-                             onSaved={(owner) => onOwner(row.name, owner)} />
+                  <span className="inv-actions">
+                    {canEdit && runnable(source) && (
+                      <Button as={Link} to={`/scans/new?source=${encodeURIComponent(row.name)}`} variant="outline" size="icon"
+                              aria-label={`Run Discovery on ${row.name}`} title="Run Discovery"><Play aria-hidden="true" /></Button>
+                    )}
+                    <Button as={Link} to={`/inventory/sources/${encodeURIComponent(row.name)}`} variant="outline" size="icon"
+                            aria-label={`Open ${row.name}'s data objects`} title="Open data objects"><List aria-hidden="true" /></Button>
+                  </span>
                 </TableCell>
               </TableRow>
             );
@@ -158,59 +232,154 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads }: {
   );
 }
 
-/** web W114: the Data Objects tab, every object of the scanned systems, by system then name. */
-function ObjectsTab({ q, offset, limit, onOffset, onLimit }: {
-  q: string; offset: number; limit: number; onOffset: (n: number) => void; onLimit: (n: number) => void;
+/** The four figures for the sources shown (the uploaded files are not among them, web K15). */
+function SourceFigures({ rows }: { rows: InventorySystem[] }) {
+  const scanned = rows.filter((r) => r.state === "scanned" && r.coverage);
+  let read = 0;
+  let total = 0;
+  for (const r of scanned) { const d = discovered(r.coverage!); read += d.read; total += d.total; }
+  const findings = scanned.reduce((n, r) => n + r.needs_action, 0);
+  const attention = rows.filter((r) => sourceHealth(r).health === "attention").length;
+  return (
+    <section aria-label="Key numbers" className="kpis">
+      <StatCard label="Data Objects" tone="sky" icon={<Boxes aria-hidden="true" />} value={format(total)}
+                hint={<span className="kpi-hint">In {counted(scanned.length, "scanned source")}</span>} />
+      <StatCard label="Confidential Findings" tone="violet" icon={<ShieldAlert aria-hidden="true" />} value={format(findings)}
+                hint={<span className="kpi-hint">Need action, in the latest reads</span>} />
+      <StatCard label="Discovery Coverage" tone="green" icon={<ScanSearch aria-hidden="true" />} value={percent(read, total)}
+                hint={<span className="kpi-hint">{format(read)} of {counted(total, "object")} discovered</span>} />
+      <StatCard label="Need Attention" tone="blue" icon={<TriangleAlert aria-hidden="true" />} value={format(attention)}
+                hint={<span className="kpi-hint">A failed read or no owner</span>} />
+    </section>
+  );
+}
+
+/** web W115: the Data Objects tab: cards by discovery status that filter, then every object of
+ *  the scanned systems with its findings; a name opens its data types. */
+function ObjectsTab({ query, update, systems, limit }: {
+  query: ReturnType<typeof useInventoryQuery>[0]; update: ReturnType<typeof useInventoryQuery>[1];
+  systems: InventorySystem[]; limit: number;
 }) {
-  const { data, error } = usePoll(() => api.inventoryObjects({ q: q || undefined, offset, limit }), null, [q, offset, limit]);
-  if (error) return <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>;
-  if (!data) return <Skeleton />;
-  if (data.total === 0) {
-    return (
-      <div className="fd-empty">
-        <p className="fd-empty-title">{q ? "No objects match this search" : "No objects listed yet"}</p>
-        <p className="fd-empty-text">A source's objects appear after its first scan.</p>
-      </div>
-    );
-  }
+  const offset = query.offset ?? 0;
+  const ask = { q: query.q || undefined, offset, limit, status: query.status, system: query.system,
+                object_type: query.object_type };
+  const { data, error } = usePoll(() => api.inventoryObjects(ask), null, [JSON.stringify(ask)]);
+  const [opened, setOpened] = useState<InventoryAnyObject | null>(null);
+  const [q, setQ] = useState(query.q ?? "");
+  useEffect(() => { setQ(query.q ?? ""); }, [query.q]);
+  const counts = data?.statuses;
+  const all = counts ? counts.discovered + counts.partly_read + counts.failed : null;
+  const scanned = systems.filter((s) => s.state === "scanned").length;
+  const card = (status: InventoryStatus | undefined, label: string, value: number | null, hint: string) => (
+    <button type="button" className="inv-statcard" aria-pressed={query.status === status}
+            onClick={() => update({ status })}>
+      <span className={`inv-statcard-label inv-dot--${status ?? "all"}`}>{label}</span>
+      <span className="inv-statcard-value num">{value == null ? "—" : format(value)}</span>
+      <span className="cell-sub">{hint}</span>
+    </button>
+  );
+  const filtered = Boolean(query.q || query.status || query.system || query.object_type);
   return (
     <>
-      <div className="inv-table table-scroll">
-        <Table aria-label="Data objects">
-          <TableHeader><TableRow>
-            <TableHead className="cell-first">Data Object</TableHead>
-            <TableHead>Data Source</TableHead>
-            <TableHead>Connector</TableHead>
-            <TableHead>Data Object Category</TableHead>
-            <TableHead className="num">Size</TableHead>
-            <TableHead className="num">Records</TableHead>
-            <TableHead className="cell-last">Discovery Status</TableHead>
-          </TableRow></TableHeader>
-          <TableBody>
-            {data.objects.map((o: InventoryAnyObject) => (
-              <TableRow key={`${o.system}/${o.key}`}>
-                <TableCell className="cell-first">
-                  <span className="cell-stack">
-                    <span className="mono inv-object" title={o.name}>{o.name}</span>
-                    <span className="cell-sub">{TYPE_LABEL[o.object_type] ?? o.object_type}
-                      {o.messages != null && ` · ${counted(o.messages, "message")}`}</span>
-                  </span>
-                </TableCell>
-                <TableCell><Link to={`/inventory/sources/${encodeURIComponent(o.system)}`}>{o.system}</Link></TableCell>
-                <TableCell><ConnectorChip kind={o.kind} /></TableCell>
-                <TableCell>{SHAPE_LABEL[o.shape] ?? o.shape}</TableCell>
-                <TableCell className="num">{sizeText(o.size_bytes)}</TableCell>
-                <TableCell className="num">{o.records == null ? "—" : format(o.records)}</TableCell>
-                <TableCell className="cell-last"><DiscoveryStatus worst={o.coverage.worst} /></TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+      <section aria-label="Data objects by discovery status" className="inv-statcards">
+        {card(undefined, "All objects", all, `In ${counted(scanned, "scanned source")}`)}
+        {card("discovered", "Discovered", counts?.discovered ?? null,
+              all ? `${percent(counts!.discovered, all)} of all objects` : "Read in full or sampled")}
+        {card("partly_read", "Partly read", counts?.partly_read ?? null, "Part read, or column names only")}
+        {card("failed", "Failed", counts?.failed ?? null, "Run Discovery again to retry")}
+      </section>
+      <div className="card inv-eco">
+      <div className="inv-eco-head">
+        <h2 className="section-title">Data Objects</h2>
+        <p className="muted section-lede">Every table, file, collection and mailbox the sources list now, with how far
+          discovery got. Select a name to see its data types. Uploaded files are under Uploaded files.</p>
       </div>
-      <Pager offset={data.offset} shown={data.objects.length} total={data.total} limit={limit} noun="objects"
-             onOffset={onOffset} onLimit={onLimit} />
+      <div className="inv-toolbar">
+        <form role="search" onSubmit={(e) => { e.preventDefault(); update({ q: q.trim() || undefined }); }}>
+          <SearchField aria-label="Search data objects" value={q} placeholder="Search by name or source"
+                       onChange={(e: { target: HTMLInputElement }) => setQ(e.target.value)} />
+        </form>
+        <Select size="lg" value={query.system ?? ""} aria-label="Data source"
+                options={[{ value: "", label: "All sources" },
+                          ...systems.filter((s) => s.source_id).map((s) => ({ value: s.name, label: s.name }))]}
+                onValueChange={(v: string) => update({ system: v || undefined })} />
+        <Select size="lg" value={query.object_type ?? ""} aria-label="Object type"
+                options={[{ value: "", label: "All types" },
+                          ...Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: capital(plural(label.toLowerCase())) }))]}
+                onValueChange={(v: string) => update({ object_type: v || undefined })} />
+      </div>
+      {error ? <p role="alert" className="inline-error">{errorCopy(error.code).title}</p>
+        : !data ? <Skeleton /> : data.total === 0 ? (
+        <div className="fd-empty">
+          <p className="fd-empty-title">{filtered ? "No objects match these filters" : "No objects listed yet"}</p>
+          <p className="fd-empty-text">{filtered ? "Change the search or the filters above." : "A source's objects appear after its first scan."}</p>
+        </div>
+      ) : (
+        <>
+          <div className="inv-table table-scroll">
+            <Table aria-label="Data objects">
+              <TableHeader><TableRow>
+                <TableHead className="cell-first">Data Object</TableHead>
+                <TableHead>Discovery Status</TableHead>
+                <TableHead>Data Source</TableHead>
+                <TableHead className="num">Size</TableHead>
+                <TableHead className="num" title="Findings in the latest read nobody has marked not sensitive">Confidential</TableHead>
+                <TableHead>Last Scan</TableHead>
+                <TableHead className="cell-last">Actions</TableHead>
+              </TableRow></TableHeader>
+              <TableBody>
+                {data.objects.map((o) => {
+                  const records = o.records ?? o.messages;
+                  return (
+                    <TableRow key={`${o.system}/${o.key}`}>
+                      <TableCell className="cell-first">
+                        <span className="cell-stack">
+                          <button type="button" className="inv-link mono inv-object" title={o.name}
+                                  onClick={() => setOpened(o)}>{o.name}</button>
+                          <span className="cell-sub">{TYPE_LABEL[o.object_type] ?? o.object_type} · {SHAPE_LABEL[o.shape] ?? o.shape}</span>
+                        </span>
+                      </TableCell>
+                      <TableCell><DiscoveryStatus coverage={o.coverage} detail /></TableCell>
+                      <TableCell>
+                        <span className="cell-stack">
+                          <Link to={`/inventory/sources/${encodeURIComponent(o.system)}`}>{o.system}</Link>
+                          <span><ConnectorChip kind={o.kind} /></span>
+                        </span>
+                      </TableCell>
+                      <TableCell className="num">
+                        {records != null ? `${format(records)} ${recordsNoun(o.object_type).toLowerCase()}` : sizeText(o.size_bytes)}
+                      </TableCell>
+                      <TableCell className="num"><Confidential count={o.needs_action} worst={o.coverage.worst} /></TableCell>
+                      <TableCell><LastScanned ms={o.newest_ms} /></TableCell>
+                      <TableCell className="cell-last">
+                        <Button variant="outline" size="icon" aria-label={`Data types in ${o.name}`} title="Data types"
+                                onClick={() => setOpened(o)}><Eye aria-hidden="true" /></Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </div>
+          <Pager offset={data.offset} shown={data.objects.length} total={data.total} limit={limit} noun="objects"
+                 onOffset={(n) => update({ offset: n || undefined })}
+                 onLimit={(n) => update({ limit: n === DEFAULT_LIMIT ? undefined : n })} />
+        </>
+      )}
+      </div>
+      {opened && <ElementsDialog object={opened} system={opened.system} sourceId={opened.source_id}
+                                 onClose={() => setOpened(null)} />}
     </>
   );
+}
+
+/** An object's findings needing action, or what nothing found means for it. */
+export function Confidential({ count, worst }: { count: number; worst: string }) {
+  if (count > 0) {
+    return <span className="cell-stack"><span className="cell-strong">{format(count)}</span><span className="cell-sub">need action</span></span>;
+  }
+  const read = worst === "complete" || worst === "sampled";
+  return <span className="cell-sub">{read ? "None found" : "None found so far"}</span>;
 }
 
 function Skeleton() {
@@ -221,6 +390,11 @@ function Skeleton() {
   );
 }
 
+/** Most confidential findings first (the design's sort); not yet and no longer scanned last. */
+const RANK = { scanned: 0, not_scanned_yet: 1, no_longer_scanned: 2 } as const;
+const byFindings = (a: InventorySystem, b: InventorySystem) =>
+  RANK[a.state] - RANK[b.state] || b.needs_action - a.needs_action || a.name.localeCompare(b.name);
+
 export function Inventory() {
   const [query, update] = useInventoryQuery();
   const canEdit = useCan()("admin");
@@ -228,16 +402,21 @@ export function Inventory() {
   const tab = query.tab === "objects" ? "objects" : "sources";
   const limit = query.limit ?? DEFAULT_LIMIT;
   const offset = query.offset ?? 0;
-  // the systems list is paged here: its own request ignores the tab, page and page size
-  const listQuery = { ...query, tab: undefined, offset: undefined, limit: undefined };
+  const columns: Columns = query.view ?? "discovery";
+  // the systems list is paged and narrowed by family and state here: its own request ignores them
+  const listQuery = { ...query, tab: undefined, offset: undefined, limit: undefined, status: undefined,
+                      system: undefined, family: undefined, health: undefined, view: undefined,
+                      ...(tab === "objects" ? { q: undefined, object_type: undefined } : {}) };
   const listKey = JSON.stringify(listQuery);
   const { data, error, refresh } = usePoll(() => api.inventory(listQuery), null, [listKey]);
   // web K15: the uploaded files' own row, and the Data Objects tab's count; neither is added in
   const uploads = usePoll(() => api.inventoryUploads({ limit: 10 }), null, []);
   const objectsCount = usePoll(() => api.inventoryObjects({ limit: 10 }), null, []);
+  const sources = usePoll(api.sources, null, []);  // Run Discovery: whether a source can run now
   const [view, setView] = useState<InventoryPage | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [filtersOpen, setFiltersOpen] = useState(() => isFiltered({ ...query, q: undefined }) || Boolean(query.group));
+  const [filtersOpen, setFiltersOpen] = useState(() => Boolean(query.type?.length || query.kind || query.group
+                                                               || query.high_risk || query.not_fully_read));
   const [q, setQ] = useState(query.q ?? "");
   useEffect(() => { if (data) setView(data); }, [data]);
   useEffect(() => { setQ(query.q ?? ""); }, [query.q]);
@@ -250,7 +429,7 @@ export function Inventory() {
 
   async function onRefresh() {
     setRefreshing(true);
-    await Promise.all([refresh(), uploads.refresh(), objectsCount.refresh()]);
+    await Promise.all([refresh(), uploads.refresh(), objectsCount.refresh(), sources.refresh()]);
     setRefreshing(false);
     announce("Inventory refreshed.");
   }
@@ -258,155 +437,171 @@ export function Inventory() {
     setView((v) => v && { ...v, systems: v.systems.map((s) => (s.name === name ? { ...s, owner } : s)) });
   }
   const clear = () => update({ type: [], kind: undefined, q: undefined, high_risk: false, not_fully_read: false,
-                               group: undefined, value: undefined });
+                               group: undefined, value: undefined, family: undefined, health: undefined });
 
-  const range = view?.range;
   const chosen = query.type ?? [];
-  const typeNames = chosen.map((e) => view?.types_present.find((t) => t.entity === e)?.name ?? e);
-  const filtered = isFiltered(query);
-  const meta = [
-    view ? counted(view.counts.systems, "source") : null,
-    range?.newest_ms ? `Newest scan ${formatShortDateTime(range.newest_ms)}` : null,
-    range?.oldest_ms ? `oldest ${formatShortDateTime(range.oldest_ms)}` : null,
-    typeNames.length ? `Filtered by ${typeNames.join(" or ")}` : null,
-  ].filter(Boolean).join(" · ");
+  const shown = useMemo(() => (view?.systems ?? [])
+    .filter((s) => (!query.family || s.family === query.family) && (!query.health || sourceHealth(s).health === query.health))
+    .sort(byFindings), [view, query.family, query.health]);
+  const families = useMemo(() => [...new Set((view?.systems ?? []).map((s) => s.family))], [view]);
+  const filtered = isFiltered(query) || Boolean(query.family || query.health);
   const hasMail = Boolean(view?.systems.some((s) => s.kind === "m365mail"));
   const groups = view?.groups;
   const upload = uploads.data?.summary;
   const showUploads = Boolean(upload && upload.files > 0 && !filtered && offset === 0 && tab === "sources");
-  const page = view?.systems.slice(offset, offset + limit) ?? [];
+  const page = shown.slice(offset, offset + limit);
   const activeFilters = chosen.length + (query.kind ? 1 : 0) + (query.high_risk ? 1 : 0)
     + (query.not_fully_read ? 1 : 0) + (query.group ? 1 : 0);
+  const sourceList = sources.data?.sources ?? [];
+  const objectsTotal = objectsCount.data?.total;
 
   return (
     <>
-      <PageHeader title="Data Inventory" meta={meta || undefined} actions={
-        <div className="header-actions">
-          <Button variant="ghost" onClick={() => void onRefresh()} disabled={refreshing} aria-busy={refreshing}>
-            <RefreshCw aria-hidden="true" />{refreshing ? "Refreshing…" : "Refresh"}
-          </Button>
-          <ExportMenu query={listQuery} count={view?.counts.systems ?? 0} noun="system" level="systems"
-                      mailNote={canEdit && hasMail} />
-        </div>} />
-
-      <div className="card inv-eco">
-        <TabsList variant="line" className="tabs44 inv-tabs" aria-label="Data Inventory">
-          <TabsTrigger active={tab === "sources"} onSelect={() => update({ tab: undefined, q: undefined })}>
+      <PageHeader title="Data Ecosystem"
+        meta="Every connected source, how much of it has been discovered, and the confidential data found in it."
+        actions={
+          <div className="header-actions">
+            <Button variant="outline" onClick={() => void onRefresh()} disabled={refreshing} aria-busy={refreshing}>
+              <RefreshCw aria-hidden="true" />{refreshing ? "Refreshing…" : "Refresh"}
+            </Button>
+            <ExportMenu query={listQuery} count={view?.counts.systems ?? 0} noun="source" level="systems"
+                        mailNote={canEdit && hasMail} />
+            {canEdit && <Button as={Link} to="/sources"><Plus aria-hidden="true" />Add Data Source</Button>}
+          </div>}>
+        <TabsList variant="line" className="tabs44 inv-tabs" aria-label="Data Ecosystem">
+          <TabsTrigger active={tab === "sources"} onSelect={() => update({ tab: undefined, q: undefined, status: undefined, system: undefined, object_type: undefined })}>
             Data Sources <Badge variant="secondary">{view ? format(view.counts.systems) : "—"}</Badge>
           </TabsTrigger>
-          <TabsTrigger active={tab === "objects"} onSelect={() => update({ tab: "objects", q: undefined })}>
-            Data Objects <Badge variant="secondary">{objectsCount.data ? format(objectsCount.data.total) : "—"}</Badge>
+          <TabsTrigger active={tab === "objects"} onSelect={() => update({ tab: "objects", q: undefined, family: undefined, health: undefined })}>
+            Data Objects <Badge variant="secondary">{objectsTotal != null ? format(objectsTotal) : "—"}</Badge>
           </TabsTrigger>
         </TabsList>
+      </PageHeader>
 
-        <div className="inv-eco-head">
-          <h2 className="section-title">{tab === "sources" ? "Data Sources" : "Data Objects"}</h2>
-          <p className="muted section-lede">{tab === "sources"
-            ? "Every connected source with its discovery coverage and the findings that need action. Uploaded files are a row of their own, never counted among the sources."
-            : "Every table, collection, file and mailbox the connected sources list now. Uploaded files are listed under Uploaded files."}</p>
-        </div>
+      {tab === "sources" && view && <SourceFigures rows={shown} />}
+      {tab === "objects" && view && (
+        <ObjectsTab query={query} update={update} systems={view.systems} limit={limit} />
+      )}
 
-        <div className="inv-toolbar">
-          <form role="search" onSubmit={(e) => { e.preventDefault(); update({ q: q.trim() || undefined }); }}>
-            <SearchField aria-label={tab === "sources" ? "Search data sources" : "Search data objects"} value={q}
-                         placeholder={tab === "sources" ? "Search Data Sources" : "Search Data Objects"}
-                         onChange={(e: { target: HTMLInputElement }) => setQ(e.target.value)} />
-          </form>
-          {tab === "sources" && (
+      {tab === "sources" && (
+        <div className="card inv-eco">
+          <div className="inv-eco-head inv-eco-head--bar">
+            <div>
+              <h2 className="section-title">Data Sources</h2>
+              <p className="muted section-lede">
+                {counted(shown.length, "source")}{view ? ` · ${counted(shown.reduce((n, s) => n + s.objects, 0), "data object")}` : ""}.
+                {" "}Sorted by confidential findings, most first. Uploaded files are a row of their own, never counted among the sources.
+              </p>
+            </div>
+            <div className="inv-seg" role="group" aria-label="Columns">
+              {(Object.keys(COLUMN_LABEL) as Columns[]).map((c) => (
+                <button key={c} type="button" aria-pressed={columns === c}
+                        onClick={() => update({ view: c === "discovery" ? undefined : c, offset: offset || undefined })}>
+                  {COLUMN_LABEL[c]}</button>
+              ))}
+            </div>
+          </div>
+
+          <div className="inv-toolbar">
+            <form role="search" onSubmit={(e) => { e.preventDefault(); update({ q: q.trim() || undefined }); }}>
+              <SearchField aria-label="Search data sources" value={q} placeholder="Search by source name"
+                           onChange={(e: { target: HTMLInputElement }) => setQ(e.target.value)} />
+            </form>
+            <Select size="lg" value={query.family ?? ""} aria-label="Category"
+                    options={[{ value: "", label: "All categories" },
+                              ...families.map((f) => ({ value: f, label: FAMILY_LABEL[f] ?? f }))]}
+                    onValueChange={(v: string) => update({ family: v || undefined })} />
+            <Select size="lg" value={query.health ?? ""} aria-label="Status"
+                    options={[{ value: "", label: "Any status" }, ...HEALTHS.map((h) => ({ value: h, label: HEALTH_LABEL[h] }))]}
+                    onValueChange={(v: string) => update({ health: v || undefined })} />
             <div className="inv-toolbar-right">
               {filtered && <Button variant="ghost" onClick={clear}>Clear Filters</Button>}
               <Button variant="outline" aria-expanded={filtersOpen} aria-controls="inv-filters"
                       onClick={() => setFiltersOpen(!filtersOpen)}>
-                <SlidersHorizontal aria-hidden="true" />Filters{activeFilters ? ` (${activeFilters})` : ""}
+                <SlidersHorizontal aria-hidden="true" />More Filters{activeFilters ? ` (${activeFilters})` : ""}
               </Button>
             </div>
+          </div>
+
+          {filtersOpen && (
+            <div id="inv-filters" className="fd-filters inv-filters" role="group" aria-label="More filters">
+              <TypeFilter present={view?.types_present ?? []} chosen={chosen} onChange={(type) => update({ type })} />
+              <Select size="lg" value={query.kind ?? ""} aria-label="Connector"
+                      options={[{ value: "", label: "Every connector" },
+                                ...CONNECTORS.map((c) => ({ value: c.kind, label: c.name }))]}
+                      onValueChange={(v: string) => update({ kind: v || undefined })} />
+              <Select size="lg" value={query.group ?? ""} aria-label="Group by"
+                      options={[{ value: "", label: "No grouping" },
+                                ...Object.entries(GROUP_LABEL).map(([value, label]) => ({ value, label: `Group by ${label.toLowerCase()}` }))]}
+                      onValueChange={(v: string) => update({ group: v || undefined, value: undefined })} />
+              <button type="button" className="inv-toggle" aria-pressed={Boolean(query.high_risk)}
+                      onClick={() => update({ high_risk: !query.high_risk })}>
+                High risk <span className="num">{view ? format(view.counts.high_risk) : "—"}</span>
+              </button>
+              <button type="button" className="inv-toggle" aria-pressed={Boolean(query.not_fully_read)}
+                      onClick={() => update({ not_fully_read: !query.not_fully_read })}>
+                Not fully read <span className="num">{view ? format(view.counts.not_fully_read) : "—"}</span>
+              </button>
+            </div>
+          )}
+
+          {error && (
+            <div className="inline-error" role="alert">
+              {errorCopy(error instanceof ApiError ? error.code : "unexpected_error").title}{" "}
+              <Button variant="outline" size="sm" onClick={() => void refresh()}>Retry</Button>
+            </div>
+          )}
+
+          {!view && !error && <Skeleton />}
+          {view && shown.length === 0 && !showUploads && (
+            <div className="fd-empty">
+              {filtered ? (
+                <>
+                  <p className="fd-empty-title">No sources match these filters</p>
+                  <Button variant="outline" onClick={clear}>Clear Filters</Button>
+                </>
+              ) : (
+                <>
+                  <p className="fd-empty-title">No sources connected yet</p>
+                  <p className="fd-empty-text">Connect a source to see where personal data lives. An empty list doesn't mean you hold none.</p>
+                  {canEdit ? <Button as={Link} to="/sources"><Plus aria-hidden="true" />Add Data Source</Button>
+                    : <p className="fd-empty-text">Ask an admin to add one.</p>}
+                </>
+              )}
+            </div>
+          )}
+
+          {view && (shown.length > 0 || showUploads) && !groups && (
+            <>
+              <SystemsTable rows={page} label="Data sources" canEdit={canEdit} onOwner={setOwner} types={chosen}
+                            uploads={showUploads ? upload : null} columns={columns} sources={sourceList} />
+              <Pager offset={offset} shown={page.length} total={shown.length} limit={limit} noun="sources"
+                     onOffset={(n) => update({ offset: n || undefined })}
+                     onLimit={(n) => update({ limit: n === DEFAULT_LIMIT ? undefined : n })} />
+            </>
+          )}
+          {view && shown.length > 0 && groups && (
+            <section aria-label={`Sources by ${GROUP_LABEL[groups.by].toLowerCase()}`} className="inv-groups">
+              {groups.overlap && <p className="page-lede">A source can count under several, so groups don't add up.</p>}
+              {groups.items.map((g) => {
+                const open = query.value === g.id;
+                const rows = shown.filter((s) => g.systems?.includes(s.name));
+                return (
+                  <div key={g.id} className="inv-group">
+                    <button type="button" className="inv-group-btn" aria-expanded={open}
+                            aria-label={`${g.id}: ${format(g.count)} sources`}
+                            onClick={() => update({ value: open ? undefined : g.id })}>
+                      <span>{groupLabel(groups.by, g.id)}</span><span className="num cell-sub">{counted(g.count, "source")}</span>
+                    </button>
+                    {open && <SystemsTable rows={rows} label={`Sources: ${groupLabel(groups.by, g.id)}`} columns={columns}
+                                           canEdit={canEdit} onOwner={setOwner} types={chosen} sources={sourceList} />}
+                  </div>
+                );
+              })}
+            </section>
           )}
         </div>
-
-        {tab === "sources" && filtersOpen && (
-          <div id="inv-filters" className="fd-filters inv-filters" role="group" aria-label="Filters">
-            <TypeFilter present={view?.types_present ?? []} chosen={chosen} onChange={(type) => update({ type })} />
-            <Select size="lg" value={query.kind ?? ""} aria-label="Connector"
-                    options={[{ value: "", label: "Every connector" },
-                              ...CONNECTORS.map((c) => ({ value: c.kind, label: c.name }))]}
-                    onValueChange={(v: string) => update({ kind: v || undefined })} />
-            <Select size="lg" value={query.group ?? ""} aria-label="Group by"
-                    options={[{ value: "", label: "No grouping" },
-                              ...Object.entries(GROUP_LABEL).map(([value, label]) => ({ value, label: `Group by ${label.toLowerCase()}` }))]}
-                    onValueChange={(v: string) => update({ group: v || undefined, value: undefined })} />
-            <button type="button" className="inv-toggle" aria-pressed={Boolean(query.high_risk)}
-                    onClick={() => update({ high_risk: !query.high_risk })}>
-              High risk <span className="num">{view ? format(view.counts.high_risk) : "—"}</span>
-            </button>
-            <button type="button" className="inv-toggle" aria-pressed={Boolean(query.not_fully_read)}
-                    onClick={() => update({ not_fully_read: !query.not_fully_read })}>
-              Not fully read <span className="num">{view ? format(view.counts.not_fully_read) : "—"}</span>
-            </button>
-          </div>
-        )}
-
-        {tab === "objects" && (
-          <ObjectsTab q={query.q ?? ""} offset={offset} limit={limit}
-                      onOffset={(n) => update({ offset: n || undefined })}
-                      onLimit={(n) => update({ limit: n === DEFAULT_LIMIT ? undefined : n })} />
-        )}
-
-        {tab === "sources" && error && (
-          <div className="inline-error" role="alert">
-            {errorCopy(error instanceof ApiError ? error.code : "unexpected_error").title}{" "}
-            <Button variant="outline" size="sm" onClick={() => void refresh()}>Retry</Button>
-          </div>
-        )}
-
-        {tab === "sources" && !view && !error && <Skeleton />}
-        {tab === "sources" && view && view.systems.length === 0 && !showUploads && (
-          <div className="fd-empty">
-            {filtered ? (
-              <>
-                <p className="fd-empty-title">No sources match these filters</p>
-                <Button variant="outline" onClick={clear}>Clear Filters</Button>
-              </>
-            ) : (
-              <>
-                <p className="fd-empty-title">No sources connected yet</p>
-                <p className="fd-empty-text">Nothing here doesn't mean you hold no personal data.</p>
-                {canEdit ? <Button as={Link} to="/sources">Add a Source</Button>
-                  : <p className="fd-empty-text">Ask an admin to add one.</p>}
-              </>
-            )}
-          </div>
-        )}
-
-        {tab === "sources" && view && (view.systems.length > 0 || showUploads) && !groups && (
-          <>
-            <SystemsTable rows={page} label="Data sources" canEdit={canEdit} onOwner={setOwner} types={chosen}
-                          uploads={showUploads ? upload : null} />
-            <Pager offset={offset} shown={page.length} total={view.systems.length} limit={limit} noun="sources"
-                   onOffset={(n) => update({ offset: n || undefined })}
-                   onLimit={(n) => update({ limit: n === DEFAULT_LIMIT ? undefined : n })} />
-          </>
-        )}
-        {tab === "sources" && view && view.systems.length > 0 && groups && (
-          <section aria-label={`Sources by ${GROUP_LABEL[groups.by].toLowerCase()}`} className="inv-groups">
-            {groups.overlap && <p className="page-lede">A source can count under several, so groups don't add up.</p>}
-            {groups.items.map((g) => {
-              const open = query.value === g.id;
-              const rows = view.systems.filter((s) => g.systems?.includes(s.name));
-              return (
-                <div key={g.id} className="inv-group">
-                  <button type="button" className="inv-group-btn" aria-expanded={open}
-                          aria-label={`${g.id}: ${format(g.count)} sources`}
-                          onClick={() => update({ value: open ? undefined : g.id })}>
-                    <span>{groupLabel(groups.by, g.id)}</span><span className="num cell-sub">{counted(g.count, "source")}</span>
-                  </button>
-                  {open && <SystemsTable rows={rows} label={`Sources: ${groupLabel(groups.by, g.id)}`}
-                                         canEdit={canEdit} onOwner={setOwner} types={chosen} />}
-                </div>
-              );
-            })}
-          </section>
-        )}
-      </div>
+      )}
 
       <p className="cell-sub inv-footnote">Candidate regulations are candidates without legal review. Zero findings never means a source holds no personal data.</p>
     </>
@@ -423,3 +618,4 @@ export function groupLabel(by: string, id: string): string {
   };
   return labels[by]?.[id] ?? id;
 }
+

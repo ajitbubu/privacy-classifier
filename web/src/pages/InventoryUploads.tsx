@@ -34,10 +34,10 @@ export function InventoryUploads() {
 
   const summary = view?.summary;
   const crumbs = (
-    <nav aria-label="Breadcrumb" className="breadcrumb"><Link to="/inventory">Data Inventory</Link> / <span>Uploaded files</span></nav>
+    <nav aria-label="Breadcrumb" className="breadcrumb"><Link to="/inventory">Data Ecosystem</Link> / <span>Uploaded files</span></nav>
   );
   const back = (
-    <Button as={Link} to="/inventory" variant="outline" size="icon" aria-label="Back to the Data Inventory" className="inv-back">
+    <Button as={Link} to="/inventory" variant="outline" size="icon" aria-label="Back to the Data Ecosystem" className="inv-back">
       <ArrowLeft aria-hidden="true" /></Button>
   );
 

@@ -67,7 +67,6 @@ def test_every_object_across_the_systems_by_system_then_name(store):  # noqa: F8
     assert (people["records"], people["coverage"]["worst"], people["kind"]) == (100, "sampled", "sql")
     assert (pdf["size_bytes"], pdf["shape"], pdf["coverage"]["worst"]) == (10, "unstructured", "complete")
     assert csv["coverage"]["worst"] == "failed"
-    assert "types" not in pdf and "risk" not in pdf  # names and reads only; findings on a system's page
     assert [o["name"] for o in inv.all_objects(store, q="A.P")["objects"]] == ["a.pdf"]
     assert [o["name"] for o in inv.all_objects(store, q="hr")["objects"]] == ["people"]  # by system
     second = inv.all_objects(store, offset=2, limit=10)
@@ -112,9 +111,59 @@ def test_page_sizes_are_the_offered_ones(client, path):  # noqa: F811
 def test_the_routes_page_any_role_and_say_when_uploads_are_off(client):  # noqa: F811
     headers = {"X-API-Key": KEYS["viewer"]}
     body = client.get("/v1/inventory/objects?limit=25&q=x", headers=headers).json()
-    assert body == {"objects": [], "total": 0, "offset": 0, "page": 25}
+    assert body == {"objects": [], "total": 0, "offset": 0, "page": 25,
+                    "statuses": {"discovered": 0, "partly_read": 0, "failed": 0}}
     system = client.get("/v1/inventory/sources/share?limit=10", headers=headers).json()
     assert system["page"] == 10 and system["system"]["family"] == "file_storage"
     off = client.get("/v1/inventory/uploads", headers=headers)  # no data directory here
     assert (off.status_code, off.json()["detail"]) == (503, "upload_scans_not_configured")
     assert client.get("/v1/inventory/objects").status_code == 401
+
+
+# --- web W115: discovery status, per-type counts and the Data Objects tab's findings ---------
+
+def test_objects_carry_a_discovery_status_counted_and_filtered(store):  # noqa: F811
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("a.pdf"), [labelled("d1"), labelled("d2")]),
+                       (record("b.csv", "failed:read_error"), []),
+                       (record("c.txt", "partial:too_large"), []),
+                       (record("d.txt", "sampled:5/10"), [])])
+    hr = store.ensure_source("hr", "sql")
+    run(store, hr, [(record("people", "metadata_only", {"kind": "table"}), [])])
+    view = inv.system_objects(store, "share", inv.Filters())
+    assert view["statuses"] == {"discovered": 2, "partly_read": 1, "failed": 1}
+    only = inv.system_objects(store, "share", inv.Filters(), status="failed")
+    assert [o["name"] for o in only["objects"]] == ["b.csv"] and only["total"] == 1
+    assert only["statuses"] == view["statuses"]  # the counts ignore the status chosen
+
+    every = inv.all_objects(store)
+    assert every["statuses"] == {"discovered": 2, "partly_read": 2, "failed": 1}  # column names only: partly read
+    assert [o["name"] for o in inv.all_objects(store, status="partly_read")["objects"]] == ["people", "c.txt"]
+    assert [o["name"] for o in inv.all_objects(store, system="hr")["objects"]] == ["people"]
+    assert inv.all_objects(store, object_type="table")["total"] == 1
+    assert inv.all_objects(store, system="nowhere")["total"] == 0
+
+
+def test_the_objects_tab_carries_a_page_of_findings_with_counts_per_type(store):  # noqa: F811
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("a.pdf"), [labelled("d1"), labelled("d2")]), (record("b.txt"), [])])
+    pdf, txt = inv.all_objects(store)["objects"]
+    assert pdf["needs_action"] == 2 and pdf["risk"] in ("RESTRICTED", "CONFIDENTIAL")
+    assert [(t["category"], t["count"]) for t in pdf["types"]] == [(pdf["types"][0]["category"], 2)]
+    assert (txt["needs_action"], txt["risk"], txt["types"]) == (0, "none_found", [])
+    [opened] = [o for o in inv.system_objects(store, "share", inv.Filters())["objects"] if o["name"] == "a.pdf"]
+    assert opened["types"][0]["count"] == 2  # the same count on the system's page
+
+
+@pytest.mark.parametrize("path", ["/v1/inventory/objects?status=done", "/v1/inventory/sources/share?status=x",
+                                  "/v1/inventory/objects?object_type=row"])
+def test_statuses_and_object_types_are_the_known_ones(client, path):  # noqa: F811
+    response = client.get(path, headers={"X-API-Key": KEYS["viewer"]})
+    assert response.status_code == 422
+
+
+def test_the_objects_route_filters_and_counts(client):  # noqa: F811
+    body = client.get("/v1/inventory/objects?status=failed&system=share&object_type=file",
+                      headers={"X-API-Key": KEYS["viewer"]}).json()
+    assert body == {"objects": [], "total": 0, "offset": 0, "page": 10,
+                    "statuses": {"discovered": 0, "partly_read": 0, "failed": 0}}

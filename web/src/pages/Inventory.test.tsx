@@ -25,7 +25,7 @@ const coverage = (worst: InventoryCoverageClass, extra = {}) => ({
 function system(name: string, extra: Partial<System> = {}): System {
   return { name, source_id: `id-${name}`, kind: "sql", state: "scanned", deleted_ms: null, run_state: null,
            run: { status: "completed", finished_ms: NOW, error_code: null }, risk: "CONFIDENTIAL",
-           types: [{ entity: "EMAIL", name: "Email address", category: "pi", unverified: false, from_column_names: false }],
+           types: [{ entity: "EMAIL", name: "Email address", category: "pi", count: 3, unverified: false, from_column_names: false }],
            needs_action: 3, regulations: ["GDPR"], owner: null, coverage: coverage("complete"), objects: 4,
            newest_ms: NOW - DAY, oldest_ms: NOW - 2 * DAY, family: "relational", shape: "structured",
            size_bytes: null, sized: 0, ...extra };
@@ -79,8 +79,9 @@ const UPLOADS: InventoryUploadsPage = {
 };
 
 function anyObject(name: string, extra: Partial<InventoryAnyObject> = {}): InventoryAnyObject {
-  return { system: "HR Postgres", kind: "sql", key: name, name, object_type: "table", shape: "structured",
-           size_bytes: null, records: 1_200, coverage: coverage("complete"), newest_ms: NOW, messages: null, ...extra };
+  return { system: "HR Postgres", source_id: "id-HR Postgres", kind: "sql", key: name, name, object_type: "table",
+           shape: "structured", size_bytes: null, records: 1_200, coverage: coverage("complete"), newest_ms: NOW,
+           messages: null, risk: "none_found", types: [], needs_action: 0, ...extra };
 }
 
 // web W63 (docs/designs/data-inventory.md), laid out as the Data Ecosystem design (web W114)
@@ -88,13 +89,15 @@ describe("Inventory", () => {
   it("lists sources with the design's measured columns and a link to their findings", async () => {
     mockFetch({ "GET /v1/inventory": page(ESTATE) });
     renderAt("/inventory");
+    expect(screen.getByRole("heading", { level: 1, name: "Data Ecosystem" })).toBeTruthy();
     const table = await screen.findByRole("table", { name: "Data sources" });
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Data Source", "Category", "Connector", "Data Object Category", "Data Objects", "Confidential Findings",
-      "Discovery Coverage", "Total Size", "Owner"]);
+      "Data Source", "Status", "Data Objects", "Confidential", "Discovery Coverage", "Size", "Actions"]);
     const rows = within(table).getAllByRole("row").slice(1);
     expect(rows.map((r) => within(r).getAllByRole("link")[0].textContent)).toEqual(["HR Postgres", "Finance share", "New CRM"]);
-    expect(rows[0].textContent).toContain("Relational Database");
+    expect(rows[0].textContent).toContain("Relational Database · Structured");
+    expect(rows[0].textContent).toContain("Needs attentionNo owner");  // web W115
+    expect(rows[1].textContent).toContain("1 file failed to read · No owner");
     expect(within(rows[0]).getByText("SQL database")).toBeTruthy();
     expect(within(rows[0]).getByRole("link", { name: /3 findings need action/ }).getAttribute("href"))
       .toBe("/findings?scope=sources&status=needs_action&source=id-HR%20Postgres");
@@ -107,7 +110,12 @@ describe("Inventory", () => {
     expect(rows[0].textContent).toContain("—");  // a table's size is never guessed
     expect(within(rows[2]).getByText("Not scanned yet")).toBeTruthy();
     expect(within(table).queryByText("Low")).toBeNull();
-    const tabs = screen.getByRole("tablist", { name: "Data Inventory" });
+    const figures = screen.getByRole("region", { name: "Key numbers" });  // web W115: the sources shown
+    expect(figures.textContent).toContain("Data Objects5");
+    expect(figures.textContent).toContain("Confidential Findings3");
+    expect(figures.textContent).toContain("Discovery Coverage80%4 of 5 objects discovered");
+    expect(figures.textContent).toContain("Need Attention2");
+    const tabs = screen.getByRole("tablist", { name: "Data Ecosystem" });
     expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Data Sources 3", "Data Objects —"]);
   });
 
@@ -116,8 +124,7 @@ describe("Inventory", () => {
     renderAt("/inventory?type=EMAIL&type=PHONE");
     await screen.findByRole("table", { name: "Data sources" });
     expect(calls(fetchMock, "/v1/inventory")[0]).toBe("/api/v1/inventory?type=EMAIL&type=PHONE");
-    expect(screen.getByText(/Filtered by Email address or Phone number/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Filters (2)" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("button", { name: "More Filters (2)" }).getAttribute("aria-expanded")).toBe("true");
     await userEvent.click(screen.getByRole("button", { name: "Remove Phone number from the filter" }));
     await waitFor(() => expect(calls(fetchMock, "/v1/inventory").at(-1)).toBe("/api/v1/inventory?type=EMAIL"));
     await userEvent.click(screen.getByRole("button", { name: /High risk/ }));
@@ -128,9 +135,9 @@ describe("Inventory", () => {
     const fetchMock = mockFetch({ "GET /v1/inventory": page([ESTATE[0]]) });
     renderAt("/inventory");
     await screen.findByRole("table", { name: "Data sources" });
-    expect(screen.queryByRole("group", { name: "Filters" })).toBeNull();
-    await userEvent.click(screen.getByRole("button", { name: "Filters" }));
-    expect(screen.getByRole("group", { name: "Filters" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "More filters" })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "More Filters" }));
+    expect(screen.getByRole("group", { name: "More filters" })).toBeTruthy();
     await userEvent.type(screen.getByRole("searchbox", { name: "Search data sources" }), "hr{Enter}");
     await waitFor(() => expect(calls(fetchMock, "/v1/inventory").at(-1)).toBe("/api/v1/inventory?q=hr"));
   });
@@ -139,11 +146,12 @@ describe("Inventory", () => {
     mockFetch({ "GET /v1/inventory": page([]) });
     const { unmount } = renderAt("/inventory", "admin");
     expect(await screen.findByText("No sources connected yet")).toBeTruthy();
-    expect(screen.getByText("Nothing here doesn't mean you hold no personal data.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Add a Source" }).getAttribute("href")).toBe("/sources");
+    expect(screen.getByText("Connect a source to see where personal data lives. An empty list doesn't mean you hold none.")).toBeTruthy();
+    expect(screen.getAllByRole("link", { name: "Add Data Source" }).map((l) => l.getAttribute("href"))).toEqual(["/sources", "/sources"]);
     unmount();
     renderAt("/inventory", "viewer");
     expect(await screen.findByText("Ask an admin to add one.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Add Data Source" })).toBeNull();
   });
 
   it("offers Clear Filters when filters match nothing, and Retry after an error", async () => {
@@ -161,7 +169,7 @@ describe("Inventory", () => {
       "GET /v1/inventory": page([ESTATE[0]]),
       "PUT /v1/sources/HR%20Postgres/owner": () => ({ source: "HR Postgres", owner: "HR Ops team", set_by: "asha", set_ms: NOW }),
     });
-    const { unmount } = renderAt("/inventory");
+    const { unmount } = renderAt("/inventory?view=ownership");
     await userEvent.click(await screen.findByRole("button", { name: "Set owner of HR Postgres" }));
     const input = screen.getByRole("textbox", { name: "Owner of HR Postgres" });
     await userEvent.type(input, "HR Ops team{Enter}");
@@ -169,7 +177,7 @@ describe("Inventory", () => {
     const put = fetchMock.mock.calls.find((c) => (c[1] as RequestInit)?.method === "PUT")!;
     expect(JSON.parse(String((put[1] as RequestInit).body))).toEqual({ owner: "HR Ops team" });
     unmount();
-    renderAt("/inventory", "reviewer");
+    renderAt("/inventory?view=ownership", "reviewer");
     expect(await screen.findByText("No owner · an admin can set this")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /owner of/ })).toBeNull();
   });
@@ -179,7 +187,7 @@ describe("Inventory", () => {
       "GET /v1/inventory": page([ESTATE[0]]),
       "PUT /v1/sources/HR%20Postgres/owner": () => new Response(JSON.stringify({ detail: "owner_invalid" }), { status: 422 }),
     });
-    renderAt("/inventory");
+    renderAt("/inventory?view=ownership");
     await userEvent.click(await screen.findByRole("button", { name: "Set owner of HR Postgres" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Owner of HR Postgres" }), "x{Enter}");
     expect((await screen.findByRole("alert")).textContent).toContain("An owner needs 1 to 200 characters.");
@@ -206,7 +214,7 @@ describe("Inventory", () => {
     });
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
     renderAt("/inventory?type=EMAIL&offset=10&limit=25");
-    await userEvent.click(await screen.findByText("Export 1 system (filtered)"));
+    await userEvent.click(await screen.findByText("Export 1 source (filtered)"));
     await userEvent.click(screen.getByRole("button", { name: /XLSX/ }));
     await waitFor(() => expect(calls(fetchMock, "/v1/inventory/export")).toHaveLength(1));
     expect(calls(fetchMock, "/v1/inventory/export")[0]).toBe("/api/v1/inventory/export?type=EMAIL&format=xlsx&level=systems");
@@ -257,8 +265,8 @@ describe("Inventory", () => {
       "GET /v1/inventory": page([ESTATE[0]]),
       "GET /v1/inventory/objects": { objects: [anyObject("hr.people"),
         anyObject("in/claims.pdf", { system: "Finance share", kind: "fs", object_type: "file", shape: "unstructured",
-                                     size_bytes: 2_048, records: null, coverage: coverage("sampled") })],
-        total: 459, offset: 0, page: 10 },
+                                     size_bytes: 2_048, records: null, coverage: coverage("sampled"), needs_action: 4 })],
+        total: 459, offset: 0, page: 10, statuses: { discovered: 450, partly_read: 6, failed: 3 } },
     });
     renderAt("/inventory");
     const tab = await screen.findByRole("tab", { name: /Data Objects/ });
@@ -267,27 +275,72 @@ describe("Inventory", () => {
     const table = await screen.findByRole("table", { name: "Data objects" });
     const rows = within(table).getAllByRole("row").slice(1);
     expect(within(rows[0]).getByRole("link", { name: "HR Postgres" }).getAttribute("href")).toBe("/inventory/sources/HR%20Postgres");
-    expect(rows[0].textContent).toContain("1,200");
-    expect(rows[0].textContent).toContain("Scanned");  // read is a fact, never a success colour
+    expect(rows[0].textContent).toContain("1,200 rows");
+    expect(rows[0].textContent).toContain("Discovered");  // web W115: the design's word, never a success colour
+    expect(rows[0].textContent).toContain("None found");
     expect(rows[1].textContent).toContain("2.0 KB");
     expect(rows[1].textContent).toContain("Sampled");
+    expect(rows[1].textContent).toContain("4need action");
+    const cards = screen.getByRole("region", { name: "Data objects by discovery status" });
+    expect(within(cards).getAllByRole("button").map((b) => b.textContent)).toEqual([
+      "All objects459In 1 scanned source", "Discovered45098% of all objects", "Partly read6Part read, or column names only",
+      "Failed3Run Discovery again to retry"]);
     expect(screen.getByText("Showing 1–2 of 459 objects")).toBeTruthy();
     await userEvent.type(screen.getByRole("searchbox", { name: "Search data objects" }), "claims{Enter}");
     await waitFor(() => expect(calls(fetchMock, "/v1/inventory/objects").at(-1))
       .toBe("/api/v1/inventory/objects?q=claims&offset=0&limit=10"));
+    await userEvent.click(within(cards).getByRole("button", { name: /^Failed/ }));
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory/objects").at(-1))
+      .toBe("/api/v1/inventory/objects?q=claims&offset=0&limit=10&status=failed"));
+    expect(within(cards).getByRole("button", { name: /^Failed/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // web W115: a name opens its data types, as counts by category; never a value
+  it("opens an object's data types from the Data Objects tab", async () => {
+    mockFetch({
+      "GET /v1/inventory": page([ESTATE[0]]),
+      "GET /v1/inventory/objects": { objects: [anyObject("hr.people", { needs_action: 9, risk: "RESTRICTED", types: [
+        { entity: "FIRST_NAME", name: "First name", category: "pi", count: 6, unverified: false, from_column_names: false },
+        { entity: "IBAN", name: "IBAN", category: "pfi", count: 3, unverified: false, from_column_names: false }] })],
+        total: 1, offset: 0, page: 10, statuses: { discovered: 1, partly_read: 0, failed: 0 } },
+    });
+    renderAt("/inventory?tab=objects");
+    await userEvent.click(await screen.findByRole("button", { name: "Data types in hr.people" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("heading", { name: "hr.people" })).toBeTruthy();
+    expect(dialog.textContent).toContain("HR Postgres · Table · 1,200 rows");
+    const types = within(dialog).getByRole("table", { name: "Data types in hr.people" });
+    expect(within(types).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual(["FIRST_NAMEFirst namePI6", "IBANIBANPFI3"]);
+    expect(dialog.textContent).toContain("Findings9");
+    expect(within(dialog).getByRole("link", { name: "Review in Findings" }).getAttribute("href"))
+      .toBe("/findings?scope=sources&status=needs_action&source=id-HR%20Postgres");
+    await userEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("narrows the sources by category and status, and switches to the ownership columns", async () => {
+    const fetchMock = mockFetch({ "GET /v1/inventory": page(ESTATE) });
+    renderAt("/inventory?family=file_storage");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    expect(within(table).getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("link")[0].textContent)).toEqual(["Finance share"]);
+    expect(calls(fetchMock, "/v1/inventory")[0]).toBe("/api/v1/inventory?");  // narrowed here, not asked again
+    await userEvent.click(screen.getByRole("button", { name: "Ownership" }));
+    expect(within(await screen.findByRole("table", { name: "Data sources" })).getAllByRole("columnheader").map((h) => h.textContent))
+      .toEqual(["Data Source", "Status", "Owner", "Last Scan", "Actions"]);
   });
 });
 
 function object(name: string, extra: Partial<InventoryObject> = {}): InventoryObject {
   return { key: name, name, object_type: "table", shape: "structured", risk: "CONFIDENTIAL",
-           types: [{ entity: "EMAIL", name: "Email address", category: "pi", unverified: false, from_column_names: false }],
+           types: [{ entity: "EMAIL", name: "Email address", category: "pi", count: 1, unverified: false, from_column_names: false }],
            needs_action: 1, regulations: [], coverage: coverage("complete"), newest_ms: NOW, oldest_ms: NOW,
            messages: null, size_bytes: null, records: 1_200, ...extra };
 }
 
 function systemPage(objects: InventoryObject[], extra: Partial<InventorySystemPage> = {}): InventorySystemPage {
   return { system: system("HR Postgres", { owner: { owner: "HR Ops team", set_by: "asha", set_ms: NOW } }),
-           objects, total: objects.length, offset: 0, page: 10, groups: null, ...extra };
+           objects, total: objects.length, offset: 0, page: 10, groups: null,
+           statuses: { discovered: objects.length, partly_read: 0, failed: 0 }, ...extra };
 }
 
 const SOURCE = { name: "HR Postgres", kind: "sql", saved_source: true, folder_source: false, job_file: false,
@@ -295,31 +348,35 @@ const SOURCE = { name: "HR Postgres", kind: "sql", saved_source: true, folder_so
                  schedule: { interval_minutes: 1440, hint: null, watch: false, full_rescan_every: null, at: null } } as unknown as SourceView;
 
 describe("InventorySystem", () => {
-  it("shows the system's owner and regulations and its objects; a row's menu opens its data types", async () => {
+  it("shows the system's facts and its tables; a name opens its data types", async () => {
     mockFetch({ "GET /v1/inventory/sources/HR%20Postgres": systemPage([
       object("hr.people", { risk: "RESTRICTED", types: [
-        { entity: "US_SSN", name: "US SSN", category: "pi", unverified: true, from_column_names: false },
-        { entity: "EMAIL", name: "Email address", category: "pi", unverified: false, from_column_names: false },
-        { entity: "PHONE", name: "Phone number", category: "pi", unverified: false, from_column_names: false },
-        { entity: "PERSON", name: "Person", category: "pi", unverified: false, from_column_names: true }] }),
+        { entity: "US_SSN", name: "US SSN", category: "pi", count: 2, unverified: true, from_column_names: false },
+        { entity: "EMAIL", name: "Email address", category: "pi", count: 5, unverified: false, from_column_names: false },
+        { entity: "IBAN", name: "IBAN", category: "pfi", count: 1, unverified: false, from_column_names: false },
+        { entity: "PERSON", name: "Person", category: "pi", count: 0, unverified: false, from_column_names: true }] }),
       object("hr.audit", { risk: "column_names_only", types: [], needs_action: 0,
                            coverage: coverage("metadata_only") }),
     ]) });
     renderAt("/inventory/sources/HR%20Postgres");
-    const table = await screen.findByRole("table", { name: "Objects in HR Postgres" });
+    const table = await screen.findByRole("table", { name: "Tables in HR Postgres" });
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent)).toEqual([
-      "Data Object", "Size", "Records", "Discovery Status", "Scheduler", "More"]);
-    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toContain("Data Inventory");  // web W70
+      "Table", "Rows", "Size", "Confidential", "Discovery Status", "Last Scan", "Actions"]);
+    expect(screen.getByRole("navigation", { name: "Breadcrumb" }).textContent).toContain("Data Ecosystem");  // web W70
+    expect(screen.getByRole("heading", { name: "Tables · 4" })).toBeTruthy();
     expect(screen.getByText("HR Ops team")).toBeTruthy();
-    expect(screen.getByText(/Candidate regulations: GDPR/)).toBeTruthy();
+    expect(screen.getByText("Candidate regulations").parentElement!.textContent).toContain("GDPR (without legal review)");
+    expect(screen.getByText("Category").parentElement!.textContent).toBe("CategoryRelational Database");
     expect(within(table).getByText("Column names only")).toBeTruthy();
     expect(within(table).getAllByText("1,200")).toHaveLength(2);
+    const rows = within(table).getAllByRole("row").slice(1);
+    expect(within(rows[0]).getByLabelText("By category: PI 7, PFI 1")).toBeTruthy();  // column names never counted
     expect(document.activeElement?.textContent).toBe("HR Postgres");  // design DD18
-    await userEvent.click(within(table).getByRole("button", { name: "More about hr.people" }));
-    const more = within(table).getByRole("button", { name: /All 4 data types/ });
-    expect(more.getAttribute("aria-label")).toContain("US SSN (not seen in the latest read)");
-    expect(more.getAttribute("aria-label")).toContain("Person (from column names)");
-    expect(within(table).getByText("High")).toBeTruthy();
+    await userEvent.click(within(table).getByRole("button", { name: "hr.people" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("not seen in the latest read");
+    expect(dialog.textContent).toContain("Column names suggest Person. Values weren't read, so these aren't findings.");
+    expect(within(dialog).getByText("High")).toBeTruthy();
   });
 
   it("shows the design's four figures, the schedule and Run Discovery for an administrator", async () => {
@@ -332,18 +389,30 @@ describe("InventorySystem", () => {
     });
     const { unmount } = renderAt("/inventory/sources/HR%20Postgres");
     const figures = await screen.findByRole("region", { name: "Key numbers" });
-    expect(figures.textContent).toContain("Data Objects4");
-    expect(figures.textContent).toContain("Total Size1.5 KB");
+    expect(figures.textContent).toContain("Files4");  // named for what the source holds
+    expect(figures.textContent).toContain("Total Size1.5 KBSum of the 4 files");
     expect(figures.textContent).toContain("Confidential Findings7");
-    expect(figures.textContent).toContain("Discovery Coverage3 of 4");
+    expect(figures.textContent).toContain("Discovery Coverage75%3 of 4 discovered");
+    expect(screen.getAllByText("Needs attention").length).toBeGreaterThan(0);
     expect(screen.getByText("Unstructured")).toBeTruthy();
     expect((await screen.findByRole("link", { name: /Run Discovery/ })).getAttribute("href")).toBe("/scans/new?source=HR%20Postgres");
-    expect(await screen.findByText("Every day")).toBeTruthy();
+    expect((await screen.findByText("Schedule")).parentElement!.textContent).toBe("ScheduleEvery day · Set Schedule");
     expect(screen.getByText("Download Report")).toBeTruthy();
     unmount();
     renderAt("/inventory/sources/HR%20Postgres", "viewer");
     await screen.findByRole("region", { name: "Key numbers" });
     expect(screen.queryByRole("link", { name: /Run Discovery/ })).toBeNull();
+  });
+
+  it("filters by discovery status, counting each", async () => {
+    const fetchMock = mockFetch({ "GET /v1/inventory/sources/HR%20Postgres": systemPage([object("t1")], {
+      statuses: { discovered: 4, partly_read: 0, failed: 2 } }) });
+    renderAt("/inventory/sources/HR%20Postgres");
+    const chips = await screen.findByRole("group", { name: "Discovery status" });
+    expect(within(chips).getAllByRole("button").map((b) => b.textContent)).toEqual(["All · 6", "Discovered · 4", "Failed · 2"]);
+    await userEvent.click(within(chips).getByRole("button", { name: /Failed/ }));
+    await waitFor(() => expect(calls(fetchMock, "/v1/inventory/sources/HR%20Postgres").at(-1))
+      .toBe("/api/v1/inventory/sources/HR%20Postgres?limit=10&status=failed"));
   });
 
   it("says it is preparing a large system, then pages and announces where it is", async () => {
@@ -354,7 +423,7 @@ describe("InventorySystem", () => {
         <AnnouncerProvider><Routes><Route path="/inventory/sources/:name" element={<InventorySystem />} /></Routes></AnnouncerProvider>
       </MemoryRouter></AsRole>);
     expect(screen.getByText("Preparing 450 objects…")).toBeTruthy();
-    expect(await screen.findByText("Showing 1–10 of 450 objects")).toBeTruthy();
+    expect(await screen.findByText("Showing 1–10 of 450 tables")).toBeTruthy();
     expect(calls(fetchMock, "/v1/inventory/sources/HR%20Postgres")[0]).toBe("/api/v1/inventory/sources/HR%20Postgres?limit=10");
     await userEvent.click(screen.getByRole("button", { name: "Next page" }));
     await waitFor(() => expect(calls(fetchMock, "/v1/inventory/sources/HR%20Postgres").at(-1))
@@ -364,15 +433,15 @@ describe("InventorySystem", () => {
   it("explains an unknown system, one not scanned yet, and an empty latest listing", async () => {
     mockFetch({ "GET /v1/inventory/sources/Gone": () => new Response(JSON.stringify({ detail: "source_not_found" }), { status: 404 }) });
     const first = renderAt("/inventory/sources/Gone");
-    expect(await screen.findByText("This system isn't in the inventory")).toBeTruthy();
+    expect(await screen.findByText("This source isn't in the Data Ecosystem")).toBeTruthy();
     first.unmount();
     mockFetch({ "GET /v1/inventory/sources/New": systemPage([], { system: system("New", { state: "not_scanned_yet", source_id: null }) }) });
     const second = renderAt("/inventory/sources/New");
-    expect(await screen.findByText("This system's objects appear after its first scan.")).toBeTruthy();
+    expect(await screen.findByText("This source's tables appear after its first scan.")).toBeTruthy();
     second.unmount();
     mockFetch({ "GET /v1/inventory/sources/Empty": systemPage([], { system: system("Empty") }) });
     renderAt("/inventory/sources/Empty");
-    expect(await screen.findByText("The latest scan listed no objects in this system.")).toBeTruthy();
+    expect(await screen.findByText("The latest scan listed no tables in this source.")).toBeTruthy();
   });
 
   it("rolls mail up into mailboxes with their message counts", async () => {
@@ -380,8 +449,10 @@ describe("InventorySystem", () => {
       object("[EMAIL#ab12cd34]", { object_type: "mailbox", shape: "semi_structured", messages: 300, records: null,
                                    coverage: coverage("failed", { counts: { failed: 2, partial: 5, metadata_only: 0, sampled: 0, complete: 293 } }) })]) });
     renderAt("/inventory/sources/HR%20Postgres");
-    expect(await screen.findByText(/Mailbox · Semi-structured · 300 messages/)).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "More about [EMAIL#ab12cd34]" }));
+    expect(await screen.findByText("Mailbox · Semi-structured")).toBeTruthy();
+    const table = screen.getByRole("table", { name: /in HR Postgres/ });
+    expect(within(table).getAllByRole("columnheader")[1].textContent).toBe("Messages");
+    expect(within(table).getByText("300")).toBeTruthy();
     expect(screen.getByText("2 failed, 5 partly read of 300")).toBeTruthy();
   });
 });

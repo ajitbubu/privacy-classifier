@@ -557,6 +557,7 @@ export type InventoryRisk = "RESTRICTED" | "CONFIDENTIAL" | "column_names_only" 
 export type InventoryCoverageClass = "failed" | "partial" | "metadata_only" | "sampled" | "complete";
 export interface InventoryType {
   entity: string; name: string; category: string;
+  count: number;  // web W115: standing findings of this type (0 when from column names)
   unverified: boolean;  // seen only in an earlier read; the latest read was incomplete
   from_column_names: boolean;  // suggested by a column name; never a detection
 }
@@ -601,13 +602,20 @@ export interface InventoryObject {
   newest_ms: number | null; oldest_ms: number | null; messages: number | null;
   size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
 }
-/** web W114: the Data Objects tab, every object of the scanned systems (no findings here) */
+/** web W115: an object's discovery status (inventory.STATUSES) */
+export type InventoryStatus = "discovered" | "partly_read" | "failed";
+/** web W114: the Data Objects tab, every object of the scanned systems; web W115: with the
+ *  page's findings */
 export interface InventoryAnyObject {
-  system: string; kind: string; key: string; name: string; object_type: string; shape: string;
-  size_bytes: number | null; records: number | null; coverage: InventoryCoverage;
+  system: string; source_id: string; kind: string; key: string; name: string; object_type: string;
+  shape: string; size_bytes: number | null; records: number | null; coverage: InventoryCoverage;
   newest_ms: number | null; messages: number | null;
+  risk: InventoryRisk; types: InventoryType[]; needs_action: number;
 }
-export interface InventoryObjectsPage { objects: InventoryAnyObject[]; total: number; offset: number; page: number }
+export interface InventoryObjectsPage {
+  objects: InventoryAnyObject[]; total: number; offset: number; page: number;
+  statuses: Record<InventoryStatus, number>;  // web W115: under every filter but the status
+}
 /** web W114: the uploaded files, a place of their own; findings are items (web K15) */
 export type UploadCoverage = "scanned" | "partial" | "not_scanned" | "failed";
 export interface InventoryUploadFile {
@@ -622,6 +630,7 @@ export interface InventoryUploadsPage {
 export interface InventorySystemPage {
   system: InventorySystem; objects: InventoryObject[]; total: number; offset: number; page: number;
   groups: InventoryGroups | null;
+  statuses: Record<InventoryStatus, number>;  // web W115
 }
 export interface InventoryQuery {
   type?: string[]; kind?: string; shape?: string; object_type?: string; regulation?: string;
@@ -629,6 +638,10 @@ export interface InventoryQuery {
   offset?: number;
   limit?: number;  // web W114: rows per page
   tab?: "objects";  // web W114: the list's Data Objects tab (the page's own; the API ignores it)
+  status?: InventoryStatus;  // web W115: one discovery status
+  system?: string;  // web W115: the Data Objects tab's source
+  family?: string; health?: string;  // web W115: the Data Sources tab's own filters (the page's)
+  view?: "ownership" | "all";  // web W115: the Data Sources tab's columns (the page's)
 }
 
 /** gap T74: Detection Preview before the scan: one file's first place as shapes, each

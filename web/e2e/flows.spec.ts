@@ -636,7 +636,7 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   expect(created.status(), await created.text()).toBe(201);
 
   await page.goto("/inventory");
-  await expect(page.getByRole("heading", { name: "Data Inventory", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Data Ecosystem", level: 1 })).toBeVisible();
   const row = page.getByRole("table", { name: "Data sources" }).getByRole("row", { name: /e2e-share/ });
   await expect(async () => {  // the worker scans it when idle; Refresh, never a poll
     await page.getByRole("button", { name: /Refresh/ }).click();
@@ -646,26 +646,29 @@ test("11. data inventory: a folder's system, its objects, back, export", async (
   await noRawValues(page);
   await shot(page, "27-inventory");
 
+  await page.getByRole("button", { name: "Ownership" }).click();  // web W115: the owner's columns
   await page.getByRole("button", { name: "Set owner of e2e-share" }).click();
   await page.getByRole("textbox", { name: "Owner of e2e-share" }).fill("People team");
   await page.keyboard.press("Enter");
   await expect(row.getByText("People team")).toBeVisible();
 
   await page.goto("/inventory?type=EMAIL");
-  await row.getByRole("link", { name: "e2e-share" }).click();
+  await row.getByRole("link", { name: "e2e-share", exact: true }).click();
   await expect(page.getByRole("heading", { name: "e2e-share", level: 1 })).toBeVisible();
-  const objects = page.getByRole("table", { name: "Objects in e2e-share" });
+  const objects = page.getByRole("table", { name: "Files in e2e-share" });
   await expect(objects.getByRole("row")).toHaveCount(2);  // people.csv only: the filter carries over
   await expect(objects).toContainText("people.csv");
   await noRawValues(page);
   await shot(page, "28-inventory-system");
   await page.goBack();
   await expect(page).toHaveURL(/\/inventory\?type=EMAIL$/);
-  await expect(page.getByText(/Filtered by Email address/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove Email address from the filter" })).toBeVisible();
 
   await page.goto("/inventory");  // web W114: every object, by source
   await page.getByRole("tab", { name: /Data Objects/ }).click();
   await expect(page.getByRole("table", { name: "Data objects" })).toContainText("people.csv");
+  await page.getByRole("button", { name: "Data types in people.csv" }).click();  // web W115
+  await expect(page.getByRole("dialog")).toContainText("Need action");
   await noRawValues(page);
   await shot(page, "28b-inventory-objects");
   await page.goto("/inventory/uploads");

@@ -191,7 +191,8 @@ def test_a_metadata_only_table_reads_column_names_only(store):
     row = systems(store)["db"]
     assert row["risk"] == "column_names_only"
     assert row["types"] == [{"entity": "EMAIL", "name": row["types"][0]["name"],
-                             "category": "pi", "unverified": False, "from_column_names": True}]
+                             "category": "pi", "count": 0,  # a column name is never a finding
+                             "unverified": False, "from_column_names": True}]
     assert row["coverage"]["not_fully_read"] and row["regulations"] == []
     view = inv.inventory(store, inv.Filters())
     assert view["counts"]["not_fully_read"] == 1

@@ -22,6 +22,11 @@ Rules (docs/designs/data-inventory.md, cited there as D12-D44 and DD3-DD22):
   (size_bytes; a table has none) with how many objects had one; an object its size and, for a
   table, its records (rows_total). Uploaded files are listed apart (upload_files), never added
   into the systems' counts (web K15).
+- web W115 (the Data Ecosystem redesign): an object's discovery status in three groups
+  (STATUSES: discovered = read in full or sampled, partly read = partly or column names only,
+  failed), counted and filterable on a system's page and the Data Objects tab; a data type's
+  standing findings (count) for the elements dialog; the Data Objects tab also carries a page's
+  findings, read for that page's systems only.
 """
 
 from __future__ import annotations
@@ -70,6 +75,21 @@ def coverage_class(coverage: str) -> str:
     if coverage == "metadata_only":
         return "metadata_only"
     return "failed" if coverage.startswith("failed:") else "partial"
+
+
+STATUSES = ("discovered", "partly_read", "failed")  # web W115
+
+
+def status_of(worst: str) -> str:
+    """web W115: an object's discovery status from its worst read (a mailbox's worst message)."""
+    if worst in ("complete", "sampled"):
+        return "discovered"
+    return "failed" if worst == "failed" else "partly_read"
+
+
+def _status_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+    tally = Counter(status_of(r["coverage"]["worst"]) for r in rows)
+    return {s: tally.get(s, 0) for s in STATUSES}
 
 
 def derive(locator: str, metadata: dict[str, Any], source_kind: str) -> tuple[str, str]:
@@ -140,6 +160,7 @@ class Standing:
         reads (unverified), then suggested by column names."""
         def item(entity: str, **flags: bool) -> dict[str, Any]:
             return {"entity": entity, "name": type_name(entity), "category": category_of(entity),
+                    "count": self.counts[entity],  # web W115: standing findings of this type
                     "unverified": False, "from_column_names": False, **flags}
 
         def order(entity: str) -> tuple[int, int, str]:
@@ -512,16 +533,18 @@ def _mailbox_labels(saved: dict[str, Any] | None, keyring: KeyRing | None) -> di
 
 def system_objects(store: Store, name: str, filters: Filters, group: str | None = None,
                    in_group: str | None = None, offset: int = 0, *, limit: int | None = PAGE,
-                   is_admin: bool = False, keyring: KeyRing | None = None) -> dict[str, Any] | None:
+                   is_admin: bool = False, keyring: KeyRing | None = None,
+                   status: str | None = None) -> dict[str, Any] | None:
     """One system's header and a page of its objects (every object when limit is None, for the
-    export), worst first; None for an unknown name."""
+    export), worst first; None for an unknown name. web W115: `statuses` counts the objects
+    matching the other filters by discovery status; `status` keeps one of them."""
     system = next((r for r in _system_rows(store) if r["name"] == name), None)
     if system is None:
         return None
     header = {**_public(system), **_measures(store, system)}
     if system["source_id"] is None:  # a saved source not yet run
         return {"system": header, "objects": [], "total": 0, "offset": 0, "page": PAGE,
-                "groups": None}
+                "groups": None, "statuses": dict.fromkeys(STATUSES, 0)}
     bases = objects_of(store, system["source_id"], system["kind"], system["_run_id"])
     standing: dict[str, Standing] = defaultdict(Standing)
     for row in store.inventory_finding_counts(system["source_id"], by_asset=True):
@@ -555,6 +578,9 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
                 and (not filters.q or filters.q.lower() in row["name"].lower()))
 
     matching = [r for r in rows if keep(r)]
+    statuses = _status_counts(matching)
+    if status is not None:
+        matching = [r for r in matching if status_of(r["coverage"]["worst"]) == status]
     matching.sort(key=lambda r: (RISK_RANK[r["risk"]], -r["needs_action"], r["name"].lower()))
     groups = None
     if group:
@@ -567,7 +593,7 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
             matching = [r for r in matching if in_group in group_ids(r)]
     page = matching[offset:] if limit is None else matching[offset:offset + limit]
     return {"system": header, "objects": [_public(r) for r in page], "total": len(matching),
-            "offset": offset, "page": limit or PAGE, "groups": groups}
+            "offset": offset, "page": limit or PAGE, "groups": groups, "statuses": statuses}
 
 
 # --- web W114: every object, and the uploaded files -------------------------------------
@@ -575,29 +601,56 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
 LIMITS = (10, 25, 50, 100, 200)  # rows per page the Data Inventory offers
 
 
-def all_objects(store: Store, q: str = "", offset: int = 0, limit: int = 10) -> dict[str, Any]:
+def all_objects(store: Store, q: str = "", offset: int = 0, limit: int = 10, *,
+                status: str | None = None, system: str | None = None,
+                object_type: str | None = None) -> dict[str, Any]:
     """The Data Objects tab: every object the scanned systems list now, by system then name,
-    with its shape, size, records and how its latest read went. From the per-source caches;
-    no findings are read here (a system's page has them). Uploaded files are not among them."""
+    with its shape, size, records and how its latest read went. From the per-source caches.
+    web W115: filtered by system, object type and discovery status (`statuses` counts the
+    objects matching the others); the page's rows carry their findings (needs action, risk and
+    data types with counts), read for the page's systems only. Uploaded files are not among them."""
     rows: list[dict[str, Any]] = []
-    for system in sorted(_system_rows(store), key=lambda r: r["name"].lower()):
-        if system["source_id"] is None:
+    sources: dict[str, str] = {}
+    for item in sorted(_system_rows(store), key=lambda r: r["name"].lower()):
+        if item["source_id"] is None or (system is not None and item["name"] != system):
             continue
-        for base in sorted(objects_of(store, system["source_id"], system["kind"], system["_run_id"]),
+        sources[item["name"]] = item["source_id"]
+        for base in sorted(objects_of(store, item["source_id"], item["kind"], item["_run_id"]),
                            key=lambda b: b.name.lower()):
-            if q and q.lower() not in base.name.lower() and q.lower() not in system["name"].lower():
+            if q and q.lower() not in base.name.lower() and q.lower() not in item["name"].lower():
+                continue
+            if object_type is not None and base.object_type != object_type:
                 continue
             classes = Counter(coverage_class(c) for c in base.coverage)
             rows.append({
-                "system": system["name"], "kind": system["kind"], "key": base.key, "name": base.name,
+                "system": item["name"], "source_id": item["source_id"], "kind": item["kind"],
+                "key": base.key, "name": base.name,
                 "object_type": base.object_type, "shape": base.shape,
                 "size_bytes": base.size_bytes, "records": base.records,
                 "coverage": _coverage_view(classes, base.coverage),
                 "newest_ms": max(base.read_ms, default=None),
                 "messages": len(base.asset_ids) if base.object_type == "mailbox" else None,
+                "_assets": base.asset_ids,
             })
-    return {"objects": rows[offset:offset + limit], "total": len(rows), "offset": offset,
-            "page": limit}
+    statuses = _status_counts(rows)
+    if status is not None:
+        rows = [r for r in rows if status_of(r["coverage"]["worst"]) == status]
+    page = rows[offset:offset + limit]
+    standing: dict[str, Standing] = defaultdict(Standing)
+    for name in dict.fromkeys(r["system"] for r in page):
+        for found in store.inventory_finding_counts(sources[name], by_asset=True):
+            standing[found["asset_id"]].add(found)
+        for found in store.inventory_name_candidates(sources[name]):
+            standing[found["asset_id"]].candidates.add(found["entity"])
+    out = []
+    for r in page:
+        held = Standing()
+        for asset_id in r["_assets"]:
+            held.merge(standing.get(asset_id, Standing()))
+        out.append({**_public(r), "risk": held.risk, "types": held.types(),
+                    "needs_action": held.needs_action})
+    return {"objects": out, "total": len(rows), "offset": offset, "page": limit,
+            "statuses": statuses}
 
 
 UPLOAD_COVERAGE = ("scanned", "partial", "not_scanned", "failed")

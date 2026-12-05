@@ -215,6 +215,7 @@ const TABLE: Record<string, ErrorCopy> = {
   inventory_unknown_regulation: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_group: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_limit: { title: "This link asks for a page size the inventory doesn't offer.", fix: "Choose rows per page again." },
+  inventory_unknown_status: { title: "This link asks for a discovery status the inventory doesn't know.", fix: "Choose a status again." },
 };
 
 /** A connection test's failure: its own copy when there is one, else the code to look up
