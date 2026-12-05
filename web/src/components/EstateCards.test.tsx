@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import "../ds";
 import { overviewData } from "../test/overview";
-import { EstateCards, share } from "./EstateCards";
+import { bySize, EstateCards, share } from "./EstateCards";
 
 function renderCards(extra = {}) {
   return render(<MemoryRouter><EstateCards data={overviewData(extra)} /></MemoryRouter>);
@@ -34,8 +34,8 @@ describe("EstateCards", () => {
   it("shapes objects and says how many came from sources and uploads", () => {
     renderCards();
     const card = screen.getByRole("region", { name: "Data Objects" });
-    expect(rows("Objects by shape")).toEqual(["Structured3067%", "Semi-Structured511%", "Unstructured1022%"]);
-    expect(card.textContent).toContain("67%Structured");
+    // web W116: largest first, not in the shapes' own order
+    expect(rows("Objects by shape")).toEqual(["Structured3067%", "Unstructured1022%", "Semi-Structured511%"]);
     expect(card.textContent).toContain("40 in connected sources (tables, collections, files, mailboxes), 5 uploaded files.");
   });
 
@@ -45,7 +45,7 @@ describe("EstateCards", () => {
     expect(screen.getByRole("region", { name: "Sensitive Data by Category" }).textContent).toMatch(/Items Found12/);
     await userEvent.setup().click(screen.getByRole("tab", { name: "Connected Sources" }));
     expect(rows("Found by category, values in connected sources").slice(0, 3))
-      .toEqual(["PI · Personal2065%", "PHI · Health00%", "PFI · Financial1032%"]);
+      .toEqual(["PI · Personal2065%", "PFI · Financial1032%", "Credentials13%"]);
     const card = screen.getByRole("region", { name: "Sensitive Data by Category" });
     expect(card.textContent).toMatch(/Values Found31/);  // 20 + 10 + 1, not 31 + 12
     expect(within(card).getByRole("link", { name: "View All Types" }).getAttribute("href")).toBe("/findings?scope=sources");
@@ -59,6 +59,22 @@ describe("EstateCards", () => {
       "Read in full3680%", "Sampled49%", "Partly read or column names only37%",
       "Not read (failed or not scanned)24%"]);
     expect(card.textContent).toContain('Not read in full is never "no personal data".');
+  });
+
+  // web W116 (data display): bars, not rings or a gauge; a bar as long as its share of the total
+  it("draws every part as a bar as long as its share, and coverage as one split bar", () => {
+    const { container } = renderCards();
+    expect(container.querySelector("svg circle, svg path.es-gauge-part")).toBeNull();
+    const bars = (label: string) => [...within(screen.getByRole("list", { name: label }))
+      .getAllByRole("listitem")].map((li) => li.querySelector<HTMLElement>(".es-bar > span")!.style.width);
+    expect(bars("Objects by shape")).toEqual([`${(30 * 100) / 45}%`, `${(10 * 100) / 45}%`, `${(5 * 100) / 45}%`]);
+    expect(bars("Connected sources by type")).toEqual(["50%", "50%"]);
+    const split = [...container.querySelectorAll<HTMLElement>(".es-split > span")].map((s) => s.style.width);
+    expect(split).toEqual([`${3600 / 45}%`, `${400 / 45}%`, `${300 / 45}%`, `${200 / 45}%`]);
+  });
+
+  it("sorts largest first and keeps the given order for a tie", () => {
+    expect(bySize([{ k: "a", count: 1 }, { k: "b", count: 3 }, { k: "c", count: 1 }]).map((r) => r.k)).toEqual(["b", "a", "c"]);
   });
 
   it("writes small shares as <1%, never 0% for some", () => {

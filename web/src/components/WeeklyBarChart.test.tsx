@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { niceMax, WeeklyBarChart, WeeklyLegend } from "./WeeklyBarChart";
+import { niceMax, tick, WeeklyBarChart, WeeklyLegend, weekLabel } from "./WeeklyBarChart";
 
 const WEEKS = [[142, 128], [168, 155], [151, 146], [190, 176], [205, 190], [176, 168], [214, 199],
                [174, 170]].map(([found, redacted], i) => ({ label: `W${i + 1}`, found, redacted }));
@@ -11,8 +11,8 @@ describe("WeeklyBarChart", () => {
     render(<WeeklyBarChart weeks={WEEKS} max={250} unit="thousands" />);
     const chart = screen.getByRole("img");
     const label = chart.getAttribute("aria-label")!;
-    expect(label.startsWith("Weekly found and redacted, thousands: week 1 142 found, 128 redacted;")).toBe(true);
-    expect(label.endsWith("week 8 174 found, 170 redacted")).toBe(true);
+    expect(label.startsWith("Weekly found and redacted, thousands: week of W1 142 found, 128 redacted;")).toBe(true);
+    expect(label.endsWith("week of W8 174 found, 170 redacted")).toBe(true);
     expect(label.split(";")).toHaveLength(8);
   });
 
@@ -48,5 +48,15 @@ describe("WeeklyBarChart", () => {
     const { container } = render(<WeeklyBarChart max={0} weeks={[{ label: "W1", found: 0, redacted: 0 }]} />);
     container.querySelectorAll<HTMLElement>(".wchart-found, .wchart-red")
       .forEach((bar) => expect(bar.style.height).toBe("0%"));
+  });
+
+  // web W116 (data display): weeks named by their first day; large ticks short and exact
+  it("names a week by the day it starts and writes large ticks short, never rounded", () => {
+    expect([weekLabel(new Date(2026, 9, 12, 9).getTime()), weekLabel(new Date(2026, 8, 4).getTime())]).toEqual(["12 Oct", "4 Sep"]);
+    expect([999, 9_999, 12_500, 25_000, 1_250_000, 5_000_000].map(tick))
+      .toEqual(["999", "9,999", "12.5k", "25k", "1.25M", "5M"]);
+    const { container } = render(<WeeklyBarChart max={2_500_000} weeks={[{ label: "12 Oct", found: 2_100_000, redacted: 1_234_567 }]} />);
+    expect([...container.querySelectorAll(".wchart-axis > span")].map((t) => t.textContent)).toEqual(["2.5M", "1.25M", "0"]);
+    expect(screen.getByRole("img").getAttribute("aria-label")).toContain("week of 12 Oct 2,100,000 found, 1,234,567 redacted");
   });
 });

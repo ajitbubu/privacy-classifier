@@ -32,7 +32,7 @@ import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types
 import { CATEGORY_SHORT } from "../categories";
 import { redactedShare } from "../components/CountTile";
 import { EstateCards } from "../components/EstateCards";
-import { niceMax, WeeklyBarChart, WeeklyLegend } from "../components/WeeklyBarChart";
+import { niceMax, WeeklyBarChart, WeeklyLegend, weekLabel } from "../components/WeeklyBarChart";
 import { errorCopy } from "../copy/errors";
 import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
@@ -97,7 +97,8 @@ export function Overview() {
   const can = useCan();
   const canRun = can("reviewer");
   const uploads = data?.uploads;
-  const bars = (data?.weeks ?? []).map((w, i) => ({ label: `W${i + 1}`, found: w.found, redacted: w.redacted }));
+  // web W116: each week named by the day it starts
+  const bars = (data?.weeks ?? []).map((w) => ({ label: weekLabel(w.start_ms), found: w.found, redacted: w.redacted }));
 
   return (
     <>

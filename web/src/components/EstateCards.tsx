@@ -4,8 +4,12 @@
  *
  * Only what the app records (DESIGN.md): no family the app cannot connect to (no 0 for a data lake
  * or a stream), no "data elements" figure. Upload items and source values stay apart (web K15):
- * the category card shows one or the other, chosen by a tab, never their sum. Every ring and gauge
- * is drawn beside a list holding the same numbers, which is what a screen reader reads.
+ * the category card shows one or the other, chosen by a tab, never their sum.
+ *
+ * web W116 (data display): "which is biggest" is answered by bars sorted largest first, not a
+ * ring of up to seven slices; how far objects were read is one bar split in its parts, not a
+ * gauge. Every bar's length is its share of the card's total, the percent written beside it, so
+ * lengths compare across rows. The list holding the numbers is what a screen reader reads.
  */
 import { Database, LayoutGrid, ScanLine, ShieldCheck } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -29,11 +33,6 @@ export const FAMILY_LABELS: Record<SourceFamily, string> = {
   enterprise_apps: "Enterprise & SaaS Apps", email_chat: "Email & Chat",
   non_relational: "Non-Relational Stores", mainframe_legacy: "Mainframe & Legacy", other: "Other",
 };
-const FAMILY_SHORT: Record<SourceFamily, string> = {
-  relational: "Relational", file_storage: "File Storage", enterprise_apps: "Enterprise Apps",
-  email_chat: "Email & Chat", non_relational: "Non-Relational", mainframe_legacy: "Mainframe",
-  other: "Other",
-};
 export const SHAPE_LABELS: Record<ObjectShape, string> = {
   structured: "Structured", semi_structured: "Semi-Structured", unstructured: "Unstructured",
   mixed: "Mixed (archives)", unknown: "Unknown",
@@ -54,29 +53,40 @@ const READS = [
 
 interface Slice { key: string; label: string; count: number; color: string }
 
-/** A ring of slices; decorative, the legend beside it carries the numbers. */
-export function Ring({ slices, center, sub }: { slices: Slice[]; center: string; sub: string }) {
-  const r = 48;
-  const c = 2 * Math.PI * r;
+/** Sorted largest first; a tie keeps the order it came in (web W116). */
+export function bySize<T extends { count: number }>(rows: T[]): T[] {
+  return rows.map((row, i) => ({ row, i })).sort((a, b) => b.row.count - a.row.count || a.i - b.i).map((x) => x.row);
+}
+
+/** One row per part: name, a bar as long as its share of the total, count, percent. */
+function BarList({ slices, label }: { slices: Slice[]; label: string }) {
   const total = slices.reduce((n, s) => n + s.count, 0);
-  let offset = 0;
   return (
-    <div className="es-ring">
-      <svg viewBox="0 0 120 120" aria-hidden="true" focusable="false">
-        <circle cx="60" cy="60" r={r} className="es-ring-track" />
-        {total > 0 && slices.map((s) => {
-          const len = (s.count / total) * c;
-          const arc = (
-            <circle key={s.key} cx="60" cy="60" r={r} stroke={s.color} className="es-ring-slice"
-                    strokeDasharray={`${len} ${c - len}`} strokeDashoffset={-offset}
-                    transform="rotate(-90 60 60)" />
-          );
-          offset += len;
-          return arc;
-        })}
-      </svg>
-      <span className="es-ring-label"><strong>{center}</strong><span>{sub}</span></span>
-    </div>
+    <ul className="es-bars" aria-label={label}>
+      {slices.map((s) => (
+        <li key={s.key}>
+          <span className="es-bar-name">{s.label}</span>
+          <span className="es-bar" aria-hidden="true">
+            <span style={{ width: total ? `${(s.count * 100) / total}%` : 0, background: s.color }} />
+          </span>
+          <span className="num es-legend-count">{format(s.count)}</span>
+          <span className="num es-legend-pct">{share(s.count, total)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** One bar split in its parts, in order (what the whole is made of); decorative, the list
+ *  beside it carries the numbers. */
+function SplitBar({ parts }: { parts: Slice[] }) {
+  const total = parts.reduce((n, p) => n + p.count, 0);
+  return (
+    <span className="es-split" aria-hidden="true">
+      {total > 0 && parts.filter((p) => p.count > 0).map((p) => (
+        <span key={p.key} style={{ width: `${(p.count * 100) / total}%`, background: p.color }} />
+      ))}
+    </span>
   );
 }
 
@@ -124,16 +134,11 @@ export function EstateCards({ data }: { data: Overview }) {
   const [scope, setScope] = useState<"uploads" | "sources">("uploads");
   const families: Slice[] = data.source_families.map((f, i) => ({
     key: f.id, label: FAMILY_LABELS[f.id], count: f.count, color: SERIES[i % SERIES.length] }));
-  const shapes: Slice[] = data.objects.shapes.map((s) => ({
-    key: s.id, label: SHAPE_LABELS[s.id], count: s.count, color: SHAPE_COLOR[s.id] }));
-  const topFamily = data.source_families[0];
-  const topShape = data.objects.shapes.reduce<Overview["objects"]["shapes"][number] | undefined>(
-    (best, s) => (!best || s.count > best.count ? s : best), undefined);
-  const cats = data.categories.map((c) => ({ id: c.id as OverviewCategory,
-                                             count: scope === "uploads" ? c.found : c.source_values,
-                                             redacted: c.redacted }));
+  const shapes: Slice[] = bySize(data.objects.shapes.map((s) => ({
+    key: s.id, label: SHAPE_LABELS[s.id], count: s.count, color: SHAPE_COLOR[s.id] })));
+  const cats = bySize(data.categories.map((c) => ({ id: c.id as OverviewCategory,
+                                                    count: scope === "uploads" ? c.found : c.source_values })));
   const catTotal = cats.reduce((n, c) => n + c.count, 0);
-  const catMax = Math.max(1, ...cats.map((c) => c.count));
   const d = data.discovery;
   const unit = scope === "uploads" ? "items in uploads" : "values in connected sources";
 
@@ -146,11 +151,7 @@ export function EstateCards({ data }: { data: Overview }) {
         {families.length === 0 ? (
           <p className="page-lede">No source is connected yet. Uploads are counted in the other cards.</p>
         ) : (
-          <div className="es-body">
-            <Ring slices={families} center={share(topFamily.count, data.sources.connected)}
-                  sub={FAMILY_SHORT[topFamily.id]} />
-            <Legend slices={families} label="Connected sources by type" />
-          </div>
+          <BarList slices={bySize(families)} label="Connected sources by type" />
         )}
       </EstateCard>
 
@@ -158,13 +159,10 @@ export function EstateCards({ data }: { data: Overview }) {
                   action={<Button variant="link" as={Link} to="/inventory">View Data Sources</Button>}>
         <Figures items={[{ value: format(data.objects.total), label: "Objects" },
                          { value: format(shapes.length), label: shapes.length === 1 ? "Shape" : "Shapes" }]} />
-        {!topShape ? (
+        {shapes.length === 0 ? (
           <p className="page-lede">No table, collection or file has been read yet.</p>
         ) : (
-          <div className="es-body">
-            <Ring slices={shapes} center={share(topShape.count, data.objects.total)} sub={SHAPE_LABELS[topShape.id]} />
-            <Legend slices={shapes} label="Objects by shape" />
-          </div>
+          <BarList slices={shapes} label="Objects by shape" />
         )}
         <p className="es-note">
           {format(data.objects.from_sources)} in connected sources (tables, collections, files, mailboxes),{" "}
@@ -182,18 +180,8 @@ export function EstateCards({ data }: { data: Overview }) {
                          { value: format(cats.filter((c) => c.count > 0).length), label: "Categories Found" },
                          scope === "uploads" ? { value: format(data.uploads.files), label: "Files Scanned" }
                            : { value: format(data.sources.connected), label: "Data Sources" }]} />
-        <ul className="es-bars" aria-label={`Found by category, ${unit}`}>
-          {cats.map((c) => (
-            <li key={c.id}>
-              <span className="es-bar-name">{CATEGORY_LABELS[c.id]}</span>
-              <span className="es-bar" aria-hidden="true">
-                <span className={`sw-${c.id}`} style={{ width: `${(c.count * 100) / catMax}%` }} />
-              </span>
-              <span className="num es-legend-count">{format(c.count)}</span>
-              <span className="num es-legend-pct">{share(c.count, catTotal)}</span>
-            </li>
-          ))}
-        </ul>
+        <BarList label={`Found by category, ${unit}`}
+                 slices={cats.map((c) => ({ key: c.id, label: CATEGORY_LABELS[c.id], count: c.count, color: `var(--cat-${c.id})` }))} />
         <p className="es-note">
           {scope === "uploads"
             ? `Items in uploads: each place a value was found. ${format(data.uploads.redacted)} of ${format(data.uploads.found)} redacted.`
@@ -210,37 +198,13 @@ export function EstateCards({ data }: { data: Overview }) {
           <p className="page-lede">Nothing has been read yet.</p>
         ) : (
           <>
-            <Gauge parts={READS.map((r) => ({ key: r.id, label: r.label, count: d[r.id], color: r.color }))}
-                   center={share(d.read_in_full, d.total)} sub="Read in full" />
+            <SplitBar parts={READS.map((r) => ({ key: r.id, label: r.label, count: d[r.id], color: r.color }))} />
             <Legend slices={READS.map((r) => ({ key: r.id, label: r.label, count: d[r.id], color: r.color }))}
                     label="Objects by how far they were read" />
           </>
         )}
         <p className="es-note">A sampled table is read in part. Not read in full is never "no personal data".</p>
       </EstateCard>
-    </div>
-  );
-}
-
-/** A half ring, its parts in order from the left; decorative like Ring. */
-function Gauge({ parts, center, sub }: { parts: Slice[]; center: string; sub: string }) {
-  const total = parts.reduce((n, p) => n + p.count, 0);
-  let offset = 0;
-  return (
-    <div className="es-gauge">
-      <svg viewBox="0 0 220 120" aria-hidden="true" focusable="false">
-        <path d="M 20 110 A 90 90 0 0 1 200 110" pathLength={100} className="es-gauge-track" />
-        {total > 0 && parts.map((p) => {
-          const len = (p.count / total) * 100;
-          const arc = (
-            <path key={p.key} d="M 20 110 A 90 90 0 0 1 200 110" pathLength={100} stroke={p.color}
-                  className="es-gauge-part" strokeDasharray={`${len} ${100 - len}`} strokeDashoffset={-offset} />
-          );
-          offset += len;
-          return arc;
-        })}
-      </svg>
-      <span className="es-gauge-label"><strong>{center}</strong><span>{sub}</span></span>
     </div>
   );
 }
