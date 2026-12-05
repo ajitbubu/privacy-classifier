@@ -9,6 +9,8 @@ import { AnnouncerProvider } from "../components/Announcer";
 import { CATALOG } from "../test/catalog";
 import { AsRole } from "../test/asRole";
 import { mockFetch } from "../test/mockApi";
+import { errorCopy } from "../copy/errors";
+import { reasonCopy } from "../copy/reasons";
 import { bytesPercent, fileProgress, ScanProgress, typeOf } from "./ScanProgress";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -388,5 +390,26 @@ describe("Stop while paused", () => {
   it("names each file's kind as the canvas does", () => {
     expect([".tiff", ".eml", ".xlsx", ".docx", ".pdf", ".txt", ".zzz", ""].map((extension) => typeOf({ extension })))
       .toEqual(["Image", "Email", "Spreadsheet", "Word", "PDF", "Text", "ZZZ", "—"]);
+  });
+  // web W123: an SVG is a drawing, and its codes have plain words
+  it("names an SVG as a drawing and says why one couldn't be read", () => {
+    expect(typeOf({ extension: ".SVG" })).toBe("Drawing");
+    expect(errorCopy("svg_invalid").title).toBe("This SVG drawing can't be read.");
+    expect(reasonCopy("embedded_image_not_scanned").text).toBe("A picture inside the file isn't scanned");
+  });
+
+  // web W125: a DICOM file is a medical image
+  it("names a DICOM file as a medical image and says when its pixels weren't read", () => {
+    expect(typeOf({ extension: ".dcm" })).toBe("Medical image");
+    expect(errorCopy("dicom_invalid").title).toBe("This DICOM file can't be read.");
+    expect(reasonCopy("dicom_pixels_not_read").text).toBe("The image's pixels weren't read for burned-in text");
+  });
+  // web W126, W127: Word and PowerPoint 97-2003 files, and why their pictures weren't read
+  it("names .doc and .ppt files and says their pictures weren't scanned", () => {
+    expect(typeOf({ extension: ".doc" })).toBe("Word");
+    expect(typeOf({ extension: ".ppt" })).toBe("Presentation");
+    expect(errorCopy("encrypted_ppt_not_supported").title).toBe("Password-protected PowerPoint decks aren't scanned.");
+    expect(reasonCopy("ppt_pictures_not_read").text).toBe("Pictures in the PowerPoint deck weren't scanned");
+    expect(reasonCopy("doc_pictures_not_read").text).toBe("Pictures in the Word document weren't scanned");
   });
 });

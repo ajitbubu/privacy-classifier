@@ -8,10 +8,10 @@ import secrets
 import shutil
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote, unquote
 
@@ -81,7 +81,9 @@ from ..settings import Settings, load_settings
 from ..store.retention import delete_scan_files
 from ..store.storage import EncryptedStorage, StorageError, load_key
 from ..store.store import (
+    HOSTINGS,
     OWNER_MAX,
+    RESIDENCY_MAX,
     ApprovalStale,
     Store,
     StoreError,
@@ -110,15 +112,20 @@ from ..transform.report_pdf import scan_report_pdf
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from . import inventory_export
+from .elements import element_exists, object_elements
 from .findings import export_csv, finding_detail, list_findings
 from .inventory import (
     GROUPS,
+    LIMITS,
     OBJECT_GROUPS,
     SHAPES,
+    STATUSES,
     Filters,
+    all_objects,
     inventory,
     scan_objects,
     system_objects,
+    upload_files,
 )
 from .overview import overview as build_overview
 from .redaction_overview import redaction_overview
@@ -240,6 +247,7 @@ REVIEWER_WRITES = frozenset({
     ("POST", _UPLOAD + "/{scan_id}/files/{scan_file_id}/detection-preview"),  # gap T74
     ("PUT", "/v1/findings/{finding_id}/suppression"),
     ("DELETE", "/v1/findings/{finding_id}/suppression"),
+    ("PUT", "/v1/inventory/sources/{name}/elements/review"),  # web W121
     ("POST", "/v1/reports"),  # web W21: a report reads; making one is a reviewer's
 })
 
@@ -628,8 +636,12 @@ def list_upload_scans(up: Uploads = Depends(uploads)) -> Any:
 # web W26 (PRD V4): the Overview page in one read
 @app.get("/v1/overview", dependencies=[Depends(authenticate)], response_model=None)
 def get_overview(weeks: int = Query(default=8, ge=1, le=26),
+                 organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                 department: str | None = Query(default=None, max_length=OWNER_MAX),
                  up: Uploads = Depends(uploads)) -> Any:
-    return build_overview(up.store, int(time.time() * 1000), weeks)
+    # web W120: an organization or department narrows the source figures; uploads left out
+    return build_overview(up.store, int(time.time() * 1000), weeks, organization=organization or None,
+                          department=department or None)
 
 
 # web W22: scheduled sources, their schedule and latest run (read-only; jobs stay in files)
@@ -2214,6 +2226,77 @@ def set_source_owner(name: str, body: SourceOwner, actor: str = Depends(named_ac
             "set_ms": row["set_ms"]}
 
 
+# --- applications and a source's business context (web W119) ----------------------------
+# Any role reads applications; an admin writes them and a source's context (writes not in
+# REVIEWER_WRITES), with a named key (who and when are kept, each change a source event). The
+# texts are shown and exported, never logged.
+
+class ApplicationBody(BaseModel):
+    name: str = Field(min_length=1, max_length=OWNER_MAX)
+    organization: str | None = Field(default=None, max_length=OWNER_MAX)
+    department: str | None = Field(default=None, max_length=OWNER_MAX)
+    owner: str | None = Field(default=None, max_length=OWNER_MAX)
+
+
+class SourceContextBody(BaseModel):
+    application_id: str | None = Field(default=None, max_length=36)
+    hosting: Literal["on_prem", "cloud", "this_computer"] | None = None
+    residency: str | None = Field(default=None, max_length=RESIDENCY_MAX)
+
+
+def _application_error(exc: StoreError) -> HTTPException:
+    status = {"application_not_found": 404, "application_name_taken": 409}.get(exc.code, 422)
+    return HTTPException(status, exc.code)
+
+
+@app.get("/v1/applications", dependencies=[Depends(authenticate)], response_model=None)
+def get_applications(store: Store = Depends(job_store)) -> Any:
+    """Every application with how many sources it holds."""
+    held = Counter(c["application_id"] for c in store.source_contexts().values() if c["application_id"])
+    return {"applications": [{k: a[k] for k in ("id", "name", "organization", "department", "owner")}
+                             | {"sources": held[a["id"]]} for a in store.applications()]}
+
+
+@app.post("/v1/applications", status_code=201, response_model=None)
+def create_application(body: ApplicationBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        return store.save_application(None, body.name, body.organization, body.department,
+                                      body.owner, actor)
+    except StoreError as exc:
+        raise _application_error(exc) from None
+
+
+@app.put("/v1/applications/{application_id}", response_model=None)
+def change_application(application_id: str, body: ApplicationBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        return store.save_application(application_id, body.name, body.organization,
+                                      body.department, body.owner, actor)
+    except StoreError as exc:
+        raise _application_error(exc) from None
+
+
+@app.delete("/v1/applications/{application_id}", status_code=204, response_model=None)
+def remove_application(application_id: str, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Response:
+    if not store.delete_application(application_id, actor):
+        raise HTTPException(404, "application_not_found")
+    return Response(status_code=204)
+
+
+@app.put("/v1/sources/{name}/context", response_model=None)
+def set_source_context(name: str, body: SourceContextBody, actor: str = Depends(named_actor),
+                       store: Store = Depends(job_store)) -> Any:
+    try:
+        row = store.set_source_context(name, body.application_id, body.hosting, body.residency, actor)
+    except StoreError as exc:
+        status = {"source_not_found": 404, "application_not_found": 404}.get(exc.code, 422)
+        raise HTTPException(status, exc.code) from None
+    return {"source": row["name"], "application_id": row["application_id"], "hosting": row["hosting"],
+            "residency": row["residency"], "set_by": row["set_by"], "set_ms": row["set_ms"]}
+
+
 # --- the Data Inventory (web W62) ------------------------------------------------------
 # Any signed-in role reads it, as the Findings page; counts, data types and masked locators
 # only. Unknown filter values are refused (422), never read as "nothing matches".
@@ -2249,10 +2332,26 @@ def get_inventory(type_: list[str] = Query(default=[], alias="type", max_length=
                   object_type: str | None = None, regulation: str | None = None,
                   q: str = Query(default="", max_length=200), high_risk: bool = False,
                   not_fully_read: bool = False, group: str | None = None,
+                  application: str | None = Query(default=None, max_length=36),
+                  organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                  department: str | None = Query(default=None, max_length=OWNER_MAX),
+                  hosting: str | None = None,
                   store: Store = Depends(job_store)) -> Any:
     filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
                                  not_fully_read, group, GROUPS)
-    return inventory(store, filters, group)
+    return inventory(store, _with_context(store, filters, application, organization, department,
+                                          hosting), group)
+
+
+def _with_context(store: Store, filters: Filters, application: str | None, organization: str | None,
+                  department: str | None, hosting: str | None) -> Filters:
+    """web W119: the business-context filters, refused when unknown (never "nothing matches")."""
+    if application not in (None, "none") and application not in {a["id"] for a in store.applications()}:
+        raise HTTPException(422, "inventory_unknown_application")
+    if hosting is not None and hosting not in (*HOSTINGS, "not_set"):
+        raise HTTPException(422, "inventory_unknown_hosting")
+    return replace(filters, application=application, organization=organization or None,
+                   department=department or None, hosting=hosting)
 
 
 @app.get("/v1/inventory/sources/{name}", response_model=None)
@@ -2262,18 +2361,56 @@ def get_inventory_system(name: str, request: Request,
                          regulation: str | None = None, q: str = Query(default="", max_length=200),
                          group: str | None = None, value: str | None = Query(default=None, max_length=200),
                          offset: int = Query(default=0, ge=0),
+                         limit: int = Query(default=200), status: str | None = None,
                          actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Any:
-    """One system's objects, worst first, in pages. Admins (and keys without a role) see a
-    saved mail source's configured mailbox addresses instead of their masked tags."""
+    """One system's objects, worst first, in pages (web W114: of `limit` rows). Admins (and keys
+    without a role) see a saved mail source's configured mailbox addresses instead of their
+    masked tags."""
     filters = _inventory_filters(type_, None, shape, object_type, regulation, q, False, False,
                                  group, OBJECT_GROUPS)
     view = system_objects(store, name, filters, group, value if group else None, offset,
+                          limit=_inventory_limit(limit),
                           is_admin=actor_role(request, actor) in ("admin", None),
-                          keyring=getattr(request.app.state, "keyring", None))
+                          keyring=getattr(request.app.state, "keyring", None),
+                          status=_inventory_status(status))
     if view is None:
         raise HTTPException(404, "source_not_found")
     return view
+
+
+def _inventory_status(status: str | None) -> str | None:  # web W115
+    if status is not None and status not in STATUSES:
+        raise HTTPException(422, "inventory_unknown_status")
+    return status
+
+
+def _inventory_limit(limit: int) -> int:
+    if limit not in LIMITS:
+        raise HTTPException(422, "inventory_unknown_limit")
+    return limit
+
+
+# web W114: the Data Objects tab, every object of the scanned systems (masked names, no value)
+@app.get("/v1/inventory/objects", dependencies=[Depends(authenticate)], response_model=None)
+def get_inventory_objects(q: str = Query(default="", max_length=200),
+                          offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          status: str | None = None,
+                          system: str | None = Query(default=None, max_length=200),
+                          object_type: str | None = None,
+                          store: Store = Depends(job_store)) -> Any:
+    if object_type is not None and object_type not in _INVENTORY_TYPES:
+        raise HTTPException(422, "inventory_unknown_object_type")
+    return all_objects(store, q.strip(), offset, _inventory_limit(limit),
+                       status=_inventory_status(status), system=system, object_type=object_type)
+
+
+# web W114: the uploaded files, a place of their own beside the sources (web K15)
+@app.get("/v1/inventory/uploads", dependencies=[Depends(authenticate)], response_model=None)
+def get_inventory_uploads(q: str = Query(default="", max_length=200),
+                          offset: int = Query(default=0, ge=0), limit: int = Query(default=10),
+                          up: Uploads = Depends(uploads)) -> Any:
+    return upload_files(up.store, q.strip(), offset, _inventory_limit(limit))
 
 
 # web W113: Choose Data's object list for one scan of a source (names masked, never a value)
@@ -2286,6 +2423,55 @@ def get_scan_objects(name: str, store: Store = Depends(job_store)) -> Any:
     return view
 
 
+# --- web W121: a data object's elements, and a reviewer's decision on one ----------------
+
+class ElementReviewBody(BaseModel):
+    object: str = Field(min_length=1, max_length=300)
+    path: str = Field(max_length=1000)  # empty: a data type within a file
+    entity: str = Field(min_length=1, max_length=100)
+    decision: Literal["confirmed", "rejected", "none"]
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@app.get("/v1/inventory/sources/{name}/elements", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_object_elements(request: Request, name: str,
+                        object_key: str = Query(alias="object", min_length=1, max_length=300),
+                        store: Store = Depends(job_store)) -> Any:
+    view = object_elements(store, name, object_key, request.app.state.settings.policy_path)
+    if view is None:
+        raise HTTPException(404, "object_not_found")
+    return view
+
+
+@app.put("/v1/inventory/sources/{name}/elements/review", response_model=None)
+def review_object_element(name: str, body: ElementReviewBody, actor: str = Depends(named_actor),
+                          store: Store = Depends(job_store)) -> Any:
+    """Confirm, reject (Not Sensitive: marks the element's findings, reason required) or clear
+    a reviewer's decision on one element. The reason is returned, never logged."""
+    reason = (body.reason or "").strip() or None
+    if body.decision == "rejected" and reason is None:
+        raise HTTPException(422, "element_reason_required")
+    if not is_data_type(body.entity):
+        raise HTTPException(422, "inventory_unknown_type")
+    found = element_exists(store, name, body.object, body.path, body.entity)
+    if found is None:
+        raise HTTPException(404, "element_not_found")
+    system, base = found
+    try:
+        row = store.review_element(name=name, kind=system["kind"], source_id=system["source_id"],
+                                   object_key=base.key, asset_ids=base.asset_ids, path=body.path,
+                                   entity=body.entity, decision=body.decision,
+                                   reason=reason if body.decision == "rejected" else None,
+                                   actor=actor)
+    except StoreError as exc:
+        raise HTTPException(409 if exc.code == "element_review_conflict" else 422, exc.code) from None
+    if row is None:
+        return {"decision": None}
+    return {"decision": row["decision"], "reason": row["reason"], "by": row["actor"],
+            "at_ms": row["created_ms"]}
+
+
 @app.get("/v1/inventory/export", response_model=None)
 def get_inventory_export(request: Request, format: Literal["csv", "xlsx"] = "csv",
                          level: Literal["systems", "objects"] = "systems",
@@ -2294,13 +2480,18 @@ def get_inventory_export(request: Request, format: Literal["csv", "xlsx"] = "csv
                          kind: str | None = None, shape: str | None = None,
                          object_type: str | None = None, regulation: str | None = None,
                          q: str = Query(default="", max_length=200), high_risk: bool = False,
-                         not_fully_read: bool = False, actor: str = Depends(authenticate),
+                         not_fully_read: bool = False,
+                         application: str | None = Query(default=None, max_length=36),
+                         organization: str | None = Query(default=None, max_length=OWNER_MAX),
+                         department: str | None = Query(default=None, max_length=OWNER_MAX),
+                         hosting: str | None = None, actor: str = Depends(authenticate),
                          store: Store = Depends(job_store)) -> Response:
     """The inventory as CSV (one level) or XLSX (Systems, Objects, About), with the page's
     filters; from a system page, `system` limits it to that system's objects. Admins' files
     carry configured mailbox addresses, as their page does."""
-    filters = _inventory_filters(type_, kind, shape, object_type, regulation, q, high_risk,
-                                 not_fully_read, None, GROUPS)
+    filters = _with_context(store, _inventory_filters(type_, kind, shape, object_type, regulation, q,
+                                                      high_risk, not_fully_read, None, GROUPS),
+                            application, organization, department, hosting)
     if system is not None and system_objects(store, system, Filters(), limit=0) is None:
         raise HTTPException(404, "source_not_found")
     admin = actor_role(request, actor) in ("admin", None)

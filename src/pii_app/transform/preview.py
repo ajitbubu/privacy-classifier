@@ -126,6 +126,8 @@ def section_output(extension: str, locus: str) -> str:
     whatever the style; its form fields are not drawn at all, "removed"."""
     if extension == ".pdf":
         return "removed" if locus.endswith("/form") else "boxes"
+    if extension == ".docx" and locus.startswith("docx/media/"):
+        return "removed"  # web W124: the copy drops every picture
     return "text"
 
 
@@ -164,6 +166,12 @@ def _message(kind: str, parts: list[str]) -> Place | None:
     return None
 
 
+# web W126: a .doc's stories (extract/doc.py STORIES) as places, in their order in the file
+DOC_STORIES = {"body": "Body", "footnotes": "Footnotes", "headers": "Headers and footers",
+               "comments": "Comments", "endnotes": "Endnotes", "textboxes": "Text boxes",
+               "header_textboxes": "Header text boxes"}
+
+
 def _place(parts: list[str]) -> Place:
     kind, rest = (parts[0], parts[1:]) if parts else ("", [])
     digits = [int(p) for p in rest if p.isdigit()]
@@ -173,14 +181,21 @@ def _place(parts: list[str]) -> Place:
                      f"Member {n} · {inner.where}", (n, *inner.order))
     if kind in ("eml", "msg") and (message := _message(kind, rest)):
         return message
-    if kind in ("pdf", "image") and len(rest) >= 2 and rest[0] in ("page", "frame") and rest[1].isdigit():
+    if kind in ("pdf", "image", "dicom") and len(rest) >= 2 and rest[0] in ("page", "frame") and rest[1].isdigit():
         n = int(rest[1])
-        part = ("read from the picture" if kind == "image"
+        part = ("read from the picture" if kind in ("image", "dicom")
                 else "form fields" if rest[2:] == ["form"] else "page text")
         return Place(f"page/{n}", f"Page {n}", f"Page {n} · {part}", (n,))
-    if kind == "pptx" and len(rest) >= 2 and rest[0] == "slide" and rest[1].isdigit():
-        n = int(rest[1])
-        return Place(f"slide/{n}", f"Slide {n}", f"Slide {n}" + (" · notes" if "notes" in rest else ""), (n,))
+    if kind in ("docx", "pptx") and len(rest) == 2 and rest[0] == "media" and rest[1].isdigit():
+        n = int(rest[1])  # web W124
+        # after the text (a deck's slides too), before other parts
+        return Place(f"picture/{n}", f"Picture {n}", f"Picture {n} · read from the picture", (10**9, n))
+    if kind in ("pptx", "ppt") and len(rest) >= 2 and rest[0] == "slide" and rest[1].isdigit():
+        n = int(rest[1])  # web W127: a .ppt's slides as a .pptx's, its comments too
+        part = " · notes" if "notes" in rest else " · comments" if "comments" in rest else ""
+        return Place(f"slide/{n}", f"Slide {n}", f"Slide {n}{part}", (n,))
+    if kind == "ppt" and rest[:1] == ["footers"]:  # web W127: the whole deck's footers, after its slides
+        return Place("footers", "Footers", "Footers", (10**9 - 1,))
     if kind in ("xlsx", "xls") and len(rest) == 4 and rest[0] == "sheet" and rest[2] == "row" \
             and rest[1].isdigit() and rest[3].isdigit():
         sheet, row = int(rest[1]), int(rest[3])
@@ -195,12 +210,16 @@ def _place(parts: list[str]) -> Place:
         start, span = _block(n)
         noun = "Line" if kind == "jsonl" else "Record"
         return Place(f"{noun.lower()}s/{start}", f"{noun}s {span}", f"{noun} {n:,}", (start,))
+    if kind == "doc" and rest and rest[0] in DOC_STORIES:  # web W126: a Word 97-2003 story
+        label = DOC_STORIES[rest[0]]
+        return Place(f"doc/{rest[0]}", label, label, (list(DOC_STORIES).index(rest[0]),))
     if kind == "docx" and rest[:1] == ["section"] and len(rest) >= 3 and rest[1].isdigit():
         n, part = int(rest[1]) + 1, rest[2].replace("_", " ")
         label = f"Section {n} · {part}"
         return Place(f"section/{n}/{rest[2]}", label, label, (1, n, rest[2]))
     named = {"docx": "Body", "json": "Fields", "yaml": "Fields", "xml": "Fields",
-             "text": "Text", "txt": "Text", "log": "Log", "html": "Page text", "rtf": "Text"}
+             "text": "Text", "txt": "Text", "log": "Log", "html": "Page text", "rtf": "Text",
+             "svg": "Drawing text", "dicom": "Header"}  # web W123, W125
     if kind in named:
         return Place(kind if kind != "txt" else "text", named[kind], named[kind], (0,))
     return Place("other", "Other parts", "Other parts", (float("inf"),))  # last in its file

@@ -67,6 +67,9 @@ postgres = [
 # bundle libheif and libde265, LGPL-3; HEVC is patent-pooled: legal review). Not in the default
 # image; without it a HEIC file fails as format_extra_missing.
 heic = ["pi-heif>=1.1,<2"]
+# DICOM medical images (.dcm), scan only (web W125): pydicom (MIT) reads the header and the
+# uncompressed pixels (numpy, BSD); without it a .dcm file fails as format_extra_missing.
+dicom = ["pydicom>=3,<4", "numpy>=1.26"]
 # Change watch for `privacy-scan serve` (jobs with `watch: true`)
 watch = ["watchdog>=4,<7"]
 s3 = [
@@ -113,6 +116,14 @@ columnar = [
     "pyarrow>=17,<27",
 ]
 msg = [
+    "olefile>=0.47,<1",
+]
+# Word 97-2003 documents (web W126): olefile (BSD) opens the compound file; the text is read here
+doc = [
+    "olefile>=0.47,<1",
+]
+# PowerPoint 97-2003 decks (web W127): olefile opens the compound file; the records are read here
+ppt = [
     "olefile>=0.47,<1",
 ]
 

@@ -13,8 +13,9 @@ from PIL import Image
 
 from pii_app.extract import core
 from pii_app.extract.core import extract
-from pii_app.extract.formats import check_signature, html_text, rtf_text
+from pii_app.extract.formats import check_signature, html_text, rtf_text, svg_text
 from pii_app.schema import ScanError
+from pii_app.transform.preview import place_of
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 
@@ -245,3 +246,67 @@ def test_text_that_merely_starts_like_a_format_is_still_text():
 
 def test_the_new_types_are_accepted_for_upload():
     assert {".pptx", ".html", ".htm", ".rtf", ".xls", ".bmp", ".gif", ".webp"} <= core.ALLOWED
+
+
+# --- SVG drawings (web W123) ------------------------------------------------------------------
+
+SVG = b"""<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 400 200">
+  <title>Badge for Asha Rao</title>
+  <desc>Employee badge, email asha.rao@example.com</desc>
+  <style>.name { font: 12px sans-serif; content: "styled@example.com"; }</style>
+  <script>var hidden = "script@example.com";</script>
+  <!-- comment@example.com -->
+  <g aria-label="Phone 555-123-4567">
+    <text x="10" y="20">Name: <tspan font-weight="bold">Asha</tspan> <tspan>Rao</tspan></text>
+    <text><textPath xlink:href="#p">Joined 2024-03-01</textPath></text>
+  </g>
+  <image href="data:image/png;base64,iVBORw0KGgo=" width="10" height="10"/>
+  <image xlink:href="photo.png" width="10" height="10"/>
+</svg>"""
+
+
+def test_an_svg_is_the_words_it_shows_and_not_its_scripts_styles_or_comments():
+    text, images = svg_text(SVG)
+    assert text.split("\n") == ["Badge for Asha Rao", "Employee badge, email asha.rao@example.com",
+                                 "Phone 555-123-4567", "Name: Asha Rao", "Joined 2024-03-01"]
+    assert "script@" not in text and "styled@" not in text and "comment@" not in text
+    assert images == 2
+
+
+def test_an_svg_upload_is_scanned_as_one_segment_and_its_pictures_are_counted_as_not_read():
+    document = extract(SVG, "badge.svg", ocr=False)
+    assert [s.anchor.path for s in document.segments] == ["svg/text"]
+    assert "asha.rao@example.com" in document.segments[0].text
+    assert [(s.code, s.locus, s.detail) for s in document.skipped] == [
+        ("embedded_image_not_scanned", "svg/images", "2")]
+    assert ".svg" in core.ALLOWED
+    assert place_of("svg/text").label == "Drawing text"
+
+
+def test_an_html_label_in_an_svg_is_read_without_its_script():
+    label = (b'<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div xmlns="http://www.w3.org/1999/xhtml">'
+             b'Owner <b>Ravi Kumar</b><script>var x = "script@example.com";</script> today</div>'
+             b'</foreignObject></svg>')
+    assert svg_text(label) == ("Owner Ravi Kumar today", 0)
+
+
+def test_an_svg_without_pictures_is_fully_read():
+    plain = b'<svg xmlns="http://www.w3.org/2000/svg"><text>Ravi Kumar</text></svg>'
+    document = extract(plain, "name.svg", ocr=False)
+    assert document.segments[0].text == "Ravi Kumar" and document.skipped == []
+
+
+@pytest.mark.parametrize("data, code", [
+    (b'<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x "Asha">]><svg><text>&x;</text></svg>',
+     "xml_unsafe_construct"),
+    (b'<?xml version="1.0"?><!DOCTYPE svg SYSTEM "http://example.com/svg.dtd"><svg/>',
+     "xml_unsafe_construct"),
+    (b"<svg><text>never closed</svg>", "svg_invalid"),
+    (b"<html><body>a web page named .svg</body></html>", "svg_invalid"),
+    (b"\x89PNG\r\n\x1a\n a PNG named .svg", "file_type_mismatch"),
+])
+def test_an_svg_with_a_dtd_or_that_is_not_svg_is_refused(data, code):
+    with pytest.raises(ScanError) as error:
+        extract(data + b" " * 64, "drawing.svg", ocr=False)
+    assert error.value.code == code

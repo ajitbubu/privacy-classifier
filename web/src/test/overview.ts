@@ -7,6 +7,7 @@ const WEEK = 7 * 86_400_000;
 export function overviewData(extra: Partial<OverviewData> = {}): OverviewData {
   return {
     generated_ms: NOW,
+    last_scan_ms: NOW - 3_600_000,
     weeks: Array.from({ length: 8 }, (_, i) => ({ start_ms: NOW - (8 - i) * WEEK,
                                                  found: i === 7 ? 12 : 0, redacted: i === 7 ? 9 : 0 })),
     uploads: { found: 12, redacted: 9, not_redacted: 1, awaiting: 2, files: 5 },
@@ -40,8 +41,17 @@ export function overviewData(extra: Partial<OverviewData> = {}): OverviewData {
     source_families: [{ id: "relational", count: 1 }, { id: "file_storage", count: 1 }],
     objects: { total: 45, from_sources: 40, upload_files: 5,
                shapes: [{ id: "structured", count: 30 }, { id: "semi_structured", count: 5 },
-                        { id: "unstructured", count: 10 }] },
+                        { id: "unstructured", count: 10 }],
+               types: [{ id: "table", count: 30 }, { id: "file", count: 13 }, { id: "mailbox", count: 2 }] },
     discovery: { total: 45, read_in_full: 36, sampled: 4, partly_read: 3, not_read: 2 },
+    scope: null,
+    by_application: [  // web W120
+      { id: "app-1", name: "Payroll", organization: "Acme India", department: "HR", sources: 1, values: 21,
+        categories: [{ id: "pi", count: 15 }, { id: "pfi", count: 5 }, { id: "cred", count: 1 }],
+        top_category: "pi", risk: "high" },
+      { id: null, name: null, organization: null, department: null, sources: 1, values: 10,
+        categories: [{ id: "pi", count: 5 }, { id: "pfi", count: 5 }], top_category: "pi", risk: "medium" },
+    ],
     ...extra,
   };
 }

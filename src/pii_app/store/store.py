@@ -209,6 +209,8 @@ suppressions = sa.Table(
     sa.Column("reason", sa.String(500), nullable=False),
     sa.Column("actor", sa.String(200), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
+    # web W121: the element review whose rejection made this mark (its undo lifts only these)
+    sa.Column("element_review_id", sa.String(36), nullable=True),
 )
 
 # Every suppression set or lifted, with who and when.
@@ -602,6 +604,62 @@ source_owners = sa.Table(
     sa.Column("set_ms", sa.BigInteger, nullable=False),
 )
 OWNER_MAX = 200
+
+# web W119 (migration 0036): business context. An application is a named group of sources with
+# its organization, department and owner; a source belongs to at most one, and has its hosting
+# and data residency. Free text, shown and exported, never logged; each change a source event
+# (an application's under kind "application").
+applications = sa.Table(
+    "applications", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("name", sa.String(200), nullable=False, unique=True),
+    sa.Column("organization", sa.String(200), nullable=True),
+    sa.Column("department", sa.String(200), nullable=True),
+    sa.Column("owner", sa.String(200), nullable=True),
+    sa.Column("set_by", sa.String(200), nullable=False),
+    sa.Column("set_ms", sa.BigInteger, nullable=False),
+)
+source_context = sa.Table(
+    "source_context", metadata,
+    sa.Column("name", sa.String(200), primary_key=True),
+    sa.Column("application_id", sa.String(36), nullable=True),
+    sa.Column("hosting", sa.String(20), nullable=True),
+    sa.Column("residency", sa.String(100), nullable=True),
+    sa.Column("set_by", sa.String(200), nullable=False),
+    sa.Column("set_ms", sa.BigInteger, nullable=False),
+)
+HOSTINGS = ("on_prem", "cloud", "this_computer")
+
+# web W121: a reviewer's decision on a data element of a connected source's object (a column or
+# field path, or a data type within a file), and every decision in a history.
+element_reviews = sa.Table(
+    "element_reviews", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), nullable=False),
+    sa.Column("object_key", sa.String(300), nullable=False),
+    sa.Column("structural_path", sa.String(1000), nullable=False),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("decision", sa.String(20), nullable=False),  # confirmed | rejected
+    sa.Column("reason", sa.String(500), nullable=True),  # typed by the reviewer: never logged
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.UniqueConstraint("source_id", "object_key", "structural_path", "entity",
+                        name="uq_element_reviews_element"),
+)
+element_review_events = sa.Table(
+    "element_review_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), nullable=False),
+    sa.Column("object_key", sa.String(300), nullable=False),
+    sa.Column("structural_path", sa.String(1000), nullable=False),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("decision", sa.String(20), nullable=False),  # confirmed | rejected | none
+    sa.Column("reason", sa.String(500), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+ELEMENT_DECISIONS = ("confirmed", "rejected", "none")
+RESIDENCY_MAX = 100
 
 # web W62: coverage values that mean every value that could hold a finding was read (a table
 # whose binary columns were skipped counts: its findings come from text columns, all read).
@@ -1671,6 +1729,20 @@ class Store:
         with self._read() as conn:
             return [dict(r._mapping) for r in conn.execute(query).all()]
 
+    def inventory_upload_files(self) -> list[dict[str, Any]]:
+        """web W114: every file of the upload scans past their draft, newest scan first: masked
+        name, extension, size, coverage and findings count, with its scan's id and name. Names
+        and counts only; the Data Inventory lists them apart from the sources (web K15)."""
+        query = (sa.select(scan_files.c.id, scan_files.c.display_name, scan_files.c.extension,
+                           scan_files.c.size_bytes, scan_files.c.stage, scan_files.c.coverage,
+                           scan_files.c.findings_count, scan_files.c.finished_ms,
+                           scans.c.id.label("scan_id"), scans.c.name.label("scan_name"))
+                 .join(scans, scans.c.id == scan_files.c.scan_id)
+                 .where(scans.c.state != "draft")
+                 .order_by(scans.c.created_ms.desc(), scan_files.c.ordinal))
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(query).all()]
+
     def inventory_assets(self, source_id: str) -> list[dict[str, Any]]:
         """One source's listed assets: id, masked locator, coverage, metadata and when its latest
         read finished. Identity and counts only; never a value."""
@@ -2078,6 +2150,97 @@ class Store:
                     raise
         raise AssertionError("unreachable")
 
+    # --- web W119: applications and a source's business context ----------------------
+
+    @staticmethod
+    def _text(value: str | None, limit: int, code: str) -> str | None:
+        value = (value or "").strip()
+        if len(value) > limit:
+            raise StoreError(code)
+        return value or None
+
+    def applications(self) -> list[dict[str, Any]]:
+        """web W119: every application, by name."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(applications).order_by(applications.c.name)).all()
+        return [dict(r._mapping) for r in rows]
+
+    def save_application(self, application_id: str | None, name: str, organization: str | None,
+                         department: str | None, owner: str | None, actor: str) -> dict[str, Any]:
+        """web W119: create an application (application_id None) or change one. The name is
+        required and unique (application_name_taken); unknown ids are application_not_found."""
+        clean = self._text(name, OWNER_MAX, "application_invalid")
+        if clean is None:
+            raise StoreError("application_invalid")
+        values = {"name": clean,
+                  "organization": self._text(organization, OWNER_MAX, "application_invalid"),
+                  "department": self._text(department, OWNER_MAX, "application_invalid"),
+                  "owner": self._text(owner, OWNER_MAX, "application_invalid"),
+                  "set_by": actor, "set_ms": self.clock()}
+        try:
+            with self.engine.begin() as conn:
+                if application_id is None:
+                    application_id = str(uuid.uuid4())
+                    conn.execute(applications.insert().values(id=application_id, **values))
+                    action = "app_created"
+                else:
+                    changed = conn.execute(applications.update()
+                                           .where(applications.c.id == application_id)
+                                           .values(**values)).rowcount
+                    if not changed:
+                        raise StoreError("application_not_found")
+                    action = "app_changed"
+                self._source_event(conn, clean[:100], "application", action, None, actor)
+        except sa.exc.IntegrityError:
+            raise StoreError("application_name_taken") from None
+        return {"id": application_id, **values}
+
+    def delete_application(self, application_id: str, actor: str) -> bool:
+        """web W119: remove an application; its sources are left with none."""
+        with self.engine.begin() as conn:
+            name = conn.execute(sa.select(applications.c.name)
+                                .where(applications.c.id == application_id)).scalar()
+            if name is None:
+                return False
+            conn.execute(source_context.update()
+                         .where(source_context.c.application_id == application_id)
+                         .values(application_id=None))
+            conn.execute(applications.delete().where(applications.c.id == application_id))
+            self._source_event(conn, name[:100], "application", "app_deleted", None, actor)
+        return True
+
+    def set_source_context(self, name: str, application_id: str | None, hosting: str | None,
+                           residency: str | None, actor: str) -> dict[str, Any]:
+        """web W119: a source's application, hosting and residency, all three replaced (None
+        clears one). Unknown sources are source_not_found, as for an owner."""
+        if hosting is not None and hosting not in HOSTINGS:
+            raise StoreError("hosting_invalid")
+        values = {"name": name, "application_id": application_id, "hosting": hosting,
+                  "residency": self._text(residency, RESIDENCY_MAX, "residency_invalid"),
+                  "set_by": actor, "set_ms": self.clock()}
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(sources.c.kind).where(sources.c.name == name)).scalar()
+            if kind is None:
+                kind = conn.execute(sa.select(folder_sources.c.kind)
+                                    .where(folder_sources.c.name == name)).scalar()
+            if kind is None or kind == "upload":
+                raise StoreError("source_not_found")
+            if application_id is not None and conn.execute(
+                    sa.select(applications.c.id).where(applications.c.id == application_id)).scalar() is None:
+                raise StoreError("application_not_found")
+            changed = conn.execute(source_context.update().where(source_context.c.name == name)
+                                   .values(**values)).rowcount
+            if not changed:
+                conn.execute(source_context.insert().values(**values))
+            self._source_event(conn, name, kind, "context_set", None, actor)
+        return values
+
+    def source_contexts(self) -> dict[str, dict[str, Any]]:
+        """web W119: source name -> {application_id, hosting, residency, set_by, set_ms}."""
+        with self._read() as conn:
+            rows = conn.execute(sa.select(source_context)).all()
+        return {r.name: dict(r._mapping) for r in rows}
+
     def source_owners(self) -> dict[str, dict[str, Any]]:
         """web W61: source name -> {owner, set_by, set_ms}."""
         with self._read() as conn:
@@ -2431,8 +2594,9 @@ class Store:
                 return values
         except sa.exc.IntegrityError:  # already suppressed (the finding exists: checked above)
             with self._read() as conn:
-                row = conn.execute(
-                    sa.select(suppressions).where(suppressions.c.finding_id == finding_id)
+                row = conn.execute(  # the same keys as a first mark (web W121's link left out)
+                    sa.select(*(suppressions.c[key] for key in values))
+                    .where(suppressions.c.finding_id == finding_id)
                 ).first()
             if row is None:  # lifted again in between, or another constraint: never hidden
                 raise
@@ -2448,6 +2612,98 @@ class Store:
             conn.execute(suppression_events.insert().values(
                 finding_id=finding_id, action="lift", reason=None, actor=actor,
                 created_ms=self.clock()))
+
+    # --- web W121: element reviews ------------------------------------------------
+
+    def element_finding_counts(self, source_id: str, asset_ids: list[str]) -> list[dict[str, Any]]:
+        """One object's standing findings (as inventory_finding_counts decides) counted per
+        structural path, data type, validation code, current and marked not sensitive. Codes and
+        counts only; never a value."""
+        current = (findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+        suppressed = sa.exists().where(suppressions.c.finding_id == findings.c.id)
+        current_flag = sa.case((current, 1), else_=0).label("current")
+        suppressed_flag = sa.case((suppressed, 1), else_=0).label("suppressed")
+        keys: list[Any] = [findings.c.structural_path, findings.c.entity, findings.c.validation,
+                           current_flag, suppressed_flag]
+        query = (sa.select(*keys, sa.func.count().label("count"))
+                 .join(assets, findings.c.asset_id == assets.c.id)
+                 .where(assets.c.source_id == source_id)
+                 .where(assets.c.id.in_(asset_ids))
+                 .where(self._listed_now())
+                 .where(sa.or_(current, assets.c.coverage.notin_(COMPLETE_COVERAGES)))
+                 .group_by(*keys))
+        with self._read() as conn:
+            rows = [dict(r._mapping) for r in conn.execute(query).all()]
+        return [{**row, "current": bool(row["current"]), "suppressed": bool(row["suppressed"]),
+                 "count": int(row["count"])} for row in rows]
+
+    def element_reviews_of(self, source_id: str, object_key: str) -> list[dict[str, Any]]:
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(
+                sa.select(element_reviews).where(element_reviews.c.source_id == source_id)
+                .where(element_reviews.c.object_key == object_key)).all()]
+
+    def review_element(self, *, name: str, kind: str, source_id: str, object_key: str,
+                       asset_ids: list[str], path: str, entity: str, decision: str,
+                       reason: str | None, actor: str) -> dict[str, Any] | None:
+        """web W121: set (confirmed, rejected) or clear (none) a reviewer's decision on one
+        element. A rejection marks every finding of the element in the object not sensitive
+        (those not marked already), linked to the review; replacing or clearing a decision lifts
+        only those marks. Each decision is kept in element_review_events and is a source event."""
+        if decision not in ELEMENT_DECISIONS:
+            raise StoreError("element_decision_invalid")
+        now = self.clock()
+        where = sa.and_(element_reviews.c.source_id == source_id,
+                        element_reviews.c.object_key == object_key,
+                        element_reviews.c.structural_path == path,
+                        element_reviews.c.entity == entity)
+        try:
+            with self.engine.begin() as conn:
+                existing = conn.execute(sa.select(element_reviews.c.id).where(where)).first()
+                if existing is None and decision == "none":
+                    return None
+                if existing is not None:
+                    self._lift_element_marks(conn, str(existing.id), actor, now)
+                    conn.execute(element_reviews.delete().where(element_reviews.c.id == existing.id))
+                row: dict[str, Any] | None = None
+                if decision != "none":
+                    review_id = str(uuid.uuid4())
+                    row = dict(id=review_id, source_id=source_id, object_key=object_key,
+                               structural_path=path, entity=entity, decision=decision,
+                               reason=reason, actor=actor, created_ms=now)
+                    conn.execute(element_reviews.insert().values(**row))
+                    if decision == "rejected":
+                        self._mark_element(conn, review_id, asset_ids, path, entity,
+                                           reason or "", actor, now)
+                conn.execute(element_review_events.insert().values(
+                    source_id=source_id, object_key=object_key, structural_path=path,
+                    entity=entity, decision=decision, reason=reason, actor=actor, created_ms=now))
+                self._source_event(conn, name, kind, "element_reviewed", decision, actor)
+                return row
+        except sa.exc.IntegrityError:  # another reviewer's decision landed first
+            raise StoreError("element_review_conflict") from None
+
+    def _mark_element(self, conn: Any, review_id: str, asset_ids: list[str], path: str,
+                      entity: str, reason: str, actor: str, now: int) -> None:
+        marked = sa.exists().where(suppressions.c.finding_id == findings.c.id)
+        ids = [str(r[0]) for r in conn.execute(
+            sa.select(findings.c.id).where(findings.c.asset_id.in_(asset_ids))
+            .where(findings.c.structural_path == path).where(findings.c.entity == entity)
+            .where(~marked)).all()]
+        for finding_id in ids:
+            values = dict(finding_id=finding_id, reason=reason, actor=actor, created_ms=now)
+            conn.execute(suppressions.insert().values(element_review_id=review_id, **values))
+            conn.execute(suppression_events.insert().values(action="suppress", **values))
+
+    def _lift_element_marks(self, conn: Any, review_id: str, actor: str, now: int) -> None:
+        ids = [str(r[0]) for r in conn.execute(
+            sa.select(suppressions.c.finding_id)
+            .where(suppressions.c.element_review_id == review_id)).all()]
+        if ids:
+            conn.execute(suppressions.delete().where(suppressions.c.finding_id.in_(ids)))
+        for finding_id in ids:
+            conn.execute(suppression_events.insert().values(
+                finding_id=finding_id, action="lift", reason=None, actor=actor, created_ms=now))
 
     def suppressions_for_source(self, source_id: str) -> list[Any]:
         with self._read() as conn:

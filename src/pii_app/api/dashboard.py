@@ -9,6 +9,8 @@ far they were read. Counts only, from what scans already record: no value, name 
 - Discovery counts objects by how their latest read went: read in full, sampled, partly read
   (column names only included) or not read (failed, or an upload file not scanned). Sampled is
   never "in full". Upload items and source values are not counted here (web K15).
+- web W117 (08a's Data Objects grouped by type): objects by the inventory's object type too
+  (table, collection, file, record file, mailbox), an upload's file a file.
 """
 
 from collections import Counter
@@ -28,6 +30,14 @@ FAMILIES: dict[str, str] = {
     "s4hana": "enterprise_apps", "successfactors": "enterprise_apps", "sap_rfc": "enterprise_apps",
     "m365mail": "email_chat", "slack": "email_chat",
     "db2i": "mainframe_legacy",
+}
+# web W119: hosting that the connector alone makes certain (a SaaS API is cloud; SharePoint Server
+# is on-premises). Every other kind (a database, a folder, S3-compatible stores, SAP) can be
+# either, so it stays "Not set" until an admin says.
+DERIVED_HOSTING: dict[str, str] = {
+    **{k: "cloud" for k in ("sharepoint", "onedrive", "m365mail", "gdrive", "salesforce", "hubspot",
+                            "outreach", "slack", "highspot", "firebase", "successfactors")},
+    "spserver": "on_prem",
 }
 FAMILY_ORDER = ("relational", "file_storage", "enterprise_apps", "email_chat", "non_relational",
                 "mainframe_legacy", "other")
@@ -52,12 +62,14 @@ def estate(store: Store, sources: list[dict[str, Any]], upload_shapes: Counter[s
     scans' files by shape and by results coverage (scanned, partial, not_scanned, failed)."""
     families = Counter(FAMILIES.get(s["kind"], "other") for s in sources)
     shapes: Counter[str] = Counter()
+    types: Counter[str] = Counter()
     reads: Counter[str] = Counter()
     runs = store.latest_finished_runs()
     source_objects = 0
     for source in sources:
         summary = inventory.summary_of(store, source["id"], source["kind"], runs.get(source["id"]))
         shapes.update(summary["shape"])
+        types.update(summary["object_type"])
         source_objects += sum(summary["shape"].values())
         for klass, count in summary["coverage"].items():
             reads[READ[klass]] += count
@@ -65,11 +77,14 @@ def estate(store: Store, sources: list[dict[str, Any]], upload_shapes: Counter[s
     for coverage, count in upload_reads.items():
         reads[READ.get(coverage, "partly_read")] += count
     upload_files = sum(upload_shapes.values())
+    if upload_files:
+        types["file"] += upload_files
     return {
         "source_families": [{"id": f, "count": families[f]}
                             for f in sorted(families, key=lambda f: (-families[f], FAMILY_ORDER.index(f)))],
         "objects": {"total": source_objects + upload_files, "from_sources": source_objects,
                     "upload_files": upload_files,
-                    "shapes": [{"id": s, "count": shapes[s]} for s in SHAPE_ORDER if shapes[s]]},
+                    "shapes": [{"id": s, "count": shapes[s]} for s in SHAPE_ORDER if shapes[s]],
+                    "types": [{"id": t, "count": types[t]} for t in sorted(types, key=lambda t: (-types[t], t))]},
         "discovery": {"total": sum(reads.values()), **{r: reads[r] for r in READ_ORDER}},
     }

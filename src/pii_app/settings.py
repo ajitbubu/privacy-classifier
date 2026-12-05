@@ -66,6 +66,9 @@ class Settings:
     # with this prefix, and files in this folder. Unset: no references.
     secret_ref_prefix: str | None = None
     secret_ref_dir: str | None = None
+    # web W121: the policy file whose verdict tags a confirmed data element (policy/engine.py);
+    # unset: no tags. Tags drive nothing else.
+    policy_path: str | None = None
     # Worker limits for one file's extraction, run in a child process.
     file_timeout_seconds: int = 300
     file_memory_mb: int = 2048
@@ -243,5 +246,6 @@ def load_settings() -> Settings:
         source_hosts=hosts,
         secret_ref_prefix=secret_ref_prefix(os.getenv("PII_SECRET_REF_PREFIX", "")),
         secret_ref_dir=os.path.realpath(ref_dir) if ref_dir else None,
+        policy_path=os.getenv("PII_POLICY_PATH") or None,
         **limits,
     )

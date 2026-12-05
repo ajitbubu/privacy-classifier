@@ -14,6 +14,6 @@ describe("/dev/components", () => {
     }
     expect(screen.getByRole("img", { name: "Credentials: 11,500 of 17,500 redacted" })).toBeTruthy();
     expect(screen.getByRole("img", { name: "Nothing found: 0 of 0 redacted" })).toBeTruthy();
-    expect(screen.getAllByRole("img", { name: /^Weekly found and redacted/ })).toHaveLength(2);
+    expect(screen.getAllByRole("group", { name: /^Found and redacted by week/ })).toHaveLength(2);  // web W118
   });
 });

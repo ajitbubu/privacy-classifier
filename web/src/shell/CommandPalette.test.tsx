@@ -52,7 +52,7 @@ describe("CommandPalette", () => {
     const dialog = await screen.findByRole("dialog", { name: "Go to" });
     const list = within(dialog).getByRole("listbox", { name: "Results" });
     await waitFor(() => expect(within(list).getByText("Q3 invoices")).toBeTruthy());
-    for (const name of ["Overview", "Data Inventory", "Sources", "Scans", "Findings", "Policies", "Redaction", "Reports", "New Scan",
+    for (const name of ["Overview", "Data Ecosystem", "Sources", "Scans", "Findings", "Policies", "Redaction", "Reports", "New Scan",
                         "HR files", "Finance share"]) {
       expect(within(list).getByText(name)).toBeTruthy();
     }

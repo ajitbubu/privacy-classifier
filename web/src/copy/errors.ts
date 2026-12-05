@@ -99,6 +99,19 @@ const TABLE: Record<string, ErrorCopy> = {
   format_extra_missing: { title: "Reading this file type needs an optional part that isn't installed.", fix: "Ask your administrator to install it, or save the file as another type (an iPhone photo as JPEG)." },
   // web W18 (PRD U3): the type is read from the content
   file_type_mismatch: { title: "This file's contents aren't what its extension says.", fix: "Save it with the right extension, then upload it again." },
+  // web W123: an SVG must parse, have an <svg> root and carry no DTD
+  // web W127: PowerPoint 97-2003 decks
+  ppt_invalid: { title: "This PowerPoint deck can't be read.", fix: "Open it in PowerPoint, save a fresh copy (as .pptx if you can), then scan again." },
+  ppt_version_not_supported: { title: "Decks from PowerPoint 95 and earlier aren't scanned.", fix: "Open it in PowerPoint and save it as .pptx, then scan again." },
+  encrypted_ppt_not_supported: { title: "Password-protected PowerPoint decks aren't scanned.", fix: "Save a copy without the password." },
+  // web W126: Word 97-2003 documents
+  doc_invalid: { title: "This Word document can't be read.", fix: "Open it in Word, save a fresh copy (as .docx if you can), then scan again." },
+  doc_version_not_supported: { title: "Word 6 and Word 95 documents aren't scanned.", fix: "Open it in Word and save it as .docx, then scan again." },
+  encrypted_doc_not_supported: { title: "Password-protected Word documents aren't scanned.", fix: "Save a copy without the password." },
+  svg_invalid: { title: "This SVG drawing can't be read.", fix: "Open it in a drawing app, export a fresh SVG, then scan again." },
+  xml_unsafe_construct: { title: "This file declares a DTD or entities, which aren't read.", fix: "Remove the DOCTYPE, save it again, then scan again." },
+  // web W125
+  dicom_invalid: { title: "This DICOM file can't be read.", fix: "Export it again from the imaging system, then scan again." },
   invalid_pptx: { title: "This PowerPoint file can't be opened.", fix: "Open it in PowerPoint, save a fresh copy, then scan again." },
   encrypted_pptx_not_supported: { title: "Password-protected PowerPoint files aren't scanned.", fix: "Save a copy without the password." },
   pptx_entry_limit: { title: "This PowerPoint file has too many parts.", fix: "Split the deck, then scan again." },
@@ -208,12 +221,27 @@ const TABLE: Record<string, ErrorCopy> = {
   file_too_large_to_view: { title: "This file is too large to show here.", fix: "Its findings are in the tables below." },
   // web W63: the Data Inventory
   owner_invalid: { title: "An owner needs 1 to 200 characters.", fix: "Type a name, team or role." },
+  // web W119: applications and a source's business context
+  application_invalid: { title: "An application needs a name of 1 to 200 characters.", fix: "Type its name; the other fields are optional." },
+  application_name_taken: { title: "An application with this name already exists.", fix: "Choose another name, or edit that application." },
+  application_not_found: { title: "That application was deleted.", fix: "Reload the page to see the current applications." },
+  hosting_invalid: { title: "That hosting isn't one this app knows.", fix: "Choose On premises, Cloud / SaaS or This computer." },
+  residency_invalid: { title: "Data residency can be up to 100 characters.", fix: "Shorten it, for example India or EU (Frankfurt)." },
+  inventory_unknown_application: { title: "This link names an application that no longer exists.", fix: "Select Clear Filters." },
+  inventory_unknown_hosting: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  // web W121: an object's elements
+  object_not_found: { title: "This object isn't in the source's latest read.", fix: "Reload the page." },
+  element_not_found: { title: "That element isn't in this object any more.", fix: "Reload the page." },
+  element_reason_required: { title: "Say why it isn't personal data.", fix: "Add a reason, then mark it again." },
+  element_review_conflict: { title: "Someone else reviewed this element at the same moment.", fix: "Reload the page and check their decision." },
   inventory_unknown_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_kind: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_shape: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_object_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_regulation: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_group: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  inventory_unknown_limit: { title: "This link asks for a page size the inventory doesn't offer.", fix: "Choose rows per page again." },
+  inventory_unknown_status: { title: "This link asks for a discovery status the inventory doesn't know.", fix: "Choose a status again." },
 };
 
 /** A connection test's failure: its own copy when there is one, else the code to look up

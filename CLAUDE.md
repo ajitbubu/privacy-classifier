@@ -27,8 +27,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 ### Detection core (src/pii_app/)
 - extract/archive.py (web W19): ZIP members, one document per member at zip/<n>/... (names only
   on scan_files.members rows), K4 limits (5,000 members, 2 GiB, 250:1, 2 levels); scan only
-- extract/formats.py (web W18): PPTX, HTML, RTF and XLS readers, and check_signature (a file's
-  first bytes must match its extension, PRD U3); scan only
+- extract/formats.py (web W18): PPTX, HTML, RTF and XLS readers, the SVG reader (web W123: the
+  drawing's words through defusedxml, no DTD; pictures counted as not scanned), and check_signature
+  (a file's first bytes must match its extension, PRD U3); scan only
 - extract/core.py: bytes -> canonical document segments (TXT/MD/LOG/CSV/PDF/DOCX/XLSX/
   images + OCR); streaming extraction in batches for large files; a PDF's filled-in form
   values are their own segment per page (pdf/page/N/form, "Label: value"; web W31)
@@ -41,6 +42,16 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   DEPENDING ON table at the record's end (rdw/bdw only); files over 10 MB read record by record
 - extract/core.py reads HEIC/HEIF photos through pi-heif (`heic` extra; web W108); their redacted
   copy is a JPEG named for it (redact_image.WRITTEN_AS, copy_name; web W110)
+- extract/doc.py (web W126; `doc` extra: olefile): Word 97-2003 text through the FIB and piece table,
+  every story by paragraph (doc/<story>/<n>); pictures counted as not read; Word 6/95 and encrypted
+  files refused; RTF named .doc read as RTF; scan only
+- extract/ppt.py (web W127; `ppt` extra: olefile): PowerPoint 97-2003 text of live slides only (Current
+  User -> edits' persist directories), deck order, notes, comments, footers; pictures counted as not read;
+  pre-97 and encrypted decks refused; scan only; checked against built decks only so far
+- extract/dicom.py (web W125; `dicom` extra: pydicom): DICOM header text elements as "Keyword: value"
+  lines and burned-in text read with OCR from uncompressed frames; pixels not read are recorded; scan only
+- extract/pictures.py (web W124): pictures inside DOCX and PPTX (word/media, ppt/media) read with OCR,
+  one segment each (<kind>/media/<n>), those not read listed with why; the DOCX copy removes every picture
 - extract/ocr.py: OCR engines (Tesseract default; PaddleOCR via PII_OCR_ENGINE=paddle, local models only);
   an image under 1000 px is read gray and 2x, the text and redaction's word boxes alike (gap T107)
 - detectors/detect.py: RuleDetector + the model adapter (GLiNER2Detector, the only model); the adapter
@@ -151,7 +162,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly), plus
   generalize, and hash and pseudonymize (HMAC with the key in PII_PSEUDONYM_KEY_FILE;
   /v1/limits lists them only when it is set; pseudonymous, not anonymous)
-- transform/redact_image.py: PNG/JPEG/TIFF writer (HEIC/HEIF written as JPEG, web W110): black boxes over OCR word boxes, checked on
+- transform/redact_image.py: PNG/JPEG/TIFF/BMP/GIF/WEBP writer (HEIC/HEIF written as JPEG, web W110; BMP, GIF, WEBP
+  web W122): black boxes over OCR word boxes, checked on
   the saved pixels (Tesseract only); the text read again must match the keyed hash the
   scan recorded (scan_files.segment_digests), or the file is refused
 - transform/redact_pdf.py: PDF writer: boxes placed from PDFium character boxes that must match
@@ -286,7 +298,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - audit/person.py (web W112): one person by several identifiers (POST /v1/lookup/person), answered
   by place; a place's other data types listed apart; no stored profile, each identifier audited
 - api/dashboard.py (web W111): the Overview's estate cards: sources by family (FAMILIES), objects by
-  the inventory's shapes, how far they were read
+  the inventory's shapes and object types (web W117), how far they were read; the Overview also says
+  when the last scan finished and flags sources with no owner (web W117); an organization or department narrows
+  its source figures (uploads left out), with Risk Hotspots and values by application (web W120)
 - jobs/discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
 - jobs/alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424
@@ -300,7 +314,20 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   table, risk and "Needs action" from the findings still standing (unverified kept on incomplete
   reads, suppressed left out; never "low" for none found), "Column names only" and "Sampled"
   states, per-source caches keyed on the newest finished run; CSV/XLSX export with its caveats;
-  an owner per source (store source_owners, migration 0033, admin only)
+  an owner per source (store source_owners, migration 0033, admin only); applications (groups of
+  sources: organization, department, owner) and a source's hosting and residency (web W119; store
+  applications and source_context, migration 0036; hosting derived only from a SaaS connector or
+  SharePoint Server, marked so); laid out as the Data Ecosystem design (web W114):
+  Data Sources and Data Objects tabs (GET /v1/inventory/objects), a source's family, shape and
+  recorded size, and the uploaded files as their own row and page (GET /v1/inventory/uploads,
+  never added into the sources, web K15); the Data Ecosystem redesign (web W115): discovery status counts and filters (inventory.STATUSES),
+  per-type finding counts and an object's data types in a dialog
+- api/elements.py (web W121): a data object's elements (structural path and data type; a file's data
+  types): identified, confirmed (a check as Strict counts evidence, context/column acceptance or a
+  format_valid check; or a reviewer), tagged (the policy file at PII_POLICY_PATH, policy/engine.py,
+  data type and source type; no file says so, a broken one is that error); a reviewer's Not
+  Sensitive on an element suppresses its findings linked to the review (store element_reviews,
+  element_review_events, suppressions.element_review_id, migration 0037), its undo lifts only those
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 
@@ -343,7 +370,7 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 
 ## Commands
 - Install: python -m pip install -e ".[dev,gliner2]"  (extras: train, paddle, postgres, watch, s3, sftp, columnar, msg, ibmi, mongodb, mysql, oracle, mssql,
-  spserver, hana, heic)
+  spserver, hana, heic, dicom, doc, ppt)
 - Tests (no model): pytest  (tests/unit: in-process; tests/integration: model, PostgreSQL with
   PII_TEST_POSTGRES_URL, local servers, spawned processes; tests/fixtures: synthetic files)
 - Lint: ruff check .

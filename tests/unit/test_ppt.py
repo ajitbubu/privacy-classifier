@@ -1,0 +1,188 @@
+"""PowerPoint 97-2003 decks (.ppt; PRD U2, web W127): every live slide's text, comments and
+notes, in deck order, through the edits' persist directories; scan only. Synthetic decks only,
+from the builder below (no writer of real .ppt files was available here)."""
+
+import builtins
+import struct
+from email.message import EmailMessage
+
+import pytest
+from test_columnar_msg import compound_file
+
+from pii_app.extract import ppt
+from pii_app.extract.core import extract
+from pii_app.schema import ScanError
+from pii_app.transform.preview import place_of
+from pii_app.transform.redact import WRITERS
+
+
+def rec(kind: int, data: bytes = b"", instance: int = 0) -> bytes:
+    return struct.pack("<HHI", instance << 4, kind, len(data)) + data
+
+
+def box(kind: int, *children: bytes, instance: int = 0) -> bytes:
+    data = b"".join(children)
+    return struct.pack("<HHI", (instance << 4) | 0x0F, kind, len(data)) + data
+
+
+def chars(text: str) -> bytes:
+    return rec(ppt.TEXT_CHARS, text.encode("utf-16-le"))
+
+
+def latin(text: str) -> bytes:
+    return rec(ppt.TEXT_BYTES, text.encode("latin-1"))
+
+
+def cstring(text: str, instance: int) -> bytes:
+    return rec(ppt.CSTRING, text.encode("utf-16-le"), instance)
+
+
+def persist(ref: int, ident: int) -> bytes:
+    return rec(ppt.PERSIST_ATOM, struct.pack("<IIiII", ref, 0, 0, ident, 0))
+
+
+def drawing(*text_boxes: bytes) -> bytes:
+    """PPDrawing > DgContainer > SpgrContainer > a SpContainer > ClientTextbox for each."""
+    shapes = [box(0xF004, box(0xF00D, rec(0x0F9F, struct.pack("<I", 4)), content)) for content in text_boxes]
+    return box(0x040C, box(0xF002, box(0xF003, *shapes)))
+
+
+def slide(notes_id: int, *parts: bytes) -> bytes:
+    atom = rec(ppt.SLIDE_ATOM, struct.pack("<I8sIIHH", 0, bytes(8), 0, notes_id, 0, 0))
+    return box(ppt.SLIDE, atom, *parts)
+
+
+def deck(*, token: int = ppt.PLAIN, file_version: int = 0x03F4, encrypt_ref: int = 0, loop: bool = False,
+         current_user: bool = True, pp40: bool = False, missing_slide: bool = False) -> bytes:
+    """Two slides and a notes slide, written in two edits: the second replaces slide 2, so its
+    first version (with stale text) stays in the file, as PowerPoint leaves it."""
+    stream = b""
+
+    def place(record: bytes) -> int:
+        nonlocal stream
+        at = len(stream)
+        stream += record
+        return at
+
+    document = box(ppt.DOCUMENT, rec(0x03E9, bytes(40)),
+                   box(ppt.SLIDE_LIST, persist(2, 256), rec(0x0F9F, struct.pack("<I", 0)),
+                       chars("Onboarding for Ravi Kumar"), rec(0x0F9F, struct.pack("<I", 1)),
+                       latin("Email: asha.rao@example.com\rcafé\x0bfloor 2"),
+                       persist(3, 257), chars("Team"), instance=0),
+                   box(ppt.SLIDE_LIST, persist(4, 0x100), instance=2),
+                   box(ppt.HEADERS_FOOTERS, rec(0x0FDA, bytes(4)), cstring("Acme HR · Asha Rao", 2), instance=3))
+    first = slide(0x100,
+                  drawing(rec(ppt.OUTLINE_REF, struct.pack("<I", 0)), rec(ppt.OUTLINE_REF, struct.pack("<I", 1)),
+                          chars("PAN ABCDE1234F · ₹500")),
+                  box(ppt.HEADERS_FOOTERS, rec(0x0FDA, bytes(4)), cstring("Prepared by Meera Iyer", 2)),
+                  box(0x1388, box(0x138A, box(ppt.COMMENT, cstring("Priya N.", 0), cstring("Check the PAN", 1),
+                                              cstring("PN", 2)))))
+    old_second = slide(0, drawing(chars("Old badge 1111")))
+    notes = box(ppt.NOTES, rec(0x03F1, bytes(8)), drawing(chars("Call +91 98450 12345")))
+    offsets = [place(document), place(first), place(old_second), place(notes)]
+    if missing_slide:
+        offsets = offsets[:2]
+    directory_1 = place(rec(ppt.PERSIST_DIRECTORY, struct.pack("<I", (len(offsets) << 20) | 1)
+                            + struct.pack(f"<{len(offsets)}I", *offsets)))
+    edit_1 = place(rec(ppt.USER_EDIT, struct.pack("<IHBBIIIIHH", 256, 0, 0, 3, 0, directory_1, 1, 4, 1, 0)))
+    new_second = place(slide(0, drawing(chars("Badge 4471 for Meera Iyer"))))
+    directory_2 = place(rec(ppt.PERSIST_DIRECTORY, struct.pack("<II", (1 << 20) | 3, new_second)))
+    tail = struct.pack("<I", encrypt_ref) if encrypt_ref else b""
+    edit_2_at = len(stream)
+    edit_2 = place(rec(ppt.USER_EDIT, struct.pack("<IHBBIIIIHH", 257, 0, 0, 3, edit_2_at if loop else edit_1,
+                                                  directory_2, 1, 4, 1, 0) + tail))
+    user = rec(ppt.CURRENT_USER, struct.pack("<IIIHHBBH", 0x14, token, edit_2, 0, file_version, 3, 0, 0))
+    tree = {"PowerPoint Document": stream, "Pictures": rec(0xF01E, bytes(17) + b"\x89PNG")}
+    if current_user:
+        tree["Current User"] = user
+    if pp40:
+        tree["PP40"] = bytes(64)
+    return compound_file(tree)
+
+
+def rows(data: bytes, name: str = "deck.ppt"):
+    document = extract(data, name, ocr=False)
+    return [(s.anchor.path, s.anchor.page, s.text) for s in document.segments], document.skipped
+
+
+def test_live_slides_are_read_in_deck_order_with_notes_comments_and_footers():
+    found, skipped = rows(deck())
+    assert found == [
+        ("ppt/slide/1/para/1", 1, "Onboarding for Ravi Kumar"),
+        ("ppt/slide/1/para/2", 1, "Email: asha.rao@example.com"),
+        ("ppt/slide/1/para/3", 1, "café\nfloor 2"),
+        ("ppt/slide/1/para/4", 1, "PAN ABCDE1234F · ₹500"),
+        ("ppt/slide/1/para/5", 1, "Prepared by Meera Iyer"),
+        ("ppt/slide/1/notes/para/1", 1, "Call +91 98450 12345"),
+        ("ppt/slide/1/comments/para/1", 1, "Priya N."),
+        ("ppt/slide/1/comments/para/2", 1, "Check the PAN"),
+        ("ppt/slide/2/para/1", 2, "Badge 4471 for Meera Iyer"),  # the newest edit's slide 2
+        ("ppt/slide/2/para/2", 2, "Team"),  # outline text no shape refers to: still read
+        ("ppt/footers/para/1", None, "Acme HR · Asha Rao"),
+    ]
+    assert "Old badge 1111" not in {text for _, _, text in found}
+    assert [(s.code, s.locus, s.detail) for s in skipped] == [("ppt_pictures_not_read", "ppt/pictures", "1")]
+
+
+def test_places_read_as_slides_notes_comments_and_footers():
+    assert [place_of(path).where for path in ("ppt/slide/1/para/2", "ppt/slide/1/notes/para/1",
+                                               "ppt/slide/1/comments/para/1", "ppt/footers/para/1")] == [
+        "Slide 1", "Slide 1 · notes", "Slide 1 · comments", "Footers"]
+    assert place_of("ppt/footers/para/1").order > place_of("ppt/slide/99/para/1").order
+
+
+@pytest.mark.parametrize("data, code", [
+    (deck(token=ppt.ENCRYPTED), "encrypted_ppt_not_supported"),
+    (deck(encrypt_ref=9), "encrypted_ppt_not_supported"),
+    (deck(file_version=0x03F3), "ppt_version_not_supported"),
+    (deck(current_user=False, pp40=True), "ppt_version_not_supported"),  # PowerPoint 95
+    (deck(current_user=False), "ppt_invalid"),
+    (deck(loop=True), "ppt_invalid"),  # an edit that points back to itself
+    (deck(missing_slide=True), "ppt_invalid"),  # a slide the directory doesn't place
+    (compound_file({"Workbook": bytes(4096)}), "ppt_invalid"),  # a workbook named .ppt
+])
+def test_decks_that_cannot_be_read_fail_with_their_own_code_never_fewer_words(data, code):
+    with pytest.raises(ScanError) as error:
+        extract(data, "deck.ppt", ocr=False)
+    assert error.value.code == code
+
+
+def test_a_record_running_past_its_stream_is_refused():
+    with pytest.raises(ScanError) as error:
+        ppt._Record(struct.pack("<HHI", 0, ppt.TEXT_CHARS, 400) + b"ab", 0)
+    assert error.value.code == "ppt_invalid"
+
+
+def test_a_file_that_is_not_a_deck_is_refused_by_its_content():
+    with pytest.raises(ScanError) as error:
+        extract(b"plain words, not PowerPoint", "deck.ppt", ocr=False)
+    assert error.value.code == "file_type_mismatch"
+
+
+def test_without_olefile_the_scan_fails_explicitly(monkeypatch):
+    real = builtins.__import__
+
+    def blocked(name, *args, **kwargs):
+        if name == "olefile":
+            raise ImportError(name)
+        return real(name, *args, **kwargs)
+
+    data = deck()
+    monkeypatch.setattr(builtins, "__import__", blocked)
+    with pytest.raises(ScanError) as error:
+        extract(data, "deck.ppt", ocr=False)
+    assert error.value.code == "format_extra_missing"
+
+
+def test_a_ppt_attached_to_an_email_is_scanned():
+    message = EmailMessage()
+    message["From"] = "hr@example.com"
+    message["Subject"] = "Deck"
+    message.set_content("See the deck.")
+    message.add_attachment(deck(), maintype="application", subtype="vnd.ms-powerpoint", filename="deck.ppt")
+    found, _ = rows(message.as_bytes(), "mail.eml")
+    assert ("eml/attachment/1/ppt/slide/2/para/1", 2, "Badge 4471 for Meera Iyer") in found
+
+
+def test_a_ppt_is_scan_only():
+    assert ".ppt" not in WRITERS

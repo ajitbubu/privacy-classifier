@@ -7,6 +7,8 @@
  * the API's fixed code, never a message built from data.
  */
 import type {
+  Application,
+  ApplicationBody,
   Catalog,
   CustomType,
   CustomTypeEdit,
@@ -19,10 +21,15 @@ import type {
   FindingsPage,
   FolderListing,
   Health,
+  InventoryObjectsPage,
+  ElementReviewBody,
+  ObjectElements,
   InventoryOwner,
   InventoryPage,
   InventoryQuery,
+  InventoryStatus,
   InventorySystemPage,
+  InventoryUploadsPage,
   Limits,
   LookupRecord,
   PersonResult,
@@ -46,6 +53,7 @@ import type {
   SavedSource,
   Scan,
   ScanConfig,
+  SourceContext,
   ScanFile,
   ScanChoices,
   ScanObjects,
@@ -140,7 +148,10 @@ export const api = {
     request<Policy>("PUT", `/v1/policies/${id}`, policy),  // web W50
   health: () => request<Health>("GET", "/v1/health"),
   // web W26 (PRD V4)
-  overview: (weeks: number) => request<Overview>("GET", `/v1/overview?weeks=${weeks}`),
+  // web W120: an organization or department narrows the source figures (uploads left out)
+  overview: (weeks: number, scope: { organization?: string; department?: string } = {}) =>
+    request<Overview>("GET", `/v1/overview?${new URLSearchParams(
+      Object.entries({ weeks: String(weeks), ...scope }).filter(([, v]) => v) as [string, string][])}`),
   // web W21
   reports: () => request<{ reports: ReportMeta[] }>("GET", "/v1/reports"),
   createReport: (body: NewReport) => request<ReportMeta>("POST", "/v1/reports", body),
@@ -207,10 +218,30 @@ export const api = {
   // web W63: the Data Inventory
   inventory: (query: InventoryQuery) =>
     request<InventoryPage>("GET", `/v1/inventory?${inventoryParams(query)}`),
+  // web W114: every object of the scanned systems, and the uploaded files
+  inventoryObjects: (query: { q?: string; offset?: number; limit?: number; status?: InventoryStatus;
+                              system?: string; object_type?: string }) =>
+    request<InventoryObjectsPage>("GET", `/v1/inventory/objects?${inventoryParams(query)}`),
+  inventoryUploads: (query: { q?: string; offset?: number; limit?: number }) =>
+    request<InventoryUploadsPage>("GET", `/v1/inventory/uploads?${inventoryParams(query)}`),
+  // web W121: an object's elements and a reviewer's decision on one
+  objectElements: (name: string, object: string) =>
+    request<ObjectElements>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}/elements?object=${encodeURIComponent(object)}`),
+  reviewElement: (name: string, body: ElementReviewBody) =>
+    request<unknown>("PUT", `/v1/inventory/sources/${encodeURIComponent(name)}/elements/review`, body),
   inventorySystem: (name: string, query: InventoryQuery) =>
     request<InventorySystemPage>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}?${inventoryParams(query)}`),
   setSourceOwner: (name: string, owner: string) =>
     request<InventoryOwner & { source: string }>("PUT", `/v1/sources/${encodeURIComponent(name)}/owner`, { owner }),
+  // web W119: applications (groups of sources) and a source's business context
+  applications: () => request<{ applications: Application[] }>("GET", "/v1/applications"),
+  createApplication: (body: ApplicationBody) => request<Application>("POST", "/v1/applications", body),
+  updateApplication: (id: string, body: ApplicationBody) =>
+    request<Application>("PUT", `/v1/applications/${encodeURIComponent(id)}`, body),
+  deleteApplication: (id: string) => request<null>("DELETE", `/v1/applications/${encodeURIComponent(id)}`),
+  setSourceContext: (name: string, body: SourceContext) =>
+    request<SourceContext & { source: string; set_by: string; set_ms: number }>(
+      "PUT", `/v1/sources/${encodeURIComponent(name)}/context`, body),
   limits: () => request<Limits>("GET", "/v1/limits"),
   // truncated: the API lists the newest 200 scans only.
   listScans: () => request<{ scans: Scan[]; truncated: boolean }>("GET", "/v1/upload-scans"),

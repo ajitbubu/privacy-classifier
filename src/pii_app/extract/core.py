@@ -31,6 +31,10 @@ ALLOWED = {
     ".pptx", ".html", ".htm", ".rtf", ".xls", ".bmp", ".gif", ".webp",  # web W18 (PRD U2)
     ".zip",  # web W19 (PRD U7): read member by member (extract_documents, extract_stream)
     ".heic", ".heif",  # web W108: iPhone photos, scan only; need the `heic` extra
+    ".svg",  # web W123: a drawing's words, scan only
+    ".dcm",  # web W125: DICOM, scan only; needs the `dicom` extra
+    ".doc",  # web W126 (PRD U2): Word 97-2003, scan only; needs the `doc` extra
+    ".ppt",  # web W127 (PRD U2): PowerPoint 97-2003, scan only; needs the `ppt` extra
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -500,7 +504,7 @@ def extract(
         raise ScanError("empty_file")
     if len(data) > MAX_BYTES:
         raise ScanError("file_size_limit")
-    from .formats import check_signature
+    from .formats import check_signature, is_rtf
 
     check_signature(suffix, data[:1024])  # web W18 (PRD U3): the type, from the content
 
@@ -508,6 +512,16 @@ def extract(
     notes: list[str] = []
     skipped: list[Skip] = []  # parts not read: Partly Scanned (ui eng D25)
     char_count = 0
+
+    def read_pictures(kind: str) -> None:
+        """web W124: each picture a Word or PowerPoint file stores, read with OCR."""
+        from .pictures import pictures
+
+        for locus, picture, why in pictures(data, kind, ocr, MAX_PIXELS):
+            if picture is None:
+                skipped.append(Skip(code="embedded_image_not_scanned", locus=locus, detail=why))
+            else:
+                add(ocr_image(picture, ocr_lang, ocr_engine), "image_ocr", locus)
 
     def add(
         text: str,
@@ -725,8 +739,22 @@ def extract(
             if embedded:
                 skipped.append(Skip(code="embedded_object_not_scanned", locus="pptx/embeddings",
                                     detail=str(embedded)))
-            notes.append("PowerPoint: the text of every slide and its notes is scanned; pictures, "
-                          "charts' data and embedded objects are not.")
+            read_pictures("pptx")  # web W124
+            notes.append("PowerPoint: the text of every slide and its notes is scanned, and its "
+                          "pictures are read with OCR; charts' data and embedded objects are not.")
+
+        elif suffix == ".ppt":  # web W127 (PRD U2)
+            from . import ppt
+
+            ppt_texts, pictures_not_read = ppt.read(data)
+            for path, slide_number, ppt_text in ppt_texts:
+                add(ppt_text, "ppt", path, slide_number)
+            if pictures_not_read:
+                skipped.append(Skip(code="ppt_pictures_not_read", locus="ppt/pictures",
+                                    detail=str(pictures_not_read)))
+            notes.append("PowerPoint 97-2003: the text of every slide (text boxes, tables, headers "
+                         "and footers), its comments and its notes is scanned; pictures, charts' "
+                         "data and embedded objects are not.")
 
         elif suffix in (".html", ".htm"):  # web W18
             from .formats import html_text
@@ -735,12 +763,52 @@ def extract(
             notes.append("HTML: the text a reader sees and the alt, title, placeholder and value "
                          "attributes are scanned; scripts, styles and comments are not.")
 
-        elif suffix == ".rtf":  # web W18
+        elif suffix == ".svg":  # web W123
+            from .formats import svg_text
+
+            text, images = svg_text(data)
+            add(text, "svg", "svg/text")
+            if images:
+                skipped.append(Skip(code="embedded_image_not_scanned", locus="svg/images",
+                                    detail=str(images)))
+            notes.append("SVG: the drawing's text, titles, descriptions and labels are scanned; "
+                         "scripts and styles are not text, and embedded pictures are not read.")
+
+        elif suffix == ".dcm":  # web W125
+            from . import dicom
+
+            dataset = dicom.read(data)
+            text, labels = dicom.header(dataset)
+            add(text, "dicom", "dicom/header", label_spans=labels)
+            pictures, why = dicom.frames(dataset, MAX_PAGES, ocr)
+            for index, picture in enumerate(pictures, start=1):
+                _page_progress(index, len(pictures))
+                add(ocr_image(picture, ocr_lang, ocr_engine), "image_ocr", f"dicom/frame/{index}", index)
+            if why:
+                skipped.append(Skip(code="dicom_pixels_not_read", locus="dicom/pixels", detail=why))
+            notes.append("DICOM: the header's names, IDs, dates and texts are scanned, and text burned "
+                         "into uncompressed images is read with OCR; codes, times, numbers and UIDs "
+                         "are not text.")
+
+        elif suffix == ".rtf" or (suffix == ".doc" and is_rtf(data)):  # web W18; W126: RTF named .doc
             from .formats import rtf_text
 
             add(rtf_text(data), "rtf", "rtf/text")
             notes.append("RTF: the document's text is scanned; pictures, embedded objects and "
                          "document properties are not.")
+
+        elif suffix == ".doc":  # web W126 (PRD U2)
+            from . import doc
+
+            doc_texts, pictures_not_read = doc.read(data)
+            for path, doc_text in doc_texts:
+                add(doc_text, "doc", path)
+            if pictures_not_read:
+                skipped.append(Skip(code="doc_pictures_not_read", locus="doc/pictures",
+                                    detail=str(pictures_not_read)))
+            notes.append("Word 97-2003: the text of the body, headers and footers, footnotes, "
+                         "endnotes, comments and text boxes is scanned, field codes included; "
+                         "pictures, embedded objects and document properties are not.")
 
         elif suffix == ".xls":  # web W18
             from .formats import xls_sheets
@@ -758,9 +826,10 @@ def extract(
             word = WordDocument(io.BytesIO(data))
             for path, paragraph in docx_paragraphs(word):
                 add(paragraph.text, "docx", path)
+            read_pictures("docx")  # web W124
 
             notes.append(
-                "DOCX images, text boxes, comments, footnotes, tracked changes, "
+                "DOCX pictures are read with OCR. Text boxes, comments, footnotes, tracked changes, "
                 "metadata, and some drawing content are not comprehensively analyzed. "
                 "Linked headers or merged cells can produce duplicate findings."
             )

@@ -64,7 +64,8 @@ def read(data: bytes, name: str) -> str:
     return " ".join(segment.text for segment in extract(data, name, ocr=True).segments)
 
 
-@pytest.mark.parametrize("extension, fmt", [(".png", "PNG"), (".jpg", "JPEG"), (".tiff", "TIFF")])
+@pytest.mark.parametrize("extension, fmt", [(".png", "PNG"), (".jpg", "JPEG"), (".tiff", "TIFF"),
+                                            (".bmp", "BMP"), (".gif", "GIF"), (".webp", "WEBP")])  # web W122
 def test_values_are_covered_and_the_rest_stays_readable(extension, fmt):
     data = encoded(page(), fmt)
     spans = spans_for(data, f"a{extension}")
@@ -356,3 +357,39 @@ def test_word_boxes_from_an_enlarged_image_come_back_to_the_original(monkeypatch
     assert seen == {"size": (1000, 600), "mode": "L"}
     assert module._words(Image.new("RGB", (1200, 300), "white"), "eng") == [("Email:", (21, 9, 62, 28))]
     assert seen == {"size": (1200, 300), "mode": "RGB"}  # a large image as before
+
+
+# --- web W122: BMP, GIF and WEBP copies ---------------------------------------------------
+
+def test_a_lossless_webp_keeps_its_boxes_exactly_black():
+    data = encoded(page(), "WEBP", lossless=True)
+    [email] = [span for span in spans_for(data, "a.webp") if span.entity == "EMAIL"]
+    before = Image.open(io.BytesIO(data)).convert("RGB")
+    after = Image.open(io.BytesIO(WRITERS[".webp"](data, [email]).data)).convert("RGB")
+    changed = [(x, y) for x in range(0, before.width, 4) for y in range(0, before.height, 4)
+               if before.getpixel((x, y)) != after.getpixel((x, y))]
+    assert changed and all(after.getpixel(point) == (0, 0, 0) for point in changed)
+
+
+@pytest.mark.parametrize("extension, fmt", [(".gif", "GIF"), (".webp", "WEBP")])
+def test_an_animation_keeps_every_frame_and_its_timing(extension, fmt):
+    first, second = page(["Cover sheet", "Nothing personal here", "Page one", "End"]), page()  # one size
+    options = {"lossless": True} if fmt == "WEBP" else {}
+    data = encoded(first, fmt, save_all=True, append_images=[second], duration=700, loop=0, **options)
+    spans = spans_for(data, f"a{extension}")
+    assert spans and {span.locus for span in spans} == {"image/frame/2"}
+    redacted = WRITERS[extension](data, spans)
+    with Image.open(io.BytesIO(redacted.data)) as out:
+        out.seek(1)
+        out.load()  # a WEBP frame's duration is known once it is loaded
+        assert (out.format, out.n_frames, out.info.get("duration"), out.info.get("loop")) == (fmt, 2, 700, 0)
+    texts = {s.anchor.path: s.text for s in extract(redacted.data, f"a{extension}", ocr=True).segments}
+    assert "Cover sheet" in texts["image/frame/1"]
+    assert EMAIL not in texts["image/frame/2"] and "Notes: none" in texts["image/frame/2"]
+
+
+def test_bmp_gif_and_webp_are_offered_for_redaction():
+    from pii_app.transform.redact import redactable_extensions
+
+    assert {".bmp", ".gif", ".webp"} <= set(redactable_extensions())
+

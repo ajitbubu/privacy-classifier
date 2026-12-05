@@ -86,9 +86,11 @@ const stageGroup = (f: ScanFile) => (IN_FLIGHT.has(f.stage) ? "in_progress" : f.
 const KINDS: Record<string, string> = {
   ".pdf": "PDF", ".doc": "Word", ".docx": "Word", ".rtf": "Word", ".xls": "Spreadsheet", ".xlsx": "Spreadsheet",
   ".csv": "Spreadsheet", ".png": "Image", ".jpg": "Image", ".jpeg": "Image", ".tif": "Image", ".tiff": "Image",
-  ".eml": "Email", ".msg": "Email", ".pptx": "Presentation", ".zip": "Archive", ".txt": "Text", ".md": "Text",
+  ".eml": "Email", ".msg": "Email", ".pptx": "Presentation", ".ppt": "Presentation", ".zip": "Archive", ".txt": "Text", ".md": "Text",
   ".log": "Text", ".json": "Data", ".jsonl": "Data", ".xml": "Data", ".yaml": "Data", ".yml": "Data",
   ".html": "Web page", ".htm": "Web page", ".parquet": "Data", ".avro": "Data",
+  ".svg": "Drawing",  // web W123
+  ".dcm": "Medical image",  // web W125
 };
 export const typeOf = (f: Pick<ScanFile, "extension">) =>
   (f.extension ? KINDS[f.extension.toLowerCase()] ?? f.extension.slice(1).toUpperCase() : "—");

@@ -95,6 +95,19 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // web W18: a deck's embedded objects (a chart's workbook) are listed, not scanned
   embedded_object_not_scanned: { text: "An embedded object (a chart's data) isn't scanned",
                                  fix: "Scan the original file it came from." },
+  // web W123, W124: a picture inside a drawing, Word or PowerPoint file that wasn't read (a
+  // DOCX copy removes every picture, so it never leaves in a copy)
+  embedded_image_not_scanned: { text: "A picture inside the file isn't scanned",
+                                fix: "Turn on text recognition, or save the picture as a PNG or JPEG and scan it on its own." },
+  // web W127: pictures in a PowerPoint 97-2003 deck aren't read (the .ppt reader reads text only)
+  ppt_pictures_not_read: { text: "Pictures in the PowerPoint deck weren't scanned",
+                           fix: "Save it as .pptx in PowerPoint (pictures there are read with text recognition), then scan again." },
+  // web W126: pictures in a Word 97-2003 document aren't read (the .doc reader reads text only)
+  doc_pictures_not_read: { text: "Pictures in the Word document weren't scanned",
+                           fix: "Save it as .docx in Word (pictures there are read with text recognition), then scan again." },
+  // web W125: a DICOM image's pixels not read for burned-in text (the file's coverage says why)
+  dicom_pixels_not_read: { text: "The image's pixels weren't read for burned-in text",
+                           fix: "Turn on text recognition, or export the image uncompressed in grayscale or RGB, then scan again." },
   // web W19: a file inside an archive that was not read (its row says why)
   archive_member_not_scanned: { text: "A file inside the archive wasn't scanned",
                                 fix: "Open the archive's files in the Files table to see why." },

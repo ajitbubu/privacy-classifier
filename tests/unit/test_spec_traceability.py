@@ -21,7 +21,7 @@ SCANNED = ("src", "tests", "web/src", "web/e2e", "deploy")
 SUFFIXES = {".py", ".ts", ".tsx"}
 THIS_FILE = Path(__file__).resolve()
 
-_ID = r"(?:eng D\d{1,2}|design \d[A-D]|outside #\d{1,2}|[A-Z]{1,2}\d{1,2}[a-d]?|\d[A-D])"
+_ID = r"(?:eng D\d{1,2}|design \d[A-D]|outside #\d{1,2}|[A-Z]{1,2}\d{1,3}[a-d]?|\d[A-D])"
 _SEP = r"(?:, | and | ?/ ?| ?\+ ?|-|–)"
 GROUP = re.compile(rf"\b(PRD|gap|ui|serve|web) ({_ID}(?:{_SEP}{_ID})*)\b")
 _TOKEN = re.compile(rf"({_ID})|([-–])")
@@ -32,14 +32,14 @@ LEGACY = re.compile(
     r"|\b[Pp]lan [A-Z]{1,2}\d"
     r"|\boutside #\d"
     r"|\b(?:ET|DT|RG)\d{1,2}\b"
-    r"|(?:[(;,:]|^\s*(?:#|\*|//|\"\"\")) ?[TDOC]\d{1,2}[a-d]?\b",
+    r"|(?:[(;,:]|^\s*(?:#|\*|//|\"\"\")) ?[TDOC]\d{1,3}[a-d]?\b",
     re.MULTILINE,
 )
 PRD_ROW = re.compile(
     r"^\| ([UCPSVRX]\d{1,2}) \|.*\| (?:Must|Should|Could) \| (Built|Partial|Not built) \|",
     re.MULTILINE,
 )
-GAP_DONE = re.compile(r"^\s*- \[x\] (?:\*\*)?(T\d{1,2}[a-d]?)\b", re.MULTILINE)
+GAP_DONE = re.compile(r"^\s*- \[x\] (?:\*\*)?(T\d{1,3}[a-d]?)\b", re.MULTILINE)
 DOC_ONLY_TASKS = {"T20"}  # updates CLAUDE.md; no behaviour to test
 
 
@@ -190,5 +190,9 @@ def test_the_check_rejects_unknown_and_unprefixed_citations():
     assert LEGACY.search("design 3B") and LEGACY.search("plan T10")
     # web W1: the design completion plan's decisions and tasks resolve; unknown ones do not.
     assert _resolves("web", "K1") and _resolves("web", "W30") and not _resolves("web", "W9999")
+    # Three-digit IDs are cited and checked too, never skipped (web W127, gap T110).
+    assert [m.group(0) for m in GROUP.finditer("# web W127 and gap T110")] == ["web W127", "gap T110"]
+    assert _resolves("web", "W127") and not _resolves("web", "W999")
+    assert LEGACY.search("# (T110) unprefixed")
     assert not LEGACY.search('sheet["D4"] = "x"') and not LEGACY.search("an S3 bucket")
     assert not LEGACY.search(GROUP.sub(" ", "# ui eng D4, D13 and design 1A / gap RG1"))
