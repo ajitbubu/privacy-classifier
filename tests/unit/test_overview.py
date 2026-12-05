@@ -133,6 +133,28 @@ def test_a_source_whose_latest_run_failed_needs_attention(env, tmp_path):  # noq
             "source_name": "share", "error_code": "source_unreachable"} in view["attention"]
 
 
+# web W117 (08a): a source nobody answers for needs attention, as the Data Ecosystem counts it
+def test_sources_without_an_owner_need_attention_until_one_is_set(env, tmp_path):  # noqa: F811
+    store, _ = env
+    scheduled(store, tmp_path, name="share")
+    scheduled(store, tmp_path, name="archive")
+    view = overview(store, NOW, 8)
+    assert {"kind": "no_owner", "tone": "warning", "count": 2, "source_name": "archive"} in view["attention"]
+    store.set_source_owner("archive", "Records team", "alex")
+    store.set_source_owner("share", "People team", "alex")
+    assert not any(a["kind"] == "no_owner" for a in overview(store, NOW, 8)["attention"])
+
+
+def test_the_last_scan_is_the_newest_finished_scan_or_source_read(env, tmp_path):  # noqa: F811
+    store, storage = env
+    assert overview(store, NOW, 8)["last_scan_ms"] is None
+    scanned(store, storage, [EMAIL_TEXT])
+    upload_done = overview(store, NOW, 8)["last_scan_ms"]
+    assert upload_done is not None
+    scheduled(store, tmp_path)
+    assert overview(store, NOW, 8)["last_scan_ms"] >= upload_done
+
+
 def test_active_scans_and_failed_scans(env):  # noqa: F811
     store, storage = env
     queued = make_scan(store, storage, [EMAIL_TEXT])

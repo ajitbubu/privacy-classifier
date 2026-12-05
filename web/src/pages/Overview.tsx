@@ -22,8 +22,15 @@
  * web W111 (the user's dashboard picture): four estate cards under the attention list (Data
  * Sources by type, Data Objects by shape, Sensitive Data by Category with an Uploads / Connected
  * Sources tab in place of the old uploads-only card, Discovery Coverage); components/EstateCards.
+ *
+ * web W117 (the user's 08a, with what the app records): when the last scan finished, Discovery
+ * Coverage as a key number, attention in two columns each with its action as a button, a source
+ * with no owner among them, the weekly chart beside Risk Hotspots and Active Scans beside Policies
+ * in Use, and each pack's sources as a bar. 08a's organization and department filters, its
+ * "elements" figures and its by-application charts (Risk Hotspots and DPPM by application) have
+ * no data behind them here and are left out.
  */
-import { Database, EyeOff, FileText, Plus, Search, TriangleAlert, UserSearch } from "lucide-react";
+import { Database, EyeOff, Plus, ScanLine, Search, TriangleAlert, UserSearch } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -31,9 +38,10 @@ import { api } from "../api/client";
 import type { AttentionItem, Overview as OverviewData, Risk } from "../api/types";
 import { CATEGORY_SHORT } from "../categories";
 import { redactedShare } from "../components/CountTile";
-import { EstateCards } from "../components/EstateCards";
+import { EstateCards, share } from "../components/EstateCards";
 import { niceMax, WeeklyBarChart, WeeklyLegend, weekLabel } from "../components/WeeklyBarChart";
 import { errorCopy } from "../copy/errors";
+import { formatDateTime } from "../format";
 import { Badge, Button, Select, StatCard, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ds";
 import { usePoll } from "../hooks/usePoll";
 import { useCan, useSession } from "../session/SessionGate";
@@ -62,8 +70,8 @@ export function greeting(hour: number): string {
 const plural = (n: number, one: string, many = `${one}s`) => `${format(n)} ${n === 1 ? one : many}`;
 
 /** One card per thing to do, in words a person can act on. */
-export function attentionCopy(item: AttentionItem): { title: string; fix: string; cta: string;
-                                                      to?: string } {
+export function attentionCopy(item: AttentionItem, admin = false): { title: string; fix: string; cta: string;
+                                                                     to?: string } {
   switch (item.kind) {
     case "awaiting_review":
       return { title: `${plural(item.count, "item")} awaiting review`,
@@ -87,6 +95,11 @@ export function attentionCopy(item: AttentionItem): { title: string; fix: string
                  .filter(Boolean).join(", ") + ". Review them and rotate them.",
                cta: "Review",
                to: `/findings?${item.items ? "" : "scope=sources&"}category=cred` };
+    case "no_owner":  // web W117: an administrator sets owners; anyone can see who has none
+      return { title: item.count === 1 ? `${item.source_name} has no owner` : `${format(item.count)} sources have no owner`,
+               fix: (item.count === 1 ? "" : `${item.source_name} and ${plural(item.count - 1, "other")}. `)
+                 + "An owner answers for a source's findings and decides what happens to them.",
+               cta: admin ? "Assign" : "View", to: "/inventory?view=ownership" };
   }
 }
 
@@ -104,7 +117,9 @@ export function Overview() {
     <>
       <PageHeader title="Overview"
         crumbs={actor ? <span className="breadcrumb">{greeting(new Date().getHours())}, {actor}</span> : undefined}
-        meta="Where sensitive data lives across your sources, and how much of it is protected."
+        meta={<><span>Where sensitive data lives across your sources, and how much of it is protected.</span>
+          {/* web W117 */}
+          {data && <span className="ov-meta-sub">{data.last_scan_ms ? ` Last scan ${formatDateTime(data.last_scan_ms)}.` : " Nothing has been scanned yet."}</span>}</>}
         actions={<div className="header-actions">
           <Select size="lg" value={weeks} aria-label="Date range"
                   options={PERIODS}
@@ -129,9 +144,12 @@ export function Overview() {
                   hint={data && (data.sources.failing
                     ? <span className="kpi-hint kpi-hint--bad">{plural(data.sources.failing, "needs", "need")} attention</span>
                     : <span className="kpi-hint">Scheduled scan jobs</span>)} />
-        <StatCard label="Files Scanned" tone="green" icon={<FileText aria-hidden="true" />}
-                  value={uploads ? format(uploads.files) : "—"}
-                  hint={uploads && <span className="kpi-hint">In uploads, all time</span>} />
+        {/* web W117 (08a): how much was read, of everything listed; sampled is not in full */}
+        <StatCard label="Discovery Coverage" tone="green" icon={<ScanLine aria-hidden="true" />}
+                  value={data && data.discovery.total ? share(data.discovery.read_in_full, data.discovery.total) : "—"}
+                  hint={data && <span className="kpi-hint">{data.discovery.total
+                    ? `${format(data.discovery.read_in_full)} of ${plural(data.discovery.total, "object")} read in full`
+                    : "Nothing read yet"}</span>} />
         <StatCard label="Sensitive Items Found" tone="violet" icon={<Search aria-hidden="true" />}
                   value={uploads ? format(uploads.found) : "—"}
                   hint={data && <span className="kpi-hint">items in uploads · {plural(data.sources.values, "value")} in sources, counted apart</span>} />
@@ -151,7 +169,7 @@ export function Overview() {
           ) : (
             <ul className="ov-attention-list">
               {data.attention.map((item, i) => {
-                const copy = attentionCopy(item);
+                const copy = attentionCopy(item, can("admin"));
                 const body = (
                   <>
                     <span className={`ov-icon ov-icon--${item.tone}`} aria-hidden="true"><TriangleAlert /></span>
@@ -177,6 +195,7 @@ export function Overview() {
       {/* web W111: sources by type, objects by shape, data by category, how far it was read */}
       {data && <EstateCards data={data} />}
 
+      {/* web W117 (08a): the weekly chart beside Risk Hotspots, Active Scans beside Policies */}
       <div className="ov-row">
         <section aria-labelledby="trend-title" className="card section-pad ov-wide">
           <div className="section-bar">
@@ -188,9 +207,6 @@ export function Overview() {
           </div>
           {data && <WeeklyBarChart weeks={bars} max={niceMax(bars)} />}
         </section>
-      </div>
-
-      <div className="ov-row">
         <section aria-labelledby="hot-title" className="card ov-table-card ov-narrow">
           <div className="section-bar section-bar--center section-pad-x">
             <div>
@@ -242,7 +258,10 @@ export function Overview() {
           )}
         </section>
 
-        <section aria-labelledby="act-title" className="card section-pad ov-active ov-wide">
+      </div>
+
+      <div className="ov-row">
+        <section aria-labelledby="act-title" className="card section-pad ov-active ov-half">
           <div className="section-bar section-bar--center">
             <h2 id="act-title" className="section-title">Active Scans</h2>
             <Button variant="link" as={Link} to="/scans">
@@ -273,28 +292,36 @@ export function Overview() {
             );
           })}
         </section>
-      </div>
-
-      <section aria-labelledby="reg-title" className="card section-pad">
-        <div>
-          <h2 id="reg-title" className="section-title">Policies in Use</h2>
+        {/* web W117 (08a): each pack as a bar of the connected sources holding its data types,
+            most first; uploads counted apart (web K15) */}
+        <section aria-labelledby="reg-title" className="card section-pad ov-half">
+          <div className="section-bar section-bar--center">
+            <h2 id="reg-title" className="section-title">Policies in Use</h2>
+            <Button variant="link" as={Link} to="/policies">Manage Policies</Button>
+          </div>
           <p className="page-lede">Regulation packs whose data types your scans found. A pack names data types; it doesn't establish that the regulation applies.</p>
-        </div>
-        {data && (data.regulations.some((g) => g.upload_scans + g.sources > 0) ? (
-          <ul className="ov-regs">
-            {data.regulations.filter((g) => g.upload_scans + g.sources > 0).map((g) => (
-              <li key={g.id} className="ov-reg">
-                <span className="cell-stack">
-                  <span className="cell-strong">{g.label}</span>
-                  <span className="cell-sub">{g.region ?? ""}{g.region ? " · " : ""}{g.found > 0 ? `${redactedShare(g.found, g.redacted)} of upload items redacted` : "No upload items"}</span>
-                </span>
-                <Badge variant="accent">{plural(g.upload_scans, "upload")} · {plural(g.sources, "source")}</Badge>
-              </li>
-            ))}
-          </ul>
-        ) : <p className="page-lede">No pack's data types have been found yet.</p>)}
-        <div><Button variant="link" as={Link} to="/policies">Manage Policies</Button></div>
-      </section>
+          {data && (data.regulations.some((g) => g.upload_scans + g.sources > 0) ? (
+            <ul className="ov-regs" aria-label="Packs by connected sources holding their data types">
+              {data.regulations.filter((g) => g.upload_scans + g.sources > 0)
+                .sort((a, b) => b.sources - a.sources || b.upload_scans - a.upload_scans).map((g) => (
+                <li key={g.id} className="ov-reg">
+                  <span className="cell-stack">
+                    <span className="cell-strong">{g.label}</span>
+                    <span className="cell-sub">{g.region ?? ""}{g.region ? " · " : ""}{g.found > 0 ? `${redactedShare(g.found, g.redacted)} of upload items redacted` : "No upload items"}</span>
+                  </span>
+                  <span className="es-bar ov-reg-bar" aria-hidden="true">
+                    <span style={{ width: data.sources.connected ? `${(g.sources * 100) / data.sources.connected}%` : 0 }} />
+                  </span>
+                  <span className="cell-stack ov-reg-count">
+                    <span className="num cell-strong">{plural(g.sources, "source")}</span>
+                    <span className="num cell-sub">{plural(g.upload_scans, "upload")}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="page-lede">No pack's data types have been found yet.</p>)}
+        </section>
+      </div>
     </>
   );
 }

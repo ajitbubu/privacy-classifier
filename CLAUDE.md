@@ -286,7 +286,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
 - audit/person.py (web W112): one person by several identifiers (POST /v1/lookup/person), answered
   by place; a place's other data types listed apart; no stored profile, each identifier audited
 - api/dashboard.py (web W111): the Overview's estate cards: sources by family (FAMILIES), objects by
-  the inventory's shapes, how far they were read
+  the inventory's shapes and object types (web W117), how far they were read; the Overview also says
+  when the last scan finished and flags sources with no owner (web W117)
 - jobs/discover.py: folders of a parent that no job scans (`sources discover`); names
   only, report by default, job files from a template on request
 - jobs/alerts.py: at-least-once delivery, tracked per destination, from the store outbox to a webhook, syslog (RFC 5424

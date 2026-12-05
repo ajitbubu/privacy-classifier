@@ -361,10 +361,14 @@ export type AttentionItem =
   | { kind: "source_failed"; tone: "destructive"; source_id: string; source_name: string;
       error_code: string | null }
   | { kind: "scan_failed"; tone: "destructive"; scan_id: string; scan_name: string }
-  | { kind: "secrets"; tone: "warning"; items: number; values: number };
+  | { kind: "secrets"; tone: "warning"; items: number; values: number }
+  /** web W117: sources with no owner; source_name is the first by name. */
+  | { kind: "no_owner"; tone: "warning"; count: number; source_name: string };
 
 export interface Overview {
   generated_ms: number;
+  /** web W117: the newest finished upload scan or source read; null before any. */
+  last_scan_ms: number | null;
   weeks: { start_ms: number; found: number; redacted: number }[];
   uploads: { found: number; redacted: number; not_redacted: number; awaiting: number; files: number };
   sources: { connected: number; failing: number; assets_scanned: number; values: number };
@@ -386,7 +390,9 @@ export interface Overview {
   source_families: { id: SourceFamily; count: number }[];
   /** web W111: the inventory's objects (a mailbox is one) and the counted uploads' files. */
   objects: { total: number; from_sources: number; upload_files: number;
-             shapes: { id: ObjectShape; count: number }[] };
+             shapes: { id: ObjectShape; count: number }[];
+             /** web W117: by the inventory's object type (table, file, mailbox...), most first. */
+             types: { id: string; count: number }[] };
   /** web W111: objects by how their latest read went; sampled is never "in full". */
   discovery: { total: number; read_in_full: number; sampled: number; partly_read: number; not_read: number };
 }

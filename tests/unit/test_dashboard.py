@@ -22,7 +22,7 @@ def test_an_empty_store_has_no_family_object_or_read(env):  # noqa: F811
     store, _ = env
     view = overview(store, NOW, 8)
     assert view["source_families"] == []
-    assert view["objects"] == {"total": 0, "from_sources": 0, "upload_files": 0, "shapes": []}
+    assert view["objects"] == {"total": 0, "from_sources": 0, "upload_files": 0, "shapes": [], "types": []}
     assert view["discovery"] == {"total": 0, "read_in_full": 0, "sampled": 0, "partly_read": 0,
                                  "not_read": 0}
 
@@ -34,7 +34,8 @@ def test_a_folder_source_and_an_upload_are_counted_as_objects(env, tmp_path):  #
     view = overview(store, int(time.time() * 1000), 8)
     assert view["source_families"] == [{"id": "file_storage", "count": 1}]
     assert view["objects"] == {"total": 3, "from_sources": 1, "upload_files": 2,
-                               "shapes": [{"id": "unstructured", "count": 3}]}
+                               "shapes": [{"id": "unstructured", "count": 3}],
+                               "types": [{"id": "file", "count": 3}]}  # web W117: an upload's file is a file
     assert view["discovery"] == {"total": 3, "read_in_full": 3, "sampled": 0, "partly_read": 0,
                                  "not_read": 0}
     text = json.dumps({k: view[k] for k in ("source_families", "objects", "discovery")})
@@ -90,6 +91,10 @@ def test_families_sort_by_count_and_reads_keep_sampled_apart():
                                          {"id": "semi_structured", "count": 4}]
     assert view["discovery"] == {"total": 8, "read_in_full": 3, "sampled": 1, "partly_read": 2,
                                  "not_read": 2}
+    # web W117: by the inventory's object type too, most first, a tie by name
+    # (x.json and the upload's file are files)
+    assert view["objects"]["types"] == [{"id": "table", "count": 3}, {"id": "file", "count": 2},
+                                        {"id": "mailbox", "count": 2}, {"id": "collection", "count": 1}]
     inventory.clear_caches()
 
 

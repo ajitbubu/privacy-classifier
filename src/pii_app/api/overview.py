@@ -74,6 +74,7 @@ def overview(store: Store, now_ms: int, weeks: int,
     upload_shapes: Counter[str] = Counter()  # web W111: the counted scans' files
     upload_reads: Counter[str] = Counter()
 
+    last_scan_ms: int | None = None  # web W117: the newest finished scan or source read
     scans = store.list_scans(limit=MAX_SCANS + 1)
     truncated = len(scans) > MAX_SCANS
     scans = scans[:MAX_SCANS]
@@ -88,6 +89,8 @@ def overview(store: Store, now_ms: int, weeks: int,
             failed_scans.append({"id": scan["id"], "name": scan["name"]})
         if scan["state"] == "draft":
             continue
+        if scan["finished_ms"]:
+            last_scan_ms = max(last_scan_ms or 0, scan["finished_ms"])
         try:
             view = results(store, scan["id"])
         except StoreError:  # deleted between the list and this read
@@ -142,6 +145,8 @@ def overview(store: Store, now_ms: int, weeks: int,
     for source in sources:
         source_assets += source["assets_scanned"]
         run = source["latest_run"]
+        if run and run["finished_ms"]:
+            last_scan_ms = max(last_scan_ms or 0, run["finished_ms"])
         if run and run["status"] == "failed":
             failing.append({"id": source["id"], "name": source["name"],
                             "error_code": run["error_code"]})
@@ -182,11 +187,18 @@ def overview(store: Store, now_ms: int, weeks: int,
                           "scan_id": scan["id"], "scan_name": scan["name"]})
     if secrets["items"] or secrets["values"]:
         attention.append({"kind": "secrets", "tone": "warning", **secrets})
+    # web W117 (08a): a source nobody answers for, as the Data Ecosystem counts it (web W115)
+    owners = store.source_owners()
+    unowned = sorted(s["name"] for s in sources if s["name"] not in owners)
+    if unowned:
+        attention.append({"kind": "no_owner", "tone": "warning", "count": len(unowned),
+                          "source_name": unowned[0]})
 
     hotspots.sort(key=lambda h: (RANK[h["risk"]], -h["unredacted"], h["name"]))
     active.extend(_active_sources(store, now_ms))
     return {
         "generated_ms": now_ms,
+        "last_scan_ms": last_scan_ms,
         "weeks": [{"start_ms": week_start + i * WEEK_MS, "found": found_by_week[i],
                    "redacted": redacted_by_week[i]} for i in range(weeks)],
         "uploads": totals,

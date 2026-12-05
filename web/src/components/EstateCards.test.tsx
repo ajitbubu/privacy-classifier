@@ -5,10 +5,16 @@ import { describe, expect, it } from "vitest";
 
 import "../ds";
 import { overviewData } from "../test/overview";
-import { bySize, EstateCards, share } from "./EstateCards";
+import { bySize, EstateCards, redactedPct, share } from "./EstateCards";
 
 function renderCards(extra = {}) {
   return render(<MemoryRouter><EstateCards data={overviewData(extra)} /></MemoryRouter>);
+}
+
+async function pickShape() {
+  const user = userEvent.setup();
+  await user.click(within(screen.getByRole("group", { name: "Group objects by" })).getByRole("button"));
+  await user.click(await screen.findByRole("option", { name: "By shape" }));
 }
 
 const rows = (label: string) =>
@@ -31,9 +37,15 @@ describe("EstateCards", () => {
     expect(document.body.textContent).not.toMatch(/Data Lake|Warehouse|Streaming/);
   });
 
-  it("shapes objects and says how many came from sources and uploads", () => {
+  // web W117 (08a): objects by type by default, by shape on request
+  it("groups objects by type, or by shape, and says how many came from sources and uploads", async () => {
     renderCards();
     const card = screen.getByRole("region", { name: "Data Objects" });
+    expect(rows("Objects by type")).toEqual(["Tables3067%", "Files1329%", "Mailboxes24%"]);
+    expect(card.textContent).toMatch(/Objects45Types3/);
+    expect(within(card).getByRole("link", { name: "View Data Objects" }).getAttribute("href")).toBe("/inventory?tab=objects");
+    await pickShape();
+    expect(card.textContent).toMatch(/Objects45Shapes3/);
     // web W116: largest first, not in the shapes' own order
     expect(rows("Objects by shape")).toEqual(["Structured3067%", "Unstructured1022%", "Semi-Structured511%"]);
     expect(card.textContent).toContain("40 in connected sources (tables, collections, files, mailboxes), 5 uploaded files.");
@@ -41,8 +53,11 @@ describe("EstateCards", () => {
 
   it("counts categories in uploads or in sources, never both added (web K15)", async () => {
     renderCards();
-    expect(rows("Found by category, items in uploads")[0]).toBe("PI · Personal1083%");
-    expect(screen.getByRole("region", { name: "Sensitive Data by Category" }).textContent).toMatch(/Items Found12/);
+    // web W117 (08a): in uploads, found with the share of it redacted
+    expect(rows("Found by category, items in uploads").slice(0, 3))
+      .toEqual(["PI · Personal1080% redacted", "PFI · Financial250% redacted", "PHI · Health0—"]);
+    expect(screen.getByRole("region", { name: "Sensitive Data by Category" }).textContent)
+      .toMatch(/Items Found12Redacted75%Awaiting Review2/);
     await userEvent.setup().click(screen.getByRole("tab", { name: "Connected Sources" }));
     expect(rows("Found by category, values in connected sources").slice(0, 3))
       .toEqual(["PI · Personal2065%", "PFI · Financial1032%", "Credentials13%"]);
@@ -62,8 +77,9 @@ describe("EstateCards", () => {
   });
 
   // web W116 (data display): bars, not rings or a gauge; a bar as long as its share of the total
-  it("draws every part as a bar as long as its share, and coverage as one split bar", () => {
+  it("draws every part as a bar as long as its share, and coverage as one split bar", async () => {
     const { container } = renderCards();
+    await pickShape();
     expect(container.querySelector("svg circle, svg path.es-gauge-part")).toBeNull();
     const bars = (label: string) => [...within(screen.getByRole("list", { name: label }))
       .getAllByRole("listitem")].map((li) => li.querySelector<HTMLElement>(".es-bar > span")!.style.width);
@@ -71,6 +87,21 @@ describe("EstateCards", () => {
     expect(bars("Connected sources by type")).toEqual(["50%", "50%"]);
     const split = [...container.querySelectorAll<HTMLElement>(".es-split > span")].map((s) => s.style.width);
     expect(split).toEqual([`${3600 / 45}%`, `${400 / 45}%`, `${300 / 45}%`, `${200 / 45}%`]);
+  });
+
+  // web W117: found and redacted on one scale, both shares of everything found
+  it("draws a category's found and redacted as two bars on one scale", () => {
+    renderCards();
+    const pi = within(screen.getByRole("list", { name: "Found by category, items in uploads" })).getAllByRole("listitem")[0];
+    expect([...pi.querySelectorAll<HTMLElement>(".es-bar--two > span")].map((b) => b.style.width))
+      .toEqual([`${1000 / 12}%`, `${800 / 12}%`]);
+    expect(within(screen.getByRole("region", { name: "Discovery Coverage" })).getByRole("link", { name: "View Scans" })
+      .getAttribute("href")).toBe("/scans");
+  });
+
+  it("rounds the share redacted down, never to 100% while one item is left", () => {
+    expect([redactedPct(0, 0), redactedPct(1000, 999), redactedPct(10_000, 9_999), redactedPct(3, 3), redactedPct(3, 1)])
+      .toEqual(["—", "99.9%", "99.9%", "100%", "33.3%"]);
   });
 
   it("sorts largest first and keeps the given order for a tie", () => {

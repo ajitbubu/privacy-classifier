@@ -10,6 +10,11 @@
  * ring of up to seven slices; how far objects were read is one bar split in its parts, not a
  * gauge. Every bar's length is its share of the card's total, the percent written beside it, so
  * lengths compare across rows. The list holding the numbers is what a screen reader reads.
+ *
+ * web W117 (the user's 08a): Data Objects grouped by type (the default) or shape; in uploads each
+ * category's light bar is what was found and its solid bar what was redacted, on the one scale,
+ * with the share redacted rounded down (never "100%" while one item is left); Discovery Coverage
+ * opens the scans.
  */
 import { Database, LayoutGrid, ScanLine, ShieldCheck } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -17,7 +22,7 @@ import { Link } from "react-router-dom";
 
 import type { ObjectShape, Overview, OverviewCategory, SourceFamily } from "../api/types";
 import { CATEGORY_LABELS } from "../categories";
-import { Button, TabsList, TabsTrigger } from "../ds";
+import { Button, Select, TabsList, TabsTrigger } from "../ds";
 
 const format = (n: number) => n.toLocaleString("en-US");
 
@@ -52,6 +57,42 @@ const READS = [
 ] as const;
 
 interface Slice { key: string; label: string; count: number; color: string }
+
+// web W117: an object type as a group's name
+export const TYPE_PLURAL: Record<string, string> = {
+  table: "Tables", collection: "Collections", file: "Files", record_file: "Record files",
+  mailbox: "Mailboxes", message: "Messages",
+};
+
+/** The share of found redacted, rounded down to a tenth: never 100% while any is left (web W117). */
+export function redactedPct(found: number, redacted: number): string {
+  if (!found) return "—";
+  return redacted >= found ? "100%" : `${Math.floor((redacted * 1000) / found) / 10}%`;
+}
+
+/** Uploads by category: a light bar for found and a solid bar for redacted, both shares of all
+ *  found, so lengths compare; the percent is how much of the category is redacted. */
+function RedactedList({ rows, label }: {
+  rows: { key: string; label: string; found: number; redacted: number; color: string }[]; label: string;
+}) {
+  const total = rows.reduce((n, r) => n + r.found, 0);
+  const width = (n: number) => (total ? `${(n * 100) / total}%` : 0);
+  return (
+    <ul className="es-bars" aria-label={label}>
+      {rows.map((r) => (
+        <li key={r.key}>
+          <span className="es-bar-name">{r.label}</span>
+          <span className="es-bar es-bar--two" aria-hidden="true">
+            <span style={{ width: width(r.found), background: `color-mix(in oklch, ${r.color} 35%, transparent)` }} />
+            <span style={{ width: width(r.redacted), background: r.color }} />
+          </span>
+          <span className="num es-legend-count">{format(r.found)}</span>
+          <span className="num es-legend-pct">{redactedPct(r.found, r.redacted)}{r.found > 0 && <span className="sr-only"> redacted</span>}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** Sorted largest first; a tie keeps the order it came in (web W116). */
 export function bySize<T extends { count: number }>(rows: T[]): T[] {
@@ -132,12 +173,17 @@ function EstateCard({ id, icon, title, action, children }: {
 
 export function EstateCards({ data }: { data: Overview }) {
   const [scope, setScope] = useState<"uploads" | "sources">("uploads");
+  const [group, setGroup] = useState<"type" | "shape">("type");
   const families: Slice[] = data.source_families.map((f, i) => ({
     key: f.id, label: FAMILY_LABELS[f.id], count: f.count, color: SERIES[i % SERIES.length] }));
   const shapes: Slice[] = bySize(data.objects.shapes.map((s) => ({
     key: s.id, label: SHAPE_LABELS[s.id], count: s.count, color: SHAPE_COLOR[s.id] })));
+  const types: Slice[] = data.objects.types.map((t, i) => ({
+    key: t.id, label: TYPE_PLURAL[t.id] ?? t.id, count: t.count, color: SERIES[i % SERIES.length] }));
+  const grouped = group === "type" ? types : shapes;
   const cats = bySize(data.categories.map((c) => ({ id: c.id as OverviewCategory,
-                                                    count: scope === "uploads" ? c.found : c.source_values })));
+                                                    count: scope === "uploads" ? c.found : c.source_values,
+                                                    redacted: c.redacted })));
   const catTotal = cats.reduce((n, c) => n + c.count, 0);
   const d = data.discovery;
   const unit = scope === "uploads" ? "items in uploads" : "values in connected sources";
@@ -156,13 +202,19 @@ export function EstateCards({ data }: { data: Overview }) {
       </EstateCard>
 
       <EstateCard id="es-objects" icon={<LayoutGrid />} title="Data Objects"
-                  action={<Button variant="link" as={Link} to="/inventory">View Data Sources</Button>}>
-        <Figures items={[{ value: format(data.objects.total), label: "Objects" },
-                         { value: format(shapes.length), label: shapes.length === 1 ? "Shape" : "Shapes" }]} />
-        {shapes.length === 0 ? (
+                  action={<Button variant="link" as={Link} to="/inventory?tab=objects">View Data Objects</Button>}>
+        <div className="es-figrow">
+          <Figures items={[{ value: format(data.objects.total), label: "Objects" },
+                           group === "type" ? { value: format(types.length), label: types.length === 1 ? "Type" : "Types" }
+                             : { value: format(shapes.length), label: shapes.length === 1 ? "Shape" : "Shapes" }]} />
+          <Select size="lg" value={group} aria-label="Group objects by"
+                  options={[{ value: "type", label: "By type" }, { value: "shape", label: "By shape" }]}
+                  onValueChange={(value: string) => setGroup(value as "type" | "shape")} />
+        </div>
+        {grouped.length === 0 ? (
           <p className="page-lede">No table, collection or file has been read yet.</p>
         ) : (
-          <BarList slices={shapes} label="Objects by shape" />
+          <BarList slices={grouped} label={group === "type" ? "Objects by type" : "Objects by shape"} />
         )}
         <p className="es-note">
           {format(data.objects.from_sources)} in connected sources (tables, collections, files, mailboxes),{" "}
@@ -176,21 +228,36 @@ export function EstateCards({ data }: { data: Overview }) {
           <TabsTrigger active={scope === "uploads"} onSelect={() => setScope("uploads")}>Uploads</TabsTrigger>
           <TabsTrigger active={scope === "sources"} onSelect={() => setScope("sources")}>Connected Sources</TabsTrigger>
         </TabsList>
-        <Figures items={[{ value: format(catTotal), label: scope === "uploads" ? "Items Found" : "Values Found" },
-                         { value: format(cats.filter((c) => c.count > 0).length), label: "Categories Found" },
-                         scope === "uploads" ? { value: format(data.uploads.files), label: "Files Scanned" }
-                           : { value: format(data.sources.connected), label: "Data Sources" }]} />
-        <BarList label={`Found by category, ${unit}`}
-                 slices={cats.map((c) => ({ key: c.id, label: CATEGORY_LABELS[c.id], count: c.count, color: `var(--cat-${c.id})` }))} />
+        {scope === "uploads" ? (
+          <>
+            {/* web W117 (08a): found, redacted and what still needs a decision (awaiting review), in items */}
+            <Figures items={[{ value: format(data.uploads.found), label: "Items Found" },
+                             { value: redactedPct(data.uploads.found, data.uploads.redacted), label: "Redacted" },
+                             { value: format(data.uploads.awaiting), label: "Awaiting Review" }]} />
+            <p className="es-note">Light bar: found. Solid bar: redacted. Bars share one scale; the percent is how much of each category is redacted.</p>
+            <RedactedList label={`Found by category, ${unit}`}
+                          rows={cats.map((c) => ({ key: c.id, label: CATEGORY_LABELS[c.id], found: c.count, redacted: c.redacted,
+                                                   color: `var(--cat-${c.id})` }))} />
+          </>
+        ) : (
+          <>
+            <Figures items={[{ value: format(catTotal), label: "Values Found" },
+                             { value: format(cats.filter((c) => c.count > 0).length), label: "Categories Found" },
+                             { value: format(data.sources.connected), label: "Data Sources" }]} />
+            <BarList label={`Found by category, ${unit}`}
+                     slices={cats.map((c) => ({ key: c.id, label: CATEGORY_LABELS[c.id], count: c.count, color: `var(--cat-${c.id})` }))} />
+          </>
+        )}
         <p className="es-note">
           {scope === "uploads"
-            ? `Items in uploads: each place a value was found. ${format(data.uploads.redacted)} of ${format(data.uploads.found)} redacted.`
+            ? `Items in uploads: each place a value was found, in ${format(data.uploads.files)} ${data.uploads.files === 1 ? "file" : "files"} scanned.`
             : "Values in connected sources: one per value and place, as their latest read found them. A scan never changes a source."}
           {" "}Counted apart from {scope === "uploads" ? "connected sources" : "uploads"}.
         </p>
       </EstateCard>
 
-      <EstateCard id="es-discovery" icon={<ScanLine />} title="Discovery Coverage">
+      <EstateCard id="es-discovery" icon={<ScanLine />} title="Discovery Coverage"
+                  action={<Button variant="link" as={Link} to="/scans">View Scans</Button>}>
         <Figures items={[{ value: share(d.read_in_full, d.total), label: "Read in Full" },
                          { value: format(d.total), label: "Objects" },
                          { value: format(d.total - d.read_in_full), label: "Not Read in Full" }]} />
