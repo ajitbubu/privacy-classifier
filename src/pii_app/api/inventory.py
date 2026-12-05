@@ -214,6 +214,7 @@ class ObjectBase:
     read_ms: list[int]
     size_bytes: int | None = None  # web W114: as the connector recorded it; a mailbox's sum
     records: int | None = None  # web W114: a table's rows_total
+    last_run: str | None = None  # web W131: the run of its newest read (a mailbox's newest message)
 
 
 def _size(metadata: dict[str, Any]) -> int | None:
@@ -240,7 +241,7 @@ def _derive_objects(store: Store, source_id: str, source_kind: str) -> list[Obje
             object_type, shape = derive(r["locator"], metadata, source_kind)
             out.append(ObjectBase(r["id"], r["locator"], object_type, shape, [r["id"]],
                                   [r["coverage"]], [r["read_ms"]] if r["read_ms"] else [],
-                                  _size(metadata), _records(metadata)))
+                                  _size(metadata), _records(metadata), r["run_id"]))
         return out
     mailboxes: dict[str, ObjectBase] = {}
     for r in rows:
@@ -250,6 +251,8 @@ def _derive_objects(store: Store, source_id: str, source_kind: str) -> list[Obje
         entry.asset_ids.append(r["id"])
         entry.coverage.append(r["coverage"])
         if r["read_ms"]:
+            if r["read_ms"] >= max(entry.read_ms, default=0):
+                entry.last_run = r["run_id"]
             entry.read_ms.append(r["read_ms"])
         size = _size(r["asset_metadata"] or {})
         if size is not None:
@@ -635,6 +638,7 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
             "newest_ms": max(base.read_ms, default=None), "oldest_ms": min(base.read_ms, default=None),
             "messages": len(base.asset_ids) if base.object_type == "mailbox" else None,
             "size_bytes": base.size_bytes, "records": base.records,  # web W114
+            "last_run": base.last_run,  # web W131
             "_standing": held,
         })
 
@@ -697,7 +701,7 @@ def all_objects(store: Store, q: str = "", offset: int = 0, limit: int = 10, *,
                 "object_type": base.object_type, "shape": base.shape,
                 "size_bytes": base.size_bytes, "records": base.records,
                 "coverage": _coverage_view(classes, base.coverage),
-                "newest_ms": max(base.read_ms, default=None),
+                "newest_ms": max(base.read_ms, default=None), "last_run": base.last_run,  # web W131
                 "messages": len(base.asset_ids) if base.object_type == "mailbox" else None,
                 "_assets": base.asset_ids,
             })

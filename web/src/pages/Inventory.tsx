@@ -301,13 +301,47 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
   );
 }
 
+/** web W131 (08c): one discovery status as the design draws it: its dot, the count, its share of
+ *  every object as a chip and a bar (decorative; the chip says it), and what it means. Filters. */
+function StatusCard({ status, label, value, all, hint, pressed, onPress }: {
+  status: InventoryStatus | "all"; label: string; value: number | null; all: number | null; hint: string;
+  pressed: boolean; onPress: () => void;
+}) {
+  const share = value != null && all ? (value * 100) / all : 0;
+  return (
+    <button type="button" className={`inv-statcard inv-statcard--${status}`} aria-pressed={pressed} onClick={onPress}>
+      <span className="inv-statcard-label"><span className="inv-statcard-dot" aria-hidden="true"><span /></span>{label}</span>
+      <span className="inv-statcard-value">
+        <span className="num inv-statcard-number">{value == null ? "—" : format(value)}</span>
+        {value != null && all != null && <span className="inv-statcard-chip num">{all ? percent(value, all) : "0%"}</span>}
+      </span>
+      <span className="inv-statcard-bar" aria-hidden="true"><span style={{ width: `${share}%` }} /></span>
+      <span className="cell-sub">{hint}</span>
+    </button>
+  );
+}
+
+/** web W131 (08c): the run that read an object last (its short id; the whole id on hover) and when. */
+export function LastJob({ run, ms }: { run: string | null; ms: number | null }) {
+  if (ms == null) return <span className="cell-sub">Not read yet</span>;
+  return (
+    <span className="cell-stack">
+      {run && <span className="mono cell-sub inv-run" title={`Run ${run}`}><span className="sr-only">Run </span>{run.slice(0, 6)}</span>}
+      <LastScanned ms={ms} />
+    </span>
+  );
+}
+
 /** web W115: the Data Objects tab: cards by discovery status that filter, then every object of
- *  the scanned systems with its findings; a name opens its data types. */
+ *  the scanned systems with its findings; a name opens its data types. web W131 (08c): the cards
+ *  as the design draws them, Discovery / Ownership / All Columns (an object's owner, application
+ *  and hosting are its source's) and Last Job. */
 function ObjectsTab({ query, update, systems, limit }: {
   query: ReturnType<typeof useInventoryQuery>[0]; update: ReturnType<typeof useInventoryQuery>[1];
   systems: InventorySystem[]; limit: number;
 }) {
   const offset = query.offset ?? 0;
+  const columns: Columns = query.view ?? "discovery";
   const ask = { q: query.q || undefined, offset, limit, status: query.status, system: query.system,
                 object_type: query.object_type };
   const { data, error } = usePoll(() => api.inventoryObjects(ask), null, [JSON.stringify(ask)]);
@@ -317,29 +351,38 @@ function ObjectsTab({ query, update, systems, limit }: {
   const counts = data?.statuses;
   const all = counts ? counts.discovered + counts.partly_read + counts.failed : null;
   const scanned = systems.filter((s) => s.state === "scanned").length;
-  const card = (status: InventoryStatus | undefined, label: string, value: number | null, hint: string) => (
-    <button type="button" className="inv-statcard" aria-pressed={query.status === status}
-            onClick={() => update({ status })}>
-      <span className={`inv-statcard-label inv-dot--${status ?? "all"}`}>{label}</span>
-      <span className="inv-statcard-value num">{value == null ? "—" : format(value)}</span>
-      <span className="cell-sub">{hint}</span>
-    </button>
-  );
+  const bySource = new Map(systems.map((s) => [s.name, s]));
+  const discovery = columns !== "ownership";
+  const ownership = columns !== "discovery";
   const filtered = Boolean(query.q || query.status || query.system || query.object_type);
   return (
     <>
       <section aria-label="Data objects by discovery status" className="inv-statcards">
-        {card(undefined, "All objects", all, `In ${counted(scanned, "scanned source")}`)}
-        {card("discovered", "Discovered", counts?.discovered ?? null,
-              all ? `${percent(counts!.discovered, all)} of all objects` : "Read in full or sampled")}
-        {card("partly_read", "Partly read", counts?.partly_read ?? null, "Part read, or column names only")}
-        {card("failed", "Failed", counts?.failed ?? null, "Run Discovery again to retry")}
+        <StatusCard status="all" label="All objects" value={all} all={all} pressed={!query.status}
+                    hint={`In ${counted(scanned, "scanned source")}`} onPress={() => update({ status: undefined })} />
+        <StatusCard status="discovered" label="Discovered" value={counts?.discovered ?? null} all={all}
+                    pressed={query.status === "discovered"} hint="Read in full or sampled"
+                    onPress={() => update({ status: "discovered" })} />
+        <StatusCard status="partly_read" label="Partly read" value={counts?.partly_read ?? null} all={all}
+                    pressed={query.status === "partly_read"} hint="Part read, or column names only"
+                    onPress={() => update({ status: "partly_read" })} />
+        <StatusCard status="failed" label="Failed" value={counts?.failed ?? null} all={all}
+                    pressed={query.status === "failed"} hint="Need a retry" onPress={() => update({ status: "failed" })} />
       </section>
       <div className="card inv-eco">
-      <div className="inv-eco-head">
-        <h2 className="section-title">Data Objects</h2>
-        <p className="muted section-lede">Every table, file, collection and mailbox the sources list now, with how far
-          discovery got. Select a name to see its data types. Uploaded files are under Uploaded files.</p>
+      <div className="inv-eco-head inv-eco-head--bar">
+        <div>
+          <h2 className="section-title">Data Objects</h2>
+          <p className="muted section-lede">Every table, file, collection and mailbox the sources list now, with how far
+            discovery got. Select a name to see its elements. Uploaded files are under Uploaded files.</p>
+        </div>
+        <div className="inv-seg" role="group" aria-label="Columns">
+          {(Object.keys(COLUMN_LABEL) as Columns[]).map((c) => (
+            <button key={c} type="button" aria-pressed={columns === c}
+                    onClick={() => update({ view: c === "discovery" ? undefined : c, offset: offset || undefined })}>
+              {COLUMN_LABEL[c]}</button>
+          ))}
+        </div>
       </div>
       <div className="inv-toolbar">
         <form role="search" onSubmit={(e) => { e.preventDefault(); update({ q: q.trim() || undefined }); }}>
@@ -367,16 +410,20 @@ function ObjectsTab({ query, update, systems, limit }: {
             <Table aria-label="Data objects">
               <TableHeader><TableRow>
                 <TableHead className="cell-first">Data Object</TableHead>
-                <TableHead>Discovery Status</TableHead>
+                {discovery && <TableHead>Discovery Status</TableHead>}
                 <TableHead>Data Source</TableHead>
-                <TableHead className="num">Size</TableHead>
-                <TableHead className="num" title="Findings in the latest read nobody has marked not sensitive">Confidential</TableHead>
-                <TableHead>Last Scan</TableHead>
+                {ownership && <><TableHead>Owner</TableHead><TableHead>Application</TableHead><TableHead>Hosting</TableHead></>}
+                {discovery && <>
+                  <TableHead className="num">Size</TableHead>
+                  <TableHead className="num" title="Findings in the latest read nobody has marked not sensitive">Confidential</TableHead>
+                  <TableHead title="The run that read it last">Last Job</TableHead>
+                </>}
                 <TableHead className="cell-last">Actions</TableHead>
               </TableRow></TableHeader>
               <TableBody>
                 {data.objects.map((o) => {
                   const records = o.records ?? o.messages;
+                  const source = bySource.get(o.system);
                   return (
                     <TableRow key={`${o.system}/${o.key}`}>
                       <TableCell className="cell-first">
@@ -386,20 +433,27 @@ function ObjectsTab({ query, update, systems, limit }: {
                           <span className="cell-sub">{TYPE_LABEL[o.object_type] ?? o.object_type} · {SHAPE_LABEL[o.shape] ?? o.shape}</span>
                         </span>
                       </TableCell>
-                      <TableCell data-label="Discovery Status"><DiscoveryStatus coverage={o.coverage} detail /></TableCell>
+                      {discovery && <TableCell data-label="Discovery Status"><DiscoveryStatus coverage={o.coverage} detail /></TableCell>}
                       <TableCell data-label="Data Source">
                         <span className="cell-stack">
                           <Link to={`/inventory/sources/${encodeURIComponent(o.system)}`}>{o.system}</Link>
                           <span><ConnectorChip kind={o.kind} /></span>
                         </span>
                       </TableCell>
-                      <TableCell data-label="Size" className="num">
-                        {records != null ? `${format(records)} ${recordsNoun(o.object_type).toLowerCase()}` : sizeText(o.size_bytes)}
-                      </TableCell>
-                      <TableCell data-label="Confidential" className="num"><Confidential count={o.needs_action} worst={o.coverage.worst} /></TableCell>
-                      <TableCell data-label="Last Scan"><LastScanned ms={o.newest_ms} /></TableCell>
+                      {ownership && <>
+                        <TableCell data-label="Owner">{source?.owner?.owner ?? <span className="cell-sub">No owner</span>}</TableCell>
+                        <TableCell data-label="Application">{source?.application?.name ?? <span className="cell-sub">None</span>}</TableCell>
+                        <TableCell data-label="Hosting">{source?.hosting ? HOSTING_LABEL[source.hosting] : <span className="cell-sub">Not set</span>}</TableCell>
+                      </>}
+                      {discovery && <>
+                        <TableCell data-label="Size" className="num">
+                          {records != null ? `${format(records)} ${recordsNoun(o.object_type).toLowerCase()}` : sizeText(o.size_bytes)}
+                        </TableCell>
+                        <TableCell data-label="Confidential" className="num"><Confidential count={o.needs_action} worst={o.coverage.worst} /></TableCell>
+                        <TableCell data-label="Last Job"><LastJob run={o.last_run} ms={o.newest_ms} /></TableCell>
+                      </>}
                       <TableCell className="cell-last">
-                        <Button variant="outline" size="icon" aria-label={`Data types in ${o.name}`} title="Data types"
+                        <Button variant="outline" size="icon" aria-label={`Elements in ${o.name}`} title="Elements"
                                 onClick={() => setOpened(o)}><Eye aria-hidden="true" /></Button>
                       </TableCell>
                     </TableRow>

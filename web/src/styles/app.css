@@ -1927,15 +1927,28 @@ td.rs-type.cell-first { padding-left: 36px; }
   cursor: pointer; }
 .inv-link:hover { text-decoration: underline; }
 .inv-statcards { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-.inv-statcard { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--border);
-  border-radius: var(--app-radius); background: var(--card); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+/* web W131 (08c): a discovery status as the design draws it: dot, count with its share, a bar */
+.inv-statcard { --st: var(--foreground); --st-tint: var(--muted); display: flex; flex-direction: column; gap: 10px;
+  padding: 16px 18px; border: 1px solid var(--border); border-radius: var(--app-radius-lg, 16px); background: var(--card);
+  color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.inv-statcard:hover { border-color: var(--gray-300); }
 .inv-statcard[aria-pressed="true"] { border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
-.inv-statcard-label { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 500; }
-.inv-statcard-label::before { content: ""; width: 8px; height: 8px; border-radius: 999px; background: var(--foreground); }
-.inv-dot--discovered::before { background: var(--gray-400); }
-.inv-dot--partly_read::before { background: var(--warning); }
-.inv-dot--failed::before { background: var(--destructive); }
-.inv-statcard-value { font-size: 26px; font-weight: 700; line-height: 1.1; }
+.inv-statcard--discovered { --st: var(--success); --st-tint: var(--success-subtle); }
+.inv-statcard--partly_read { --st: var(--warning); --st-tint: var(--cat-pfi-tint); }
+.inv-statcard--failed { --st: var(--destructive); --st-tint: var(--risk-high-tint); }
+.inv-statcard-label { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; }
+.inv-statcard-dot { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 8px; background: var(--st-tint); }
+.inv-statcard-dot > span { width: 10px; height: 10px; border-radius: 999px; background: var(--st); }
+.inv-statcard-value { display: inline-flex; align-items: center; gap: 10px; }
+.inv-statcard-number { font-size: 28px; font-weight: 700; line-height: 1.1; }
+.inv-statcard-chip { display: inline-flex; align-items: center; height: 22px; padding: 0 8px; border-radius: 999px;
+  background: var(--st-tint); color: var(--st); font-size: 12px; font-weight: 600; }
+.inv-statcard--all .inv-statcard-chip { color: var(--foreground); }
+.inv-statcard-bar { display: block; height: 6px; border-radius: 999px; background: var(--muted); overflow: hidden; }
+.inv-statcard-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--st);
+  transition: width 400ms ease-out; }
+@media (prefers-reduced-motion: reduce) { .inv-statcard-bar > span { transition: none; } }
+.inv-run { letter-spacing: 0.02em; }
 @media (max-width: 900px) { .inv-statcards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .inv-facts { margin: 12px 0 0; display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 12px 16px; border-radius: var(--app-radius);
   background: var(--muted); font-size: 13px; }

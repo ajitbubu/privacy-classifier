@@ -84,7 +84,7 @@ const UPLOADS: InventoryUploadsPage = {
 function anyObject(name: string, extra: Partial<InventoryAnyObject> = {}): InventoryAnyObject {
   return { system: "HR Postgres", source_id: "id-HR Postgres", kind: "sql", key: name, name, object_type: "table",
            shape: "structured", size_bytes: null, records: 1_200, coverage: coverage("complete"), newest_ms: NOW,
-           messages: null, risk: "none_found", types: [], needs_action: 0, ...extra };
+           messages: null, last_run: "c53e5d0a-run", risk: "none_found", types: [], needs_action: 0, ...extra };
 }
 
 // web W121: an object's elements as the API answers
@@ -305,8 +305,8 @@ describe("Inventory", () => {
     expect(rows[1].textContent).toContain("4need action");
     const cards = screen.getByRole("region", { name: "Data objects by discovery status" });
     expect(within(cards).getAllByRole("button").map((b) => b.textContent)).toEqual([
-      "All objects459In 1 scanned source", "Discovered45098% of all objects", "Partly read6Part read, or column names only",
-      "Failed3Run Discovery again to retry"]);
+      "All objects459100%In 1 scanned source", "Discovered45098%Read in full or sampled",  // web W131: share as a chip
+      "Partly read61%Part read, or column names only", "Failed3<1%Need a retry"]);
     expect(screen.getByText("Showing 1–2 of 459 objects")).toBeTruthy();
     await userEvent.type(screen.getByRole("searchbox", { name: "Search data objects" }), "claims{Enter}");
     await waitFor(() => expect(calls(fetchMock, "/v1/inventory/objects").at(-1))
@@ -315,6 +315,29 @@ describe("Inventory", () => {
     await waitFor(() => expect(calls(fetchMock, "/v1/inventory/objects").at(-1))
       .toBe("/api/v1/inventory/objects?q=claims&offset=0&limit=10&status=failed"));
     expect(within(cards).getByRole("button", { name: /^Failed/ }).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // web W131 (08c): Last Job names the run; Ownership shows the source's owner, application and hosting
+  it("shows each object's last job and, under Ownership, its source's owner, application and hosting", async () => {
+    mockFetch({
+      "GET /v1/inventory": page([{ ...ESTATE[0], owner: { owner: "Asha", set_by: "a", set_ms: 1 }, hosting: "on_prem",
+                                   application: { id: "app1", name: "Payroll", organization: null, department: null } }]),
+      "GET /v1/inventory/objects": { objects: [anyObject("hr.people"), anyObject("hr.notes", { newest_ms: null, last_run: null })],
+        total: 2, offset: 0, page: 10, statuses: { discovered: 1, partly_read: 1, failed: 0 } },
+    });
+    renderAt("/inventory?tab=objects");
+    const table = await screen.findByRole("table", { name: "Data objects" });
+    const heads = () => within(screen.getByRole("table", { name: "Data objects" })).getAllByRole("columnheader").map((h) => h.textContent);
+    expect(heads()).toEqual(["Data Object", "Discovery Status", "Data Source", "Size", "Confidential", "Last Job", "Actions"]);
+    const [people, notes] = within(table).getAllByRole("row").slice(1);
+    expect(within(people).getByTitle("Run c53e5d0a-run").textContent).toBe("Run c53e5d");
+    expect(notes.textContent).toContain("Not read yet");
+    await userEvent.click(screen.getByRole("button", { name: "Ownership" }));
+    expect(heads()).toEqual(["Data Object", "Data Source", "Owner", "Application", "Hosting", "Actions"]);
+    expect(within(screen.getByRole("table", { name: "Data objects" })).getAllByRole("row")[1].textContent)
+      .toContain("AshaPayrollOn premises");
+    await userEvent.click(screen.getByRole("button", { name: "All Columns" }));
+    expect(heads()).toHaveLength(10);
   });
 
   // web W115: a name opens its data types, as counts by category; never a value
@@ -330,7 +353,7 @@ describe("Inventory", () => {
         element("people/iban", "IBAN", "IBAN", "pfi", 3)]),
     });
     renderAt("/inventory?tab=objects");
-    await userEvent.click(await screen.findByRole("button", { name: "Data types in hr.people" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Elements in hr.people" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "hr.people" })).toBeTruthy();
     expect(dialog.textContent).toContain("HR Postgres · Table · 1,200 rows");
@@ -360,7 +383,7 @@ function object(name: string, extra: Partial<InventoryObject> = {}): InventoryOb
   return { key: name, name, object_type: "table", shape: "structured", risk: "CONFIDENTIAL",
            types: [{ entity: "EMAIL", name: "Email address", category: "pi", count: 1, unverified: false, from_column_names: false }],
            needs_action: 1, regulations: [], coverage: coverage("complete"), newest_ms: NOW, oldest_ms: NOW,
-           messages: null, size_bytes: null, records: 1_200, ...extra };
+           messages: null, size_bytes: null, records: 1_200, last_run: "c53e5d0a-run", ...extra };
 }
 
 function systemPage(objects: InventoryObject[], extra: Partial<InventorySystemPage> = {}): InventorySystemPage {

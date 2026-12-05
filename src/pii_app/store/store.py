@@ -1762,11 +1762,11 @@ class Store:
             return [dict(r._mapping) for r in conn.execute(query).all()]
 
     def inventory_assets(self, source_id: str) -> list[dict[str, Any]]:
-        """One source's listed assets: id, masked locator, coverage, metadata and when its latest
-        read finished. Identity and counts only; never a value."""
+        """One source's listed assets: id, masked locator, coverage, metadata, when its latest
+        read finished and that read's run (web W131). Identity and counts only; never a value."""
         read = runs.alias("inv_read")
         query = (sa.select(assets.c.id, assets.c.locator, assets.c.coverage,
-                           assets.c.asset_metadata,
+                           assets.c.asset_metadata, assets.c.last_scanned_run_id.label("run_id"),
                            sa.func.coalesce(read.c.finished_ms, read.c.started_ms).label("read_ms"))
                  .outerjoin(read, read.c.id == assets.c.last_scanned_run_id)
                  .where(assets.c.source_id == source_id)

@@ -181,3 +181,17 @@ def test_a_source_carries_its_tables_columns_listed_and_read(store):  # noqa: F8
     rows = systems(store)
     assert rows["core"]["elements"] == {"tables": 2, "listed": 5, "read": 2}
     assert rows["share"]["elements"] is None  # a folder holds no table: no elements, never 0 of 0
+
+
+# --- web W131 (08c): each object names the run of its newest read (Last Job) --------------------
+
+def test_an_object_names_the_run_that_last_read_it(store):  # noqa: F811
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("a.pdf"), []), (record("b.txt"), [])])
+    first = store.latest_finished_runs()[share]
+    run(store, share, [(record("a.pdf"), [])])
+    second = store.latest_finished_runs()[share]
+    by_name = {o["name"]: o for o in inv.all_objects(store)["objects"]}
+    assert first != second and by_name["a.pdf"]["last_run"] == second
+    page = {o["name"]: o for o in inv.system_objects(store, "share", inv.Filters())["objects"]}
+    assert page["a.pdf"]["last_run"] == second

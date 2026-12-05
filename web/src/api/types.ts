@@ -642,6 +642,7 @@ export interface InventoryObject {
   types: InventoryType[]; needs_action: number; regulations: string[]; coverage: InventoryCoverage;
   newest_ms: number | null; oldest_ms: number | null; messages: number | null;
   size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
+  last_run: string | null;  // web W131: the run of its newest read
 }
 /** web W121: one data object's elements (a column or field path and data type; a file's data
  *  types), how each is confirmed and its tag from the policy file; never a value */
@@ -671,7 +672,7 @@ export type InventoryStatus = "discovered" | "partly_read" | "failed";
 export interface InventoryAnyObject {
   system: string; source_id: string; kind: string; key: string; name: string; object_type: string;
   shape: string; size_bytes: number | null; records: number | null; coverage: InventoryCoverage;
-  newest_ms: number | null; messages: number | null;
+  newest_ms: number | null; messages: number | null; last_run: string | null;  // web W131
   risk: InventoryRisk; types: InventoryType[]; needs_action: number;
 }
 export interface InventoryObjectsPage {
