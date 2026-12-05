@@ -127,6 +127,24 @@ def load_source_key(path: str | None) -> SourceKey | None:
     return SourceKey(_secret_key(path, "source"))
 
 
+class LedgerKey(bytes):
+    """The task ledger's key (gap T114): raw object paths kept for workers. Never printed."""
+
+    def __repr__(self) -> str:
+        return "LedgerKey(<hidden>)"
+
+    __str__ = __repr__
+
+
+def load_ledger_key(path: str | None) -> LedgerKey | None:
+    """gap T114: the key in PII_LEDGER_KEY_FILE (same rules as the pseudonym key). Not the
+    storage key, the fingerprint key ring, the pseudonym, vault or source key. None when no
+    file is configured: ledger mode is then refused."""
+    if not path:
+        return None
+    return LedgerKey(_secret_key(path, "ledger"))
+
+
 def _read_json(path: str | None, missing_code: str) -> object:
     if not path:
         raise KeyConfigError(missing_code)

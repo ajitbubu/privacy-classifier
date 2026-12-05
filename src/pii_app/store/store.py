@@ -168,6 +168,31 @@ runs = sa.Table(
     sa.Index("ix_runs_source_started", "source_id", "started_ms"),
 )
 
+# gap T114 (migration 0039): the task ledger, PostgreSQL only. A run's work as tasks that workers
+# claim (FOR UPDATE SKIP LOCKED), each claim a new generation; a commit is fenced on it and on the
+# run's source lease. ref_sealed is the raw object reference (jobs/tasks.py, PII_LEDGER_KEY_FILE);
+# object_key a keyed digest of its locator; locator the masked one, for display only.
+tasks = sa.Table(
+    "tasks", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("run_id", sa.String(36), sa.ForeignKey("runs.id"), nullable=False),
+    sa.Column("kind", sa.String(20), nullable=False),  # discover | read
+    sa.Column("object_key", sa.String(64), nullable=False),
+    sa.Column("locator", sa.String(2000), nullable=True),
+    sa.Column("ref_sealed", sa.LargeBinary, nullable=True),
+    sa.Column("status", sa.String(20), nullable=False),  # ready claimed done failed dead
+    sa.Column("generation", sa.BigInteger, nullable=False),
+    sa.Column("claimed_by", sa.String(200), nullable=True),
+    sa.Column("heartbeat_ms", sa.BigInteger, nullable=True),
+    sa.Column("attempts", sa.Integer, nullable=False),
+    sa.Column("not_before_ms", sa.BigInteger, nullable=False),
+    sa.Column("error_code", sa.String(100), nullable=True),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.Column("finished_ms", sa.BigInteger, nullable=True),
+    sa.UniqueConstraint("run_id", "object_key", name="uq_tasks_run_object"),
+    sa.Index("ix_tasks_status_run", "status", "run_id", "not_before_ms"),
+)
+
 assets = sa.Table(
     "assets", metadata,
     sa.Column("id", sa.String(36), primary_key=True),
@@ -750,6 +775,21 @@ class Lease:
 
 
 @dataclass(frozen=True)
+class TaskClaim:
+    """gap T114: one claimed task: what a worker needs to read it and to commit under its fence."""
+    task_id: str
+    run_id: str
+    kind: str
+    generation: int
+    lease: Lease  # the run's source lease, checked (and renewed) by every commit
+    ref_sealed: bytes | None
+    locator: str | None
+
+
+TASK_STATUSES = ("ready", "claimed", "done", "failed", "dead")
+
+
+@dataclass(frozen=True)
 class AssetRecord:
     locator: str
     asset_digest: str | None
@@ -1107,6 +1147,142 @@ class Store:
 
     # --- web W41: progress and controls on source runs ------------------------------
 
+    # --- gap T114: the task ledger (PostgreSQL only) -----------------------------------------
+
+    def _ledger(self) -> None:
+        """The ledger needs FOR UPDATE SKIP LOCKED: refused on SQLite, never run there without it."""
+        if self.engine.dialect.name != "postgresql":
+            raise StoreError("ledger_needs_postgres")
+
+    def add_tasks(self, lease: Lease, items: list[dict[str, Any]]) -> int:
+        """New ready tasks for the lease's run, fenced on it. Each item: id, kind, object_key and
+        optionally locator (masked) and ref_sealed. A task whose object_key the run already has
+        is left out (a repeated listing adds nothing). Returns how many were added."""
+        self._ledger()
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        if not items:
+            return 0
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence(conn, lease)
+            rows = [{"id": item["id"], "run_id": lease.run_id, "kind": item["kind"],
+                     "object_key": item["object_key"], "locator": item.get("locator"),
+                     "ref_sealed": item.get("ref_sealed"), "status": "ready", "generation": 0,
+                     "attempts": 0, "not_before_ms": 0, "created_ms": now} for item in items]
+            added = conn.execute(pg_insert(tasks).values(rows).on_conflict_do_nothing(
+                constraint="uq_tasks_run_object").returning(tasks.c.id)).all()
+        return len(added)  # rowcount is -1 for a many-row insert on psycopg
+
+    def claim_tasks(self, worker: str, limit: int = 1,
+                    run_id: str | None = None) -> list[TaskClaim]:
+        """Ready tasks of running runs, claimed for this worker: each a new generation, its
+        attempts counted. Rows another worker is claiming are skipped, never waited for."""
+        self._ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            query = (sa.select(tasks.c.id, tasks.c.run_id, tasks.c.kind, tasks.c.generation,
+                               tasks.c.ref_sealed, tasks.c.locator, runs.c.source_id,
+                               runs.c.lease_generation)
+                     .join(runs, runs.c.id == tasks.c.run_id)
+                     .where(tasks.c.status == "ready").where(tasks.c.not_before_ms <= now)
+                     .where(runs.c.status == "running")
+                     .order_by(tasks.c.created_ms, tasks.c.id).limit(limit)
+                     .with_for_update(of=tasks, skip_locked=True))
+            if run_id is not None:
+                query = query.where(tasks.c.run_id == run_id)
+            claimed = []
+            for row in conn.execute(query).all():
+                conn.execute(tasks.update().where(tasks.c.id == row.id).values(
+                    status="claimed", generation=row.generation + 1, claimed_by=worker,
+                    heartbeat_ms=now, attempts=tasks.c.attempts + 1))
+                claimed.append(TaskClaim(
+                    row.id, row.run_id, row.kind, int(row.generation) + 1,
+                    Lease(row.source_id, row.run_id, int(row.lease_generation)),
+                    row.ref_sealed, row.locator))
+        return claimed
+
+    def _fence_task(self, conn: sa.Connection, claim: TaskClaim) -> None:
+        """The claim is still this task's and its run still holds the source (both renewed);
+        else LeaseLost, and the transaction writes nothing."""
+        updated = conn.execute(
+            tasks.update().where(tasks.c.id == claim.task_id)
+            .where(tasks.c.generation == claim.generation).where(tasks.c.status == "claimed")
+            .values(heartbeat_ms=self.clock())).rowcount
+        if updated != 1:
+            raise LeaseLost()
+        self._fence(conn, claim.lease)
+
+    def heartbeat_task(self, claim: TaskClaim) -> None:
+        self._ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+
+    def commit_task(self, claim: TaskClaim, asset: AssetRecord,
+                    stored: list[StoredFinding] | None,
+                    events: list[tuple[str, dict[str, Any]]] | None = None,
+                    looked_for: set[str] | None = None) -> dict[str, Any]:
+        """One read task's outcome and the task done, in one transaction fenced on the claim and
+        the run's lease (record_asset's writes): a replaced or duplicate worker writes nothing."""
+        self._ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            result = self._record_asset(conn, claim.lease, asset, stored, events, looked_for)
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                status="done", finished_ms=self.clock(), claimed_by=None))
+        return result
+
+    def finish_task(self, claim: TaskClaim) -> None:
+        """A task with nothing of its own to write (a discovery) done, fenced as a commit."""
+        self._ledger()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(
+                status="done", finished_ms=self.clock(), claimed_by=None))
+
+    def fail_task(self, claim: TaskClaim, code: str, retry_after_ms: int | None = None) -> None:
+        """A task that could not be done: ready again after retry_after_ms (a throttled source),
+        or failed with its code (counted against the run, never as nothing found)."""
+        self._ledger()
+        now = self.clock()
+        with self.engine.begin() as conn:
+            self._fence_task(conn, claim)
+            values: dict[str, Any] = (
+                {"status": "ready", "not_before_ms": now + retry_after_ms, "claimed_by": None,
+                 "heartbeat_ms": None, "error_code": code}
+                if retry_after_ms is not None else
+                {"status": "failed", "finished_ms": now, "claimed_by": None, "error_code": code})
+            conn.execute(tasks.update().where(tasks.c.id == claim.task_id).values(**values))
+
+    def sweep_tasks(self, stale_after_ms: int, max_attempts: int = 3) -> dict[str, int]:
+        """Claims whose worker stopped beating: ready again for another, or dead (counted as
+        failed, code task_attempts_exhausted) after max_attempts. Returns the counts."""
+        self._ledger()
+        now = self.clock()
+        out = {"ready": 0, "dead": 0}
+        with self.engine.begin() as conn:
+            rows = conn.execute(
+                sa.select(tasks.c.id, tasks.c.attempts).where(tasks.c.status == "claimed")
+                .where(tasks.c.heartbeat_ms < now - stale_after_ms)
+                .with_for_update(skip_locked=True)).all()
+            for row in rows:
+                dead = row.attempts >= max_attempts
+                conn.execute(tasks.update().where(tasks.c.id == row.id).values(
+                    status="dead" if dead else "ready", claimed_by=None, heartbeat_ms=None,
+                    finished_ms=now if dead else None,
+                    error_code="task_attempts_exhausted" if dead else "task_worker_lost"))
+                out["dead" if dead else "ready"] += 1
+        return out
+
+    def task_counts(self, run_id: str) -> dict[str, int]:
+        """A run's tasks by status (every status, zero included)."""
+        self._ledger()
+        with self._read() as conn:
+            found: dict[str, int] = {str(row[0]): int(row[1]) for row in conn.execute(
+                sa.select(tasks.c.status, sa.func.count()).where(tasks.c.run_id == run_id)
+                .group_by(tasks.c.status)).all()}
+        return {status: int(found.get(status, 0)) for status in TASK_STATUSES}
+
     def run_progress(self, lease: Lease, total: int | None, done: int, found: int) -> None:
         """How far a run has got: files listed (None while the listing goes on, gap T113), files
         read, findings those held. Fenced, so a superseded run writes nothing."""
@@ -1292,33 +1468,40 @@ class Store:
         another type that the asset's last read held is carried forward, never taken as gone.
         Returns {"asset_id", "new_finding_ids", "new_keys"}; new_keys holds the
         (structural_path, entity, digest) of each newly inserted finding."""
-        now_run = lease.run_id
         with self.engine.begin() as conn:
             self._fence(conn, lease)
-            held_run = None
-            if stored is not None and looked_for is not None:
-                held_run = conn.execute(
-                    sa.select(assets.c.id, assets.c.last_scanned_run_id)
-                    .where(assets.c.source_id == lease.source_id)
-                    .where(assets.c.locator == asset.locator)).first()
-            asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
-            if held_run is not None and held_run.last_scanned_run_id is not None:
-                conn.execute(findings.update()
-                             .where(findings.c.asset_id == held_run.id)
-                             .where(findings.c.last_seen_run_id == held_run.last_scanned_run_id)
-                             .where(findings.c.entity.notin_(sorted(looked_for or ())))
-                             .values(last_seen_run_id=now_run))
+            return self._record_asset(conn, lease, asset, stored, events, looked_for)
 
-            # The batched path, as uploads use it: one row per value with the highest score
-            # of its occurrences (gap T48), and validation refreshed on every read.
-            inserted: set[tuple[Any, ...]] = set()
-            ids = self._upsert_findings(conn, asset_id, list(stored or []), now_run, inserted)
-            new_ids = [ids[key] for key in sorted(inserted)]
-            new_keys = {(path, entity, digest) for path, entity, _version, digest in inserted}
+    def _record_asset(self, conn: sa.Connection, lease: Lease, asset: AssetRecord,
+                      stored: list[StoredFinding] | None,
+                      events: list[tuple[str, dict[str, Any]]] | None,
+                      looked_for: set[str] | None) -> dict[str, Any]:
+        """record_asset's writes, in the caller's fenced transaction (gap T114: a task commit)."""
+        now_run = lease.run_id
+        held_run = None
+        if stored is not None and looked_for is not None:
+            held_run = conn.execute(
+                sa.select(assets.c.id, assets.c.last_scanned_run_id)
+                .where(assets.c.source_id == lease.source_id)
+                .where(assets.c.locator == asset.locator)).first()
+        asset_id = self._upsert_asset(conn, lease, asset, scanned=stored is not None)
+        if held_run is not None and held_run.last_scanned_run_id is not None:
+            conn.execute(findings.update()
+                         .where(findings.c.asset_id == held_run.id)
+                         .where(findings.c.last_seen_run_id == held_run.last_scanned_run_id)
+                         .where(findings.c.entity.notin_(sorted(looked_for or ())))
+                         .values(last_seen_run_id=now_run))
 
-            for kind, payload in events or []:
-                self._enqueue(conn, now_run, kind, payload)
-            return {"asset_id": asset_id, "new_finding_ids": new_ids, "new_keys": new_keys}
+        # The batched path, as uploads use it: one row per value with the highest score
+        # of its occurrences (gap T48), and validation refreshed on every read.
+        inserted: set[tuple[Any, ...]] = set()
+        ids = self._upsert_findings(conn, asset_id, list(stored or []), now_run, inserted)
+        new_ids = [ids[key] for key in sorted(inserted)]
+        new_keys = {(path, entity, digest) for path, entity, _version, digest in inserted}
+
+        for kind, payload in events or []:
+            self._enqueue(conn, now_run, kind, payload)
+        return {"asset_id": asset_id, "new_finding_ids": new_ids, "new_keys": new_keys}
 
     def _upsert_asset(self, conn: sa.Connection, lease: Lease, asset: AssetRecord, scanned: bool) -> str:
         existing = conn.execute(
