@@ -61,19 +61,21 @@ describe("ElementsDialog (web W121)", () => {
     const table = await screen.findByRole("table", { name: "Elements in hr.people" });
     expect(String(fetchMock.mock.calls[0][0])).toBe(`/api${PATH}?object=hr.people`);
     const dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).toContain("Detected6");
+    expect(dialog.textContent).toContain("Detected6Values found");
     expect(dialog.textContent).toContain("Identified31 marked not sensitive");
-    expect(dialog.textContent).toContain("Confirmed21 by a check · 1 by a reviewer");
-    expect(dialog.textContent).toContain("Tagged2");
+    // web W133: a drop only between figures counting elements
+    expect(dialog.textContent).toContain("Confirmed2\u22121 from identified1 by a check · 1 by a reviewer");
+    expect(dialog.textContent).toContain("Tagged2All confirmed");
     expect(within(table).getAllByRole("columnheader").map((h) => h.textContent))
-      .toEqual(["Column or field", "Values", "Confirmed", "Tag"]);
+      .toEqual(["Column or field", "Category", "Values", "Confirmed", "Tag"]);
     expect(within(table).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual([
-      "people/panPANPI3By a checkRedact",
-      "people/emailEmail addressPI2By a reviewer · raviMask",
-      "people/phonePhone numberPI1Not yet—",
-      "people/namePersonPI0Not sensitive · by asha: “Team names”—",
+      "people/panIN_PANPANPI3By a checkRedact",
+      "people/emailEMAILEmail addressPI2By a reviewer · raviMask",
+      "people/phonePHONEPhone numberPI1Not yet—",
+      "people/namePERSONPersonPI0Not sensitive · by asha: “Team names”—",
     ]);
-    expect(within(dialog).queryByRole("button", { name: /Confirm|Not Sensitive|Undo/ })).toBeNull();
+    expect(dialog.textContent).toContain("3 elements found · 1 marked not sensitive");
+    expect(within(dialog).queryByRole("button", { name: /^(Confirm|Mark|Undo) / })).toBeNull();
   });
 
   it("says when no policy file is set, and shows a broken one as an error, never zero tags", async () => {
@@ -86,6 +88,39 @@ describe("ElementsDialog (web W121)", () => {
     open();
     expect(await screen.findByText("Policy file can't be used (policy_invalid)")).toBeTruthy();
     expect(screen.getByRole("dialog").textContent).not.toContain("Tagged0");
+  });
+
+  it("puts the status on the title's line and says what each figure counts (web W133)", async () => {
+    mockFetch({ [`GET ${PATH}`]: answer() });
+    open("viewer");
+    await screen.findByRole("table", { name: "Elements in hr.people" });
+    const dialog = screen.getByRole("dialog", { name: "hr.people" });
+    expect(within(dialog).getByText("Discovered")).toBeTruthy();
+    for (const label of ["Detected", "Identified", "Confirmed", "Tagged"]) {
+      expect(within(dialog).getByRole("button", { name: new RegExp(`^About ${label}: `) })).toBeTruthy();
+    }
+    // a policy file set: every confirmed element is tagged, so no banner
+    expect(within(dialog).queryByRole("note")).toBeNull();
+  });
+
+  it("says when confirmed elements have no tag and opens Policies (web W133)", async () => {
+    mockFetch({ [`GET ${PATH}`]: answer({ policy: { status: "not_set" }, figures: { ...answer().figures, tagged: null } }) });
+    const { unmount } = open("viewer");
+    const note = await screen.findByRole("note");
+    expect(note.textContent).toBe("2 confirmed elements have no tag yet. A tag is the policy file's action for a data type, and no policy file is set.Open Policies");
+    expect(within(note).getByRole("link", { name: "Open Policies" }).getAttribute("href")).toBe("/policies");
+    unmount();
+    mockFetch({ [`GET ${PATH}`]: answer({ policy: { status: "error", code: "policy_invalid" },
+                                          figures: { ...answer().figures, confirmed: 1, tagged: null } }) });
+    const second = open("viewer");
+    expect((await screen.findByRole("note")).textContent).toContain(
+      "1 confirmed element has no tag yet. A tag is the policy file's action for a data type, and the policy file can't be used (policy_invalid).");
+    second.unmount();
+    // nothing confirmed: nothing untagged to say
+    mockFetch({ [`GET ${PATH}`]: answer({ policy: { status: "not_set" }, figures: { ...answer().figures, confirmed: 0, tagged: null } }) });
+    open("viewer");
+    await screen.findByRole("table", { name: "Elements in hr.people" });
+    expect(screen.queryByRole("note")).toBeNull();
   });
 
   it("lets a reviewer confirm an element and undo a review", async () => {

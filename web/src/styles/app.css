@@ -2105,3 +2105,25 @@ a.kpi-link:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; 
 .inv-sort:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .inv-sort svg { width: 14px; height: 14px; }
 th.num .inv-sort { margin-left: auto; }
+/* web W133: the elements dialog as the user's 08d */
+.ad-dialog-titlerow { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inv-el-figures dt { display: inline-flex; align-items: center; gap: 4px; }
+.inv-el-info { display: inline-grid; place-items: center; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 999px;
+  background: transparent; color: var(--muted-foreground); cursor: help; }
+.inv-el-info svg { width: 13px; height: 13px; }
+.inv-el-info:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.inv-el-figures .inv-el-fig-sub--warn { color: var(--warning-ink); font-weight: 600; }
+.inv-el-banner { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding: 12px 14px;
+  border: 1px solid var(--warning); border-radius: var(--app-radius); background: color-mix(in oklch, var(--warning) 10%, var(--card)); }
+.inv-el-banner p { margin: 0; font-size: 13px; }
+.inv-el-heading { margin: 4px 0 0; font-size: 15px; font-weight: 600; }
+.inv-el-values { display: inline-flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.inv-el-values .es-bar { width: 80px; }
+.inv-el-values .es-bar > span { background: var(--primary); }
+.inv-el-count { margin: 0; }
+.dsg-dialog-content.inv-el-dialog { max-width: min(800px, calc(100% - 2rem)); }
+.inv-el-dialog .dsg-dialog-header { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 14px; align-items: center; text-align: left; }
+.inv-el-dialog .ad-dialog-icon { grid-row: span 2; width: 40px; height: 40px; margin: 0; border-radius: 10px;
+  color: var(--primary); background: color-mix(in oklch, var(--primary) 12%, transparent); }
+.inv-el-dialog .ad-dialog-icon svg { width: 20px; height: 20px; }
+@media (max-width: 560px) { .inv-el-values .es-bar { display: none; } }

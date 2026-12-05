@@ -363,7 +363,7 @@ describe("Inventory", () => {
     expect(dialog.textContent).toContain("HR Postgres · Table · 1,200 rows");
     const types = await within(dialog).findByRole("table", { name: "Elements in hr.people" });
     expect(within(types).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual([
-      "people/first_nameFirst namePI6By a checkNot Sensitive—", "people/ibanIBANPFI3Not yetConfirmNot Sensitive—"]);
+      "people/first_nameFIRST_NAMEFirst namePI6By a checkNot Sensitive—", "people/ibanIBANIBANPFI3Not yetConfirmNot Sensitive—"]);
     expect(dialog.textContent).toContain("Detected9");
     expect(within(dialog).getByRole("link", { name: "Review in Findings" }).getAttribute("href"))
       .toBe("/findings?scope=sources&status=needs_action&source=id-HR%20Postgres");

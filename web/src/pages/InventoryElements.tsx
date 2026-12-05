@@ -6,8 +6,14 @@
  * value of the element and outranks a check. A tag is the policy file's action for a confirmed
  * element (PII_POLICY_PATH): with no file there are no tags, and the figure says so. Counts,
  * paths and type names only; never a value.
+ *
+ * Laid out as the user's 08d (web W133): the status on the title's line, each figure with what it
+ * counts and how far it falls from the one before it in the same unit (Confirmed and Tagged are
+ * elements, as Identified is; Detected counts values, so no drop is made up between them), a
+ * banner when confirmed elements have no tag because no policy file can be used (Open Policies),
+ * and the elements with their data type label, category and values as a bar.
  */
-import { FileText, Table2 } from "lucide-react";
+import { FileText, Info, Table2 } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -51,8 +57,26 @@ function Path({ path }: { path: string }) {
   return <code className="inv-el-path">{parts.map((part, i) => <span key={i}>{part}{i < parts.length - 1 && <>/<wbr /></>}</span>)}</code>;
 }
 
+/** What a figure counts, on hover and keyboard focus; the label reads it out too. */
+function InfoTip({ label, text }: { label: string; text: string }) {
+  return (
+    <button type="button" className="inv-el-info" data-tip={text} aria-label={`About ${label}: ${text}`}>
+      <Info aria-hidden="true" />
+    </button>
+  );
+}
+/** How far a figure falls from the one before it, both counting elements. */
+function drop(n: number, of: number, from: string): string {
+  return n >= of ? `All ${from}` : `\u2212${format(of - n)} from ${from}`;
+}
+
 function TaggedFigure({ data }: { data: ObjectElements }) {
-  if (data.policy.status === "set") return <Figure n={data.figures.tagged ?? 0} />;
+  if (data.policy.status === "set") {
+    const tagged = data.figures.tagged ?? 0;
+    return <><Figure n={tagged} />
+      <span className={`inv-el-fig-sub${tagged < data.figures.confirmed ? " inv-el-fig-sub--warn" : ""}`}>
+        {data.figures.confirmed ? drop(tagged, data.figures.confirmed, "confirmed") : "None confirmed yet"}</span></>;
+  }
   if (data.policy.status === "not_set") {
     return <dd><span aria-hidden="true">—</span><span className="inv-el-fig-sub">No policy file set</span></dd>;
   }
@@ -103,6 +127,32 @@ export interface ElementsObject {
   size_bytes: number | null; newest_ms: number | null; regulations?: string[];
 }
 
+/** Confirmed elements with no tag because no policy file can be used: tags come only from it
+ *  (web W121), so the way on is the Policies page. Nothing else depends on a tag. */
+function UntaggedBanner({ data }: { data: ObjectElements }) {
+  const n = data.figures.confirmed;
+  if (data.policy.status === "set" || n === 0) return null;
+  return (
+    <div className="inv-el-banner" role="note">
+      <p><strong>{format(n)} confirmed {n === 1 ? "element has" : "elements have"} no tag yet.</strong>{" "}
+        {data.policy.status === "not_set"
+          ? "A tag is the policy file's action for a data type, and no policy file is set."
+          : `A tag is the policy file's action for a data type, and the policy file can't be used (${data.policy.code}).`}</p>
+      <Button as={Link} to="/policies" variant="outline" size="sm">Open Policies</Button>
+    </div>
+  );
+}
+
+/** A value count with a bar against the element holding most. */
+function Values({ n, most }: { n: number; most: number }) {
+  return (
+    <span className="inv-el-values">
+      <span className="num">{format(n)}</span>
+      <span className="es-bar" aria-hidden="true"><span style={{ width: most ? `${(n * 100) / most}%` : 0 }} /></span>
+    </span>
+  );
+}
+
 export function ElementsDialog({ object, system, sourceId, onClose }: {
   object: ElementsObject; system: string; sourceId: string | null; onClose: () => void;
 }) {
@@ -140,9 +190,13 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
   }
 
   const f = data?.figures;
+  const most = data ? Math.max(0, ...data.elements.map((e) => e.values)) : 0;
+  const found = data ? data.elements.filter((e) => e.values > 0).length : 0;
   return (
     <AccessibleDialog open onClose={onClose} title={object.name} icon={isFile ? <FileText aria-hidden="true" /> : <Table2 aria-hidden="true" />}
-      description={<span className="inv-el-sub"><DiscoveryStatus coverage={object.coverage} /><RiskCell risk={object.risk} /><span>{facts}</span></span>}
+      badge={<DiscoveryStatus coverage={object.coverage} />}
+      className="inv-el-dialog"
+      description={<span className="inv-el-sub"><span>{facts}</span><RiskCell risk={object.risk} /></span>}
       footer={<>
         {to && object.needs_action > 0 && <Button as={Link} to={to} variant="outline">Review in Findings</Button>}
         <Button variant="default" data-autofocus onClick={onClose}>Close</Button>
@@ -152,29 +206,35 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
       {data && f && (
         <>
           <dl className="inv-el-figures">
-            <div><dt title="Values found and still standing">Detected</dt><Figure n={f.detected} /></div>
-            <div><dt title={isFile ? "Data types found in the file" : "Columns or fields with a data type found"}>Identified</dt><Figure n={f.identified} />
-              {f.rejected > 0 && <span className="inv-el-fig-sub">{format(f.rejected)} marked not sensitive</span>}</div>
-            <div><dt title="A check passed or a reviewer confirmed it">Confirmed</dt><Figure n={f.confirmed} />
-              <span className="inv-el-fig-sub">{format(f.confirmed_by_check)} by a check · {format(f.confirmed_by_reviewer)} by a reviewer</span></div>
-            <div><dt title="Confirmed elements with an action from the policy file">Tagged</dt><TaggedFigure data={data} /></div>
+            <div><dt>Detected<InfoTip label="Detected" text="Values found and still standing" /></dt><Figure n={f.detected} />
+              <span className="inv-el-fig-sub">Values found</span></div>
+            <div><dt>Identified<InfoTip label="Identified" text={isFile ? "Data types found in the file" : "Columns or fields with a data type found"} /></dt>
+              <Figure n={f.identified} />
+              <span className="inv-el-fig-sub">{f.rejected > 0 ? `${format(f.rejected)} marked not sensitive` : isFile ? "Data types" : "Columns or fields"}</span></div>
+            <div><dt>Confirmed<InfoTip label="Confirmed" text="A check passed (a checksum, a nearby label, a column header) or a reviewer confirmed it" /></dt>
+              <Figure n={f.confirmed} />
+              <span className="inv-el-fig-sub">{f.identified ? drop(f.confirmed, f.identified, "identified") : "None identified"}</span>
+              {f.confirmed > 0 && <span className="inv-el-fig-sub">{format(f.confirmed_by_check)} by a check · {format(f.confirmed_by_reviewer)} by a reviewer</span>}</div>
+            <div><dt>Tagged<InfoTip label="Tagged" text="Confirmed elements with an action from the policy file" /></dt><TaggedFigure data={data} /></div>
           </dl>
+          <UntaggedBanner data={data} />
+          <h3 className="inv-el-heading">Elements</h3>
 
           {data.elements.length > 0 ? (
             <div className="inv-el-table">
               <table aria-label={`Elements in ${object.name}`}>
                 <thead><tr>
-                  <th scope="col">{isFile ? "Data type" : "Column or field"}</th>
+                  <th scope="col">{isFile ? "Data type" : "Column or field"}</th><th scope="col">Category</th>
                   <th scope="col" className="num">Values</th><th scope="col">Confirmed</th><th scope="col">Tag</th>
                 </tr></thead>
                 <tbody>
                   {data.elements.map((e) => (
                     <tr key={elementId(e)}>
                       <td>{e.path && <Path path={e.path} />}
-                        <span className="inv-el-type"><span>{e.name}</span>
-                        <span className={`cchip cchip--sm cchip--${e.category}`}>{categoryShort(e.category)}</span></span>
+                        <span className="inv-el-type"><code title="The detector's label">{e.entity}</code><span>{e.name}</span></span>
                         {e.unverified && <span className="cell-sub"> · not seen in the latest read</span>}</td>
-                      <td className="num">{format(e.values)}</td>
+                      <td><span className={`cchip cchip--sm cchip--${e.category}`}>{categoryShort(e.category)}</span></td>
+                      <td className="num"><Values n={e.values} most={most} /></td>
                       <td><Confirmed row={e} />
                       {canReview && (
                         <span className="inv-el-actions">
@@ -197,6 +257,10 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
             </div>
           ) : (
             <p className="muted">No data types found in what was read. That doesn't mean this {isFile ? "file" : "object"} holds no personal data.</p>
+          )}
+          {data.elements.length > 0 && (
+            <p className="cell-sub inv-el-count">{format(found)} {found === 1 ? "element" : "elements"} found
+              {f.rejected > 0 ? ` · ${format(f.rejected)} marked not sensitive` : ""}</p>
           )}
           {actionError && <p role="alert" className="inline-error">{actionError}</p>}
           {rejecting && (
