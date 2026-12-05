@@ -608,6 +608,8 @@ export interface InventorySystem {
   hosting: Hosting | null; hosting_derived: boolean; residency: string | null;
   /** web W130: its tables' columns (data elements), listed and read; null when it holds no table */
   elements: { tables: number; listed: number; read: number } | null;
+  /** web W132: on a source's own page, its objects with findings needing action and with none */
+  found?: FoundCounts | null;
 }
 /** web W119: where a source is hosted (store.HOSTINGS) */
 export type Hosting = "on_prem" | "cloud" | "this_computer";
@@ -643,6 +645,7 @@ export interface InventoryObject {
   newest_ms: number | null; oldest_ms: number | null; messages: number | null;
   size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
   last_run: string | null;  // web W131: the run of its newest read
+  elements: { listed: number; read: number } | null;  // web W132: a table's columns, else null
 }
 /** web W121: one data object's elements (a column or field path and data type; a file's data
  *  types), how each is confirmed and its tag from the policy file; never a value */
@@ -684,16 +687,24 @@ export type UploadCoverage = "scanned" | "partial" | "not_scanned" | "failed";
 export interface InventoryUploadFile {
   file_id: string; scan_id: string; scan_name: string; name: string; shape: string;
   size_bytes: number; coverage: UploadCoverage; findings: number | null; scanned_ms: number | null;
+  /** web W132: its items by data type, most first */
+  types: { entity: string; name: string; category: OverviewCategory; count: number }[];
 }
+/** web W132: objects with findings needing action ("yes") and with none ("no") */
+export type FoundCounts = Record<"yes" | "no", number>;
 export interface InventoryUploadsPage {
   summary: { files: number; scans: number; size_bytes: number; findings: number; shape: string | null;
-             coverage: Record<UploadCoverage, number> };
+             coverage: Record<UploadCoverage, number>;
+             by_category: Partial<Record<OverviewCategory, number>>; found: FoundCounts };  // web W132
+  found_counts: FoundCounts; searched: number;  // web W132: under the search (found or none: scanned files)
   files: InventoryUploadFile[]; total: number; offset: number; page: number;
 }
 export interface InventorySystemPage {
   system: InventorySystem; objects: InventoryObject[]; total: number; offset: number; page: number;
   groups: InventoryGroups | null;
   statuses: Record<InventoryStatus, number>;  // web W115
+  found_counts: FoundCounts;  // web W132: under every filter but found
+  extensions: { extension: string; count: number }[];  // web W132: the source's files by extension
 }
 export interface InventoryQuery {
   type?: string[]; kind?: string; shape?: string; object_type?: string; regulation?: string;
@@ -709,6 +720,8 @@ export interface InventoryQuery {
   application?: string; organization?: string; department?: string; hosting?: Hosting | "not_set";
   /** web W130: the Data Sources tab's order (the page's): a column and its direction */
   sort?: SourceSort; dir?: "asc" | "desc";
+  /** web W132: a source's objects with findings found or none, of a category, of an extension */
+  found?: "yes" | "no"; category?: OverviewCategory; ext?: string;
 }
 export type SourceSort = "confidential" | "coverage" | "elements";
 

@@ -222,7 +222,7 @@ export const api = {
   inventoryObjects: (query: { q?: string; offset?: number; limit?: number; status?: InventoryStatus;
                               system?: string; object_type?: string }) =>
     request<InventoryObjectsPage>("GET", `/v1/inventory/objects?${inventoryParams(query)}`),
-  inventoryUploads: (query: { q?: string; offset?: number; limit?: number }) =>
+  inventoryUploads: (query: { q?: string; offset?: number; limit?: number; found?: "yes" | "no" }) =>
     request<InventoryUploadsPage>("GET", `/v1/inventory/uploads?${inventoryParams(query)}`),
   // web W121: an object's elements and a reviewer's decision on one
   objectElements: (name: string, object: string) =>

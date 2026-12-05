@@ -1761,6 +1761,21 @@ class Store:
         with self._read() as conn:
             return [dict(r._mapping) for r in conn.execute(query).all()]
 
+    def inventory_upload_type_counts(self) -> dict[str, dict[str, int]]:
+        """web W132: each uploaded file's items by data type, in its latest run (scan_files.run_id),
+        for the scans past their draft. Counts only; never a value."""
+        query = (sa.select(occurrences.c.scan_file_id, occurrences.c.entity, sa.func.count())
+                 .join(scan_files, sa.and_(scan_files.c.id == occurrences.c.scan_file_id,
+                                           scan_files.c.run_id == occurrences.c.run_id))
+                 .join(scans, scans.c.id == scan_files.c.scan_id)
+                 .where(scans.c.state != "draft")
+                 .group_by(occurrences.c.scan_file_id, occurrences.c.entity))
+        out: dict[str, dict[str, int]] = {}
+        with self._read() as conn:
+            for row in conn.execute(query).all():
+                out.setdefault(str(row[0]), {})[str(row[1])] = int(row[2])
+        return out
+
     def inventory_assets(self, source_id: str) -> list[dict[str, Any]]:
         """One source's listed assets: id, masked locator, coverage, metadata, when its latest
         read finished and that read's run (web W131). Identity and counts only; never a value."""

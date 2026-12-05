@@ -31,6 +31,7 @@ Rules (docs/designs/data-inventory.md, cited there as D12-D44 and DD3-DD22):
 
 from __future__ import annotations
 
+import re
 import threading
 from collections import Counter, defaultdict
 from collections.abc import Iterable
@@ -39,7 +40,7 @@ from typing import Any
 
 from ..audit.keys import KeyRing
 from ..jobs.jobs import tier_for
-from ..policy.catalog import pack_labels_for, type_name
+from ..policy.catalog import CATEGORIES, CUSTOM_CATEGORY, pack_labels_for, type_name
 from ..policy.policy import RESTRICTED
 from ..store.store import COMPLETE_COVERAGES, Store
 from .overview import category_of
@@ -215,6 +216,7 @@ class ObjectBase:
     size_bytes: int | None = None  # web W114: as the connector recorded it; a mailbox's sum
     records: int | None = None  # web W114: a table's rows_total
     last_run: str | None = None  # web W131: the run of its newest read (a mailbox's newest message)
+    columns: dict[str, int] | None = None  # web W132: a table's columns listed and read (columns_of)
 
 
 def _size(metadata: dict[str, Any]) -> int | None:
@@ -239,9 +241,12 @@ def _derive_objects(store: Store, source_id: str, source_kind: str) -> list[Obje
         for r in rows:
             metadata = r["asset_metadata"] or {}
             object_type, shape = derive(r["locator"], metadata, source_kind)
+            columns = columns_of(metadata, r["coverage"])
             out.append(ObjectBase(r["id"], r["locator"], object_type, shape, [r["id"]],
                                   [r["coverage"]], [r["read_ms"]] if r["read_ms"] else [],
-                                  _size(metadata), _records(metadata), r["run_id"]))
+                                  _size(metadata), _records(metadata), r["run_id"],
+                                  {"listed": columns["listed"], "read": columns["read"]}
+                                  if columns else None))
         return out
     mailboxes: dict[str, ObjectBase] = {}
     for r in rows:
@@ -605,17 +610,22 @@ def _mailbox_labels(saved: dict[str, Any] | None, keyring: KeyRing | None) -> di
 def system_objects(store: Store, name: str, filters: Filters, group: str | None = None,
                    in_group: str | None = None, offset: int = 0, *, limit: int | None = PAGE,
                    is_admin: bool = False, keyring: KeyRing | None = None,
-                   status: str | None = None) -> dict[str, Any] | None:
+                   status: str | None = None, found: str | None = None,
+                   category: str | None = None, extension: str | None = None) -> dict[str, Any] | None:
     """One system's header and a page of its objects (every object when limit is None, for the
     export), worst first; None for an unknown name. web W115: `statuses` counts the objects
-    matching the other filters by discovery status; `status` keeps one of them."""
+    matching the other filters by discovery status; `status` keeps one of them. web W132 (08b):
+    `found` ("yes": findings needing action, "no": none) and `found_counts` likewise; `category`
+    keeps the objects holding a standing finding of that category; `extension` keeps the files
+    of one extension, and `extensions` counts the source's files by extension."""
     system = next((r for r in _system_rows(store) if r["name"] == name), None)
     if system is None:
         return None
     header = {**_public(system), **_measures(store, system)}
     if system["source_id"] is None:  # a saved source not yet run
         return {"system": header, "objects": [], "total": 0, "offset": 0, "page": PAGE,
-                "groups": None, "statuses": dict.fromkeys(STATUSES, 0)}
+                "groups": None, "statuses": dict.fromkeys(STATUSES, 0),
+                "found_counts": {"yes": 0, "no": 0}, "extensions": []} | {"system": {**header, "found": None}}
     bases = objects_of(store, system["source_id"], system["kind"], system["_run_id"])
     standing: dict[str, Standing] = defaultdict(Standing)
     for row in store.inventory_finding_counts(system["source_id"], by_asset=True):
@@ -639,6 +649,7 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
             "messages": len(base.asset_ids) if base.object_type == "mailbox" else None,
             "size_bytes": base.size_bytes, "records": base.records,  # web W114
             "last_run": base.last_run,  # web W131
+            "elements": base.columns,  # web W132: a table's columns listed and read, else None
             "_standing": held,
         })
 
@@ -648,12 +659,22 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
                 and (filters.object_type is None or row["object_type"] == filters.object_type)
                 and (filters.regulation is None or filters.regulation in row["regulations"])
                 and (not filters.q or filters.q.lower() in row["name"].lower())
+                and (category is None or any(t["category"] == category and t["count"] > 0
+                                             for t in row["types"]))
+                and (extension is None or extension_of(row) == extension)
                 and in_context(row, filters))
 
+    def has(row: dict[str, Any]) -> str:  # web W132
+        return "yes" if row["needs_action"] > 0 else "no"
+
+    extensions = Counter(e for e in (extension_of(r) for r in rows) if e)
+    header["found"] = {"yes": sum(has(r) == "yes" for r in rows),  # web W132: every object's
+                       "no": sum(has(r) == "no" for r in rows)}
     matching = [r for r in rows if keep(r)]
-    statuses = _status_counts(matching)
-    if status is not None:
-        matching = [r for r in matching if status_of(r["coverage"]["worst"]) == status]
+    statuses = _status_counts([r for r in matching if found is None or has(r) == found])
+    in_status = [r for r in matching if status is None or status_of(r["coverage"]["worst"]) == status]
+    found_counts = {"yes": sum(has(r) == "yes" for r in in_status), "no": sum(has(r) == "no" for r in in_status)}
+    matching = [r for r in in_status if found is None or has(r) == found]
     matching.sort(key=lambda r: (RISK_RANK[r["risk"]], -r["needs_action"], r["name"].lower()))
     groups = None
     if group:
@@ -666,12 +687,28 @@ def system_objects(store: Store, name: str, filters: Filters, group: str | None 
             matching = [r for r in matching if in_group in group_ids(r)]
     page = matching[offset:] if limit is None else matching[offset:offset + limit]
     return {"system": header, "objects": [_public(r) for r in page], "total": len(matching),
-            "offset": offset, "page": limit or PAGE, "groups": groups, "statuses": statuses}
+            "offset": offset, "page": limit or PAGE, "groups": groups, "statuses": statuses,
+            "found_counts": found_counts,  # web W132
+            "extensions": [{"extension": e, "count": n} for e, n in sorted(extensions.items())]}
+
+
+def extension_of(row: dict[str, Any]) -> str | None:
+    """web W132: a file's extension, lower case with its dot (".pdf"), from its masked name;
+    None for anything that is not a file or has none."""
+    if row["object_type"] != "file":
+        return None
+    base = row["name"].rsplit("/", 1)[-1]
+    if "." not in base.strip("."):
+        return None
+    extension = "." + base.rsplit(".", 1)[-1].lower()
+    return extension if EXTENSION.fullmatch(extension) else None
 
 
 # --- web W114: every object, and the uploaded files -------------------------------------
 
 LIMITS = (10, 25, 50, 100, 200)  # rows per page the Data Inventory offers
+EXTENSION = re.compile(r"\.[a-z0-9]{1,10}")  # web W132
+INVENTORY_CATEGORIES = frozenset([c for c, _ in CATEGORIES] + [CUSTOM_CATEGORY[0]])  # web W132
 
 
 def all_objects(store: Store, q: str = "", offset: int = 0, limit: int = 10, *,
@@ -729,17 +766,34 @@ def all_objects(store: Store, q: str = "", offset: int = 0, limit: int = 10, *,
 UPLOAD_COVERAGE = ("scanned", "partial", "not_scanned", "failed")
 
 
-def upload_files(store: Store, q: str = "", offset: int = 0, limit: int = 10) -> dict[str, Any]:
+def upload_files(store: Store, q: str = "", offset: int = 0, limit: int = 10,
+                 found: str | None = None) -> dict[str, Any]:
     """The uploaded files as one place of their own (web W114): each upload scan's files past
     the draft, newest scan first, with a summary. Findings here are items in files (web K15) and
-    are never added to a source's values. Masked names only."""
+    are never added to a source's values. Masked names only. web W132 (08b): each file of the
+    page carries its items by data type (its latest run's); the summary counts them by category
+    and the files with items found ("yes") and with none ("no", scanned files only); `found`
+    keeps one of them."""
     files = store.inventory_upload_files()
     shapes: Counter[str] = Counter()
     coverage: Counter[str] = Counter()
     for f in files:
         shapes[_upload_shape(f)] += 1
         coverage[_upload_coverage(f)] += 1
-    matching = [f for f in files if not q or q.lower() in f["display_name"].lower()]
+
+    def has(f: dict[str, Any]) -> str | None:
+        if f["stage"] != "done":
+            return None
+        return "yes" if int(f["findings_count"]) > 0 else "no"
+
+    by_type = store.inventory_upload_type_counts()
+    by_category: Counter[str] = Counter()
+    for counts in by_type.values():
+        for entity, n in counts.items():
+            by_category[category_of(entity)] += n
+    searched = [f for f in files if not q or q.lower() in f["display_name"].lower()]
+    found_counts = {"yes": sum(has(f) == "yes" for f in searched), "no": sum(has(f) == "no" for f in searched)}
+    matching = [f for f in searched if found is None or has(f) == found]
     return {
         "summary": {
             "files": len(files), "scans": len({f["scan_id"] for f in files}),
@@ -747,15 +801,25 @@ def upload_files(store: Store, q: str = "", offset: int = 0, limit: int = 10) ->
             "findings": sum(int(f["findings_count"]) for f in files if f["stage"] == "done"),
             "coverage": {c: coverage.get(c, 0) for c in UPLOAD_COVERAGE},
             "shape": (min(shapes, key=lambda s: (-shapes[s], SHAPE_ORDER.index(s))) if shapes else None),
+            "by_category": dict(sorted(by_category.items())),  # web W132
+            "found": {"yes": sum(has(f) == "yes" for f in files), "no": sum(has(f) == "no" for f in files)},
         },
+        "found_counts": found_counts, "searched": len(searched),  # web W132: every file the search keeps
         "files": [{"file_id": f["id"], "scan_id": f["scan_id"], "scan_name": f["scan_name"],
                    "name": f["display_name"], "shape": _upload_shape(f),
                    "size_bytes": int(f["size_bytes"]), "coverage": _upload_coverage(f),
                    "findings": int(f["findings_count"]) if f["stage"] == "done" else None,
+                   "types": _upload_types(by_type.get(f["id"], {})),  # web W132
                    "scanned_ms": f["finished_ms"]}
                   for f in matching[offset:offset + limit]],
         "total": len(matching), "offset": offset, "page": limit,
     }
+
+
+def _upload_types(counts: dict[str, int]) -> list[dict[str, Any]]:
+    """web W132: a file's items by data type, most first, as an object's types read."""
+    return [{"entity": e, "name": type_name(e), "category": category_of(e), "count": n}
+            for e, n in sorted(counts.items(), key=lambda item: (-item[1], type_name(item[0])))]
 
 
 def _upload_shape(f: dict[str, Any]) -> str:

@@ -10,6 +10,7 @@ from test_inventory_api import KEYS, client  # noqa: F401  (fixture)
 from test_worker import EMAIL_TEXT, env, make_scan, make_worker  # noqa: F401  (fixture)
 
 from pii_app.api import inventory as inv
+from pii_app.api.overview import category_of
 
 
 def systems(db):
@@ -83,7 +84,8 @@ def test_uploaded_files_are_their_own_place_never_added_to_the_systems(env):  # 
     assert view["summary"] == {"files": 2, "scans": 1,
                                "size_bytes": len(EMAIL_TEXT) + len(b"nothing sensitive here\n"),
                                "findings": 1, "shape": "unstructured",
-                               "coverage": {"scanned": 2, "partial": 0, "not_scanned": 0, "failed": 0}}
+                               "coverage": {"scanned": 2, "partial": 0, "not_scanned": 0, "failed": 0},
+                               "by_category": {category_of("EMAIL"): 1}, "found": {"yes": 1, "no": 1}}  # web W132
     first, second = view["files"]
     assert (first["name"], first["scan_id"], first["findings"], first["coverage"]) == (
         "file-0.txt", scan_id, 1, "scanned")
@@ -195,3 +197,55 @@ def test_an_object_names_the_run_that_last_read_it(store):  # noqa: F811
     assert first != second and by_name["a.pdf"]["last_run"] == second
     page = {o["name"]: o for o in inv.system_objects(store, "share", inv.Filters())["objects"]}
     assert page["a.pdf"]["last_run"] == second
+
+
+# --- web W132 (08b): a source's objects by findings found, category and extension; a table's
+# columns; an uploaded file's items by data type ---------------------------------------------
+
+def test_a_source_filters_by_found_category_and_extension_and_counts_them(store):  # noqa: F811
+    share = store.ensure_source("share", "fs")
+    run(store, share, [(record("a.pdf"), [labelled("d1"), labelled("d2")]),
+                       (record("b.PDF"), [labelled("d3", entity="IBAN")]),
+                       (record("c.txt"), []), (record("notes"), []),
+                       (record("d.txt", "failed:read_error"), [])])
+    view = inv.system_objects(store, "share", inv.Filters())
+    assert view["found_counts"] == {"yes": 2, "no": 3}
+    assert inv.system_objects(store, "share", inv.Filters(), found="no")["system"]["found"] == {"yes": 2, "no": 3}
+    assert view["extensions"] == [{"extension": ".pdf", "count": 2}, {"extension": ".txt", "count": 2}]
+    names = lambda **kw: [o["name"] for o in inv.system_objects(store, "share", inv.Filters(), **kw)["objects"]]  # noqa: E731
+    assert sorted(names(found="no")) == ["c.txt", "d.txt", "notes"]
+    assert sorted(names(extension=".pdf")) == ["a.pdf", "b.PDF"]  # the extension in lower case
+    assert names(category=category_of("IBAN")) == ["b.PDF"]
+    failed = inv.system_objects(store, "share", inv.Filters(), status="failed")
+    assert failed["found_counts"] == {"yes": 0, "no": 1}  # under the status chosen
+    only_found = inv.system_objects(store, "share", inv.Filters(), found="yes")
+    assert only_found["statuses"] == {"discovered": 2, "partly_read": 0, "failed": 0}  # under found
+    assert inv.extension_of({"object_type": "table", "name": "x.csv"}) is None
+    assert inv.extension_of({"object_type": "file", "name": "dir.v2/README"}) is None
+
+
+def test_a_table_carries_its_columns_listed_and_read(store):  # noqa: F811
+    db = store.ensure_source("core", "sql")
+    run(store, db, [(record("people", metadata={"kind": "table", "column_names": ["id", "email", "photo"],
+                                                "binary_columns_skipped": ["photo"]}), []),
+                    (record("cards", "metadata_only", {"kind": "table", "column_names": ["pan", "cvv"]}), [])])
+    by_name = {o["name"]: o for o in inv.system_objects(store, "core", inv.Filters())["objects"]}
+    assert by_name["people"]["elements"] == {"listed": 3, "read": 2}
+    assert by_name["cards"]["elements"] == {"listed": 2, "read": 0}  # column names only: none read
+
+
+def test_an_uploaded_file_carries_its_items_by_type_and_filters_by_found(env):  # noqa: F811
+    db, storage = env
+    make_scan(db, storage, [EMAIL_TEXT, b"nothing sensitive here\n"])
+    assert make_worker(db, storage).run_once() is True
+    view = inv.upload_files(db)
+    assert view["found_counts"] == {"yes": 1, "no": 1} and view["searched"] == 2
+    first, second = view["files"]
+    assert [(t["entity"], t["count"]) for t in first["types"]] == [("EMAIL", 1)] and second["types"] == []
+    assert [f["name"] for f in inv.upload_files(db, found="no")["files"]] == ["file-1.txt"]
+
+
+@pytest.mark.parametrize("path", ["/v1/inventory/sources/share?category=nope", "/v1/inventory/sources/share?ext=pdf",
+                                  "/v1/inventory/sources/share?found=maybe"])  # uploads are off on this client
+def test_the_new_filters_are_checked(client, path):  # noqa: F811
+    assert client.get(path, headers={"X-API-Key": KEYS["viewer"]}).status_code == 422

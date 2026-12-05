@@ -1876,6 +1876,9 @@ td.rs-type.cell-first { padding-left: 36px; }
 .inv-toolbar form { flex: 0 1 360px; min-width: 0; }
 .inv-toolbar .dsg-searchfield { width: 100%; }
 .inv-toolbar-right { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* web W132 (08b): status, file type and category, under the search and the chips */
+.inv-selects { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.inv-selects:empty { display: none; }
 .inv-eco .inv-filters { padding: 0 12px 4px; }
 .inv-eco .inv-table { box-shadow: var(--ring-hairline); border-radius: 0 0 var(--app-radius) var(--app-radius);
   padding: 0; }

@@ -72,6 +72,9 @@ export function useInventoryQuery(): [InventoryQuery, (patch: Partial<InventoryQ
     // web W130: the Data Sources tab's order (confidential, most first, when unset)
     sort: ["coverage", "elements"].includes(params.get("sort") ?? "") ? params.get("sort") as SourceSort : undefined,
     dir: params.get("dir") === "asc" || params.get("dir") === "desc" ? params.get("dir") as "asc" | "desc" : undefined,
+    // web W132: a source's own filters; the API refuses an unknown category or extension
+    found: params.get("found") === "yes" || params.get("found") === "no" ? params.get("found") as "yes" | "no" : undefined,
+    category: get("category") as InventoryQuery["category"], ext: get("ext"),
   };
   const update = (patch: Partial<InventoryQuery>) => {
     const next = { ...query, ...("offset" in patch && !("limit" in patch) ? {} : { offset: undefined }), ...patch };
