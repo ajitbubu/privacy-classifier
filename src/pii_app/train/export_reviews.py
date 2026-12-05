@@ -87,8 +87,7 @@ def upload_examples(store: Any, storage: Any, limits: Any,
 def source_examples(job: Any, store: Any, pipeline: Any, keyring: Any, settings: Any,
                     counts: Counter[str]) -> Iterator[dict[str, Any]]:
     """Label-0 examples from false-positive marks on review-band findings of one job."""
-    from ..connectors.base import mask_locator
-    from ..connectors.sql import TableParts
+    from ..connectors.base import Parts, mask_locator
     from ..jobs.jobs import asset_documents, build_connector
     from ..schema import ScanError
 
@@ -110,8 +109,8 @@ def source_examples(job: Any, store: Any, pipeline: Any, keyring: Any, settings:
                 continue
             try:
                 documents, _coverage, _extra = asset_documents(connector, ref, settings, scanning)
-                if isinstance(documents, TableParts):  # gap T115: as before, too large to export
-                    raise ScanError("sql_table_too_large")
+                if isinstance(documents, Parts):  # gap T115: as before, too large to export
+                    raise ScanError(documents.refused)
                 documents = list(documents)  # a record file is read lazily; fail here, not later
             except Exception:  # never a message: it can hold values
                 counts["skipped_asset_unreadable"] += len(rows)

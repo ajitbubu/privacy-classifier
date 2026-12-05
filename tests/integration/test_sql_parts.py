@@ -194,8 +194,9 @@ def test_a_value_seen_in_two_parts_keeps_its_highest_score(tmp_path):
 
 @pytest.mark.parametrize("rows", [120_000])
 def test_a_table_past_a_million_cells_is_read_in_bounded_memory(env, db_url, monkeypatch, rows):  # noqa: F811
-    """The S5 proof, on the Docker servers (about 80 s a server). Measured on SQLite 2026-12-05:
-    a peak of 38 MB for 1.08 M cells and again for 2.16 M; one read of 1.08 M cells, 451 MB."""
+    """The S5 proof with the real limits, on the Docker servers (about 90 s a server). Measured
+    on SQLite 2026-12-05: a peak of 38 MB for 1.08 M cells and again for 2.16 M (parts of 5,000
+    rows); one read of 1.08 M cells, 451 MB."""
     if db_url.startswith("sqlite"):
         pytest.skip("the million-cell proof runs on the database servers")
     engine = admin_engine(db_url)
@@ -212,8 +213,7 @@ def test_a_table_past_a_million_cells_is_read_in_bounded_memory(env, db_url, mon
     engine.dispose()
     settle(db_url)
     try:
-        monkeypatch.setattr(sql_mod, "MAX_CELLS", 45_009)  # 9 text columns: 5,000 rows a part
-        j = job(env, mode="full", include=["big"])
+        j = job(env, mode="full", include=["big"])  # the real MAX_CELLS and PART_CELLS
         tracemalloc.start()
         try:
             outcome = run(env, j)
@@ -224,7 +224,8 @@ def test_a_table_past_a_million_cells_is_read_in_bounded_memory(env, db_url, mon
         table = assets(env, j)[0]["big"]
         assert rows * 9 > 1_000_000  # past the one-read cap
         assert table.coverage == "full" and table.asset_metadata["rows_read"] == rows
-        assert table.asset_metadata["read_in_parts"] == rows // 5_000 + 1
+        size = sql_mod.PART_CELLS // 9 - 1
+        assert table.asset_metadata["read_in_parts"] == rows // size + 1
         # a part at a time: the whole table's rows and documents would be several hundred MB
         assert peak < 120_000_000, peak
     finally:

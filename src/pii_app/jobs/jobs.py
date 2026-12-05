@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from ..audit.keys import KeyRing
 from ..audit.normalize import NORMALIZATION_VERSION
-from ..connectors.base import AssetReadError, AssetRef, SourceError, discovery, mask_locator
+from ..connectors.base import AssetReadError, AssetRef, Parts, SourceError, discovery, mask_locator
 from ..connectors.fs import FsConnector
 from ..connectors.sql import TableParts
 from ..detectors.merge import MERGE_VERSION
@@ -1264,10 +1264,10 @@ def run_job(
             store.run_progress(lease, listing.total, done, found)
             if outcome.get("failure"):
                 failures[outcome["failure"]] += 1
-            for item in outcome.get("new", []):
-                new_by_entity[item.entity] += 1
-                new_by_tier[item.internal_label] += 1
-            if outcome.get("new"):
+            for (entity, label), count in _new_counts(outcome).items():
+                new_by_entity[entity] += count
+                new_by_tier[label] += count
+            if outcome.get("new") or outcome.get("new_counts"):
                 new_asset_ids.append(outcome["asset_id"])
                 new_locators.append(locator)
             if outcome.get("drift"):
@@ -1482,33 +1482,40 @@ def asset_documents(connector: Any, ref: AssetRef, settings: Settings,
         if _records_created(ref.filename) else {}
 
 
-def _scan_parts(store: Store, lease: Any, parts: TableParts, pipeline: Pipeline,
+def _scan_parts(store: Store, lease: Any, parts: Parts, pipeline: Pipeline,
                 keyring: KeyRing, ref: AssetRef, locator: str, config_hash: str, previous: Any,
                 rules: Any, now_ms: int, looked_for: set[str] | None) -> dict[str, Any]:
-    """gap T115: a table too large for one read, read and committed a part at a time. The column
-    labels come from a sample of the table; while parts remain its coverage is reading:k/n (never
-    complete, so what earlier reads found stays unverified, never not detected), and the last
-    part writes the whole table's coverage, which retires what no part saw again. The tier,
-    column entities and retention row counts are those of every part together."""
+    """gap T115: an object too large for one read (a table, a collection), read and committed a
+    part at a time. A table's column labels come from a sample of it; while parts remain the
+    object's coverage is reading:k/n (never complete, so what earlier reads found stays
+    unverified, never not detected), and the last part writes the whole object's coverage, which
+    retires what no part saw again. The tier, column entities and retention row counts are
+    those of every part together."""
     def mask(name: str) -> str:
         return mask_locator(name, keyring.fingerprint)
 
-    sample, sampled = parts.sample()
-    labels = pipeline.table_labels(sample, keyring.fingerprint, sampled["column_profile"])
-    del sample, sampled
+    labels: dict[str, list[str]] | None = None
+    if isinstance(parts, TableParts):
+        sample, sampled = parts.sample()
+        labels = pipeline.table_labels(sample, keyring.fingerprint, sampled["column_profile"])
+        del sample, sampled
     narrowed = looked_for is not None and previous is not None
     held = previous is not None and not previous.coverage.startswith("failed")
     internal: set[str] = set()
     entities: set[str] = set()
     columns: dict[str, set[str]] = {}
     retention: dict[str, dict[str, int]] = {}
-    rows_read = nulls = found = 0
-    new: list[Any] = []
-    seen: set[tuple[Any, ...]] = set()
+    counts = dict.fromkeys(parts.counted, 0)
+    found = 0
+    new: Counter[tuple[str, str]] = Counter()  # counts, never the findings: memory stays a part's
     recorded_hash = config_hash if looked_for is None else hashlib.sha256(
         f"{config_hash}:some_types".encode()).hexdigest()
     for part in parts:
-        stored = pipeline.scan_table_part(part.documents, keyring.fingerprint, labels)
+        if labels is not None:
+            stored = pipeline.scan_table_part(part.documents, keyring.fingerprint, labels)
+        else:
+            stored = [item for document in part.documents
+                      for item in pipeline.scan_document_split(document, keyring.fingerprint)]
         if looked_for is not None:
             stored = [item for item in stored if item.entity in looked_for]
         found += len(stored)
@@ -1521,22 +1528,23 @@ def _scan_parts(store: Store, lease: Any, parts: TableParts, pipeline: Pipeline,
             summed = retention.setdefault(rule, {})
             for name, count in counts.items():
                 summed[name] = summed.get(name, 0) + count
-        rows_read += part.extra["rows_read"]
-        nulls += part.extra["null_cells"]
+        for name in parts.counted:
+            counts[name] += part.extra[name]
         partial = not part.last or narrowed
         tier = tier_for(internal)
         if partial and previous is not None and previous.tier in TIER_ORDER \
                 and TIER_ORDER.index(previous.tier) < TIER_ORDER.index(tier):
             tier = previous.tier  # as a sample: earlier findings stay until the read is whole
         column_entities = {column: sorted(kept) for column, kept in columns.items()}
-        if partial and held:
+        if partial and held and "column_names" in base:
             for column, kept in previous.asset_metadata.get("column_entities", {}).items():
                 if column in base["column_names"]:
                     column_entities[column] = sorted(set(column_entities.get(column, []))
                                                      | set(kept))
-        metadata = {**base, **part.extra, "rows_read": rows_read, "null_cells": nulls,
-                    "column_labels": labels, "column_entities": column_entities,
-                    "read_in_parts": part.number, "snapshot": False}
+        metadata: dict[str, Any] = {**base, **part.extra, **counts,
+                                    "read_in_parts": part.number, "snapshot": False}
+        if labels is not None:  # a table (gap T46)
+            metadata.update(column_labels=labels, column_entities=column_entities)
         if retention:
             metadata["retention_rows"] = retention
         kept_entities = entities | (_held_entities(store, previous)
@@ -1548,15 +1556,26 @@ def _scan_parts(store: Store, lease: Any, parts: TableParts, pipeline: Pipeline,
             locator=locator, asset_digest=ref.digest, scan_config_hash=recorded_hash,
             coverage=coverage, tier=tier, metadata=metadata,
         ), stored, looked_for=looked_for)
+        seen: set[tuple[Any, ...]] = set()  # a value is new in one part only (record_asset)
         for item in stored:
             key = (item.structural_path, item.entity,
                    item.fingerprint.digest if item.fingerprint is not None else "")
             if key in result["new_keys"] and key not in seen:
                 seen.add(key)
-                new.append(item)
-    return {"result": "scanned", "asset_id": result["asset_id"], "new": new,
-            "drift": _schema_drift(previous, metadata), "found": found,
-            "first_seen": previous is None, "retention": metadata.get("retention", [])}
+                new[(item.entity, item.internal_label)] += 1
+        del stored, seen
+    table = labels is not None
+    return {"result": "scanned", "asset_id": result["asset_id"], "new_counts": new,
+            "drift": _schema_drift(previous, metadata) if table else None, "found": found,
+            "first_seen": previous is None and table, "retention": metadata.get("retention", [])}
+
+
+def _new_counts(outcome: dict[str, Any]) -> Counter[tuple[str, str]]:
+    """New findings by (entity, internal label): an object read in parts (gap T115) reports
+    counts, every other its new findings."""
+    if "new_counts" in outcome:
+        return cast(Counter[tuple[str, str]], outcome["new_counts"])
+    return Counter((item.entity, item.internal_label) for item in outcome.get("new", []))
 
 
 def _records_created(filename: str) -> bool:
@@ -1615,7 +1634,7 @@ def _scan_asset(store: Store, lease: Any, connector: Any, pipeline: Pipeline, ke
     try:
         stored: list[Any] = []
         documents, scanned, extra = asset_documents(connector, ref, settings, pipeline)
-        if isinstance(documents, TableParts):  # gap T115: too large for one read
+        if isinstance(documents, Parts):  # gap T115: too large for one read
             return _scan_parts(store, lease, documents, pipeline, keyring, ref, locator,
                                config_hash, previous, rules, now_ms, looked_for)
         if scanned is not None:

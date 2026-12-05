@@ -91,7 +91,7 @@ import sqlalchemy as sa
 
 from ..extract.core import MAX_CELLS, _batched, table_segments
 from ..schema import Document, ScanError
-from .base import AssetReadError, AssetRef, SourceError, read_secret
+from .base import AssetReadError, AssetRef, Part, Parts, SourceError, read_secret
 
 STATEMENT_TIMEOUT_MS = 60_000
 EXACT_COUNT_LIMIT = 1_000_000  # above this estimate, no count(*), no sort
@@ -105,6 +105,9 @@ _TDS_LOCK = threading.Lock()
 _TDS_SECTIONS: dict[str, str] = {}
 _TDS_DIR: list[str] = []
 SAMPLE_OVERDRAW = 3  # TABLESAMPLE picks pages, not rows: ask for more than needed
+# gap T115: cells a part of a table read in parts holds; a tenth of the one-read cap, so a
+# worker's memory stays near 100 MB a part rather than the cap's
+PART_CELLS = 100_000
 
 # Column-name rules for metadata_only mode, matched against the name's
 # lower-case words (split on anything that is not a letter or digit).
@@ -643,17 +646,7 @@ def after(key: list[Any], last: tuple[Any, ...]) -> Any:
 
 
 @dataclass
-class TablePart:
-    """One part of a table read in parts: its documents and extra metadata, as scan() gives
-    them, and whether it is the last."""
-    number: int
-    documents: list[Document]
-    extra: dict[str, Any]
-    last: bool
-
-
-@dataclass
-class TableParts:
+class TableParts(Parts):
     """gap T115: a table too large for one read, read in key ranges. sample() is the sampled
     mode's read, for the column labels; iterating gives the parts in key order, each at most
     MAX_CELLS cells read in its own short transaction, so rows that change between parts may be
@@ -667,11 +660,14 @@ class TableParts:
     whole: str
     extra: dict[str, Any]
     raw: set[str] = field(default_factory=set)  # columns found holding bytes, left out from then on
+    counted = ("rows_read", "null_cells")
+    refused = "sql_table_too_large"
 
     @property
     def size(self) -> int:
-        """Rows a part holds: with its header row, at most MAX_CELLS cells (table_segments)."""
-        return max(1, MAX_CELLS // len(self.textual) - 1)
+        """Rows a part holds: with its header row, at most PART_CELLS cells and never more than
+        MAX_CELLS (table_segments)."""
+        return max(1, min(PART_CELLS, MAX_CELLS) // len(self.textual) - 1)
 
     @property
     def expected(self) -> int:
@@ -704,7 +700,7 @@ class TableParts:
                                           mask=self.connector.mask, retention_rules=[], now_ms=0)
         return documents, extra
 
-    def __iter__(self) -> Iterator[TablePart]:
+    def __iter__(self) -> Iterator[Part]:
         width, last, number = len(self.textual), None, 0
         while True:
             number += 1
@@ -723,7 +719,7 @@ class TableParts:
                 columns, values, self.total, False, self.whole, {}, mask=self.connector.mask,
                 retention_rules=self.connector.retention_rules, now_ms=self.connector.now_ms)
             extra.pop("column_profile", None)
-            yield TablePart(number, documents, extra, len(rows) < self.size)
+            yield Part(number, documents, extra, len(rows) < self.size)
             if len(rows) < self.size:
                 return
 

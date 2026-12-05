@@ -177,9 +177,11 @@ def test_metadata_only_keeps_field_paths_and_no_value(server):
     assert "example.com" not in json.dumps(extra)
 
 
-def test_a_collection_over_the_limit_is_refused_not_cut(server, monkeypatch):
+def test_a_sample_over_the_limit_is_refused_not_cut(server, monkeypatch):
+    # gap T115: a full read past the limit is read in _id ranges instead
+    # (tests/integration/test_mongodb_parts.py); a sample is still refused, never cut
     monkeypatch.setattr(mongodb, "MAX_BYTES", 200)
-    c = connector(server, mode="full")
+    c = connector(server, mode="sampled")
     ref = next(r for r in c.list_assets() if r.locator == "crm.customers")
     with pytest.raises(ScanError) as error:
         c.scan(ref)

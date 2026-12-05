@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from ..detectors.detect import RuleDetector
-from ..schema import Anchor, Fingerprint, Segment
+from ..schema import Anchor, Document, Fingerprint, Segment
 
 
 class AssetReadError(Exception):
@@ -52,6 +52,40 @@ class Connector(Protocol):
 # gap T113 (scale plan §4.1, S3): a source's listing a page at a time, so a run reads one page
 # before it asks for the next and its memory does not grow with the number of objects.
 PAGE_SIZE = 1000
+
+
+@dataclass
+class Part:
+    """gap T115: one part of an object read in parts (a table's key range, a collection's _id
+    range): its documents and extra metadata, and whether it is the last."""
+    number: int
+    documents: list[Document]
+    extra: dict[str, Any]
+    last: bool
+
+
+class Parts:
+    """gap T115: an object too large for one read, read and committed a part at a time
+    (jobs._scan_parts). Iterating gives its parts in order; each is read on its own, so the
+    object is never read as a snapshot."""
+    counted: tuple[str, ...] = ()  # the parts' extra counters summed for the whole object
+    refused: str = ""  # the code an object too large for one read had before (the review export)
+
+    @property
+    def expected(self) -> int:
+        """How many parts the object should take (an estimate until the last is read)."""
+        raise NotImplementedError
+
+    def coverage(self) -> str:
+        """The object's coverage once every part is read."""
+        raise NotImplementedError
+
+    def metadata(self) -> dict[str, Any]:
+        """The object's own extra metadata (not a part's counters)."""
+        raise NotImplementedError
+
+    def __iter__(self) -> Iterator[Part]:
+        raise NotImplementedError
 
 
 @dataclass(frozen=True)

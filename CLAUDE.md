@@ -197,7 +197,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     EXACT_COUNT_LIMIT is estimated from the catalogue and sampled with TABLESAMPLE; on MySQL
     and MariaDB from information_schema, with a RAND() filter) | full (a table past MAX_CELLS with a
     primary or unique NOT NULL key read in key ranges, sql.TableParts, each part committed on its own
-    and the coverage reading:k/n until the last; labels from a sample; gap T115) |
+    and the coverage reading:k/n until the last; parts of PART_CELLS, 100k cells; labels from a
+    sample; gap T115) |
     metadata_only (column names only, tier NAME_BASED_CANDIDATE, never findings);
     read-only connection, URL from a secret file, binary columns skipped (and columns whose
     values are bytes: spatial types); MySQL and MariaDB through PyMySQL (`mysql` extra; gap T57);
@@ -220,7 +221,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     pages) | metadata_only; faults by RFC exception name, their text never kept; defusedxml, no DTD;
     not yet run on a real system
   - mongodb.py (`mongodb` extra, pymongo; gap T56): one asset per collection (not system
-    databases, system.* or views); sampled ($sample) | full | metadata_only (field paths);
+    databases, system.* or views); sampled ($sample) | full (past MAX_BYTES read in `_id` ranges of
+    1 MiB, CollectionParts, each part committed; mixed `_id` types refused; gap T115) | metadata_only (field paths);
     each document a JSON line through the JSONL extraction (field paths, never an id);
     binary values left out; URL from a secret file; no drift alerts or retention by field
   - s3.py (`s3` extra): S3 and S3-compatible stores; etag skip; JSON key file or the
