@@ -22,6 +22,8 @@ import type {
   FolderListing,
   Health,
   InventoryObjectsPage,
+  ElementReviewBody,
+  ObjectElements,
   InventoryOwner,
   InventoryPage,
   InventoryQuery,
@@ -222,6 +224,11 @@ export const api = {
     request<InventoryObjectsPage>("GET", `/v1/inventory/objects?${inventoryParams(query)}`),
   inventoryUploads: (query: { q?: string; offset?: number; limit?: number }) =>
     request<InventoryUploadsPage>("GET", `/v1/inventory/uploads?${inventoryParams(query)}`),
+  // web W121: an object's elements and a reviewer's decision on one
+  objectElements: (name: string, object: string) =>
+    request<ObjectElements>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}/elements?object=${encodeURIComponent(object)}`),
+  reviewElement: (name: string, body: ElementReviewBody) =>
+    request<unknown>("PUT", `/v1/inventory/sources/${encodeURIComponent(name)}/elements/review`, body),
   inventorySystem: (name: string, query: InventoryQuery) =>
     request<InventorySystemPage>("GET", `/v1/inventory/sources/${encodeURIComponent(name)}?${inventoryParams(query)}`),
   setSourceOwner: (name: string, owner: string) =>

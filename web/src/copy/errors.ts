@@ -221,6 +221,11 @@ const TABLE: Record<string, ErrorCopy> = {
   residency_invalid: { title: "Data residency can be up to 100 characters.", fix: "Shorten it, for example India or EU (Frankfurt)." },
   inventory_unknown_application: { title: "This link names an application that no longer exists.", fix: "Select Clear Filters." },
   inventory_unknown_hosting: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
+  // web W121: an object's elements
+  object_not_found: { title: "This object isn't in the source's latest read.", fix: "Reload the page." },
+  element_not_found: { title: "That element isn't in this object any more.", fix: "Reload the page." },
+  element_reason_required: { title: "Say why it isn't personal data.", fix: "Add a reason, then mark it again." },
+  element_review_conflict: { title: "Someone else reviewed this element at the same moment.", fix: "Reload the page and check their decision." },
   inventory_unknown_type: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_kind: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },
   inventory_unknown_shape: { title: "This link has a filter the inventory doesn't know.", fix: "Select Clear Filters." },

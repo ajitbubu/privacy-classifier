@@ -507,6 +507,8 @@ ROUTES_NEEDING_A_KEY = [
     ("GET", "/v1/inventory"), ("GET", "/v1/inventory/sources/n"), ("GET", "/v1/inventory/export"),  # web W62
     ("GET", "/v1/inventory/sources/n/objects"),  # web W113
     ("GET", "/v1/inventory/objects"), ("GET", "/v1/inventory/uploads"),  # web W114
+    ("GET", "/v1/inventory/sources/n/elements"),  # web W121
+    ("PUT", "/v1/inventory/sources/n/elements/review"),  # web W121
 ]
 # Signing in is the one route that takes no key header or cookie: the key is its body.
 PUBLIC_ROUTES = [("POST", "/v1/session")]

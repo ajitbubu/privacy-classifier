@@ -209,6 +209,8 @@ suppressions = sa.Table(
     sa.Column("reason", sa.String(500), nullable=False),
     sa.Column("actor", sa.String(200), nullable=False),
     sa.Column("created_ms", sa.BigInteger, nullable=False),
+    # web W121: the element review whose rejection made this mark (its undo lifts only these)
+    sa.Column("element_review_id", sa.String(36), nullable=True),
 )
 
 # Every suppression set or lifted, with who and when.
@@ -627,6 +629,36 @@ source_context = sa.Table(
     sa.Column("set_ms", sa.BigInteger, nullable=False),
 )
 HOSTINGS = ("on_prem", "cloud", "this_computer")
+
+# web W121: a reviewer's decision on a data element of a connected source's object (a column or
+# field path, or a data type within a file), and every decision in a history.
+element_reviews = sa.Table(
+    "element_reviews", metadata,
+    sa.Column("id", sa.String(36), primary_key=True),
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), nullable=False),
+    sa.Column("object_key", sa.String(300), nullable=False),
+    sa.Column("structural_path", sa.String(1000), nullable=False),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("decision", sa.String(20), nullable=False),  # confirmed | rejected
+    sa.Column("reason", sa.String(500), nullable=True),  # typed by the reviewer: never logged
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+    sa.UniqueConstraint("source_id", "object_key", "structural_path", "entity",
+                        name="uq_element_reviews_element"),
+)
+element_review_events = sa.Table(
+    "element_review_events", metadata,
+    sa.Column("id", sa.Integer, primary_key=True, autoincrement=True),
+    sa.Column("source_id", sa.String(36), sa.ForeignKey("sources.id"), nullable=False),
+    sa.Column("object_key", sa.String(300), nullable=False),
+    sa.Column("structural_path", sa.String(1000), nullable=False),
+    sa.Column("entity", sa.String(100), nullable=False),
+    sa.Column("decision", sa.String(20), nullable=False),  # confirmed | rejected | none
+    sa.Column("reason", sa.String(500), nullable=True),
+    sa.Column("actor", sa.String(200), nullable=False),
+    sa.Column("created_ms", sa.BigInteger, nullable=False),
+)
+ELEMENT_DECISIONS = ("confirmed", "rejected", "none")
 RESIDENCY_MAX = 100
 
 # web W62: coverage values that mean every value that could hold a finding was read (a table
@@ -2562,8 +2594,9 @@ class Store:
                 return values
         except sa.exc.IntegrityError:  # already suppressed (the finding exists: checked above)
             with self._read() as conn:
-                row = conn.execute(
-                    sa.select(suppressions).where(suppressions.c.finding_id == finding_id)
+                row = conn.execute(  # the same keys as a first mark (web W121's link left out)
+                    sa.select(*(suppressions.c[key] for key in values))
+                    .where(suppressions.c.finding_id == finding_id)
                 ).first()
             if row is None:  # lifted again in between, or another constraint: never hidden
                 raise
@@ -2579,6 +2612,98 @@ class Store:
             conn.execute(suppression_events.insert().values(
                 finding_id=finding_id, action="lift", reason=None, actor=actor,
                 created_ms=self.clock()))
+
+    # --- web W121: element reviews ------------------------------------------------
+
+    def element_finding_counts(self, source_id: str, asset_ids: list[str]) -> list[dict[str, Any]]:
+        """One object's standing findings (as inventory_finding_counts decides) counted per
+        structural path, data type, validation code, current and marked not sensitive. Codes and
+        counts only; never a value."""
+        current = (findings.c.last_seen_run_id == assets.c.last_scanned_run_id)
+        suppressed = sa.exists().where(suppressions.c.finding_id == findings.c.id)
+        current_flag = sa.case((current, 1), else_=0).label("current")
+        suppressed_flag = sa.case((suppressed, 1), else_=0).label("suppressed")
+        keys: list[Any] = [findings.c.structural_path, findings.c.entity, findings.c.validation,
+                           current_flag, suppressed_flag]
+        query = (sa.select(*keys, sa.func.count().label("count"))
+                 .join(assets, findings.c.asset_id == assets.c.id)
+                 .where(assets.c.source_id == source_id)
+                 .where(assets.c.id.in_(asset_ids))
+                 .where(self._listed_now())
+                 .where(sa.or_(current, assets.c.coverage.notin_(COMPLETE_COVERAGES)))
+                 .group_by(*keys))
+        with self._read() as conn:
+            rows = [dict(r._mapping) for r in conn.execute(query).all()]
+        return [{**row, "current": bool(row["current"]), "suppressed": bool(row["suppressed"]),
+                 "count": int(row["count"])} for row in rows]
+
+    def element_reviews_of(self, source_id: str, object_key: str) -> list[dict[str, Any]]:
+        with self._read() as conn:
+            return [dict(r._mapping) for r in conn.execute(
+                sa.select(element_reviews).where(element_reviews.c.source_id == source_id)
+                .where(element_reviews.c.object_key == object_key)).all()]
+
+    def review_element(self, *, name: str, kind: str, source_id: str, object_key: str,
+                       asset_ids: list[str], path: str, entity: str, decision: str,
+                       reason: str | None, actor: str) -> dict[str, Any] | None:
+        """web W121: set (confirmed, rejected) or clear (none) a reviewer's decision on one
+        element. A rejection marks every finding of the element in the object not sensitive
+        (those not marked already), linked to the review; replacing or clearing a decision lifts
+        only those marks. Each decision is kept in element_review_events and is a source event."""
+        if decision not in ELEMENT_DECISIONS:
+            raise StoreError("element_decision_invalid")
+        now = self.clock()
+        where = sa.and_(element_reviews.c.source_id == source_id,
+                        element_reviews.c.object_key == object_key,
+                        element_reviews.c.structural_path == path,
+                        element_reviews.c.entity == entity)
+        try:
+            with self.engine.begin() as conn:
+                existing = conn.execute(sa.select(element_reviews.c.id).where(where)).first()
+                if existing is None and decision == "none":
+                    return None
+                if existing is not None:
+                    self._lift_element_marks(conn, str(existing.id), actor, now)
+                    conn.execute(element_reviews.delete().where(element_reviews.c.id == existing.id))
+                row: dict[str, Any] | None = None
+                if decision != "none":
+                    review_id = str(uuid.uuid4())
+                    row = dict(id=review_id, source_id=source_id, object_key=object_key,
+                               structural_path=path, entity=entity, decision=decision,
+                               reason=reason, actor=actor, created_ms=now)
+                    conn.execute(element_reviews.insert().values(**row))
+                    if decision == "rejected":
+                        self._mark_element(conn, review_id, asset_ids, path, entity,
+                                           reason or "", actor, now)
+                conn.execute(element_review_events.insert().values(
+                    source_id=source_id, object_key=object_key, structural_path=path,
+                    entity=entity, decision=decision, reason=reason, actor=actor, created_ms=now))
+                self._source_event(conn, name, kind, "element_reviewed", decision, actor)
+                return row
+        except sa.exc.IntegrityError:  # another reviewer's decision landed first
+            raise StoreError("element_review_conflict") from None
+
+    def _mark_element(self, conn: Any, review_id: str, asset_ids: list[str], path: str,
+                      entity: str, reason: str, actor: str, now: int) -> None:
+        marked = sa.exists().where(suppressions.c.finding_id == findings.c.id)
+        ids = [str(r[0]) for r in conn.execute(
+            sa.select(findings.c.id).where(findings.c.asset_id.in_(asset_ids))
+            .where(findings.c.structural_path == path).where(findings.c.entity == entity)
+            .where(~marked)).all()]
+        for finding_id in ids:
+            values = dict(finding_id=finding_id, reason=reason, actor=actor, created_ms=now)
+            conn.execute(suppressions.insert().values(element_review_id=review_id, **values))
+            conn.execute(suppression_events.insert().values(action="suppress", **values))
+
+    def _lift_element_marks(self, conn: Any, review_id: str, actor: str, now: int) -> None:
+        ids = [str(r[0]) for r in conn.execute(
+            sa.select(suppressions.c.finding_id)
+            .where(suppressions.c.element_review_id == review_id)).all()]
+        if ids:
+            conn.execute(suppressions.delete().where(suppressions.c.finding_id.in_(ids)))
+        for finding_id in ids:
+            conn.execute(suppression_events.insert().values(
+                finding_id=finding_id, action="lift", reason=None, actor=actor, created_ms=now))
 
     def suppressions_for_source(self, source_id: str) -> list[Any]:
         with self._read() as conn:

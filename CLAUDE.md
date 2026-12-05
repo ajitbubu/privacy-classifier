@@ -316,6 +316,12 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   recorded size, and the uploaded files as their own row and page (GET /v1/inventory/uploads,
   never added into the sources, web K15); the Data Ecosystem redesign (web W115): discovery status counts and filters (inventory.STATUSES),
   per-type finding counts and an object's data types in a dialog
+- api/elements.py (web W121): a data object's elements (structural path and data type; a file's data
+  types): identified, confirmed (a check as Strict counts evidence, context/column acceptance or a
+  format_valid check; or a reviewer), tagged (the policy file at PII_POLICY_PATH, policy/engine.py,
+  data type and source type; no file says so, a broken one is that error); a reviewer's Not
+  Sensitive on an element suppresses its findings linked to the review (store element_reviews,
+  element_review_events, suppressions.element_review_id, migration 0037), its undo lifts only those
 - Suppressions (reviewer false-positive marks): /v1/findings/{id}/suppression and
   /v1/sources/{job}/suppressions in api.py; named key only; never lower a tier
 

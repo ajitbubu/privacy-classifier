@@ -112,6 +112,7 @@ from ..transform.report_pdf import scan_report_pdf
 from ..transform.results import results
 from ..transform.vault import VaultError, build_vault
 from . import inventory_export
+from .elements import element_exists, object_elements
 from .findings import export_csv, finding_detail, list_findings
 from .inventory import (
     GROUPS,
@@ -246,6 +247,7 @@ REVIEWER_WRITES = frozenset({
     ("POST", _UPLOAD + "/{scan_id}/files/{scan_file_id}/detection-preview"),  # gap T74
     ("PUT", "/v1/findings/{finding_id}/suppression"),
     ("DELETE", "/v1/findings/{finding_id}/suppression"),
+    ("PUT", "/v1/inventory/sources/{name}/elements/review"),  # web W121
     ("POST", "/v1/reports"),  # web W21: a report reads; making one is a reviewer's
 })
 
@@ -2419,6 +2421,55 @@ def get_scan_objects(name: str, store: Store = Depends(job_store)) -> Any:
     if view is None:
         raise HTTPException(404, "source_not_found")
     return view
+
+
+# --- web W121: a data object's elements, and a reviewer's decision on one ----------------
+
+class ElementReviewBody(BaseModel):
+    object: str = Field(min_length=1, max_length=300)
+    path: str = Field(max_length=1000)  # empty: a data type within a file
+    entity: str = Field(min_length=1, max_length=100)
+    decision: Literal["confirmed", "rejected", "none"]
+    reason: str | None = Field(default=None, max_length=500)
+
+
+@app.get("/v1/inventory/sources/{name}/elements", dependencies=[Depends(authenticate)],
+         response_model=None)
+def get_object_elements(request: Request, name: str,
+                        object_key: str = Query(alias="object", min_length=1, max_length=300),
+                        store: Store = Depends(job_store)) -> Any:
+    view = object_elements(store, name, object_key, request.app.state.settings.policy_path)
+    if view is None:
+        raise HTTPException(404, "object_not_found")
+    return view
+
+
+@app.put("/v1/inventory/sources/{name}/elements/review", response_model=None)
+def review_object_element(name: str, body: ElementReviewBody, actor: str = Depends(named_actor),
+                          store: Store = Depends(job_store)) -> Any:
+    """Confirm, reject (Not Sensitive: marks the element's findings, reason required) or clear
+    a reviewer's decision on one element. The reason is returned, never logged."""
+    reason = (body.reason or "").strip() or None
+    if body.decision == "rejected" and reason is None:
+        raise HTTPException(422, "element_reason_required")
+    if not is_data_type(body.entity):
+        raise HTTPException(422, "inventory_unknown_type")
+    found = element_exists(store, name, body.object, body.path, body.entity)
+    if found is None:
+        raise HTTPException(404, "element_not_found")
+    system, base = found
+    try:
+        row = store.review_element(name=name, kind=system["kind"], source_id=system["source_id"],
+                                   object_key=base.key, asset_ids=base.asset_ids, path=body.path,
+                                   entity=body.entity, decision=body.decision,
+                                   reason=reason if body.decision == "rejected" else None,
+                                   actor=actor)
+    except StoreError as exc:
+        raise HTTPException(409 if exc.code == "element_review_conflict" else 422, exc.code) from None
+    if row is None:
+        return {"decision": None}
+    return {"decision": row["decision"], "reason": row["reason"], "by": row["actor"],
+            "at_ms": row["created_ms"]}
 
 
 @app.get("/v1/inventory/export", response_model=None)

@@ -634,6 +634,27 @@ export interface InventoryObject {
   newest_ms: number | null; oldest_ms: number | null; messages: number | null;
   size_bytes: number | null; records: number | null;  // web W114: as the connector recorded them
 }
+/** web W121: one data object's elements (a column or field path and data type; a file's data
+ *  types), how each is confirmed and its tag from the policy file; never a value */
+export type ElementConfirmed = "check" | "reviewer";
+export type ElementDecision = "confirmed" | "rejected";
+export interface ElementRow {
+  path: string; entity: string; name: string; category: OverviewCategory; values: number;
+  unverified: boolean; confirmed: ElementConfirmed | null; tag: string | null;
+  review: { decision: ElementDecision; reason: string | null; by: string; at_ms: number } | null;
+  new_since_rejected: boolean;
+}
+export interface ElementPolicy { status: "not_set" | "set" | "error"; code?: string }
+export interface ObjectElements {
+  object: { key: string; name: string; object_type: string; shape: string };
+  source: { name: string; kind: string; policy_source_type: string };
+  figures: { detected: number; identified: number; confirmed: number; confirmed_by_check: number;
+             confirmed_by_reviewer: number; rejected: number; tagged: number | null };
+  policy: ElementPolicy; elements: ElementRow[];
+}
+export interface ElementReviewBody {
+  object: string; path: string; entity: string; decision: ElementDecision | "none"; reason?: string;
+}
 /** web W115: an object's discovery status (inventory.STATUSES) */
 export type InventoryStatus = "discovered" | "partly_read" | "failed";
 /** web W114: the Data Objects tab, every object of the scanned systems; web W115: with the

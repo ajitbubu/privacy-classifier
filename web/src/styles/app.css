@@ -1969,6 +1969,18 @@ td.rs-type.cell-first { padding-left: 36px; }
 .inv-el-type { display: inline-flex; align-items: center; gap: 8px; }
 .inv-el-type code { padding: 2px 6px; border-radius: 4px; background: var(--muted); font-size: 11px; }
 .inv-el-foot { margin: 0; }
+/* web W121: the element review */
+.inv-el-figures .inv-el-fig-sub { font-size: 12px; font-weight: 400; color: var(--muted-foreground); }
+.inv-el-figures dd .inv-el-fig-sub { display: block; margin-top: 2px; }
+.inv-el-fig-sub--error { color: var(--destructive); }
+.inv-el-path { display: block; margin-bottom: 2px; font-family: var(--font-mono); font-size: 12px; }
+.inv-el-tag { display: inline-block; padding: 2px 8px; border-radius: 9999px; background: var(--accent);
+  color: var(--accent-foreground); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.inv-el-new { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--warning-ink); }
+.inv-el-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.inv-el-reject { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--app-radius); }
+.inv-el-reject p { margin: 0; }
+.inv-el-reject-actions { display: flex; justify-content: flex-end; gap: 8px; }
 /* phone: a row as a card keeps each value's column name beside it (data-display check, 2026-12-04) */
 @container (max-width: 679px) {
   .inv-table td[data-label] { display: grid; grid-template-columns: minmax(96px, 34%) 1fr; gap: 8px; align-items: start;

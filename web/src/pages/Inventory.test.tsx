@@ -5,8 +5,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import "../ds";
 import type {
-  InventoryAnyObject, InventoryCoverageClass, InventoryObject, InventoryPage, InventorySystem as System,
-  InventorySystemPage, InventoryUploadsPage, SourceView,
+  ElementRow, InventoryAnyObject, InventoryCoverageClass, InventoryObject, InventoryPage, InventorySystem as System,
+  InventorySystemPage, InventoryUploadsPage, ObjectElements, OverviewCategory, SourceView,
 } from "../api/types";
 import { AnnouncerProvider } from "../components/Announcer";
 import { mockFetch } from "../test/mockApi";
@@ -84,6 +84,24 @@ function anyObject(name: string, extra: Partial<InventoryAnyObject> = {}): Inven
   return { system: "HR Postgres", source_id: "id-HR Postgres", kind: "sql", key: name, name, object_type: "table",
            shape: "structured", size_bytes: null, records: 1_200, coverage: coverage("complete"), newest_ms: NOW,
            messages: null, risk: "none_found", types: [], needs_action: 0, ...extra };
+}
+
+// web W121: an object's elements as the API answers
+function element(path: string, entity: string, name: string, category: OverviewCategory, values: number,
+                 extra: Partial<ElementRow> = {}): ElementRow {
+  return { path, entity, name, category, values, unverified: false, confirmed: null, tag: null, review: null,
+           new_since_rejected: false, ...extra };
+}
+function elements(rows: ElementRow[], extra: Partial<ObjectElements> = {}): ObjectElements {
+  const standing = rows.filter((r) => r.values > 0);
+  const confirmed = standing.filter((r) => r.confirmed);
+  return { object: { key: "hr.people", name: "hr.people", object_type: "table", shape: "structured" },
+           source: { name: "HR Postgres", kind: "sql", policy_source_type: "sql" },
+           figures: { detected: standing.reduce((n, r) => n + r.values, 0), identified: standing.length,
+                      confirmed: confirmed.length, confirmed_by_check: confirmed.filter((r) => r.confirmed === "check").length,
+                      confirmed_by_reviewer: confirmed.filter((r) => r.confirmed === "reviewer").length,
+                      rejected: rows.filter((r) => r.review?.decision === "rejected").length, tagged: null },
+           policy: { status: "not_set" }, elements: rows, ...extra };
 }
 
 // web W63 (docs/designs/data-inventory.md), laid out as the Data Ecosystem design (web W114)
@@ -305,15 +323,19 @@ describe("Inventory", () => {
         { entity: "FIRST_NAME", name: "First name", category: "pi", count: 6, unverified: false, from_column_names: false },
         { entity: "IBAN", name: "IBAN", category: "pfi", count: 3, unverified: false, from_column_names: false }] })],
         total: 1, offset: 0, page: 10, statuses: { discovered: 1, partly_read: 0, failed: 0 } },
+      "GET /v1/inventory/sources/HR%20Postgres/elements": elements([
+        element("people/first_name", "FIRST_NAME", "First name", "pi", 6, { confirmed: "check" }),
+        element("people/iban", "IBAN", "IBAN", "pfi", 3)]),
     });
     renderAt("/inventory?tab=objects");
     await userEvent.click(await screen.findByRole("button", { name: "Data types in hr.people" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByRole("heading", { name: "hr.people" })).toBeTruthy();
     expect(dialog.textContent).toContain("HR Postgres · Table · 1,200 rows");
-    const types = within(dialog).getByRole("table", { name: "Data types in hr.people" });
-    expect(within(types).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual(["First nameFIRST_NAMEPI6", "IBANIBANPFI3"]);
-    expect(dialog.textContent).toContain("Findings9");
+    const types = await within(dialog).findByRole("table", { name: "Elements in hr.people" });
+    expect(within(types).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual([
+      "people/first_nameFirst namePI6By a checkNot Sensitive—", "people/ibanIBANPFI3Not yetConfirmNot Sensitive—"]);
+    expect(dialog.textContent).toContain("Detected9");
     expect(within(dialog).getByRole("link", { name: "Review in Findings" }).getAttribute("href"))
       .toBe("/findings?scope=sources&status=needs_action&source=id-HR%20Postgres");
     await userEvent.click(within(dialog).getAllByRole("button", { name: "Close" }).at(-1)!);
@@ -351,7 +373,9 @@ const SOURCE = { name: "HR Postgres", kind: "sql", saved_source: true, folder_so
 
 describe("InventorySystem", () => {
   it("shows the system's facts and its tables; a name opens its data types", async () => {
-    mockFetch({ "GET /v1/inventory/sources/HR%20Postgres": systemPage([
+    mockFetch({ "GET /v1/inventory/sources/HR%20Postgres/elements": elements([
+        element("people/ssn", "US_SSN", "US SSN", "pi", 2, { unverified: true })]),
+      "GET /v1/inventory/sources/HR%20Postgres": systemPage([
       object("hr.people", { risk: "RESTRICTED", types: [
         { entity: "US_SSN", name: "US SSN", category: "pi", count: 2, unverified: true, from_column_names: false },
         { entity: "EMAIL", name: "Email address", category: "pi", count: 5, unverified: false, from_column_names: false },
@@ -376,7 +400,7 @@ describe("InventorySystem", () => {
     expect(document.activeElement?.textContent).toBe("HR Postgres");  // design DD18
     await userEvent.click(within(table).getByRole("button", { name: "hr.people" }));
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.textContent).toContain("not seen in the latest read");
+    expect(await within(dialog).findByText(/not seen in the latest read/)).toBeTruthy();
     expect(dialog.textContent).toContain("Column names suggest Person. Values weren't read, so these aren't findings.");
     expect(within(dialog).getByText("High")).toBeTruthy();
   });
