@@ -346,3 +346,85 @@ def test_a_throttled_listing_waits_in_the_ledger_and_lists_after(store, share, m
     drain(worker(store))
     run = latest(store, "queued")
     assert run.status == "completed" and store.task_counts(queued.run_id)["done"] == 5
+
+
+# gap T117 S9b (the scale plan's S9b, infra R13): a rotating OAuth credential is the run's. Its
+# workers share one access token, refreshed one at a time under the store's lock from the newest
+# refresh token, so no worker refreshes from a token another already ended.
+def test_workers_of_a_run_refresh_a_rotating_credential_one_at_a_time(store):
+    import threading
+    import time as clock_time
+
+    from pii_app.connectors.tokens import Grant
+    from pii_app.jobs.credentials import SharedTokens
+
+    provider = {"refresh": "rt-1", "calls": []}  # each refresh token works once
+
+    def refresh(newest):
+        given = newest or "rt-1"  # None: the configured one
+        provider["calls"].append(given)
+        assert given == provider["refresh"], "refreshed from a token another worker ended"
+        clock_time.sleep(0.3)  # long enough for the other worker to arrive meanwhile
+        n = int(given.split("-")[1]) + 1
+        provider["refresh"] = f"rt-{n}"
+        return Grant(f"at-{n}", 7200, f"rt-{n}")
+
+    run_id = "00000000-0000-0000-0000-00000000beef"
+    one, two = SharedTokens(store, KEY, run_id), SharedTokens(store, KEY, run_id)
+    got = {}
+    threads = [threading.Thread(target=lambda k=k, w=w: got.__setitem__(
+        k, w.access_token("outreach-app", refresh))) for k, w in (("one", one), ("two", two))]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert got == {"one": "at-2", "two": "at-2"} and provider["calls"] == ["rt-1"]
+    # the API refused at-2: one worker refreshes from rt-2, the other then takes the new token
+    assert one.access_token("outreach-app", refresh, refused="at-2") == "at-3"
+    assert two.access_token("outreach-app", refresh, refused="at-2") == "at-3"
+    assert provider["calls"] == ["rt-1", "rt-2"]
+    store.clock.now += 7_200_000 - 59_000  # ends within a minute: refreshed first
+    assert two.access_token("outreach-app", refresh) == "at-4"
+    other = SharedTokens(store, KEY, "another-run")  # another run starts from its own token
+    assert other.access_token("outreach-app", lambda newest: Grant("other", 7200, None)) == "other"
+    with store.engine.connect() as conn:
+        rows = conn.execute(sa.select(store_mod.run_credentials)).all()
+    stored = b"".join(bytes(r.access_sealed) + bytes(r.refresh_sealed or b"") for r in rows)
+    assert len(rows) == 2 and b"at-" not in stored and b"rt-" not in stored  # sealed
+    assert all("outreach" not in r.identity for r in rows)
+    with pytest.raises(Exception) as unreadable:  # another key cannot read it
+        SharedTokens(store, LedgerKey(b"x" * 32), run_id)._unseal(
+            "outreach-app", "access", rows[0].access_sealed)
+    assert getattr(unreadable.value, "code", None) == "credential_unreadable"
+
+
+def test_an_outreach_ledger_run_with_two_workers_refreshes_once(store, tmp_path):
+    from test_outreach_connector import Org
+
+    org = Org()
+    try:
+        (tmp_path / "client.secret").write_text("s3cret")
+        (tmp_path / "refresh.token").write_text("rt-1")  # a job file's token, never rewritten
+        outreach_job = Job.model_validate({"version": 1, "name": "crm", "source": {
+            "kind": "outreach", "client_id": "app-id",
+            "client_secret_secret": str(tmp_path / "client.secret"),
+            "refresh_token_secret": str(tmp_path / "refresh.token"),
+            "redirect_uri": "http://localhost:5173/oauth/callback",
+            "api_url": f"http://127.0.0.1:{org.port}"}})
+        queued = start(store, outreach_job)
+        workers, turns = [worker(store, "w1"), worker(store, "w2")], []
+        for _ in range(50):  # each worker takes a task in turn (drain's any() stops at the first)
+            stepped = [w.step() for w in workers]
+            turns.append(stepped)
+            if not any(stepped):
+                break
+        assert all(any(t[i] for t in turns) for i in range(2))  # each worker did tasks
+        run = store.latest_run(store.ensure_source("crm", "outreach"), ("completed", "partial"))
+        assert run.id == queued.run_id and run.status == "completed"
+        assert run.summary["failures"] == {} and run.summary["new_findings"] > 0
+        assert [g["refresh_token"] for g in org.grants] == ["rt-1"]  # one refresh for both
+        assert (tmp_path / "refresh.token").read_text() == "rt-1"
+        with store.engine.connect() as conn:  # the shared token went with the run
+            assert conn.execute(sa.select(store_mod.run_credentials)).all() == []
+    finally:
+        org.close()

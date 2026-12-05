@@ -28,13 +28,14 @@ external call (webhook): claim, send and ack are separate short transactions.
 Times are integer milliseconds since the epoch (UTC) on both engines.
 """
 
+import contextlib
 import hashlib
 import json
 import logging
 import re
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -208,6 +209,19 @@ provider_budgets = sa.Table(
     sa.Column("blocked_until_ms", sa.BigInteger, nullable=False),
     sa.Column("window_ms", sa.BigInteger, nullable=False),
     sa.Column("window_count", sa.Integer, nullable=False),
+)
+
+# gap T117 S9b (migration 0042): a rotating OAuth credential shared by one ledger run's workers,
+# sealed under PII_LEDGER_KEY_FILE (jobs/credentials.py); removed when the run ends.
+run_credentials = sa.Table(
+    "run_credentials", metadata,
+    sa.Column("identity", sa.String(64), primary_key=True),
+    sa.Column("run_id", sa.String(36), nullable=False, index=True),
+    sa.Column("version", sa.Integer, nullable=False),
+    sa.Column("access_sealed", sa.LargeBinary, nullable=True),
+    sa.Column("access_expires_ms", sa.BigInteger, nullable=False),
+    sa.Column("refresh_sealed", sa.LargeBinary, nullable=True),
+    sa.Column("updated_ms", sa.BigInteger, nullable=False),
 )
 
 assets = sa.Table(
@@ -791,6 +805,14 @@ class Lease:
     generation: int
 
 
+class CredentialHold:
+    """gap T117 S9b: a locked run credential row and what the holder writes back."""
+
+    def __init__(self, row: Any):
+        self.row = row
+        self.new: tuple[bytes, int, bytes | None] | None = None
+
+
 @dataclass(frozen=True)
 class TaskClaim:
     """gap T114: one claimed task: what a worker needs to read it and to commit under its fence."""
@@ -1106,6 +1128,8 @@ class Store:
                     .where(runs.c.status == "running")
                     .values(status="abandoned", finished_ms=now, error_code="heartbeat_stale")
                 )
+                conn.execute(run_credentials.delete().where(  # gap T117 S9b
+                    run_credentials.c.run_id == current.holder_run_id))
             conn.execute(runs.insert().values(
                 id=run_id, source_id=source_id, status="running",
                 lease_generation=generation, started_ms=now,
@@ -1371,9 +1395,43 @@ class Store:
                           summary: dict[str, Any], error_code: str | None) -> None:
         conn.execute(runs.update().where(runs.c.id == lease.run_id).values(
             status=status, finished_ms=self.clock(), summary=summary, error_code=error_code))
+        conn.execute(run_credentials.delete().where(run_credentials.c.run_id == lease.run_id))
         conn.execute(leases.update().where(leases.c.source_id == lease.source_id)
                      .where(leases.c.generation == lease.generation)
                      .values(holder_run_id=None, heartbeat_ms=None))
+
+    def run_credential(self, identity: str) -> Any:
+        """gap T117 S9b: a ledger run's shared credential row as it is now (no lock), or None."""
+        self.require_ledger()
+        with self._read() as conn:
+            return conn.execute(sa.select(run_credentials)
+                                .where(run_credentials.c.identity == identity)).one_or_none()
+
+    @contextlib.contextmanager
+    def locked_run_credential(self, identity: str, run_id: str) -> Iterator["CredentialHold"]:
+        """gap T117 S9b: the run's shared credential row, locked (FOR UPDATE) until the block
+        ends, so one worker at a time refreshes it; what the block puts in hold.new is written
+        as the next version when it ends. An error inside writes nothing."""
+        self.require_ledger()
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+        with self.engine.begin() as conn:
+            conn.execute(pg_insert(run_credentials).values(
+                identity=identity, run_id=run_id, version=0, access_sealed=None,
+                access_expires_ms=0, refresh_sealed=None, updated_ms=self.clock())
+                .on_conflict_do_nothing())
+            row = conn.execute(sa.select(run_credentials)
+                               .where(run_credentials.c.identity == identity)
+                               .with_for_update()).one()
+            hold = CredentialHold(row)
+            yield hold
+            if hold.new is not None:
+                access, expires_ms, refresh = hold.new
+                conn.execute(run_credentials.update()
+                             .where(run_credentials.c.identity == identity).values(
+                                 version=row.version + 1, access_sealed=access,
+                                 access_expires_ms=expires_ms, refresh_sealed=refresh,
+                                 updated_ms=self.clock()))
 
     def finish_ledger_runs(self) -> list[str]:
         """Running ledger runs with no task left ready or claimed, finished (each by one caller):

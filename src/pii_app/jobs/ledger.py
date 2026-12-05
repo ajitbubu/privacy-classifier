@@ -17,6 +17,8 @@ task ledger (store table tasks, PostgreSQL only).
 A provider that asks to be left alone past what is slept (gap T117, connectors/budget.py): the
 task waits in the ledger until then (defer_task), holding no worker, up to MAX_DEFERRALS times;
 then the object is recorded throttled as in a plain run. The run's budget is every worker's.
+A rotating OAuth credential (Outreach) is the run's too: its workers share one access token,
+refreshed one at a time under the store's lock (jobs/credentials.py, gap T117 S9b).
 
 A worker reads a run only with the detection settings the run started with (scan_config_hash),
 so every object of a run is read alike; another's claim fails with ledger_config_mismatch.
@@ -35,9 +37,11 @@ from ..audit.keys import KeyRing, LedgerKey
 from ..connectors.base import SourceError, discovery, mask_locator
 from ..connectors.budget import Budget
 from ..connectors.budget import using as using_budget
+from ..connectors.tokens import using as using_tokens
 from ..pipeline import Pipeline
 from ..settings import Settings
 from ..store.store import AssetRecord, LeaseLost, Store, TaskClaim
+from .credentials import SharedTokens
 from .jobs import (
     EXIT_OK,
     Job,
@@ -214,7 +218,8 @@ class LedgerWorker:
                 self._failed(claim, "ledger_config_mismatch")
                 return
             context.budget.deferred_until = None
-            with using_budget(context.budget):
+            with using_budget(context.budget), \
+                    using_tokens(SharedTokens(self.store, self.key, claim.run_id)):
                 if claim.kind == "discover":
                     self._discover(claim, context)
                 else:

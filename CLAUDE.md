@@ -257,7 +257,9 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
     code + PKCE, provider "outreach" in jobs/oauth.py); each refresh rotates the refresh token,
     kept with the saved source (a job file's mounted token works once); the callback URL kept in
     the settings (the panel sends its own); one asset per resource read as a table; links.next
-    only on api_url/api/v2/; columns = the first record's attributes
+    only on api_url/api/v2/; columns = the first record's attributes; a ledger run's workers share
+    one token, refreshed one at a time under a store lock (connectors/tokens.py, jobs/credentials.py,
+    run_credentials sealed under the ledger key, migration 0042; gap T117 S9b)
   - slack.py (gap T99): the channels the customer's internal app was added to (bot token; never
     joins, never DMs; channels it is not in counted); one JSONL document per channel per month
     (message text only, threads after their parent, a count line first); closed months skipped

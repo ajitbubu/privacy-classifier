@@ -4,7 +4,8 @@ A person signs in in the web UI (OAuth 2.0 authorization code with PKCE, jobs/oa
 source keeps their refresh token, and every scan reads as that person. Outreach issues a new
 refresh token with each access token and the old one stops working, so the new one is written
 back to the source (connectors.base.replace_secret; web W43d). A mounted secret file is never
-rewritten: a job file's token works for one run only (docs/runbooks/outreach.md).
+rewritten: a job file's token works for one run only (docs/runbooks/outreach.md). The workers of
+one ledger run share the run's token, refreshed one at a time (connectors/tokens.py, gap T117 S9b).
 
 One asset per resource type (prospects, accounts, opportunities, mailings, calls, users), read
 as a table, as connectors/salesforce.py reads an object: a record's attributes are the columns,
@@ -32,6 +33,7 @@ from typing import Any, cast
 
 from ..extract.core import MAX_CELLS
 from ..schema import Document, ScanError
+from . import tokens
 from .base import AssetReadError, AssetRef, SourceError, read_secret, replace_secret
 from .http import Http, HttpStatus, check_endpoint
 from .sql import name_candidates, rows_result
@@ -68,10 +70,24 @@ class OutreachConnector:
         self._refresh: str | None = None  # the newest refresh token this run was given
 
     # --- HTTP -------------------------------------------------------------------------
-    def _authenticate(self) -> str:
-        if self._token:
+    def _authenticate(self, refused: str | None = None) -> str:
+        """The access token: this connector's own, else from the run's keeper when one is set
+        (a ledger run's workers share one, gap T117 S9b), else refreshed here. refused: the
+        token the API just answered 401 to."""
+        if self._token and self._token != refused:
             return self._token
-        refresh = self._refresh or read_secret(self.refresh_token_secret, "outreach_secret_unreadable")
+        keeper = tokens.current()
+        if keeper is not None:
+            name = f"outreach\0{self.api_url}\0{self.client_id}\0{self.refresh_token_secret}"
+            self._token = keeper.access_token(name, self._grant, refused)
+        else:
+            self._token = self._grant(None).access
+        return self._token
+
+    def _grant(self, newest: str | None) -> tokens.Grant:
+        """One refresh, from newest (the run's newest refresh token) or else this connector's."""
+        refresh = newest or self._refresh or read_secret(self.refresh_token_secret,
+                                                         "outreach_secret_unreadable")
         secret = read_secret(self.client_secret_secret, "outreach_secret_unreadable")
         body = urllib.parse.urlencode({
             "grant_type": "refresh_token", "refresh_token": refresh, "client_id": self.client_id,
@@ -87,26 +103,31 @@ class OutreachConnector:
         except (ValueError, KeyError, TypeError):
             raise SourceError("outreach_auth_failed") from None
         rotated = data.get("refresh_token")
-        if isinstance(rotated, str) and rotated:  # the old one stops working: keep the new one
+        if not (isinstance(rotated, str) and rotated):
+            rotated = None
+        else:  # the old one stops working: keep the new one
             self._refresh = rotated
             replace_secret(self.refresh_token_secret, rotated)
-        self._token = token
-        return token
+        lifetime = data.get("expires_in")
+        seconds = float(lifetime) if isinstance(lifetime, (int, float)) and lifetime > 0 else 3600.0
+        return tokens.Grant(token, seconds, rotated)
 
     def _get(self, url: str) -> dict[str, Any]:
         """GET an API v2 URL as JSON; on 401 (the access token ended), once more with a new one."""
         if not url.startswith(f"{self.api_url}/api/v2/"):
             raise HttpStatus(1)  # a paging link elsewhere: the token stays on the API
+        refused = None
         for attempt in range(2):
+            token = self._authenticate(refused)
             request = urllib.request.Request(url, headers={
-                "Authorization": f"Bearer {self._authenticate()}",
+                "Authorization": f"Bearer {token}",
                 "Accept": "application/vnd.api+json"})
             try:
                 return cast(dict[str, Any], json.loads(self._http.send(request)))
             except HttpStatus as exc:
                 if exc.status != 401 or attempt:
                     raise
-                self._token = None
+                refused = token
             except ValueError:
                 raise HttpStatus(1) from None  # not JSON (or cut at the size cap)
         raise HttpStatus(401)  # not reached: the second 401 is raised above
