@@ -1107,9 +1107,9 @@ class Store:
 
     # --- web W41: progress and controls on source runs ------------------------------
 
-    def run_progress(self, lease: Lease, total: int, done: int, found: int) -> None:
-        """How far a run has got: files listed, files read, findings those held. Fenced, so
-        a superseded run writes nothing."""
+    def run_progress(self, lease: Lease, total: int | None, done: int, found: int) -> None:
+        """How far a run has got: files listed (None while the listing goes on, gap T113), files
+        read, findings those held. Fenced, so a superseded run writes nothing."""
         with self.engine.begin() as conn:
             self._fence(conn, lease)
             conn.execute(runs.update().where(runs.c.id == lease.run_id).values(

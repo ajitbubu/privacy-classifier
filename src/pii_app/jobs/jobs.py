@@ -22,7 +22,7 @@ import os
 import re
 import threading
 import time
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,7 +33,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from ..audit.keys import KeyRing
 from ..audit.normalize import NORMALIZATION_VERSION
-from ..connectors.base import AssetReadError, AssetRef, SourceError, mask_locator
+from ..connectors.base import AssetReadError, AssetRef, SourceError, discovery, mask_locator
 from ..connectors.fs import FsConnector
 from ..detectors.merge import MERGE_VERSION
 from ..extract.core import EXTRACTION_VERSION, extract_documents
@@ -1186,9 +1186,10 @@ def run_job(
     over_retention = 0
 
     try:
+        # gap T113: the listing a page at a time, each page read before the next is asked for
         try:
-            refs = (list(connector.list_assets()) if only is None
-                    else connector.refs_for(sorted(only)))
+            listing = _Listing(connector if only is None else connector.refs_for(sorted(only)))
+            listing.fill()
         except SourceError as exc:
             store.finish_run(lease, "failed", {"error": exc.code}, error_code=exc.code,
                              events=[("run_failed", {"run_id": run_id, "error": exc.code})]
@@ -1196,11 +1197,25 @@ def run_job(
             return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
                            {"error": exc.code})
 
-        # web W41: progress as the run goes, and a Pause or Stop read between files
-        found = 0
-        store.run_progress(lease, len(refs), 0, 0)
+        # web W41: progress as the run goes, and a Pause or Stop read between files; the total
+        # is known once the listing has ended (gap T113), until then "listing"
+        found = done = 0
+        store.run_progress(lease, listing.total, 0, 0)
         checked = 0.0
-        for done, ref in enumerate(refs):
+        while True:
+            try:
+                next_ref = listing.next()
+            except SourceError as exc:  # the listing failed part way (gap T113): as below
+                summary_lost: dict[str, Any] = {"error": exc.code, "assets": dict(counts),
+                                                "failures": dict(failures)}
+                store.finish_run(lease, "failed", summary_lost, error_code=exc.code,
+                                 events=[("run_failed", {"run_id": run_id, "error": exc.code})]
+                                 if sinks else None)
+                return _finish(store, source_id, job, sinks, claim_ttl_ms, run_id, "failed",
+                               summary_lost)
+            if next_ref is None:
+                break
+            ref = next_ref
             if heartbeat.lost.is_set():
                 raise LeaseLost()
             if time.monotonic() - checked >= CONTROL_CHECK_SECONDS:
@@ -1239,7 +1254,8 @@ def run_job(
                                summary)
             counts[outcome["result"]] += 1
             found += outcome.get("found", 0)
-            store.run_progress(lease, len(refs), done + 1, found)
+            done += 1
+            store.run_progress(lease, listing.total, done, found)
             if outcome.get("failure"):
                 failures[outcome["failure"]] += 1
             for item in outcome.get("new", []):
@@ -1308,6 +1324,36 @@ def run_job(
 
 
 CONTROL_CHECK_SECONDS = 1.0  # how often a run reads a Pause or Stop (web W41)
+
+
+class _Listing:
+    """gap T113: a run's listing, a page at a time: from the connector's discover pages
+    (connectors.base.discovery), or a changes run's given refs. `total` is how many objects were
+    listed, once the listing has ended; None while it goes on."""
+
+    def __init__(self, source: Any):
+        self._pages = None if isinstance(source, list) else discovery(source)
+        self._buffer: deque[AssetRef] = deque(source if isinstance(source, list) else ())
+        self._cursor: str | None = None
+        self._ended = self._pages is None
+        self._listed = len(self._buffer)
+
+    @property
+    def total(self) -> int | None:
+        return self._listed if self._ended else None
+
+    def fill(self) -> None:
+        """Take the next page when the last is used up (SourceError when the listing fails)."""
+        while not self._buffer and not self._ended:
+            assert self._pages is not None
+            page = self._pages.discover(self._cursor)
+            self._buffer.extend(page.items)
+            self._listed += len(page.items)
+            self._cursor, self._ended = page.cursor, page.cursor is None
+
+    def next(self) -> AssetRef | None:
+        self.fill()
+        return self._buffer.popleft() if self._buffer else None
 
 
 def _ending(store: Store, run_id: str, config: RunnerConfig) -> tuple[str, str] | None:
