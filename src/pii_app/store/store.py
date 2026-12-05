@@ -52,6 +52,13 @@ from ..schema import Fingerprint, StoredFinding
 NEEDS_REVIEW = "default:needs_review"
 
 
+IN_CHUNK = 400  # web W135: ids per IN (...), well under SQLite's bound on parameters
+
+
+def _chunks(ids: list[str]) -> list[list[str]]:
+    return [ids[i:i + IN_CHUNK] for i in range(0, len(ids), IN_CHUNK)]
+
+
 def kept_because() -> Any:
     """web W14 (PRD R6): where an approval item's decision came from, as Scan Results names a
     Keep: "occurrence" (a reviewer dismissed that finding), "rule" (its data type is report
@@ -1835,27 +1842,52 @@ class Store:
         """A scan's current occurrences with their file, shape, score and the decision the
         given approval made for each (None when it doesn't cover it), as outcome_counts
         counts them. Positions and shapes only; never a value."""
+        return self.upload_occurrences_of({scan_id: approval_id}).get(scan_id, [])
+
+    def upload_occurrences_of(self, approvals_by_scan: dict[str, str | None],
+                              limit: int | None = None) -> dict[str, list[dict[str, Any]]]:
+        """web W135: upload_occurrences for many scans, by scan id, each scan's in file order
+        then place. limit: at most that many rows in all, taken in the order the scans are
+        given (the Findings page's cap), the last scan's cut where the cap falls."""
         kept = kept_because()
-        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
-            approval_items.c.approval_id == approval_id)
+        out: dict[str, list[dict[str, Any]]] = {}
+        left = limit
         with self._read() as conn:
-            rows = conn.execute(
-                sa.select(occurrences.c.id, occurrences.c.scan_file_id, occurrences.c.entity,
-                          occurrences.c.shape, occurrences.c.locus, occurrences.c.detectors,
-                          occurrences.c.validation, findings.c.score,
-                          scan_files.c.display_name.label("file_name"),
-                          scan_files.c.finished_ms.label("file_finished_ms"),
-                          approval_items.c.decision.label("approved_decision"),
-                          approval_items.c.style.label("approved_style"),
-                          kept.label("kept"))
-                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
-                .join(findings, findings.c.id == occurrences.c.finding_id)
-                .outerjoin(approval_items, item)
-                .where(scan_files.c.scan_id == scan_id)
-                .where(occurrences.c.run_id == scan_files.c.run_id)
-                .order_by(scan_files.c.ordinal, occurrences.c.locus,
-                          occurrences.c.locus_start)).all()
-        return [dict(r._mapping) for r in rows]
+            for chunk in _chunks(list(approvals_by_scan)):
+                if left is not None and left <= 0:
+                    break
+                approved = [a for a in (approvals_by_scan[s] for s in chunk) if a]
+                rows = conn.execute(
+                    sa.select(scan_files.c.scan_id, occurrences.c.id, occurrences.c.scan_file_id,
+                              occurrences.c.entity, occurrences.c.shape, occurrences.c.locus,
+                              occurrences.c.detectors, occurrences.c.validation, findings.c.score,
+                              scan_files.c.display_name.label("file_name"),
+                              scan_files.c.finished_ms.label("file_finished_ms"),
+                              approval_items.c.decision.label("approved_decision"),
+                              approval_items.c.style.label("approved_style"),
+                              kept.label("kept"))
+                    .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                    .join(findings, findings.c.id == occurrences.c.finding_id)
+                    .outerjoin(approval_items, self._approved_item(approved))
+                    .where(scan_files.c.scan_id.in_(chunk))
+                    .where(occurrences.c.run_id == scan_files.c.run_id)
+                    .order_by(scan_files.c.ordinal, occurrences.c.locus,
+                              occurrences.c.locus_start)).all()
+                by_scan: dict[str, list[dict[str, Any]]] = {}
+                for r in rows:
+                    row = dict(r._mapping)
+                    by_scan.setdefault(row.pop("scan_id"), []).append(row)
+                for scan_id in chunk:  # the order given, so a cap cuts the oldest scans
+                    found = by_scan.get(scan_id)
+                    if not found:
+                        continue
+                    if left is not None:
+                        found = found[:left]
+                        left -= len(found)
+                    out[scan_id] = found
+                    if left is not None and left <= 0:
+                        break
+        return out
 
     def occurrence_decisions(self, scan_id: str, occurrence_id: str) -> list[dict[str, Any]]:
         """web W25: every decision set or cleared on one finding, oldest first (no values)."""
@@ -4081,20 +4113,48 @@ class Store:
         """The scan's newest redaction run that isn't superseded, with its
         approval (who, when) and per-file status. None before any approval.
         Scan Results counts the approved items in SQL (outcome_counts)."""
+        return self.current_runs([scan_id]).get(scan_id)
+
+    # web W135: the per-scan reads below for many scans at once, a few queries in all
+    def current_runs(self, scan_ids: list[str]) -> dict[str, dict[str, Any]]:
+        """current_run for each scan that has one, by scan id."""
+        newest: dict[str, Any] = {}
+        files: dict[str, dict[str, dict[str, Any]]] = {}
         with self._read() as conn:
-            run = conn.execute(
-                sa.select(redaction_runs, approvals.c.approved_by,
-                          approvals.c.created_ms.label("approved_ms"),
-                          approvals.c.style_options)  # web W13: the log's masked output
-                .join(approvals, approvals.c.id == redaction_runs.c.approval_id)
-                .where(redaction_runs.c.scan_id == scan_id)
-                .where(redaction_runs.c.state != "superseded")
-                .order_by(redaction_runs.c.created_ms.desc())).first()
-            if run is None:
-                return None
-            files = {r.scan_file_id: dict(r._mapping) for r in conn.execute(
-                sa.select(redaction_files).where(redaction_files.c.run_id == run.id)).all()}
-        return {**dict(run._mapping), "files": files}
+            for chunk in _chunks(scan_ids):
+                for run in conn.execute(
+                        sa.select(redaction_runs, approvals.c.approved_by,
+                                  approvals.c.created_ms.label("approved_ms"),
+                                  approvals.c.style_options)  # web W13: the log's masked output
+                        .join(approvals, approvals.c.id == redaction_runs.c.approval_id)
+                        .where(redaction_runs.c.scan_id.in_(chunk))
+                        .where(redaction_runs.c.state != "superseded")
+                        .order_by(redaction_runs.c.created_ms.desc())).all():
+                    newest.setdefault(run.scan_id, run)
+            for chunk in _chunks([run.id for run in newest.values()]):
+                for f in conn.execute(sa.select(redaction_files)
+                                      .where(redaction_files.c.run_id.in_(chunk))).all():
+                    files.setdefault(f.run_id, {})[f.scan_file_id] = dict(f._mapping)
+        return {scan_id: {**dict(run._mapping), "files": files.get(run.id, {})}
+                for scan_id, run in newest.items()}
+
+    def list_scan_files_of(self, scan_ids: list[str]) -> dict[str, list[dict[str, Any]]]:
+        """list_scan_files for many scans, by scan id (a scan with no file is absent)."""
+        out: dict[str, list[dict[str, Any]]] = {}
+        with self._read() as conn:
+            for chunk in _chunks(scan_ids):
+                for r in conn.execute(sa.select(scan_files).where(scan_files.c.scan_id.in_(chunk))
+                                      .order_by(scan_files.c.scan_id, scan_files.c.ordinal)).all():
+                    out.setdefault(r.scan_id, []).append(dict(r._mapping))
+        return out
+
+    @staticmethod
+    def _approved_item(approval_ids: list[str]) -> Any:
+        """The join to an occurrence's item in its scan's current approval. Each approval holds
+        items for its own scan's occurrences only, so one IN over the scans' current approvals
+        never gives an occurrence another scan's decision, nor two."""
+        return (approval_items.c.occurrence_id == occurrences.c.id) & (
+            approval_items.c.approval_id.in_(approval_ids))
 
     def outcome_counts(self, scan_id: str, approval_id: str | None) -> list[tuple[Any, ...]]:
         """Current findings grouped by (file, entity, approved decision, style
@@ -4102,39 +4162,56 @@ class Store:
         is the given approval's item for that finding or None when the approval
         doesn't cover it: (scan_file_id, entity, decision, style, kept, count), where kept
         says where a Keep came from (kept_because)."""
+        return self.outcome_counts_of({scan_id: approval_id}).get(scan_id, [])
+
+    def outcome_counts_of(self, approvals_by_scan: dict[str, str | None]
+                          ) -> dict[str, list[tuple[Any, ...]]]:
+        """outcome_counts for many scans, each with its approval (None: none), by scan id."""
         kept = kept_because()
-        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
-            approval_items.c.approval_id == approval_id)
+        out: dict[str, list[tuple[Any, ...]]] = {}
         with self._read() as conn:
-            return [tuple(r) for r in conn.execute(
-                sa.select(occurrences.c.scan_file_id, occurrences.c.entity,
-                          approval_items.c.decision, approval_items.c.style,
-                          kept, sa.func.count())
-                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
-                .outerjoin(approval_items, item)
-                .where(scan_files.c.scan_id == scan_id)
-                .where(occurrences.c.run_id == scan_files.c.run_id)
-                .group_by(occurrences.c.scan_file_id, occurrences.c.entity,
-                          approval_items.c.decision, approval_items.c.style,
-                          kept)).all()]
+            for chunk in _chunks(list(approvals_by_scan)):
+                approved = [a for a in (approvals_by_scan[s] for s in chunk) if a]
+                for r in conn.execute(
+                        sa.select(scan_files.c.scan_id, occurrences.c.scan_file_id,
+                                  occurrences.c.entity, approval_items.c.decision,
+                                  approval_items.c.style, kept, sa.func.count())
+                        .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                        .outerjoin(approval_items, self._approved_item(approved))
+                        .where(scan_files.c.scan_id.in_(chunk))
+                        .where(occurrences.c.run_id == scan_files.c.run_id)
+                        .group_by(scan_files.c.scan_id, occurrences.c.scan_file_id,
+                                  occurrences.c.entity, approval_items.c.decision,
+                                  approval_items.c.style, kept)).all():
+                    out.setdefault(r[0], []).append(tuple(r[1:]))
+        return out
 
     def outcome_values(self, scan_id: str, approval_id: str | None) -> list[tuple[Any, ...]]:
         """web W12 (PRD R2): the distinct values behind outcome_counts, each known only by
         its keyed digest: (scan_file_id, entity, key_id, value_digest, decision, kept),
         once per value, file and decision. Never a value."""
+        return self.outcome_values_of({scan_id: approval_id}).get(scan_id, [])
+
+    def outcome_values_of(self, approvals_by_scan: dict[str, str | None]
+                          ) -> dict[str, list[tuple[Any, ...]]]:
+        """outcome_values for many scans, each with its approval (None: none), by scan id."""
         kept = kept_because()
-        item = (approval_items.c.occurrence_id == occurrences.c.id) & (
-            approval_items.c.approval_id == approval_id)
+        out: dict[str, list[tuple[Any, ...]]] = {}
         with self._read() as conn:
-            return [tuple(r) for r in conn.execute(
-                sa.select(occurrences.c.scan_file_id, occurrences.c.entity, findings.c.key_id,
-                          findings.c.value_digest, approval_items.c.decision, kept)
-                .distinct()
-                .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
-                .join(findings, findings.c.id == occurrences.c.finding_id)
-                .outerjoin(approval_items, item)
-                .where(scan_files.c.scan_id == scan_id)
-                .where(occurrences.c.run_id == scan_files.c.run_id)).all()]
+            for chunk in _chunks(list(approvals_by_scan)):
+                approved = [a for a in (approvals_by_scan[s] for s in chunk) if a]
+                for r in conn.execute(
+                        sa.select(scan_files.c.scan_id, occurrences.c.scan_file_id,
+                                  occurrences.c.entity, findings.c.key_id,
+                                  findings.c.value_digest, approval_items.c.decision, kept)
+                        .distinct()
+                        .join(scan_files, scan_files.c.id == occurrences.c.scan_file_id)
+                        .join(findings, findings.c.id == occurrences.c.finding_id)
+                        .outerjoin(approval_items, self._approved_item(approved))
+                        .where(scan_files.c.scan_id.in_(chunk))
+                        .where(occurrences.c.run_id == scan_files.c.run_id)).all():
+                    out.setdefault(r[0], []).append(tuple(r[1:]))
+        return out
 
     def redacted_values(self, scan_id: str, run_id: str, approval_id: str, *,
                         entity: str | None = None, scan_file_id: str | None = None,

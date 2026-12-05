@@ -62,10 +62,18 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
     scan = store.get_scan(scan_id)
     if scan is None:  # callers look the scan up first
         raise StoreError("scan_not_found")
-    files = store.list_scan_files(scan_id)
     # Counted in the database: a large scan has far more findings than groups.
     run = store.current_run(scan_id)
-    groups = store.outcome_counts(scan_id, run["approval_id"] if run else None)
+    approval = run["approval_id"] if run else None
+    return _summary(scan, store.list_scan_files(scan_id), run,
+                    store.outcome_counts(scan_id, approval),
+                    store.outcome_values(scan_id, approval))
+
+
+def _summary(scan: dict[str, Any], files: list[dict[str, Any]], run: dict[str, Any] | None,
+             groups: list[tuple[Any, ...]], values: list[tuple[Any, ...]]) -> dict[str, Any]:
+    """One scan's numbers from its rows as the store reads them (summarize, or results_of for
+    many scans at once)."""
 
     def outcome(scan_file_id: str, decision: str | None,
                 kept: str | None) -> tuple[str, str | None]:
@@ -78,8 +86,7 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
     by_type: dict[str, dict[str, int]] = {}
     # web W12 (PRD R2): the distinct values behind each count, by their keyed digests
     seen: dict[tuple[str, ...], set[tuple[Any, ...]]] = {}
-    for scan_file_id, entity, key_id, digest, decision, kept in store.outcome_values(
-            scan_id, run["approval_id"] if run else None):
+    for scan_file_id, entity, key_id, digest, decision, kept in values:
         result, _ = outcome(scan_file_id, decision, kept)
         value = (entity, key_id, digest)
         for scope in (("total",), ("type", entity), ("file", scan_file_id)):
@@ -153,14 +160,36 @@ def summarize(store: Store, scan_id: str) -> dict[str, Any]:
     }
 
 
+def _snapshot(scan: dict[str, Any]) -> dict[str, Any] | None:
+    """The saved copy once the files are gone, else None."""
+    if scan["files_state"] == "present" or not scan["results_snapshot"]:
+        return None
+    return {**scan["results_snapshot"], "files_state": scan["files_state"],
+            "files_deleted_ms": scan["files_deleted_ms"], "expires_ms": scan["expires_ms"],
+            "from_snapshot": True,
+            "files": [{**f, "downloadable": False} for f in scan["results_snapshot"]["files"]]}
+
+
 def results(store: Store, scan_id: str) -> dict[str, Any]:
     """Live numbers while the files exist; the saved copy after deletion."""
     scan = store.get_scan(scan_id)
     if scan is None:
         raise StoreError("scan_not_found")
-    if scan["files_state"] != "present" and scan["results_snapshot"]:
-        return {**scan["results_snapshot"], "files_state": scan["files_state"],
-                "files_deleted_ms": scan["files_deleted_ms"], "expires_ms": scan["expires_ms"],
-                "from_snapshot": True,
-                "files": [{**f, "downloadable": False} for f in scan["results_snapshot"]["files"]]}
-    return summarize(store, scan_id)
+    return _snapshot(scan) or summarize(store, scan_id)
+
+
+# web W135: the Overview counts every listed scan; a few queries in all, not several per scan
+def results_of(store: Store, scans: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """results() for each of these scans (rows from store.list_scans), by scan id."""
+    out = {s["id"]: snap for s in scans if (snap := _snapshot(s)) is not None}
+    live = [s for s in scans if s["id"] not in out]
+    ids = [s["id"] for s in live]
+    runs = store.current_runs(ids)
+    approvals = {i: (runs[i]["approval_id"] if i in runs else None) for i in ids}
+    files = store.list_scan_files_of(ids)
+    groups = store.outcome_counts_of(approvals)
+    values = store.outcome_values_of(approvals)
+    for s in live:
+        out[s["id"]] = _summary(s, files.get(s["id"], []), runs.get(s["id"]),
+                                groups.get(s["id"], []), values.get(s["id"], []))
+    return out

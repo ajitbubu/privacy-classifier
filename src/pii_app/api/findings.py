@@ -46,16 +46,28 @@ def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
     rows: list[dict[str, Any]] = []
     scans = [s for s in store.list_scans(limit=MAX_SCANS + 1) if s["state"] != "draft"]
     truncated = len(scans) > MAX_SCANS
-    for scan in scans[:MAX_SCANS]:
-        if scan["files_state"] != "present":
-            continue  # the occurrences went with the files; Scan Results keeps the counts
-        run = store.current_run(scan["id"])
-        for occ in store.upload_occurrences(scan["id"], run["approval_id"] if run else None):
+    # the occurrences went with the files; Scan Results keeps the counts
+    scans = [s for s in scans[:MAX_SCANS] if s["files_state"] == "present"]
+    # web W135: every scan's run and rows in a few queries, not two per scan
+    runs = store.current_runs([s["id"] for s in scans])
+    approvals = {s["id"]: (runs[s["id"]]["approval_id"] if s["id"] in runs else None) for s in scans}
+    occurrences = store.upload_occurrences_of(approvals, limit=MAX_ROWS)
+    names: dict[str, tuple[str, str, list[str]]] = {}  # per data type, not per row
+
+    def named(entity: str) -> tuple[str, str, list[str]]:
+        if entity not in names:
+            names[entity] = (type_name(entity), _category(entity), pack_labels_for(entity))
+        return names[entity]
+
+    for scan in scans:
+        run = runs.get(scan["id"])
+        for occ in occurrences.get(scan["id"], []):
             status, reason = outcome_of(run, occ["scan_file_id"], occ["approved_decision"],
                                         occ["kept"])
+            name, category, packs = named(occ["entity"])
             rows.append({
                 "id": occ["id"], "kind": "upload", "entity": occ["entity"],
-                "type_name": type_name(occ["entity"]), "category": _category(occ["entity"]),
+                "type_name": name, "category": category,
                 "shape": occ["shape"], "shape_is_example": occ["shape"] is None,
                 "score": occ["score"], "validation": occ["validation"],
                 "detectors": list(occ["detectors"]), "status": status, "reason": reason,
@@ -63,11 +75,9 @@ def _upload_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
                 "source_id": scan["id"], "source_name": scan["name"], "source_kind": "upload",
                 "location": occ["file_name"], "locus": occ["locus"], "file_id": occ["scan_file_id"],
                 "found_ms": occ["file_finished_ms"] or scan["finished_ms"] or scan["created_ms"],
-                "packs": pack_labels_for(occ["entity"]),
+                "packs": list(packs),
             })
-            if len(rows) >= MAX_ROWS:
-                return rows, True
-    return rows, truncated
+    return rows, truncated or len(rows) >= MAX_ROWS
 
 
 def _source_rows(store: Store) -> tuple[list[dict[str, Any]], bool]:
