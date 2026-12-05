@@ -100,6 +100,10 @@ const TABLE: Record<string, ErrorCopy> = {
   // web W18 (PRD U3): the type is read from the content
   file_type_mismatch: { title: "This file's contents aren't what its extension says.", fix: "Save it with the right extension, then upload it again." },
   // web W123: an SVG must parse, have an <svg> root and carry no DTD
+  // web W126: Word 97-2003 documents
+  doc_invalid: { title: "This Word document can't be read.", fix: "Open it in Word, save a fresh copy (as .docx if you can), then scan again." },
+  doc_version_not_supported: { title: "Word 6 and Word 95 documents aren't scanned.", fix: "Open it in Word and save it as .docx, then scan again." },
+  encrypted_doc_not_supported: { title: "Password-protected Word documents aren't scanned.", fix: "Save a copy without the password." },
   svg_invalid: { title: "This SVG drawing can't be read.", fix: "Open it in a drawing app, export a fresh SVG, then scan again." },
   xml_unsafe_construct: { title: "This file declares a DTD or entities, which aren't read.", fix: "Remove the DOCTYPE, save it again, then scan again." },
   // web W125

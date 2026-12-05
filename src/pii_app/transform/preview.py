@@ -166,6 +166,12 @@ def _message(kind: str, parts: list[str]) -> Place | None:
     return None
 
 
+# web W126: a .doc's stories (extract/doc.py STORIES) as places, in their order in the file
+DOC_STORIES = {"body": "Body", "footnotes": "Footnotes", "headers": "Headers and footers",
+               "comments": "Comments", "endnotes": "Endnotes", "textboxes": "Text boxes",
+               "header_textboxes": "Header text boxes"}
+
+
 def _place(parts: list[str]) -> Place:
     kind, rest = (parts[0], parts[1:]) if parts else ("", [])
     digits = [int(p) for p in rest if p.isdigit()]
@@ -201,6 +207,9 @@ def _place(parts: list[str]) -> Place:
         start, span = _block(n)
         noun = "Line" if kind == "jsonl" else "Record"
         return Place(f"{noun.lower()}s/{start}", f"{noun}s {span}", f"{noun} {n:,}", (start,))
+    if kind == "doc" and rest and rest[0] in DOC_STORIES:  # web W126: a Word 97-2003 story
+        label = DOC_STORIES[rest[0]]
+        return Place(f"doc/{rest[0]}", label, label, (list(DOC_STORIES).index(rest[0]),))
     if kind == "docx" and rest[:1] == ["section"] and len(rest) >= 3 and rest[1].isdigit():
         n, part = int(rest[1]) + 1, rest[2].replace("_", " ")
         label = f"Section {n} · {part}"

@@ -14,7 +14,7 @@ import { AsRole } from "../test/asRole";
 import { Inventory } from "./Inventory";
 import { InventorySystem } from "./InventorySystem";
 import { InventoryUploads } from "./InventoryUploads";
-import { pageNumbers } from "./inventoryParts";
+import { fileKind, pageNumbers } from "./inventoryParts";
 import { shortCount } from "./InventoryElements";
 import { formatBytes } from "../format";
 
@@ -666,5 +666,13 @@ describe("Data display", () => {
     const [row] = within(table).getAllByRole("row").slice(1);
     const labels = within(row).getAllByRole("cell").map((c) => c.getAttribute("data-label"));
     expect(labels).toEqual([null, "Status", "Data Objects", "Confidential", "Discovery Coverage", "Size", "Owner", "Application", "Hosting", "Last Scan", null]);
+  });
+});
+
+// web W126: a Word 97-2003 file is a Word document, as a .docx is
+describe("fileKind", () => {
+  it("names .doc and .docx alike", () => {
+    expect(fileKind("letters/OLD.DOC")).toEqual({ tag: "DOC", words: "Word document" });
+    expect(fileKind("letters/new.docx")).toEqual(fileKind("letters/OLD.DOC"));
   });
 });

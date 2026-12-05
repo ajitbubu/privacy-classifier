@@ -61,7 +61,7 @@ SHAPES = {
     **dict.fromkeys((".json", ".jsonl", ".xml", ".yaml", ".yml", ".eml", ".msg", ".html", ".htm",
                      ".dcm"),
                     "semi_structured"),
-    **dict.fromkeys((".pdf", ".docx", ".pptx", ".rtf", ".txt", ".md", ".log", ".png", ".jpg",
+    **dict.fromkeys((".pdf", ".docx", ".doc", ".pptx", ".rtf", ".txt", ".md", ".log", ".png", ".jpg",
                      ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".heic", ".heif", ".svg"),
                     "unstructured"),
     ".zip": "mixed",

@@ -1679,6 +1679,9 @@ dicom = [
     { name = "numpy" },
     { name = "pydicom" },
 ]
+doc = [
+    { name = "olefile" },
+]
 gliner2 = [
     { name = "gliner2" },
     { name = "peft" },
@@ -1753,6 +1756,7 @@ requires-dist = [
     { name = "moto", extras = ["s3"], marker = "extra == 'dev'", specifier = ">=5,<6" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.13,<2" },
     { name = "numpy", marker = "extra == 'dicom'", specifier = ">=1.26" },
+    { name = "olefile", marker = "extra == 'doc'", specifier = ">=0.47,<1" },
     { name = "olefile", marker = "extra == 'msg'", specifier = ">=0.47,<1" },
     { name = "openpyxl", specifier = ">=3.1,<4" },
     { name = "oracledb", marker = "extra == 'oracle'", specifier = ">=2.5,<4" },
@@ -1793,7 +1797,7 @@ requires-dist = [
     { name = "watchdog", marker = "extra == 'watch'", specifier = ">=4,<7" },
     { name = "xlrd", specifier = ">=2.0.1,<3" },
 ]
-provides-extras = ["paddle", "gliner2", "train", "dev", "postgres", "heic", "dicom", "watch", "s3", "sftp", "ibmi", "mongodb", "mysql", "spserver", "mssql", "hana", "oracle", "columnar", "msg"]
+provides-extras = ["paddle", "gliner2", "train", "dev", "postgres", "heic", "dicom", "watch", "s3", "sftp", "ibmi", "mongodb", "mysql", "spserver", "mssql", "hana", "oracle", "columnar", "msg", "doc"]
 
 [[package]]
 name = "propcache"

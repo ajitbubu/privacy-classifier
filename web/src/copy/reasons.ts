@@ -99,6 +99,9 @@ const REASONS: Record<string, { text: string; fix: string }> = {
   // DOCX copy removes every picture, so it never leaves in a copy)
   embedded_image_not_scanned: { text: "A picture inside the file isn't scanned",
                                 fix: "Turn on text recognition, or save the picture as a PNG or JPEG and scan it on its own." },
+  // web W126: pictures in a Word 97-2003 document aren't read (the .doc reader reads text only)
+  doc_pictures_not_read: { text: "Pictures in the Word document weren't scanned",
+                           fix: "Save it as .docx in Word (pictures there are read with text recognition), then scan again." },
   // web W125: a DICOM image's pixels not read for burned-in text (the file's coverage says why)
   dicom_pixels_not_read: { text: "The image's pixels weren't read for burned-in text",
                            fix: "Turn on text recognition, or export the image uncompressed in grayscale or RGB, then scan again." },

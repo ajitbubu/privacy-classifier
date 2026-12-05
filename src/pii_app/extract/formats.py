@@ -77,8 +77,13 @@ EXPECTED: dict[str, str | None] = {
     ".xml": None, ".yaml": None, ".yml": None, ".eml": None, ".html": None, ".htm": None,
     ".svg": None,  # web W123: XML text
     ".dcm": "dicom",  # web W125: "DICM" after the 128-byte preamble
+    ".doc": "ole",  # web W126: Word 97-2003 (or RTF Word saved with the .doc name, see check_signature)
 }
 IMAGES = {".png", ".jpg", ".jpeg", ".tif", ".tiff", ".gif", ".bmp", ".webp", ".heic", ".heif"}
+
+
+def is_rtf(head: bytes) -> bool:
+    return head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf")
 
 
 def _has(head: bytes, family: str) -> bool:
@@ -89,7 +94,7 @@ def _has(head: bytes, family: str) -> bool:
     if family == "dicom":
         return head[128:132] == b"DICM"
     if family == "rtf":
-        return head.lstrip(b"\xef\xbb\xbf \t\r\n").startswith(b"{\\rtf")
+        return is_rtf(head)
     if family == "parquet":
         return head.startswith(b"PAR1")
     if family == "avro":
@@ -110,7 +115,7 @@ def check_signature(suffix: str, head: bytes) -> None:
         if suffix in EXPECTED and _family(head) is not None:
             raise ScanError("file_type_mismatch")  # a binary file named as text
         return
-    if _has(head, family):
+    if _has(head, family) or (suffix == ".doc" and is_rtf(head)):  # web W126: Word's RTF as .doc
         return
     if suffix in IMAGES:
         raise ScanError("image_signature_mismatch")

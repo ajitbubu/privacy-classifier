@@ -118,6 +118,10 @@ columnar = [
 msg = [
     "olefile>=0.47,<1",
 ]
+# Word 97-2003 documents (web W126): olefile (BSD) opens the compound file; the text is read here
+doc = [
+    "olefile>=0.47,<1",
+]
 
 # The scanner runs on CPU. On Linux (the container image), take torch from the
 # CPU-only index: the default PyPI wheel brings the CUDA libraries with it and

@@ -33,6 +33,7 @@ ALLOWED = {
     ".heic", ".heif",  # web W108: iPhone photos, scan only; need the `heic` extra
     ".svg",  # web W123: a drawing's words, scan only
     ".dcm",  # web W125: DICOM, scan only; needs the `dicom` extra
+    ".doc",  # web W126 (PRD U2): Word 97-2003, scan only; needs the `doc` extra
 }
 
 # Line-oriented formats that are split into overlapping chunks instead of
@@ -502,7 +503,7 @@ def extract(
         raise ScanError("empty_file")
     if len(data) > MAX_BYTES:
         raise ScanError("file_size_limit")
-    from .formats import check_signature
+    from .formats import check_signature, is_rtf
 
     check_signature(suffix, data[:1024])  # web W18 (PRD U3): the type, from the content
 
@@ -775,12 +776,25 @@ def extract(
                          "into uncompressed images is read with OCR; codes, times, numbers and UIDs "
                          "are not text.")
 
-        elif suffix == ".rtf":  # web W18
+        elif suffix == ".rtf" or (suffix == ".doc" and is_rtf(data)):  # web W18; W126: RTF named .doc
             from .formats import rtf_text
 
             add(rtf_text(data), "rtf", "rtf/text")
             notes.append("RTF: the document's text is scanned; pictures, embedded objects and "
                          "document properties are not.")
+
+        elif suffix == ".doc":  # web W126 (PRD U2)
+            from . import doc
+
+            doc_texts, pictures_not_read = doc.read(data)
+            for path, doc_text in doc_texts:
+                add(doc_text, "doc", path)
+            if pictures_not_read:
+                skipped.append(Skip(code="doc_pictures_not_read", locus="doc/pictures",
+                                    detail=str(pictures_not_read)))
+            notes.append("Word 97-2003: the text of the body, headers and footers, footnotes, "
+                         "endnotes, comments and text boxes is scanned, field codes included; "
+                         "pictures, embedded objects and document properties are not.")
 
         elif suffix == ".xls":  # web W18
             from .formats import xls_sheets
