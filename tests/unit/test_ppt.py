@@ -1,10 +1,12 @@
 """PowerPoint 97-2003 decks (.ppt; PRD U2, web W127): every live slide's text, comments and
-notes, in deck order, through the edits' persist directories; scan only. Synthetic decks only,
-from the builder below (no writer of real .ppt files was available here)."""
+notes, in deck order, through the edits' persist directories; scan only. Decks from the builder
+below, and two PowerPoint wrote (tests/fixtures/ppt97, Apache POI's test data). The reader was
+also run on all 147 of POI's .ppt test decks against POI's own expectations."""
 
 import builtins
 import struct
 from email.message import EmailMessage
+from pathlib import Path
 
 import pytest
 from test_columnar_msg import compound_file
@@ -14,6 +16,9 @@ from pii_app.extract.core import extract
 from pii_app.schema import ScanError
 from pii_app.transform.preview import place_of
 from pii_app.transform.redact import WRITERS
+
+FIXTURES = Path(__file__).parents[1] / "fixtures" / "ppt97"
+PP95_USER = struct.pack("<I", 8) + b"Asha Rao"  # PowerPoint 95's Current User: a name, its length first
 
 
 def rec(kind: int, data: bytes = b"", instance: int = 0) -> bytes:
@@ -41,10 +46,15 @@ def persist(ref: int, ident: int) -> bytes:
     return rec(ppt.PERSIST_ATOM, struct.pack("<IIiII", ref, 0, 0, ident, 0))
 
 
-def drawing(*text_boxes: bytes) -> bytes:
+def shape(content: bytes, placeholder: int | None = None) -> bytes:
+    """A SpContainer with a ClientTextbox; a placeholder (ClientData > OEPlaceholderAtom) of that kind."""
+    data = [] if placeholder is None else [box(0xF011, rec(0x0BC3, struct.pack("<iBBH", 0, placeholder, 0, 0)))]
+    return box(0xF004, *data, box(0xF00D, rec(0x0F9F, struct.pack("<I", 4)), content))
+
+
+def drawing(*text_boxes: bytes, shapes: tuple[bytes, ...] = ()) -> bytes:
     """PPDrawing > DgContainer > SpgrContainer > a SpContainer > ClientTextbox for each."""
-    shapes = [box(0xF004, box(0xF00D, rec(0x0F9F, struct.pack("<I", 4)), content)) for content in text_boxes]
-    return box(0x040C, box(0xF002, box(0xF003, *shapes)))
+    return box(0x040C, box(0xF002, box(0xF003, *(shape(content) for content in text_boxes), *shapes)))
 
 
 def slide(notes_id: int, *parts: bytes) -> bytes:
@@ -52,10 +62,21 @@ def slide(notes_id: int, *parts: bytes) -> bytes:
     return box(ppt.SLIDE, atom, *parts)
 
 
-def deck(*, token: int = ppt.PLAIN, file_version: int = 0x03F4, encrypt_ref: int = 0, loop: bool = False,
-         current_user: bool = True, pp40: bool = False, missing_slide: bool = False) -> bytes:
+def binary_tag(name: str, data: bytes) -> bytes:
+    """A ProgBinaryTag: its name, then its data blob (an atom; PowerPoint's own ___PPT10 holds records)."""
+    return box(0x138A, cstring(name, 0), rec(0x138B, data))
+
+
+def deck(*, token: int = ppt.PLAIN, file_version: int = 0x03F4, encrypt_ref: int = 0, loop: str = "",
+         current_user: bool = True, pp40: bool = False, missing_slide: bool = False, layout: str = "97",
+         master_ref: int = 5) -> bytes:
     """Two slides and a notes slide, written in two edits: the second replaces slide 2, so its
-    first version (with stale text) stays in the file, as PowerPoint leaves it."""
+    first version (with stale text) stays in the file, as PowerPoint leaves it. loop: the second
+    edit points to itself, "repairable" with the first edit right before its records (as in a
+    real damaged deck), "broken" with bytes between. layout "95": PowerPoint 95's Current User;
+    "dual": a deck saved as PowerPoint 95 & 97-2003, the 97 form in PP97_DUALSTORAGE. A main
+    master (id `master_ref`; the directory places 5) and a notes master (id 6), each with prompt
+    placeholders and text of their own (web W128)."""
     stream = b""
 
     def place(record: bytes) -> int:
@@ -64,7 +85,8 @@ def deck(*, token: int = ppt.PLAIN, file_version: int = 0x03F4, encrypt_ref: int
         stream += record
         return at
 
-    document = box(ppt.DOCUMENT, rec(0x03E9, bytes(40)),
+    document = box(ppt.DOCUMENT, rec(ppt.DOCUMENT_ATOM, struct.pack("<24xII8x", 6, 0)),  # notes master 6
+                   box(ppt.SLIDE_LIST, persist(master_ref, 0x80000000), instance=1),
                    box(ppt.SLIDE_LIST, persist(2, 256), rec(0x0F9F, struct.pack("<I", 0)),
                        chars("Onboarding for Ravi Kumar"), rec(0x0F9F, struct.pack("<I", 1)),
                        latin("Email: asha.rao@example.com\rcafé\x0bfloor 2"),
@@ -75,16 +97,25 @@ def deck(*, token: int = ppt.PLAIN, file_version: int = 0x03F4, encrypt_ref: int
                   drawing(rec(ppt.OUTLINE_REF, struct.pack("<I", 0)), rec(ppt.OUTLINE_REF, struct.pack("<I", 1)),
                           chars("PAN ABCDE1234F · ₹500")),
                   box(ppt.HEADERS_FOOTERS, rec(0x0FDA, bytes(4)), cstring("Prepared by Meera Iyer", 2)),
-                  box(0x1388, box(0x138A, box(ppt.COMMENT, cstring("Priya N.", 0), cstring("Check the PAN", 1),
-                                              cstring("PN", 2)))))
+                  box(0x1388, binary_tag("___PPT10", box(ppt.COMMENT, cstring("Priya N.", 0),
+                                                         cstring("Check the PAN", 1), cstring("PN", 2))),
+                      binary_tag("Acme.Addin", b"\xff\x0f\x00\x00 not records")))
     old_second = slide(0, drawing(chars("Old badge 1111")))
     notes = box(ppt.NOTES, rec(0x03F1, bytes(8)), drawing(chars("Call +91 98450 12345")))
-    offsets = [place(document), place(first), place(old_second), place(notes)]
+    main_master = box(ppt.MAIN_MASTER, rec(ppt.SLIDE_ATOM, bytes(24)), drawing(shapes=(
+        shape(chars("Click to edit Master title style"), 0x01), shape(chars("*"), 0x07),
+        shape(chars("Acme HR · confidential"), 0x09), shape(chars("Owner: asha.rao@example.com")))))
+    notes_master = box(ppt.NOTES, rec(0x03F1, bytes(8)), drawing(shapes=(
+        shape(chars("Click to edit Master text styles"), 0x06), shape(chars("HR notes"), 0x0A))))
+    offsets = [place(document), place(first), place(old_second), place(notes), place(main_master),
+               place(notes_master)]
     if missing_slide:
         offsets = offsets[:2]
     directory_1 = place(rec(ppt.PERSIST_DIRECTORY, struct.pack("<I", (len(offsets) << 20) | 1)
                             + struct.pack(f"<{len(offsets)}I", *offsets)))
     edit_1 = place(rec(ppt.USER_EDIT, struct.pack("<IHBBIIIIHH", 256, 0, 0, 3, 0, directory_1, 1, 4, 1, 0)))
+    if loop == "broken":
+        place(bytes(4))
     new_second = place(slide(0, drawing(chars("Badge 4471 for Meera Iyer"))))
     directory_2 = place(rec(ppt.PERSIST_DIRECTORY, struct.pack("<II", (1 << 20) | 3, new_second)))
     tail = struct.pack("<I", encrypt_ref) if encrypt_ref else b""
@@ -97,6 +128,10 @@ def deck(*, token: int = ppt.PLAIN, file_version: int = 0x03F4, encrypt_ref: int
         tree["Current User"] = user
     if pp40:
         tree["PP40"] = bytes(64)
+    if layout == "95":
+        tree["Current User"] = PP95_USER
+    elif layout == "dual":
+        tree = {"Current User": PP95_USER, "PowerPoint Document": bytes(64), "PP97_DUALSTORAGE": tree}
     return compound_file(tree)
 
 
@@ -119,9 +154,44 @@ def test_live_slides_are_read_in_deck_order_with_notes_comments_and_footers():
         ("ppt/slide/2/para/1", 2, "Badge 4471 for Meera Iyer"),  # the newest edit's slide 2
         ("ppt/slide/2/para/2", 2, "Team"),  # outline text no shape refers to: still read
         ("ppt/footers/para/1", None, "Acme HR · Asha Rao"),
+        ("ppt/master/1/para/1", None, "Acme HR · confidential"),  # web W128: a footer placeholder, read
+        ("ppt/master/1/para/2", None, "Owner: asha.rao@example.com"),
+        ("ppt/notes_master/para/1", None, "HR notes"),  # its prompt and the master's "*" field left out
     ]
     assert "Old badge 1111" not in {text for _, _, text in found}
     assert [(s.code, s.locus, s.detail) for s in skipped] == [("ppt_pictures_not_read", "ppt/pictures", "1")]
+
+
+def test_decks_powerpoint_wrote_are_read_with_notes_and_comments():
+    found, skipped = rows((FIXTURES / "basic_test_ppt_file.ppt").read_bytes())
+    assert found == [
+        ("ppt/slide/1/para/1", 1, "This is a test title"), ("ppt/slide/1/para/2", 1, "This is a test subtitle"),
+        ("ppt/slide/1/para/3", 1, "This is on page 1"),
+        ("ppt/slide/1/notes/para/1", 1, "These are the notes for page 1"),
+        ("ppt/slide/2/para/1", 2, "This is the title on page 2"), ("ppt/slide/2/para/2", 2, "This is page two"),
+        ("ppt/slide/2/para/3", 2, "It has several blocks of text"),
+        ("ppt/slide/2/para/4", 2, "None of them have formatting"),
+        ("ppt/slide/2/notes/para/1", 2, "These are the notes on page two, again lacking formatting")]
+    assert skipped == []
+    found, _ = rows((FIXTURES / "WithComments.ppt").read_bytes())
+    assert found[2:] == [("ppt/slide/1/comments/para/1", 1, "Administrator"),
+                         ("ppt/slide/1/comments/para/2", 1, "This is a test comment"),
+                         ("ppt/slide/1/comments/para/3", 1, "It is on the first, only slide")]
+
+
+def test_an_edit_pointing_back_into_the_chain_is_repaired_from_the_edit_before_its_records():
+    assert rows(deck(loop="repairable")) == rows(deck())  # as PowerPoint and Apache POI open such decks
+
+
+def test_a_deck_saved_as_powerpoint_95_and_97_is_read_from_its_97_form():
+    assert rows(deck(layout="dual")) == rows(deck())
+
+
+def test_a_master_that_does_not_hold_together_is_counted_and_the_slides_still_read():  # web W128
+    found, skipped = rows(deck(master_ref=99))  # a master the directory doesn't place
+    assert found == [row for row in rows(deck())[0] if not row[0].startswith("ppt/master/")]
+    assert [(s.code, s.locus, s.detail) for s in skipped] == [
+        ("ppt_pictures_not_read", "ppt/pictures", "1"), ("masters_not_read", "ppt/masters", "1")]
 
 
 def test_places_read_as_slides_notes_comments_and_footers():
@@ -137,7 +207,9 @@ def test_places_read_as_slides_notes_comments_and_footers():
     (deck(file_version=0x03F3), "ppt_version_not_supported"),
     (deck(current_user=False, pp40=True), "ppt_version_not_supported"),  # PowerPoint 95
     (deck(current_user=False), "ppt_invalid"),
-    (deck(loop=True), "ppt_invalid"),  # an edit that points back to itself
+    (deck(loop="broken"), "ppt_invalid"),  # an edit pointing back to itself, no edit where the one before goes
+    (deck(layout="95"), "ppt_version_not_supported"),  # PowerPoint 95's Current User
+    (compound_file({"PowerPoint Document": {"Slide": b"x"}, "Current User": bytes(32)}), "ppt_invalid"),
     (deck(missing_slide=True), "ppt_invalid"),  # a slide the directory doesn't place
     (compound_file({"Workbook": bytes(4096)}), "ppt_invalid"),  # a workbook named .ppt
 ])

@@ -196,6 +196,13 @@ def _place(parts: list[str]) -> Place:
         return Place(f"slide/{n}", f"Slide {n}", f"Slide {n}{part}", (n,))
     if kind == "ppt" and rest[:1] == ["footers"]:  # web W127: the whole deck's footers, after its slides
         return Place("footers", "Footers", "Footers", (10**9 - 1,))
+    if kind in ("pptx", "ppt") and len(rest) >= 2 and rest[0] in ("master", "layout") and rest[1].isdigit():
+        n = int(rest[1])  # web W128: a master's own text, once, after the slides and footers
+        name = "Slide master" if rest[0] == "master" else "Layout"
+        return Place(f"{rest[0]}/{n}", f"{name} {n}", f"{name} {n}", (10**9 - 1, 1 if rest[0] == "master" else 2, n))
+    if kind in ("pptx", "ppt") and rest[:1] in (["notes_master"], ["handout_master"]):
+        name = "Notes master" if rest[0] == "notes_master" else "Handout master"
+        return Place(rest[0], name, name, (10**9 - 1, 3 if rest[0] == "notes_master" else 4))
     if kind in ("xlsx", "xls") and len(rest) == 4 and rest[0] == "sheet" and rest[2] == "row" \
             and rest[1].isdigit() and rest[3].isdigit():
         sheet, row = int(rest[1]), int(rest[3])

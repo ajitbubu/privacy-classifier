@@ -33,19 +33,61 @@ def _slide(*paragraphs: str) -> str:
     return f'<p:sld {_NS}><p:cSld><p:spTree><p:sp><p:txBody>{body}</p:txBody></p:sp></p:spTree></p:cSld></p:sld>'
 
 
-def pptx(embedded: bool = False) -> bytes:
+def _shape(text: str, placeholder: str | None = None) -> str:
+    """A shape, a placeholder when `placeholder` is a type ("" for one without a type)."""
+    ph = "" if placeholder is None else (f'<p:ph type="{placeholder}"/>' if placeholder else "<p:ph/>")
+    return (f"<p:sp><p:nvSpPr><p:cNvPr id=\"2\" name=\"s\"/><p:cNvSpPr/><p:nvPr>{ph}</p:nvPr></p:nvSpPr>"
+            f"<p:txBody><a:p><a:r><a:t>{text}</a:t></a:r></a:p></p:txBody></p:sp>")
+
+
+def _part(root: str, *shapes: str, after: str = "") -> str:
+    return f'<p:{root} {_NS}><p:cSld><p:spTree>{"".join(shapes)}</p:spTree></p:cSld>{after}</p:{root}>'
+
+
+def pptx(embedded: bool = False, masters: bool = False, broken_master: bool = False) -> bytes:
     """Two slides listed in the order slide2, slide1 (the deck's order is not the file names'),
-    the first with a table cell and a line break, the second with speaker notes."""
+    the first with a table cell and a line break, the second with speaker notes. With masters
+    (web W128): a slide master with one layout, a notes master and a handout master, each with
+    prompt placeholders, a date field and text of its own; broken_master: the slide master
+    isn't XML."""
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as z:
         z.writestr("[Content_Types].xml", _CT)
+        lists = rels = ""
+        if masters:
+            lists = ('<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId3"/></p:sldMasterIdLst>'
+                     '<p:notesMasterIdLst><p:notesMasterId r:id="rId4"/></p:notesMasterIdLst>'
+                     '<p:handoutMasterIdLst><p:handoutMasterId r:id="rId5"/></p:handoutMasterIdLst>')
+            rels = (f'<Relationship Id="rId3" Type="{_TYPE}slideMaster" Target="slideMasters/slideMaster1.xml"/>'
+                    f'<Relationship Id="rId4" Type="{_TYPE}notesMaster" Target="notesMasters/notesMaster1.xml"/>'
+                    f'<Relationship Id="rId5" Type="{_TYPE}handoutMaster" '
+                    'Target="handoutMasters/handoutMaster1.xml"/>')
+            z.writestr("ppt/slideMasters/slideMaster1.xml", _part(
+                "sldMaster", _shape("Click to edit Master title style", "title"),
+                _shape("Click to edit Master text styles", "body"), _shape("Second level", ""),
+                _shape("Prepared by Meera Iyer", "ftr"), _shape("Acme HR · asha.rao@example.com"),
+                _shape("Click icon to add picture", "pic"),
+                _shape('</a:t></a:r><a:fld id="{1}" type="datetimeFigureOut"><a:t>6/13/2012</a:t></a:fld><a:r><a:t>',
+                       "dt"),
+                after='<p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst>')
+                if not broken_master else "<p:sldMaster")
+            z.writestr("ppt/slideMasters/_rels/slideMaster1.xml.rels",
+                       f'<Relationships xmlns="{_RELS}"><Relationship Id="rId1" Type="{_TYPE}slideLayout" '
+                       'Target="../slideLayouts/slideLayout1.xml"/></Relationships>')
+            z.writestr("ppt/slideLayouts/slideLayout1.xml", _part(
+                "sldLayout", _shape("Click to add name", "ctrTitle"), _shape("Click to add role", "subTitle"),
+                _shape("Confidential: Ravi Kumar")))
+            z.writestr("ppt/notesMasters/notesMaster1.xml", _part(
+                "notesMaster", _shape("Click to edit Master text styles", "body"), _shape("HR notes", "hdr")))
+            z.writestr("ppt/handoutMasters/handoutMaster1.xml", _part(
+                "handoutMaster", _shape("Handout for PAN ABCDE1234F", "ftr")))
         z.writestr("ppt/presentation.xml",
-                   f'<p:presentation {_NS}><p:sldIdLst><p:sldId id="256" r:id="rId2"/>'
+                   f'<p:presentation {_NS}>{lists}<p:sldIdLst><p:sldId id="256" r:id="rId2"/>'
                    '<p:sldId id="257" r:id="rId1"/></p:sldIdLst></p:presentation>')
         z.writestr("ppt/_rels/presentation.xml.rels",
                    f'<Relationships xmlns="{_RELS}"><Relationship Id="rId1" Type="{_TYPE}slide" '
                    f'Target="slides/slide1.xml"/><Relationship Id="rId2" Type="{_TYPE}slide" '
-                   'Target="slides/slide2.xml"/></Relationships>')
+                   f'Target="slides/slide2.xml"/>{rels}</Relationships>')
         z.writestr("ppt/slides/slide2.xml",
                    f'<p:sld {_NS}><p:cSld><p:spTree><p:sp><p:txBody>'
                    '<a:p><a:r><a:t>Contact Asha</a:t></a:r><a:br/><a:r><a:t>asha@example.com</a:t></a:r></a:p>'
@@ -76,6 +118,27 @@ def test_a_deck_is_read_in_its_order_with_notes_and_tables():
         ("pptx/slide/2/notes/para/1", 2, "Speaker: ravi.k@example.com"),
     ]
     assert document.skipped == []
+
+
+def test_a_decks_masters_and_layouts_are_read_once_after_its_slides_without_their_prompts():  # web W128
+    document = extract(pptx(masters=True), "deck.pptx", ocr=False)
+    rows = [(s.anchor.path, s.anchor.page, s.text) for s in document.segments]
+    assert rows[4:] == [
+        ("pptx/master/1/para/1", None, "Prepared by Meera Iyer"),  # a footer placeholder: read
+        ("pptx/master/1/para/2", None, "Acme HR · asha.rao@example.com"),
+        ("pptx/layout/1/para/1", None, "Confidential: Ravi Kumar"),
+        ("pptx/notes_master/para/1", None, "HR notes"),
+        ("pptx/handout_master/para/1", None, "Handout for PAN ABCDE1234F"),
+    ]
+    assert [place_of(path).where for path, _, _ in rows[4:]] == [
+        "Slide master 1", "Slide master 1", "Layout 1", "Notes master", "Handout master"]
+    assert document.skipped == []  # the picture prompt and the date field (6/13/2012) left out
+
+
+def test_a_master_that_cannot_be_read_is_counted_and_the_slides_still_read():  # web W128
+    document = extract(pptx(masters=True, broken_master=True), "deck.pptx", ocr=False)
+    assert [s.anchor.path for s in document.segments][4:] == ["pptx/notes_master/para/1", "pptx/handout_master/para/1"]
+    assert [(s.code, s.locus, s.detail) for s in document.skipped] == [("masters_not_read", "pptx/masters", "1")]
 
 
 def test_a_decks_embedded_objects_are_listed_not_refused():
