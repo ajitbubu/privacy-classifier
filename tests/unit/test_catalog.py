@@ -105,11 +105,11 @@ def test_limits_state_only_real_capabilities(monkeypatch):
     assert body["max_file_bytes"] == MAX_BYTES
     assert body["accepted_extensions"] == sorted(ALLOWED)
     # Only types with a registered writer are advertised as redactable (ui T5).
-    # web W110: HEIC/HEIF photos too (their copy is a JPEG)
-    assert body["redactable_extensions"] == [".csv", ".docx", ".eml", ".heic", ".heif", ".jpeg",
-                                              ".jpg", ".json", ".log", ".md", ".pdf", ".png",
-                                              ".tif", ".tiff",
-                                              ".txt", ".xlsx", ".xml"]  # gap T42: .md
+    # web W110: HEIC/HEIF photos too (their copy is a JPEG); web W122: BMP, GIF, WEBP
+    assert body["redactable_extensions"] == [".bmp", ".csv", ".docx", ".eml", ".gif", ".heic",
+                                              ".heif", ".jpeg", ".jpg", ".json", ".log", ".md",
+                                              ".pdf", ".png", ".tif", ".tiff", ".txt", ".webp",
+                                              ".xlsx", ".xml"]  # gap T42: .md
     assert set(body["redactable_extensions"]) <= set(body["accepted_extensions"])
     # Upload scans: batch-read types up to 2 GB, 20 GB per upload, redaction to 10 MB.
     assert body["large_file_extensions"] == [".csv", ".jsonl", ".log", ".md", ".pdf", ".txt",

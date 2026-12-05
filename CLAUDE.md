@@ -151,7 +151,8 @@ top; the rest is in extract/, detectors/, resolution/, policy/, audit/, transfor
   with per-scan StyleOptions (web/src/styleSamples.ts mirrors mask() exactly), plus
   generalize, and hash and pseudonymize (HMAC with the key in PII_PSEUDONYM_KEY_FILE;
   /v1/limits lists them only when it is set; pseudonymous, not anonymous)
-- transform/redact_image.py: PNG/JPEG/TIFF writer (HEIC/HEIF written as JPEG, web W110): black boxes over OCR word boxes, checked on
+- transform/redact_image.py: PNG/JPEG/TIFF/BMP/GIF/WEBP writer (HEIC/HEIF written as JPEG, web W110; BMP, GIF, WEBP
+  web W122): black boxes over OCR word boxes, checked on
   the saved pixels (Tesseract only); the text read again must match the keyed hash the
   scan recorded (scan_files.segment_digests), or the file is refused
 - transform/redact_pdf.py: PDF writer: boxes placed from PDFium character boxes that must match

@@ -123,7 +123,7 @@ export function DocumentViewer({ level = "h2", left, right, rows, cover, selecti
   );
 }
 
-// web W109: also the images scanned without a redacted copy (BMP, GIF, WebP) and HEIC photos (W110)
+// web W109: also BMP, GIF and WebP (with a redacted copy since web W122) and HEIC photos (W110)
 export const PAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".tif", ".tiff", ".pdf",
   ".bmp", ".gif", ".webp", ".heic", ".heif"];
 

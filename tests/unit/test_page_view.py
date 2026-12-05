@@ -201,23 +201,22 @@ def test_a_text_file_has_no_page(client):  # noqa: F811
                       headers=NAMED).status_code == 422
 
 
-# web W109: an image scanned without a redacted copy (WebP here; BMP and GIF alike) is
-# shown as its page for review: its detections placed and painted out, no "after" picture
-# and nothing listed as redacted, since no copy is written
+# web W109: a WebP image is shown as its page for review, its detections placed and painted
+# out; web W122: with its copy as the writer draws it (BMP and GIF alike), no longer scan only
 @needs_tesseract
-def test_a_scan_only_image_is_shown_as_its_page_without_a_copy(client, ocr_on):  # noqa: F811
+def test_a_webp_image_is_shown_as_its_page_with_its_copy(client, ocr_on):  # noqa: F811
     scan_id = scanned_with_ocr(client, [("record.webp", encoded(page(), "WEBP", lossless=True))])
     body = page_of(client, scan_id).json()
-    assert body["unavailable_reason"] is None
+    assert body["unavailable_reason"] is None and body["after_reason"] is None
     assert (body["pages"], body["method"]) == (1, "image_ocr")
-    assert (body["after"], body["after_reason"], body["redactions"]) == (
-        None, "format_not_supported", [])
     for raw in (EMAIL, "alex.morgan", "98765"):
         assert raw not in json.dumps(body)
     email = next(d for d in body["detections"] if d["entity"] == "EMAIL")
-    before = picture(body["before"])
+    before, after = picture(body["before"]), picture(body["after"])
     for rect in email["rects"]:
         assert light(centre(before, rect))  # painted out on the server
+        assert dark(centre(after, rect))  # the copy's black box
+    assert any(email["occurrence_id"] in r["occurrence_ids"] for r in body["redactions"])
     assert ("original_viewed", "alex") in events(client, scan_id)
 
 
