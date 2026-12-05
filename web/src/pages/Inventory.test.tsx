@@ -15,6 +15,8 @@ import { Inventory } from "./Inventory";
 import { InventorySystem } from "./InventorySystem";
 import { InventoryUploads } from "./InventoryUploads";
 import { pageNumbers } from "./inventoryParts";
+import { shortCount } from "./InventoryElements";
+import { formatBytes } from "../format";
 
 const NOW = Date.now();
 const DAY = 86_400_000;
@@ -310,7 +312,7 @@ describe("Inventory", () => {
     expect(within(dialog).getByRole("heading", { name: "hr.people" })).toBeTruthy();
     expect(dialog.textContent).toContain("HR Postgres · Table · 1,200 rows");
     const types = within(dialog).getByRole("table", { name: "Data types in hr.people" });
-    expect(within(types).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual(["FIRST_NAMEFirst namePI6", "IBANIBANPFI3"]);
+    expect(within(types).getAllByRole("row").slice(1).map((r) => r.textContent)).toEqual(["First nameFIRST_NAMEPI6", "IBANIBANPFI3"]);
     expect(dialog.textContent).toContain("Findings9");
     expect(within(dialog).getByRole("link", { name: "Review in Findings" }).getAttribute("href"))
       .toBe("/findings?scope=sources&status=needs_action&source=id-HR%20Postgres");
@@ -491,5 +493,24 @@ describe("CoverageCell", () => {
     expect(screen.getByText("Nothing listed")).toBeTruthy();
     expect(screen.queryByText("Scanned")).toBeNull();
     expect(container.querySelector(".cov")).toBeNull();
+  });
+});
+
+// data-display check (2026-12-04): sizes past a terabyte, figures that fit a tile rounded down,
+// and a phone card that keeps each value's column name
+describe("Data display", () => {
+  it("says terabytes, and rounds a tile's figure down, never up", () => {
+    expect(formatBytes(10 * 1024 ** 4)).toBe("10 TB");
+    expect(formatBytes(1.5 * 1024 ** 4)).toBe("1.5 TB");
+    expect([99_999, 370_371, 999_999, 17_407_437].map(shortCount)).toEqual(["99,999", "370.3k", "999.9k", "17.4M"]);
+  });
+
+  it("labels every value cell with its column, for the phone's cards", async () => {
+    mockFetch({ "GET /v1/inventory": page([ESTATE[0]]) });
+    renderAt("/inventory?view=all");
+    const table = await screen.findByRole("table", { name: "Data sources" });
+    const [row] = within(table).getAllByRole("row").slice(1);
+    const labels = within(row).getAllByRole("cell").map((c) => c.getAttribute("data-label"));
+    expect(labels).toEqual([null, "Status", "Data Objects", "Confidential", "Discovery Coverage", "Size", "Owner", "Last Scan", null]);
   });
 });

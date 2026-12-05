@@ -1868,7 +1868,7 @@ td.rs-type.cell-first { padding-left: 36px; }
 .inv-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--primary); }
 .inv-cov { min-width: 150px; }
 .inv-cov-top { display: inline-flex; align-items: center; gap: 8px; }
-.inv-actions { display: inline-flex; gap: 6px; }
+.inv-actions { display: flex; justify-content: flex-end; gap: 6px; }  /* Open stays in one place */
 .inv-link { padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 500; text-align: left;
   cursor: pointer; }
 .inv-link:hover { text-decoration: underline; }
@@ -1912,3 +1912,15 @@ td.rs-type.cell-first { padding-left: 36px; }
 .inv-el-type { display: inline-flex; align-items: center; gap: 8px; }
 .inv-el-type code { padding: 2px 6px; border-radius: 4px; background: var(--muted); font-size: 11px; }
 .inv-el-foot { margin: 0; }
+/* phone: a row as a card keeps each value's column name beside it (data-display check, 2026-12-04) */
+@container (max-width: 679px) {
+  .inv-table td[data-label] { display: grid; grid-template-columns: minmax(96px, 34%) 1fr; gap: 8px; align-items: start;
+    width: 100%; margin: 0; padding: 4px 0; }
+  .inv-table td[data-label]::before { content: attr(data-label); font-size: 12px; font-weight: 500;
+    color: var(--muted-foreground); padding-top: 2px; }
+  .inv-table td[data-label].num { text-align: left; }
+}
+/* the dialog's data type: its name, the code under it, so long names don't wrap word by word */
+.inv-el-type { flex-direction: column; align-items: flex-start; gap: 2px; }
+/* a page title focused on arrival (design DD18) is announced, not boxed */
+.inv-title [tabindex="-1"]:focus { outline: none; }

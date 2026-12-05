@@ -297,17 +297,17 @@ export function InventorySystem() {
                       return (
                         <TableRow key={row.key}>
                           <TableCell className="cell-first"><ObjectName row={row} onOpen={() => setOpened(row)} /></TableCell>
-                          {recordsHead && <TableCell className="num">{records == null ? "—" : format(records)}</TableCell>}
-                          <TableCell className="num">{sizeText(row.size_bytes)}</TableCell>
-                          <TableCell>
+                          {recordsHead && <TableCell data-label={recordsHead} className="num">{records == null ? "—" : format(records)}</TableCell>}
+                          <TableCell data-label="Size" className="num">{sizeText(row.size_bytes)}</TableCell>
+                          <TableCell data-label="Confidential">
                             <span className="inv-conf">
                               <Confidential count={row.needs_action} worst={row.coverage.worst} />
                               <CategoryCounts types={row.types} />
                             </span>
                           </TableCell>
-                          <TableCell><DiscoveryStatus coverage={row.coverage}
+                          <TableCell data-label="Discovery Status"><DiscoveryStatus coverage={row.coverage}
                                                       noun={noun === "collection" ? "document" : "row"} detail /></TableCell>
-                          <TableCell><LastScanned ms={row.newest_ms} /></TableCell>
+                          <TableCell data-label="Last Scan"><LastScanned ms={row.newest_ms} /></TableCell>
                           <TableCell className="cell-last">
                             <Button variant="outline" size="icon" aria-label={`Data types in ${row.name}`} title="Data types"
                                     onClick={() => setOpened(row)}><Eye aria-hidden="true" /></Button>

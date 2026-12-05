@@ -19,6 +19,18 @@ import {
 } from "./inventoryParts";
 
 const format = (n: number) => n.toLocaleString("en-US");
+/** A figure rounded down to what fits a tile (370.3k, 17.4M), never up; the exact number is
+ *  read out and shown on hover. */
+export function shortCount(n: number): string {
+  if (n >= 1_000_000) return `${Math.floor(n / 100_000) / 10}M`;
+  if (n >= 100_000) return `${Math.floor(n / 100) / 10}k`;
+  return format(n);
+}
+function Figure({ n }: { n: number }) {
+  const short = shortCount(n);
+  return short === format(n) ? <dd className="num">{short}</dd>
+    : <dd className="num" title={format(n)}><span aria-hidden="true">{short}</span><span className="sr-only">{format(n)}</span></dd>;
+}
 
 export interface ElementsObject {
   name: string; object_type: string; coverage: InventoryCoverage; types: InventoryType[];
@@ -47,9 +59,9 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
         <Button variant="default" data-autofocus onClick={onClose}>Close</Button>
       </>}>
       <dl className="inv-el-figures">
-        <div><dt>Data types</dt><dd className="num">{format(found.length)}</dd></div>
-        <div><dt>Findings</dt><dd className="num">{format(standing)}</dd></div>
-        <div><dt title="Findings nobody has marked not sensitive">Need action</dt><dd className="num">{format(object.needs_action)}</dd></div>
+        <div><dt>Data types</dt><Figure n={found.length} /></div>
+        <div><dt>Findings</dt><Figure n={standing} /></div>
+        <div><dt title="Findings nobody has marked not sensitive">Need action</dt><Figure n={object.needs_action} /></div>
         <div><dt>Risk</dt><dd><RiskCell risk={object.risk} /></dd></div>
       </dl>
 
@@ -61,7 +73,7 @@ export function ElementsDialog({ object, system, sourceId, onClose }: {
             <tbody>
               {found.map((t) => (
                 <tr key={t.entity}>
-                  <td><span className="inv-el-type"><code>{t.entity}</code>{t.name}</span>
+                  <td><span className="inv-el-type"><span>{t.name}</span><code>{t.entity}</code></span>
                     {t.unverified && <span className="cell-sub"> · not seen in the latest read</span>}</td>
                   <td><span className={`cchip cchip--sm cchip--${t.category}`}>{categoryShort(t.category)}</span></td>
                   <td className="num">{format(t.count)}</td>

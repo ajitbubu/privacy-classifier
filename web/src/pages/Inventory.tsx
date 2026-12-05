@@ -132,19 +132,19 @@ function UploadsRow({ uploads, columns }: { uploads: InventoryUploadsPage["summa
           <span className="cell-sub">Files from this computer{uploads.shape ? ` · ${SHAPE_LABEL[uploads.shape] ?? uploads.shape}` : ""}</span>
         </span>
       </TableCell>
-      <TableCell><span className="cell-sub">Counted apart from the sources</span></TableCell>
+      <TableCell data-label="Status"><span className="cell-sub">Counted apart from the sources</span></TableCell>
       {discovery && <>
-        <TableCell className="num">{format(uploads.files)}</TableCell>
-        <TableCell className="num" title="Items found in uploaded files, counted apart from the sources' values">{format(uploads.findings)}</TableCell>
-        <TableCell>
+        <TableCell data-label="Data Objects" className="num">{format(uploads.files)}</TableCell>
+        <TableCell data-label="Confidential" className="num" title="Items found in uploaded files, counted apart from the sources' values">{format(uploads.findings)}</TableCell>
+        <TableCell data-label="Discovery Coverage">
           <span className="cell-stack inv-cov">
             <span className="inv-cov-top"><ShareBar part={scanned} total={uploads.files} /><span className="cell-strong num">{percent(scanned, uploads.files)}</span></span>
             <span className="cell-sub">{format(scanned)} of {counted(uploads.files, "file")}</span>
           </span>
         </TableCell>
-        <TableCell className="num">{sizeText(uploads.size_bytes)}</TableCell>
+        <TableCell data-label="Size" className="num">{sizeText(uploads.size_bytes)}</TableCell>
       </>}
-      {columns !== "discovery" && <><TableCell><span className="cell-sub">—</span></TableCell><TableCell><span className="cell-sub">—</span></TableCell></>}
+      {columns !== "discovery" && <><TableCell data-label="Owner"><span className="cell-sub">—</span></TableCell><TableCell data-label="Last Scan"><span className="cell-sub">—</span></TableCell></>}
       <TableCell className="cell-last">
         <Button as={Link} to="/inventory/uploads" variant="outline" size="icon" aria-label="Open the uploaded files">
           <List aria-hidden="true" /></Button>
@@ -185,10 +185,10 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
             return (
               <TableRow key={row.name} className={row.state === "no_longer_scanned" ? "inv-row--muted" : undefined}>
                 <TableCell className="cell-first"><SystemName row={row} types={types} /></TableCell>
-                <TableCell><Health row={row} /></TableCell>
+                <TableCell data-label="Status"><Health row={row} /></TableCell>
                 {discovery && <>
-                  <TableCell className="num">{scanned ? format(row.objects) : "—"}</TableCell>
-                  <TableCell className="num">
+                  <TableCell data-label="Data Objects" className="num">{scanned ? format(row.objects) : "—"}</TableCell>
+                  <TableCell data-label="Confidential" className="num">
                     {scanned ? (
                       <span className="cell-stack">
                         <NeedsAction count={row.needs_action} sourceId={row.source_id} />
@@ -196,8 +196,8 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
                       </span>
                     ) : "—"}
                   </TableCell>
-                  <TableCell><Coverage row={row} /></TableCell>
-                  <TableCell className="num">
+                  <TableCell data-label="Discovery Coverage"><Coverage row={row} /></TableCell>
+                  <TableCell data-label="Size" className="num">
                     <span className="cell-stack">
                       <span>{sizeText(row.size_bytes)}</span>
                       {row.size_bytes != null && row.sized < row.objects && (
@@ -207,11 +207,11 @@ function SystemsTable({ rows, label, canEdit, onOwner, types, uploads, columns, 
                   </TableCell>
                 </>}
                 {ownership && <>
-                  <TableCell>
+                  <TableCell data-label="Owner">
                     <OwnerCell system={row.name} owner={row.owner} canEdit={canEdit} className="inv-owner--list"
                                onSaved={(owner) => onOwner(row.name, owner)} />
                   </TableCell>
-                  <TableCell><LastScanned ms={row.newest_ms} /></TableCell>
+                  <TableCell data-label="Last Scan"><LastScanned ms={row.newest_ms} /></TableCell>
                 </>}
                 <TableCell className="cell-last">
                   <span className="inv-actions">
@@ -339,18 +339,18 @@ function ObjectsTab({ query, update, systems, limit }: {
                           <span className="cell-sub">{TYPE_LABEL[o.object_type] ?? o.object_type} · {SHAPE_LABEL[o.shape] ?? o.shape}</span>
                         </span>
                       </TableCell>
-                      <TableCell><DiscoveryStatus coverage={o.coverage} detail /></TableCell>
-                      <TableCell>
+                      <TableCell data-label="Discovery Status"><DiscoveryStatus coverage={o.coverage} detail /></TableCell>
+                      <TableCell data-label="Data Source">
                         <span className="cell-stack">
                           <Link to={`/inventory/sources/${encodeURIComponent(o.system)}`}>{o.system}</Link>
                           <span><ConnectorChip kind={o.kind} /></span>
                         </span>
                       </TableCell>
-                      <TableCell className="num">
+                      <TableCell data-label="Size" className="num">
                         {records != null ? `${format(records)} ${recordsNoun(o.object_type).toLowerCase()}` : sizeText(o.size_bytes)}
                       </TableCell>
-                      <TableCell className="num"><Confidential count={o.needs_action} worst={o.coverage.worst} /></TableCell>
-                      <TableCell><LastScanned ms={o.newest_ms} /></TableCell>
+                      <TableCell data-label="Confidential" className="num"><Confidential count={o.needs_action} worst={o.coverage.worst} /></TableCell>
+                      <TableCell data-label="Last Scan"><LastScanned ms={o.newest_ms} /></TableCell>
                       <TableCell className="cell-last">
                         <Button variant="outline" size="icon" aria-label={`Data types in ${o.name}`} title="Data types"
                                 onClick={() => setOpened(o)}><Eye aria-hidden="true" /></Button>
