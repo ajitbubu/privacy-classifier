@@ -735,6 +735,9 @@ class Job(_Strict):
     schedule_hint: str | None = None
     retention_rules_ref: str | None = None
     transform: TransformConfig | None = None  # gap T27a
+    # gap T112: how often the data changes and how costly it is to read (store.DATA_CLASSES):
+    # the order `serve` reads due sources in; archive is read only when asked (Scan Now, run)
+    data_class: Literal["hot", "warm", "cold", "archive"] = "warm"
 
     @model_validator(mode="after")
     def _watch_needs_folder(self) -> Self:

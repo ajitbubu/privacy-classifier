@@ -499,6 +499,7 @@ ROUTES_NEEDING_A_KEY = [
     ("POST", "/v1/saved-sources/n/test"), ("POST", "/v1/saved-sources/n/scan"),
     ("DELETE", "/v1/saved-sources/n/scan"),  # web W92
     ("PUT", "/v1/saved-sources/n/scan-schedule"),  # web W93
+    ("PUT", "/v1/saved-sources/n/data-class"),  # gap T112
     ("DELETE", "/v1/saved-sources/n"), ("GET", "/v1/saved-sources/n/events"),
     ("PUT", "/v1/saved-sources/n/schedule"), ("POST", "/v1/sources/n/scan"),  # web W23
     ("PUT", "/v1/sources/n/owner"),  # web W61

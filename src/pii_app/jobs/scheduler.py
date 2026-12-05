@@ -4,7 +4,9 @@ Runs each job every `interval_minutes`, one run at a time, in one process so
 the model loads once.
 
   loop:
-    due jobs (now >= last run start + interval), most overdue first
+    due jobs (now >= last run start + interval): Scan Now first, then hot, warm and cold
+    jobs, the higher risk tier found before first, then the most overdue (gap T112; an
+    archive job is due only when asked for)
       -> run_job -> print outcome
     wait until the next due time (at most MAX_WAIT_SECONDS, then re-check:
     another process may have run a job meanwhile)
@@ -36,12 +38,13 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
-from ..store.store import SCHEDULE_FIELDS, Store, StoreError
+from ..store.store import SCHEDULE_FIELDS, Store, StoreError, admission_key
 from .jobs import Job, JobConfigError, RunOutcome
 
 log = logging.getLogger(__name__)
 
 MAX_WAIT_SECONDS = 60.0
+NEVER_MS = 2**62  # gap T112: an archive job is never due on its own
 WATCH_WAIT_SECONDS = 1.0  # how often pending changes are looked at
 
 
@@ -76,6 +79,8 @@ class Scheduler:
     def due_ms(self, job: Job) -> int:
         if self.source_ids[job.name] in self.requested:
             return 0  # web W23: asked for in the web UI
+        if job.data_class == "archive":
+            return NEVER_MS  # gap T112: read only when someone asks
         recorded = self.store.last_run_started_ms(self.source_ids[job.name])
         last = max(recorded or 0, self.attempted_ms.get(job.name, 0))
         if job.interval_minutes is None:  # check_jobs refuses such a job up front
@@ -83,13 +88,18 @@ class Scheduler:
         return 0 if last == 0 else last + job.interval_minutes * 60_000
 
     def run_pending(self, stop: threading.Event | None = None) -> int:
-        """Run every job that is due now, most overdue first. Returns runs started."""
+        """Run every job that is due now: those asked for first, then by data class, the risk
+        tier earlier runs found and how overdue (gap T112). Returns runs started."""
         self.requested = self.store.job_sources_seen(list(self.source_ids.values()))
         now = self.store.clock()
-        due = sorted((self.due_ms(job), job.name, job) for job in self.jobs)
+        due = [(at, job) for job in self.jobs if (at := self.due_ms(job)) <= now]
+        tiers = self.store.source_tiers([job.name for _, job in due]) if len(due) > 1 else {}
+        due.sort(key=lambda pair: (self.source_ids[pair[1].name] not in self.requested,
+                                   admission_key(pair[1].data_class, tiers.get(pair[1].name),
+                                                 pair[0], pair[1].name)))
         started = 0
-        for due_at, _, job in due:
-            if due_at > now or (stop is not None and stop.is_set()):
+        for _, job in due:
+            if stop is not None and stop.is_set():
                 break
             started += 1
             self.attempted_ms[job.name] = self.store.clock()

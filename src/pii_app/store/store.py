@@ -90,12 +90,30 @@ def _stamped(before: dict[str, Any] | None, schedule: dict[str, Any] | None,
     return {**plain, "set_ms": now}
 
 
+# gap T112: a source's data class (scale plan §3): how often its data changes and how costly it
+# is to read, kept apart from the risk tier. Sources due at once are read hot first, then warm,
+# then cold; within a class, those whose earlier reads found the higher risk tier first; then the
+# most overdue. An archive source is never due on its own: it is read only when someone asks.
+DATA_CLASSES = ("hot", "warm", "cold", "archive")
+DEFAULT_DATA_CLASS = "warm"
+RISK_ORDER = ("RESTRICTED", "CONFIDENTIAL", "NAME_BASED_CANDIDATE", "UNDETERMINED")  # jobs.TIER_ORDER
+
+
+def admission_key(data_class: str | None, tier: str | None, due_ms: int,
+                  name: str) -> tuple[int, int, int, str]:
+    """gap T112: the order due sources are read in (lowest first). A source never read has no
+    tier and comes after those that have one."""
+    chosen = data_class or DEFAULT_DATA_CLASS
+    return (DATA_CLASSES.index(chosen) if chosen in DATA_CLASSES else 1,
+            RISK_ORDER.index(tier) if tier in RISK_ORDER else len(RISK_ORDER), due_ms, name)
+
+
 def scheduled_due_ms(row: dict[str, Any], last_started_ms: int | None) -> int | None:
     """When a saved source is next due on its own (not asked for), or None. web W93: a schedule
     gives the next scan after its last scan or attempt (or after it was saved, before any): a
     past one is due now, so a scan missed while nothing ran happens once. Without one, the older
-    interval counts from the last scan (web W23). Switched off: never."""
-    if row["schedule_off_ms"] is not None:
+    interval counts from the last scan (web W23). Switched off, or an archive source: never."""
+    if row["schedule_off_ms"] is not None or row.get("data_class") == "archive":  # gap T112
         return None
     last = max(last_started_ms or 0, row["last_attempt_ms"] or 0)
     schedule = row.get("schedule")
@@ -572,6 +590,8 @@ folder_sources = sa.Table(
     sa.Column("schedule", sa.JSON, nullable=True),
     # web W113 (migration 0035): choices for the requested scan only (jobs.ScanOptions)
     sa.Column("request_options", sa.JSON, nullable=True),
+    # gap T112 (migration 0038): hot, warm, cold or archive (DATA_CLASSES); NULL is warm
+    sa.Column("data_class", sa.String(10), nullable=True),
 )
 
 # web W23 (migration 0031): a source a job file defines, recorded by the scheduler that runs it
@@ -2029,6 +2049,41 @@ class Store:
             self._source_event(conn, name, found.kind, "schedule_changed", None, actor)
         return True
 
+    def set_data_class(self, name: str, data_class: str, actor: str) -> bool:
+        """gap T112: a saved source's data class (DATA_CLASSES). False when there is no such
+        source."""
+        if data_class not in DATA_CLASSES:
+            raise ValueError("unknown data class")
+        with self.engine.begin() as conn:
+            kind = conn.execute(sa.select(folder_sources.c.kind)
+                                .where(folder_sources.c.name == name)).scalar()
+            if kind is None:
+                return False
+            conn.execute(folder_sources.update().where(folder_sources.c.name == name)
+                         .values(data_class=data_class))
+            self._source_event(conn, name, kind, "data_class_changed", data_class, actor)
+        return True
+
+    def source_tiers(self, names: list[str]) -> dict[str, str]:
+        """gap T112: the highest risk tier (RISK_ORDER) any object of each named source holds,
+        from its earlier reads. A source never read is left out."""
+        if not names:
+            return {}
+        with self._read() as conn:
+            rows = conn.execute(sa.select(sources.c.name, assets.c.tier).distinct()
+                                .join(assets, assets.c.source_id == sources.c.id)
+                                .where(sources.c.name.in_(names))).all()
+
+        def rank(tier: str) -> int:
+            return RISK_ORDER.index(tier) if tier in RISK_ORDER else len(RISK_ORDER)
+
+        best: dict[str, str] = {}
+        for row in rows:
+            name, tier = str(row.name), str(row.tier)
+            if name not in best or rank(tier) < rank(best[name]):
+                best[name] = tier
+        return best
+
     def cancel_source_request(self, name: str, actor: str) -> bool:
         """web W92: take a saved source out of the queue (its Scan Now or Resume request), before
         a run has started. False when nothing is queued for it."""
@@ -2350,9 +2405,11 @@ class Store:
 
         requested = sorted((row for row in rows if row["requested_ms"] is not None),
                            key=lambda row: (row["requested_ms"], row["name"]))
-        due = sorted((row for row in rows if row["requested_ms"] is None
-                      and (when := due_ms(row)) is not None and when <= now),
-                     key=lambda row: (due_ms(row) or 0, row["name"]))
+        due = [row for row in rows if row["requested_ms"] is None
+               and (when := due_ms(row)) is not None and when <= now]
+        tiers = self.source_tiers([row["name"] for row in due]) if len(due) > 1 else {}
+        due.sort(key=lambda row: admission_key(row["data_class"], tiers.get(row["name"]),
+                                               due_ms(row) or 0, row["name"]))  # gap T112
         for row in [*requested, *due]:
             with self.engine.begin() as conn:
                 won = conn.execute(
